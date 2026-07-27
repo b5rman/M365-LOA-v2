@@ -3837,3 +3837,84 @@ Describe 'Get-HoldDisclosure suppresses the hold errand when no Exchange Online 
         (Get-HoldDisclosure -Ctx $ctx -Tenant $tenant).Suffix | Should -Not -BeLike '*on-premises*'
     }
 }
+
+Describe 'M365SkuData.json AIP coverage agrees with itself' {
+    <#
+    Assessment review of run 20260727_102555. A card asserted that Azure Information
+    Protection "has no independently-held replacement detected" for a Microsoft 365 Business
+    Premium holder -- a determined NEGATIVE that is false: Business Premium includes AIP.
+
+    The JSON contradicted ITSELF. planCapabilities.SPB.AIPPlan1 was already $true, and
+    Helpers.psm1's inline suiteIncludes fallback for SPB already listed RIGHTSMANAGEMENT under
+    a header comment reading "Keep in lockstep with M365SkuData.json suiteIncludes" -- only
+    the JSON's own suiteIncludes disagreed. 225-IntuneShelfware reads suiteIncludes, so that
+    was the copy that reached the customer.
+
+    Sweeping the whole file found SEVEN such mismatches, not one, all in the same direction
+    (planCapabilities says AIP, suiteIncludes omits RIGHTSMANAGEMENT) -- so this was
+    systematic, not a typo. Each was then checked INDIVIDUALLY against the repo's own
+    licensing matrix (matrix/Microsoft-365-Matrix.csv, rows "Information Protection" and
+    "Information Protection for M365"), because PR #119 established that pairing that matrix's
+    columns by label alone is wrong -- SPE_F1 is Microsoft 365 *F3*, M365_F1 is F1.
+
+    Five are matrix-confirmed and fixed. Four are NOT, and are listed as pending below rather
+    than guessed at: SPE_F5_SECCOMP because the two matrix rows disagree with each other
+    (blank vs tick), and three Purview/Information-Protection add-on bundles that are not
+    matrix rows at all. Guessing on those would repeat the very mistake this fixes.
+    #>
+    BeforeAll {
+        $script:aipJson = Get-Content "$PSScriptRoot\..\M365SkuData.json" -Raw | ConvertFrom-Json
+    }
+
+    It 'Business Premium carries RIGHTSMANAGEMENT in suiteIncludes, in every spelling' {
+        foreach ($s in 'SPB', 'Microsoft_365_Business_Premium_(no_Teams)', 'Office_365_w/o_Teams_Bundle_Business_Premium') {
+            $script:aipJson.suiteIncludes.$s | Should -Contain 'RIGHTSMANAGEMENT' -Because "$s is Business Premium, which the licensing matrix marks as including Information Protection"
+        }
+    }
+
+    It 'The F-series suites the matrix ticks carry it too' {
+        # M365_F1 = Microsoft 365 F1 (matrix col 7); SPE_F1 = Microsoft 365 F3 (col 8).
+        foreach ($s in 'M365_F1', 'SPE_F1') {
+            $script:aipJson.suiteIncludes.$s | Should -Contain 'RIGHTSMANAGEMENT'
+        }
+    }
+
+    It 'Business Basic and Business Standard do NOT carry it (the boundary the matrix draws)' {
+        # O365_BUSINESS_PREMIUM is Microsoft 365 Business STANDARD despite its part number --
+        # the matrix leaves both it and Basic blank, and planCapabilities already agrees
+        # (O365_BUSINESS_PREMIUM.AIPPlan1 = false). Over-applying the fix would be the same
+        # class of error in the opposite direction.
+        foreach ($s in 'O365_BUSINESS_PREMIUM', 'O365_BUSINESS_ESSENTIALS') {
+            $script:aipJson.suiteIncludes.$s | Should -Not -Contain 'RIGHTSMANAGEMENT'
+        }
+    }
+
+    It 'suiteIncludes and planCapabilities agree about AIP for every SKU that declares both' {
+        # The general guard: this drift existed because two structures could disagree with
+        # nothing watching. New disagreements now fail here. The pending set is explicit --
+        # if one is resolved, delete it from this list and the guard tightens automatically.
+        $pending = @(
+            'SPE_F5_SECCOMP'                    # matrix rows disagree: 'Information Protection' blank, '...for M365' ticked
+            'INFORMATION_PROTECTION_COMPLIANCE' # add-on bundle, not a matrix row
+            'M365_PURVIEW_SUITE_BUSINESS'       # add-on bundle, not a matrix row
+            'PURVIEW_SUITE_FLW'                 # add-on bundle, not a matrix row
+        )
+        $suites = $script:aipJson.suiteIncludes.PSObject.Properties.Name
+        $caps   = $script:aipJson.planCapabilities.PSObject.Properties.Name
+        $bad = foreach ($s in ($suites | Where-Object { $caps -contains $_ -and $_ -notin $pending })) {
+            $hasRm  = [bool]($script:aipJson.suiteIncludes.$s -contains 'RIGHTSMANAGEMENT')
+            $capAip = [bool]$script:aipJson.planCapabilities.$s.AIPPlan1
+            if ($hasRm -ne $capAip) { "$s (planCapabilities.AIPPlan1=$capAip, suiteIncludes RIGHTSMANAGEMENT=$hasRm)" }
+        }
+        @($bad) -join '; ' | Should -BeNullOrEmpty
+    }
+
+    It 'Helpers.psm1 inline SPB fallback still agrees with the JSON (the lockstep it claims)' {
+        # The fallback was RIGHT and the JSON was wrong; pin that they now match, so a future
+        # edit to either side cannot silently re-open the gap.
+        $helpersSrc = Get-Content "$PSScriptRoot\..\modules\Helpers.psm1" -Raw
+        $spbLine = [regex]::Match($helpersSrc, '(?m)^\s*"SPB"\s*=\s*@\([^\r\n]*').Value
+        $spbLine | Should -Match 'RIGHTSMANAGEMENT'
+        $script:aipJson.suiteIncludes.SPB | Should -Contain 'RIGHTSMANAGEMENT'
+    }
+}

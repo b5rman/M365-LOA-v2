@@ -616,7 +616,36 @@ App registration\
 
 ## Version
 
-Current: **v0.9.89**
+Current: **v0.9.93**
+
+### v0.9.93 -- Business Premium is no longer told it lacks Information Protection
+
+A card assessing whether an Enterprise Mobility + Security add-on could be dropped listed what
+would survive removal, and reported that Information Protection had no replacement and would
+be lost. Microsoft 365 Business Premium includes it, so the warning was wrong -- and wrong in
+the direction that makes a saving look riskier than it is.
+
+The reference data contradicted itself: one part of the licensing model already recorded
+Business Premium as including Information Protection, and so did a fallback list inside the
+code, under a comment saying the two were kept in step. Only the entry the assessment actually
+reads disagreed.
+
+Checking the rest of the file found **seven** licence plans with the same internal
+disagreement, so this was systematic rather than a typo. Each was then checked individually
+against the licensing comparison matrix:
+
+- **Five are confirmed and corrected** -- Business Premium (all three of its plan spellings)
+  and the two Frontline plans the matrix marks as including it.
+- **Four are left alone and recorded as unresolved**, because the matrix either disagrees with
+  itself about them or does not cover them at all. Guessing would repeat the original mistake.
+
+A new check now requires the two halves of the licensing model to agree, so a future edit to
+either cannot quietly reopen the gap. Business Basic and Business Standard are pinned as *not*
+including it -- over-correcting would be the same error in the opposite direction.
+
+No figure changes anywhere: no account holds a standalone Information Protection licence, so
+nothing new is flagged as redundant. On the reference tenant this corrects one sentence on one
+card.
 
 ### v0.9.89 -- The report says where each mailbox lives
 
