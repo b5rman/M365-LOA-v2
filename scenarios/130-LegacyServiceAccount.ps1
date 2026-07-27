@@ -95,6 +95,20 @@
         # Determined-inapplicable is not the same as unmeasured (PR #125 sweep): an account
         # with no Exchange Online mailbox cannot carry an M365 hold or cloud archive at all,
         # so the question below is CLOSED for it rather than genuinely unanswered.
+        #
+        # Task reviewer note (verified against UserContext.psm1:349-350): under the CURRENT
+        # classifier this branch cannot actually go true for 130's own population, and that is
+        # expected, not a bug. 130 requires $ctx.EmailTotal -ne 0 to fire at all (see the
+        # EmailTotal -eq 0 guard above); UserContext.psm1 sets
+        # $cloudMailboxEvidence = ($ctx.MailboxSizeMB -gt 0) -or ($ctx.EmailTotal -gt 0), and
+        # Get-LoaMailboxLocation returns 'Cloud' the instant that evidence is true -- BEFORE it
+        # ever consults recipient type -- so a 130-firing account's real MailboxLocation can
+        # never come back OnPremises/None, and Test-HoldQuestionAnswered can never be true for
+        # it. This branch exists for symmetry with the identical fix applied to
+        # 255/190/081/120/050 in this same chain, and becomes live only if the classifier's
+        # evidence rule is ever refined (e.g. made time-windowed, so a stale/historical
+        # EmailTotal no longer proves a CURRENT cloud mailbox). The reachable value of this
+        # branch today is that the genuinely-unmeasured hedge path below stays correct.
         $holdAnswered130 = Test-HoldQuestionAnswered -Ctx $ctx
 
         # Exchange Kiosk supports POP but not IMAP, has NO archive support at all (bounded or

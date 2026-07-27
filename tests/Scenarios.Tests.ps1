@@ -27075,6 +27075,18 @@ Describe '130-LegacyServiceAccount: no-cloud-mailbox determination' {
     are additionally suppressed unconditionally on determination (255's $mbxNote rule) --
     either would otherwise render beside Get-NoCloudMailboxHoldNote's "no ... cloud archive
     applies to it" and self-contradict it.
+
+    Task reviewer note: the fixture below sets ctx.MailboxLocation DIRECTLY (bypassing
+    Build-UserContext/Get-LoaMailboxLocation entirely) because the real classifier cannot
+    currently produce this combination for a 130-firing account -- 130 requires
+    ctx.EmailTotal -ne 0 to fire at all, and UserContext.psm1:349-350's
+    $cloudMailboxEvidence = ($ctx.MailboxSizeMB -gt 0) -or ($ctx.EmailTotal -gt 0) forces
+    Get-LoaMailboxLocation to return 'Cloud' the moment EmailTotal is positive, before
+    recipient type is ever consulted -- so a real EmailTotal>0 account can never classify as
+    OnPremises/None. This is the identical construction used by the 255/190/081/120 sibling
+    tests in this same chain. These tests exist for branch-logic coverage and chain symmetry,
+    not as evidence the determined state is reachable in production today; see the matching
+    comment at scenarios/130-LegacyServiceAccount.ps1's $holdAnswered130 site.
     #>
     BeforeAll {
         $script:sc130          = $script:allScenarios | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }
@@ -27129,6 +27141,7 @@ Describe '130-LegacyServiceAccount: no-cloud-mailbox determination' {
 
     It 'Keeps hedging when a cross-premises archive makes the question genuinely live' {
         $rec = Get-Lsa130NoMbxRec -Ctx (New-Lsa130NoMbxCtx -Location 'OnPremises' -Archive $true)
+        $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach the LEGACY_SERVICE branch'
         $rec[0].Text | Should -BeLike '*could not be verified this run*'
         $rec[0].Text | Should -BeLike '*If clear*' -Because 'the hedge branch is byte-identical and keeps the conditional framing'
         $rec[0].Savings | Should -Be 0
@@ -27137,6 +27150,7 @@ Describe '130-LegacyServiceAccount: no-cloud-mailbox determination' {
 
     It 'Keeps hedging when the recipient sweep failed (Unknown is unmeasured, not answered)' {
         $rec = Get-Lsa130NoMbxRec -Ctx (New-Lsa130NoMbxCtx -Location 'Unknown')
+        $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach the LEGACY_SERVICE branch'
         $rec[0].Text | Should -BeLike '*could not be verified this run*'
         $rec[0].Savings | Should -Be 0
         $rec[0].Confidence | Should -Be 'Review'
