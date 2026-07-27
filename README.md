@@ -656,9 +656,18 @@ thirteen corrections, clustered in two places:
 Also: the two Purview add-on suites omitted Defender for Cloud Apps, which the add-on genuinely
 provides. Their Information Protection entries are part of the nine described above.
 
-**No assessment output changes.** None of these flags is consumed by an assessment today; they
-are corrected so that the first one to use them inherits accurate data. A new check keeps the
-Frontline F1/F3 distinction from collapsing again.
+**What this changes in a report.** Nothing on a tenant that does not hold one of the four
+compliance add-ons, which was verified against a real audit rather than assumed. More
+generally: the mailbox, storage, app-access, Windows and endpoint corrections are reference
+data that no assessment reads yet, so they are fixed now to be right for the first one that
+does. The Information Protection correction is read, but everywhere it is read it sits
+alongside checks for data loss prevention and eDiscovery that these add-ons satisfy on their
+own, so no assessment reaches a different conclusion. The Defender for Cloud Apps correction
+can change a report, and should: a holder of one of the two Purview add-ons may now see that
+product listed among their entitlements, and their security coverage summary may read one
+level higher -- because the add-on does include it and the data previously said otherwise.
+
+A new check keeps the Frontline F1/F3 distinction from collapsing again.
 
 ### v0.9.89 -- The report says where each mailbox lives
 
