@@ -27259,6 +27259,24 @@ Describe '050-NoActivity: no-cloud-mailbox determination' {
         $rec[0].Text | Should -BeLike '*OneDrive: 2.9 GB*' -Because 'OneDrive storage is independent of the Exchange Online mailbox determination'
     }
 
+    # F1 (final whole-branch review): the branch that added $holdAnswered050 also narrowed
+    # BOTH component thresholds inside $storageWarning from -gt 0 to -gt 100, a silent
+    # regression on the measured-cloud population this task never touched -- $storageWarning
+    # feeds seven rec texts including the Tier-1 removal card. The OUTER gate (whether the
+    # note fires at all) is correctly -gt 100; the INNER component tests (which figures get
+    # listed once it does) must stay -gt 0, exactly as they were on master before this branch.
+    It 'Measured-cloud account: renders both components at their original -gt 0 thresholds, byte-identical to master' {
+        $rec = Get-Noact050Rec -Ctx (New-Noact050Ctx -Location 'Cloud' -MailboxSizeMB 50 -ODStorageMB 3000)
+        $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach the NO_ACTIVITY branch'
+        $rec[0].Text | Should -BeLike '*mailbox: 0 GB, OneDrive: 2.9 GB*'
+    }
+
+    It 'Measured-cloud account: the other asymmetric shape renders both components too' {
+        $rec = Get-Noact050Rec -Ctx (New-Noact050Ctx -Location 'Cloud' -MailboxSizeMB 5000 -ODStorageMB 50)
+        $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach the NO_ACTIVITY branch'
+        $rec[0].Text | Should -BeLike '*mailbox: 4.9 GB, OneDrive: 0 GB*'
+    }
+
     It 'Keeps hedging when a cross-premises archive makes the question genuinely live' {
         $rec = Get-Noact050Rec -Ctx (New-Noact050Ctx -Location 'OnPremises' -Archive $true)
         $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach the NO_ACTIVITY branch'

@@ -105,10 +105,21 @@
         # Get-NoCloudMailboxHoldNote's "no ... cloud archive applies to it" would
         # self-contradict it. The OneDrive component is untouched -- OneDrive storage is
         # independent of the Exchange Online mailbox determination.
-        $mailboxHasData050 = (-not $holdAnswered050) -and $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 100
-        $odHasData050 = $null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 100
-        if ($mailboxHasData050 -or $odHasData050) {
+        #
+        # Final whole-branch review (F1): the OUTER gate below (whether $storageWarning
+        # fires at all) keeps the >100 threshold this task's own comment describes, but the
+        # INNER component tests -- which figures get LISTED once the note fires -- must stay
+        # at the pre-existing >0 threshold. Collapsing both onto the same >100 test was a
+        # silent regression on the measured-cloud population this task never intended to
+        # touch: it dropped a component whose value sat between 0 and 100 (e.g. a 50 MB
+        # mailbox next to a 3 GB OneDrive) even though the note itself still fired on the
+        # OTHER component's size.
+        $mailboxOverGate050 = (-not $holdAnswered050) -and $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 100
+        $odOverGate050 = $null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 100
+        if ($mailboxOverGate050 -or $odOverGate050) {
             $storageParts = @()
+            $mailboxHasData050 = (-not $holdAnswered050) -and $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 0
+            $odHasData050 = $null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 0
             if ($mailboxHasData050) { $storageParts += "mailbox: $([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" }
             if ($odHasData050) { $storageParts += "OneDrive: $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB" }
             if ($storageParts.Count -gt 0) {
