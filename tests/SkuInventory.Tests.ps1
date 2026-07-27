@@ -349,6 +349,25 @@ Describe 'Get-TenantSkuInventory recipient sweep (hybrid on-premises detection)'
         # gate that stops a blanket suppression hiding a live hold on a licensed archive.
         $script:rcptBlock | Should -Match "-PropertySets\s+Minimum\s*,\s*Archive"
     }
+    It 'Counts ANY archive state including None, or the control cannot discriminate' {
+        <#
+        The control shipped excluding 'None', which made it useless on the very run it was
+        built for. Exchange Online reports ArchiveStatus = 'None' for accounts with no
+        archive, and the reference tenant has ZERO accounts with an Active archive -- so the
+        control logged 0 whether the property populated perfectly or returned nothing at all.
+        A number that reads as evidence while being incapable of failing is worse than no
+        number, because it invites exactly the wrong conclusion.
+
+        Counting any NON-EMPTY value fixes it: the mailbox sweep populates ArchiveStatus for
+        75 accounts on that tenant, so a recipient-sweep count near 75 proves the property
+        works, and 0 against 75 proves it does not.
+        #>
+        $ctrlLine = [regex]::Match($script:rcptBlock, '(?m)^.*\$archiveAnySeen\+\+.*$').Value
+        $ctrlLine | Should -Not -BeNullOrEmpty
+        $ctrlLine | Should -Match 'ArchiveStatus'
+        # The whole defect in one assertion: excluding 'None' is what made it undiscriminating.
+        $ctrlLine | Should -Not -Match "'None'"
+    }
     It 'Logs an archive CONTROL count so a zero cross-premises result is falsifiable' {
         # "0 cross-premises archive(s)" alone cannot distinguish a genuine zero from an
         # Archive property set that returned nothing, and those have opposite consequences
