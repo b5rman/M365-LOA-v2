@@ -112,7 +112,7 @@
                 if ($tpDrCount -gt 0) {
                     # Direct Routing calls are self-evidence: a route IS configured and in use.
                     $tpCpAlso = if ($tpCpCount -gt 0) { " (plus $tpCpCount call$(if ($tpCpCount -eq 1) { '' } else { 's' }) in Microsoft's PSTN log)" } else { "" }
-                    $tpRouteNote = " PSTN route check: $tpDrCount Direct Routing call record$(if ($tpDrCount -eq 1) { '' } else { 's' }) for this user in the last $tpWindow days$tpCpAlso -- a PSTN route IS configured and in use (Direct Routing via the customer's own SBC)."
+                    $tpRouteNote = " PSTN route check: $tpDrCount Direct Routing call record$(if ($tpDrCount -eq 1) { '' } else { 's' }) for this user in the last $tpWindow days$tpCpAlso -- a PSTN route IS configured and in use."
                     $tpRouteAuthoritative = $true
                 } elseif ($tpCpCount -gt 0) {
                     $tpDrTail = if ($tpDrLoaded -and $tpDrComplete) {
@@ -126,7 +126,7 @@
                     $tpRouteAuthoritative = $true
                 } elseif ($tpComplete) {
                     if ($tpDrLoaded -and $tpDrComplete) {
-                        $tpRouteNote = " PSTN route check: 0 PSTN call records (Calling Plan / Operator Connect / Teams Phone Mobile) and 0 Direct Routing call records for this user in the last $tpWindow days -- no evidence a PSTN route is in use."
+                        $tpRouteNote = " PSTN route check: 0 PSTN call records and 0 Direct Routing call records for this user in the last $tpWindow days."
                         $tpRouteAuthoritative = $true
                     } elseif ($tpDrLoaded -and -not $tpDrComplete) {
                         # DR collected but paging-truncated: cannot make a confident DR-zero claim.
@@ -140,8 +140,11 @@
             $rec = [Recommendation]::new()
             # When an authoritative PSTN/DR determination was made (a nonzero call log on
             # either side, or a both-zero conclusion with the Direct Routing log loaded AND
-            # complete) the route note below already answers "is a PSTN route configured?",
-            # so the pre-DR-collection hedge ("If using Direct Routing ... review with the
+            # complete) the route note below already carries that determination: the nonzero
+            # arms state it outright, and the fully-authoritative both-zero arm presents the
+            # two authoritative zero counts and lets them speak -- its explicit determination
+            # sentence was deliberately trimmed (2026-07-28 card review). Either way the
+            # pre-DR-collection hedge ("If using Direct Routing ... review with the
             # Teams administrator") is stale and contradicts it -- collapse the preamble to
             # the factual opener. Keep the full hedge verbatim on the PstnData-unavailable /
             # DR-not-loaded / truncated paths where asking the Teams administrator is still

@@ -279,25 +279,57 @@ $_tagDisplayMap = (Get-LoaTagDisplay).DisplayMap
 # that one runs AFTER the tile build and is left untouched.
 $_tagRouteMap = (Get-LoaTagDisplay).RouteMap
 
-$userData = foreach ($r in $rows) {
+# ── The assessable-row set: SINGLE SOURCE OF TRUTH for every assessment view ──
+# One filtered set, consumed by BOTH the per-user data ($userData -> the USERS embed, the
+# by-user table, the dept/category filters, the workload matrix) AND the tile-counting loop
+# further down. They previously filtered independently -- $userData here, tiles against the
+# raw $rows -- so a row dropped from one but not the other made a tile advertise N users and
+# list fewer on click. Deriving both from this set means the badge and its drill-down are
+# structurally incapable of disagreeing.
+#
+# Excluded:
+#   1. No Findings / blank / Unlicensed -- nothing to assess.
+#   2. A PURE 'Copilot Active' row (its own savings are always 0, AND it carries no secondary
+#      savings or compliance cost). Presentation decision 2026-07-28: that is adoption
+#      telemetry, not an assessment, and it renders on the Copilot Adoption tab only. A
+#      Copilot-Active row carrying secondary money STAYS (audit #4/gap6: those euros must
+#      remain traceable in the assessment views).
+#
+# Deliberately NOT applied to the spend/pool KPIs or the Copilot tab -- those aggregate over
+# all $rows by design (a pure row contributes 0 to both money KPIs anyway).
+$assessableRows = @($rows | Where-Object {
+    $_cat = $_.'Assessment Category'
+    if ($_cat -eq 'No Findings' -or $_cat -eq '' -or $_cat -eq 'Unlicensed') { return $false }
+    if ($_cat -eq 'Copilot Active') {
+        $_sav  = if ($_.'Estimated Annual Savings (EUR)')  { Parse-Decimal $_.'Estimated Annual Savings (EUR)' }  else { [decimal]0 }
+        $_comp = if ($_.'Estimated Compliance Cost (EUR)') { Parse-Decimal $_.'Estimated Compliance Cost (EUR)' } else { [decimal]0 }
+        if ($_sav -eq 0 -and $_comp -eq 0) { return $false }
+    }
+    return $true
+})
+
+$userData = foreach ($r in $assessableRows) {
     $cat  = $r.'Assessment Category'
     $cost = Parse-Decimal $r.'Annual License Cost (EUR)'
     $rec  = $r.'Assessment'
-    # 'Copilot Active' is no longer skipped here: such a row can carry a secondary saving /
-    # Tier-3 compliance cost that the headline KPI now counts (audit #4/gap6), so it must also
-    # appear in $userData and the tiles -- otherwise the KPI shows euros untraceable in the UI.
-    if ($cat -eq 'No Findings' -or $cat -eq '' -or $cat -eq 'Unlicensed') { continue }
     $savings  = if ($r.'Estimated Annual Savings (EUR)') { Parse-Decimal $r.'Estimated Annual Savings (EUR)' } else { [decimal]0 }
     $compCost = if ($r.'Estimated Compliance Cost (EUR)') { Parse-Decimal $r.'Estimated Compliance Cost (EUR)' } else { [decimal]0 }
 
     # Extract secondary categories from 'All Tags' column (structured tag data)
+    # 'Copilot Active' is excluded as a SECONDARY chip (presentation decision 2026-07-28):
+    # adoption telemetry belongs on the Copilot Adoption tab, not as a bubble on someone
+    # else's finding. It stays available as a PRIMARY category ($cat), which is why the
+    # exclusion sits here and not in the tag map itself. RawTags below is untouched -- it
+    # must stay 1:1 with the rec segments for formatRec's label rendering.
+    # The excluded label is read back out of $_tagDisplayMap rather than written as a literal,
+    # so it tracks TagDisplay.psm1's DisplayMap if that label is ever reworded.
     $secondaryCats = @()
     $allTagsRaw = $r.'All Tags'
     if ($allTagsRaw) {
         $tagList = @($allTagsRaw -split '\s*;\s*' | Where-Object { $_ })
         foreach ($tag in $tagList) {
             $mapped = if ($_tagDisplayMap.ContainsKey($tag)) { $_tagDisplayMap[$tag] } else { $null }
-            if ($mapped -and $mapped -ne $cat -and $mapped -notin $secondaryCats) {
+            if ($mapped -and $mapped -ne $cat -and $mapped -ne $_tagDisplayMap['COPILOT_ACTIVE'] -and $mapped -notin $secondaryCats) {
                 $secondaryCats += $mapped
             }
         }
@@ -451,9 +483,11 @@ $tileDefs = @(
 
 # ── Dynamic tile generation: catch any category not covered by a well-known tile ─
 $_skipCats = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-# 'Copilot Active' deliberately NOT skipped (audit #4/gap6): a Copilot-active user can hold a
-# secondary right-sizing saving / Tier-3 compliance cost that the headline KPI counts, so the
-# 'Copilot Active' tile + per-user grid must surface it (else the KPI euros are untraceable).
+# 'Copilot Active' is deliberately NOT listed here: a Copilot-active user can hold a secondary
+# right-sizing saving / Tier-3 compliance cost that the headline KPI counts, so such a row must
+# still reach the tile + per-user grid (audit #4/gap6 -- else the KPI euros are untraceable).
+# The narrower pure-row exclusion (savings 0 AND compliance 0) is applied once, upstream, by
+# $assessableRows -- see its comment at the top of this file. Do not duplicate it here.
 @('No Findings','','Unlicensed') | ForEach-Object { [void]$_skipCats.Add($_) }
 
 # Meaningful subtitles for categories that don't have a predefined tile
@@ -583,7 +617,13 @@ $_autoTileDesc = @{
     'Visio Overlap'                    = 'Visio Plan 1, seeded app available'
 }
 
-$liveCategories = @($rows | ForEach-Object { $_.'Assessment Category' } |
+# Derived from $assessableRows, not $rows: a tenant whose Copilot-Active rows are ALL pure
+# (savings 0, compliance 0) has no assessable carrier, so the category must not enter the
+# tile grid at all -- off the raw rows it would render an inert "Copilot Active -- 0" tile
+# contradicting the Copilot Adoption tab that owns that population. For every other category
+# the two sets are equivalent (the $_skipCats filter below already drops the skip categories),
+# so no other tile moves.
+$liveCategories = @($assessableRows | ForEach-Object { $_.'Assessment Category' } |
     Where-Object { $_ -and -not $_skipCats.Contains($_) } | Sort-Object -Unique)
 
 # Auto-tile Tier was previously hardcoded to 2, mis-rendering Tier-1/Tier-3 categories
@@ -595,8 +635,12 @@ $_tierColor = @{ 1 = '#3ddad7'; 2 = '#ffd166'; 3 = '#ff9f80' }
 
 # Per-row tag index (from the structured 'All Tags' column, same source as the tag
 # bubbles): tag -> rows carrying it. Powers tile tag-membership below.
+# Built over $assessableRows, not $rows: TagKey secondary matching would otherwise resurrect
+# a pure Copilot-Active row into a tile's user count that the drill-down (which reads the
+# USERS embed) cannot show. The $_skipCats guard below is kept as defence in depth -- it is
+# currently redundant with $assessableRows, but keeps honouring the set if it ever widens.
 $_tagToRows = @{}
-foreach ($_r in $rows) {
+foreach ($_r in $assessableRows) {
     $_at = $_r.'All Tags'
     if (-not $_at) { continue }
     if ($_skipCats.Contains($_r.'Assessment Category')) { continue }
@@ -642,7 +686,13 @@ foreach ($cat in $liveCategories) {
             Label  = $cat
             Desc   = if ($_autoTileDesc.ContainsKey($cat)) { $_autoTileDesc[$cat] } else { 'Auto-detected category' }
             CatKey = '^' + [regex]::Escape($cat) + '$'
-            TagKey = @(if ($_catToFirstTags.ContainsKey($cat)) { $_catToFirstTags[$cat] })
+            # COPILOT_ACTIVE is withheld from every auto-tile's TagKey (in practice only the
+            # 'Copilot Active' tile, the one category it can lead): secondary carriers render on
+            # the Copilot Adoption tab, not here (presentation decision 2026-07-28), while the
+            # money-carrying Copilot-Active-PRIMARY rows stay via CatKey for traceability
+            # (audit #4/gap6). Empty TagKey => showTileModal's tag leg falls away => the
+            # drill-down is primary-only too, so badge and drill-down cannot disagree.
+            TagKey = @(if ($_catToFirstTags.ContainsKey($cat)) { $_catToFirstTags[$cat] | Where-Object { $_ -ne 'COPILOT_ACTIVE' } })
             Color  = $_tierColor[$autoTier]
             Tier   = $autoTier
         }
@@ -660,6 +710,11 @@ $_claimedTags = [System.Collections.Generic.HashSet[string]]::new([StringCompare
 foreach ($def in $tileDefs) {
     if ($def.PSObject.Properties['TagKey']) { foreach ($_t in @($def.TagKey)) { [void]$_claimedTags.Add($_t) } }
 }
+# Pre-claimed so the loop below neither re-attaches COPILOT_ACTIVE to the 'Copilot Active' tile
+# (its label matches the tag's display label, which would silently undo the primary-only rule
+# above) nor spawns a standalone secondary-carrier tag-tile for it. With no primary carriers the
+# tile is simply absent -- that population belongs to the Copilot Adoption tab.
+[void]$_claimedTags.Add('COPILOT_ACTIVE')
 foreach ($_tag in ($_tagToRows.Keys | Sort-Object)) {
     if ($_claimedTags.Contains($_tag)) { continue }
     $_lbl = if ($_tagDisplayMap.ContainsKey($_tag)) { $_tagDisplayMap[$_tag] } else { $_tag }
@@ -692,7 +747,10 @@ $tileData = @($tileDefs | ForEach-Object {
     # membership only -- no savings). Replaces the retired RecKey prose matching.
     # Each user's savings appear in exactly one tile while secondary findings stay
     # visible in the grid and drill-down.
-    $primaryMatched = @($rows | Where-Object {
+    # $assessableRows, not $rows: the JS drill-down (showTileModal) filters the USERS embed,
+    # which is built from the same set -- counting a wider population here would let the badge
+    # advertise users the modal cannot list.
+    $primaryMatched = @($assessableRows | Where-Object {
         $cat = $_.'Assessment Category'
         if ($_skipCats.Contains($cat)) { return $false }
         if ($def.CatKey -and $cat -match $def.CatKey) { return $true }
@@ -842,17 +900,14 @@ $capUsers = @($userData | Sort-Object Savings -Descending | ForEach-Object {
 $kpiTotalSpend  = [decimal]0
 $kpiSavingsPot  = [decimal]0
 $kpiTotalUsers  = $rows.Count
-# A 'Copilot Active' row is informational (its own savings=0) UNLESS it also carries a
-# secondary saving / compliance cost -- then it is an actionable finding and must count,
-# consistent with that money now landing in the savings/compliance KPIs (audit #4 / gap 6).
-$kpiWithRec     = @($rows | Where-Object {
-    $c = $_.'Assessment Category'
-    if ($c -eq 'No Findings' -or $c -eq '' -or $c -eq 'Unlicensed') { return $false }
-    if ($c -eq 'Copilot Active') {
-        return ((Parse-Decimal $_.'Estimated Annual Savings (EUR)') -gt 0 -or (Parse-Decimal $_.'Estimated Compliance Cost (EUR)') -gt 0)
-    }
-    return $true
-}).Count
+# Single source of truth: $userData already excludes No Findings / Unlicensed rows AND pure
+# Copilot-Active rows (savings=0, compliance=0 -- Copilot tab only), which is exactly the
+# "actionable findings" population. Deriving the KPI from it means the KPI and the by-user
+# tab count structurally cannot diverge again (the PR #118 label split this retires).
+# The `$userData = @($userData)` wrap upstream (~:356) is load-bearing for this line: under
+# Set-StrictMode -Version 2 a $null $userData (every row filtered out) would throw on .Count,
+# so the wrap must not be "simplified" away.
+$kpiWithRec     = $userData.Count
 
 if ($summaryRows) {
     $ovTotalSpend = $summaryRows | Where-Object { $_.'Category' -match 'Total Annual M365 Spend' }
@@ -868,9 +923,12 @@ if ($kpiTotalSpend -eq 0) {
     $kpiTotalSpend = ($rows | ForEach-Object { Parse-Decimal $_.'Annual License Cost (EUR)' } | Measure-Object -Sum).Sum
 }
 # Headline savings = per-user savings (each user counted once) + unassigned pool waste.
-# Sum the UNFILTERED $rows (one row per user), NOT $userData: $userData drops rows whose
-# primary category is skipped (e.g. 'Copilot Active'), but such a row can still carry a
-# secondary right-sizing saving / Tier-3 compliance cost. The exec summary (SummaryEngine)
+# Sum the UNFILTERED $rows (one row per user), NOT $userData: the money KPIs are whole-tenant
+# aggregates by contract, independent of which rows qualify as assessment-view members. The
+# two sets happen to yield the same figure today -- a row is only held back from $userData
+# for being a PURE Copilot-Active row, which contributes 0 to savings and 0 to compliance by
+# definition -- so $rows is kept precisely to preserve that independence: if the membership
+# rule ever widens, the headline must not silently move with it. The exec summary (SummaryEngine)
 # and the remediation plan both count those unfiltered, so the heatmap KPI MUST too,
 # otherwise the three deliverables disagree on the headline figure (audit #4 / crit gap 6).
 # Do NOT sum $tileData savings here -- tiles can overlap (a user with two findings appears
@@ -1032,6 +1090,10 @@ $cpHolderJs = @($copilotHolders | ForEach-Object {
         Dept   = if ($_.'Department') { $_.'Department' } else { '' }
         CpApps = if ($_.'Copilot Active Apps') { $_.'Copilot Active Apps' } else { '' }
         AdminPriv = if ($_.'Admin Privilege Level') { $_.'Admin Privilege Level' } else { '' }
+        # CSV column 99 (PR #126). Property-guarded: a pre-#126 CSV has no such column and
+        # StrictMode would throw on a bare read. '' and 'Unknown' both mean "the recipient
+        # sweep could not answer", and neither may render as a confirmed no-mailbox finding.
+        MbxLoc = if ($_.PSObject.Properties['Mailbox Location'] -and $_.'Mailbox Location') { $_.'Mailbox Location' } else { '' }
     }
 })
 $jsCpHolders = To-JsonString $cpHolderJs
@@ -1651,7 +1713,7 @@ $(if ($kpiCompCost -gt 0) {
 <div class="panel" id="panel-2">
   <div class="card">
     <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px">
-      <h3 style="margin:0">All Users with Assessments <span class="badge-count" id="user-count"></span></h3>
+      <h3 style="margin:0">Users with Actionable Findings <span class="badge-count" id="user-count"></span></h3>
       <div class="filter-row" style="margin-bottom:0;gap:8px">
         <input type="text" id="user-filter" placeholder="Filter by name / UPN" oninput="renderUserTable()" style="max-width:300px">
         <select id="dept-filter" onchange="renderUserTable()"><option value="">All departments</option></select>
@@ -1750,7 +1812,7 @@ $(if ($kpiCompCost -gt 0) {
         <tbody id="cap-tbody"></tbody>
       </table>
     </div>
-    <p style="font-size:11px;color:var(--text-dim);margin-top:10px">Showing all users with assessments by potential savings.</p>
+    <p style="font-size:11px;color:var(--text-dim);margin-top:10px">Showing users with actionable findings by potential savings.</p>
   </div>
 </div>
 
@@ -2442,11 +2504,23 @@ function renderCopilotMatrix() {
       + '</div>';
   }).join('');
 
+  // Why an Outlook bar can be structurally capped: a holder with no Exchange Online mailbox
+  // (hybrid on-premises, or none provisioned) cannot use Copilot in Outlook at all, and
+  // Copilot cannot ground on their mail or calendar anywhere else either. Only 'OnPremises'
+  // and 'None' are answers -- 'Unknown' means the recipient sweep failed, and unmeasured
+  // must never render as a finding.
+  const noMbxHolders = (CP_HOLDERS || []).filter(u => u.MbxLoc === 'OnPremises' || u.MbxLoc === 'None');
+  const noMbxNote = noMbxHolders.length > 0
+    ? '<div style="margin-top:12px;padding:8px 10px;background:rgba(255,159,128,.08);border-left:3px solid var(--p-peach);font-size:12px;color:var(--text-secondary)">'
+      + noMbxHolders.length + ' Copilot holder(s) have no Exchange Online mailbox -- Copilot in Outlook and mail/calendar grounding stay unavailable for them until a primary mailbox is provisioned or migrated to Exchange Online. Copilot still works on other cloud content for these users.</div>'
+    : '';
+
   box.innerHTML = '<div class="card">'
     + '<h3>App Penetration &amp; Daily Depth<span style="font-size:12px;font-weight:400;color:var(--text-dim);margin-left:8px">across ' + d.total + ' holder(s)</span></h3>'
     + gradientDefs
     + '<div class="cp-mx-head"><div>App</div><div>Penetration &mdash; ever used, ' + COPILOT_PERIOD_LABEL + '</div><div style="text-align:right">Depth &mdash; avg/day</div><div>7-day trend</div></div>'
     + rowsHtml
+    + noMbxNote
     + '</div>';
 }
 
@@ -2563,8 +2637,20 @@ function showCopilotAppGap(appName) {
     const hasDetail = USERS.some(x => x.UPN === u.UPN);
     const click = hasDetail ? 'onclick="showCopilotUserDetail(' + escHtml(JSON.stringify(u.UPN||'')) + ')"' : '';
     const cursor = hasDetail ? 'cursor:pointer' : 'cursor:default';
+    // The badge renders in EVERY gap modal, not just Outlook's: the mailbox fact is
+    // account-level and true regardless of which app's gap list you are looking at, so it is
+    // account context wherever it appears (the tooltip scopes its own claim to Copilot in
+    // Outlook and mail/calendar grounding). In the Outlook list it additionally explains the
+    // gap itself -- that holder is absent from the reach count because Copilot in Outlook is
+    // unavailable to them, not because they declined to use it.
+    // 'Unknown' is deliberately excluded -- see renderCopilotMatrix.
+    // Second sentence is the counterweight the aggregate note also carries: PR #129 is explicit
+    // that the licence is NOT wasted, so this badge must never state the limitation alone.
+    const mbxBadge = (u.MbxLoc === 'OnPremises' || u.MbxLoc === 'None')
+      ? ' <span data-tip="' + escHtml('No Exchange Online mailbox -- Copilot in Outlook and mail/calendar grounding unavailable until a primary mailbox is provisioned or migrated to Exchange Online. Copilot still works on other cloud content for this user.') + '" style="display:inline-block;font-size:9px;font-weight:700;color:var(--p-peach);border:1px solid var(--p-peach);border-radius:3px;padding:0 3px;vertical-align:middle;margin-left:4px">no cloud mailbox</span>'
+      : '';
     html += '<tr style="border-bottom:1px solid var(--overlay-row);' + cursor + '" ' + (hasDetail ? 'data-tip="Click for full assessment"' : '') + ' ' + click + '>'
-      + '<td style="padding:10px 12px">' + escHtml(u.Name||u.UPN) + admBadge(u.AdminPriv) + '</td>'
+      + '<td style="padding:10px 12px">' + escHtml(u.Name||u.UPN) + admBadge(u.AdminPriv) + mbxBadge + '</td>'
       + '<td style="padding:10px 12px">' + escHtml(u.Dept||'') + '</td>'
       + '<td style="padding:10px 12px;font-size:11px;color:var(--text-secondary)">' + activeIn + '</td>'
       + '</tr>';
@@ -2735,10 +2821,12 @@ function formatRec(raw, tags) {
   if (parts.length === 0) return escHtml(raw);
   const items = parts.map((p, i) => {
     const tag = (i < tagArr.length) ? tagArr[i] : null;
-    // COPILOT_ACTIVE renders like any other segment. It was previously skipped as
-    // "informational, no card needed", but a PURE Copilot-Active user then got a blank
-    // assessment pane (raw text non-empty, so the no-text fallback never fired) and the
-    // one useful sentence ("active in: Teams, Word") was hidden from the per-user view.
+    // COPILOT_ACTIVE as a SECONDARY finding renders on the Copilot Adoption tab instead of the
+    // assessment card (presentation decision 2026-07-28). The PRIMARY position (i === 0) still
+    // renders: after the USERS filter, Copilot-Active-primary cards exist only for users listed
+    // because of their secondary money, and dropping their lead segment would leave a category
+    // chip with no matching body (the historical blank-pane class this skip was once reverted for).
+    if (tag === 'COPILOT_ACTIVE' && i > 0 && parts.length > 1) return null;
 
     const cleaned = cleanBody(p.trim());
     const { body, amount } = extractAmount(cleaned);
@@ -2902,12 +2990,27 @@ function showTileModal(idx) {
   // cell below), or a route-gated primary row's money belongs to a different, co-fired
   // finding on the same account and is not booked in ANY tile (real cell value, just
   // excluded from this sum). The footer below deliberately makes no claim about WHERE
-  // the money lives -- only that it is not counted in the total shown here.
+  // the money lives -- only that it is not counted in the total shown here. On a countOnly
+  // tile the top-of-table note already carries this fact, so the footer is gated off there
+  // (`&& !t.countOnly`) rather than saying the same thing twice in one modal.
   const hasUnattributedSavings = matched.some(u => {
     if (!isPrimaryMatch(u)) return u.Savings > 0;
     const { firstTag, route } = routeOf(u);
     return firstTag !== 'COPILOT_WATCHLIST' && route !== 'savings' && u.Savings > 0;
   });
+  // Count-only tiles (the $tileData countOnly computation in the PS tile-building loop --
+  // money was suppressed by the route gate AND this tile books none of its own) show a dash
+  // on the card while the rows below carry real euro figures earned by each user's OTHER
+  // findings. The footer's disclosure below the table makes the same point, but only after
+  // every row, so on a long list the reader meets the numbers before the explanation. This
+  // says it up front, and the footer is suppressed for these tiles so the fact renders once.
+  // The destination deliberately matches the tile-card dash tooltip ("shown in the per-user
+  // detail"): a route-gated primary row's money is NOT booked in any tile (see the
+  // hasUnattributedSavings comment above), so pointing at another category would be false.
+  // Scoped to countOnly: on a savings-route tile the column IS the tile's own money.
+  const countOnlyNote = t.countOnly
+    ? `<div style="margin:4px 0 12px;padding:8px 10px;background:rgba(106,106,142,.10);border-left:3px solid var(--text-dim);font-size:12px;color:var(--text-secondary)">This category books no savings of its own -- the amounts in the Savings/yr column belong to each user's other findings and are shown in the per-user detail.</div>`
+    : '';
   const tableRows = matched.map((u, i) => {
     const savCell = isPrimaryMatch(u)
       ? fmtEur(u.Savings)
@@ -2923,6 +3026,7 @@ function showTileModal(idx) {
   }).join('');
   document.getElementById('modal-content').innerHTML = `
     <h2 style="font-size:17px;color:var(--p-teal);margin-bottom:16px">${escHtml(t.label)}</h2>
+    ${countOnlyNote}
     <table style="width:100%;border-collapse:collapse;font-size:13px">
       <thead>
         <tr style="background:var(--navy-surface);border-bottom:1px solid var(--navy-border)">
@@ -2937,7 +3041,7 @@ function showTileModal(idx) {
       <tbody>${tableRows || '<tr><td colspan="6" style="padding:16px;text-align:center;color:var(--text-dim)">No matching users found</td></tr>'}</tbody>
     </table>
     ${totalSav > 0 ? `<div style="margin-top:12px;text-align:right;font-size:13px;font-weight:700;color:var(--p-teal)">Total potential savings: ${fmtEur(totalSav)}/yr</div>` : ''}
-    ${hasUnattributedSavings ? `<div style="margin-top:12px;text-align:right;font-size:12px;color:var(--text-dim)">Some users listed above have savings not counted in the total shown here -- see each user's full assessment for the figure.</div>` : ''}
+    ${hasUnattributedSavings && !t.countOnly ? `<div style="margin-top:12px;text-align:right;font-size:12px;color:var(--text-dim)">Some users listed above have savings not counted in the total shown here -- see each user's full assessment for the figure.</div>` : ''}
     ${totalComp > 0 ? `<div style="margin-top:4px;text-align:right;font-size:13px;font-weight:700;color:var(--p-peach)">Total potential compliance cost: ${fmtEur(totalComp)}/yr</div>` : ''}
     <div style="margin-top:8px;font-size:11px;color:var(--text-dim)">Click any row to view the full assessment.</div>`;
   document.getElementById('modal-overlay').classList.add('open');
@@ -3025,7 +3129,7 @@ function renderUserTable() {
   const savOnly = document.getElementById('flt-savings-only') ? document.getElementById('flt-savings-only').checked : false;
   const isFiltered = q || cat || dept || savOnly;
   let data = USERS.filter(u => {
-    // All users with assessments are shown -- zero-impact rows included for completeness
+    // Every user in the actionable-findings population is shown -- zero-impact rows included
     if (q && !(u.Name||'').toLowerCase().includes(q) && !(u.UPN||'').toLowerCase().includes(q) && !(u.Dept||'').toLowerCase().includes(q)) return false;
     if (cat && u.Category !== cat) return false;
     if (dept && (u.Dept||'') !== dept) return false;

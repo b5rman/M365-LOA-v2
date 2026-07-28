@@ -2684,18 +2684,36 @@ function Get-DuplicateNameLookup {
         tool audits license spend, and the consuming scenario's rec text asserts
         the match is "another licensed account" -- an unlicensed name-match isn't
         the signal that scenario is for, so it must never enter a cluster.
+
+        -ExcludeAdminUpns drops admin accounts from the pool for the same reason:
+        a deliberate admin/productivity pairing (a separate admin account carrying
+        the same person's display name, which is recommended practice) is not
+        duplicate-person evidence, and 060-AdminReview already owns the admin
+        account's own license question. Excluding the admin side kills both
+        directions of such a pair -- the admin account never enters a cluster, and
+        the productivity twin's cluster falls below the 2-member threshold. An
+        empty list (the default) is exactly the pre-2026-07-28 behaviour.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
     param(
         [Parameter(Mandatory)][hashtable]$LkpUserObj,
         [Parameter(Mandatory)][hashtable]$LkpMailboxType,
-        [Parameter(Mandatory)][hashtable]$UserLicenseMap
+        [Parameter(Mandatory)][hashtable]$UserLicenseMap,
+        [string[]]$ExcludeAdminUpns = @()
     )
+    # OrdinalIgnoreCase: UPN casing is not guaranteed consistent between the admin-role
+    # lookups and LkpUserObj, and a UPN is case-insensitive by definition. Filled by
+    # foreach rather than the IEnumerable constructor deliberately -- that overload throws
+    # on a null collection, and this parameter must fail OPEN (an absent/empty admin set
+    # means "exclude nobody", never an exception that aborts the caller's run).
+    $adminSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($adminUpn in $ExcludeAdminUpns) { [void]$adminSet.Add($adminUpn) }
     $groups = @{}
     foreach ($kv in $LkpUserObj.GetEnumerator()) {
         $upn = $kv.Key
         $user = $kv.Value
+        if ($adminSet.Contains($upn)) { continue }
         if (-not $user -or [string]::IsNullOrWhiteSpace($user.DisplayName)) { continue }
         if ($user.UserType -eq 'Guest') { continue }
         $mbxType = if ($LkpMailboxType.ContainsKey($upn)) { $LkpMailboxType[$upn] } else { '' }

@@ -616,7 +616,43 @@ App registration\
 
 ## Version
 
-Current: **v0.9.96**
+Current: **v0.9.97**
+
+### v0.9.97 -- Copilot Active moves to the Copilot tab, and the two user counts agree
+
+The dashboards now treat "Copilot Active" as what it is: a usage observation, not a licence
+finding. An account whose only assessment was that it uses Copilot productively no longer
+appears in the assessment views at all -- those accounts are reported on the Copilot tab,
+where Copilot adoption is already analysed in depth. Accounts that carry a genuine saving or
+compliance cost stay exactly where they were, and the Copilot Active category card now counts
+only those, so the number on the card and the list behind it agree.
+
+That move also settles a contradiction between two headline numbers. The Overview figure
+counted users with an actionable finding while the by-user tab counted a slightly wider set,
+so one report showed two different totals for what read as the same thing. Both were correct
+for what they measured, but only one population is worth putting in front of a reader, and
+the two now converge on it; the wider heading has been retired. On assessment cards, a
+Copilot-Active note sitting alongside a real finding no longer takes a segment and a label
+chip of its own, since the finding it accompanies is what the card is about. Both dashboards
+render this identically.
+
+Two further clarity fixes. Some categories book no savings of their own: the users listed
+under them carry real euro figures earned by their other findings, which is why the category
+card shows a dash rather than a total. Opening one of those categories now states that above
+the table instead of only in a footnote below it, so the explanation arrives before the
+numbers. And the Copilot tab now reports how many Copilot holders have no Exchange Online
+mailbox, marking each affected holder: Copilot still works on their other cloud content, but
+Copilot in Outlook and mail or calendar grounding stay unavailable until a mailbox is
+provisioned or migrated. That is the structural reason an Outlook adoption bar can look
+capped, and it was previously invisible on the tab that raises the question.
+
+Elsewhere, four assessment cards lost wording that restated something the same sentence had
+already established, and separate admin accounts no longer count as duplicate-person evidence.
+Keeping a distinct admin account alongside a person's everyday account is recommended
+practice, so a shared display name across that pair is expected rather than a finding, and the
+admin account's own licence question is already covered by its own assessment. A genuine pair
+of two ordinary accounts sharing a name still surfaces. No savings or compliance figures
+change anywhere in this release.
 
 ### v0.9.96 -- Assessment cards read faster, and two irrelevant cards are gone
 

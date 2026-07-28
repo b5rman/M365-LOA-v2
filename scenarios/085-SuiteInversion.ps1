@@ -212,7 +212,7 @@
         if ($delta -gt 0) {
             $rec.Tag = 'SUITE_INVERSION'
             $annualSave = [math]::Round($delta * 12, 2)
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus $($absorbedAddons.Count) add-on(s) ($addonFriendly) that $e5Name already bundles, totalling $([char]0x20AC)$($currentCombined.ToString('N2'))/mo. $e5Name is $([char]0x20AC)$($e5Cost.ToString('N2'))/mo -- consider whether $consolidationPhrase (about $([char]0x20AC)$($delta.ToString('N2'))/mo, $([char]0x20AC)$($annualSave.ToString('N2'))/yr lower) is worthwhile, or whether keeping the current suite plus add-ons better fits this user.$uncoveredNote$supersededNote"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus $($absorbedAddons.Count) add-on(s) ($addonFriendly) that $e5Name already bundles, totalling $([char]0x20AC)$($currentCombined.ToString('N2'))/mo. $e5Name is $([char]0x20AC)$($e5Cost.ToString('N2'))/mo -- consider $consolidationPhrase.$uncoveredNote$supersededNote"
             $rec.Savings = $annualSave
             # Single-claimant metadata (2026-07-20 deep review Slice 1 CRITICAL fix): name
             # the absorbed add-ons this savings-bearing rec claimed so a later scenario

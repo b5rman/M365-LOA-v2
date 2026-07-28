@@ -254,7 +254,7 @@
                 # non-interactive trail so the card is self-explanatory (the truly-dormant
                 # branch below already cites it; this branch did not).
                 $staleNiNote = if ($ctx.LastNonInteractiveSignIn -and $ctx.LastNonInteractiveSignIn -ne '') {
-                    " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago) -- background token refreshes keep this account working without an interactive prompt."
+                    " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago) -- background token refreshes keep this account working."
                 } else { "" }
                 # The NI log itself read as automation (steady traffic, one app, no device),
                 # but this account also shows direct evidence of live human interaction --

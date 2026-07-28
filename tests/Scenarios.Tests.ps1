@@ -1368,7 +1368,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             $stale.Savings | Should -Be 0
             $expectedText = "No interactive sign-in for $($ctx.DaysSinceSignIn) days, however M365 workload activity was detected in the last 90 days." +
                 " Workload activity (last 90d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)." +
-                " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago) -- background token refreshes keep this account working without an interactive prompt." +
+                " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago) -- background token refreshes keep this account working." +
                 " Review whether sign-in hygiene needs attention before considering any license changes."
             $stale.Text | Should -Be $expectedText
         }
@@ -24988,8 +24988,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $tenant.PstnDirectRoutingLoaded = $true
         $results = Invoke-Scenarios -Scenarios @($script:t1s105) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
-        $rec.Text | Should -Match '0 Direct Routing call records'
-        $rec.Text | Should -Match 'no evidence a PSTN route is in use'
+        $rec.Text | Should -Match 'PSTN route check: 0 PSTN call records and 0 Direct Routing call records for this user in the last 30 days\.'
         $rec.Text | Should -Not -Match 'confirm with the Teams administrator'
     }
 
@@ -25163,8 +25162,7 @@ Describe 'Item 1 -- 105-TeamsPhone route-hedge preamble collapse on authoritativ
         $results = Invoke-Scenarios -Scenarios @($script:g105s) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match '0 Direct Routing call records'
-        $rec.Text | Should -Match 'no evidence a PSTN route is in use'
+        $rec.Text | Should -Match 'PSTN route check: 0 PSTN call records and 0 Direct Routing call records for this user in the last 30 days\.'
         $rec.Text | Should -Match 'no Microsoft Calling Plan detected'
         $rec.Text | Should -Not -Match 'If no PSTN route is configured, review with the Teams administrator'
         $rec.Text | Should -Not -Match 'If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid'

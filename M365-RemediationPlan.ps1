@@ -1307,8 +1307,14 @@ function formatRec(raw, tags, onlyTags) {
   }
   const items = parts.map((p, i) => {
     const tag = (i < tagArr.length) ? tagArr[i] : null;
-    // COPILOT_ACTIVE renders like any other segment (KEEP-IN-SYNC with the heatmap's
-    // formatRec: the old skip blanked the segment from the per-user assessment view).
+    // COPILOT_ACTIVE as a SECONDARY finding renders on the Copilot Adoption tab instead of the
+    // assessment card (presentation decision 2026-07-28). The PRIMARY position (i === 0) still
+    // renders: after the USERS filter, Copilot-Active-primary cards exist only for users listed
+    // because of their secondary money, and dropping their lead segment would leave a category
+    // chip with no matching body (the historical blank-pane class this skip was once reverted for).
+    // KEEP-IN-SYNC with the heatmap's formatRec (the skip line itself is byte-identical).
+    if (tag === 'COPILOT_ACTIVE' && i > 0 && parts.length > 1) return null;
+
     // Compliance modal: keep only the segments matching the package's tags
     if (filter && filter.indexOf(tag) < 0) return '';
 

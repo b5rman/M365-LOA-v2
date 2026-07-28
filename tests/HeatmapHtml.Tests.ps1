@@ -22,7 +22,9 @@ BeforeAll {
             [string]$Recommendation = 'Review whether the license is still needed.',
             [string]$Licenses = 'Microsoft 365 E3',
             [string]$Tier = '',
-            [string]$Confidence = ''
+            [string]$Confidence = '',
+            [string]$CopilotApps = '',
+            [string]$MailboxLocation = ''
         )
         [PSCustomObject][ordered]@{
             'User Principal Name'              = $Upn
@@ -39,7 +41,7 @@ BeforeAll {
             'License Friendly Names'           = $Licenses
             'Assigned Licenses'                = $Licenses
             'Admin Privilege Level'            = ''
-            'Copilot Active Apps'              = ''
+            'Copilot Active Apps'              = $CopilotApps
             'Has Exchange License'             = 'False'
             'Exchange Intensity'               = ''
             'Has Teams License'                = 'False'
@@ -50,6 +52,9 @@ BeforeAll {
             'OneDrive Intensity'               = ''
             'Has SharePoint License'           = 'False'
             'SharePoint Intensity'             = ''
+            # Real CSV column 99 (PR #126), deliberately LAST to mirror the shipped column
+            # order. Values: Cloud / OnPremises / None / Unknown.
+            'Mailbox Location'                 = $MailboxLocation
         }
     }
 
@@ -198,6 +203,190 @@ Describe 'M365-Heatmap.ps1 -- KPI reconciliation (audit #4 / crit gap 6)' {
         $bob = $users | Where-Object { $_.UPN -eq 'b@c.com' } | Select-Object -First 1
         $bob | Should -Not -BeNullOrEmpty
         [decimal]$bob.Savings | Should -Be 234 -Because 'traceability is preserved at the per-user drill-down level even though the tile badge no longer shows it'
+    }
+
+    Context 'Copilot-Active presentation move (2026-07-28): pure rows live on the Copilot tab only' {
+        # The KPI assertions match the LABEL and the VALUE together: the page renders several
+        # <div class="value"> elements (Users in Scope, spend, savings), so a bare value match
+        # could pass off the wrong counter.
+        It 'Excludes a PURE Copilot-Active row (savings 0, compliance 0) from the USERS embed and the KPI' {
+            $rows = @(
+                (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '10')
+                (New-HeatmapUserRow -Upn 'pure@c.com' -Name 'Pure' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Savings '0' -CompCost '0' -Licenses 'Microsoft 365 Copilot')
+            )
+            $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-pure-excluded')
+            $html | Should -Not -Match 'pure@c\.com"?,"Name"' -Because 'a pure Copilot-Active row must not reach the USERS embed'
+            $usersLine = ($html -split "`n" | Where-Object { $_ -match '^const USERS' } | Select-Object -First 1)
+            $usersLine | Should -Not -Match 'pure@c\.com'
+            $html | Should -Match '<div class="label">With Actionable Findings</div>\s*<div class="value">1</div>' -Because 'the actionable-findings KPI counts only Alice'
+        }
+
+        It 'KEEPS a Copilot-Active row that carries secondary money (audit #4/gap6 traceability)' {
+            $rows = @(
+                (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '10')
+                (New-HeatmapUserRow -Upn 'mixed@c.com' -Name 'Mixed' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE;DEFENDER_OVERLAP' -Savings '234' -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
+            )
+            $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-mixed-kept')
+            $usersLine = ($html -split "`n" | Where-Object { $_ -match '^const USERS' } | Select-Object -First 1)
+            $usersLine | Should -Match 'mixed@c\.com'
+            $html | Should -Match '<div class="label">With Actionable Findings</div>\s*<div class="value">2</div>' -Because 'the money-carrying Copilot-Active row still counts as actionable'
+        }
+
+        It 'Counts the Copilot Active TILE off the same assessable-row set, so its badge cannot exceed its drill-down' {
+            # The tile badge is computed PS-side over the row set; the drill-down (showTileModal)
+            # filters the USERS embed. If the two read different populations the tile can advertise
+            # N users and list fewer on click -- the PR #118 class of defect, one layer down.
+            # A pure Copilot-Active row must be absent from BOTH.
+            $rows = @(
+                (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '10')
+                (New-HeatmapUserRow -Upn 'pure@c.com' -Name 'Pure' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Savings '0' -CompCost '0' -Licenses 'Microsoft 365 Copilot')
+                (New-HeatmapUserRow -Upn 'mixed@c.com' -Name 'Mixed' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE;DEFENDER_OVERLAP' -Savings '234' -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
+            )
+            $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-tile-shared-set')
+            $m = [regex]::Match($html, 'const TILES\s*=\s*(\[.*?\]);')
+            $m.Success | Should -BeTrue
+            $tiles = $m.Groups[1].Value | ConvertFrom-Json
+            $cpTile = $tiles | Where-Object { $_.label -eq 'Copilot Active' } | Select-Object -First 1
+            $cpTile | Should -Not -BeNullOrEmpty
+            $cpTile.users | Should -Be 1 -Because 'only the money-carrying Copilot-Active row is assessable; the pure row lives on the Copilot Adoption tab'
+
+            # The drill-down side of the same claim: USERS carries mixed, never pure.
+            $um = [regex]::Match($html, 'const USERS\s*=\s*(\[.*?\]);')
+            $users = $um.Groups[1].Value | ConvertFrom-Json
+            @($users | Where-Object { $_.Category -eq 'Copilot Active' }).Count | Should -Be 1 -Because 'badge and drill-down must read the same population'
+            @($users | Where-Object { $_.UPN -eq 'pure@c.com' }).Count | Should -Be 0
+        }
+
+        It 'Renames the by-user tab heading to match the now-identical KPI count' {
+            $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '10')
+            $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-tab-heading')
+            $html | Should -Match 'Users with Actionable Findings'
+            $html | Should -Not -Match 'All Users with Assessments' -Because 'the wider-count heading is retired now both counts converge'
+        }
+
+        It 'Drops a SECONDARY Copilot Active chip from the card bubble list (PS-side secondaryCats)' {
+            $rows = @(
+                (New-HeatmapUserRow -Upn 'sec@c.com' -Name 'Sec' -Category 'Suite Inversion' -AllTags 'SUITE_INVERSION;COPILOT_ACTIVE' -Savings '50' -Licenses 'Office 365 E3; Microsoft 365 Copilot')
+            )
+            $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-sec-chip')
+            $usersLine = ($html -split "`n" | Where-Object { $_ -match '^const USERS' } | Select-Object -First 1)
+            # Tags = secondary display categories; 'Copilot Active' must not appear there.
+            $usersLine | Should -Not -Match '"Tags":\[[^\]]*Copilot Active'
+            # RawTags keeps the raw tag (1:1 with rec segments) -- the JS skip needs it.
+            $usersLine | Should -Match 'COPILOT_ACTIVE'
+        }
+
+        It 'Copilot Active TILE counts PRIMARY carriers only -- badge, drill-down and SKU view agree' {
+            # Third surface of the same presentation decision: the tile's only remaining job is
+            # being the traceability home for money-carrying Copilot-Active-PRIMARY rows
+            # (audit #4/gap6). A secondary carrier's Copilot signal belongs on the Copilot
+            # Adoption tab, and it is already counted under its OWN primary tile -- counting it
+            # here too made the tile disagree with both the chip list and the SKU-modal view.
+            $rows = @(
+                (New-HeatmapUserRow -Upn 'mixed@c.com' -Name 'Mixed' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE;DEFENDER_OVERLAP' -Savings '234' -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
+                (New-HeatmapUserRow -Upn 'sec@c.com'   -Name 'Sec'   -Category 'Suite Inversion' -AllTags 'SUITE_INVERSION;COPILOT_ACTIVE' -Savings '50'  -Licenses 'Office 365 E3; Microsoft 365 Copilot')
+                (New-HeatmapUserRow -Upn 'pure@c.com'  -Name 'Pure'  -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Savings '0' -CompCost '0' -Licenses 'Microsoft 365 Copilot')
+            )
+            $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-tile-primary-only')
+            $tiles = ([regex]::Match($html, 'const TILES\s*=\s*(\[.*?\]);')).Groups[1].Value | ConvertFrom-Json
+            $cpTile = $tiles | Where-Object { $_.label -eq 'Copilot Active' } | Select-Object -First 1
+            $cpTile | Should -Not -BeNullOrEmpty
+            $cpTile.users | Should -Be 1 -Because 'only the Copilot-Active-PRIMARY money carrier belongs to this tile'
+
+            # The mechanism: an empty tags array makes showTileModal's tag leg fall away
+            # (tileTags = (t.tags && t.tags.length) ? t.tags : null), so the drill-down is
+            # primary-only too and structurally cannot exceed the badge.
+            @($cpTile.tags).Count | Should -Be 0 -Because 'the tile must carry no TagKey, or the tag-tile loop re-attached COPILOT_ACTIVE'
+
+            # Drill-down parity: USERS rows this tile can list == the badge.
+            $users = ([regex]::Match($html, 'const USERS\s*=\s*(\[.*?\]);')).Groups[1].Value | ConvertFrom-Json
+            @($users | Where-Object { $_.Category -eq 'Copilot Active' }).Count | Should -Be 1
+
+            # The secondary carrier is not lost -- it counts under its own primary tile.
+            $siTile = $tiles | Where-Object { $_.label -eq 'Suite Inversion' } | Select-Object -First 1
+            $siTile | Should -Not -BeNullOrEmpty
+            $siTile.users | Should -Be 1 -Because 'the secondary Copilot carrier is counted where its primary finding lives'
+        }
+
+        It 'A tenant whose only Copilot signal is SECONDARY produces no Copilot Active tile' {
+            # Boundary introduced by pre-claiming COPILOT_ACTIVE: with no primary carrier there is
+            # no auto-tile (liveCategories is primary-only) AND no secondary-carrier tag-tile.
+            # That population is not lost -- it is counted under its own primary tile and shown on
+            # the Copilot Adoption tab. Pinned because it exercises the tile-generation path where
+            # the tag is claimed but no tile ever claims it.
+            $rows = @(
+                (New-HeatmapUserRow -Upn 'sec@c.com' -Name 'Sec' -Category 'Suite Inversion' -AllTags 'SUITE_INVERSION;COPILOT_ACTIVE' -Savings '50' -Licenses 'Office 365 E3; Microsoft 365 Copilot')
+            )
+            $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-tile-secondary-only')
+            $tiles = ([regex]::Match($html, 'const TILES\s*=\s*(\[.*?\]);')).Groups[1].Value | ConvertFrom-Json
+            @($tiles | Where-Object { $_.label -eq 'Copilot Active' }).Count | Should -Be 0
+            $siTile = $tiles | Where-Object { $_.label -eq 'Suite Inversion' } | Select-Object -First 1
+            $siTile.users | Should -Be 1 -Because 'the carrier is counted under its own primary finding'
+        }
+
+        It 'A tenant whose Copilot-Active rows are ALL PURE produces no Copilot Active tile' {
+            # Sibling of the secondary-only case above, on the PRIMARY side: every
+            # Copilot-Active row here is pure (savings 0, compliance 0), so none of them is
+            # assessable. $liveCategories must therefore be derived from $assessableRows --
+            # deriving it from the raw rows lets 'Copilot Active' into the category list and
+            # renders an inert "Copilot Active -- 0 users" auto-tile in the assessment grid,
+            # directly contradicting the Copilot Adoption tab that owns this population.
+            $rows = @(
+                (New-HeatmapUserRow -Upn 'a@c.com'     -Name 'Alice' -Category 'Dormant'        -AllTags 'DORMANT' -Savings '10')
+                (New-HeatmapUserRow -Upn 'pure1@c.com' -Name 'Pure1' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Savings '0' -CompCost '0' -Licenses 'Microsoft 365 Copilot')
+                (New-HeatmapUserRow -Upn 'pure2@c.com' -Name 'Pure2' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Savings '0' -CompCost '0' -Licenses 'Microsoft 365 Copilot')
+            )
+            $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-tile-all-pure')
+            $tiles = ([regex]::Match($html, 'const TILES\s*=\s*(\[.*?\]);')).Groups[1].Value | ConvertFrom-Json
+            @($tiles | Where-Object { $_.label -eq 'Copilot Active' }).Count | Should -Be 0 -Because 'no assessable Copilot-Active row exists, so the category must not enter the tile grid at all'
+
+            # The rest of the grid is untouched: for every non-Copilot category the two row
+            # sets are equivalent, so no other tile moves. ('Dormant' has a PREDEFINED tile
+            # labelled 'Dormant Accounts' -- it is matched by CatKey, never auto-generated.)
+            $dormantTile = $tiles | Where-Object { $_.label -eq 'Dormant Accounts' } | Select-Object -First 1
+            $dormantTile | Should -Not -BeNullOrEmpty -Because 'the ordinary finding still renders its tile'
+            $dormantTile.users | Should -Be 1
+        }
+
+        It 'formatRec skips a NON-PRIMARY COPILOT_ACTIVE segment but keeps the primary position (both renderers)' {
+            foreach ($src in @("$PSScriptRoot\..\M365-Heatmap.ps1", "$PSScriptRoot\..\M365-RemediationPlan.ps1")) {
+                $raw = Get-Content $src -Raw
+                $raw | Should -Match "tag === 'COPILOT_ACTIVE' && i > 0 && parts\.length > 1" -Because "$src must carry the mirrored skip rule"
+            }
+        }
+    }
+
+    It 'Count-only tile modals carry a top-of-table disclosure (Stale Sign-In modal fix)' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '10')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-countonly-note')
+        $html | Should -Match 'books no savings of its own -- the amounts in the Savings/yr column belong to each user''s other findings and are shown in the per-user detail'
+        # The note must be gated on t.countOnly, not unconditional:
+        $html | Should -Match 't\.countOnly\s*\?'
+
+        # The destination must be the one the sibling disclosures name. A route-gated primary
+        # row's money is NOT booked in any tile (see the hasUnattributedSavings comment), so
+        # "already shown under those categories" would be a false pointer -- the tile-card dash
+        # tooltip already says "shown in the per-user detail" and this note must agree.
+        $html | Should -Not -Match 'already shown under those categories'
+
+        # RENDER-SITE PIN: the assertions above all pass if the interpolation is deleted and the
+        # const is left orphaned, so pin the site itself AND its position inside the modal
+        # template -- the note is only useful ABOVE the figures it explains.
+        $html | Should -Match '\$\{countOnlyNote\}'
+        $fn   = [regex]::Match($html, 'function showTileModal[\s\S]*?modal-overlay').Value
+        $tmpl = $fn.Substring($fn.IndexOf('modal-content'))
+        $pH2  = $tmpl.IndexOf('<h2')
+        $pNote= $tmpl.IndexOf('${countOnlyNote}')
+        $pTbl = $tmpl.IndexOf('<table')
+        $pH2  | Should -BeGreaterThan -1 -Because 'the modal title anchors the ordering check'
+        $pNote| Should -BeGreaterThan $pH2 -Because 'the note renders after the modal title'
+        $pTbl | Should -BeGreaterThan $pNote -Because 'the note must render ABOVE the table, not after the rows it explains'
+
+        # FOOTER COLLAPSE: the top note now carries this fact for count-only tiles, so the
+        # bottom footer must not restate it in the same modal (PR #111/#118 precedent).
+        $html | Should -Match 'hasUnattributedSavings && !t\.countOnly'
+        # ...but the footer itself stays alive for the non-countOnly route-gated case.
+        $html | Should -Match 'Some users listed above have savings not counted in the total shown here'
     }
 
     It 'Header date shows month + year only, no day-of-month (Bruno, 2026-07-16: "15 Jul 2026" -> "July 2026")' {
@@ -652,6 +841,89 @@ Describe 'M365-Heatmap.ps1 -- Copilot App Penetration & Daily Depth matrix (Zone
         $modalBody = [regex]::Match($html, 'function showCopilotTrendModal\(appKey\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
         $modalBody | Should -Match 'isAll \? Math\.max\(1, \.\.\.enabled, \.\.\.series\) : Math\.max\(1, \.\.\.series\)' -Because 'the ALL view keeps the enabled ceiling to scale; per-app views scale to their own series'
     }
+
+    Context 'Copilot tab no-cloud-mailbox signal (PR #129 note moves with the presentation)' {
+        # The Copilot-Active assessment cards no longer carry scenario 100's PR #129 note, so the
+        # one actionable fact in it -- an account with no Exchange Online mailbox cannot use
+        # Copilot in Outlook and cannot ground on mail/calendar -- has to surface here instead.
+        It 'CP_HOLDERS rows carry MbxLoc and the aggregate note carries the PR #129 wording' {
+            $rows = @(
+                (New-HeatmapUserRow -Upn 'cp1@c.com' -Name 'Cp One' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'Microsoft 365 Copilot' -CopilotApps 'Teams; Word' -MailboxLocation 'OnPremises')
+                (New-HeatmapUserRow -Upn 'cp2@c.com' -Name 'Cp Two' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'Microsoft 365 Copilot' -CopilotApps 'Teams' -MailboxLocation 'Cloud')
+            )
+            $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-mbx-note')
+            $html | Should -Match '"MbxLoc":"OnPremises"'
+            $html | Should -Match 'no Exchange Online mailbox -- Copilot in Outlook and mail/calendar grounding'
+            $html | Should -Match 'provisioned or migrated to Exchange Online'
+        }
+
+        It 'Both no-mailbox features are actually SPLICED into their render sites (computed-but-unused guard)' {
+            # Every other test in this Context matches static literals in the emitted source, so
+            # all of them would still pass if noMbxNote/mbxBadge were computed and then never
+            # concatenated -- the strings would sit in the page as dead code and nothing would
+            # render. These two pins are the only assertions that the values reach the DOM.
+            # Both were mutation-verified: deleting the '+ noMbxNote' / '+ mbxBadge' token reds
+            # exactly this test and nothing else.
+            $rows = @(
+                (New-HeatmapUserRow -Upn 'cp5@c.com' -Name 'Cp Five' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'Microsoft 365 Copilot' -CopilotApps 'Teams' -MailboxLocation 'OnPremises')
+            )
+            $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-mbx-splice')
+            $html | Should -Match '\+ rowsHtml\s*\r?\n\s*\+ noMbxNote' -Because 'the aggregate note must be concatenated into the App Penetration card, not merely computed'
+            $html | Should -Match 'admBadge\(u\.AdminPriv\) \+ mbxBadge' -Because 'the badge must be spliced into the gap-modal name cell, not merely computed'
+        }
+
+        It 'The badge tooltip carries the same counterweight as the aggregate note, escHtml-wrapped' {
+            # PR #129 is explicit that the licence is NOT wasted, so neither surface may state the
+            # limitation without the "Copilot still works on other cloud content" counterweight.
+            # escHtml matches the adjacent admBadge idiom (zero functional change on a static
+            # literal, but the next editor who parameterises this text inherits the guard).
+            $rows = @(
+                (New-HeatmapUserRow -Upn 'cp6@c.com' -Name 'Cp Six' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'Microsoft 365 Copilot' -CopilotApps 'Teams' -MailboxLocation 'None')
+            )
+            $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-mbx-tooltip')
+            $html | Should -Match "data-tip=\`"' \+ escHtml\('No Exchange Online mailbox" -Because 'the badge tooltip must go through escHtml like admBadge does'
+            $html | Should -Match 'Copilot still works on other cloud content for this user\.'   -Because 'the badge must not state the limitation without the counterweight'
+            $html | Should -Match 'Copilot still works on other cloud content for these users\.' -Because 'the aggregate note keeps its own plural counterweight'
+        }
+
+        It 'Unknown mailbox location does NOT trigger the note (unmeasured is not a finding)' {
+            $rows = @(
+                (New-HeatmapUserRow -Upn 'cp3@c.com' -Name 'Cp Three' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'Microsoft 365 Copilot' -CopilotApps 'Teams' -MailboxLocation 'Unknown')
+            )
+            $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-mbx-unknown')
+            $html | Should -Match '"MbxLoc":"Unknown"'
+            # The JS gate must name exactly the two no-mailbox states:
+            $html | Should -Match "MbxLoc === 'OnPremises' \|\| u\.MbxLoc === 'None'"
+        }
+
+        It 'A CSV without the Mailbox Location column still renders (property-guard back-compat)' {
+            $rows = @(
+                (New-HeatmapUserRow -Upn 'cp4@c.com' -Name 'Cp Four' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'Microsoft 365 Copilot' -CopilotApps 'Teams')
+            ) | Select-Object -Property * -ExcludeProperty 'Mailbox Location'
+            $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-mbx-legacy')
+            $html | Should -Match '"MbxLoc":""'
+        }
+
+        It 'A PURE Copilot-Active holder is absent from USERS but STILL present in CP_HOLDERS' {
+            # Regression pin for the presentation move: $assessableRows drops pure Copilot-Active
+            # rows from USERS on purpose, while $copilotHolders/$cpHolderJs must keep iterating
+            # raw $rows. A future "make these two consistent" edit would silently erase this
+            # population from the entire Copilot Adoption tab -- reach counts, app-gap lists and
+            # the new no-mailbox note all read CP_HOLDERS.
+            $rows = @(
+                (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '10')
+                (New-HeatmapUserRow -Upn 'pure@c.com' -Name 'Pure' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Savings '0' -CompCost '0' -Licenses 'Microsoft 365 Copilot' -CopilotApps 'Teams' -MailboxLocation 'None')
+            )
+            $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-holders-keep-pure')
+            $usersLine     = ($html -split "`n" | Where-Object { $_ -match '^const USERS' } | Select-Object -First 1)
+            $cpHoldersLine = ($html -split "`n" | Where-Object { $_ -match '^const CP_HOLDERS' } | Select-Object -First 1)
+            $usersLine     | Should -Not -BeNullOrEmpty
+            $cpHoldersLine | Should -Not -BeNullOrEmpty
+            $usersLine     | Should -Not -Match 'pure@c\.com' -Because 'a pure Copilot-Active row stays out of the assessment views'
+            $cpHoldersLine | Should -Match 'pure@c\.com'      -Because 'CP_HOLDERS must keep iterating raw $rows, or the Copilot tab loses this holder entirely'
+            $cpHoldersLine | Should -Match '"MbxLoc":"None"'  -Because 'the no-mailbox signal has to survive for exactly the rows the assessment views dropped'
+        }
+    }
 }
 
 Describe 'M365-Heatmap.ps1 -- Parse-Decimal negative-European handling (audit #10)' {
@@ -757,28 +1029,43 @@ Describe 'M365-Heatmap.ps1 -- subscription alerts (no fabricated day counts, Loc
     }
 }
 
-Describe 'M365-Heatmap.ps1 -- Copilot Active assessment card (rendered, not skipped)' {
+Describe 'M365-Heatmap.ps1 -- Copilot Active assessment card (primary renders, secondary moves to the Copilot tab)' {
     # The render layer used to special-case COPILOT_ACTIVE segments away in formatRec
     # ("informational, no card needed"), which left a PURE Copilot-Active user with a
     # blank assessment pane: the raw rec text is non-empty, so the 'No assessment text
     # available' fallback never fired either -- the pane just rendered an empty list.
     # The scenario text ("active in: Teams, Word") is exactly what a consultant wants
     # visible on that user, so the segment must render as a normal tag card.
-    It 'formatRec must not skip COPILOT_ACTIVE segments' {
+    It 'formatRec skips a COPILOT_ACTIVE segment only when it is NOT the primary one' {
+        # REBASELINED 2026-07-28: non-primary COPILOT_ACTIVE segments now render on the Copilot
+        # Adoption tab instead of the assessment card. The primary position (i === 0) still
+        # renders -- sole-tag pure rows never reach a card at all (heatmap: filtered from USERS;
+        # remediation: no package membership without money), so the historical blank-pane
+        # regression this test guarded cannot recur.
         $rows = @(
             (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' `
                 -Recommendation 'Microsoft 365 Copilot license assigned, active in: Teams, Word. Monitor adoption depth for ROI.' `
                 -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
         )
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-card')
+        # The skip must be CONDITIONAL: the old unconditional form blanked the primary card too.
         $html | Should -Not -BeLike "*if (tag === 'COPILOT_ACTIVE') return*"
+        $html | Should -BeLike "*if (tag === 'COPILOT_ACTIVE' && i > 0 && parts.length > 1) return null;*"
     }
 
     It 'Carries the Copilot Active rec text and tag label so the rendered card has content' {
+        # REBASELINED 2026-07-28 (Copilot-Active presentation move): the fixture row now carries
+        # secondary money. A PURE Copilot-Active row (savings 0, compliance 0) no longer reaches
+        # the assessment views at all -- it renders on the Copilot Adoption tab -- so pinning the
+        # blank-pane fix on a pure row would pin a card that is deliberately absent. The invariant
+        # under test is unchanged and still load-bearing: whenever a COPILOT_ACTIVE segment DOES
+        # render, it must carry its text and tag label rather than be special-cased into an empty
+        # pane. The pure-row exclusion itself is pinned in the KPI Describe's presentation-move
+        # Context; the sibling source-level assertion above still guards formatRec directly.
         $rows = @(
-            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' `
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE;DEFENDER_OVERLAP' `
                 -Recommendation 'Microsoft 365 Copilot license assigned, active in: Teams, Word. Monitor adoption depth for ROI.' `
-                -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
+                -Savings '234' -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
         )
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-card-body')
         $html | Should -BeLike '*Monitor adoption depth for ROI*'
@@ -1464,7 +1751,11 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'kpi-actionable-label')
         $html | Should -Match '<div class="label">With Actionable Findings</div>'
         $html | Should -Not -Match '<div class="label">With Assessments</div>' -Because 'the ambiguous label must not come back'
-        $html | Should -Match 'All Users with Assessments' -Because 'the tab heading is the deliberately wider count and stays as-is'
+        # REBASELINED 2026-07-28 (Copilot-Active presentation move): pure Copilot-Active rows
+        # now leave the by-user view entirely, so the tab count EQUALS the KPI and the
+        # deliberately-wider heading is retired. The label assertion above is unchanged.
+        $html | Should -Match 'Users with Actionable Findings'
+        $html | Should -Not -Match 'All Users with Assessments'
     }
 
     It 'The Assessment Guide explains the confidence chips, using the same CSS classes the user table renders' {
