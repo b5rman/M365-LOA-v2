@@ -54,3 +54,29 @@ Import-Module '__MODPATH__' -DisableNameChecking -WarningAction SilentlyContinue
         }
     }
 }
+
+Describe 'Resolve-SkuCanonical' {
+    It 'resolves a known alias to its canonical base' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            Resolve-SkuCanonical -Held 'MICROSOFT365_E3' -SkuData $Sku | Should -Be 'SPE_E3'
+            Resolve-SkuCanonical -Held 'M365_F1_COMM'    -SkuData $Sku | Should -Be 'M365_F1'
+            Resolve-SkuCanonical -Held 'Office_365_E3_(no_Teams)' -SkuData $Sku | Should -Be 'ENTERPRISEPACK'
+        }
+    }
+
+    It 'returns the held partnumber unchanged when no alias exists' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            Resolve-SkuCanonical -Held 'SPE_E3' -SkuData $Sku | Should -Be 'SPE_E3'
+            Resolve-SkuCanonical -Held 'NOT_A_REAL_SKU' -SkuData $Sku | Should -Be 'NOT_A_REAL_SKU'
+        }
+    }
+
+    It 'is null-safe when SkuData or its alias map is absent' {
+        InModuleScope TargetLicense {
+            Resolve-SkuCanonical -Held 'SPE_E3' -SkuData $null | Should -Be 'SPE_E3'
+            Resolve-SkuCanonical -Held 'SPE_E3' -SkuData @{} | Should -Be 'SPE_E3'
+        }
+    }
+}

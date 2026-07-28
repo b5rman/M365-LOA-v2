@@ -14,4 +14,18 @@ if (-not (Get-Command Get-SkuMonthlyPrice -ErrorAction SilentlyContinue)) {
 # Defined ONCE here; Get-TargetLicenseAggregate (T2b) references this constant, never redeclares it.
 $script:TargetLicenseDisclaimer = 'Base-license view only. Figures on this tab are the cost of each user''s primary base suite (or base Exchange), not the full license stack. Do not add these totals to the plan''s Optimization Potential -- that total already includes add-on reclaims, account removals, pool waste, and many of the same base moves under Committed. Committed = base moves this plan already packages; Additional = usage-based base candidates not yet in a package (review before acting).'
 
+# Resolves a held partnumber to its canonical base via SkuData.PlanCapabilityAliases
+# (e.g. MICROSOFT365_E3 -> SPE_E3, Office_365_E3_(no_Teams) -> ENTERPRISEPACK), so every
+# EEA / no-Teams / HUB / COMM spelling collapses onto the base this module reasons about.
+# Same defensive ContainsKey idiom as Helpers' Get-TenantFamilyInfo: an absent SkuData or
+# alias map returns the held partnumber unchanged rather than throwing.
+function Resolve-SkuCanonical {
+    param([string]$Held, $SkuData)
+    if ($null -ne $SkuData -and $SkuData.ContainsKey('PlanCapabilityAliases') -and
+        $SkuData.PlanCapabilityAliases.ContainsKey($Held)) {
+        return [string]$SkuData.PlanCapabilityAliases[$Held]
+    }
+    return $Held
+}
+
 Export-ModuleMember -Function @()
