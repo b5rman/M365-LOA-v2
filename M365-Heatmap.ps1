@@ -678,7 +678,13 @@ foreach ($cat in $liveCategories) {
             Label  = $cat
             Desc   = if ($_autoTileDesc.ContainsKey($cat)) { $_autoTileDesc[$cat] } else { 'Auto-detected category' }
             CatKey = '^' + [regex]::Escape($cat) + '$'
-            TagKey = @(if ($_catToFirstTags.ContainsKey($cat)) { $_catToFirstTags[$cat] })
+            # COPILOT_ACTIVE is withheld from every auto-tile's TagKey (in practice only the
+            # 'Copilot Active' tile, the one category it can lead): secondary carriers render on
+            # the Copilot Adoption tab, not here (presentation decision 2026-07-28), while the
+            # money-carrying Copilot-Active-PRIMARY rows stay via CatKey for traceability
+            # (audit #4/gap6). Empty TagKey => showTileModal's tag leg falls away => the
+            # drill-down is primary-only too, so badge and drill-down cannot disagree.
+            TagKey = @(if ($_catToFirstTags.ContainsKey($cat)) { $_catToFirstTags[$cat] | Where-Object { $_ -ne 'COPILOT_ACTIVE' } })
             Color  = $_tierColor[$autoTier]
             Tier   = $autoTier
         }
@@ -696,6 +702,11 @@ $_claimedTags = [System.Collections.Generic.HashSet[string]]::new([StringCompare
 foreach ($def in $tileDefs) {
     if ($def.PSObject.Properties['TagKey']) { foreach ($_t in @($def.TagKey)) { [void]$_claimedTags.Add($_t) } }
 }
+# Pre-claimed so the loop below neither re-attaches COPILOT_ACTIVE to the 'Copilot Active' tile
+# (its label matches the tag's display label, which would silently undo the primary-only rule
+# above) nor spawns a standalone secondary-carrier tag-tile for it. With no primary carriers the
+# tile is simply absent -- that population belongs to the Copilot Adoption tab.
+[void]$_claimedTags.Add('COPILOT_ACTIVE')
 foreach ($_tag in ($_tagToRows.Keys | Sort-Object)) {
     if ($_claimedTags.Contains($_tag)) { continue }
     $_lbl = if ($_tagDisplayMap.ContainsKey($_tag)) { $_tagDisplayMap[$_tag] } else { $_tag }

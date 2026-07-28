@@ -271,6 +271,54 @@ Describe 'M365-Heatmap.ps1 -- KPI reconciliation (audit #4 / crit gap 6)' {
             $usersLine | Should -Match 'COPILOT_ACTIVE'
         }
 
+        It 'Copilot Active TILE counts PRIMARY carriers only -- badge, drill-down and SKU view agree' {
+            # Third surface of the same presentation decision: the tile's only remaining job is
+            # being the traceability home for money-carrying Copilot-Active-PRIMARY rows
+            # (audit #4/gap6). A secondary carrier's Copilot signal belongs on the Copilot
+            # Adoption tab, and it is already counted under its OWN primary tile -- counting it
+            # here too made the tile disagree with both the chip list and the SKU-modal view.
+            $rows = @(
+                (New-HeatmapUserRow -Upn 'mixed@c.com' -Name 'Mixed' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE;DEFENDER_OVERLAP' -Savings '234' -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
+                (New-HeatmapUserRow -Upn 'sec@c.com'   -Name 'Sec'   -Category 'Suite Inversion' -AllTags 'SUITE_INVERSION;COPILOT_ACTIVE' -Savings '50'  -Licenses 'Office 365 E3; Microsoft 365 Copilot')
+                (New-HeatmapUserRow -Upn 'pure@c.com'  -Name 'Pure'  -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Savings '0' -CompCost '0' -Licenses 'Microsoft 365 Copilot')
+            )
+            $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-tile-primary-only')
+            $tiles = ([regex]::Match($html, 'const TILES\s*=\s*(\[.*?\]);')).Groups[1].Value | ConvertFrom-Json
+            $cpTile = $tiles | Where-Object { $_.label -eq 'Copilot Active' } | Select-Object -First 1
+            $cpTile | Should -Not -BeNullOrEmpty
+            $cpTile.users | Should -Be 1 -Because 'only the Copilot-Active-PRIMARY money carrier belongs to this tile'
+
+            # The mechanism: an empty tags array makes showTileModal's tag leg fall away
+            # (tileTags = (t.tags && t.tags.length) ? t.tags : null), so the drill-down is
+            # primary-only too and structurally cannot exceed the badge.
+            @($cpTile.tags).Count | Should -Be 0 -Because 'the tile must carry no TagKey, or the tag-tile loop re-attached COPILOT_ACTIVE'
+
+            # Drill-down parity: USERS rows this tile can list == the badge.
+            $users = ([regex]::Match($html, 'const USERS\s*=\s*(\[.*?\]);')).Groups[1].Value | ConvertFrom-Json
+            @($users | Where-Object { $_.Category -eq 'Copilot Active' }).Count | Should -Be 1
+
+            # The secondary carrier is not lost -- it counts under its own primary tile.
+            $siTile = $tiles | Where-Object { $_.label -eq 'Suite Inversion' } | Select-Object -First 1
+            $siTile | Should -Not -BeNullOrEmpty
+            $siTile.users | Should -Be 1 -Because 'the secondary Copilot carrier is counted where its primary finding lives'
+        }
+
+        It 'A tenant whose only Copilot signal is SECONDARY produces no Copilot Active tile' {
+            # Boundary introduced by pre-claiming COPILOT_ACTIVE: with no primary carrier there is
+            # no auto-tile (liveCategories is primary-only) AND no secondary-carrier tag-tile.
+            # That population is not lost -- it is counted under its own primary tile and shown on
+            # the Copilot Adoption tab. Pinned because it exercises the tile-generation path where
+            # the tag is claimed but no tile ever claims it.
+            $rows = @(
+                (New-HeatmapUserRow -Upn 'sec@c.com' -Name 'Sec' -Category 'Suite Inversion' -AllTags 'SUITE_INVERSION;COPILOT_ACTIVE' -Savings '50' -Licenses 'Office 365 E3; Microsoft 365 Copilot')
+            )
+            $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-tile-secondary-only')
+            $tiles = ([regex]::Match($html, 'const TILES\s*=\s*(\[.*?\]);')).Groups[1].Value | ConvertFrom-Json
+            @($tiles | Where-Object { $_.label -eq 'Copilot Active' }).Count | Should -Be 0
+            $siTile = $tiles | Where-Object { $_.label -eq 'Suite Inversion' } | Select-Object -First 1
+            $siTile.users | Should -Be 1 -Because 'the carrier is counted under its own primary finding'
+        }
+
         It 'formatRec skips a NON-PRIMARY COPILOT_ACTIVE segment but keeps the primary position (both renderers)' {
             foreach ($src in @("$PSScriptRoot\..\M365-Heatmap.ps1", "$PSScriptRoot\..\M365-RemediationPlan.ps1")) {
                 $raw = Get-Content $src -Raw
