@@ -150,4 +150,105 @@ function Get-ResolvedSkuPrice {
     return [pscustomobject]@{ MonthlyEUR = [decimal]0; Priced = $false }
 }
 
+# -- LicenseOptimization CSV cell readers --------------------------------------------------------
+# Every usage signal this module reasons about arrives as a CSV string, so the readers below are the
+# single place that turns a cell into a typed value. StrictMode-safe by construction: Import-Csv only
+# materialises the columns present in the header, so an older run's CSV genuinely lacks properties a
+# newer consumer asks for, and $Row.Missing would throw under Set-StrictMode -Version Latest.
+function Get-TlCell {
+    param([object]$Row, [string]$Name)
+    if ($null -eq $Row) { return '' }
+    $p = $Row.PSObject.Properties[$Name]
+    if ($null -eq $p) { return '' }
+    $v = $p.Value
+    if ($null -eq $v) { return '' }
+    return [string]$v
+}
+
+# Build-UserRow writes boolean-ish columns as 'Yes'/'No'; 'true'/'1'/'y' are accepted so a
+# hand-built or re-exported row is read the same way. Anything else (including '') is false.
+function Test-TlFlag {
+    param([string]$Value)
+    return ((('' + $Value).Trim().ToLowerInvariant()) -in @('yes', 'true', '1', 'y'))
+}
+
+# COALESCING numeric read: blank / absent / unparseable all return 0. That contract is correct ONLY
+# where a blank genuinely means "nothing to add" (arithmetic accumulation). It must NEVER gate a
+# tier decision -- a blank 'Mailbox Size (MB)' alongside the MailboxUsage token in 'Missing Data
+# Sources' is UNMEASURED, not a measured zero, and reading it as 0 would certify a downgrade on data
+# the audit never collected. Parsing is InvariantCulture and never throws (the CSV is written
+# invariant; a stray currency/space character is stripped rather than aborting the row).
+function Get-TlNumber {
+    param([string]$Value)
+    $v = ('' + $Value).Trim()
+    if (-not $v) { return [decimal]0 }
+    $v = $v -replace '[^0-9,.\-]', ''
+    if (-not $v) { return [decimal]0 }
+    $d = [decimal]0
+    if ([decimal]::TryParse($v, [System.Globalization.NumberStyles]::Number,
+            [System.Globalization.CultureInfo]::InvariantCulture, [ref]$d)) { return $d }
+    return [decimal]0
+}
+
+# Sections 2.1 / 2.2 / 2.6 -- the usage-derived tier a user's measured behaviour supports, expressed
+# in the SAME family as the licence they already hold. Three rules constrain the answer:
+#   * family labelling -- a Business holder is answered on the Business ladder, an Enterprise holder
+#     on the Enterprise one, so the caller never has to translate a rung across families;
+#   * right-size-only -- the result is never at or above the current tier's rank. This view exists to
+#     surface base-licence reductions, so heavier-than-current usage collapses back to current rather
+#     than reading as an upsell the customer never asked to be sold;
+#   * honesty guards -- a litigation hold or an active archive removes every sub-E3 rung from the
+#     ladder ($script:TlHoldBlockedTiers), because those tiers carry no hold/archive entitlement.
+#     The user keeps their current tier and the blocking fact travels with the answer in BlockReason.
+# There is deliberately no Business-E5 rung: heavy usage on a Business holder caps at their current
+# Business tier instead of crossing into Enterprise E5.
+function Get-UsageBaseTier {
+    param([object]$UserRow, [string]$CurrentTier, $SkuData)
+
+    $usesDesktop = Test-TlFlag (Get-TlCell $UserRow 'Uses Desktop Apps')
+    $mailboxMB = Get-TlNumber (Get-TlCell $UserRow 'Mailbox Size (MB)')
+    $teams = (Get-TlNumber (Get-TlCell $UserRow 'Teams: Team Chat')) +
+             (Get-TlNumber (Get-TlCell $UserRow 'Teams: Private Chat')) +
+             (Get-TlNumber (Get-TlCell $UserRow 'Teams: Calls')) +
+             (Get-TlNumber (Get-TlCell $UserRow 'Teams: Meetings')) +
+             (Get-TlNumber (Get-TlCell $UserRow 'Teams: Meetings Organized'))
+    $email = (Get-TlNumber (Get-TlCell $UserRow 'Exchange: Sent')) +
+             (Get-TlNumber (Get-TlCell $UserRow 'Exchange: Received'))
+    $hold = Test-TlFlag (Get-TlCell $UserRow 'Litigation Hold')
+    $archive = (Test-TlFlag (Get-TlCell $UserRow 'Has Archive Mailbox')) -or
+               ((Get-TlCell $UserRow 'Archive Status') -match '(?i)active')
+
+    $family = if ($CurrentTier -in @('BusinessPremium', 'BusinessStandard', 'BusinessBasic')) { 'Business' } else { 'Enterprise' }
+    $teamsPos = if ($teams -gt 0) { 'WithTeams' } else { 'NoTeams' }
+
+    if ($usesDesktop) {
+        if ($CurrentTier -in @('E5', 'BusinessPremium')) {
+            $tier = $CurrentTier   # ceiling: desktop alone never downsizes an E5/BP holder, and never upsells a Business holder to E5
+        } else {
+            $tier = if ($family -eq 'Business') { 'BusinessStandard' } else { 'E3' }
+        }
+    } elseif ($mailboxMB -ge 2048) {
+        $tier = if ($family -eq 'Business') { 'BusinessBasic' } else { 'E1' }
+    } elseif ($mailboxMB -lt 50 -and $email -le 0) {
+        # PRE-FOLD F1 GATE -- Task 13b REPLACES this line with 080:198 parity (B1).
+        $tier = 'F1'
+    } else {
+        $tier = 'F3'
+    }
+
+    $blocked = $false; $reason = ''
+    if (($hold -or $archive) -and ($script:TlHoldBlockedTiers -contains $tier)) {
+        $blocked = $true
+        $reason = 'litigation hold or active archive present -- sub-E3 downgrade blocked, keep current and review'
+        $tier = $CurrentTier
+    }
+
+    # Right-size-only: never target a tier at or above the current tier's rank.
+    $curRank = if ($script:TlTierRank.ContainsKey($CurrentTier)) { $script:TlTierRank[$CurrentTier] } else { 0 }
+    $tgtRank = if ($script:TlTierRank.ContainsKey($tier)) { $script:TlTierRank[$tier] } else { 0 }
+    if ($tgtRank -ge $curRank) { $tier = $CurrentTier }
+
+    return [pscustomobject]@{ Tier = $tier; Teams = $teamsPos; Blocked = $blocked; BlockReason = $reason }
+}
+
 Export-ModuleMember -Function @()

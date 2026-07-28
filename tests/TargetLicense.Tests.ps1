@@ -257,3 +257,72 @@ Describe 'Get-ResolvedSkuPrice' {
         }
     }
 }
+
+Describe 'Get-UsageBaseTier (golden synthetic rows)' {
+    It 'web-only + small mailbox + zero Teams -> F3 / NoTeams (right-sized under an E1 holder)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $row = [pscustomobject]@{ 'Uses Desktop Apps'=''; 'Mailbox Size (MB)'='1229'; 'Litigation Hold'='No'
+                'Has Archive Mailbox'=''; 'Archive Status'=''; 'Teams: Team Chat'='0'; 'Teams: Private Chat'='0'
+                'Teams: Calls'='0'; 'Teams: Meetings'='0'; 'Teams: Meetings Organized'='0'; 'Exchange: Sent'='4'; 'Exchange: Received'='30' }
+            $u = Get-UsageBaseTier -UserRow $row -CurrentTier 'E1' -SkuData $Sku
+            $u.Tier | Should -Be 'F3'; $u.Teams | Should -Be 'NoTeams'; $u.Blocked | Should -BeFalse
+        }
+    }
+    It 'no mailbox + no email -> F1' {
+        # TASK 13b REBASELINES THIS PIN (the one sanctioned rebaseline of the accuracy fold): the row
+        # carries no OneDrive/SharePoint columns, so under R1 it cannot certify the zero-OD/zero-SP
+        # conjuncts B1 requires -> it stops resolving to F1. Leave it as-is here; 13b rewrites it.
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $row = [pscustomobject]@{ 'Uses Desktop Apps'=''; 'Mailbox Size (MB)'='0'; 'Teams: Calls'='0'
+                'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+            (Get-UsageBaseTier -UserRow $row -CurrentTier 'E3' -SkuData $Sku).Tier | Should -Be 'F1'
+        }
+    }
+    It 'uses desktop Office -> floors at E3 (Enterprise)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $row = [pscustomobject]@{ 'Uses Desktop Apps'='Yes'; 'Mailbox Size (MB)'='500'; 'Teams: Calls'='9' }
+            (Get-UsageBaseTier -UserRow $row -CurrentTier 'E5' -SkuData $Sku).Tier | Should -Be 'E5'  # E5 ceiling kept
+            (Get-UsageBaseTier -UserRow $row -CurrentTier 'E3' -SkuData $Sku).Tier | Should -Be 'E3'
+        }
+    }
+    It 'litigation hold blocks a sub-E3 downgrade and keeps current with a reason' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $row = [pscustomobject]@{ 'Uses Desktop Apps'=''; 'Mailbox Size (MB)'='500'; 'Litigation Hold'='Yes'
+                'Teams: Calls'='0'; 'Exchange: Sent'='2'; 'Exchange: Received'='9' }
+            $u = Get-UsageBaseTier -UserRow $row -CurrentTier 'E3' -SkuData $Sku
+            $u.Tier | Should -Be 'E3'; $u.Blocked | Should -BeTrue; $u.BlockReason | Should -Match 'hold'
+        }
+    }
+    It 'right-size-only: usage above current never upsells (heavy E1 user stays E1)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $row = [pscustomobject]@{ 'Uses Desktop Apps'='Yes'; 'Mailbox Size (MB)'='5000'; 'Teams: Calls'='40' }
+            # desktop would imply E3 (rank 50) but current is E1 (rank 40) -> cap to E1
+            (Get-UsageBaseTier -UserRow $row -CurrentTier 'E1' -SkuData $Sku).Tier | Should -Be 'E1'
+        }
+    }
+    It 'infers Business family from CurrentTier and returns Business labels' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $row = [pscustomobject]@{ 'Uses Desktop Apps'=''; 'Mailbox Size (MB)'='4000'; 'Teams: Calls'='5' }
+            (Get-UsageBaseTier -UserRow $row -CurrentTier 'BusinessStandard' -SkuData $Sku).Tier | Should -Be 'BusinessBasic'
+        }
+    }
+    It 'never upsells a Business holder to Enterprise E5 (no Business E5 rung -- spec section 2.2 / testing list)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            # Heavy usage on a Business Premium/Standard holder must cap within the Business ladder
+            # (or keep current) -- the ladder has no Business-E5 rung, so no Enterprise E5 upsell.
+            $heavy = [pscustomobject]@{ 'Uses Desktop Apps'='Yes'; 'Mailbox Size (MB)'='90000'; 'Teams: Team Chat'='500'; 'Teams: Meetings'='200' }
+            $bp = Get-UsageBaseTier -UserRow $heavy -CurrentTier 'BusinessPremium' -SkuData $Sku
+            $bp.Tier | Should -Be 'BusinessPremium'          # capped at current (ceiling), never E5
+            $bp.Tier | Should -Not -BeIn @('E5','SPE_E5','ENTERPRISEPREMIUM')
+            $bs = Get-UsageBaseTier -UserRow $heavy -CurrentTier 'BusinessStandard' -SkuData $Sku
+            $bs.Tier | Should -Not -BeIn @('E5','E3','SPE_E5','ENTERPRISEPREMIUM','ENTERPRISEPACK')  # stays within Business ladder
+        }
+    }
+}
