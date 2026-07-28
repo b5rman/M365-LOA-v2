@@ -84,18 +84,16 @@
         }
 
         # -- Storage gate: F3/F1 cap BOTH mailbox and OneDrive at the 2 GB kiosk ceiling. A user over
-        #    either ceiling is not a kiosk candidate -- surface as a blocked Review/Savings=0 naming
-        #    the storage blocker (080 GUARD4 pattern, emitted rather than silently returned). --
+        #    either ceiling is not a kiosk candidate. SILENT since the 2026-07-27 deliverable review
+        #    (Bruno, run 20260727_222321): the Review/0 card this used to emit said only "F3 is not
+        #    viable here" -- a non-finding with nothing to act on -- and its "covered by a separate
+        #    assessment" claim was false on Enterprise tenants (190's E1_TO_BASIC is seat-gated off,
+        #    so no other assessment fires). Deliberately reverses the PR #111 blocked-cases-stay-
+        #    visible convention for this branch; the SP-activity hedge and the RC2 size hedge below
+        #    keep their cards (both are actionable review cards, not non-findings). --
         if (($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 2048) -or
             ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 2048)) {
-            $sizeParts = [System.Collections.Generic.List[string]]::new()
-            if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 2048) { [void]$sizeParts.Add("mailbox $($ctx.MailboxSizeMB) MB") }
-            if ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 2048) { [void]$sizeParts.Add("OneDrive $($ctx.ODStorageMB) MB") }
-            $rec = [Recommendation]::new()
-            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) and uses web/mobile apps only, but $($sizeParts -join ' and ') exceeds the 2 GB Frontline kiosk ceiling. A Frontline (F3/F1) downgrade is not a viable target here on storage grounds; a same-tier or Business Basic option may be a better fit and is covered by a separate assessment."
-            $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
-            $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku) }
-            return $rec
+            return $null
         }
 
         # -- F1 vs F3 target selection (mirrors 080:70-76). F1 has NO mailbox rights, so it is only
@@ -109,15 +107,13 @@
         $targetPrice = Get-SkuMonthlyPrice $targetSku
         $delta       = [math]::Round(($sourcePrice - $targetPrice) * 12, 2)
 
-        # -- Price guard (per-candidate): unpriced target or non-positive delta -> Review/Savings=0
-        #    naming the target, never a negative or zero-saving money figure (mirrors 080 $netSave<=0
-        #    and 265 $annualSave<=0; also clamps the no-Teams price-inversion case). --
+        # -- Price guard (per-candidate): unpriced target or non-positive delta (incl. the no-Teams
+        #    price-inversion case). SILENT since the 2026-07-27 deliverable review, same reasoning
+        #    as the storage gate above: "the downgrade we didn't propose wouldn't save money" is a
+        #    non-finding with nothing to act on. The guard itself still prevents a negative or
+        #    zero-saving money figure from ever booking (mirrors 080 $netSave<=0 / 265). --
         if ($targetPrice -le 0 -or $delta -le 0) {
-            $rec = [Recommendation]::new()
-            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) and uses web/mobile apps only. $targetName would match that usage profile, but at current pricing it does not book a saving over the held plan -- review the price delta before considering any change."
-            $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
-            $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku) }
-            return $rec
+            return $null
         }
 
         # -- Benign activity context (SPTotal deliberately excluded -- when >0 it is the BLOCKING

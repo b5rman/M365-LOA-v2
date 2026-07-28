@@ -3095,7 +3095,13 @@ function Get-UnlicensedOneDriveRetentionFact {
         first). Returned as a composable fragment: no leading space, no trailing period.
         Rates are Microsoft USD list prices -- do not convert to EUR.
     #>
-    return "an unlicensed OneDrive becomes read-only at 60 days and is archived at 93 days; retaining the archive is billed at Microsoft's pay-as-you-go rate (USD 0.05/GB/month, plus USD 0.60/GB to reactivate); without unlicensed-account billing enabled, the content is eventually deleted"
+    # 2026-07-27 deliverable review (Bruno): USD rates deliberately dropped from this
+    # fragment -- on a removal card the callout's job is "back up first, these are the
+    # deadlines", and USD list prices in an otherwise all-EUR report read as a glitch.
+    # The rates live on in 155-UnlicensedData's own inline prose (the card actually about
+    # orphaned-data economics). Still ONE sentence by contract: the callout renderer
+    # ejects exactly one sentence, so no internal [.!?] boundary is allowed.
+    return "an unlicensed OneDrive is read-only after 60 days, archived at 93, and eventually deleted unless pay-as-you-go retention billing is enabled"
 }
 
 function Test-FullCostRemovalClaimed {

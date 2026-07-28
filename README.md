@@ -616,7 +616,27 @@ App registration\
 
 ## Version
 
-Current: **v0.9.95**
+Current: **v0.9.96**
+
+### v0.9.96 -- Assessment cards read faster, and two irrelevant cards are gone
+
+A page-by-page review of the generated report flagged fourteen places where an assessment
+card made the reader work too hard. Twelve are wording: sentences that had grown into 40-70
+word run-ons -- the OneDrive data-backup callout, the duplicate-licence caution, the
+admin-account cross-references, the phone-route checks, the Copilot no-mailbox note, the
+PIM and Identity Protection findings, and the duplicate-person explainer -- now say the same
+thing in half the words, and USD storage rates no longer appear on removal cards (the
+Unlicensed Data assessment, which is about orphaned-data cost, keeps them).
+
+Two are behaviour. First, the Frontline downgrade assessment no longer emits a card whose
+only content is "the downgrade we did not propose would not work" -- a candidate blocked on
+storage or price is simply not flagged, instead of receiving a zero-value review card whose
+"covered by a separate assessment" claim was not always true. Candidates with a genuine
+question to answer (SharePoint activity, an unmeasured mailbox) keep their cards. Second,
+the Security Gap assessment stops proposing endpoint protection for accounts whose measured
+Intune device count is zero: the endpoint option becomes a verify-first note (unmanaged
+devices are invisible to Intune, so the question is redirected, not dismissed), and the
+email-side option leads. No savings or compliance figures change anywhere in this release.
 
 ### v0.9.95 -- The Frontline downgrade assessment recognises accounts without a cloud mailbox
 

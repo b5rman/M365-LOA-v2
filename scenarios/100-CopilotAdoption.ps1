@@ -136,8 +136,16 @@
                 # cannot prove on-premises hosting, since MailUser is also a cloud-native or
                 # cross-tenant-migration recipient type. Calendar is named explicitly because
                 # Learn does and readers otherwise assume mail only.
+                #
+                # 2026-07-27 deliverable review (Bruno): compressed from a NOTE callout plus a
+                # free-standing explainer bullet (~75 words saying the same thing twice) into
+                # ONE callout sentence. All three PR #129 constraints survive: location-neutral,
+                # the not-wasted counterweight ("still works on other cloud content"), and
+                # provisioned-or-migrated. Must stay ONE sentence -- the callout renderer
+                # ejects exactly one sentence, so an internal boundary would strand the rest
+                # as a plain bullet.
                 $copilotMailboxNote = if (Test-NoCloudMailbox -Ctx $ctx) {
-                    " NOTE: this account has no Exchange Online mailbox, and Microsoft supports Copilot mailbox grounding only for primary mailboxes hosted in Exchange Online -- Copilot in Outlook is unavailable to this user, and Copilot elsewhere cannot draw on their mail or calendar. Copilot continues to work outside Outlook on other cloud content, so the license is not idle, but part of what it pays for cannot be delivered until a primary mailbox is provisioned or migrated to Exchange Online."
+                    " NOTE: this account has no Exchange Online mailbox -- Copilot still works on other cloud content, but Copilot in Outlook and mail/calendar grounding stay unavailable until a primary mailbox is provisioned or migrated to Exchange Online."
                 } else { "" }
 
                 if ($copilotClaimedByNonHuman) {
