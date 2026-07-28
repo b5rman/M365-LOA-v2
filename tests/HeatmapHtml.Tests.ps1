@@ -327,6 +327,14 @@ Describe 'M365-Heatmap.ps1 -- KPI reconciliation (audit #4 / crit gap 6)' {
         }
     }
 
+    It 'Count-only tile modals carry a top-of-table disclosure (Stale Sign-In modal fix)' {
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '10')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-countonly-note')
+        $html | Should -Match 'books no savings of its own -- the amounts in the Savings/yr column belong to each user''s other findings'
+        # The note must be gated on t.countOnly, not unconditional:
+        $html | Should -Match 't\.countOnly\s*\?'
+    }
+
     It 'Header date shows month + year only, no day-of-month (Bruno, 2026-07-16: "15 Jul 2026" -> "July 2026")' {
         $rows = @((New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500'))
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'header-date')

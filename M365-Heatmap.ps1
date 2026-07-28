@@ -2954,6 +2954,15 @@ function showTileModal(idx) {
     const { firstTag, route } = routeOf(u);
     return firstTag !== 'COPILOT_WATCHLIST' && route !== 'savings' && u.Savings > 0;
   });
+  // Count-only tiles (PS side :819 -- money was suppressed by the route gate AND this tile
+  // books none of its own) show a dash on the card while the rows below carry real euro
+  // figures earned by each user's OTHER findings. The footer above answers the same question
+  // but only AFTER every row, so on a long list the reader hits the numbers first. This says
+  // it up front. Deliberately scoped to countOnly: on a savings-route tile the column IS the
+  // tile's own money, and this note would be false.
+  const countOnlyNote = t.countOnly
+    ? `<div style="margin:4px 0 12px;padding:8px 10px;background:rgba(106,106,142,.10);border-left:3px solid var(--text-dim);font-size:12px;color:var(--text-secondary)">This category books no savings of its own -- the amounts in the Savings/yr column belong to each user's other findings and are already shown under those categories.</div>`
+    : '';
   const tableRows = matched.map((u, i) => {
     const savCell = isPrimaryMatch(u)
       ? fmtEur(u.Savings)
@@ -2969,6 +2978,7 @@ function showTileModal(idx) {
   }).join('');
   document.getElementById('modal-content').innerHTML = `
     <h2 style="font-size:17px;color:var(--p-teal);margin-bottom:16px">${escHtml(t.label)}</h2>
+    ${countOnlyNote}
     <table style="width:100%;border-collapse:collapse;font-size:13px">
       <thead>
         <tr style="background:var(--navy-surface);border-bottom:1px solid var(--navy-border)">
