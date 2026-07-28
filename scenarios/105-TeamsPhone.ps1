@@ -112,7 +112,7 @@
                 if ($tpDrCount -gt 0) {
                     # Direct Routing calls are self-evidence: a route IS configured and in use.
                     $tpCpAlso = if ($tpCpCount -gt 0) { " (plus $tpCpCount call$(if ($tpCpCount -eq 1) { '' } else { 's' }) in Microsoft's PSTN log)" } else { "" }
-                    $tpRouteNote = " PSTN route check: $tpDrCount Direct Routing call record$(if ($tpDrCount -eq 1) { '' } else { 's' }) for this user in the last $tpWindow days$tpCpAlso -- a PSTN route IS configured and in use (Direct Routing via the customer's own SBC)."
+                    $tpRouteNote = " PSTN route check: $tpDrCount Direct Routing call record$(if ($tpDrCount -eq 1) { '' } else { 's' }) for this user in the last $tpWindow days$tpCpAlso -- a PSTN route IS configured and in use."
                     $tpRouteAuthoritative = $true
                 } elseif ($tpCpCount -gt 0) {
                     $tpDrTail = if ($tpDrLoaded -and $tpDrComplete) {
