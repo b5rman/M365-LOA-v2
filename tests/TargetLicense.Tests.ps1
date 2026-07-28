@@ -137,3 +137,75 @@ Describe 'Get-TlBaseClassification' {
         }
     }
 }
+
+Describe 'Resolve-CurrentBaseSku (section 2.0.1 pin tests)' {
+    It 'a) drops add-ons: SPE_E3;VISIOCLIENT;Microsoft_365_Copilot -> base SPE_E3 only' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $r = Resolve-CurrentBaseSku -AssignedSkus @('SPE_E3','VISIOCLIENT','Microsoft_365_Copilot') -SkuData $Sku
+            $r.NoBase | Should -BeFalse
+            $r.BaseSku | Should -Be 'SPE_E3'; $r.Tier | Should -Be 'E3'
+            $r.MonthlyEUR | Should -Be ([decimal]39.67)
+            $r.SecondaryBaseSku | Should -Be ''
+        }
+    }
+    It 'b) suite beats EMS: ENTERPRISEPACK;EMSPREMIUM -> base ENTERPRISEPACK' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $r = Resolve-CurrentBaseSku -AssignedSkus @('ENTERPRISEPACK','EMSPREMIUM') -SkuData $Sku
+            $r.BaseSku | Should -Be 'ENTERPRISEPACK'; $r.Tier | Should -Be 'E3'; $r.SecondaryBaseSku | Should -Be ''
+        }
+    }
+    It 'c) single base: STANDARDPACK -> STANDARDPACK / E1' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            (Resolve-CurrentBaseSku -AssignedSkus @('STANDARDPACK') -SkuData $Sku).Tier | Should -Be 'E1'
+        }
+    }
+    It 'd) standalone EXO base: EXCHANGEENTERPRISE -> ExoOnly' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            (Resolve-CurrentBaseSku -AssignedSkus @('EXCHANGEENTERPRISE') -SkuData $Sku).Tier | Should -Be 'ExoOnly'
+        }
+    }
+    It 'e) alias base priced on the held row: MICROSOFT365_E3 -> tier E3, price 39.67, canonical SPE_E3' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $r = Resolve-CurrentBaseSku -AssignedSkus @('MICROSOFT365_E3') -SkuData $Sku
+            $r.BaseSku | Should -Be 'MICROSOFT365_E3'; $r.Canonical | Should -Be 'SPE_E3'
+            $r.Tier | Should -Be 'E3'; $r.MonthlyEUR | Should -Be ([decimal]39.67)
+        }
+    }
+    It 'A6) multi-base picks the single highest tier and names the secondary, never sums' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $r = Resolve-CurrentBaseSku -AssignedSkus @('STANDARDPACK','SPE_E5','VISIOCLIENT') -SkuData $Sku
+            $r.BaseSku | Should -Be 'SPE_E5'; $r.MonthlyEUR | Should -Be ([decimal]61.04)
+            $r.SecondaryBaseSku | Should -Be 'STANDARDPACK'
+        }
+    }
+    It 'returns NoBase when only add-ons are held' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $r = Resolve-CurrentBaseSku -AssignedSkus @('Microsoft_365_Copilot','VISIOCLIENT') -SkuData $Sku
+            $r.NoBase | Should -BeTrue; $r.BaseSku | Should -Be ''
+        }
+    }
+    It 'composed path: a DERIVED canonical still classifies the excluded E3 spellings as NOT base' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            # Drift guard. The design-decision-A test above hardcodes -Canonical, so a future
+            # SkuData alias-map edit (e.g. adding SPE_E3_RPA1 -> SPE_E3) could silently re-base an
+            # excluded spelling with no red test. Here the canonical is DERIVED via the resolver,
+            # exactly as Resolve-CurrentBaseSku composes the two functions internally, so the
+            # exclusion is pinned end to end for both named spellings: the Unattended one because
+            # the classifier's HELD-spelling gate catches it, the Extra-Features one because it
+            # alias-resolves to nothing and is absent from the tier map.
+            foreach ($held in @('Microsoft_365_E3_EEA_(no_Teams)_Unattended_License','Microsoft_365_E3_Extra_Features')) {
+                $canon = Resolve-SkuCanonical -Held $held -SkuData $Sku
+                (Get-TlBaseClassification -Held $held -Canonical $canon -SkuData $Sku).IsBase | Should -BeFalse
+                (Resolve-CurrentBaseSku -AssignedSkus @($held) -SkuData $Sku).NoBase | Should -BeTrue
+            }
+        }
+    }
+}

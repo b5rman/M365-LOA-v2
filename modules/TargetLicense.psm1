@@ -94,4 +94,45 @@ function Get-TlBaseClassification {
     return [pscustomobject]@{ IsBase = $isBase; Tier = $tier; Teams = $teams; Rank = $rank }
 }
 
+# Section 2.0.1 -- deterministic base isolation. Reduces a user's whole assigned stack to the ONE
+# base licence the target-licence view reasons about: add-ons (Visio/Copilot/Power BI) and identity
+# suites (EMS) are dropped by the classifier, and when a user genuinely holds two bases the higher
+# ladder rank wins outright while the loser is NAMED in SecondaryBaseSku. Base prices are never
+# summed -- this view is the cost of the primary base only, exactly as the section-3.4 disclaimer
+# states, so a double-base user must not read as one imaginary combined licence.
+function Resolve-CurrentBaseSku {
+    param([string[]]$AssignedSkus, $SkuData)
+    $bases = @()
+    foreach ($held in $AssignedSkus) {
+        $h = ([string]$held).Trim()
+        if (-not $h) { continue }
+        $canon = Resolve-SkuCanonical -Held $h -SkuData $SkuData
+        $cls = Get-TlBaseClassification -Held $h -Canonical $canon -SkuData $SkuData
+        if (-not $cls.IsBase) { continue }
+        # KEEP-IN-SYNC with Get-ResolvedSkuPrice (Task 12): held Get-SkuMonthlyPrice first;
+        # if 0 and canonical differs, second Get-SkuMonthlyPrice on canonical; both 0 -> unpriced.
+        $price = [decimal](Get-SkuMonthlyPrice $h)
+        if ($price -le 0 -and $canon -ne $h) {
+            $cp = [decimal](Get-SkuMonthlyPrice $canon)
+            if ($cp -gt 0) { $price = $cp }
+        }
+        $bases += [pscustomobject]@{ Held = $h; Canonical = $canon; Tier = $cls.Tier; Teams = $cls.Teams; Rank = $cls.Rank; Price = $price }
+    }
+    if ($bases.Count -eq 0) {
+        return [pscustomobject]@{ BaseSku = ''; Canonical = ''; MonthlyEUR = [decimal]0; Tier = ''; Teams = ''; SecondaryBaseSku = ''; NoBase = $true }
+    }
+    # Deterministic winner: highest rank, then highest held price, then lexicographic held (stable
+    # without needing Sort-Object -Stable because the final key is a total order). Never sum bases.
+    $sorted = @($bases | Sort-Object -Property `
+        @{ Expression = 'Rank'; Descending = $true }, `
+        @{ Expression = 'Price'; Descending = $true }, `
+        @{ Expression = 'Held'; Descending = $false })
+    $winner = $sorted[0]
+    $secondary = if ($sorted.Count -gt 1) { [string]$sorted[1].Held } else { '' }
+    return [pscustomobject]@{
+        BaseSku = $winner.Held; Canonical = $winner.Canonical; MonthlyEUR = [decimal]$winner.Price
+        Tier = $winner.Tier; Teams = $winner.Teams; SecondaryBaseSku = $secondary; NoBase = $false
+    }
+}
+
 Export-ModuleMember -Function @()
