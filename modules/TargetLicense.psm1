@@ -14,6 +14,39 @@ if (-not (Get-Command Get-SkuMonthlyPrice -ErrorAction SilentlyContinue)) {
 # Defined ONCE here; Get-TargetLicenseAggregate (T2b) references this constant, never redeclares it.
 $script:TargetLicenseDisclaimer = 'Base-license view only. Figures on this tab are the cost of each user''s primary base suite (or base Exchange), not the full license stack. Do not add these totals to the plan''s Optimization Potential -- that total already includes add-on reclaims, account removals, pool waste, and many of the same base moves under Committed. Committed = base moves this plan already packages; Additional = usage-based base candidates not yet in a package (review before acting).'
 
+# Ladder tier map: canonical (alias-resolved) partnumber -> tier label. Add-ons/identity suites
+# are deliberately absent -> classified NOT base (never chosen as current_base). O365_BUSINESS_PREMIUM
+# is Learn "Business Standard" prepaid naming (section 2.2.3). No-Teams position is a SEPARATE axis
+# (Test-TlNoTeams), never encoded here -- alias resolution collapses no-Teams spellings to the
+# with-Teams canonical, so tier comes from the canonical and Teams from the held spelling.
+$script:TlCanonicalTier = @{
+    'ENTERPRISEPREMIUM'        = 'E5'
+    'SPE_E5'                   = 'E5'
+    'ENTERPRISEPACK'           = 'E3'
+    'SPE_E3'                   = 'E3'
+    'STANDARDPACK'             = 'E1'
+    'SPB'                      = 'BusinessPremium'
+    'O365_BUSINESS_PREMIUM'    = 'BusinessStandard'
+    'O365_BUSINESS_ESSENTIALS' = 'BusinessBasic'
+    'DESKLESSPACK'             = 'F3'
+    'SPE_F1'                   = 'F3'
+    'M365_F1'                  = 'F1'
+    'EXCHANGESTANDARD'         = 'ExoOnly'
+    'EXCHANGEENTERPRISE'       = 'ExoOnly'
+    'EXCHANGEDESKLESS'         = 'ExoOnly'
+}
+
+# Ladder rank (higher wins the multi-base tie-break, section 2.0.1 step 6). E3/BusinessPremium share
+# a rank; E1/BusinessStandard share a rank -- matching the spec's grouped ladder.
+$script:TlTierRank = @{
+    'E5' = 60; 'E3' = 50; 'BusinessPremium' = 50; 'E1' = 40; 'BusinessStandard' = 40
+    'BusinessBasic' = 30; 'F3' = 20; 'F1' = 10; 'ExoOnly' = 5
+}
+
+# Tiers a litigation-hold / active-archive user must NOT be downgraded onto (section 2.6): E1 is
+# EXO Plan 1 (no hold), F-series are kiosk, ExoOnly-kiosk. Business Standard/Premium keep full hold.
+$script:TlHoldBlockedTiers = @('E1', 'BusinessBasic', 'F3', 'F1', 'ExoOnly')
+
 # Resolves a held partnumber to its canonical base via SkuData.PlanCapabilityAliases
 # (e.g. MICROSOFT365_E3 -> SPE_E3, Office_365_E3_(no_Teams) -> ENTERPRISEPACK), so every
 # EEA / no-Teams / HUB / COMM spelling collapses onto the base this module reasons about.
@@ -26,6 +59,39 @@ function Resolve-SkuCanonical {
         return [string]$SkuData.PlanCapabilityAliases[$Held]
     }
     return $Held
+}
+
+function Test-TlNoTeams {
+    param([string]$Held, $SkuData)
+    $norm = (('' + $Held) -replace '[_ ]', '').ToLowerInvariant()
+    if ($norm -match 'noteams' -or $norm -match 'w/oteams') { return $true }
+    $fn = ''
+    if ($null -ne $SkuData -and $SkuData.ContainsKey('FriendlyNames') -and
+        $SkuData.FriendlyNames.ContainsKey($Held)) {
+        $fn = [string]$SkuData.FriendlyNames[$Held]
+    }
+    $fnorm = (('' + $fn) -replace '[_ ]', '').ToLowerInvariant()
+    return ($fnorm -match 'noteams' -or $fnorm -match 'w/oteams')
+}
+
+function Get-TlBaseClassification {
+    param([string]$Held, [string]$Canonical, $SkuData)
+    $tier = ''
+    # Design decision A (256-ExoOnlyDowngrade precedent): the Unattended-License spelling
+    # alias-resolves to a genuine E3 base canonical, but that SKU exists for unattended Office
+    # Apps automation (RPA) whose usage is invisible to every activity report this tool collects
+    # -- so it must never be picked as a user's current_base (Task 11) or retargeted. Gated on
+    # the HELD spelling precisely because the canonical it resolves to IS a base.
+    # Microsoft_365_E3_Extra_Features needs no gate: it alias-resolves to nothing and is absent
+    # from $script:TlCanonicalTier, so the map lookup below already classifies it NOT base.
+    $isExcludedHeldSpelling = ($Held -match '(?i)unattended')
+    if (-not $isExcludedHeldSpelling -and $script:TlCanonicalTier.ContainsKey($Canonical)) {
+        $tier = $script:TlCanonicalTier[$Canonical]
+    }
+    $isBase = [bool]$tier
+    $rank = if ($tier -and $script:TlTierRank.ContainsKey($tier)) { $script:TlTierRank[$tier] } else { 0 }
+    $teams = if (Test-TlNoTeams -Held $Held -SkuData $SkuData) { 'NoTeams' } else { 'WithTeams' }
+    return [pscustomobject]@{ IsBase = $isBase; Tier = $tier; Teams = $teams; Rank = $rank }
 }
 
 Export-ModuleMember -Function @()

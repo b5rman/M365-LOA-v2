@@ -80,3 +80,60 @@ Describe 'Resolve-SkuCanonical' {
         }
     }
 }
+
+Describe 'Get-TlBaseClassification' {
+    It 'classifies with-Teams enterprise + business + frontline bases with correct tier/teams/rank' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $std = Get-TlBaseClassification -Held 'STANDARDPACK' -Canonical 'STANDARDPACK' -SkuData $Sku
+            $std.IsBase | Should -BeTrue; $std.Tier | Should -Be 'E1'; $std.Teams | Should -Be 'WithTeams'; $std.Rank | Should -Be 40
+
+            $e5 = Get-TlBaseClassification -Held 'SPE_E5' -Canonical 'SPE_E5' -SkuData $Sku
+            $e5.Tier | Should -Be 'E5'; $e5.Rank | Should -Be 60
+
+            $f3 = Get-TlBaseClassification -Held 'SPE_F1' -Canonical 'SPE_F1' -SkuData $Sku
+            $f3.Tier | Should -Be 'F3'; $f3.Teams | Should -Be 'WithTeams'
+
+            $bs = Get-TlBaseClassification -Held 'O365_BUSINESS_PREMIUM' -Canonical 'O365_BUSINESS_PREMIUM' -SkuData $Sku
+            $bs.Tier | Should -Be 'BusinessStandard'; $bs.Rank | Should -Be 40
+
+            $exo = Get-TlBaseClassification -Held 'EXCHANGEENTERPRISE' -Canonical 'EXCHANGEENTERPRISE' -SkuData $Sku
+            $exo.Tier | Should -Be 'ExoOnly'; $exo.Rank | Should -Be 5
+        }
+    }
+
+    It 'detects no-Teams held spellings as NoTeams while tier comes from the canonical' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $e1nt = Get-TlBaseClassification -Held 'Office_365_E1_(no_Teams)' -Canonical 'STANDARDPACK' -SkuData $Sku
+            $e1nt.Tier | Should -Be 'E1'; $e1nt.Teams | Should -Be 'NoTeams'
+
+            $bsnt = Get-TlBaseClassification -Held 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS' -Canonical 'O365_BUSINESS_PREMIUM' -SkuData $Sku
+            $bsnt.Tier | Should -Be 'BusinessStandard'; $bsnt.Teams | Should -Be 'NoTeams'
+
+            $e3nt = Get-TlBaseClassification -Held 'O365_w/o_Teams_Bundle_E3' -Canonical 'ENTERPRISEPACK' -SkuData $Sku
+            $e3nt.Teams | Should -Be 'NoTeams'
+        }
+    }
+
+    It 'classifies add-ons and identity suites as NOT base' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            (Get-TlBaseClassification -Held 'VISIOCLIENT' -Canonical 'VISIOCLIENT' -SkuData $Sku).IsBase | Should -BeFalse
+            (Get-TlBaseClassification -Held 'Microsoft_365_Copilot' -Canonical 'Microsoft_365_Copilot' -SkuData $Sku).IsBase | Should -BeFalse
+            (Get-TlBaseClassification -Held 'EMSPREMIUM' -Canonical 'EMSPREMIUM' -SkuData $Sku).IsBase | Should -BeFalse
+        }
+    }
+
+    It 'design decision A: Unattended-License and Extra-Features spellings are NOT base class (never chosen as current_base)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            # Unattended-License is an RPA/automation E3 variant whose usage is invisible to activity
+            # reports, and Extra-Features is an add-on with no Office/Exchange/Teams/Intune plan --
+            # both are excluded from base classification even though the Unattended spelling alias-
+            # resolves to an E3 base canonical (the classifier gates on the HELD spelling).
+            (Get-TlBaseClassification -Held 'Microsoft_365_E3_EEA_(no_Teams)_Unattended_License' -Canonical 'SPE_E3' -SkuData $Sku).IsBase | Should -BeFalse
+            (Get-TlBaseClassification -Held 'Microsoft_365_E3_Extra_Features' -Canonical 'Microsoft_365_E3_Extra_Features' -SkuData $Sku).IsBase | Should -BeFalse
+        }
+    }
+}
