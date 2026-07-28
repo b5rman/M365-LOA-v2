@@ -621,4 +621,96 @@ Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/
                 Get-TlMeasuredNumber 'abc'   | Should -BeNullOrEmpty
             }
         }
+
+    # -- C2: safety-floor conflict with the shipped scenario layer --------------------------------
+    # Deliberately NOT "golden set parity with scenarios" -- full parity is out of scope, and
+    # distilling eight scenarios into fixtures risks encoding a wrong reading (PR #100 precedent:
+    # two tests pinned the wrong product name). These six assert ONE invariant only:
+    #
+    #     for the same facts, the model must never target BELOW the safe floor the corresponding
+    #     scenario enforces. It MAY be stricter.
+    #
+    # So each is a Should -Not (or a floor-rank comparison) against the scenario's floor -- never a
+    # Should -Be mirroring the scenario's own chosen output, which would fossilise a second copy of
+    # the scenario layer's answer inside this module's tests.
+    Context 'C2 -- never target below a shipped scenario floor' {
+        BeforeAll {
+            $script:TlRank = InModuleScope TargetLicense { $script:TlTierRank }
+            $script:TlHoldBlocked = InModuleScope TargetLicense { $script:TlHoldBlockedTiers }
+            # Read the quota the model itself will apply to the E1 rung, rather than hardcoding 50 --
+            # 190's own gate is Get-MailboxQuotaGB-derived and the Business family already moved to
+            # 100 GB once (July 2026 packaging).
+            $script:TlE1CapMB = InModuleScope TargetLicense -Parameters @{ S = $script:Sku } {
+                param($S)
+                ([decimal](Get-MailboxQuotaGB -SkuData $S -Skus @($script:TlTierQuotaSku['E1']))) * 1024 * $script:TlQuotaBuffer
+            }
+        }
+
+        It 'C2-1 (080:198 F1 gate): any OneDrive or SharePoint activity keeps the target off F1' {
+            # 080 requires zero OD AND zero SP before it will call anyone F1. Columns deliberately
+            # different from the B1 pins above so this is not the same fixture twice.
+            $zeroMail = @{ 'Mailbox Size (MB)'='1'; 'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+            (Get-BlkTier ($zeroMail + @{ 'OneDrive: Shared'='3' })).Tier   | Should -Not -Be 'F1'
+            (Get-BlkTier ($zeroMail + @{ 'SharePoint: Pages'='11' })).Tier | Should -Not -Be 'F1'
+        }
+
+        It 'C2-2 (080 GUARD 4 / spec 2.6 kiosk cap): a mailbox over 2048 MB never lands on an F rung' {
+            # Mutation-verified defence in depth: this invariant is upheld INDEPENDENTLY by the
+            # >= 2048 tier branch in Get-UsageBaseTier AND by the kiosk leg of B4's quota gate in
+            # Get-TargetLicenseBlockers. Removing either one alone keeps this green; removing both
+            # fails it. Do not "simplify" one away on the grounds that the other covers it.
+            foreach ($mb in @('2049', '9000')) {
+                (Get-BlkTier @{ 'Mailbox Size (MB)'=$mb; 'Exchange: Sent'='0'; 'Exchange: Received'='0' }).Tier |
+                    Should -Not -BeIn @('F1','F3')
+            }
+        }
+
+        It 'C2-3 (150:42-57 Windows 365 prerequisites): a Cloud PC holder never targets below the F3 floor' {
+            # 150 requires Intune + Entra ID P1 + Windows Enterprise. E1 / Business Basic / F1 carry
+            # none of them; F3 (SPE_F1) does, and Business Premium does on the Business ladder.
+            $facts = @{ 'Assigned Licenses'='SPE_E3; CPC_E_2C_8GB_128GB'; 'Mailbox Size (MB)'='1'
+                        'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+            $script:TlRank[(Get-BlkTier $facts).Tier] | Should -BeGreaterOrEqual $script:TlRank['F3']
+
+            $bizFacts = @{ 'Assigned Licenses'='SPB; Windows_365_E_2C_8GB_128GB'; 'Mailbox Size (MB)'='1'
+                           'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+            $script:TlRank[(Get-BlkTier $bizFacts -Cur 'BusinessPremium' -Base 'SPB').Tier] |
+                Should -BeGreaterOrEqual $script:TlRank['BusinessPremium']
+        }
+
+        It 'C2-4 (190 E3_TO_BP mailbox gate): a mailbox over the target rung quota x 0.9 never targets that rung' {
+            # The fixture is DERIVED from the module's own quota + buffer on purpose, so this pin can
+            # never hardcode 50 GB and can never be broken by a legitimate quota change (the Business
+            # family already moved 50 -> 100 once). It therefore pins the GATE, not the constants:
+            # mutation-verified to fail when the quota gate is removed, and deliberately insensitive
+            # to the buffer VALUE -- that constant is pinned by the sibling B4 pins above, which use
+            # a fixed 47000 MB and fail if either 0.9 or Get-MailboxQuotaGB is tampered with.
+            $over = [string]([int]$script:TlE1CapMB + 1)
+            (Get-BlkTier @{ 'Mailbox Size (MB)'=$over; 'Exchange: Sent'='800'; 'Exchange: Received'='2000' }).Tier |
+                Should -Not -Be 'E1'
+            # Non-vacuity control (NOT a scenario mirror): with the same shape just UNDER the cap the
+            # E1 rung is reachable, so the assertion above is testing the quota gate and not some
+            # unrelated guard that suppresses E1 for every row of this shape.
+            $under = [string]([int]$script:TlE1CapMB - 1)
+            (Get-BlkTier @{ 'Mailbox Size (MB)'=$under; 'Exchange: Sent'='800'; 'Exchange: Received'='2000' }).Tier |
+                Should -Be 'E1'
+        }
+
+        It 'C2-5 (090 / 256 Teams-dependent add-on): a held calling/conferencing add-on floors Teams at WithTeams' {
+            # SKUs deliberately different from the A2 pins (MCOEV / MCOMEETADV) -- the floor is the
+            # whole MCOEV* / MCOPSTN* / MCOMEETADV* family, not the two literals already pinned.
+            foreach ($addon in @('MCOPSTN1', 'MCOEV_FACULTY', 'MCOMEETADV_GOV')) {
+                (Get-BlkTier @{ 'Assigned Licenses' = "SPE_E3; $addon" }).Teams |
+                    Should -Be 'WithTeams' -Because "a held $addon needs a Teams-capable base"
+            }
+        }
+
+        It 'C2-6 (050 / 120 / 255 hold + archive floor): a hold or an active archive never targets a hold-blocked rung' {
+            $shape = @{ 'Mailbox Size (MB)'='1'; 'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+            (Get-BlkTier ($shape + @{ 'Litigation Hold'='Yes' })).Tier   | Should -Not -BeIn $script:TlHoldBlocked
+            (Get-BlkTier ($shape + @{ 'Archive Status'='Active' })).Tier | Should -Not -BeIn $script:TlHoldBlocked
+            (Get-BlkTier ($shape + @{ 'Has Archive Mailbox'='Yes' }) -Cur 'BusinessPremium' -Base 'SPB').Tier |
+                Should -Not -BeIn $script:TlHoldBlocked
+        }
+    }
 }
