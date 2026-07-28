@@ -1649,6 +1649,48 @@ Describe 'Get-DuplicateNameLookup' {
         $result = Get-DuplicateNameLookup -LkpUserObj $lkpUserObj -LkpMailboxType @{} -UserLicenseMap $userLicenseMap
         $result.ContainsKey('jane smith') | Should -Be $false
     }
+    It 'Excludes admin accounts from clusters via -ExcludeAdminUpns (deliberate admin/productivity pairs are not duplicate-person evidence)' {
+        $lkpUserObj = @{
+            'admjdoe@c.com' = [PSCustomObject]@{ DisplayName = 'John Doe'; UserType = 'Member' }
+            'jdoe@c.com'    = [PSCustomObject]@{ DisplayName = 'John Doe'; UserType = 'Member' }
+            'asmith@c.com'  = [PSCustomObject]@{ DisplayName = 'Ann Smith'; UserType = 'Member' }
+            'asmith2@c.com' = [PSCustomObject]@{ DisplayName = 'Ann Smith'; UserType = 'Member' }
+        }
+        $userLicenseMap = @{
+            'admjdoe@c.com' = 'ENTERPRISEPACK'
+            'jdoe@c.com'    = 'ENTERPRISEPACK'
+            'asmith@c.com'  = 'ENTERPRISEPACK'
+            'asmith2@c.com' = 'ENTERPRISEPACK'
+        }
+        $result = Get-DuplicateNameLookup -LkpUserObj $lkpUserObj -LkpMailboxType @{} -UserLicenseMap $userLicenseMap -ExcludeAdminUpns @('admjdoe@c.com')
+        $result.ContainsKey('john doe') | Should -BeFalse -Because 'the admin twin is excluded, so the John Doe cluster falls below 2'
+        $result.ContainsKey('ann smith') | Should -BeTrue -Because 'a genuine non-admin pair still fires'
+        $result['ann smith'] | Should -HaveCount 2
+    }
+    It '-ExcludeAdminUpns matches case-insensitively and an empty list keeps the old behaviour' {
+        $lkpUserObj = @{
+            'ADMJDOE@C.COM' = [PSCustomObject]@{ DisplayName = 'John Doe'; UserType = 'Member' }
+            'jdoe@c.com'    = [PSCustomObject]@{ DisplayName = 'John Doe'; UserType = 'Member' }
+        }
+        $userLicenseMap = @{
+            'ADMJDOE@C.COM' = 'ENTERPRISEPACK'
+            'jdoe@c.com'    = 'ENTERPRISEPACK'
+        }
+        (Get-DuplicateNameLookup -LkpUserObj $lkpUserObj -LkpMailboxType @{} -UserLicenseMap $userLicenseMap -ExcludeAdminUpns @('admjdoe@c.com')).Count | Should -Be 0
+        (Get-DuplicateNameLookup -LkpUserObj $lkpUserObj -LkpMailboxType @{} -UserLicenseMap $userLicenseMap).ContainsKey('john doe') | Should -BeTrue
+    }
+    It '-ExcludeAdminUpns fails OPEN on an explicit null (an absent admin set excludes nobody, never throws)' {
+        # The orchestrator builds the set from three independently-guarded Entra lookups; a
+        # caller handing over a null must degrade to "exclude nobody", not abort the run.
+        $lkpUserObj = @{
+            'jane.smith@contoso.com'  = [PSCustomObject]@{ DisplayName = 'Jane Smith'; UserType = 'Member' }
+            'jane.smith2@contoso.com' = [PSCustomObject]@{ DisplayName = 'Jane Smith'; UserType = 'Member' }
+        }
+        $userLicenseMap = @{ 'jane.smith@contoso.com' = 'SPE_E3'; 'jane.smith2@contoso.com' = 'SPE_E3' }
+        { Get-DuplicateNameLookup -LkpUserObj $lkpUserObj -LkpMailboxType @{} -UserLicenseMap $userLicenseMap -ExcludeAdminUpns $null } | Should -Not -Throw
+        $result = Get-DuplicateNameLookup -LkpUserObj $lkpUserObj -LkpMailboxType @{} -UserLicenseMap $userLicenseMap -ExcludeAdminUpns $null
+        $result.ContainsKey('jane smith') | Should -BeTrue -Because 'a null admin set excludes nobody, so the genuine pair still clusters'
+    }
 }
 
 Describe 'M365SkuPricing.csv -- July 2026 CSP price reconciliation' {

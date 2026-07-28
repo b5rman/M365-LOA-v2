@@ -527,8 +527,20 @@ foreach ($u in $allUPNs) {
     }
 }
 
-# -- Pre-compute duplicate-DisplayName clusters (rehire/leaver artifacts, dual admin accounts) --
-$preDuplicateNames = Get-DuplicateNameLookup -LkpUserObj $SkuInventoryData.LkpUserObj -LkpMailboxType $SkuInventoryData.LkpMailboxType -UserLicenseMap $SkuInventoryData.UserLicenseMap
+# -- Pre-compute duplicate-DisplayName clusters (rehire/leaver artifacts) --
+# Admin accounts are excluded from the pool (2026-07-28): every DUPLICATE_PERSON finding on
+# the run that surfaced this was a deliberate admin/productivity pair, which is recommended
+# practice and not duplicate-person evidence. Union of standing admin roles + PIM eligible +
+# PIM active. Each lookup is guarded (IDictionary covers both a hashtable and a generic
+# Dictionary) -- on a failed Entra collection the set is simply empty and admin twins
+# reappear as (savings-0) findings, never the reverse.
+$_dupAdminUpns = [System.Collections.Generic.List[string]]::new()
+foreach ($_admLkp in @($EntraData.AdminRoles, $EntraData.PimEligibleRoles, $EntraData.PimActiveRoles)) {
+    if ($_admLkp -is [System.Collections.IDictionary]) {
+        foreach ($_admKey in $_admLkp.Keys) { $_dupAdminUpns.Add([string]$_admKey) }
+    }
+}
+$preDuplicateNames = Get-DuplicateNameLookup -LkpUserObj $SkuInventoryData.LkpUserObj -LkpMailboxType $SkuInventoryData.LkpMailboxType -UserLicenseMap $SkuInventoryData.UserLicenseMap -ExcludeAdminUpns $_dupAdminUpns.ToArray()
 
 $userRows = [System.Collections.Generic.List[PSCustomObject]]::new()
 $userCount = 0; $recCount = 0; $userFailCount = 0; $userSkipCount = 0
