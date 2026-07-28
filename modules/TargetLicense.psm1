@@ -505,4 +505,61 @@ function Get-TargetLicenseBlockers {
     }
 }
 
+# Sections 2.2 / 2.2.3 / 2.3 -- turns the abstract rung Get-UsageBaseTier picked (tier x Teams
+# position) into ONE concrete partnumber the customer can actually be quoted, then prices it.
+# Three axes decide the spelling:
+#   * FAMILY comes in already decided (Get-UsageBaseTier answers a Business holder on the Business
+#     ladder), so it never has to be re-derived here;
+#   * LINEAGE (M365 vs O365) is carried forward from the licence the user holds today -- an
+#     Office 365 E3 holder right-sizing to E1 stays on the O365 row rather than being silently
+#     moved onto a Microsoft 365 bundle that adds Intune/Entra they never bought;
+#   * TEAMS position picks the no-Teams twin, and every no-Teams spelling emitted below is the
+#     ALREADY-PRICED canonical one (section 2.2.3 priced-spelling reconciliation) -- e.g.
+#     O365_w/o_Teams_Bundle_E3 (19.79), never the unpriced Office_365_E3_(no_Teams) twin.
+# Pricing goes through the module's single Get-ResolvedSkuPrice path, so an unpriced target
+# surfaces as Priced=$false with MonthlyEUR 0 -- a price is never invented, and the caller still
+# has the tier move to show. ExoOnly / anything unrecognised returns the current canonical: there
+# is no rung below Exchange-only to move to, so the honest answer is "stay where you are".
+function Resolve-TargetBaseSku {
+    param([string]$Tier, [string]$Teams, [string]$Family, [string]$CurrentCanonical, $SkuData)
+
+    $noTeams = ($Teams -eq 'NoTeams')
+    $m365Canon = @('SPE_E3', 'SPE_E5', 'SPE_F1', 'M365_F1', 'SPB', 'MICROSOFT365_E3', 'MICROSOFT365_E5')
+    $lineage = if ($m365Canon -contains $CurrentCanonical) { 'M365' } else { 'O365' }
+
+    switch ($Tier) {
+        'E5' {
+            $sku = if ($lineage -eq 'M365') { if ($noTeams) { 'Microsoft_365_E5_(no_Teams)' } else { 'SPE_E5' } }
+                   else { if ($noTeams) { 'O365_w/o_Teams_Bundle_E5' } else { 'ENTERPRISEPREMIUM' } }
+        }
+        'E3' {
+            $sku = if ($lineage -eq 'M365') { if ($noTeams) { 'Microsoft_365_E3_(no_Teams)' } else { 'SPE_E3' } }
+                   else { if ($noTeams) { 'O365_w/o_Teams_Bundle_E3' } else { 'ENTERPRISEPACK' } }
+        }
+        'E1' { $sku = if ($noTeams) { 'Office_365_E1_(no_Teams)' } else { 'STANDARDPACK' } }   # E1 is O365-only
+        'BusinessPremium' { $sku = if ($noTeams) { 'Microsoft_365_Business_Premium_(no_Teams)' } else { 'SPB' } }
+        'BusinessStandard' {
+            $sku = if ($noTeams) { 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS' }
+                   elseif ($lineage -eq 'O365') { 'O365_BUSINESS_PREMIUM' } else { 'M365_BUSINESS_STANDARD' }
+        }
+        'BusinessBasic' {
+            $sku = if ($noTeams) { 'Microsoft_365_Business_Basic_EEA_(no_Teams)' }
+                   elseif ($lineage -eq 'O365') { 'O365_BUSINESS_ESSENTIALS' } else { 'M365_BUSINESS_BASIC' }
+        }
+        'F3' {
+            $sku = if ($lineage -eq 'M365') { if ($noTeams) { 'Microsoft_365_F3_EEA_(no_Teams)' } else { 'SPE_F1' } }
+                   else { if ($noTeams) { 'Office_365_F3_EEA_(no_Teams)' } else { 'DESKLESSPACK' } }
+        }
+        'F1' { $sku = if ($noTeams) { 'Microsoft_365_F1_EEA_(no_Teams)' } else { 'M365_F1' } }
+        'ExoOnly' { $sku = $CurrentCanonical }
+        default { $sku = $CurrentCanonical }
+    }
+    # NB: there is deliberately NO Business-E5 rung in this switch -- Get-UsageBaseTier never emits
+    # E5 for a Business holder, so a Business-family user can never reach an Enterprise E5 target.
+
+    $canon = Resolve-SkuCanonical -Held $sku -SkuData $SkuData
+    $price = Get-ResolvedSkuPrice -Held $sku -Canonical $canon
+    return [pscustomobject]@{ TargetSku = $sku; ListMonthlyEUR = [decimal]$price.MonthlyEUR; Priced = [bool]$price.Priced }
+}
+
 Export-ModuleMember -Function @()

@@ -714,3 +714,50 @@ Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/
         }
     }
 }
+
+Describe 'Resolve-TargetBaseSku (deterministic partnumber + priced-spelling reconciliation)' {
+    It 'E3 with Teams: M365 lineage -> SPE_E3 (39.67), O365 lineage -> ENTERPRISEPACK (27.58)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $m = Resolve-TargetBaseSku -Tier 'E3' -Teams 'WithTeams' -Family 'Enterprise' -CurrentCanonical 'SPE_E3' -SkuData $Sku
+            $m.TargetSku | Should -Be 'SPE_E3'; $m.ListMonthlyEUR | Should -Be ([decimal]39.67); $m.Priced | Should -BeTrue
+            $o = Resolve-TargetBaseSku -Tier 'E3' -Teams 'WithTeams' -Family 'Enterprise' -CurrentCanonical 'ENTERPRISEPACK' -SkuData $Sku
+            $o.TargetSku | Should -Be 'ENTERPRISEPACK'; $o.ListMonthlyEUR | Should -Be ([decimal]27.58)
+        }
+    }
+    It 'E3 no Teams O365 reconciles to the PRICED spelling O365_w/o_Teams_Bundle_E3 (19.79)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $r = Resolve-TargetBaseSku -Tier 'E3' -Teams 'NoTeams' -Family 'Enterprise' -CurrentCanonical 'ENTERPRISEPACK' -SkuData $Sku
+            $r.TargetSku | Should -Be 'O365_w/o_Teams_Bundle_E3'; $r.ListMonthlyEUR | Should -Be ([decimal]19.79); $r.Priced | Should -BeTrue
+        }
+    }
+    It 'E1 is O365-only for both lineages; no-Teams -> Office_365_E1_(no_Teams) (5.88)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            (Resolve-TargetBaseSku -Tier 'E1' -Teams 'WithTeams' -Family 'Enterprise' -CurrentCanonical 'SPE_E3' -SkuData $Sku).TargetSku | Should -Be 'STANDARDPACK'
+            $nt = Resolve-TargetBaseSku -Tier 'E1' -Teams 'NoTeams' -Family 'Enterprise' -CurrentCanonical 'STANDARDPACK' -SkuData $Sku
+            $nt.TargetSku | Should -Be 'Office_365_E1_(no_Teams)'; $nt.ListMonthlyEUR | Should -Be ([decimal]5.88)
+        }
+    }
+    It 'F3 no Teams: O365 -> Office_365_F3_EEA_(no_Teams) (6.00), M365 -> Microsoft_365_F3_EEA_(no_Teams) (8.12)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            (Resolve-TargetBaseSku -Tier 'F3' -Teams 'NoTeams' -Family 'Enterprise' -CurrentCanonical 'DESKLESSPACK' -SkuData $Sku).TargetSku | Should -Be 'Office_365_F3_EEA_(no_Teams)'
+            (Resolve-TargetBaseSku -Tier 'F3' -Teams 'NoTeams' -Family 'Enterprise' -CurrentCanonical 'SPE_E3' -SkuData $Sku).TargetSku | Should -Be 'Microsoft_365_F3_EEA_(no_Teams)'
+        }
+    }
+    It 'Business Standard no Teams -> MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS (10.83)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $r = Resolve-TargetBaseSku -Tier 'BusinessStandard' -Teams 'NoTeams' -Family 'Business' -CurrentCanonical 'O365_BUSINESS_PREMIUM' -SkuData $Sku
+            $r.TargetSku | Should -Be 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS'; $r.ListMonthlyEUR | Should -Be ([decimal]10.83)
+        }
+    }
+    It 'ExoOnly and unknown tiers return the current canonical (no lower rung)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            (Resolve-TargetBaseSku -Tier 'ExoOnly' -Teams 'WithTeams' -Family 'Enterprise' -CurrentCanonical 'EXCHANGEENTERPRISE' -SkuData $Sku).TargetSku | Should -Be 'EXCHANGEENTERPRISE'
+        }
+    }
+}
