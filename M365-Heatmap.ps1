@@ -283,12 +283,14 @@ $userData = foreach ($r in $rows) {
     $cat  = $r.'Assessment Category'
     $cost = Parse-Decimal $r.'Annual License Cost (EUR)'
     $rec  = $r.'Assessment'
-    # 'Copilot Active' is no longer skipped here: such a row can carry a secondary saving /
-    # Tier-3 compliance cost that the headline KPI now counts (audit #4/gap6), so it must also
-    # appear in $userData and the tiles -- otherwise the KPI shows euros untraceable in the UI.
     if ($cat -eq 'No Findings' -or $cat -eq '' -or $cat -eq 'Unlicensed') { continue }
     $savings  = if ($r.'Estimated Annual Savings (EUR)') { Parse-Decimal $r.'Estimated Annual Savings (EUR)' } else { [decimal]0 }
     $compCost = if ($r.'Estimated Compliance Cost (EUR)') { Parse-Decimal $r.'Estimated Compliance Cost (EUR)' } else { [decimal]0 }
+    # Presentation decision 2026-07-28: a PURE Copilot-Active row (its own savings are always 0;
+    # no secondary money either) is adoption telemetry, not an assessment -- it renders on the
+    # Copilot Adoption tab only. A row carrying secondary savings / compliance cost stays here
+    # (audit #4/gap6: those euros must remain traceable in the assessment views).
+    if ($cat -eq 'Copilot Active' -and $savings -eq 0 -and $compCost -eq 0) { continue }
 
     # Extract secondary categories from 'All Tags' column (structured tag data)
     $secondaryCats = @()
@@ -842,17 +844,11 @@ $capUsers = @($userData | Sort-Object Savings -Descending | ForEach-Object {
 $kpiTotalSpend  = [decimal]0
 $kpiSavingsPot  = [decimal]0
 $kpiTotalUsers  = $rows.Count
-# A 'Copilot Active' row is informational (its own savings=0) UNLESS it also carries a
-# secondary saving / compliance cost -- then it is an actionable finding and must count,
-# consistent with that money now landing in the savings/compliance KPIs (audit #4 / gap 6).
-$kpiWithRec     = @($rows | Where-Object {
-    $c = $_.'Assessment Category'
-    if ($c -eq 'No Findings' -or $c -eq '' -or $c -eq 'Unlicensed') { return $false }
-    if ($c -eq 'Copilot Active') {
-        return ((Parse-Decimal $_.'Estimated Annual Savings (EUR)') -gt 0 -or (Parse-Decimal $_.'Estimated Compliance Cost (EUR)') -gt 0)
-    }
-    return $true
-}).Count
+# Single source of truth: $userData already excludes No Findings / Unlicensed rows AND pure
+# Copilot-Active rows (savings=0, compliance=0 -- Copilot tab only), which is exactly the
+# "actionable findings" population. Deriving the KPI from it means the KPI and the by-user
+# tab count structurally cannot diverge again (the PR #118 label split this retires).
+$kpiWithRec     = $userData.Count
 
 if ($summaryRows) {
     $ovTotalSpend = $summaryRows | Where-Object { $_.'Category' -match 'Total Annual M365 Spend' }
@@ -1651,7 +1647,7 @@ $(if ($kpiCompCost -gt 0) {
 <div class="panel" id="panel-2">
   <div class="card">
     <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px">
-      <h3 style="margin:0">All Users with Assessments <span class="badge-count" id="user-count"></span></h3>
+      <h3 style="margin:0">Users with Actionable Findings <span class="badge-count" id="user-count"></span></h3>
       <div class="filter-row" style="margin-bottom:0;gap:8px">
         <input type="text" id="user-filter" placeholder="Filter by name / UPN" oninput="renderUserTable()" style="max-width:300px">
         <select id="dept-filter" onchange="renderUserTable()"><option value="">All departments</option></select>
@@ -1750,7 +1746,7 @@ $(if ($kpiCompCost -gt 0) {
         <tbody id="cap-tbody"></tbody>
       </table>
     </div>
-    <p style="font-size:11px;color:var(--text-dim);margin-top:10px">Showing all users with assessments by potential savings.</p>
+    <p style="font-size:11px;color:var(--text-dim);margin-top:10px">Showing users with actionable findings by potential savings.</p>
   </div>
 </div>
 
@@ -3025,7 +3021,7 @@ function renderUserTable() {
   const savOnly = document.getElementById('flt-savings-only') ? document.getElementById('flt-savings-only').checked : false;
   const isFiltered = q || cat || dept || savOnly;
   let data = USERS.filter(u => {
-    // All users with assessments are shown -- zero-impact rows included for completeness
+    // Every user in the actionable-findings population is shown -- zero-impact rows included
     if (q && !(u.Name||'').toLowerCase().includes(q) && !(u.UPN||'').toLowerCase().includes(q) && !(u.Dept||'').toLowerCase().includes(q)) return false;
     if (cat && u.Category !== cat) return false;
     if (dept && (u.Dept||'') !== dept) return false;

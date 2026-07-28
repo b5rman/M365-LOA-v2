@@ -200,6 +200,41 @@ Describe 'M365-Heatmap.ps1 -- KPI reconciliation (audit #4 / crit gap 6)' {
         [decimal]$bob.Savings | Should -Be 234 -Because 'traceability is preserved at the per-user drill-down level even though the tile badge no longer shows it'
     }
 
+    Context 'Copilot-Active presentation move (2026-07-28): pure rows live on the Copilot tab only' {
+        # The KPI assertions match the LABEL and the VALUE together: the page renders several
+        # <div class="value"> elements (Users in Scope, spend, savings), so a bare value match
+        # could pass off the wrong counter.
+        It 'Excludes a PURE Copilot-Active row (savings 0, compliance 0) from the USERS embed and the KPI' {
+            $rows = @(
+                (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '10')
+                (New-HeatmapUserRow -Upn 'pure@c.com' -Name 'Pure' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Savings '0' -CompCost '0' -Licenses 'Microsoft 365 Copilot')
+            )
+            $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-pure-excluded')
+            $html | Should -Not -Match 'pure@c\.com"?,"Name"' -Because 'a pure Copilot-Active row must not reach the USERS embed'
+            $usersLine = ($html -split "`n" | Where-Object { $_ -match '^const USERS' } | Select-Object -First 1)
+            $usersLine | Should -Not -Match 'pure@c\.com'
+            $html | Should -Match '<div class="label">With Actionable Findings</div>\s*<div class="value">1</div>' -Because 'the actionable-findings KPI counts only Alice'
+        }
+
+        It 'KEEPS a Copilot-Active row that carries secondary money (audit #4/gap6 traceability)' {
+            $rows = @(
+                (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '10')
+                (New-HeatmapUserRow -Upn 'mixed@c.com' -Name 'Mixed' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE;DEFENDER_OVERLAP' -Savings '234' -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
+            )
+            $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-mixed-kept')
+            $usersLine = ($html -split "`n" | Where-Object { $_ -match '^const USERS' } | Select-Object -First 1)
+            $usersLine | Should -Match 'mixed@c\.com'
+            $html | Should -Match '<div class="label">With Actionable Findings</div>\s*<div class="value">2</div>' -Because 'the money-carrying Copilot-Active row still counts as actionable'
+        }
+
+        It 'Renames the by-user tab heading to match the now-identical KPI count' {
+            $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '10')
+            $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-tab-heading')
+            $html | Should -Match 'Users with Actionable Findings'
+            $html | Should -Not -Match 'All Users with Assessments' -Because 'the wider-count heading is retired now both counts converge'
+        }
+    }
+
     It 'Header date shows month + year only, no day-of-month (Bruno, 2026-07-16: "15 Jul 2026" -> "July 2026")' {
         $rows = @((New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500'))
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'header-date')
@@ -775,10 +810,18 @@ Describe 'M365-Heatmap.ps1 -- Copilot Active assessment card (rendered, not skip
     }
 
     It 'Carries the Copilot Active rec text and tag label so the rendered card has content' {
+        # REBASELINED 2026-07-28 (Copilot-Active presentation move): the fixture row now carries
+        # secondary money. A PURE Copilot-Active row (savings 0, compliance 0) no longer reaches
+        # the assessment views at all -- it renders on the Copilot Adoption tab -- so pinning the
+        # blank-pane fix on a pure row would pin a card that is deliberately absent. The invariant
+        # under test is unchanged and still load-bearing: whenever a COPILOT_ACTIVE segment DOES
+        # render, it must carry its text and tag label rather than be special-cased into an empty
+        # pane. The pure-row exclusion itself is pinned in the KPI Describe's presentation-move
+        # Context; the sibling source-level assertion above still guards formatRec directly.
         $rows = @(
-            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' `
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE;DEFENDER_OVERLAP' `
                 -Recommendation 'Microsoft 365 Copilot license assigned, active in: Teams, Word. Monitor adoption depth for ROI.' `
-                -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
+                -Savings '234' -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
         )
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-card-body')
         $html | Should -BeLike '*Monitor adoption depth for ROI*'
@@ -1464,7 +1507,11 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'kpi-actionable-label')
         $html | Should -Match '<div class="label">With Actionable Findings</div>'
         $html | Should -Not -Match '<div class="label">With Assessments</div>' -Because 'the ambiguous label must not come back'
-        $html | Should -Match 'All Users with Assessments' -Because 'the tab heading is the deliberately wider count and stays as-is'
+        # REBASELINED 2026-07-28 (Copilot-Active presentation move): pure Copilot-Active rows
+        # now leave the by-user view entirely, so the tab count EQUALS the KPI and the
+        # deliberately-wider heading is retired. The label assertion above is unchanged.
+        $html | Should -Match 'Users with Actionable Findings'
+        $html | Should -Not -Match 'All Users with Assessments'
     }
 
     It 'The Assessment Guide explains the confidence chips, using the same CSS classes the user table renders' {
