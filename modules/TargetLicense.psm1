@@ -109,13 +109,11 @@ function Resolve-CurrentBaseSku {
         $canon = Resolve-SkuCanonical -Held $h -SkuData $SkuData
         $cls = Get-TlBaseClassification -Held $h -Canonical $canon -SkuData $SkuData
         if (-not $cls.IsBase) { continue }
-        # KEEP-IN-SYNC with Get-ResolvedSkuPrice (Task 12): held Get-SkuMonthlyPrice first;
-        # if 0 and canonical differs, second Get-SkuMonthlyPrice on canonical; both 0 -> unpriced.
-        $price = [decimal](Get-SkuMonthlyPrice $h)
-        if ($price -le 0 -and $canon -ne $h) {
-            $cp = [decimal](Get-SkuMonthlyPrice $canon)
-            if ($cp -gt 0) { $price = $cp }
-        }
+        # Final-review F2: current-base pricing goes through the module's ONE pricing path
+        # (Get-ResolvedSkuPrice, below) rather than a second inline copy of held-first +
+        # canonical-fallback -- no keep-in-sync burden, no drift by construction. An unpriced
+        # base keeps 0 here; the Priced flag is what target-side callers price-guard on.
+        $price = (Get-ResolvedSkuPrice -Held $h -Canonical $canon).MonthlyEUR
         $bases += [pscustomobject]@{ Held = $h; Canonical = $canon; Tier = $cls.Tier; Teams = $cls.Teams; Rank = $cls.Rank; Price = $price }
     }
     if ($bases.Count -eq 0) {

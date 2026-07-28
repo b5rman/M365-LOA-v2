@@ -236,4 +236,24 @@ Describe 'Get-ResolvedSkuPrice' {
             $r.MonthlyEUR | Should -Be ([decimal]0); $r.Priced | Should -BeFalse
         }
     }
+    It 'Resolve-CurrentBaseSku monthly equals Get-ResolvedSkuPrice for held/canonical pairs' {
+        # Keep-in-sync pin (final-review F2). Resolve-CurrentBaseSku now CALLS this helper, so the
+        # two pricing paths are one by construction; this pin is what keeps them one if anyone ever
+        # re-inlines the logic. Asserts PATH AGREEMENT, not a specific number, across all three
+        # shapes: priced held, unpriced held + priced canonical, and both unpriced.
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            foreach ($pair in @(
+                @{ Held = 'MICROSOFT365_E3';                              Canonical = 'SPE_E3' }  # priced held
+                @{ Held = 'Microsoft_365_E5_without_Audio_Conferencing';  Canonical = 'SPE_E5' }  # unpriced held + priced canonical
+            )) {
+                $viaResolved = (Get-ResolvedSkuPrice -Held $pair.Held -Canonical $pair.Canonical).MonthlyEUR
+                $viaCurrent  = (Resolve-CurrentBaseSku -AssignedSkus @($pair.Held) -SkuData $Sku).MonthlyEUR
+                $viaCurrent | Should -Be $viaResolved -Because "both pricing paths must agree for $($pair.Held)"
+            }
+            # both-unpriced shape: a NoBase held returns 0, matching Get-ResolvedSkuPrice's 0.
+            (Resolve-CurrentBaseSku -AssignedSkus @('NOT_A_REAL_SKU') -SkuData $Sku).MonthlyEUR |
+                Should -Be (Get-ResolvedSkuPrice -Held 'NOT_A_REAL_SKU' -Canonical 'ALSO_NOT_REAL').MonthlyEUR
+        }
+    }
 }
