@@ -1076,6 +1076,10 @@ $cpHolderJs = @($copilotHolders | ForEach-Object {
         Dept   = if ($_.'Department') { $_.'Department' } else { '' }
         CpApps = if ($_.'Copilot Active Apps') { $_.'Copilot Active Apps' } else { '' }
         AdminPriv = if ($_.'Admin Privilege Level') { $_.'Admin Privilege Level' } else { '' }
+        # CSV column 99 (PR #126). Property-guarded: a pre-#126 CSV has no such column and
+        # StrictMode would throw on a bare read. '' and 'Unknown' both mean "the recipient
+        # sweep could not answer", and neither may render as a confirmed no-mailbox finding.
+        MbxLoc = if ($_.PSObject.Properties['Mailbox Location'] -and $_.'Mailbox Location') { $_.'Mailbox Location' } else { '' }
     }
 })
 $jsCpHolders = To-JsonString $cpHolderJs
@@ -2486,11 +2490,23 @@ function renderCopilotMatrix() {
       + '</div>';
   }).join('');
 
+  // Why an Outlook bar can be structurally capped: a holder with no Exchange Online mailbox
+  // (hybrid on-premises, or none provisioned) cannot use Copilot in Outlook at all, and
+  // Copilot cannot ground on their mail or calendar anywhere else either. Only 'OnPremises'
+  // and 'None' are answers -- 'Unknown' means the recipient sweep failed, and unmeasured
+  // must never render as a finding.
+  const noMbxHolders = (CP_HOLDERS || []).filter(u => u.MbxLoc === 'OnPremises' || u.MbxLoc === 'None');
+  const noMbxNote = noMbxHolders.length > 0
+    ? '<div style="margin-top:12px;padding:8px 10px;background:rgba(255,159,128,.08);border-left:3px solid var(--p-peach);font-size:12px;color:var(--text-secondary)">'
+      + noMbxHolders.length + ' Copilot holder(s) have no Exchange Online mailbox -- Copilot in Outlook and mail/calendar grounding stay unavailable for them until a primary mailbox is provisioned or migrated to Exchange Online. Copilot still works on other cloud content for these users.</div>'
+    : '';
+
   box.innerHTML = '<div class="card">'
     + '<h3>App Penetration &amp; Daily Depth<span style="font-size:12px;font-weight:400;color:var(--text-dim);margin-left:8px">across ' + d.total + ' holder(s)</span></h3>'
     + gradientDefs
     + '<div class="cp-mx-head"><div>App</div><div>Penetration &mdash; ever used, ' + COPILOT_PERIOD_LABEL + '</div><div style="text-align:right">Depth &mdash; avg/day</div><div>7-day trend</div></div>'
     + rowsHtml
+    + noMbxNote
     + '</div>';
 }
 
@@ -2607,8 +2623,14 @@ function showCopilotAppGap(appName) {
     const hasDetail = USERS.some(x => x.UPN === u.UPN);
     const click = hasDetail ? 'onclick="showCopilotUserDetail(' + escHtml(JSON.stringify(u.UPN||'')) + ')"' : '';
     const cursor = hasDetail ? 'cursor:pointer' : 'cursor:default';
+    // In the Outlook gap list this badge is the ANSWER, not a footnote: the holder is absent
+    // from the reach count because Copilot in Outlook is unavailable to them, not because
+    // they declined to use it. 'Unknown' is deliberately excluded -- see renderCopilotMatrix.
+    const mbxBadge = (u.MbxLoc === 'OnPremises' || u.MbxLoc === 'None')
+      ? ' <span data-tip="No Exchange Online mailbox -- Copilot in Outlook and mail/calendar grounding unavailable until a primary mailbox is provisioned or migrated to Exchange Online" style="display:inline-block;font-size:9px;font-weight:700;color:var(--p-peach);border:1px solid var(--p-peach);border-radius:3px;padding:0 3px;vertical-align:middle;margin-left:4px">no cloud mailbox</span>'
+      : '';
     html += '<tr style="border-bottom:1px solid var(--overlay-row);' + cursor + '" ' + (hasDetail ? 'data-tip="Click for full assessment"' : '') + ' ' + click + '>'
-      + '<td style="padding:10px 12px">' + escHtml(u.Name||u.UPN) + admBadge(u.AdminPriv) + '</td>'
+      + '<td style="padding:10px 12px">' + escHtml(u.Name||u.UPN) + admBadge(u.AdminPriv) + mbxBadge + '</td>'
       + '<td style="padding:10px 12px">' + escHtml(u.Dept||'') + '</td>'
       + '<td style="padding:10px 12px;font-size:11px;color:var(--text-secondary)">' + activeIn + '</td>'
       + '</tr>';

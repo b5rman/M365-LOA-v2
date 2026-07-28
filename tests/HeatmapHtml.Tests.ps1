@@ -22,7 +22,9 @@ BeforeAll {
             [string]$Recommendation = 'Review whether the license is still needed.',
             [string]$Licenses = 'Microsoft 365 E3',
             [string]$Tier = '',
-            [string]$Confidence = ''
+            [string]$Confidence = '',
+            [string]$CopilotApps = '',
+            [string]$MailboxLocation = ''
         )
         [PSCustomObject][ordered]@{
             'User Principal Name'              = $Upn
@@ -39,7 +41,7 @@ BeforeAll {
             'License Friendly Names'           = $Licenses
             'Assigned Licenses'                = $Licenses
             'Admin Privilege Level'            = ''
-            'Copilot Active Apps'              = ''
+            'Copilot Active Apps'              = $CopilotApps
             'Has Exchange License'             = 'False'
             'Exchange Intensity'               = ''
             'Has Teams License'                = 'False'
@@ -50,6 +52,9 @@ BeforeAll {
             'OneDrive Intensity'               = ''
             'Has SharePoint License'           = 'False'
             'SharePoint Intensity'             = ''
+            # Real CSV column 99 (PR #126), deliberately LAST to mirror the shipped column
+            # order. Values: Cloud / OnPremises / None / Unknown.
+            'Mailbox Location'                 = $MailboxLocation
         }
     }
 
@@ -811,6 +816,60 @@ Describe 'M365-Heatmap.ps1 -- Copilot App Penetration & Daily Depth matrix (Zone
         $html | Should -BeLike '*All Copilot apps*'
         $modalBody = [regex]::Match($html, 'function showCopilotTrendModal\(appKey\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
         $modalBody | Should -Match 'isAll \? Math\.max\(1, \.\.\.enabled, \.\.\.series\) : Math\.max\(1, \.\.\.series\)' -Because 'the ALL view keeps the enabled ceiling to scale; per-app views scale to their own series'
+    }
+
+    Context 'Copilot tab no-cloud-mailbox signal (PR #129 note moves with the presentation)' {
+        # The Copilot-Active assessment cards no longer carry scenario 100's PR #129 note, so the
+        # one actionable fact in it -- an account with no Exchange Online mailbox cannot use
+        # Copilot in Outlook and cannot ground on mail/calendar -- has to surface here instead.
+        It 'CP_HOLDERS rows carry MbxLoc and the App Penetration card renders the aggregate note' {
+            $rows = @(
+                (New-HeatmapUserRow -Upn 'cp1@c.com' -Name 'Cp One' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'Microsoft 365 Copilot' -CopilotApps 'Teams; Word' -MailboxLocation 'OnPremises')
+                (New-HeatmapUserRow -Upn 'cp2@c.com' -Name 'Cp Two' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'Microsoft 365 Copilot' -CopilotApps 'Teams' -MailboxLocation 'Cloud')
+            )
+            $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-mbx-note')
+            $html | Should -Match '"MbxLoc":"OnPremises"'
+            $html | Should -Match 'no Exchange Online mailbox -- Copilot in Outlook and mail/calendar grounding'
+            $html | Should -Match 'provisioned or migrated to Exchange Online'
+        }
+
+        It 'Unknown mailbox location does NOT trigger the note (unmeasured is not a finding)' {
+            $rows = @(
+                (New-HeatmapUserRow -Upn 'cp3@c.com' -Name 'Cp Three' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'Microsoft 365 Copilot' -CopilotApps 'Teams' -MailboxLocation 'Unknown')
+            )
+            $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-mbx-unknown')
+            $html | Should -Match '"MbxLoc":"Unknown"'
+            # The JS gate must name exactly the two no-mailbox states:
+            $html | Should -Match "MbxLoc === 'OnPremises' \|\| u\.MbxLoc === 'None'"
+        }
+
+        It 'A CSV without the Mailbox Location column still renders (property-guard back-compat)' {
+            $rows = @(
+                (New-HeatmapUserRow -Upn 'cp4@c.com' -Name 'Cp Four' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'Microsoft 365 Copilot' -CopilotApps 'Teams')
+            ) | Select-Object -Property * -ExcludeProperty 'Mailbox Location'
+            $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-mbx-legacy')
+            $html | Should -Match '"MbxLoc":""'
+        }
+
+        It 'A PURE Copilot-Active holder is absent from USERS but STILL present in CP_HOLDERS' {
+            # Regression pin for the presentation move: $assessableRows drops pure Copilot-Active
+            # rows from USERS on purpose, while $copilotHolders/$cpHolderJs must keep iterating
+            # raw $rows. A future "make these two consistent" edit would silently erase this
+            # population from the entire Copilot Adoption tab -- reach counts, app-gap lists and
+            # the new no-mailbox note all read CP_HOLDERS.
+            $rows = @(
+                (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '10')
+                (New-HeatmapUserRow -Upn 'pure@c.com' -Name 'Pure' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Savings '0' -CompCost '0' -Licenses 'Microsoft 365 Copilot' -CopilotApps 'Teams' -MailboxLocation 'None')
+            )
+            $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-holders-keep-pure')
+            $usersLine     = ($html -split "`n" | Where-Object { $_ -match '^const USERS' } | Select-Object -First 1)
+            $cpHoldersLine = ($html -split "`n" | Where-Object { $_ -match '^const CP_HOLDERS' } | Select-Object -First 1)
+            $usersLine     | Should -Not -BeNullOrEmpty
+            $cpHoldersLine | Should -Not -BeNullOrEmpty
+            $usersLine     | Should -Not -Match 'pure@c\.com' -Because 'a pure Copilot-Active row stays out of the assessment views'
+            $cpHoldersLine | Should -Match 'pure@c\.com'      -Because 'CP_HOLDERS must keep iterating raw $rows, or the Copilot tab loses this holder entirely'
+            $cpHoldersLine | Should -Match '"MbxLoc":"None"'  -Because 'the no-mailbox signal has to survive for exactly the rows the assessment views dropped'
+        }
     }
 }
 
