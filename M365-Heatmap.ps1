@@ -279,18 +279,41 @@ $_tagDisplayMap = (Get-LoaTagDisplay).DisplayMap
 # that one runs AFTER the tile build and is left untouched.
 $_tagRouteMap = (Get-LoaTagDisplay).RouteMap
 
-$userData = foreach ($r in $rows) {
+# ── The assessable-row set: SINGLE SOURCE OF TRUTH for every assessment view ──
+# One filtered set, consumed by BOTH the per-user data ($userData -> the USERS embed, the
+# by-user table, the dept/category filters, the workload matrix) AND the tile-counting loop
+# further down. They previously filtered independently -- $userData here, tiles against the
+# raw $rows -- so a row dropped from one but not the other made a tile advertise N users and
+# list fewer on click. Deriving both from this set means the badge and its drill-down are
+# structurally incapable of disagreeing.
+#
+# Excluded:
+#   1. No Findings / blank / Unlicensed -- nothing to assess.
+#   2. A PURE 'Copilot Active' row (its own savings are always 0, AND it carries no secondary
+#      savings or compliance cost). Presentation decision 2026-07-28: that is adoption
+#      telemetry, not an assessment, and it renders on the Copilot Adoption tab only. A
+#      Copilot-Active row carrying secondary money STAYS (audit #4/gap6: those euros must
+#      remain traceable in the assessment views).
+#
+# Deliberately NOT applied to the spend/pool KPIs or the Copilot tab -- those aggregate over
+# all $rows by design (a pure row contributes 0 to both money KPIs anyway).
+$assessableRows = @($rows | Where-Object {
+    $_cat = $_.'Assessment Category'
+    if ($_cat -eq 'No Findings' -or $_cat -eq '' -or $_cat -eq 'Unlicensed') { return $false }
+    if ($_cat -eq 'Copilot Active') {
+        $_sav  = if ($_.'Estimated Annual Savings (EUR)')  { Parse-Decimal $_.'Estimated Annual Savings (EUR)' }  else { [decimal]0 }
+        $_comp = if ($_.'Estimated Compliance Cost (EUR)') { Parse-Decimal $_.'Estimated Compliance Cost (EUR)' } else { [decimal]0 }
+        if ($_sav -eq 0 -and $_comp -eq 0) { return $false }
+    }
+    return $true
+})
+
+$userData = foreach ($r in $assessableRows) {
     $cat  = $r.'Assessment Category'
     $cost = Parse-Decimal $r.'Annual License Cost (EUR)'
     $rec  = $r.'Assessment'
-    if ($cat -eq 'No Findings' -or $cat -eq '' -or $cat -eq 'Unlicensed') { continue }
     $savings  = if ($r.'Estimated Annual Savings (EUR)') { Parse-Decimal $r.'Estimated Annual Savings (EUR)' } else { [decimal]0 }
     $compCost = if ($r.'Estimated Compliance Cost (EUR)') { Parse-Decimal $r.'Estimated Compliance Cost (EUR)' } else { [decimal]0 }
-    # Presentation decision 2026-07-28: a PURE Copilot-Active row (its own savings are always 0;
-    # no secondary money either) is adoption telemetry, not an assessment -- it renders on the
-    # Copilot Adoption tab only. A row carrying secondary savings / compliance cost stays here
-    # (audit #4/gap6: those euros must remain traceable in the assessment views).
-    if ($cat -eq 'Copilot Active' -and $savings -eq 0 -and $compCost -eq 0) { continue }
 
     # Extract secondary categories from 'All Tags' column (structured tag data)
     $secondaryCats = @()
@@ -453,9 +476,11 @@ $tileDefs = @(
 
 # ── Dynamic tile generation: catch any category not covered by a well-known tile ─
 $_skipCats = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-# 'Copilot Active' deliberately NOT skipped (audit #4/gap6): a Copilot-active user can hold a
-# secondary right-sizing saving / Tier-3 compliance cost that the headline KPI counts, so the
-# 'Copilot Active' tile + per-user grid must surface it (else the KPI euros are untraceable).
+# 'Copilot Active' is deliberately NOT listed here: a Copilot-active user can hold a secondary
+# right-sizing saving / Tier-3 compliance cost that the headline KPI counts, so such a row must
+# still reach the tile + per-user grid (audit #4/gap6 -- else the KPI euros are untraceable).
+# The narrower pure-row exclusion (savings 0 AND compliance 0) is applied once, upstream, by
+# $assessableRows -- see its comment at the top of this file. Do not duplicate it here.
 @('No Findings','','Unlicensed') | ForEach-Object { [void]$_skipCats.Add($_) }
 
 # Meaningful subtitles for categories that don't have a predefined tile
@@ -597,8 +622,12 @@ $_tierColor = @{ 1 = '#3ddad7'; 2 = '#ffd166'; 3 = '#ff9f80' }
 
 # Per-row tag index (from the structured 'All Tags' column, same source as the tag
 # bubbles): tag -> rows carrying it. Powers tile tag-membership below.
+# Built over $assessableRows, not $rows: TagKey secondary matching would otherwise resurrect
+# a pure Copilot-Active row into a tile's user count that the drill-down (which reads the
+# USERS embed) cannot show. The $_skipCats guard below is kept as defence in depth -- it is
+# currently redundant with $assessableRows, but keeps honouring the set if it ever widens.
 $_tagToRows = @{}
-foreach ($_r in $rows) {
+foreach ($_r in $assessableRows) {
     $_at = $_r.'All Tags'
     if (-not $_at) { continue }
     if ($_skipCats.Contains($_r.'Assessment Category')) { continue }
@@ -694,7 +723,10 @@ $tileData = @($tileDefs | ForEach-Object {
     # membership only -- no savings). Replaces the retired RecKey prose matching.
     # Each user's savings appear in exactly one tile while secondary findings stay
     # visible in the grid and drill-down.
-    $primaryMatched = @($rows | Where-Object {
+    # $assessableRows, not $rows: the JS drill-down (showTileModal) filters the USERS embed,
+    # which is built from the same set -- counting a wider population here would let the badge
+    # advertise users the modal cannot list.
+    $primaryMatched = @($assessableRows | Where-Object {
         $cat = $_.'Assessment Category'
         if ($_skipCats.Contains($cat)) { return $false }
         if ($def.CatKey -and $cat -match $def.CatKey) { return $true }

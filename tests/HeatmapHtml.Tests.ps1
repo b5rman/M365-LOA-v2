@@ -227,6 +227,31 @@ Describe 'M365-Heatmap.ps1 -- KPI reconciliation (audit #4 / crit gap 6)' {
             $html | Should -Match '<div class="label">With Actionable Findings</div>\s*<div class="value">2</div>' -Because 'the money-carrying Copilot-Active row still counts as actionable'
         }
 
+        It 'Counts the Copilot Active TILE off the same assessable-row set, so its badge cannot exceed its drill-down' {
+            # The tile badge is computed PS-side over the row set; the drill-down (showTileModal)
+            # filters the USERS embed. If the two read different populations the tile can advertise
+            # N users and list fewer on click -- the PR #118 class of defect, one layer down.
+            # A pure Copilot-Active row must be absent from BOTH.
+            $rows = @(
+                (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '10')
+                (New-HeatmapUserRow -Upn 'pure@c.com' -Name 'Pure' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Savings '0' -CompCost '0' -Licenses 'Microsoft 365 Copilot')
+                (New-HeatmapUserRow -Upn 'mixed@c.com' -Name 'Mixed' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE;DEFENDER_OVERLAP' -Savings '234' -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
+            )
+            $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-tile-shared-set')
+            $m = [regex]::Match($html, 'const TILES\s*=\s*(\[.*?\]);')
+            $m.Success | Should -BeTrue
+            $tiles = $m.Groups[1].Value | ConvertFrom-Json
+            $cpTile = $tiles | Where-Object { $_.label -eq 'Copilot Active' } | Select-Object -First 1
+            $cpTile | Should -Not -BeNullOrEmpty
+            $cpTile.users | Should -Be 1 -Because 'only the money-carrying Copilot-Active row is assessable; the pure row lives on the Copilot Adoption tab'
+
+            # The drill-down side of the same claim: USERS carries mixed, never pure.
+            $um = [regex]::Match($html, 'const USERS\s*=\s*(\[.*?\]);')
+            $users = $um.Groups[1].Value | ConvertFrom-Json
+            @($users | Where-Object { $_.Category -eq 'Copilot Active' }).Count | Should -Be 1 -Because 'badge and drill-down must read the same population'
+            @($users | Where-Object { $_.UPN -eq 'pure@c.com' }).Count | Should -Be 0
+        }
+
         It 'Renames the by-user tab heading to match the now-identical KPI count' {
             $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '10')
             $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-tab-heading')
