@@ -126,7 +126,7 @@
                     $tpRouteAuthoritative = $true
                 } elseif ($tpComplete) {
                     if ($tpDrLoaded -and $tpDrComplete) {
-                        $tpRouteNote = " PSTN route check: 0 PSTN call records (Calling Plan / Operator Connect / Teams Phone Mobile) and 0 Direct Routing call records for this user in the last $tpWindow days -- no evidence a PSTN route is in use."
+                        $tpRouteNote = " PSTN route check: 0 PSTN call records and 0 Direct Routing call records for this user in the last $tpWindow days."
                         $tpRouteAuthoritative = $true
                     } elseif ($tpDrLoaded -and -not $tpDrComplete) {
                         # DR collected but paging-truncated: cannot make a confident DR-zero claim.

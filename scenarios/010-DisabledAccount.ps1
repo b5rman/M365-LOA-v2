@@ -301,7 +301,7 @@
             # location-neutral -- the classifier cannot prove on-premises hosting (MailUser is
             # also a cloud-native / cross-tenant-migration recipient type).
             $daHoldLead = if ($noCloudMailbox) {
-                "Account sign-in is blocked. There is no Exchange Online mailbox for this account, so removing the license does not affect a mailbox."
+                "Account sign-in is blocked. There is no Exchange Online mailbox for this account."
             } else {
                 "Account sign-in is blocked, no litigation hold detected."
             }
