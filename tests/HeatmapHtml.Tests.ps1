@@ -330,9 +330,34 @@ Describe 'M365-Heatmap.ps1 -- KPI reconciliation (audit #4 / crit gap 6)' {
     It 'Count-only tile modals carry a top-of-table disclosure (Stale Sign-In modal fix)' {
         $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '10')
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-countonly-note')
-        $html | Should -Match 'books no savings of its own -- the amounts in the Savings/yr column belong to each user''s other findings'
+        $html | Should -Match 'books no savings of its own -- the amounts in the Savings/yr column belong to each user''s other findings and are shown in the per-user detail'
         # The note must be gated on t.countOnly, not unconditional:
         $html | Should -Match 't\.countOnly\s*\?'
+
+        # The destination must be the one the sibling disclosures name. A route-gated primary
+        # row's money is NOT booked in any tile (see the hasUnattributedSavings comment), so
+        # "already shown under those categories" would be a false pointer -- the tile-card dash
+        # tooltip already says "shown in the per-user detail" and this note must agree.
+        $html | Should -Not -Match 'already shown under those categories'
+
+        # RENDER-SITE PIN: the assertions above all pass if the interpolation is deleted and the
+        # const is left orphaned, so pin the site itself AND its position inside the modal
+        # template -- the note is only useful ABOVE the figures it explains.
+        $html | Should -Match '\$\{countOnlyNote\}'
+        $fn   = [regex]::Match($html, 'function showTileModal[\s\S]*?modal-overlay').Value
+        $tmpl = $fn.Substring($fn.IndexOf('modal-content'))
+        $pH2  = $tmpl.IndexOf('<h2')
+        $pNote= $tmpl.IndexOf('${countOnlyNote}')
+        $pTbl = $tmpl.IndexOf('<table')
+        $pH2  | Should -BeGreaterThan -1 -Because 'the modal title anchors the ordering check'
+        $pNote| Should -BeGreaterThan $pH2 -Because 'the note renders after the modal title'
+        $pTbl | Should -BeGreaterThan $pNote -Because 'the note must render ABOVE the table, not after the rows it explains'
+
+        # FOOTER COLLAPSE: the top note now carries this fact for count-only tiles, so the
+        # bottom footer must not restate it in the same modal (PR #111/#118 precedent).
+        $html | Should -Match 'hasUnattributedSavings && !t\.countOnly'
+        # ...but the footer itself stays alive for the non-countOnly route-gated case.
+        $html | Should -Match 'Some users listed above have savings not counted in the total shown here'
     }
 
     It 'Header date shows month + year only, no day-of-month (Bruno, 2026-07-16: "15 Jul 2026" -> "July 2026")' {

@@ -2948,20 +2948,26 @@ function showTileModal(idx) {
   // cell below), or a route-gated primary row's money belongs to a different, co-fired
   // finding on the same account and is not booked in ANY tile (real cell value, just
   // excluded from this sum). The footer below deliberately makes no claim about WHERE
-  // the money lives -- only that it is not counted in the total shown here.
+  // the money lives -- only that it is not counted in the total shown here. On a countOnly
+  // tile the top-of-table note already carries this fact, so the footer is gated off there
+  // (`&& !t.countOnly`) rather than saying the same thing twice in one modal.
   const hasUnattributedSavings = matched.some(u => {
     if (!isPrimaryMatch(u)) return u.Savings > 0;
     const { firstTag, route } = routeOf(u);
     return firstTag !== 'COPILOT_WATCHLIST' && route !== 'savings' && u.Savings > 0;
   });
-  // Count-only tiles (PS side :819 -- money was suppressed by the route gate AND this tile
-  // books none of its own) show a dash on the card while the rows below carry real euro
-  // figures earned by each user's OTHER findings. The footer above answers the same question
-  // but only AFTER every row, so on a long list the reader hits the numbers first. This says
-  // it up front. Deliberately scoped to countOnly: on a savings-route tile the column IS the
-  // tile's own money, and this note would be false.
+  // Count-only tiles (the $tileData countOnly computation in the PS tile-building loop --
+  // money was suppressed by the route gate AND this tile books none of its own) show a dash
+  // on the card while the rows below carry real euro figures earned by each user's OTHER
+  // findings. The footer's disclosure below the table makes the same point, but only after
+  // every row, so on a long list the reader meets the numbers before the explanation. This
+  // says it up front, and the footer is suppressed for these tiles so the fact renders once.
+  // The destination deliberately matches the tile-card dash tooltip ("shown in the per-user
+  // detail"): a route-gated primary row's money is NOT booked in any tile (see the
+  // hasUnattributedSavings comment above), so pointing at another category would be false.
+  // Scoped to countOnly: on a savings-route tile the column IS the tile's own money.
   const countOnlyNote = t.countOnly
-    ? `<div style="margin:4px 0 12px;padding:8px 10px;background:rgba(106,106,142,.10);border-left:3px solid var(--text-dim);font-size:12px;color:var(--text-secondary)">This category books no savings of its own -- the amounts in the Savings/yr column belong to each user's other findings and are already shown under those categories.</div>`
+    ? `<div style="margin:4px 0 12px;padding:8px 10px;background:rgba(106,106,142,.10);border-left:3px solid var(--text-dim);font-size:12px;color:var(--text-secondary)">This category books no savings of its own -- the amounts in the Savings/yr column belong to each user's other findings and are shown in the per-user detail.</div>`
     : '';
   const tableRows = matched.map((u, i) => {
     const savCell = isPrimaryMatch(u)
@@ -2993,7 +2999,7 @@ function showTileModal(idx) {
       <tbody>${tableRows || '<tr><td colspan="6" style="padding:16px;text-align:center;color:var(--text-dim)">No matching users found</td></tr>'}</tbody>
     </table>
     ${totalSav > 0 ? `<div style="margin-top:12px;text-align:right;font-size:13px;font-weight:700;color:var(--p-teal)">Total potential savings: ${fmtEur(totalSav)}/yr</div>` : ''}
-    ${hasUnattributedSavings ? `<div style="margin-top:12px;text-align:right;font-size:12px;color:var(--text-dim)">Some users listed above have savings not counted in the total shown here -- see each user's full assessment for the figure.</div>` : ''}
+    ${hasUnattributedSavings && !t.countOnly ? `<div style="margin-top:12px;text-align:right;font-size:12px;color:var(--text-dim)">Some users listed above have savings not counted in the total shown here -- see each user's full assessment for the figure.</div>` : ''}
     ${totalComp > 0 ? `<div style="margin-top:4px;text-align:right;font-size:13px;font-weight:700;color:var(--p-peach)">Total potential compliance cost: ${fmtEur(totalComp)}/yr</div>` : ''}
     <div style="margin-top:8px;font-size:11px;color:var(--text-dim)">Click any row to view the full assessment.</div>`;
   document.getElementById('modal-overlay').classList.add('open');
