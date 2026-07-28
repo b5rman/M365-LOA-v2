@@ -135,4 +135,21 @@ function Resolve-CurrentBaseSku {
     }
 }
 
+# Section 2.2.1 step 3 -- the module's SINGLE pricing path. Held spelling first (an EEA / no-Teams /
+# HUB variant is frequently priced on its own row at a DIFFERENT price than the canonical it aliases
+# to, and the row the customer actually holds is the truthful one), canonical only as a fallback when
+# the held row is absent from M365SkuPricing.csv. Both unpriced -> Priced=$false with MonthlyEUR 0:
+# a price is NEVER invented, and callers price-guard off the flag rather than reading 0 as free.
+# Get-SkuMonthlyPrice returns [decimal]0.00 for an absent SKU and never throws, so no guard is needed.
+function Get-ResolvedSkuPrice {
+    param([string]$Held, [string]$Canonical)
+    $m = [decimal](Get-SkuMonthlyPrice $Held)
+    if ($m -gt 0) { return [pscustomobject]@{ MonthlyEUR = $m; Priced = $true } }
+    if ($Canonical -and $Canonical -ne $Held) {
+        $m2 = [decimal](Get-SkuMonthlyPrice $Canonical)
+        if ($m2 -gt 0) { return [pscustomobject]@{ MonthlyEUR = $m2; Priced = $true } }
+    }
+    return [pscustomobject]@{ MonthlyEUR = [decimal]0; Priced = $false }
+}
+
 Export-ModuleMember -Function @()

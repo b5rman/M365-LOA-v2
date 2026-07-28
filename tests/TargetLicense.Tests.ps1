@@ -209,3 +209,31 @@ Describe 'Resolve-CurrentBaseSku (section 2.0.1 pin tests)' {
         }
     }
 }
+
+Describe 'Get-ResolvedSkuPrice' {
+    It 'prices the held spelling when priced' {
+        InModuleScope TargetLicense {
+            $r = Get-ResolvedSkuPrice -Held 'MICROSOFT365_E3' -Canonical 'SPE_E3'
+            $r.MonthlyEUR | Should -Be ([decimal]39.67); $r.Priced | Should -BeTrue
+        }
+    }
+    It 'falls back to the canonical when the held spelling is unpriced' {
+        InModuleScope TargetLicense {
+            # The brief's original example ('Office_365_E3_(no_Teams)') is PRICED on master today
+            # (19.79, added by PR #111), which would silently turn this into a held-first test.
+            # Substituted per the brief's own drift note with a spelling that is genuinely unpriced:
+            # the no-Audio-Conferencing E5 variant, which alias-resolves to a priced SPE_E5.
+            # The precondition below is the drift guard -- if a future pricing sweep prices the held
+            # row, this fails loudly here instead of quietly pinning the wrong branch.
+            (Get-SkuMonthlyPrice 'Microsoft_365_E5_without_Audio_Conferencing') | Should -Be ([decimal]0) -Because 'the fallback branch is only exercised while the held spelling stays unpriced'
+            $r = Get-ResolvedSkuPrice -Held 'Microsoft_365_E5_without_Audio_Conferencing' -Canonical 'SPE_E5'
+            $r.MonthlyEUR | Should -Be ([decimal]61.04); $r.Priced | Should -BeTrue
+        }
+    }
+    It 'reports Priced=$false and 0 when neither spelling is priced' {
+        InModuleScope TargetLicense {
+            $r = Get-ResolvedSkuPrice -Held 'NOT_A_REAL_SKU' -Canonical 'ALSO_NOT_REAL'
+            $r.MonthlyEUR | Should -Be ([decimal]0); $r.Priced | Should -BeFalse
+        }
+    }
+}
