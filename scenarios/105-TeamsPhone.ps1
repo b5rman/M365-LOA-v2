@@ -140,8 +140,11 @@
             $rec = [Recommendation]::new()
             # When an authoritative PSTN/DR determination was made (a nonzero call log on
             # either side, or a both-zero conclusion with the Direct Routing log loaded AND
-            # complete) the route note below already answers "is a PSTN route configured?",
-            # so the pre-DR-collection hedge ("If using Direct Routing ... review with the
+            # complete) the route note below already carries that determination: the nonzero
+            # arms state it outright, and the fully-authoritative both-zero arm presents the
+            # two authoritative zero counts and lets them speak -- its explicit determination
+            # sentence was deliberately trimmed (2026-07-28 card review). Either way the
+            # pre-DR-collection hedge ("If using Direct Routing ... review with the
             # Teams administrator") is stale and contradicts it -- collapse the preamble to
             # the factual opener. Keep the full hedge verbatim on the PstnData-unavailable /
             # DR-not-loaded / truncated paths where asking the Teams administrator is still

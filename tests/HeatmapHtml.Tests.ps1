@@ -324,6 +324,30 @@ Describe 'M365-Heatmap.ps1 -- KPI reconciliation (audit #4 / crit gap 6)' {
             $siTile.users | Should -Be 1 -Because 'the carrier is counted under its own primary finding'
         }
 
+        It 'A tenant whose Copilot-Active rows are ALL PURE produces no Copilot Active tile' {
+            # Sibling of the secondary-only case above, on the PRIMARY side: every
+            # Copilot-Active row here is pure (savings 0, compliance 0), so none of them is
+            # assessable. $liveCategories must therefore be derived from $assessableRows --
+            # deriving it from the raw rows lets 'Copilot Active' into the category list and
+            # renders an inert "Copilot Active -- 0 users" auto-tile in the assessment grid,
+            # directly contradicting the Copilot Adoption tab that owns this population.
+            $rows = @(
+                (New-HeatmapUserRow -Upn 'a@c.com'     -Name 'Alice' -Category 'Dormant'        -AllTags 'DORMANT' -Savings '10')
+                (New-HeatmapUserRow -Upn 'pure1@c.com' -Name 'Pure1' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Savings '0' -CompCost '0' -Licenses 'Microsoft 365 Copilot')
+                (New-HeatmapUserRow -Upn 'pure2@c.com' -Name 'Pure2' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Savings '0' -CompCost '0' -Licenses 'Microsoft 365 Copilot')
+            )
+            $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-tile-all-pure')
+            $tiles = ([regex]::Match($html, 'const TILES\s*=\s*(\[.*?\]);')).Groups[1].Value | ConvertFrom-Json
+            @($tiles | Where-Object { $_.label -eq 'Copilot Active' }).Count | Should -Be 0 -Because 'no assessable Copilot-Active row exists, so the category must not enter the tile grid at all'
+
+            # The rest of the grid is untouched: for every non-Copilot category the two row
+            # sets are equivalent, so no other tile moves. ('Dormant' has a PREDEFINED tile
+            # labelled 'Dormant Accounts' -- it is matched by CatKey, never auto-generated.)
+            $dormantTile = $tiles | Where-Object { $_.label -eq 'Dormant Accounts' } | Select-Object -First 1
+            $dormantTile | Should -Not -BeNullOrEmpty -Because 'the ordinary finding still renders its tile'
+            $dormantTile.users | Should -Be 1
+        }
+
         It 'formatRec skips a NON-PRIMARY COPILOT_ACTIVE segment but keeps the primary position (both renderers)' {
             foreach ($src in @("$PSScriptRoot\..\M365-Heatmap.ps1", "$PSScriptRoot\..\M365-RemediationPlan.ps1")) {
                 $raw = Get-Content $src -Raw

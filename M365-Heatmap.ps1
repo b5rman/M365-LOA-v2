@@ -321,13 +321,15 @@ $userData = foreach ($r in $assessableRows) {
     # else's finding. It stays available as a PRIMARY category ($cat), which is why the
     # exclusion sits here and not in the tag map itself. RawTags below is untouched -- it
     # must stay 1:1 with the rec segments for formatRec's label rendering.
+    # The excluded label is read back out of $_tagDisplayMap rather than written as a literal,
+    # so it tracks TagDisplay.psm1's DisplayMap if that label is ever reworded.
     $secondaryCats = @()
     $allTagsRaw = $r.'All Tags'
     if ($allTagsRaw) {
         $tagList = @($allTagsRaw -split '\s*;\s*' | Where-Object { $_ })
         foreach ($tag in $tagList) {
             $mapped = if ($_tagDisplayMap.ContainsKey($tag)) { $_tagDisplayMap[$tag] } else { $null }
-            if ($mapped -and $mapped -ne $cat -and $mapped -ne 'Copilot Active' -and $mapped -notin $secondaryCats) {
+            if ($mapped -and $mapped -ne $cat -and $mapped -ne $_tagDisplayMap['COPILOT_ACTIVE'] -and $mapped -notin $secondaryCats) {
                 $secondaryCats += $mapped
             }
         }
@@ -615,7 +617,13 @@ $_autoTileDesc = @{
     'Visio Overlap'                    = 'Visio Plan 1, seeded app available'
 }
 
-$liveCategories = @($rows | ForEach-Object { $_.'Assessment Category' } |
+# Derived from $assessableRows, not $rows: a tenant whose Copilot-Active rows are ALL pure
+# (savings 0, compliance 0) has no assessable carrier, so the category must not enter the
+# tile grid at all -- off the raw rows it would render an inert "Copilot Active -- 0" tile
+# contradicting the Copilot Adoption tab that owns that population. For every other category
+# the two sets are equivalent (the $_skipCats filter below already drops the skip categories),
+# so no other tile moves.
+$liveCategories = @($assessableRows | ForEach-Object { $_.'Assessment Category' } |
     Where-Object { $_ -and -not $_skipCats.Contains($_) } | Sort-Object -Unique)
 
 # Auto-tile Tier was previously hardcoded to 2, mis-rendering Tier-1/Tier-3 categories
@@ -896,6 +904,9 @@ $kpiTotalUsers  = $rows.Count
 # Copilot-Active rows (savings=0, compliance=0 -- Copilot tab only), which is exactly the
 # "actionable findings" population. Deriving the KPI from it means the KPI and the by-user
 # tab count structurally cannot diverge again (the PR #118 label split this retires).
+# The `$userData = @($userData)` wrap upstream (~:356) is load-bearing for this line: under
+# Set-StrictMode -Version 2 a $null $userData (every row filtered out) would throw on .Count,
+# so the wrap must not be "simplified" away.
 $kpiWithRec     = $userData.Count
 
 if ($summaryRows) {
@@ -912,9 +923,12 @@ if ($kpiTotalSpend -eq 0) {
     $kpiTotalSpend = ($rows | ForEach-Object { Parse-Decimal $_.'Annual License Cost (EUR)' } | Measure-Object -Sum).Sum
 }
 # Headline savings = per-user savings (each user counted once) + unassigned pool waste.
-# Sum the UNFILTERED $rows (one row per user), NOT $userData: $userData drops rows whose
-# primary category is skipped (e.g. 'Copilot Active'), but such a row can still carry a
-# secondary right-sizing saving / Tier-3 compliance cost. The exec summary (SummaryEngine)
+# Sum the UNFILTERED $rows (one row per user), NOT $userData: the money KPIs are whole-tenant
+# aggregates by contract, independent of which rows qualify as assessment-view members. The
+# two sets happen to yield the same figure today -- a row is only held back from $userData
+# for being a PURE Copilot-Active row, which contributes 0 to savings and 0 to compliance by
+# definition -- so $rows is kept precisely to preserve that independence: if the membership
+# rule ever widens, the headline must not silently move with it. The exec summary (SummaryEngine)
 # and the remediation plan both count those unfiltered, so the heatmap KPI MUST too,
 # otherwise the three deliverables disagree on the headline figure (audit #4 / crit gap 6).
 # Do NOT sum $tileData savings here -- tiles can overlap (a user with two findings appears
@@ -2623,9 +2637,13 @@ function showCopilotAppGap(appName) {
     const hasDetail = USERS.some(x => x.UPN === u.UPN);
     const click = hasDetail ? 'onclick="showCopilotUserDetail(' + escHtml(JSON.stringify(u.UPN||'')) + ')"' : '';
     const cursor = hasDetail ? 'cursor:pointer' : 'cursor:default';
-    // In the Outlook gap list this badge is the ANSWER, not a footnote: the holder is absent
-    // from the reach count because Copilot in Outlook is unavailable to them, not because
-    // they declined to use it. 'Unknown' is deliberately excluded -- see renderCopilotMatrix.
+    // The badge renders in EVERY gap modal, not just Outlook's: the mailbox fact is
+    // account-level and true regardless of which app's gap list you are looking at, so it is
+    // account context wherever it appears (the tooltip scopes its own claim to Copilot in
+    // Outlook and mail/calendar grounding). In the Outlook list it additionally explains the
+    // gap itself -- that holder is absent from the reach count because Copilot in Outlook is
+    // unavailable to them, not because they declined to use it.
+    // 'Unknown' is deliberately excluded -- see renderCopilotMatrix.
     // Second sentence is the counterweight the aggregate note also carries: PR #129 is explicit
     // that the licence is NOT wasted, so this badge must never state the limitation alone.
     const mbxBadge = (u.MbxLoc === 'OnPremises' || u.MbxLoc === 'None')

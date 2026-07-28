@@ -623,9 +623,9 @@ Current: **v0.9.97**
 The dashboards now treat "Copilot Active" as what it is: a usage observation, not a licence
 finding. An account whose only assessment was that it uses Copilot productively no longer
 appears in the assessment views at all -- those accounts are reported on the Copilot tab,
-where Copilot adoption is already analysed in depth. Accounts that carry a genuine
-Copilot-related saving stay exactly where they were, and the Copilot Active category card
-now counts only those, so the number on the card and the list behind it agree.
+where Copilot adoption is already analysed in depth. Accounts that carry a genuine saving or
+compliance cost stay exactly where they were, and the Copilot Active category card now counts
+only those, so the number on the card and the list behind it agree.
 
 That move also settles a contradiction between two headline numbers. The Overview figure
 counted users with an actionable finding while the by-user tab counted a slightly wider set,
