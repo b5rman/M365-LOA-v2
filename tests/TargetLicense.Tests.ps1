@@ -269,15 +269,15 @@ Describe 'Get-UsageBaseTier (golden synthetic rows)' {
             $u.Tier | Should -Be 'F3'; $u.Teams | Should -Be 'NoTeams'; $u.Blocked | Should -BeFalse
         }
     }
-    It 'no mailbox + no email -> F1' {
-        # TASK 13b REBASELINES THIS PIN (the one sanctioned rebaseline of the accuracy fold): the row
-        # carries no OneDrive/SharePoint columns, so under R1 it cannot certify the zero-OD/zero-SP
-        # conjuncts B1 requires -> it stops resolving to F1. Leave it as-is here; 13b rewrites it.
+    It 'sparse row (no OneDrive/SharePoint columns) can no longer certify F1 -- unmeasured, not zero (R1/B1 rebaseline)' {
         InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
             param($Sku)
+            # Rebaselined by the accuracy fold: this row measures no OneDrive or SharePoint signal at
+            # all, so it cannot satisfy 080:198's zero-OD/zero-SP conjuncts. Correct behaviour -- the
+            # pre-fold gate read "column absent" as "activity zero".
             $row = [pscustomobject]@{ 'Uses Desktop Apps'=''; 'Mailbox Size (MB)'='0'; 'Teams: Calls'='0'
                 'Exchange: Sent'='0'; 'Exchange: Received'='0' }
-            (Get-UsageBaseTier -UserRow $row -CurrentTier 'E3' -SkuData $Sku).Tier | Should -Be 'F1'
+            (Get-UsageBaseTier -UserRow $row -CurrentTier 'E3' -SkuData $Sku).Tier | Should -Not -Be 'F1'
         }
     }
     It 'uses desktop Office -> floors at E3 (Enterprise)' {
@@ -325,4 +325,300 @@ Describe 'Get-UsageBaseTier (golden synthetic rows)' {
             $bs.Tier | Should -Not -BeIn @('E5','E3','SPE_E5','ENTERPRISEPREMIUM','ENTERPRISEPACK')  # stays within Business ladder
         }
     }
+}
+
+Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/A2/B4/A6/A5/A3/A4)' {
+    # HARNESS NOTE. The brief wrapped this whole Describe body in a single block-level
+    # `InModuleScope TargetLicense { ... }`. That form resolves the module during Pester's
+    # DISCOVERY phase -- before the file's BeforeAll has imported it -- so it aborts the container
+    # with "No modules named 'TargetLicense' are currently loaded" and contributes ZERO tests.
+    # Restructured onto the per-It InModuleScope idiom the rest of this file already uses (module
+    # resolution happens at RUN time, after the import): the two fixture helpers live in BeforeAll
+    # in TEST scope, and Get-BlkTier marshals the row + SkuData across the boundary itself.
+    BeforeAll {
+        function New-BlkRow {
+            # A FULLY MEASURED baseline: every tier-gate column present and numeric, no missing
+            # sources. Tests override only the axis under test. This is the deliberate opposite of
+            # Task 13's sparse golden rows -- that sparseness is exactly what R1 refuses to read as 0.
+            param([hashtable]$Over = @{})
+            $base = @{
+                'Uses Desktop Apps'='No'; 'Mailbox Size (MB)'='1229'
+                'Litigation Hold'='No'; 'Has Archive Mailbox'='No'; 'Archive Status'=''
+                'Teams: Team Chat'='0'; 'Teams: Private Chat'='0'; 'Teams: Calls'='0'
+                'Teams: Meetings'='0'; 'Teams: Meetings Organized'='0'; 'Teams Platforms'='Web'
+                'Exchange: Sent'='4'; 'Exchange: Received'='30'
+                'OneDrive: Files'='0'; 'OneDrive: Synced'='0'; 'OneDrive: Shared'='0'
+                'SharePoint: Files'='0'; 'SharePoint: Shared'='0'; 'SharePoint: Pages'='0'
+                'Assigned Licenses'='SPE_E3'; 'Risk-based CA Policies'=''; 'Missing Data Sources'=''
+            }
+            foreach ($k in $Over.Keys) { $base[$k] = $Over[$k] }
+            [PSCustomObject]$base
+        }
+        function Get-BlkTier {
+            param([hashtable]$Over = @{}, [string]$Cur = 'E3', [string]$Base = 'SPE_E3')
+            InModuleScope TargetLicense -Parameters @{ R = (New-BlkRow $Over); C = $Cur; B = $Base; S = $script:Sku } {
+                param($R, $C, $B, $S)
+                Get-UsageBaseTier -UserRow $R -CurrentTier $C -SkuData $S -CurrentBaseSku $B
+            }
+        }
+    }
+
+    # -- R1: blank is unmeasured, not zero ------------------------------------------------
+        It 'R1: Get-TlMeasuredNumber returns $null for blank and [decimal]0 for a real zero' {
+            InModuleScope TargetLicense {
+                Get-TlMeasuredNumber ''    | Should -BeNullOrEmpty    # repo idiom for "returns null" (EntraCollection.Tests.ps1:40)
+                Get-TlMeasuredNumber '   ' | Should -BeNullOrEmpty
+                Get-TlMeasuredNumber '0'   | Should -Be ([decimal]0)
+                Get-TlMeasuredNumber '12'  | Should -Be ([decimal]12)
+                Get-TlNumber ''            | Should -Be ([decimal]0)   # coalescing sibling UNCHANGED (Task 16)
+            }
+        }
+        It 'R1: Get-TlMeasuredSum is $null when ANY component column is unmeasured' {
+            InModuleScope TargetLicense -Parameters @{ Blank = (New-BlkRow @{ 'OneDrive: Synced'='' }); Full = (New-BlkRow) } {
+                param($Blank, $Full)
+                $names = @('OneDrive: Files','OneDrive: Synced','OneDrive: Shared')
+                Get-TlMeasuredSum -Row $Blank -Names $names | Should -BeNullOrEmpty
+                Get-TlMeasuredSum -Row $Full  -Names $names | Should -Be ([decimal]0)
+            }
+        }
+        It 'R1 root cause: a blank Mailbox Size carrying the MailboxUsage token is unmeasured -- never F1, target keeps current' {
+            $u = Get-BlkTier @{ 'Mailbox Size (MB)'=''; 'Exchange: Sent'='0'; 'Exchange: Received'='0'
+                                'Missing Data Sources'='MailboxUsage' }
+            $u.Tier       | Should -Not -Be 'F1'
+            $u.Tier       | Should -Be 'E3'
+            $u.Blocked    | Should -BeTrue
+            $u.BlockCodes | Should -Contain 'UNMEASURED_SOURCE'
+        }
+
+        # -- B1: 080:198 parity ---------------------------------------------------------------
+        It 'B1: zero email but real OneDrive activity is NOT F1 (the conjunct the pre-fold gate lacked)' {
+            (Get-BlkTier @{ 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'OneDrive: Files'='140' }).Tier | Should -Be 'F3'
+        }
+        It 'B1: zero email but real SharePoint activity is NOT F1' {
+            (Get-BlkTier @{ 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'SharePoint: Files'='60' }).Tier | Should -Be 'F3'
+        }
+        It 'B1: a 30 MB mailbox is NOT F1 -- the threshold is 5 MB, not 50' {
+            (Get-BlkTier @{ 'Mailbox Size (MB)'='30'; 'Exchange: Sent'='0'; 'Exchange: Received'='0' }).Tier | Should -Be 'F3'
+        }
+        It 'B1: full parity passes -- zero email, zero OneDrive, zero SharePoint, measured 2 MB mailbox -> F1' {
+            $u = Get-BlkTier @{ 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+            $u.Tier    | Should -Be 'F1'
+            $u.Blocked | Should -BeFalse
+        }
+        It 'B1: an unmeasured OneDrive column cannot certify the zero-OneDrive conjunct -> not F1' {
+            (Get-BlkTier @{ 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'OneDrive: Files'='' }).Tier | Should -Not -Be 'F1'
+        }
+
+        # -- A1: unmeasured-source honesty (widened past EXOConfig) ----------------------------
+        It 'A1: a missing EmailActivity source blocks the downgrade and names the source' {
+            $u = Get-BlkTier @{ 'Missing Data Sources'='EmailActivity' }
+            $u.Blocked     | Should -BeTrue
+            $u.Tier        | Should -Be 'E3'
+            $u.BlockCodes  | Should -Contain 'UNMEASURED_SOURCE'
+            $u.BlockReason | Should -Match 'EmailActivity'
+        }
+        It 'A1: a missing EXOConfig source blocks a hold-blocked rung -- "no hold, no archive" cannot be certified' {
+            (Get-BlkTier @{ 'Missing Data Sources'='EXOConfig' }).Blocked | Should -BeTrue
+        }
+        It 'A1 negative control: a fully measured row is NOT blocked and carries no codes' {
+            $u = Get-BlkTier
+            $u.Blocked    | Should -BeFalse
+            $u.FloorTier  | Should -Be ''
+            @($u.BlockCodes).Count | Should -Be 0
+        }
+
+        # -- A2: Teams-dependent add-on ENTITLEMENT floor ---------------------------------------
+        It 'A2: an E3 holder with a standalone Teams Phone add-on and zero Teams counters never targets a no-Teams base' {
+            $u = Get-BlkTier @{ 'Assigned Licenses'='SPE_E3; MCOEV; MCOMEETADV' }
+            $u.Teams      | Should -Be 'WithTeams'      # entitlement floor -- NOT a usage claim
+            $u.BlockCodes | Should -Contain 'TEAMS_ADDON_DEPENDENCY'
+            $u.Review     | Should -BeTrue
+        }
+        It 'A2: PHONESYSTEM_VIRTUALUSER is a resource account, not a user add-on -- no floor' {
+            $u = Get-BlkTier @{ 'Assigned Licenses'='SPE_E3; PHONESYSTEM_VIRTUALUSER' }
+            $u.Teams      | Should -Be 'NoTeams'
+            $u.BlockCodes | Should -Not -Contain 'TEAMS_ADDON_DEPENDENCY'
+        }
+        It 'A2: a co-held standalone Teams license keeps the add-ons based -- no floor' {
+            (Get-BlkTier @{ 'Assigned Licenses'='SPE_E3; MCOEV; Microsoft_Teams_EEA_New' }).Teams | Should -Be 'NoTeams'
+        }
+
+        # -- B4: target mailbox-quota upper bound -----------------------------------------------
+        It 'B4: a mailbox above the E1 rung quota x buffer blocks the E1 target' {
+            $u = Get-BlkTier @{ 'Mailbox Size (MB)'='47000'; 'Exchange: Sent'='800'; 'Exchange: Received'='2000' }
+            $u.Tier       | Should -Be 'E3'
+            $u.Blocked    | Should -BeTrue
+            $u.BlockCodes | Should -Contain 'MAILBOX_QUOTA'
+        }
+        It 'B4: the Business rung reads its OWN 100 GB quota via Get-MailboxQuotaGB (fails if 50 is hardcoded)' {
+            $u = Get-BlkTier @{ 'Mailbox Size (MB)'='47000'; 'Assigned Licenses'='SPB' } -Cur 'BusinessPremium' -Base 'SPB'
+            $u.Tier       | Should -Be 'BusinessBasic'
+            $u.BlockCodes | Should -Not -Contain 'MAILBOX_QUOTA'
+        }
+        It 'B4: the F-series 2 GB kiosk cap holds -- a 2100 MB mailbox never lands on an F rung' {
+            (Get-BlkTier @{ 'Mailbox Size (MB)'='2100'; 'Exchange: Sent'='0'; 'Exchange: Received'='0' }).Tier | Should -Not -BeIn @('F1','F3')
+        }
+
+        # -- A6: Teams desktop honesty (evidence half only) -------------------------------------
+        It 'A6: a Teams desktop client demotes an F-rung target to Review and emits its code' {
+            $u = Get-BlkTier @{ 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Teams Platforms'='Web; Windows' }
+            $u.Review     | Should -BeTrue
+            $u.BlockCodes | Should -Contain 'TEAMS_DESKTOP_CLIENT'
+            $u.Blocked    | Should -BeFalse
+        }
+        It 'A6: an EMPTY Teams Platforms column is unmeasured -- assert nothing, emit no code' {
+            (Get-BlkTier @{ 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Teams Platforms'='' }).BlockCodes | Should -Not -Contain 'TEAMS_DESKTOP_CLIENT'
+        }
+        It 'A6 REJECTED-RULE guard: a Teams desktop client does NOT floor the target at E1 (F1 and F3 both include the Teams desktop client)' {
+            $u = Get-BlkTier @{ 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Teams Platforms'='Windows' }
+            $u.Tier      | Should -Be 'F1'
+            $u.FloorTier | Should -Not -Be 'E1'
+        }
+
+        # -- A5: Cloud PC prerequisite FLOOR ----------------------------------------------------
+        It 'A5: a Windows 365 Enterprise holder floors at F3 -- E1/F1 carry none of Intune + Entra P1 + Windows Enterprise' {
+            $u = Get-BlkTier @{ 'Assigned Licenses'='SPE_E3; CPC_E_2C_8GB_128GB'; 'Mailbox Size (MB)'='2'
+                                'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+            $u.FloorTier  | Should -Be 'F3'
+            $u.Tier       | Should -Be 'F3'
+            $u.BlockCodes | Should -Contain 'VDI_OR_CLOUD_PC'
+        }
+        It 'A5: on the Business ladder the Cloud PC floor is Business Premium' {
+            $u = Get-BlkTier @{ 'Assigned Licenses'='SPB; CPC_E_2C_8GB_128GB'; 'Mailbox Size (MB)'='2'
+                                'Exchange: Sent'='0'; 'Exchange: Received'='0' } -Cur 'BusinessPremium' -Base 'SPB'
+            $u.FloorTier | Should -Be 'BusinessPremium'
+        }
+        It 'A5 is a FLOOR, not a keep-current block -- a Cloud PC holder is still right-sized to a rung above the floor' {
+            $u = Get-BlkTier @{ 'Assigned Licenses'='SPE_E5; CPC_E_2C_8GB_128GB'; 'Mailbox Size (MB)'='9000' } -Cur 'E5' -Base 'SPE_E5'
+            $u.Tier    | Should -Be 'E1'
+            $u.Blocked | Should -BeFalse
+        }
+
+        # -- A3 / A4: disclosure only (money deferred to v1.1) -----------------------------------
+        It 'A3 disclosure only: an Intune-stripping target discloses and demotes, but the tier and delta are untouched' {
+            $u = Get-BlkTier @{ 'Mailbox Size (MB)'='9000' }
+            $u.Tier       | Should -Be 'E1'
+            $u.Blocked    | Should -BeFalse
+            $u.Review     | Should -BeTrue
+            $u.BlockCodes | Should -Contain 'INTUNE_ENTITLEMENT'
+        }
+        It 'A3: a surviving co-held Intune provider suppresses the disclosure (third conjunct)' {
+            (Get-BlkTier @{ 'Mailbox Size (MB)'='9000'; 'Assigned Licenses'='SPE_E3; INTUNE_A' }).BlockCodes | Should -Not -Contain 'INTUNE_ENTITLEMENT'
+        }
+        It 'A4 disclosure only: risk-based CA on a P2-bundling base discloses the P2 strip, tier untouched' {
+            $u = Get-BlkTier @{ 'Assigned Licenses'='SPE_E5'; 'Mailbox Size (MB)'='9000'
+                                'Risk-based CA Policies'='Risky sign-in policy' } -Cur 'E5' -Base 'SPE_E5'
+            $u.Blocked    | Should -BeFalse
+            $u.Review     | Should -BeTrue
+            $u.BlockCodes | Should -Contain 'RISK_CA_P2'
+        }
+        It 'A4: no risk-based CA in scope -> no disclosure (SPB bundles Entra P1 only, never P2)' {
+            (Get-BlkTier @{ 'Assigned Licenses'='SPE_E5'; 'Mailbox Size (MB)'='9000' } -Cur 'E5' -Base 'SPE_E5').BlockCodes | Should -Not -Contain 'RISK_CA_P2'
+        }
+
+        # -- E2: emit EVERY firing blocker, not just the first ----------------------------------
+        It 'E2: a held + Cloud PC + Teams-desktop user loses none of its three reasons' {
+            $u = Get-BlkTier @{ 'Litigation Hold'='Yes'; 'Teams Platforms'='Windows'
+                                'Assigned Licenses'='SPE_E3; CPC_E_2C_8GB_128GB'
+                                'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+            $u.BlockCodes | Should -Contain 'HOLD_OR_ARCHIVE'
+            $u.BlockCodes | Should -Contain 'VDI_OR_CLOUD_PC'
+            $u.BlockCodes | Should -Contain 'TEAMS_DESKTOP_CLIENT'
+            @($u.BlockCodes).Count | Should -BeGreaterOrEqual 3
+            $u.BlockReason | Should -Match 'hold'          # Task 13's original pin still holds
+        }
+        It 'every block reason is ASCII and advisory (contract 1.1-1.3)' {
+            foreach ($o in @(@{ 'Litigation Hold'='Yes' }, @{ 'Missing Data Sources'='MailboxUsage' },
+                             @{ 'Mailbox Size (MB)'='47000' }, @{ 'Assigned Licenses'='SPE_E3; MCOEV' })) {
+                $r = (Get-BlkTier $o).BlockReason
+                $r | Should -Not -Match '[^\x00-\x7F]'
+                $r | Should -Not -Match '(?i)recommend'
+            }
+        }
+
+        # -- Controller-assigned fold items (recorded in the task report) ------------------------
+        # (1) Teams-POSITION R1 migration. Task 13 summed the Teams counters with the COALESCING
+        # reader, so a row carrying no Teams columns at all read as a measured zero -> 'NoTeams' ->
+        # a no-Teams target base, stripping a Teams entitlement the audit never looked at (the
+        # 090/081 failure class). Silence must never produce NoTeams.
+        It 'R1-Teams: a row with NO Teams columns is unmeasured -- keeps the current Teams position, never NoTeams from silence' {
+            InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+                param($Sku)
+                $row = [pscustomobject]@{ 'Uses Desktop Apps'='No'; 'Mailbox Size (MB)'='1229'
+                    'Exchange: Sent'='4'; 'Exchange: Received'='30' }
+                (Get-UsageBaseTier -UserRow $row -CurrentTier 'E3' -SkuData $Sku -CurrentBaseSku 'SPE_E3').Teams |
+                    Should -Be 'WithTeams'
+                # An unknown current base also keeps Teams -- the conservative direction.
+                (Get-UsageBaseTier -UserRow $row -CurrentTier 'E3' -SkuData $Sku).Teams | Should -Be 'WithTeams'
+            }
+        }
+        It 'R1-Teams: a PARTIALLY measured Teams row is still unmeasured (one blank counter is enough)' {
+            (Get-BlkTier @{ 'Teams: Private Chat'='' }).Teams | Should -Be 'WithTeams'
+        }
+        It 'R1-Teams: an already no-Teams current base keeps its no-Teams position when unmeasured' {
+            InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+                param($Sku)
+                $row = [pscustomobject]@{ 'Uses Desktop Apps'='No'; 'Mailbox Size (MB)'='1229'
+                    'Exchange: Sent'='4'; 'Exchange: Received'='30' }
+                (Get-UsageBaseTier -UserRow $row -CurrentTier 'E3' -SkuData $Sku `
+                    -CurrentBaseSku 'Office_365_E3_(no_Teams)').Teams | Should -Be 'NoTeams'
+            }
+        }
+        It 'R1-Teams positive: a fully measured row with real Teams activity is WithTeams' {
+            (Get-BlkTier @{ 'Teams: Private Chat'='73' }).Teams | Should -Be 'WithTeams'
+        }
+
+        # (2) Archive Status must be ANCHORED -- an unanchored '(?i)active' substring match also
+        # matches 'Inactive'/'NotActive', which would block a downgrade on the opposite fact.
+        It 'Archive anchor: an Inactive archive status does NOT block (an unanchored match would)' {
+            $u = Get-BlkTier @{ 'Archive Status'='Inactive'; 'Mailbox Size (MB)'='2'
+                                'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+            $u.Blocked    | Should -BeFalse
+            $u.BlockCodes | Should -Not -Contain 'HOLD_OR_ARCHIVE'
+        }
+        It 'Archive anchor: a real Active archive status DOES block a hold-blocked rung' {
+            $u = Get-BlkTier @{ 'Archive Status'='Active'; 'Mailbox Size (MB)'='2'
+                                'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+            $u.Blocked    | Should -BeTrue
+            $u.BlockCodes | Should -Contain 'HOLD_OR_ARCHIVE'
+        }
+        It 'Archive-only path: an archive mailbox with NO litigation hold still blocks a sub-E3 rung' {
+            $u = Get-BlkTier @{ 'Has Archive Mailbox'='Yes'; 'Litigation Hold'='No'; 'Mailbox Size (MB)'='2'
+                                'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+            $u.Blocked    | Should -BeTrue
+            $u.Tier       | Should -Be 'E3'
+            $u.BlockCodes | Should -Contain 'HOLD_OR_ARCHIVE'
+        }
+
+        # (3) Direct reader-contract pins. Get-TlNumber is the COALESCING sibling and must stay
+        # coalescing (Task 16 arithmetic depends on it); Get-TlCell normalises an absent column and
+        # a null row to the empty string rather than throwing under Set-StrictMode -Version Latest.
+        It 'reader contract: Get-TlNumber coalesces blanks and junk to 0 and keeps sign/thousands' {
+            InModuleScope TargetLicense {
+                Get-TlNumber ''      | Should -Be ([decimal]0)
+                Get-TlNumber '0'     | Should -Be ([decimal]0)
+                Get-TlNumber '1,229' | Should -Be ([decimal]1229)
+                Get-TlNumber 'abc'   | Should -Be ([decimal]0)
+                Get-TlNumber '-3'    | Should -Be ([decimal]-3)
+            }
+        }
+        It 'reader contract: Get-TlCell returns empty for an absent column and for a null row' {
+            InModuleScope TargetLicense {
+                # Contract note: the shipped reader normalises an absent column / null row to the
+                # EMPTY STRING (not $null) so every downstream -match / .Trim() is safe under
+                # Set-StrictMode -Version Latest. Both forms are pinned so neither can drift.
+                $row = [pscustomobject]@{ 'Mailbox Size (MB)'='7' }
+                Get-TlCell $row 'No Such Column'     | Should -BeNullOrEmpty
+                Get-TlCell $row 'No Such Column'     | Should -Be ''
+                Get-TlCell $null 'Mailbox Size (MB)' | Should -BeNullOrEmpty
+                Get-TlCell $row 'Mailbox Size (MB)'  | Should -Be '7'
+            }
+        }
+        It 'reader contract: Get-TlMeasuredNumber keeps sign/thousands but refuses junk' {
+            InModuleScope TargetLicense {
+                Get-TlMeasuredNumber '1,229' | Should -Be ([decimal]1229)
+                Get-TlMeasuredNumber '-3'    | Should -Be ([decimal]-3)
+                Get-TlMeasuredNumber 'abc'   | Should -BeNullOrEmpty
+            }
+        }
 }

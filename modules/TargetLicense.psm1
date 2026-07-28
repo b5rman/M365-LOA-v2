@@ -47,6 +47,49 @@ $script:TlTierRank = @{
 # EXO Plan 1 (no hold), F-series are kiosk, ExoOnly-kiosk. Business Standard/Premium keep full hold.
 $script:TlHoldBlockedTiers = @('E1', 'BusinessBasic', 'F3', 'F1', 'ExoOnly')
 
+# 'Missing Data Sources' vocabulary (UserContext.psm1:269-290). AvailableData tokens
+# ('ActivityData', 'M365AppUsageData', 'PstnData') are IN-PROCESS ONLY and NEVER appear on the CSV --
+# never test for them here or in Get-UserPopulation (R3).
+# NOT EXHAUSTIVE, deliberately: the CSV also carries 'EntraCA' (UserContext.psm1:296) and
+# 'ComplianceDLP' (stamped by the orchestrator, not by Build-UserContext). Neither gates any rung
+# this module selects, so both are out of $script:TlRungSources -- but Task 17 (R3) must not treat
+# this list as the complete set of legal tokens.
+$script:TlMissingSourceVocabulary = @(
+    'ActiveUserDetail','M365AppPlatform','EmailActivity','TeamsActivity','OneDriveActivity',
+    'SharePointActivity','MailboxUsage','EmailAppUsage','OneDriveUsage','TeamsDeviceUsage',
+    'EXOConfig','CloudLicensing'
+)
+
+# A1 (widened past EXOConfig): the sources each candidate rung's SELECTION actually depends on.
+# A missing source is never a measured clear -- the target keeps current and discloses (design 2.0:42).
+$script:TlRungSources = @{
+    'E5'               = @('ActiveUserDetail')
+    'E3'               = @('ActiveUserDetail','M365AppPlatform')
+    'BusinessPremium'  = @('ActiveUserDetail')
+    'BusinessStandard' = @('ActiveUserDetail','M365AppPlatform')
+    'E1'               = @('ActiveUserDetail','M365AppPlatform','MailboxUsage','EmailActivity')
+    'BusinessBasic'    = @('ActiveUserDetail','M365AppPlatform','MailboxUsage','EmailActivity')
+    'F3'               = @('ActiveUserDetail','M365AppPlatform','MailboxUsage','EmailActivity','OneDriveActivity','SharePointActivity')
+    'F1'               = @('ActiveUserDetail','M365AppPlatform','MailboxUsage','EmailActivity','OneDriveActivity','SharePointActivity')
+}
+
+# B4: canonical partnumber representing each rung for the quota lookup. Quota is a property of the
+# RUNG, not of the Teams spelling, so the canonical is sufficient -- and it keeps this task free of a
+# forward dependency on Task 14's Resolve-TargetBaseSku.
+$script:TlTierQuotaSku = @{
+    'E5'='SPE_E5'; 'E3'='SPE_E3'; 'E1'='STANDARDPACK'
+    'BusinessPremium'='SPB'; 'BusinessStandard'='O365_BUSINESS_PREMIUM'; 'BusinessBasic'='O365_BUSINESS_ESSENTIALS'
+}
+$script:TlTierPlanSku        = @{ 'F3'='SPE_F1'; 'F1'='M365_F1' }   # F rungs for the A3/A4 strip test
+$script:TlKioskTiers         = @('F3','F1')
+$script:TlKioskMailboxCapMB  = 2048            # 080 GUARD 4 kiosk cap -- hard, no buffer
+$script:TlQuotaBuffer        = [decimal]0.9    # repo convention (190's E3_TO_BP gate)
+
+# A5: Windows 365 Enterprise prerequisite floor (150:42-57) -- Intune + Entra ID P1 + Windows
+# Enterprise. M365 F3 (SPE_F1) carries all three (150:57, 080:180) and SPB does on the Business
+# ladder; E1 / Business Basic / Business Standard / F1 do not. This is a FLOOR, never keep-current.
+$script:TlCloudPcSkuPattern = '^(CPC_E_|Windows_365_E_)'
+
 # Resolves a held partnumber to its canonical base via SkuData.PlanCapabilityAliases
 # (e.g. MICROSOFT365_E3 -> SPE_E3, Office_365_E3_(no_Teams) -> ENTERPRISEPACK), so every
 # EEA / no-Teams / HUB / COMM spelling collapses onto the base this module reasons about.
@@ -190,6 +233,36 @@ function Get-TlNumber {
     return [decimal]0
 }
 
+# -- R1: measured-vs-unmeasured reader. Get-TlNumber COALESCES a blank cell to 0, which is right for
+# Task 16's arithmetic and catastrophic for a tier gate: on the reference run 988 of 1,055 licensed
+# rows carry a blank 'Mailbox Size (MB)' with the MailboxUsage token, and reading those as a measured
+# zero routed 633 cap-surviving users to F1. Tier gates read THIS instead. Blank/unparseable ->
+# $null (unmeasured); '0' -> a real measured zero.
+function Get-TlMeasuredNumber {
+    param([string]$Value)
+    $v = ('' + $Value).Trim()
+    if (-not $v) { return $null }
+    $v = $v -replace '[^0-9,.\-]', ''
+    if (-not $v) { return $null }
+    $d = [decimal]0
+    if ([decimal]::TryParse($v, [System.Globalization.NumberStyles]::Number,
+            [System.Globalization.CultureInfo]::InvariantCulture, [ref]$d)) { return $d }
+    return $null
+}
+
+# A total is a measured zero ONLY when every component was measured -- this is the CSV expression of
+# 080:198's `$ctx.Email -and $ctx.OneDrive` presence guards.
+function Get-TlMeasuredSum {
+    param([object]$Row, [string[]]$Names)
+    $sum = [decimal]0
+    foreach ($n in $Names) {
+        $v = Get-TlMeasuredNumber (Get-TlCell $Row $n)
+        if ($null -eq $v) { return $null }
+        $sum += $v
+    }
+    return $sum
+}
+
 # Sections 2.1 / 2.2 / 2.6 -- the usage-derived tier a user's measured behaviour supports, expressed
 # in the SAME family as the licence they already hold. Three rules constrain the answer:
 #   * family labelling -- a Business holder is answered on the Business ladder, an Enterprise holder
@@ -197,29 +270,44 @@ function Get-TlNumber {
 #   * right-size-only -- the result is never at or above the current tier's rank. This view exists to
 #     surface base-licence reductions, so heavier-than-current usage collapses back to current rather
 #     than reading as an upsell the customer never asked to be sold;
-#   * honesty guards -- a litigation hold or an active archive removes every sub-E3 rung from the
-#     ladder ($script:TlHoldBlockedTiers), because those tiers carry no hold/archive entitlement.
-#     The user keeps their current tier and the blocking fact travels with the answer in BlockReason.
+#   * honesty guards -- the accuracy fold moved every one of these into Get-TargetLicenseBlockers
+#     (hold/active archive, unmeasured source, target mailbox quota, Teams-dependent add-on, Cloud PC
+#     prerequisite, Teams desktop client, Intune/P2 strip disclosure). A hard block floors the answer
+#     at the current tier; a soft floor raises the candidate to the lowest rung that still works. The
+#     facts travel with the answer in BlockCodes / BlockReason / FloorTier / Review.
 # There is deliberately no Business-E5 rung: heavy usage on a Business holder caps at their current
 # Business tier instead of crossing into Enterprise E5.
 function Get-UsageBaseTier {
-    param([object]$UserRow, [string]$CurrentTier, $SkuData)
+    param([object]$UserRow, [string]$CurrentTier, $SkuData, [string]$CurrentBaseSku = '')
 
     $usesDesktop = Test-TlFlag (Get-TlCell $UserRow 'Uses Desktop Apps')
-    $mailboxMB = Get-TlNumber (Get-TlCell $UserRow 'Mailbox Size (MB)')
-    $teams = (Get-TlNumber (Get-TlCell $UserRow 'Teams: Team Chat')) +
-             (Get-TlNumber (Get-TlCell $UserRow 'Teams: Private Chat')) +
-             (Get-TlNumber (Get-TlCell $UserRow 'Teams: Calls')) +
-             (Get-TlNumber (Get-TlCell $UserRow 'Teams: Meetings')) +
-             (Get-TlNumber (Get-TlCell $UserRow 'Teams: Meetings Organized'))
-    $email = (Get-TlNumber (Get-TlCell $UserRow 'Exchange: Sent')) +
-             (Get-TlNumber (Get-TlCell $UserRow 'Exchange: Received'))
-    $hold = Test-TlFlag (Get-TlCell $UserRow 'Litigation Hold')
-    $archive = (Test-TlFlag (Get-TlCell $UserRow 'Has Archive Mailbox')) -or
-               ((Get-TlCell $UserRow 'Archive Status') -match '(?i)active')
+    $mailboxMB   = Get-TlMeasuredNumber (Get-TlCell $UserRow 'Mailbox Size (MB)')      # R1
+    $emailTotal  = Get-TlMeasuredSum -Row $UserRow -Names @('Exchange: Sent','Exchange: Received')
+    $odTotal     = Get-TlMeasuredSum -Row $UserRow -Names @('OneDrive: Files','OneDrive: Synced','OneDrive: Shared')
+    $spTotal     = Get-TlMeasuredSum -Row $UserRow -Names @('SharePoint: Files','SharePoint: Shared','SharePoint: Pages')
+    # The Teams POSITION axis reads the measured sum too (R1). The brief scoped R1 to the tier gates
+    # and left this axis on the coalescing reader; that leaves a row carrying NO Teams columns
+    # reading as a measured zero -> 'NoTeams' -> a no-Teams target base, which strips a Teams
+    # entitlement the audit never measured (the 090 / 081 failure class). Silence must never produce
+    # NoTeams: when unmeasured, KEEP the position the user already holds, read off the current base's
+    # own spelling. An unknown current base keeps Teams -- the conservative direction. A2's
+    # entitlement floor still overrides this on top (ForceWithTeams, below).
+    $teamsSum = Get-TlMeasuredSum -Row $UserRow -Names @('Teams: Team Chat','Teams: Private Chat',
+                    'Teams: Calls','Teams: Meetings','Teams: Meetings Organized')
 
     $family = if ($CurrentTier -in @('BusinessPremium', 'BusinessStandard', 'BusinessBasic')) { 'Business' } else { 'Enterprise' }
-    $teamsPos = if ($teams -gt 0) { 'WithTeams' } else { 'NoTeams' }
+    $teamsPos = if ($null -eq $teamsSum) {
+        if (Test-TlNoTeams -Held $CurrentBaseSku -SkuData $SkuData) { 'NoTeams' } else { 'WithTeams' }
+    } elseif ($teamsSum -gt 0) { 'WithTeams' } else { 'NoTeams' }
+
+    # B1 -- 080-FrontlinePipeline.ps1:198 parity. ALL FOUR conjuncts, every one measured: zero email
+    # AND zero OneDrive AND zero SharePoint AND a measured mailbox under 5 MB. The pre-fold gate
+    # (`-lt 50 -and $email -le 0`) was two conjuncts short and 10x looser -- that is what routed 633
+    # cap-surviving users to F1 on the reference run while 080's own gate matched ~nobody.
+    $isF1 = ($null -ne $emailTotal -and $emailTotal -eq 0) -and
+            ($null -ne $odTotal    -and $odTotal    -eq 0) -and
+            ($null -ne $spTotal    -and $spTotal    -eq 0) -and
+            ($null -ne $mailboxMB  -and $mailboxMB  -lt 5)
 
     if ($usesDesktop) {
         if ($CurrentTier -in @('E5', 'BusinessPremium')) {
@@ -227,28 +315,194 @@ function Get-UsageBaseTier {
         } else {
             $tier = if ($family -eq 'Business') { 'BusinessStandard' } else { 'E3' }
         }
-    } elseif ($mailboxMB -ge 2048) {
+    } elseif ($null -ne $mailboxMB -and $mailboxMB -ge 2048) {
         $tier = if ($family -eq 'Business') { 'BusinessBasic' } else { 'E1' }
-    } elseif ($mailboxMB -lt 50 -and $email -le 0) {
-        # PRE-FOLD F1 GATE -- Task 13b REPLACES this line with 080:198 parity (B1).
+    } elseif ($isF1) {
         $tier = 'F1'
     } else {
         $tier = 'F3'
     }
 
-    $blocked = $false; $reason = ''
-    if (($hold -or $archive) -and ($script:TlHoldBlockedTiers -contains $tier)) {
-        $blocked = $true
-        $reason = 'litigation hold or active archive present -- sub-E3 downgrade blocked, keep current and review'
-        $tier = $CurrentTier
+    # Accuracy-fold blockers -- MUST run BEFORE the right-size cap: a floor can RAISE a candidate,
+    # and the cap below still has the final word (it can never let a floor push a target upward).
+    $fl = Get-TargetLicenseBlockers -UserRow $UserRow -CandidateTier $tier -CurrentTier $CurrentTier `
+              -Family $family -CurrentBaseSku $CurrentBaseSku -SkuData $SkuData
+    if ($fl.FloorTier) {
+        $fRank = if ($script:TlTierRank.ContainsKey($fl.FloorTier)) { $script:TlTierRank[$fl.FloorTier] } else { 0 }
+        $tRank = if ($script:TlTierRank.ContainsKey($tier)) { $script:TlTierRank[$tier] } else { 0 }
+        if ($tRank -lt $fRank) { $tier = $fl.FloorTier }
     }
+    if ($fl.ForceWithTeams) { $teamsPos = 'WithTeams' }
 
     # Right-size-only: never target a tier at or above the current tier's rank.
     $curRank = if ($script:TlTierRank.ContainsKey($CurrentTier)) { $script:TlTierRank[$CurrentTier] } else { 0 }
     $tgtRank = if ($script:TlTierRank.ContainsKey($tier)) { $script:TlTierRank[$tier] } else { 0 }
     if ($tgtRank -ge $curRank) { $tier = $CurrentTier }
 
-    return [pscustomobject]@{ Tier = $tier; Teams = $teamsPos; Blocked = $blocked; BlockReason = $reason }
+    return [pscustomobject]@{
+        Tier = $tier; Teams = $teamsPos
+        Blocked = [bool]$fl.Blocked; BlockCodes = [string[]]@($fl.Codes); BlockReason = [string]$fl.Reason
+        FloorTier = [string]$fl.FloorTier; Review = [bool]$fl.Review
+    }
+}
+
+function Test-CoHeldProvider {
+    # Does any HELD sku other than the current base independently provide the capability plan?
+    # Standalone plan (canonical == plan) or a surviving suite whose SuiteIncludes carries it.
+    # Defined HERE (Task 13b) and REUSED by Task 18 -- single source of truth, do not redeclare.
+    param([string[]]$HeldOthers, [string]$Plan, $SkuData)
+    $si = if ($SkuData -and $SkuData.ContainsKey('SuiteIncludes')) { $SkuData.SuiteIncludes } else { @{} }
+    foreach ($h in $HeldOthers) {
+        if ([string]::IsNullOrWhiteSpace($h)) { continue }
+        $canon = Resolve-SkuCanonical -Held $h -SkuData $SkuData
+        if ($canon -eq $Plan -or $h -eq $Plan) { return $true }
+        if ($si.ContainsKey($canon) -and (@($si[$canon]) -contains $Plan)) { return $true }
+    }
+    return $false
+}
+
+function Get-TargetLicenseBlockers {
+    # Safety floors for a PROPOSED downgrade. Every branch is a refusal to advise: it books no money,
+    # emits no tag, and reuses an existing repo primitive. Returns the most restrictive floor plus
+    # ALL firing codes (E2 -- a single BlockReason string used to lose every reason but the last).
+    param(
+        [object]$UserRow,
+        [string]$CandidateTier,
+        [string]$CurrentTier,
+        [string]$Family,
+        [string]$CurrentBaseSku = '',
+        $SkuData
+    )
+    $codes  = [System.Collections.Generic.List[string]]::new()
+    $notes  = [System.Collections.Generic.List[string]]::new()
+    $floors = [System.Collections.Generic.List[string]]::new()
+    $blocked = $false; $review = $false; $forceWithTeams = $false
+
+    $curRank  = if ($script:TlTierRank.ContainsKey($CurrentTier))   { $script:TlTierRank[$CurrentTier] }   else { 0 }
+    $candRank = if ($script:TlTierRank.ContainsKey($CandidateTier)) { $script:TlTierRank[$CandidateTier] } else { 0 }
+    if ($candRank -ge $curRank) {
+        # No downgrade proposed -- nothing to refuse. Blockers never opine on a user staying put.
+        return [pscustomobject]@{ Blocked=$false; Codes=[string[]]@(); Reason=''; FloorTier=''; Review=$false; ForceWithTeams=$false }
+    }
+
+    $held    = @((Get-TlCell $UserRow 'Assigned Licenses') -split '\s*;\s*' | Where-Object { $_ })
+    $missing = @((Get-TlCell $UserRow 'Missing Data Sources') -split '\s*;\s*' | Where-Object { $_ })
+
+    # -- Hold / active archive (spec 2.6). Moved here from Get-UsageBaseTier so every blocker emits a
+    # code; the sentence is preserved VERBATIM so Task 13's `Should -Match 'hold'` pin still holds.
+    # The Archive Status test is ANCHORED: an unanchored '(?i)active' substring match also matches
+    # 'Inactive' / 'NotActive', which would block a downgrade on the exact opposite fact.
+    $hold = Test-TlFlag (Get-TlCell $UserRow 'Litigation Hold')
+    $archive = (Test-TlFlag (Get-TlCell $UserRow 'Has Archive Mailbox')) -or
+               ((Get-TlCell $UserRow 'Archive Status') -match '(?i)^\s*active\s*$')
+    if (($hold -or $archive) -and ($script:TlHoldBlockedTiers -contains $CandidateTier)) {
+        $blocked = $true
+        [void]$codes.Add('HOLD_OR_ARCHIVE')
+        [void]$notes.Add('litigation hold or active archive present -- sub-E3 downgrade blocked, keep current and review')
+    }
+
+    # -- A1: never certify a rung-relevant signal whose source was not measured this run.
+    $needed = if ($script:TlRungSources.ContainsKey($CandidateTier)) { @($script:TlRungSources[$CandidateTier]) } else { @('ActiveUserDetail') }
+    if ($script:TlHoldBlockedTiers -contains $CandidateTier) { $needed = @($needed) + 'EXOConfig' }
+    $unmeasured = @($needed | Where-Object { $missing -contains $_ })
+    if ($unmeasured.Count -gt 0) {
+        $blocked = $true
+        [void]$codes.Add('UNMEASURED_SOURCE')
+        [void]$notes.Add("usage data this target depends on was not measured this run ($($unmeasured -join ', ')) -- target base kept as current")
+    }
+
+    # -- B4: the target rung must be able to hold the mailbox. The E1 / Business Basic rung had NO
+    # upper bound at all, so a 300 GB mailbox could land on 50 GB E1. Quota via the exported
+    # Get-MailboxQuotaGB on the rung's canonical partnumber -- never a hardcoded 50/100.
+    $mbx = Get-TlMeasuredNumber (Get-TlCell $UserRow 'Mailbox Size (MB)')
+    if ($null -ne $mbx) {
+        $capMB = $null
+        if ($script:TlKioskTiers -contains $CandidateTier) {
+            $capMB = [decimal]$script:TlKioskMailboxCapMB
+        } elseif ($script:TlTierQuotaSku.ContainsKey($CandidateTier)) {
+            $quotaGB = Get-MailboxQuotaGB -SkuData $SkuData -Skus @($script:TlTierQuotaSku[$CandidateTier])
+            $capMB = ([decimal]$quotaGB) * 1024 * $script:TlQuotaBuffer
+        }
+        if ($null -ne $capMB -and $mbx -gt $capMB) {
+            $blocked = $true
+            [void]$codes.Add('MAILBOX_QUOTA')
+            [void]$notes.Add('the mailbox is larger than the identified target rung can hold -- target base kept as current')
+        }
+    }
+
+    # -- A2: Teams-dependent add-on ENTITLEMENT floor (not a PSTN-usage axis -- there is no per-user
+    # PSTN column on the CSV, and entitlement alone is sufficient by this rule). Reuses the shipped,
+    # prefix-complete Get-TeamsDependentAddonNote, which already excludes PHONESYSTEM_VIRTUALUSER and
+    # already suppresses itself when another held SKU still provides TEAMS1.
+    if ($held.Count -gt 0) {
+        $tdNote = Get-TeamsDependentAddonNote -SkuList ([string[]]$held) -SkuData $SkuData -ReplacedSku $CurrentBaseSku
+        if ($tdNote) {
+            $forceWithTeams = $true; $review = $true
+            [void]$codes.Add('TEAMS_ADDON_DEPENDENCY')
+            [void]$notes.Add('a standalone Teams-dependent add-on is held, so a no-Teams target base is not offered')
+        }
+    }
+
+    # -- A5: Windows 365 Enterprise prerequisite FLOOR (never keep-current -- 080 GUARD 3's shipped
+    # E5 -> E3 saving must survive).
+    if (@($held | Where-Object { $_ -match $script:TlCloudPcSkuPattern }).Count -gt 0) {
+        [void]$floors.Add($(if ($Family -eq 'Business') { 'BusinessPremium' } else { 'F3' }))
+        $review = $true
+        [void]$codes.Add('VDI_OR_CLOUD_PC')
+        [void]$notes.Add('a Windows 365 Enterprise license is held, which requires Intune, Entra ID P1 and Windows Enterprise -- the lowest rungs carry none of them')
+    }
+
+    # -- A6 (evidence half ONLY; the "floor at E1" rule is rejected -- F1 and F3 both include the
+    # Teams desktop client). 'Uses Desktop Apps' covers the five OFFICE apps only, so a frontline
+    # target must never be described as web-only/mobile-only while the Teams device report shows a
+    # desktop client. An EMPTY 'Teams Platforms' is unmeasured -- assert nothing.
+    $teamsPlat = Get-TlCell $UserRow 'Teams Platforms'
+    if ($teamsPlat -and ($teamsPlat -match '(?i)windows|mac|linux') -and ($CandidateTier -in $script:TlKioskTiers)) {
+        $review = $true
+        [void]$codes.Add('TEAMS_DESKTOP_CLIENT')
+        [void]$notes.Add('the Teams desktop client is in use, so this is not a web-only or mobile-only profile -- review before acting')
+    }
+
+    # -- A3 / A4: DISCLOSURE ONLY (money legs deferred to v1.1). Same three-conjunct shape as spec
+    # 2.4: current provides X AND target strips X AND no surviving co-held provider. Delta unchanged,
+    # EUR 0 booked, Confidence -> Review.
+    $si = if ($SkuData -and $SkuData.ContainsKey('SuiteIncludes')) { $SkuData.SuiteIncludes } else { @{} }
+    $curCanon = if ($CurrentBaseSku) { Resolve-SkuCanonical -Held $CurrentBaseSku -SkuData $SkuData } else { '' }
+    $tgtCanon = if ($script:TlTierQuotaSku.ContainsKey($CandidateTier)) { $script:TlTierQuotaSku[$CandidateTier] }
+                elseif ($script:TlTierPlanSku.ContainsKey($CandidateTier)) { $script:TlTierPlanSku[$CandidateTier] } else { '' }
+    $others = @($held | Where-Object { $_ -ne $CurrentBaseSku })
+    $disclosures = @(
+        @{ Plan='INTUNE_A'; Code='INTUNE_ENTITLEMENT'; Gate=$true
+           Note='the identified target does not carry the Intune device management the current base provides -- enrollment coverage is not priced into this view' }
+        @{ Plan='AAD_PREMIUM_P2'; Code='RISK_CA_P2'; Gate=[bool]((Get-TlCell $UserRow 'Risk-based CA Policies').Trim())
+           Note='risk-based Conditional Access is in scope and the identified target does not carry Entra ID P2 -- P2 coverage is not priced into this view' }
+    )
+    foreach ($d in $disclosures) {
+        if (-not $d.Gate) { continue }
+        $provides = ($si.ContainsKey($curCanon) -and (@($si[$curCanon]) -contains $d.Plan))
+        $strips   = -not ($si.ContainsKey($tgtCanon) -and (@($si[$tgtCanon]) -contains $d.Plan))
+        if ($provides -and $strips -and (-not (Test-CoHeldProvider -HeldOthers $others -Plan $d.Plan -SkuData $SkuData))) {
+            $review = $true
+            [void]$codes.Add([string]$d.Code)
+            [void]$notes.Add([string]$d.Note)
+        }
+    }
+
+    # A hard block is a floor at the current tier. The most RESTRICTIVE (highest-rank) floor wins.
+    if ($blocked) { [void]$floors.Add($CurrentTier) }
+    $floor = ''; $floorRank = -1
+    foreach ($f in $floors) {
+        $r = if ($script:TlTierRank.ContainsKey($f)) { $script:TlTierRank[$f] } else { 0 }
+        if ($r -gt $floorRank) { $floorRank = $r; $floor = $f }
+    }
+    return [pscustomobject]@{
+        Blocked        = [bool]$blocked
+        Codes          = [string[]]@($codes.ToArray())
+        Reason         = ($notes -join ' -- ')
+        FloorTier      = $floor
+        Review         = [bool]($review -or $blocked)
+        ForceWithTeams = [bool]$forceWithTeams
+    }
 }
 
 Export-ModuleMember -Function @()
