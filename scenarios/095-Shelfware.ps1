@@ -167,7 +167,7 @@
                     # Authoritative confirmed-zero conference dial-in. Medium (not High): Audio
                     # Conferencing is sporadic and getPstnCalls is capped at ~90 days -- matching
                     # 250's Medium-on-authoritative stance.
-                    $rec.Text = "$acName add-on assigned but no Audio Conferencing dial-in activity was recorded in the PSTN call log this tool collects (dial-in and dial-out conference rows are included; the log covers up to the last 90 days).$acCallCtx Audio Conferencing lets participants join Teams meetings by phone -- with no dial-in usage, this add-on may be a candidate for reclaim.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))."
+                    $rec.Text = "$acName add-on assigned, but the PSTN call log (conference dial-in/out rows included) records no Audio Conferencing dial-in in the last 90 days.$acCallCtx Audio Conferencing lets participants join Teams meetings by phone -- with none recorded, this add-on may be a candidate for reclaim.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))."
                     $rec.Savings = $shelfCost; $rec.Confidence = 'Medium'
                 } else {
                     # Proxy fallback or incomplete PSTN data: idle status is unverified, so

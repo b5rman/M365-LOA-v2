@@ -3368,14 +3368,18 @@ Describe 'ConvertTo-XlsxSafeRows KEEP-IN-SYNC drift-guard (PR #101 final-review 
 }
 
 Describe 'Get-UnlicensedOneDriveRetentionFact' {
-    It 'Returns the canonical retention + cost fact (USD pay-as-you-go rates, deletion fallback)' {
+    It 'Returns the canonical retention fact (lifecycle deadlines + deletion fallback, no rates)' {
+        # 2026-07-27 deliverable review (Bruno): the USD rates are DELIBERATELY dropped from
+        # this fragment -- on a removal card the callout's job is "back up first, these are
+        # the deadlines", and USD list prices inside an otherwise all-EUR report read as a
+        # glitch. The rates live on in 155-UnlicensedData's own inline prose (the card that
+        # is actually about orphaned-data economics), pinned by its own tests.
         $s = Get-UnlicensedOneDriveRetentionFact
-        $s | Should -Match 'read-only at 60 days'
-        $s | Should -Match 'archived at 93 days'
-        $s | Should -Match 'USD 0\.05/GB/month'
-        $s | Should -Match 'USD 0\.60/GB'
-        $s | Should -Match 'USD 0\.60/GB to reactivate'
+        $s | Should -Match 'read-only after 60 days'
+        $s | Should -Match 'archived at 93'
         $s | Should -Match 'eventually deleted'
+        $s | Should -Match 'pay-as-you-go retention billing'
+        $s | Should -Not -Match 'USD'      # rates deliberately omitted here (155 keeps them)
         $s | Should -Not -Match '^\s'      # composable: no leading space
         $s | Should -Not -Match '\.$'      # composable: no trailing period
     }
@@ -3397,19 +3401,19 @@ Describe 'Get-UnlicensedOneDriveRetentionFact' {
         $s | Should -Not -Match '[.!?]\s+[A-Z0-9]' -Because 'a mid-fragment sentence boundary would let formatRecBody split this into a dangling-reference pair of bullets'
     }
 
-    It 'Fix wave 1: pins all four Learn-verified facts plus the closing consequence clause' {
+    It 'Pins both Learn-verified deadlines plus the conditional-deletion consequence' {
         $s = Get-UnlicensedOneDriveRetentionFact
-        $s | Should -Match 'read-only at 60 days'
-        $s | Should -Match 'archived at 93 days'
-        $s | Should -Match 'USD 0\.05/GB/month'
-        $s | Should -Match 'USD 0\.60/GB to reactivate'
-        $s | Should -Match 'without unlicensed-account billing enabled, the content is eventually deleted'
+        $s | Should -Match 'read-only after 60 days'
+        $s | Should -Match 'archived at 93'
+        $s | Should -Match 'eventually deleted unless pay-as-you-go retention billing is enabled'
     }
 
-    It 'Fragment word count stays well under the old ~70-word run-on (<= 50 words)' {
+    It 'Fragment word count stays a summary, not a run-on (<= 25 words)' {
+        # Was <= 50 after the PR #115 reshape; the 2026-07-27 review compressed it again
+        # (rates dropped, see above), so the guard tightens with it.
         $s = Get-UnlicensedOneDriveRetentionFact
         $wordCount = @($s -split '\s+' | Where-Object { $_ }).Count
-        $wordCount | Should -BeLessOrEqual 50 -Because "word count was $wordCount"
+        $wordCount | Should -BeLessOrEqual 25 -Because "word count was $wordCount"
     }
 }
 

@@ -52,7 +52,7 @@
             $pimDetail = if ($pimEligCount -gt 0 -and $pimActCount -gt 0) { "eligible for $pimEligCount role(s)$(Format-PolicyNameList $pimEligRoles), $pimActCount active$(Format-PolicyNameList $pimActRoles)" }
                          elseif ($pimEligCount -gt 0) { "eligible for $pimEligCount role(s)$(Format-PolicyNameList $pimEligRoles)" }
                          else { "$pimActCount active role(s)$(Format-PolicyNameList $pimActRoles)" }
-            $rec.Text = "PIM role assignments detected ($pimDetail) but has no Entra ID P2, Entra ID Governance, or Entra Suite entitlement. PIM requires Entra ID P2 or Entra ID Governance (standalone P2: $([char]0x20AC)$($p2Cost.ToString('N2'))/mo, $([char]0x20AC)$($p2Annual.ToString('N2'))/yr, or included in M365 E5). Review whether assigning Entra ID P2 (or Entra ID Governance) or removing the PIM-eligible role assignment is the appropriate action -- P2 is a superset of P1 and also covers Conditional Access requirements."
+            $rec.Text = "PIM role assignments detected ($pimDetail) but has no Entra ID P2, Entra ID Governance, or Entra Suite entitlement. PIM requires Entra ID P2 or Entra ID Governance (standalone P2: $([char]0x20AC)$($p2Cost.ToString('N2'))/mo, $([char]0x20AC)$($p2Annual.ToString('N2'))/yr, or included in M365 E5). Review whether assigning Entra ID P2 (or Entra ID Governance) or removing the PIM-eligible assignment is appropriate. P2 also covers Conditional Access (P1) requirements."
             $rec.ComplianceCost = $p2Annual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
         }
@@ -69,7 +69,7 @@
             $p2Annual = [math]::Round($p2Cost * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'RISK_CA_COMPLIANCE'; $rec.Category = if ($categoryOverride) { $categoryOverride } else { 'Compliance Gap' }
-            $rec.Text = "User is targeted by a risk-based Conditional Access policy ($($ctx.RiskPolicies)) but has no Entra ID P2 entitlement. Identity Protection features require Entra ID P2 (standalone: $([char]0x20AC)$($p2Cost.ToString('N2'))/mo, $([char]0x20AC)$($p2Annual.ToString('N2'))/yr, or included in M365 E5) -- Entra ID Governance alone does not include Identity Protection. Review whether assigning Entra ID P2 or excluding this user from the risk-based CA policy is the appropriate action."
+            $rec.Text = "Targeted by a risk-based Conditional Access policy ($($ctx.RiskPolicies)) but has no Entra ID P2 entitlement. Identity Protection requires Entra ID P2 ($([char]0x20AC)$($p2Cost.ToString('N2'))/mo standalone, or included in M365 E5); Entra ID Governance alone does not include it. Review whether assigning Entra ID P2 or excluding this user from the risk-based CA policy is the appropriate action."
             $rec.ComplianceCost = $p2Annual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
         }

@@ -44,14 +44,17 @@
         # -- so the two sides get different confidence: the admin side (this account) can name
         # the likely pairing directly; the non-admin side can only hedge generically since it
         # cannot see whether the OTHER account is the admin half of the pair.
+        # 2026-07-27 deliverable review (Bruno): compressed from 5 sentences to 3 -- the
+        # coincidence hedge merged into the pairing sentence, and the "may already be
+        # flagged separately" meta-sentence dropped entirely.
         $pairingNote = if ($ctx.IsAdmin) {
-            " If this is your own deliberate admin/productivity account pairing (a separate admin account for privileged work), no action is needed -- that separation is recommended practice."
+            " A deliberate admin/productivity pairing (a separate admin account for privileged work) needs no action -- that separation is recommended practice; coincidental name matches also happen, so verify before acting."
         } else {
-            " If the matching account is a deliberate admin/user pairing for the same person, no action is needed -- that separation is recommended practice."
+            " A deliberate admin/user pairing for the same person needs no action -- that separation is recommended practice; coincidental name matches also happen, so verify before acting."
         }
         $rec = [Recommendation]::new()
         $rec.Tag = 'DUPLICATE_PERSON'
-        $rec.Text = "This account's display name matches another licensed account in the tenant ($others).$pairingNote Common names can coincidentally match -- verify before acting. If this represents the same person (for example a rehire, name change, or a leftover account from a role transition), consolidating to a single account may be worth reviewing. If the other account is inactive, its license cost may already be flagged separately."
+        $rec.Text = "This account's display name matches another licensed account in the tenant ($others).$pairingNote If both belong to the same person (rehire, name change, or a leftover account), consolidating to a single account may be worth reviewing."
         $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         return $rec
     }

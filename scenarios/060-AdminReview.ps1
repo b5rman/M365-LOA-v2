@@ -62,7 +62,7 @@
         } elseif ($ctx.PimEligibleRoles -and $hasPimLicense) {
             ' PIM-eligible (no recent activations on record) -- retain Entra ID P2 if elevation is still expected; verify the eligibility is intentional.'
         } elseif ($ctx.PimEligibleRoles -and -not $hasPimLicense) {
-            ' PIM-eligible role assignments detected but the user does not hold a PIM-licensed SKU (Entra ID P2, Entra ID Governance, or Entra Suite) -- the eligible assignments cannot be activated and may be stale.'
+            ' PIM-eligible role assignments detected, but without a PIM-licensed SKU (Entra ID P2, Entra ID Governance, or Entra Suite) they cannot be activated and may be stale.'
         } else { '' }
         # Show role count rather than the full role list (some admins carry 15+ roles).
         $roleCount = if ($ctx.AdminRolesDisplay) {

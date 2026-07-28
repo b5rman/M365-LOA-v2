@@ -97,8 +97,13 @@
                 # This note is now self-contained: it names the Suite once (no "named above"),
                 # cites Option 1 once, and states the base-license prerequisite the dropped
                 # Note used to carry.
+                # 2026-07-27 deliverable review (Bruno): compressed (~68 -> ~45 words); the
+                # base-license prerequisite is implied by "Option 1 plus" (Option 1 IS the
+                # Business Premium upgrade) and "review the two assessments jointly" dropped.
+                # Both PR #111 pinned substrings survive verbatim: 'includes Entra ID P2' and
+                # 'standalone Entra ID P2 is not additionally needed'.
                 $sgRiskCaNote = if ($priorResults.ContainsKey('RISK_CA_COMPLIANCE')) {
-                    " Related: a separately-assessed identity-protection gap (risk-based Conditional Access without Entra ID P2) also applies to this user. The Microsoft Defender Suite for Business Premium add-on requires Business Premium as its base, so Option 1 plus that add-on -- which includes Entra ID P2 -- would resolve both gaps; review the two assessments jointly, and if that route is taken, standalone Entra ID P2 is not additionally needed."
+                    " Related: this user also has a separately-assessed identity-protection gap (risk-based Conditional Access without Entra ID P2). Option 1 plus the Microsoft Defender Suite for Business Premium add-on -- which includes Entra ID P2 -- would resolve both gaps; with that route, standalone Entra ID P2 is not additionally needed."
                 } else { "" }
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'SECURITY_GAP'
@@ -122,11 +127,27 @@
                 # detections). Claiming zero protection is both untrue and easy for an admin
                 # to disprove in one look at the portal, which discredits the finding.
                 # The "Defender for Business alone covers endpoints only, not email" sentence
-                # is CORRECT and deliberately kept: MDB is an endpoint solution (Learn:
-                # "threats on devices"), which is exactly why Option 2 needs MDO P1 too. Not
-                # to be confused with the Defender SUITE for Business Premium add-on, which
-                # does include MDO P2 -- that is the separate note further below.
-                $rec.Text = "$dormancyGapNote$bizSku only the built-in mailbox protection (anti-spam, anti-malware, spoof protection) and no managed endpoint security. Option 1: upgrade to Microsoft 365 Business Premium, which adds Defender for Business, MDO P1, Intune and Entra ID P1. Option 2: add standalone Defender for Business for endpoints, plus standalone MDO P1 for email. Defender for Business alone covers endpoints only, not email.$sgExposureNote$sgRiskCaNote"
+                # is CORRECT and deliberately kept WHERE THE PITCH EXISTS: MDB is an endpoint
+                # solution (Learn: "threats on devices"), which is exactly why Option 2 needs
+                # MDO P1 too. Not to be confused with the Defender SUITE for Business Premium
+                # add-on, which does include MDO P2 -- that is the separate note further below.
+                #
+                # 2026-07-27 deliverable review (Bruno): the exposure line said "0 Intune-
+                # enrolled devices" while Option 2 pitched buying an ENDPOINT product for those
+                # non-existent endpoints. With a MEASURED zero ($sgDevicesLoaded and count 0),
+                # Option 2 now leads with the email half and turns Defender for Business into a
+                # verify-first clause -- 0 enrolled devices does not prove no devices exist
+                # (BYOD/unmanaged estates are invisible to Intune), so the endpoint question is
+                # redirected, not dismissed. The clarifier sentence renders only where DfB is
+                # actually pitched (the PR #119 KEEP guard protects the FACT, not an
+                # unconditional render). Unmeasured devices keep the full pitch (RC2).
+                $sgZeroDevices = $sgDevicesLoaded -and $ctx.ManagedDeviceCount -eq 0
+                $sgOption2 = if ($sgZeroDevices) {
+                    "Option 2: add standalone MDO P1 for email. Defender for Business would add endpoint protection, but no Intune-enrolled devices were found for this user -- verify whether unmanaged devices are in use before adding endpoint licensing."
+                } else {
+                    "Option 2: add standalone Defender for Business for endpoints, plus standalone MDO P1 for email. Defender for Business alone covers endpoints only, not email."
+                }
+                $rec.Text = "$dormancyGapNote$bizSku only the built-in mailbox protection (anti-spam, anti-malware, spoof protection) and no managed endpoint security. Option 1: upgrade to Microsoft 365 Business Premium, which adds Defender for Business, MDO P1, Intune and Entra ID P1. $sgOption2$sgExposureNote$sgRiskCaNote"
                 $rec.ComplianceCost = 0; $rec.Confidence = 'Review'; $rec.Tier = 3
                 $results.Add($rec)
             }

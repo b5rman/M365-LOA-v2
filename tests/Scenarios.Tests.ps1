@@ -2306,7 +2306,7 @@ Describe 'Scenario evaluation -- 070-DuplicateDetection' {
             $results = Invoke-Scenarios -Scenarios @($script:scenario070) -Context $ctx -TenantContext $localTenant
             $dup = @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
             $dup[0].Text | Should -Match 'Exchange Online \(Plan 1\)'
-            $dup[0].Text | Should -Match 'verify which suite is actually providing'
+            $dup[0].Text | Should -Match 'verify which suite actually provides'
             $dup[0].Text | Should -Match 're-enable'
         }
     }
@@ -4637,6 +4637,25 @@ Describe 'Copilot cards disclose the Exchange Online mailbox prerequisite' {
         $rec = Get-CopilotRec -Ctx $ctx -Tag 'COPILOT_ACTIVE'
         $rec.Count | Should -BeGreaterThan 0
         $rec[0].Text | Should -BeLike '*provisioned or migrated*'
+    }
+
+    It 'Renders as ONE callout sentence -- the 2026-07-27 review merged the explainer bullet into the NOTE (no separate "continues to work" sentence)' {
+        # The old shape was a NOTE callout PLUS a free-standing bullet saying the same thing
+        # (~75 words across the pair). One sentence keeps it a single callout in both
+        # dashboards while preserving all three PR #129 constraints: location-neutral, the
+        # not-wasted counterweight ("still works on other cloud content"), and
+        # provisioned-or-migrated.
+        $ctx = New-CopilotContext -Location 'OnPremises'
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Microsoft Teams Copilot Last Activity Date' = (Get-Date).ToString('yyyy-MM-dd') }
+        $rec = Get-CopilotRec -Ctx $ctx -Tag 'COPILOT_ACTIVE'
+        $rec.Count | Should -BeGreaterThan 0
+        $rec[0].Text | Should -BeLike '*still works on other cloud content*'
+        $rec[0].Text | Should -Not -BeLike '*continues to work outside Outlook*'
+        # single-sentence check: everything after ' NOTE:' must carry no internal sentence
+        # boundary, or the dashboards split the callout apart (Helpers fragment rule).
+        $note = ($rec[0].Text -split ' NOTE:', 2)[1]
+        $note | Should -Not -BeNullOrEmpty
+        ($note.TrimEnd('.')) | Should -Not -Match '[.!?]\s+[A-Z0-9]'
     }
 
     It 'Stays silent for a Cloud mailbox -- the prerequisite is met, so there is nothing to say' {
@@ -9974,15 +9993,12 @@ Describe 'Scenario evaluation -- 081-BusinessToFrontline' {
         $results[0].Text | Should -Match 'archive'
     }
 
-    It 'Blocks (Review/Savings=0) when the mailbox exceeds the 2 GB kiosk ceiling' {
+    It 'Stays SILENT when the mailbox exceeds the 2 GB kiosk ceiling (2026-07-27 review: the blocked card was a non-finding)' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('STANDARDPACK')
         $ctx.UsesWeb = $true; $ctx.EmailTotal = 10; $ctx.MailboxSizeMB = 3000
         $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
-        $results.Count | Should -Be 1
-        $results[0].Confidence | Should -Be 'Review'
-        $results[0].Savings | Should -Be 0
-        $results[0].Text | Should -Match '2 GB'
+        @($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' }).Count | Should -Be 0
     }
 
     It 'Hedges to Review/Savings=0 when SharePoint activity is present (F3 Kiosk-tier storage rationale, not the false view-only claim)' {
@@ -10212,21 +10228,32 @@ Describe 'Scenario evaluation -- 081-BusinessToFrontline' {
         $results[0].Savings | Should -Be $expectedDelta
     }
 
-    It 'Blocks (Review/Savings=0) for a no-Teams E1 holder whose F3 target is price-inverted, naming the target (not a silent drop)' {
-        # No-Teams E1 (5.88) -> no-Teams F3 Office_365_F3_EEA_(no_Teams) (6.00) is a price INCREASE, so
-        # the per-candidate price guard ($targetPrice -le 0 -or $delta -le 0) clamps to Review/Savings=0.
+    It 'Stays SILENT for a no-Teams E1 holder whose F3 target is price-inverted (2026-07-27 review: a card whose only content is "no saving available" is noise)' {
+        # No-Teams E1 (5.88) -> no-Teams F3 Office_365_F3_EEA_(no_Teams) (6.00) is a price INCREASE.
+        # The price guard still PREVENTS the downgrade legs, but no longer emits a Review/0 card
+        # -- Bruno's 2026-07-27 deliverable-review decision reversed the PR #111 blocked-cases-
+        # stay-visible convention for the two non-finding branches (storage, price); the
+        # SP-activity hedge and the RC2 size hedge keep their cards (both are actionable).
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('Office_365_E1_(no_Teams)')
         $ctx.UsesWeb = $true; $ctx.EmailTotal = 10; $ctx.MailboxSizeMB = 500
         $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
-        $results.Count | Should -Be 1 -Because 'the finding stays visible (not a silent drop)'
-        $results[0].Tag | Should -Be 'FRONTLINE_DOWNGRADE'
-        $results[0].Confidence | Should -Be 'Review'
-        $results[0].Savings | Should -Be 0
-        (Get-SkuMonthlyPrice 'Office_365_F3_EEA_(no_Teams)') | Should -BeGreaterOrEqual (Get-SkuMonthlyPrice 'Office_365_E1_(no_Teams)')
-        $targetName = Resolve-SkuFriendlyName 'Office_365_F3_EEA_(no_Teams)'
-        $results[0].Text | Should -Match ([regex]::Escape($targetName))
-        $results[0].Text | Should -Match 'does not book a saving'
+        (Get-SkuMonthlyPrice 'Office_365_F3_EEA_(no_Teams)') | Should -BeGreaterOrEqual (Get-SkuMonthlyPrice 'Office_365_E1_(no_Teams)') -Because 'the fixture must actually be price-inverted'
+        @($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' }).Count | Should -Be 0
+    }
+
+    It 'Stays SILENT for a storage-blocked candidate (OneDrive over the 2 GB kiosk ceiling) -- same 2026-07-27 decision' {
+        # Real trigger (run 20260727_222321): an E1 holder with OneDrive 4634.8 MB got a
+        # Review/0 card whose only content was "F3 is not viable here" plus a false
+        # "covered by a separate assessment" claim (no other assessment fires for an
+        # Enterprise-tenant E1 holder). The storage gate still prevents the downgrade;
+        # the non-finding card is gone.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.UsesWeb = $true; $ctx.EmailTotal = 10; $ctx.MailboxSizeMB = 500
+        $ctx.ODStorageMB = 4634
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        @($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' }).Count | Should -Be 0
     }
 
     # -- run-review item A: live-use dormant users + unmeasured-mailbox hedge --
@@ -18279,7 +18306,11 @@ Describe 'PR3 -- new scenarios: Teams standalone shelfware + duplicate person (2
             $r[0].Savings | Should -Be 0
             $r[0].Confidence | Should -Be 'Review'
             $r[0].Text | Should -BeLike '*other.jane@contoso.com*'
-            $r[0].Text | Should -BeLike '*Common names can coincidentally match*'
+            # 2026-07-27 review compression: 5 sentences -> 3; the coincidence hedge merged
+            # into the pairing sentence, and the "may already be flagged separately"
+            # meta-sentence dropped entirely.
+            $r[0].Text | Should -BeLike '*coincidental name matches also happen*'
+            $r[0].Text | Should -Not -BeLike '*flagged separately*'
         }
         It 'Admin account gets the deliberate-pairing note naming its own pairing directly' {
             $ctx = New-BaseUserContext
@@ -18288,7 +18319,7 @@ Describe 'PR3 -- new scenarios: Teams standalone shelfware + duplicate person (2
             $results = Invoke-Scenarios -Scenarios @($script:r273) -Context $ctx -TenantContext $script:pr3Tenant
             $r = @($results | Where-Object { $_.Tag -eq 'DUPLICATE_PERSON' })
             $r.Count | Should -Be 1
-            $r[0].Text | Should -BeLike '*your own deliberate admin/productivity account pairing*'
+            $r[0].Text | Should -BeLike '*deliberate admin/productivity pairing*'
             $r[0].Text | Should -BeLike '*recommended practice*'
         }
         It 'Non-admin account gets the generic pairing hedge, not the admin-specific wording' {
@@ -18300,7 +18331,7 @@ Describe 'PR3 -- new scenarios: Teams standalone shelfware + duplicate person (2
             $r.Count | Should -Be 1
             $r[0].Text | Should -BeLike '*deliberate admin/user pairing for the same person*'
             $r[0].Text | Should -BeLike '*recommended practice*'
-            $r[0].Text | Should -Not -BeLike '*your own deliberate admin/productivity account pairing*'
+            $r[0].Text | Should -Not -BeLike '*admin/productivity pairing*'
         }
         It 'Does not fire when DuplicateCandidateUpns is empty' {
             $ctx = New-BaseUserContext
@@ -21913,7 +21944,8 @@ Describe 'Task 1 -- 105-TeamsPhone partial-data guard' {
         $results = Invoke-Scenarios -Scenarios @($script:s105t1) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
         $rec.Text | Should -Match 'PSTN route check: 3 PSTN call records for this user'
-        $rec.Text | Should -Match 'PSTN usage is demonstrably present'
+        # 2026-07-27 review compression: 'demonstrably present' -> 'present'.
+        $rec.Text | Should -Match 'PSTN usage is present'
     }
 
     It 'CALLING_PLAN_SHELFWARE: falls back to the Teams-calls hedged path when the PSTN log is truncated and shows zero for this user' {
@@ -22541,8 +22573,10 @@ Describe 'Batch 3 -- 105-TeamsPhone PSTN route self-answer (Item 3)' {
         $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'PSTN route check: 7 PSTN call records for this user in the last 90 days'
-        $rec.Text | Should -Match 'PSTN usage is demonstrably present'
-        $rec.Text | Should -Match 'conferencing rows alone do not prove'
+        # 2026-07-27 review compression: 'demonstrably present' -> 'present'; the
+        # conferencing caveat compressed but its claim survives verbatim enough to pin.
+        $rec.Text | Should -Match 'PSTN usage is present'
+        $rec.Text | Should -Match 'alone do not prove a phone route'
         $rec.Text | Should -Match 'Direct Routing calls are logged separately'
     }
 
@@ -22741,6 +22775,55 @@ Describe 'Batch 3 -- 140-SecurityGap exposure + RISK_CA cross-ref (Items 8+11b)'
         $rec.Text | Should -Match '500 email actions in the period'
     }
 
+    # 2026-07-27 deliverable review (Bruno): the audit's own exposure line said "0
+    # Intune-enrolled devices" while Option 2 pitched buying an ENDPOINT product for those
+    # non-existent endpoints. With a MEASURED zero, Option 2 now leads with the email half
+    # and turns Defender for Business into a verify-first clause; the "endpoints only, not
+    # email" clarifier renders only where DfB is actually pitched (the PR #119 KEEP guard
+    # protects that FACT where the pitch exists, not an unconditional render).
+    It 'SECURITY_GAP Option 2 leads with MDO P1 and does not pitch Defender for Business when the measured device count is zero' {
+        $ctx = New-B3SecGapCtx
+        $ctx.ManagedDeviceCount = 0
+        $ctx.EmailTotal = 500
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b3s140) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Option 2: add standalone MDO P1 for email'
+        $rec.Text | Should -Match 'no Intune-enrolled devices were found for this user'
+        $rec.Text | Should -Match 'verify whether unmanaged devices are in use'
+        $rec.Text | Should -Not -Match 'Option 2: add standalone Defender for Business'
+        $rec.Text | Should -Not -Match 'endpoints only, not email'
+        # money-safety pin (wording-only branch change)
+        $rec.Tier | Should -Be 3
+        $rec.Confidence | Should -Be 'Review'
+        $rec.ComplianceCost | Should -Be 0
+        $rec.Savings | Should -Be 0
+    }
+
+    It 'SECURITY_GAP Option 2 keeps the Defender for Business pitch when the measured device count is positive (control)' {
+        $ctx = New-B3SecGapCtx
+        $ctx.ManagedDeviceCount = 2
+        $ctx.EmailTotal = 500
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b3s140) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $rec.Text | Should -Match 'Option 2: add standalone Defender for Business for endpoints, plus standalone MDO P1 for email'
+        $rec.Text | Should -Match 'endpoints only, not email'
+    }
+
+    It 'SECURITY_GAP Option 2 keeps the Defender for Business pitch when the device count is UNMEASURED (RC2: unmeasured is not zero)' {
+        $ctx = New-B3SecGapCtx
+        $ctx.ManagedDeviceCount = 0
+        $ctx.EmailTotal = 500
+        $tenant = New-TestTenantContext   # ManagedDevicesLoaded absent
+        $results = Invoke-Scenarios -Scenarios @($script:b3s140) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $rec.Text | Should -Match 'Option 2: add standalone Defender for Business for endpoints, plus standalone MDO P1 for email'
+    }
+
     It 'SECURITY_GAP notes the Defender Suite path also resolves the co-fired RISK_CA gap' {
         $ctx = New-B3SecGapCtx
         $ctx.MatchedScopedRiskPolicy = $true
@@ -22779,7 +22862,7 @@ Describe 'Batch 3 -- 140-SecurityGap exposure + RISK_CA cross-ref (Items 8+11b)'
         # referencing it in the cross-ref note) -- that is NOT a return of the historical
         # duplicate-citation bug this test guards against. Pin the cross-ref's own
         # reference instead, which is exactly what "cited exactly once" originally meant.
-        ([regex]::Matches($rec.Text, 'so Option 1 plus that add-on')).Count | Should -Be 1
+        ([regex]::Matches($rec.Text, 'Option 1 plus the Microsoft Defender Suite for Business Premium add-on')).Count | Should -Be 1
         # the standalone Note's redundant prerequisite restatement is gone
         $rec.Text | Should -Not -Match 'prerequisite for that upgrade path'
         # the cross-ref no longer dangles off the dropped Note
@@ -22845,7 +22928,7 @@ Describe 'Batch 3 -- 140-SecurityGap exposure + RISK_CA cross-ref (Items 8+11b)'
             $results = Invoke-Scenarios -Scenarios @($script:b3s110b, $script:b3s140) -Context $ctx -TenantContext $tenant
             $rec = $results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
             $rec | Should -Not -BeNullOrEmpty
-            $rec.Text | Should -Match 'so Option 1 plus that add-on'
+            $rec.Text | Should -Match 'Option 1 plus the Microsoft Defender Suite for Business Premium add-on'
             $rec.Text | Should -Not -Match 'option \(1\)'
             # the two pinned substrings from the earlier collapse fix must survive verbatim
             $rec.Text | Should -Match 'includes Entra ID P2'
@@ -22947,7 +23030,10 @@ Describe 'Batch 3 -- cross-references 090/195/225 (Items 11a/11c/11d)' {
         ($results | Where-Object { $_.Tag -eq 'ADMIN_REVIEW' }).Count | Should -Be 1 -Because 'ADMIN_REVIEW must actually fire for the cross-ref to be provable'
         $r = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' } | Select-Object -First 1
         $r | Should -Not -BeNullOrEmpty -Because 'TEAMS_UNBUNDLING must fire on this fixture'
-        $r.Text | Should -Match 'does not transfer to the receiver'
+        # 2026-07-27 review compression: two short sentences instead of the old comma-spliced
+        # run-on; the evidence claim survives as 'zero-Teams evidence does not transfer'.
+        $r.Text | Should -Match 'zero-Teams evidence does not transfer'
+        $r.Text | Should -Match 'needs a productivity license at all\. If the license moves' -Because 'the cross-ref must split into two renderer bullets, not one run-on'
     }
 
     It '090 terminates the savings sentence before the admin-review note (PR-C Task C1, renderer join fix)' {
@@ -22981,7 +23067,7 @@ Describe 'Batch 3 -- cross-references 090/195/225 (Items 11a/11c/11d)' {
         $results = Invoke-Scenarios -Scenarios @($script:b3s090) -Context $ctx -TenantContext $script:b3t7
         $r = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' } | Select-Object -First 1
         $r | Should -Not -BeNullOrEmpty
-        $r.Text | Should -Not -Match 'does not transfer to the receiver'
+        $r.Text | Should -Not -Match 'does not transfer'
     }
 
     It '195 BIZ_PREMIUM_INVERSION reinforces the co-fired SECURITY_GAP closure (chained call)' {
@@ -24184,15 +24270,16 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'back(ing)? up'
             $rec.Text | Should -Match 'OneDrive: 5(\.0)? GB'
-            $rec.Text | Should -Match 'read-only at 60 days'
+            $rec.Text | Should -Match 'read-only after 60 days'
             $rec.Text | Should -Match 'archived at 93'
-            # Run-review item F: the note now states the pay-as-you-go archive cost.
-            $rec.Text | Should -Match 'USD 0\.05/GB/month'
-            $rec.Text | Should -Match 'USD 0\.60/GB to reactivate'
+            # 2026-07-27 review: rates dropped from this callout (155 keeps them); the
+            # conditional-deletion consequence carries the pay-as-you-go fact instead.
+            $rec.Text | Should -Match 'pay-as-you-go retention billing'
+            $rec.Text | Should -Not -Match 'USD'
             # Fix wave 1: the fragment stays ONE sentence (no internal sentence boundary) so
             # it renders as a single self-contained callout, not a dangling-reference pair.
             $rec.Text | Should -Match 'back up or migrate this content before removing the license; an unlicensed OneDrive'
-            $rec.Text | Should -Match 'archived at 93 days; retaining the archive is billed'
+            $rec.Text | Should -Match 'archived at 93, and eventually deleted unless pay-as-you-go retention billing'
             # Money pin (text-only task): the retention-cost fact must not move Savings/Tier/Confidence.
             $rec.Savings    | Should -Be $ctx.AnnualCost
             $rec.Tier       | Should -Be 1
@@ -24381,7 +24468,7 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             # render as a dangling bullet ABOVE its own IMPORTANT callout (formatRecBody only
             # tags the token-carrying sentence; callouts always render last).
             $rec.Text | Should -Match 'OneDrive has data \(5(\.0)? GB\) -- back up or migrate this content before removing the license; an unlicensed OneDrive'
-            $rec.Text | Should -Match 'archived at 93 days; retaining the archive is billed'
+            $rec.Text | Should -Match 'archived at 93, and eventually deleted unless pay-as-you-go retention billing'
             $importantIdx = $rec.Text.IndexOf('IMPORTANT:')
             $importantIdx | Should -BeGreaterThan -1
             $rec.Text.Substring($importantIdx) | Should -Not -Match '[.!?]\s+[A-Z0-9]' -Because 'the IMPORTANT note must render as one self-contained callout, not a callout plus a dangling continuation bullet'
@@ -24449,7 +24536,7 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             # render as a dangling bullet ABOVE its own IMPORTANT callout (formatRecBody only
             # tags the token-carrying sentence; callouts always render last).
             $rec.Text | Should -Match 'OneDrive has data \(5(\.0)? GB\) -- back up or migrate this content; an unlicensed OneDrive'
-            $rec.Text | Should -Match 'archived at 93 days; retaining the archive is billed'
+            $rec.Text | Should -Match 'archived at 93, and eventually deleted unless pay-as-you-go retention billing'
             $importantIdx = $rec.Text.IndexOf('IMPORTANT:')
             $importantIdx | Should -BeGreaterThan -1
             $rec.Text.Substring($importantIdx) | Should -Not -Match '[.!?]\s+[A-Z0-9]' -Because 'the IMPORTANT note must render as one self-contained callout, not a callout plus a dangling continuation bullet'
@@ -24518,12 +24605,13 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'back(ing)? up'
             $rec.Text | Should -Match 'OneDrive: 5(\.0)? GB'
-            # Run-review item F: the note now states the pay-as-you-go archive cost.
-            $rec.Text | Should -Match 'USD 0\.05/GB/month'
+            # 2026-07-27 review: rates dropped from this callout (155 keeps them).
+            $rec.Text | Should -Match 'pay-as-you-go retention billing'
+            $rec.Text | Should -Not -Match 'USD'
             # Fix wave 1: the fragment stays ONE sentence (no internal sentence boundary) so
             # it renders as a single self-contained callout, not a dangling-reference pair.
             $rec.Text | Should -Match 'back up or migrate this content before removing the license; an unlicensed OneDrive'
-            $rec.Text | Should -Match 'archived at 93 days; retaining the archive is billed'
+            $rec.Text | Should -Match 'archived at 93, and eventually deleted unless pay-as-you-go retention billing'
             # Money pin (text-only task): the retention-cost fact must not move Savings/Tier/Confidence.
             $rec.Savings    | Should -Be $ctx.AnnualCost
             $rec.Tier       | Should -Be 1
@@ -24623,12 +24711,13 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'back(ing)? up'
             $rec.Text | Should -Match 'OneDrive: 5(\.0)? GB'
-            # Run-review item F: the note now states the pay-as-you-go archive cost.
-            $rec.Text | Should -Match 'USD 0\.05/GB/month'
+            # 2026-07-27 review: rates dropped from this callout (155 keeps them).
+            $rec.Text | Should -Match 'pay-as-you-go retention billing'
+            $rec.Text | Should -Not -Match 'USD'
             # Fix wave 1: the fragment stays ONE sentence (no internal sentence boundary) so
             # it renders as a single self-contained callout, not a dangling-reference pair.
             $rec.Text | Should -Match 'back up or migrate this content before removing the license; an unlicensed OneDrive'
-            $rec.Text | Should -Match 'archived at 93 days; retaining the archive is billed'
+            $rec.Text | Should -Match 'archived at 93, and eventually deleted unless pay-as-you-go retention billing'
             # Money pin (text-only task): the retention-cost fact must not move Savings/Tier/Confidence.
             $rec.Savings    | Should -Be $ctx.AnnualCost
             $rec.Tier       | Should -Be 1
@@ -25095,7 +25184,7 @@ Describe 'Item 1 -- 105-TeamsPhone route-hedge preamble collapse on authoritativ
         $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'PSTN route check: 7 PSTN call records for this user in the last 90 days'
-        $rec.Text | Should -Match 'PSTN usage is demonstrably present'
+        $rec.Text | Should -Match 'PSTN usage is present'
         $rec.Text | Should -Match 'no Microsoft Calling Plan detected'
         $rec.Text | Should -Not -Match 'If no PSTN route is configured, review with the Teams administrator'
         $rec.Text | Should -Not -Match 'If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid'
