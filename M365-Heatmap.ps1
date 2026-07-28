@@ -2626,8 +2626,10 @@ function showCopilotAppGap(appName) {
     // In the Outlook gap list this badge is the ANSWER, not a footnote: the holder is absent
     // from the reach count because Copilot in Outlook is unavailable to them, not because
     // they declined to use it. 'Unknown' is deliberately excluded -- see renderCopilotMatrix.
+    // Second sentence is the counterweight the aggregate note also carries: PR #129 is explicit
+    // that the licence is NOT wasted, so this badge must never state the limitation alone.
     const mbxBadge = (u.MbxLoc === 'OnPremises' || u.MbxLoc === 'None')
-      ? ' <span data-tip="No Exchange Online mailbox -- Copilot in Outlook and mail/calendar grounding unavailable until a primary mailbox is provisioned or migrated to Exchange Online" style="display:inline-block;font-size:9px;font-weight:700;color:var(--p-peach);border:1px solid var(--p-peach);border-radius:3px;padding:0 3px;vertical-align:middle;margin-left:4px">no cloud mailbox</span>'
+      ? ' <span data-tip="' + escHtml('No Exchange Online mailbox -- Copilot in Outlook and mail/calendar grounding unavailable until a primary mailbox is provisioned or migrated to Exchange Online. Copilot still works on other cloud content for this user.') + '" style="display:inline-block;font-size:9px;font-weight:700;color:var(--p-peach);border:1px solid var(--p-peach);border-radius:3px;padding:0 3px;vertical-align:middle;margin-left:4px">no cloud mailbox</span>'
       : '';
     html += '<tr style="border-bottom:1px solid var(--overlay-row);' + cursor + '" ' + (hasDetail ? 'data-tip="Click for full assessment"' : '') + ' ' + click + '>'
       + '<td style="padding:10px 12px">' + escHtml(u.Name||u.UPN) + admBadge(u.AdminPriv) + mbxBadge + '</td>'

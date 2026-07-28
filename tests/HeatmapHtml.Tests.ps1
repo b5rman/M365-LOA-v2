@@ -822,7 +822,7 @@ Describe 'M365-Heatmap.ps1 -- Copilot App Penetration & Daily Depth matrix (Zone
         # The Copilot-Active assessment cards no longer carry scenario 100's PR #129 note, so the
         # one actionable fact in it -- an account with no Exchange Online mailbox cannot use
         # Copilot in Outlook and cannot ground on mail/calendar -- has to surface here instead.
-        It 'CP_HOLDERS rows carry MbxLoc and the App Penetration card renders the aggregate note' {
+        It 'CP_HOLDERS rows carry MbxLoc and the aggregate note carries the PR #129 wording' {
             $rows = @(
                 (New-HeatmapUserRow -Upn 'cp1@c.com' -Name 'Cp One' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'Microsoft 365 Copilot' -CopilotApps 'Teams; Word' -MailboxLocation 'OnPremises')
                 (New-HeatmapUserRow -Upn 'cp2@c.com' -Name 'Cp Two' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'Microsoft 365 Copilot' -CopilotApps 'Teams' -MailboxLocation 'Cloud')
@@ -831,6 +831,35 @@ Describe 'M365-Heatmap.ps1 -- Copilot App Penetration & Daily Depth matrix (Zone
             $html | Should -Match '"MbxLoc":"OnPremises"'
             $html | Should -Match 'no Exchange Online mailbox -- Copilot in Outlook and mail/calendar grounding'
             $html | Should -Match 'provisioned or migrated to Exchange Online'
+        }
+
+        It 'Both no-mailbox features are actually SPLICED into their render sites (computed-but-unused guard)' {
+            # Every other test in this Context matches static literals in the emitted source, so
+            # all of them would still pass if noMbxNote/mbxBadge were computed and then never
+            # concatenated -- the strings would sit in the page as dead code and nothing would
+            # render. These two pins are the only assertions that the values reach the DOM.
+            # Both were mutation-verified: deleting the '+ noMbxNote' / '+ mbxBadge' token reds
+            # exactly this test and nothing else.
+            $rows = @(
+                (New-HeatmapUserRow -Upn 'cp5@c.com' -Name 'Cp Five' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'Microsoft 365 Copilot' -CopilotApps 'Teams' -MailboxLocation 'OnPremises')
+            )
+            $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-mbx-splice')
+            $html | Should -Match '\+ rowsHtml\s*\r?\n\s*\+ noMbxNote' -Because 'the aggregate note must be concatenated into the App Penetration card, not merely computed'
+            $html | Should -Match 'admBadge\(u\.AdminPriv\) \+ mbxBadge' -Because 'the badge must be spliced into the gap-modal name cell, not merely computed'
+        }
+
+        It 'The badge tooltip carries the same counterweight as the aggregate note, escHtml-wrapped' {
+            # PR #129 is explicit that the licence is NOT wasted, so neither surface may state the
+            # limitation without the "Copilot still works on other cloud content" counterweight.
+            # escHtml matches the adjacent admBadge idiom (zero functional change on a static
+            # literal, but the next editor who parameterises this text inherits the guard).
+            $rows = @(
+                (New-HeatmapUserRow -Upn 'cp6@c.com' -Name 'Cp Six' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'Microsoft 365 Copilot' -CopilotApps 'Teams' -MailboxLocation 'None')
+            )
+            $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-mbx-tooltip')
+            $html | Should -Match "data-tip=\`"' \+ escHtml\('No Exchange Online mailbox" -Because 'the badge tooltip must go through escHtml like admBadge does'
+            $html | Should -Match 'Copilot still works on other cloud content for this user\.'   -Because 'the badge must not state the limitation without the counterweight'
+            $html | Should -Match 'Copilot still works on other cloud content for these users\.' -Because 'the aggregate note keeps its own plural counterweight'
         }
 
         It 'Unknown mailbox location does NOT trigger the note (unmeasured is not a finding)' {
