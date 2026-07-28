@@ -316,13 +316,18 @@ $userData = foreach ($r in $assessableRows) {
     $compCost = if ($r.'Estimated Compliance Cost (EUR)') { Parse-Decimal $r.'Estimated Compliance Cost (EUR)' } else { [decimal]0 }
 
     # Extract secondary categories from 'All Tags' column (structured tag data)
+    # 'Copilot Active' is excluded as a SECONDARY chip (presentation decision 2026-07-28):
+    # adoption telemetry belongs on the Copilot Adoption tab, not as a bubble on someone
+    # else's finding. It stays available as a PRIMARY category ($cat), which is why the
+    # exclusion sits here and not in the tag map itself. RawTags below is untouched -- it
+    # must stay 1:1 with the rec segments for formatRec's label rendering.
     $secondaryCats = @()
     $allTagsRaw = $r.'All Tags'
     if ($allTagsRaw) {
         $tagList = @($allTagsRaw -split '\s*;\s*' | Where-Object { $_ })
         foreach ($tag in $tagList) {
             $mapped = if ($_tagDisplayMap.ContainsKey($tag)) { $_tagDisplayMap[$tag] } else { $null }
-            if ($mapped -and $mapped -ne $cat -and $mapped -notin $secondaryCats) {
+            if ($mapped -and $mapped -ne $cat -and $mapped -ne 'Copilot Active' -and $mapped -notin $secondaryCats) {
                 $secondaryCats += $mapped
             }
         }
@@ -2763,10 +2768,12 @@ function formatRec(raw, tags) {
   if (parts.length === 0) return escHtml(raw);
   const items = parts.map((p, i) => {
     const tag = (i < tagArr.length) ? tagArr[i] : null;
-    // COPILOT_ACTIVE renders like any other segment. It was previously skipped as
-    // "informational, no card needed", but a PURE Copilot-Active user then got a blank
-    // assessment pane (raw text non-empty, so the no-text fallback never fired) and the
-    // one useful sentence ("active in: Teams, Word") was hidden from the per-user view.
+    // COPILOT_ACTIVE as a SECONDARY finding renders on the Copilot Adoption tab instead of the
+    // assessment card (presentation decision 2026-07-28). The PRIMARY position (i === 0) still
+    // renders: after the USERS filter, Copilot-Active-primary cards exist only for users listed
+    // because of their secondary money, and dropping their lead segment would leave a category
+    // chip with no matching body (the historical blank-pane class this skip was once reverted for).
+    if (tag === 'COPILOT_ACTIVE' && i > 0 && parts.length > 1) return null;
 
     const cleaned = cleanBody(p.trim());
     const { body, amount } = extractAmount(cleaned);

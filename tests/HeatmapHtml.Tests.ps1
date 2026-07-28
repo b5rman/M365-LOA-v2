@@ -258,6 +258,25 @@ Describe 'M365-Heatmap.ps1 -- KPI reconciliation (audit #4 / crit gap 6)' {
             $html | Should -Match 'Users with Actionable Findings'
             $html | Should -Not -Match 'All Users with Assessments' -Because 'the wider-count heading is retired now both counts converge'
         }
+
+        It 'Drops a SECONDARY Copilot Active chip from the card bubble list (PS-side secondaryCats)' {
+            $rows = @(
+                (New-HeatmapUserRow -Upn 'sec@c.com' -Name 'Sec' -Category 'Suite Inversion' -AllTags 'SUITE_INVERSION;COPILOT_ACTIVE' -Savings '50' -Licenses 'Office 365 E3; Microsoft 365 Copilot')
+            )
+            $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-sec-chip')
+            $usersLine = ($html -split "`n" | Where-Object { $_ -match '^const USERS' } | Select-Object -First 1)
+            # Tags = secondary display categories; 'Copilot Active' must not appear there.
+            $usersLine | Should -Not -Match '"Tags":\[[^\]]*Copilot Active'
+            # RawTags keeps the raw tag (1:1 with rec segments) -- the JS skip needs it.
+            $usersLine | Should -Match 'COPILOT_ACTIVE'
+        }
+
+        It 'formatRec skips a NON-PRIMARY COPILOT_ACTIVE segment but keeps the primary position (both renderers)' {
+            foreach ($src in @("$PSScriptRoot\..\M365-Heatmap.ps1", "$PSScriptRoot\..\M365-RemediationPlan.ps1")) {
+                $raw = Get-Content $src -Raw
+                $raw | Should -Match "tag === 'COPILOT_ACTIVE' && i > 0 && parts\.length > 1" -Because "$src must carry the mirrored skip rule"
+            }
+        }
     }
 
     It 'Header date shows month + year only, no day-of-month (Bruno, 2026-07-16: "15 Jul 2026" -> "July 2026")' {
@@ -817,21 +836,28 @@ Describe 'M365-Heatmap.ps1 -- subscription alerts (no fabricated day counts, Loc
     }
 }
 
-Describe 'M365-Heatmap.ps1 -- Copilot Active assessment card (rendered, not skipped)' {
+Describe 'M365-Heatmap.ps1 -- Copilot Active assessment card (primary renders, secondary moves to the Copilot tab)' {
     # The render layer used to special-case COPILOT_ACTIVE segments away in formatRec
     # ("informational, no card needed"), which left a PURE Copilot-Active user with a
     # blank assessment pane: the raw rec text is non-empty, so the 'No assessment text
     # available' fallback never fired either -- the pane just rendered an empty list.
     # The scenario text ("active in: Teams, Word") is exactly what a consultant wants
     # visible on that user, so the segment must render as a normal tag card.
-    It 'formatRec must not skip COPILOT_ACTIVE segments' {
+    It 'formatRec skips a COPILOT_ACTIVE segment only when it is NOT the primary one' {
+        # REBASELINED 2026-07-28: non-primary COPILOT_ACTIVE segments now render on the Copilot
+        # Adoption tab instead of the assessment card. The primary position (i === 0) still
+        # renders -- sole-tag pure rows never reach a card at all (heatmap: filtered from USERS;
+        # remediation: no package membership without money), so the historical blank-pane
+        # regression this test guarded cannot recur.
         $rows = @(
             (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' `
                 -Recommendation 'Microsoft 365 Copilot license assigned, active in: Teams, Word. Monitor adoption depth for ROI.' `
                 -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
         )
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cp-card')
+        # The skip must be CONDITIONAL: the old unconditional form blanked the primary card too.
         $html | Should -Not -BeLike "*if (tag === 'COPILOT_ACTIVE') return*"
+        $html | Should -BeLike "*if (tag === 'COPILOT_ACTIVE' && i > 0 && parts.length > 1) return null;*"
     }
 
     It 'Carries the Copilot Active rec text and tag label so the rendered card has content' {

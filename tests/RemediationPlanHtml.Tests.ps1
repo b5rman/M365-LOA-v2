@@ -366,12 +366,15 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         # never a sum of package UserCount -- must not claim otherwise.
         $script:html | Should -BeLike '*distinct*'
     }
-    It 'formatRec must not skip COPILOT_ACTIVE segments (parity with the heatmap card fix)' {
-        # Same render-layer suppression existed in this KEEP-IN-SYNC formatRec copy: a
-        # packaged user who also carries COPILOT_ACTIVE lost that segment from the
-        # per-user assessment view. The compliance-modal onlyTags filter is the only
-        # legitimate segment filter left in this copy.
+    It 'formatRec skips a COPILOT_ACTIVE segment only when it is NOT the primary one (parity with the heatmap)' {
+        # REBASELINED 2026-07-28: non-primary COPILOT_ACTIVE segments now render on the Copilot
+        # Adoption tab instead of the assessment card. The primary position (i === 0) still
+        # renders -- sole-tag pure rows never reach a card at all (heatmap: filtered from USERS;
+        # remediation: no package membership without money), so the historical blank-pane
+        # regression this test guarded cannot recur.
+        # The compliance-modal onlyTags filter remains the only other segment filter here.
         $script:html | Should -Not -BeLike "*if (tag === 'COPILOT_ACTIVE') return*"
+        $script:html | Should -BeLike "*if (tag === 'COPILOT_ACTIVE' && i > 0 && parts.length > 1) return null;*"
     }
     It 'Renders empty phases as already-optimized rather than hiding them' {
         $script:html | Should -BeLike '*already optimized*'
