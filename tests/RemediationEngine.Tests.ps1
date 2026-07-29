@@ -1193,9 +1193,11 @@ Describe 'Build-RemediationPlan TargetLicense wiring (T2b)' {
         $plan.TargetLicense.AssessedCount | Should -Be 0
         $plan.TargetLicense.Disclaimer    | Should -BeLike 'Base-license view only.*'
         $plan.TargetLicense.MoneyBasis    | Should -Be 'BaseLicenseOnly'
-        # The empty aggregate is the FULL 20-field shape, not a stub -- T3/T4 read these fields
+        # The empty aggregate is the FULL 21-field shape, not a stub -- T3/T4 read these fields
         # unguarded, so a short empty object would surface as a renderer crash on a failed run.
-        @($plan.TargetLicense.PSObject.Properties).Count | Should -Be 20
+        # 20 -> 21 at T3-26 (DependencyHeldCount, the fifth cohort counter).
+        @($plan.TargetLicense.PSObject.Properties).Count | Should -Be 21
+        $plan.TargetLicense.DependencyHeldCount | Should -Be 0
     }
 
     It 'passing -SkuData populates the aggregate (AssessedCount > 0, X-Y=C+A, real prices)' {

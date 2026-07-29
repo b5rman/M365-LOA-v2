@@ -617,7 +617,23 @@ App registration\
 
 ## Version
 
-Current: **v0.9.99**
+Current: **v0.9.100**
+
+### v0.9.100 -- The License Right-Sizing tab arrives on the remediation dashboard
+
+The remediation dashboard gains a second tab: License Right-Sizing. It presents, at Review
+confidence, the base-licence view the engine has been building -- the current spend against
+the smallest base each account's measured usage supports, split into amounts the remediation
+plan already packages versus amounts identified beyond it, with candidate cohort tiles per
+target rung ("Ideal Microsoft 365 F3 candidates: N -- EUR X/yr delta") and a per-user
+drill-down showing the current stack, the candidate target, the evidence, and every reason an
+account was held where it is. Accounts are never silently dropped: every assessed user is
+either a candidate, validated as correctly licensed, held by a licensing dependency, held by
+a safety floor, or held because usage data was not measured this run -- and the tab says
+which, with honest counts. The share-safe demo mode anonymizes every identity on the new tab
+(verified field-by-field), and identity fields are not carried at all for accounts the tab
+never renders. These figures are candidate targets for verification -- they are never added
+to the report's Optimization Potential.
 
 ### v0.9.99 -- Target-license engine complete (internal; the view arrives with the next release)
 
