@@ -1295,4 +1295,29 @@ Describe 'Build-RemediationPlan TargetLicense wiring (T2b)' {
         @($tlWarn).Count      | Should -BeGreaterThan 0
         ($tlWarn -join ' ')   | Should -Match 'arget-license'
     }
+    It 'an Unplanned row (savings-bearing but unmapped tag) books its base move as Additional, not Committed' {
+        # The plan strands this user in the loud Unplanned appendix -- no package claims them --
+        # so nothing about their base licence is committed, and the sellable Committed total must
+        # not absorb their euros.
+        # HONESTY NOTE: this pins the CONTRACT, and is not a witness for the "always supply
+        # RealizedSavingsEUR, 0 included" choice in the engine. Verified by mutation -- dropping
+        # that key leaves this green -- because the stranding tag is not a base-realizing tag, so
+        # the slice fails the realization test on tag membership before the money is consulted.
+        # The two only diverge once a scenario emits a base-realizing tag with no
+        # RemediationActions.json entry, which is unreachable from a fixture today.
+        $row = New-TlRow @{
+            'User Principal Name'='strand@x.com'; 'Assigned Licenses'='SPE_E3'
+            'Annual License Cost (EUR)'='476.04'; 'All Tags'='FUTURE_UNMAPPED_SAVINGS'
+            'Estimated Annual Savings (EUR)'='400'; 'Mailbox Size (MB)'='5000'
+            'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'
+        }
+        $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:tlActions -SkuData $script:tlSku
+        # Premise: the row really is stranded rather than packaged.
+        @($plan.Unplanned).Count | Should -Be 1
+        $plan.Unplanned[0].Tag   | Should -Be 'FUTURE_UNMAPPED_SAVINGS'
+        $u = @($plan.TargetLicense.Users | Where-Object { $_.UPN -eq 'strand@x.com' })[0]
+        $u.Realization                          | Should -Be 'Additional'
+        $plan.TargetLicense.CommittedAnnualEUR  | Should -Be ([decimal]0)
+        $plan.TargetLicense.AdditionalAnnualEUR | Should -BeGreaterThan ([decimal]0)
+    }
 }

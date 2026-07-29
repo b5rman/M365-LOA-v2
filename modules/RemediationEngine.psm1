@@ -517,6 +517,16 @@ function Build-RemediationPlan {
                     # the Enterprise ladder and suppress the aggregate's FamilyLine.
                     Family                  = $tlCtx.Family
                     BusinessTargetsFeasible = $tlBizFeasible
+                    # Both keys are ALWAYS supplied, 0 included, which deliberately suppresses
+                    # Build-TargetLicenseModel's fallback to the row's own savings cell. That
+                    # fallback answers "this row booked money somewhere"; the question here is
+                    # "did a PACKAGE book it", and for a row stranded in the Unplanned appendix
+                    # the honest answer is no, so its base move belongs in Additional.
+                    # Behaviourally equivalent to omitting the key TODAY (measured, not assumed:
+                    # dropping it leaves all 111 tests in this file green), because every
+                    # base-realizing tag currently has a RemediationActions.json entry. It stops
+                    # being equivalent the moment a new scenario emits one that does not -- which
+                    # is the exact class the Unplanned appendix exists to catch loudly.
                     RealizedSavingsTag      = $rSavTag
                     RealizedSavingsEUR      = $rSav
                 }
