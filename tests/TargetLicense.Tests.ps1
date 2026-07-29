@@ -1983,6 +1983,28 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
             $orphans | Should -BeNullOrEmpty -Because "TL_TagImpliedTier should not carry rungs for non-realizing tags: $($orphans -join ', ')"
         }
     }
+    It 'BIZ_DOWNGRADE implies the package TARGET rung (Business Basic), so 145 euros land Committed' {
+        # Fix wave 3. The map shipped with 'BusinessStandard' -- 145-BusinessDowngrade's SOURCE, not
+        # its target (145:66 targets O365_BUSINESS_ESSENTIALS, or the EEA no-Teams Business Basic
+        # spelling). Because the package delta is priced as (current - implied rung), naming the rung
+        # the user already holds priced every 145 package at 0, and the zero-overlap guard then sent
+        # the ENTIRE genuinely-packaged delta to Additional. Single-claimant says the opposite: 145
+        # books current-minus-Basic as Committed. Real prices: Business Standard 12.74, the model's
+        # F3 target 3.68, Business Basic 6.37 -> the cap bites at 6.37 and 2.69 stays Additional.
+        $r = New-URow @{ 'Assigned Licenses'='O365_BUSINESS_PREMIUM'; 'Teams: Team Chat'='40'
+                         'All Tags'='BIZ_DOWNGRADE'; 'Estimated Annual Savings (EUR)'='76.44' }
+        $ctx = @{ Family='Business'; RealizedSavingsTag='BIZ_DOWNGRADE'; RealizedSavingsEUR=[decimal]76.44 }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
+        $m.CurrentTier | Should -Be 'BusinessStandard'
+        $m.Divergence  | Should -BeTrue
+        $m.Realization | Should -Be 'Committed'
+        $committed = [decimal](($m.Slices | Where-Object { $_.Bucket -eq 'Committed' } | Measure-Object -Property MonthlyEUR -Sum).Sum)
+        $packageBasicDelta = (Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM') - (Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS')
+        $committed | Should -BeGreaterThan ([decimal]0)          # 0 under the source-rung defect
+        $committed | Should -Be $packageBasicDelta               # min-of-deltas at the TARGET rung
+        $additional = [decimal](($m.Slices | Where-Object { $_.Bucket -eq 'Additional' } | Measure-Object -Property MonthlyEUR -Sum).Sum)
+        ($committed + $additional) | Should -Be ([decimal]$m.DeltaBaseMonthlyEUR)   # X-Y=C+A survives
+    }
     It 'an UNPRICED package rung books nothing, not everything (conservative cap fallback)' {
         # Contrived on purpose (the plan sanctions contrived fixtures for the close-tier cases): every
         # shipping implied rung is priced today, so the fallback is forced by mocking the resolver AS

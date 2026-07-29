@@ -28,12 +28,18 @@ $script:TL_BaseTierTags = @('E3_TO_E1','E1_TO_BASIC','E3_TO_BP','BIZ_DOWNGRADE',
 $script:TL_TeamsTags    = @('TEAMS_UNBUNDLING')
 $script:TL_OffLadderTags= @('EXO_ONLY_DOWNGRADE')
 
-# The PACKAGE-implied target tier behind each realizing tag -- the second input to the divergence
+# The PACKAGE-implied TARGET tier behind each realizing tag -- the second input to the divergence
 # min-of-deltas (spec 3.3). When the plan's package implies a DIFFERENT rung than the usage model
 # picked, Build books only the overlap of the two deltas; a tag absent from this map implies the
-# model's own tier, i.e. no divergence. 'ExoOnly' is off-ladder by design: 256 moves the user to
-# standalone Exchange, below every rung this module can price, so the base view books the
-# conservative ladder E1 delta and says so.
+# rung the user already holds, i.e. a package delta of 0. 'ExoOnly' is off-ladder by design: 256
+# moves the user to standalone Exchange, below every rung this module can price, so the base view
+# books the conservative ladder E1 delta and says so.
+# EVERY VALUE IS THE TARGET RUNG, NEVER THE SOURCE. The distinction is the whole point -- the delta
+# is priced as (current - implied rung), so a value naming the rung the user already holds prices
+# the package at 0 and drops its euros into Additional. BIZ_DOWNGRADE shipped that way (the plan's
+# own Task 21 listing said 'BusinessStandard', which is 145-BusinessDowngrade's SOURCE); verified
+# against 145-BusinessDowngrade.ps1:66, whose target is O365_BUSINESS_ESSENTIALS (or the EEA
+# no-Teams Business Basic spelling) -- the BusinessBasic rung -- and corrected in fix wave 3.
 # FRONTLINE_DOWNGRADE is deliberately mapped to 'F3' even though 081 emits the SAME tag for both its
 # F3 and its F1 leg. One tag, one entry -- and F3 is the HIGHER (dearer) rung, so the
 # package-implied delta it yields is the SMALLER one. On a row 081 actually booked at F1 that
@@ -43,7 +49,7 @@ $script:TL_TagImpliedTier = @{
     'E3_TO_E1'           = 'E1'
     'E1_TO_BASIC'        = 'BusinessBasic'
     'E3_TO_BP'           = 'BusinessPremium'
-    'BIZ_DOWNGRADE'      = 'BusinessStandard'
+    'BIZ_DOWNGRADE'      = 'BusinessBasic'
     'F3_TO_F1'           = 'F1'
     'FRONTLINE'          = 'F3'
     'FRONTLINE_RESCUE'   = 'E1'
