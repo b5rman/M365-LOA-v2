@@ -208,6 +208,22 @@ Describe 'Resolve-CurrentBaseSku (section 2.0.1 pin tests)' {
             }
         }
     }
+    It 'tolerates a blank/whitespace entry in AssignedSkus without disturbing the winner' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            # No other test in this Describe passes a blank to this function, which is why a lost
+            # blank-entry guard here went unseen through a full review. Defence-in-depth: today a
+            # blank flows to Resolve-SkuCanonical '' -> IsBase=$false and is dropped by the next
+            # guard, so this pin documents the SHAPE contract rather than catching that guard's
+            # removal. It fails loudly if a future classifier change ever lets '' read as base-class,
+            # or if a blank starts throwing.
+            { Resolve-CurrentBaseSku -AssignedSkus @('SPE_E3','   ','VISIOCLIENT') -SkuData $Sku } | Should -Not -Throw
+            $r = Resolve-CurrentBaseSku -AssignedSkus @('SPE_E3','   ','VISIOCLIENT') -SkuData $Sku
+            $r.BaseSku | Should -Be 'SPE_E3'
+            $r.NoBase | Should -BeFalse
+            $r.SecondaryBaseSku | Should -Be '' -Because 'a blank must never be ranked as a second base'
+        }
+    }
 }
 
 Describe 'Get-ResolvedSkuPrice' {

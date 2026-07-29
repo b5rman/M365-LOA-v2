@@ -148,6 +148,7 @@ function Resolve-CurrentBaseSku {
     $bases = @()
     foreach ($held in $AssignedSkus) {
         $h = ([string]$held).Trim()
+        if (-not $h) { continue }
         $canon = Resolve-SkuCanonical -Held $h -SkuData $SkuData
         $cls = Get-TlBaseClassification -Held $h -Canonical $canon -SkuData $SkuData
         if (-not $cls.IsBase) { continue }
