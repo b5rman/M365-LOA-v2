@@ -796,3 +796,58 @@ Describe 'Resolve-TargetBaseSku (deterministic partnumber + priced-spelling reco
         }
     }
 }
+
+Describe 'Get-TargetStackDisplay' {
+    It 'returns the target base plus non-base retained add-ons, de-duplicated' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $s = @(Get-TargetStackDisplay -TargetBaseSku 'STANDARDPACK' -AssignedSkus @('SPE_E3','VISIOCLIENT','Microsoft_365_Copilot') -SkuData $Sku)
+            $s[0] | Should -Be 'STANDARDPACK'
+            $s   | Should -Contain 'VISIOCLIENT'
+            $s   | Should -Contain 'Microsoft_365_Copilot'
+            $s   | Should -Not -Contain 'SPE_E3'    # a base-class SKU is represented by the target base, not retained
+        }
+    }
+    It 'excludes every base-class SKU and keeps identity suites + add-ons as retained' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $s = @(Get-TargetStackDisplay -TargetBaseSku 'SPE_E3' -AssignedSkus @('SPE_E3','EMSPREMIUM','VISIOCLIENT') -SkuData $Sku)
+            $s | Should -Contain 'EMSPREMIUM'      # identity suite: not a base class -> retained
+            $s | Should -Contain 'VISIOCLIENT'
+            (@($s | Where-Object { $_ -eq 'SPE_E3' })).Count | Should -Be 1   # only the target-base entry, no dup
+        }
+    }
+    It 'is base-only safe (target base alone, no add-ons)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $s = @(Get-TargetStackDisplay -TargetBaseSku 'STANDARDPACK' -AssignedSkus @('STANDARDPACK') -SkuData $Sku)
+            $s.Count | Should -Be 1
+            $s[0]    | Should -Be 'STANDARDPACK'
+        }
+    }
+    It 'de-duplicates a repeated non-base SKU (the Contains guard, which base-exclusion hides)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            # The first test's title says "de-duplicated", but every SKU it repeats is base-class and
+            # is dropped by the IsBase check BEFORE the Contains guard is consulted -- so that guard
+            # is unexercised there (mutation-verified: deleting it leaves all three brief tests
+            # green). A repeated ADD-ON is the only shape that reaches it.
+            $s = @(Get-TargetStackDisplay -TargetBaseSku 'STANDARDPACK' -AssignedSkus @('VISIOCLIENT','VISIOCLIENT') -SkuData $Sku)
+            (@($s | Where-Object { $_ -eq 'VISIOCLIENT' })).Count | Should -Be 1
+            $s.Count | Should -Be 2
+        }
+    }
+    It 'surfaces a co-held Unattended-License spelling as retained (Task 10 held-spelling gate)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            # Get-TlBaseClassification gates IsBase on the HELD spelling, so the Unattended E3
+            # variant is NOT base-class even though it alias-resolves to SPE_E3. It is a real,
+            # separately-paid entitlement the user keeps, so it must appear as a retained add-on
+            # rather than vanishing into the target base it happens to alias to.
+            $unattended = 'Microsoft_365_E3_EEA_(no_Teams)_Unattended_License'
+            $s = @(Get-TargetStackDisplay -TargetBaseSku 'STANDARDPACK' -AssignedSkus @('SPE_E3', $unattended) -SkuData $Sku)
+            $s | Should -Contain $unattended
+            $s | Should -Not -Contain 'SPE_E3'
+        }
+    }
+}

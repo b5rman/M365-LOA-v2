@@ -566,4 +566,28 @@ function Resolve-TargetBaseSku {
     return [pscustomobject]@{ TargetSku = $sku; ListMonthlyEUR = [decimal]$price.MonthlyEUR; Priced = [bool]$price.Priced }
 }
 
+# Section 2.7 -- the stack the customer is left holding once the base move lands: the target base
+# plus every held NON-base SKU (add-ons like Visio/Copilot, identity suites like EMS) they keep.
+# Base-class SKUs are already represented by TargetBaseSku, so they are never re-listed -- listing
+# both would read as two bases on one seat, exactly the double-base fiction Resolve-CurrentBaseSku
+# exists to prevent. Classification is Get-TlBaseClassification's, so the held-spelling gates it
+# carries hold here too: an Unattended-License E3 is NOT base-class and correctly surfaces as a
+# retained entitlement rather than vanishing into the target base it happens to alias to.
+# De-duplicated, order preserved, target base always element 0. Partnumbers, not friendly names --
+# T2b resolves display naming at render time (Resolve-SkuFriendlyName), so this stays the raw list.
+function Get-TargetStackDisplay {
+    param([string]$TargetBaseSku, [string[]]$AssignedSkus, $SkuData)
+    $stack = [System.Collections.Generic.List[string]]::new()
+    if (-not [string]::IsNullOrWhiteSpace($TargetBaseSku)) { [void]$stack.Add($TargetBaseSku) }
+    foreach ($held in $AssignedSkus) {
+        $h = ([string]$held).Trim()
+        if (-not $h) { continue }
+        $canon = Resolve-SkuCanonical -Held $h -SkuData $SkuData
+        $cls = Get-TlBaseClassification -Held $h -Canonical $canon -SkuData $SkuData
+        if ($cls.IsBase) { continue }             # base classes are folded into TargetBaseSku
+        if (-not $stack.Contains($h)) { [void]$stack.Add($h) }
+    }
+    return [string[]]$stack.ToArray()
+}
+
 Export-ModuleMember -Function @()
