@@ -1127,3 +1127,255 @@ Describe 'Build-RemediationPlan -- hold-verification prerequisite state (dynamic
         ($pkg.Prerequisites -join ' | ') | Should -Not -Match 'already verified by the audit'
     }
 }
+
+Describe 'Build-RemediationPlan TargetLicense wiring (T2b)' {
+    # Task 23: the engine attaches plan.TargetLicense as a 5th return key. The pure-transform
+    # lane (Phases/ComplianceLane/Unplanned/Totals) is the repo's regression net for every
+    # existing consumer, so it must stay byte-identical whether or not -SkuData is supplied.
+    BeforeAll {
+        # Production import order (T2b contract 2): Helpers into the session and Initialize-SkuData
+        # FIRST, so TargetLicense's dependency guard finds Get-SkuMonthlyPrice already present and
+        # resolves to the SAME initialized Helpers instance. Import it after, and TargetLicense
+        # nests a FRESH uninitialized Helpers -- every price reads 0 and the money silently
+        # collapses to zero while every identity pin still passes. The X assertion below is
+        # what catches that.
+        Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force -DisableNameChecking
+        $script:tlSku = Initialize-SkuData -ScriptRoot (Split-Path $PSScriptRoot -Parent) -WarningAction SilentlyContinue
+        Import-Module "$PSScriptRoot\..\modules\TargetLicense.psm1" -Force -DisableNameChecking
+        Import-Module "$PSScriptRoot\..\modules\RemediationEngine.psm1" -Force -DisableNameChecking
+        $script:tlActions = Import-RemediationActions -Path (Join-Path (Split-Path $PSScriptRoot -Parent) 'remediation\RemediationActions.json')
+
+        function New-TlRow {
+            param([hashtable]$Over = @{})
+            $r = [ordered]@{
+                'User Principal Name'='a@x.com'; 'Display Name'='A'; 'Department'='D'
+                'Account Enabled'='True'; 'Mailbox Type'='UserMailbox'; 'Admin Roles'=''
+                'Assigned Licenses'='STANDARDPACK'; 'Annual License Cost (EUR)'='104.40'
+                'All Tags'='FRONTLINE'; 'Missing Data Sources'=''
+                'CA Policy Scope'=''; 'DLP User Scope'=''; 'MDO Policy Coverage'=''
+                'Estimated Annual Savings (EUR)'='32.40'; 'Estimated Compliance Cost (EUR)'='0'
+                'Uses Desktop Apps'='No'; 'No Desktop Apps'='Yes'; 'Mailbox Size (MB)'='1229'
+                'Teams: Team Chat'='0'; 'Teams Intensity'='None'; 'Exchange Intensity'='Low'
+            }
+            foreach ($k in $Over.Keys) { $r[$k] = $Over[$k] }
+            return [PSCustomObject]$r
+        }
+        $script:tlRows = @( (New-TlRow) )
+        # Two-row Mixed-family fixture, shared by the gap#3 It and the pure-transform comparison
+        # (a single-row plan cannot show a cross-row ordering or dedup difference).
+        $script:tlMixSkuRows = @(
+            [PSCustomObject]@{ SkuPartNumber='SPB'; ConsumedUnits='40'; Available='0'; 'Monthly Unit Price (EUR)'='0'; AppliesTo='User' }
+            [PSCustomObject]@{ SkuPartNumber='SPE_E3'; ConsumedUnits='40'; Available='0'; 'Monthly Unit Price (EUR)'='0'; AppliesTo='User' }
+        )
+        $script:tlMixRows = @(
+            (New-TlRow @{ 'User Principal Name'='biz@x.com'; 'Assigned Licenses'='SPB'; 'Annual License Cost (EUR)'='195.36' })
+            (New-TlRow @{ 'User Principal Name'='ent@x.com'; 'Assigned Licenses'='SPE_E3'; 'Annual License Cost (EUR)'='476.04' })
+        )
+
+        # The 4 legacy keys, serialized -- the pure-transform comparison below.
+        function Get-LegacyPlanJson {
+            param($Plan)
+            return (ConvertTo-Json -Depth 12 -InputObject @{
+                Phases = $Plan.Phases; ComplianceLane = $Plan.ComplianceLane
+                Unplanned = $Plan.Unplanned; Totals = $Plan.Totals
+            })
+        }
+    }
+
+    It 'omitting -SkuData keeps the 4 legacy keys and attaches an EMPTY TargetLicense (fail-closed)' {
+        $plan = Build-RemediationPlan -UserRows $script:tlRows -ActionData $script:tlActions
+        $plan.Keys | Should -Contain 'Phases'
+        $plan.Keys | Should -Contain 'ComplianceLane'
+        $plan.Keys | Should -Contain 'Unplanned'
+        $plan.Keys | Should -Contain 'Totals'
+        $plan.Keys | Should -Contain 'TargetLicense'
+        $plan.TargetLicense | Should -Not -BeNullOrEmpty
+        $plan.TargetLicense.AssessedCount | Should -Be 0
+        $plan.TargetLicense.Disclaimer    | Should -BeLike 'Base-license view only.*'
+        $plan.TargetLicense.MoneyBasis    | Should -Be 'BaseLicenseOnly'
+        # The empty aggregate is the FULL 20-field shape, not a stub -- T3/T4 read these fields
+        # unguarded, so a short empty object would surface as a renderer crash on a failed run.
+        @($plan.TargetLicense.PSObject.Properties).Count | Should -Be 20
+    }
+
+    It 'passing -SkuData populates the aggregate (AssessedCount > 0, X-Y=C+A, real prices)' {
+        $plan = Build-RemediationPlan -UserRows $script:tlRows -ActionData $script:tlActions -SkuData $script:tlSku
+        $plan.TargetLicense.AssessedCount        | Should -BeGreaterThan 0
+        $plan.TargetLicense.OpportunityAnnualEUR | Should -Be ($plan.TargetLicense.CommittedAnnualEUR + $plan.TargetLicense.AdditionalAnnualEUR)
+        # The X pin is the INITIALIZATION pin: a TargetLicense resolving an UNinitialized Helpers
+        # instance prices every SKU at 0, which keeps X-Y=C+A true as 0=0+0 and reports a whole
+        # tenant's base licensing as costing nothing.
+        $plan.TargetLicense.CurrentBaseAnnualEUR | Should -Be ([decimal]104.40)
+        @($plan.TargetLicense.Users).Count       | Should -Be 1
+    }
+
+    It 'Totals/Phases are byte-identical whether or not -SkuData is passed (pure-transform lane untouched)' {
+        $p0 = Build-RemediationPlan -UserRows $script:tlRows -ActionData $script:tlActions
+        $p1 = Build-RemediationPlan -UserRows $script:tlRows -ActionData $script:tlActions -SkuData $script:tlSku
+        $p1.Totals.SavingsEUR | Should -Be $p0.Totals.SavingsEUR
+        $p1.Totals.UserCount  | Should -Be $p0.Totals.UserCount
+        @($p1.Phases).Count   | Should -Be @($p0.Phases).Count
+        # -BeExactly, not -Be: string comparison in -Be is case-INSENSITIVE, so a tag, action
+        # title or SKU differing only in case would slip through the whole net.
+        (Get-LegacyPlanJson $p1) | Should -BeExactly (Get-LegacyPlanJson $p0)
+        # Again on the two-row fixture -- a single-row plan has no ordering, no dedup and no
+        # cross-row accumulation to disturb, so it cannot witness that class of regression.
+        $m0 = Build-RemediationPlan -UserRows $script:tlMixRows -SkuRows $script:tlMixSkuRows -ActionData $script:tlActions
+        $m1 = Build-RemediationPlan -UserRows $script:tlMixRows -SkuRows $script:tlMixSkuRows -ActionData $script:tlActions -SkuData $script:tlSku
+        (Get-LegacyPlanJson $m1) | Should -BeExactly (Get-LegacyPlanJson $m0)
+        $m1.Totals.UserCount | Should -Be $m0.Totals.UserCount
+    }
+
+    It 'gap#2 realization consistency: a user packaged under E3_TO_E1 (All Tags="E3_TO_E1; INACTIVE_ADDON") has its base slice Committed' {
+        $row = New-TlRow @{
+            'User Principal Name'='b@x.com'; 'Display Name'='B'; 'Assigned Licenses'='SPE_E3'
+            'Annual License Cost (EUR)'='476.04'; 'All Tags'='E3_TO_E1; INACTIVE_ADDON'
+            'Estimated Annual Savings (EUR)'='371.64'; 'Mailbox Size (MB)'='5000'
+            'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'
+        }
+        $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:tlActions -SkuData $script:tlSku
+        $u = @($plan.TargetLicense.Users | Where-Object { $_.UPN -eq 'b@x.com' })[0]
+        $u.Realization                          | Should -Be 'Committed'
+        $plan.TargetLicense.CommittedAnnualEUR  | Should -BeGreaterThan ([decimal]0)
+    }
+
+    It 'gap#2 (discriminating): the recompute reuses the FIRST-PASS pick, so the Savings-Breakdown earning tag is not overridden by the first non-hygiene tag' {
+        # All Tags leads with FRONTLINE_DOWNGRADE (implied rung F3) but column 98 says E3_TO_E1
+        # (implied rung E1) earned the money, so the plan packages this user under E3_TO_E1.
+        # A second, divergent tag-selection order here would feed the model FRONTLINE_DOWNGRADE,
+        # whose F3 rung disagrees with the usage model's E1 -- a spurious divergence note AND
+        # EUR 4.68/yr moved out of Committed (the sellable number) into Additional.
+        $row = New-TlRow @{
+            'User Principal Name'='c@x.com'; 'Display Name'='C'; 'Assigned Licenses'='SPE_E3'
+            'Annual License Cost (EUR)'='476.04'; 'All Tags'='FRONTLINE_DOWNGRADE; E3_TO_E1'
+            'Savings Breakdown'='E3_TO_E1=371.64'
+            'Estimated Annual Savings (EUR)'='371.64'; 'Mailbox Size (MB)'='5000'
+            'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'
+        }
+        $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:tlActions -SkuData $script:tlSku
+        # Assert the PREMISE too, not just the effect: the plan really did package it under E3_TO_E1.
+        $pkgTags = @($plan.Phases | ForEach-Object { $_.Packages } | ForEach-Object { $_.Tags })
+        $pkgTags | Should -Contain 'E3_TO_E1'
+        $pkgTags | Should -Not -Contain 'FRONTLINE_DOWNGRADE'
+        $u = @($plan.TargetLicense.Users | Where-Object { $_.UPN -eq 'c@x.com' })[0]
+        $u.Divergence     | Should -BeFalse
+        $u.DivergenceNote | Should -BeNullOrEmpty
+        $plan.TargetLicense.CommittedAnnualEUR  | Should -Be ([decimal]371.64)
+        $plan.TargetLicense.AdditionalAnnualEUR | Should -Be ([decimal]0)
+    }
+
+    It 'gap#3: a Mixed tenant family passes through UNCHANGED -- each user derives their own ladder' {
+        # Pre-flattening Mixed to Enterprise would put the Business-base user on the Enterprise
+        # ladder and suppress the aggregate FamilyLine.
+        $plan = Build-RemediationPlan -UserRows $script:tlMixRows -SkuRows $script:tlMixSkuRows -ActionData $script:tlActions -SkuData $script:tlSku
+        (@($plan.TargetLicense.Users | Where-Object { $_.UPN -eq 'biz@x.com' })[0]).Family | Should -Be 'Business'
+        (@($plan.TargetLicense.Users | Where-Object { $_.UPN -eq 'ent@x.com' })[0]).Family | Should -Be 'Enterprise'
+    }
+
+    It 'contract 1: an unlicensed row (the model returns nothing for it) is filtered before the aggregate binder' {
+        # Get-TargetLicenseAggregate is [Parameter(Mandatory)][object[]] -- PowerShell rejects a
+        # null ELEMENT at bind time, so an unfiltered collection throws mid-run instead of
+        # producing a wrong number. The caller owns the filter.
+        $rows = @(
+            (New-TlRow @{ 'User Principal Name'='none@x.com'; 'Assigned Licenses'=''; 'Annual License Cost (EUR)'='0'; 'All Tags'=''; 'Estimated Annual Savings (EUR)'='0' })
+            (New-TlRow)
+        )
+        { $script:tlNullPlan = Build-RemediationPlan -UserRows $rows -ActionData $script:tlActions -SkuData $script:tlSku } | Should -Not -Throw
+        @($script:tlNullPlan.TargetLicense.Users | Where-Object { $_.UPN -eq 'none@x.com' }) | Should -BeNullOrEmpty
+        $script:tlNullPlan.TargetLicense.AssessedCount | Should -Be 1
+    }
+
+    It 'a row with no tags at all is still assessed (the packaging loop skips it; the target-license pass must not)' {
+        # No-findings rows are exactly the correctly-sized population this view exists to show.
+        $rows = @( (New-TlRow @{ 'User Principal Name'='clean@x.com'; 'All Tags'=''; 'Estimated Annual Savings (EUR)'='0' }) )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:tlActions -SkuData $script:tlSku
+        @($plan.TargetLicense.Users | Where-Object { $_.UPN -eq 'clean@x.com' }).Count | Should -Be 1
+    }
+
+    It 'fail-closed: a throwing target-license chain still returns the 4 legacy keys plus an empty aggregate' {
+        { $script:tlFailPlan = Build-RemediationPlan -UserRows $script:tlRows -ActionData $script:tlActions -SkuData 'not-a-sku-table' -WarningAction SilentlyContinue } | Should -Not -Throw
+        $script:tlFailPlan.Totals.SavingsEUR           | Should -Be ([decimal]32.40)
+        $script:tlFailPlan.Keys                        | Should -Contain 'TargetLicense'
+        $script:tlFailPlan.TargetLicense.AssessedCount | Should -Be 0
+        $script:tlFailPlan.TargetLicense.Disclaimer    | Should -BeLike 'Base-license view only.*'
+    }
+
+    It 'fail-closed emits a VISIBLE warning (Write-Log is file-only, and a standalone post-processor run has no log file)' {
+        Build-RemediationPlan -UserRows $script:tlRows -ActionData $script:tlActions -SkuData 'not-a-sku-table' -WarningVariable tlWarn -WarningAction SilentlyContinue | Out-Null
+        @($tlWarn).Count      | Should -BeGreaterThan 0
+        ($tlWarn -join ' ')   | Should -Match 'arget-license'
+    }
+    It 'an Unplanned row (savings-bearing but unmapped tag) books its base move as Additional, not Committed' {
+        # The plan strands this user in the loud Unplanned appendix -- no package claims them --
+        # so nothing about their base licence is committed, and the sellable Committed total must
+        # not absorb their euros.
+        # HONESTY NOTE: this pins the CONTRACT, and is not a witness for the "always supply
+        # RealizedSavingsEUR, 0 included" choice in the engine. Verified by mutation -- dropping
+        # that key leaves this green -- because the stranding tag is not a base-realizing tag, so
+        # the slice fails the realization test on tag membership before the money is consulted.
+        # The two only diverge once a scenario emits a base-realizing tag with no
+        # RemediationActions.json entry, which is unreachable from a fixture today.
+        $row = New-TlRow @{
+            'User Principal Name'='strand@x.com'; 'Assigned Licenses'='SPE_E3'
+            'Annual License Cost (EUR)'='476.04'; 'All Tags'='FUTURE_UNMAPPED_SAVINGS'
+            'Estimated Annual Savings (EUR)'='400'; 'Mailbox Size (MB)'='5000'
+            'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'
+        }
+        $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:tlActions -SkuData $script:tlSku
+        # Premise: the row really is stranded rather than packaged.
+        @($plan.Unplanned).Count | Should -Be 1
+        $plan.Unplanned[0].Tag   | Should -Be 'FUTURE_UNMAPPED_SAVINGS'
+        $u = @($plan.TargetLicense.Users | Where-Object { $_.UPN -eq 'strand@x.com' })[0]
+        $u.Realization                          | Should -Be 'Additional'
+        $plan.TargetLicense.CommittedAnnualEUR  | Should -Be ([decimal]0)
+        $plan.TargetLicense.AdditionalAnnualEUR | Should -BeGreaterThan ([decimal]0)
+    }
+
+    It 'gap#2 ordinal hand-off survives a skipped row: a no-tags row FIRST does not shift the next row''s attribution' {
+        # The packaging loop `continue`s past a no-tags row, and the target-license pass re-derives
+        # the same ordinal to look up what that loop decided. Increment the counter BELOW the
+        # continue and every row after a skipped one reads its predecessor's slot -- here row 2
+        # would find no attribution at all and its packaged E3 -> E1 move would silently drop out
+        # of Committed. Mutation-verified: moving the increment below the continue turns this red.
+        $rows = @(
+            (New-TlRow @{ 'User Principal Name'='skip@x.com'; 'All Tags'=''; 'Estimated Annual Savings (EUR)'='0' })
+            (New-TlRow @{
+                'User Principal Name'='after@x.com'; 'Assigned Licenses'='SPE_E3'
+                'Annual License Cost (EUR)'='476.04'; 'All Tags'='E3_TO_E1'
+                'Estimated Annual Savings (EUR)'='371.64'; 'Mailbox Size (MB)'='5000'
+                'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'
+            })
+        )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:tlActions -SkuData $script:tlSku
+        $u = @($plan.TargetLicense.Users | Where-Object { $_.UPN -eq 'after@x.com' })[0]
+        $u.Realization                         | Should -Be 'Committed'
+        $plan.TargetLicense.CommittedAnnualEUR | Should -Be ([decimal]371.64)
+    }
+
+    It 'D4: the Business-target gate closes when SkuRows is empty and stays open on a real small-tenant inventory' {
+        # Get-TargetTenantContext cannot tell an unread SkuInventory from a genuine zero-seat
+        # tenant (Seats=0 -> gate OPEN) and hands that precondition to this caller. Latent today
+        # -- Build-TargetLicenseModel does not read the flag yet -- so the only way to pin it is
+        # to capture what the engine actually passes.
+        Mock -ModuleName RemediationEngine -CommandName Build-TargetLicenseModel -MockWith { return $null }
+
+        Build-RemediationPlan -UserRows $script:tlRows -ActionData $script:tlActions -SkuData $script:tlSku | Out-Null
+        Should -Invoke -ModuleName RemediationEngine -CommandName Build-TargetLicenseModel -Times 1 -Exactly `
+            -ParameterFilter { $PlanContext.BusinessTargetsFeasible -eq $false }
+
+        # Positive control: with a real (small) inventory the gate is open, so the assertion above
+        # is discriminating rather than a filter that never matches anything.
+        $small = @( [PSCustomObject]@{ SkuPartNumber='SPB'; ConsumedUnits='40'; Available='0'; 'Monthly Unit Price (EUR)'='0'; AppliesTo='User' } )
+        Build-RemediationPlan -UserRows $script:tlRows -SkuRows $small -ActionData $script:tlActions -SkuData $script:tlSku | Out-Null
+        Should -Invoke -ModuleName RemediationEngine -CommandName Build-TargetLicenseModel -Times 1 -Exactly `
+            -ParameterFilter { $PlanContext.BusinessTargetsFeasible -eq $true }
+    }
+
+    It 'an explicitly null -SkuData warns (a caller malfunction), while omitting the parameter stays silent' {
+        Build-RemediationPlan -UserRows $script:tlRows -ActionData $script:tlActions -SkuData $null -WarningVariable nullWarn -WarningAction SilentlyContinue | Out-Null
+        @($nullWarn).Count  | Should -BeGreaterThan 0
+        ($nullWarn -join ' ') | Should -Match 'supplied as null'
+        Build-RemediationPlan -UserRows $script:tlRows -ActionData $script:tlActions -WarningVariable quietWarn -WarningAction SilentlyContinue | Out-Null
+        @($quietWarn).Count | Should -Be 0
+    }
+}

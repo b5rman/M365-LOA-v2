@@ -10,6 +10,91 @@ if (-not (Get-Command Get-SkuMonthlyPrice -ErrorAction SilentlyContinue)) {
     Import-Module "$PSScriptRoot\Helpers.psm1" -DisableNameChecking
 }
 
+# -- Realizing-tag sets (spec 3.2). A base slice can be realized by a ladder-down tag OR the
+# off-ladder EXO tag; the Teams slice only by TEAMS_UNBUNDLING; a collapsed slice by their union.
+#
+# FRONTLINE_DOWNGRADE (081-BusinessToFrontline, shipped PR #111) LANDED IN TASK 21, both halves in
+# one commit. Tasks 19 and 20 each refused to add it alone, and were right to: the realizer set and
+# $script:TL_TagImpliedTier below have to arrive together. Do not split them again -- and note the
+# failure mode INVERTED in fix wave 1. It used to be over-booking (a tag with no map entry realized
+# a base slice Committed at the FULL model delta, with no comparison against what the package the
+# plan actually booked is worth). Since the cap's unmapped fallback became "the rung the user
+# already holds", such a tag now prices its package at 0 and books NOTHING -- it silently DROPS the
+# money instead of overstating it. Conservative, still wrong, and now enforced rather than
+# described: the 'every realizing tag has an implied rung' drift guard fails on a half-change.
+# No other realization-map change is outstanding -- the ideas file's table is stale and would REGRESS
+# E3_TO_BP and F3_TO_F1, both already live below. Do not copy it.
+$script:TL_BaseTierTags = @('E3_TO_E1','E1_TO_BASIC','E3_TO_BP','BIZ_DOWNGRADE','F3_TO_F1','FRONTLINE','FRONTLINE_RESCUE','FRONTLINE_DOWNGRADE')
+$script:TL_TeamsTags    = @('TEAMS_UNBUNDLING')
+$script:TL_OffLadderTags= @('EXO_ONLY_DOWNGRADE')
+
+# The PACKAGE-implied TARGET tier behind each realizing tag -- the second input to the divergence
+# min-of-deltas (spec 3.3). When the plan's package implies a DIFFERENT rung than the usage model
+# picked, Build books only the overlap of the two deltas; a tag absent from this map implies the
+# rung the user already holds, i.e. a package delta of 0. 'ExoOnly' is off-ladder by design: 256
+# moves the user to standalone Exchange, below every rung this module can price, so the base view
+# books the conservative ladder E1 delta and says so.
+# EVERY VALUE IS THE TARGET RUNG, NEVER THE SOURCE. The distinction is the whole point -- the delta
+# is priced as (current - implied rung), so a value naming the rung the user already holds prices
+# the package at 0 and drops its euros into Additional. BIZ_DOWNGRADE shipped that way (the plan's
+# own Task 21 listing said 'BusinessStandard', which is 145-BusinessDowngrade's SOURCE); verified
+# against 145-BusinessDowngrade.ps1:66, whose target is O365_BUSINESS_ESSENTIALS (or the EEA
+# no-Teams Business Basic spelling) -- the BusinessBasic rung -- and corrected in fix wave 3.
+# THREE OF THESE ENTRIES ARE ONE-TAG-TWO-TARGET COLLAPSES, and every one of them resolves to the
+# DEARER rung ON PURPOSE, not by accident of whichever leg was written down first. The map is
+# keyed by TAG, but a scenario may emit one tag for two different targets; the implied delta is
+# (current - implied rung), so naming the dearer rung yields the SMALLER package delta, and the Min
+# in Build then under-commits rather than overstates. Euros only ever move from Committed to
+# Additional, which is the direction a reader can correct; the reverse is a claim they cannot.
+#   * FRONTLINE_DOWNGRADE -- 081 emits it for both its F3 and its F1 leg; mapped F3 (the dearer).
+#     An F1 entry would overstate the sellable number on every F3-booked row.
+#   * FRONTLINE -- 080 carries the same tag on its F3 and its F1 target (080:212-224 picks between
+#     them on usage, 080:302 tags the one rec); mapped F3.
+#   * FRONTLINE_RESCUE -- 080's rescue leg (080:94-97) targets Business Basic on a non-Enterprise
+#     tenant under the 250-seat arbitrage gate and E1 otherwise. Mapped E1 (8.70 vs Business Basic
+#     6.37), the dearer of the two, so a Business-family rescue row under-commits. A family-aware
+#     lookup is the obvious refinement -- Build already knows the row's $family before it reads this
+#     map -- if that under-commit ever matters on a real tenant. Conservative, not incorrect.
+$script:TL_TagImpliedTier = @{
+    'E3_TO_E1'           = 'E1'
+    'E1_TO_BASIC'        = 'BusinessBasic'
+    'E3_TO_BP'           = 'BusinessPremium'
+    'BIZ_DOWNGRADE'      = 'BusinessBasic'
+    'F3_TO_F1'           = 'F1'
+    'FRONTLINE'          = 'F3'
+    'FRONTLINE_RESCUE'   = 'E1'
+    'FRONTLINE_DOWNGRADE'= 'F3'
+    'EXO_ONLY_DOWNGRADE' = 'ExoOnly'
+}
+
+# D2 = suite consolidation/upgrade tags. A user carrying one of these is being consolidated UP or
+# sideways by a package while the usage model may still identify a base DOWNGRADE. These tags are
+# NEVER in a slice's RealizingTags, so such a base slice stays Additional (never double-added). The
+# aggregate's ConsolidationLine counts rows via the IsD2Consolidation flag Build sets from this set.
+# Defined here (Build consumes it); Get-TargetLicenseAggregate references this constant, never
+# redeclares it.
+$script:TL_D2Tags = @('SUITE_INVERSION','E5_CONSOLIDATION','BUNDLE','BUNDLE_OPPORTUNITY','BIZ_PREMIUM_INVERSION')
+
+# OutputWriter writes these two SENTINELS into 'Assigned Licenses' -- they are not partnumbers and
+# not licences, and the cell is never left blank for such a user. So Build's empty-assigned guard
+# ("no licences at all -> out of the population") could not fire for them, and on the reference run
+# 2,335 of 3,392 rows shipped as NotAssessed records asserting 'no base suite detected', which is a
+# false reason for an account that holds nothing to detect a base in. SummaryEngine.psm1 (:101, :626)
+# filters exactly this pair before counting licensed users; this mirrors that rule rather than
+# inventing a second one. Compared TRIMMED, since the split preserves whitespace at the cell's ends.
+$script:TL_UnlicensedSentinels = @('[UNLICENSED]','[NOT IN DIRECTORY]')
+
+# Accuracy-fold item D3: tags whose package proposes something a base DOWNGRADE contradicts. Feeds
+# the EXISTING Divergence/DivergenceNote fields -- no second mechanism, and no money effect (a
+# divergence demotes Confidence to Review, it never moves a euro).
+# SHARED_MBX_CANDIDATE RE-VERIFIED AT IMPLEMENT TIME, as the brief required rather than assumed:
+# Get-UserPopulation's shared-mailbox exclusion covers SHARED_MAILBOX / SHARED_MAILBOX_HOLD /
+# SHARED_MAILBOX_RETAIN / DISABLED_SHARED_MAILBOX and does NOT cover SHARED_MBX_CANDIDATE, so such a
+# row reaches this engine Assessed -- and a package proposing to convert the mailbox (removing the
+# licence outright) contradicts a base downgrade exactly the way a security-stack addition does.
+# If Task 17's exclusion list ever grows to include it, this entry becomes dead rather than wrong.
+$script:TL_ContradictionTags = @('SECURITY_GAP','SHARED_MBX_CANDIDATE')
+
 # Section-3.4 locked copy (ASCII: '--' for dashes, 'EUR' currency word, no smart quotes).
 # Defined ONCE here; Get-TargetLicenseAggregate (T2b) references this constant, never redeclares it.
 $script:TargetLicenseDisclaimer = 'Base-license view only. Figures on this tab are the cost of each user''s primary base suite (or base Exchange), not the full license stack. Do not add these totals to the plan''s Optimization Potential -- that total already includes add-on reclaims, account removals, pool waste, and many of the same base moves under Committed. Committed = base moves this plan already packages; Additional = usage-based base candidates not yet in a package (review before acting).'
@@ -49,16 +134,30 @@ $script:TlHoldBlockedTiers = @('E1', 'BusinessBasic', 'F3', 'F1', 'ExoOnly')
 
 # 'Missing Data Sources' vocabulary (UserContext.psm1:269-290). AvailableData tokens
 # ('ActivityData', 'M365AppUsageData', 'PstnData') are IN-PROCESS ONLY and NEVER appear on the CSV --
-# never test for them here or in Get-UserPopulation (R3).
+# never test for them here or in Get-UserPopulation (R3). Measured, not assumed: 'ActivityData'
+# occurs on ZERO rows of all twelve reference runs in output/ (3,362 to 3,392 rows each), which is
+# precisely why Task 17's insufficient-data gate was dead code while filtering on it.
 # NOT EXHAUSTIVE, deliberately: the CSV also carries 'EntraCA' (UserContext.psm1:296) and
-# 'ComplianceDLP' (stamped by the orchestrator, not by Build-UserContext). Neither gates any rung
-# this module selects, so both are out of $script:TlRungSources -- but Task 17 (R3) must not treat
-# this list as the complete set of legal tokens.
+# 'ComplianceDLP' (stamped by the orchestrator, not by Build-UserContext). Both are LEGAL tokens;
+# neither gates any rung this module selects, so both are out of $script:TlRungSources AND out of
+# $script:TlPopulationBlockers below -- an unmeasured CA/DLP leg is netted conservatively
+# (spec 2.4 / C2) instead of dropping the user out of the assessed population. Task 17 consumes
+# this constant as its drift-guard anchor, NOT as the complete set of legal tokens.
 $script:TlMissingSourceVocabulary = @(
     'ActiveUserDetail','M365AppPlatform','EmailActivity','TeamsActivity','OneDriveActivity',
     'SharePointActivity','MailboxUsage','EmailAppUsage','OneDriveUsage','TeamsDeviceUsage',
     'EXOConfig','CloudLicensing'
 )
+
+# Task 17 / R3: the ONLY tokens that drop a row out of the assessed population. Both name a
+# WHOLE-ROW usage report -- without them there is no usage signal to reason from at all, so no rung
+# can be chosen. Every finer-grained source (MailboxUsage, EmailActivity, OneDriveActivity,
+# SharePointActivity, EXOConfig) is RUNG-relevant rather than row-fatal and is deliberately absent
+# here: Task 13b's A1 blocker already keeps such a user Assessed with the target held at current and
+# the cause disclosed, so double-blocking them would hide a user this view can still answer for.
+# Co-located with the vocabulary above on purpose, and pinned as a subset of it by the R3 drift
+# guard -- a comment cannot stop the regression from returning, but that test can.
+$script:TlPopulationBlockers = @('ActiveUserDetail', 'M365AppPlatform')
 
 # A1 (widened past EXOConfig): the sources each candidate rung's SELECTION actually depends on.
 # A missing source is never a measured clear -- the target keeps current and discloses (design 2.0:42).
@@ -237,6 +336,41 @@ function Get-TlNumber {
     if ([decimal]::TryParse($v, [System.Globalization.NumberStyles]::Number,
             [System.Globalization.CultureInfo]::InvariantCulture, [ref]$d)) { return $d }
     return [decimal]0
+}
+
+# LOCALE-ROBUST MONEY reader -- KEEP IN SYNC with RemediationEngine.psm1's ConvertTo-RemDecimal
+# (which is itself kept in sync with M365-Heatmap.ps1's Parse-Decimal). Get-TlNumber above is
+# InvariantCulture-only, which is correct for the usage counters it was written for and WRONG for a
+# money cell: the shared LicenseOptimization CSV carries European forms on real runs ('88,80',
+# '1.234,56'), and the invariant parse rejects them and coalesces to 0. On the one money cell this
+# module reads -- 'Estimated Annual Savings (EUR)', the booked-savings half of the realization test
+# (spec 3.2 part 3) -- a silent 0 turns a genuinely Committed row into an Additional one, i.e. it
+# quietly deletes sellable money from the view. European (comma decimal, optional dot thousands)
+# first, then US/plain with commas stripped; leading minus preserved; never throws; empty -> 0.
+function Get-TlMoney {
+    param([string]$Value)
+    $s = ("$Value" -replace "[$([char]0x20AC) ]", '').Trim()
+    if (-not $s) { return [decimal]0 }
+    $v = [decimal]0
+    if ($s -match '^-?[\d.]+,\d{1,2}$') {
+        $s2 = $s -replace '\.', '' -replace ',', '.'
+        if ([decimal]::TryParse($s2, [System.Globalization.NumberStyles]::Any,
+                [System.Globalization.CultureInfo]::InvariantCulture, [ref]$v)) { return $v }
+    }
+    $s = $s -replace ',', ''
+    if ([decimal]::TryParse($s, [System.Globalization.NumberStyles]::Any,
+            [System.Globalization.CultureInfo]::InvariantCulture, [ref]$v)) { return $v }
+    return [decimal]0
+}
+
+# The ONE money formatter for customer-facing Evidence prose. InvariantCulture N2 so the rendered
+# figure never follows the auditor's machine locale (the deliverables are written invariant
+# everywhere else), and defined once because Build-TargetLicenseModel renders seven amounts across
+# four branches -- seven inline [string]::Format copies is exactly how a stray locale-dependent one
+# would get in unnoticed.
+function Format-TlAmount {
+    param([decimal]$Value)
+    return [string]::Format([cultureinfo]::InvariantCulture, '{0:N2}', $Value)
 }
 
 # -- R1: measured-vs-unmeasured reader. Get-TlNumber COALESCES a blank cell to 0, which is right for
@@ -673,4 +807,798 @@ function Get-TargetTenantContext {
     }
 }
 
-Export-ModuleMember -Function @()
+# StrictMode-safe CSV column read, shared by Tasks 17/18/21. Get-TlCell above answers the same
+# question for the usage readers; this one adds the caller-chosen -Default that the population and
+# compliance legs need, and keeps a single reader for the columns they share. Under
+# Set-StrictMode -Version Latest a bare $Row.'Col' on a column Import-Csv never materialised throws,
+# so the property bag is probed first -- absent property and null value both yield $Default.
+function Get-RowField {
+    param([object]$Row, [string]$Name, [string]$Default = '')
+    if ($null -eq $Row) { return $Default }
+    $p = $Row.PSObject.Properties[$Name]
+    if ($null -eq $p -or $null -eq $p.Value) { return $Default }
+    return [string]$p.Value
+}
+
+# Sections 2.0 / 2.5 -- which of the three populations a CSV row belongs to, and why.
+#   Assessed    -- a target base may be identified for this user.
+#   Excluded    -- the target is pinned to current by POLICY (the row is a shared mailbox, a room, an
+#                  admin, a kiosk, disabled, or dormant). First match in the spec-2.0 table order
+#                  wins, and an exclusion always outranks a would-be right-size, so one user is
+#                  never reported under two headings.
+#   NotAssessed -- the run collected no usage signal for this row at all, so no rung can be chosen.
+# v1 ADMIN POLICY (spec 2.0): non-empty 'Admin Roles' OR the ADMIN_REVIEW tag excludes outright,
+# target = current. Low-privilege-admin right-sizing is deferred to v2 -- only override on an
+# explicit ask, since 060-AdminReview already owns the admin account's licence question.
+function Get-UserPopulation {
+    # -SkuData is accepted for the Task 21 call contract and is deliberately UNUSED: every bucket
+    # above is decided from CSV columns alone, no SKU lookup is involved. Same convention as
+    # Resolve-TargetBaseSku's -Family -- do not remove it to silence an unused-parameter warning.
+    param([object]$UserRow, $SkuData)
+    $tags = @((Get-RowField $UserRow 'All Tags') -split '\s*;\s*' | Where-Object { $_ })
+    # [string[]] on BOTH the ctor collection and every Overlaps argument below: HashSet[string]
+    # exposes only IEnumerable[string] overloads, and PowerShell will not bind a bare object[] to
+    # them -- an uncast @('DORMANT','...') throws "Cannot find an overload for Overlaps", which is a
+    # thrown exception rather than a wrong answer, but it would take the whole row down.
+    $tagSet = [System.Collections.Generic.HashSet[string]]::new([string[]]$tags, [System.StringComparer]::OrdinalIgnoreCase)
+    $enabled = Get-RowField $UserRow 'Account Enabled'
+    $mbx     = Get-RowField $UserRow 'Mailbox Type'
+    $admin   = Get-RowField $UserRow 'Admin Roles'
+
+    # Exclusion buckets -- first match in spec-2.0 table order wins.
+    if (($enabled -match '^(?i:false|no)$') -or $tagSet.Overlaps([string[]]@('DISABLED_ACCOUNT','DISABLED_ACCOUNT_REVIEW','DISABLED_SHARED_MAILBOX','INACTIVE_HOLD'))) {
+        return [PSCustomObject]@{ Population = 'Excluded'; ExclusionReason = 'Disabled'; NotAssessedReason = '' }
+    }
+    if (($mbx -match '(?i:shared)') -or $tagSet.Overlaps([string[]]@('SHARED_MAILBOX','SHARED_MAILBOX_HOLD','SHARED_MAILBOX_RETAIN','DISABLED_SHARED_MAILBOX'))) {
+        return [PSCustomObject]@{ Population = 'Excluded'; ExclusionReason = 'Shared mailbox'; NotAssessedReason = '' }
+    }
+    if (($mbx -match '(?i:room|equipment)') -or $tagSet.Contains('ROOM_EQUIPMENT')) {
+        return [PSCustomObject]@{ Population = 'Excluded'; ExclusionReason = 'Room/equipment'; NotAssessedReason = '' }
+    }
+    if ($tagSet.Overlaps([string[]]@('DORMANT','DORMANT_ADMIN','AUTOMATION_ACCOUNT'))) {
+        return [PSCustomObject]@{ Population = 'Excluded'; ExclusionReason = 'Dormant family'; NotAssessedReason = '' }
+    }
+    if ($tagSet.Contains('ADMIN_REVIEW') -or ($admin.Trim() -ne '')) {
+        return [PSCustomObject]@{ Population = 'Excluded'; ExclusionReason = 'Admin productivity review'; NotAssessedReason = '' }
+    }
+    if ($tagSet.Contains('DEVICE_ACCOUNT')) {
+        return [PSCustomObject]@{ Population = 'Excluded'; ExclusionReason = 'Device / kiosk'; NotAssessedReason = '' }
+    }
+
+    # Insufficient data: only the two whole-row usage reports block here (see the
+    # $script:TlPopulationBlockers note above for why every finer-grained source stays Assessed and
+    # is handled per-rung by Task 13b's A1 blocker instead). The CA/DLP tokens EntraCA and
+    # ComplianceDLP are legal column values but never block: the compliance leg is netted
+    # conservatively (spec 2.4 / C2), so the user keeps a usable target.
+    # R3 VOCABULARY RULE -- do not regress: 'Missing Data Sources' carries the
+    # UserContext.psm1:269-290 vocabulary ($script:TlMissingSourceVocabulary) plus T0's EntraCA /
+    # ComplianceDLP. The AvailableData tokens 'ActivityData', 'M365AppUsageData' and 'PstnData' are
+    # IN-PROCESS ONLY (Get-AvailableDataTokens) and appear on ZERO CSV rows, so testing for them
+    # here does not merely under-block, it makes this entire gate unreachable.
+    $missing = @((Get-RowField $UserRow 'Missing Data Sources') -split '\s*;\s*' | Where-Object { $_ })
+    $blockers = @($missing | Where-Object { $_ -in $script:TlPopulationBlockers })
+    if ($blockers.Count -gt 0) {
+        return [PSCustomObject]@{ Population = 'NotAssessed'; ExclusionReason = ''; NotAssessedReason = "insufficient data: $($blockers -join ',')" }
+    }
+    return [PSCustomObject]@{ Population = 'Assessed'; ExclusionReason = ''; NotAssessedReason = '' }
+}
+
+# Section 2.4 -- the compliance add-back a proposed base move would force the customer to re-buy.
+#
+# DIRECTIONAL BY CONSTRUCTION. Every leg -- the two money legs AND the disclosure-only DLP one --
+# fires only when ALL THREE hold:
+#   1. the CURRENT base actually provides the capability plan (an O365 E3 holder never had Entra P1,
+#      so an E3 -> E1 move strips nothing and adds nothing back -- Get-StandaloneEntraP1Note's fact);
+#   2. the TARGET base strips it (no add-back when the target still bundles it); and
+#   3. NOTHING CO-HELD SURVIVES the move that independently provides it (Test-CoHeldProvider, defined
+#      once at Task 13b). Conjunct 3 is the RC4/PR #38 bug class: an E3+EMS user keeps Entra P1 from
+#      EMS through an E3 -> E1 move, and netting AAD_PREMIUM on top would bill them for a licence
+#      they still hold. All three are pinned, including the EMS shape that actually shipped broken.
+# What differs between the legs is the CONSEQUENCE, never the test: CA and MDO BOOK money through
+# Get-ComplianceNettingAddon, while DLP books EUR 0 and only discloses. Conjunct 3 binds DLP for the
+# same reason it binds the money legs -- 'the target strips E5-tier DLP the user is in scope of' is a
+# customer-facing factual claim, and it is FALSE when a co-held Purview provider survives the move,
+# which the audit's own licence data already disproves.
+#
+# TIER BUMP IS OUT OF SCOPE FOR v1. This nets only the two standalone legs (CA -> AAD_PREMIUM,
+# MDO -> ATP_ENTERPRISE) through Get-ComplianceNettingAddon, the repo's single source of truth for
+# those prices and labels -- it never bumps the target to an intermediate rung that re-bundles the
+# stripped capability. Deferred to v2 with no money-safety hole: netting the add-on is the
+# conservative side of that choice (it books MORE cost against the move, never less).
+#
+# RC2 -- unmeasured is not zero. An empty 'CA Policy Scope' WITHOUT the 'EntraCA' token is a measured
+# zero and nets nothing; WITH the token the run never asked, so the add-on is retained conservatively
+# and the row is flagged Review with the cause disclosed. MDO has no such token (it is collected with
+# the mailbox data), so its empty cell is always a measured zero. A bare 'BuiltInProtection' is
+# Microsoft's free preset and creates no MDO P1 licensing requirement (110's rule) -- the regex is
+# ANCHORED so it excludes only that bare value, never a composite like
+# 'BuiltInProtection; DomainScope:contoso.com', which does carry a real policy.
+function Get-TargetComplianceAddon {
+    param([object]$UserRow, [string]$CurrentCanonical, [string]$TargetCanonical, $SkuData)
+    $si = if ($SkuData -and $SkuData.ContainsKey('SuiteIncludes')) { $SkuData.SuiteIncludes } else { @{} }
+    # Conjuncts 1 and 2, read straight off SuiteIncludes so the JSON stays the single source of truth.
+    $curProvides = { param($plan) $si.ContainsKey($CurrentCanonical) -and (@($si[$CurrentCanonical]) -contains $plan) }
+    $tgtStrips   = { param($plan) -not ($si.ContainsKey($TargetCanonical) -and (@($si[$TargetCanonical]) -contains $plan)) }
+
+    $held = @((Get-RowField $UserRow 'Assigned Licenses') -split '\s*;\s*' | Where-Object { $_ })
+    # "Surviving" = everything held except the base being replaced. Compared on the CANONICAL so an
+    # EEA / no-Teams / HUB spelling of the current base is recognised as the thing being removed
+    # rather than mistaken for an independent provider that survives.
+    $heldOthers = @($held | Where-Object { (Resolve-SkuCanonical -Held $_ -SkuData $SkuData) -ne $CurrentCanonical })
+
+    $missing = @((Get-RowField $UserRow 'Missing Data Sources') -split '\s*;\s*' | Where-Object { $_ })
+    $caUnmeasured  = $missing -contains 'EntraCA'
+    $dlpUnmeasured = $missing -contains 'ComplianceDLP'
+
+    $caScope  = (Get-RowField $UserRow 'CA Policy Scope').Trim()
+    $mdoScope = (Get-RowField $UserRow 'MDO Policy Coverage').Trim()
+    $dlpScope = (Get-RowField $UserRow 'DLP User Scope').Trim()
+
+    $review = $false
+    $notes  = [System.Collections.Generic.List[string]]::new()
+    $extraParts = [System.Collections.Generic.List[string]]::new()
+
+    # -- CA leg (Conditional Access == Entra ID P1 / AAD_PREMIUM) --
+    $caCurrent = (& $curProvides 'AAD_PREMIUM')
+    $caStrips  = (& $tgtStrips  'AAD_PREMIUM')
+    $caSurvive = Test-CoHeldProvider -HeldOthers $heldOthers -Plan 'AAD_PREMIUM' -SkuData $SkuData
+    $caNeed    = ($caScope -ne '') -or $caUnmeasured   # measured need OR unmeasured -> conservative
+    $addCa     = ($caCurrent -and $caStrips -and $caNeed -and (-not $caSurvive))
+    # Review only on the CONSERVATIVE path: a measured scope is a confirmed need, not a hedge. Gated
+    # on $addCa so an unmeasured row whose leg was suppressed anyway is not flagged for a decision
+    # that was never in question.
+    if ($addCa -and $caUnmeasured -and ($caScope -eq '')) {
+        $review = $true
+        [void]$notes.Add('CA scope was not measured this run -- the required add-on is retained conservatively; verify before acting.')
+    }
+
+    # -- MDO leg (Defender for Office 365 P1 / ATP_ENTERPRISE). Measured on the CSV; no RC2 token. --
+    $mdoCurrent = (& $curProvides 'ATP_ENTERPRISE')
+    $mdoStrips  = (& $tgtStrips  'ATP_ENTERPRISE')
+    $mdoSurvive = Test-CoHeldProvider -HeldOthers $heldOthers -Plan 'ATP_ENTERPRISE' -SkuData $SkuData
+    $mdoNeed    = ($mdoScope -ne '') -and ($mdoScope -notmatch '^(?i:BuiltInProtection)$')
+    $addMdo     = ($mdoCurrent -and $mdoStrips -and $mdoNeed -and (-not $mdoSurvive))
+
+    $net = Get-ComplianceNettingAddon -AddCaLeg ([bool]$addCa) -AddMdoLeg ([bool]$addMdo)
+
+    # -- DLP leg (INFORMATION_PROTECTION_COMPLIANCE) -- MONEY DELIBERATELY BLOCKED (section 10 row 7).
+    # The SKU is priced on the shipping CSV, so this 0 is a decision and not an accident: the E5-tier
+    # compliance add-back stays unbooked pending sign-off. The NEED is still surfaced in Notes and
+    # Parts so the reader sees what the move would cost them in capability -- silence would be the
+    # dishonest option. Do not fold this into the Get-ComplianceNettingAddon call above.
+    $dlpCurrent = (& $curProvides 'INFORMATION_PROTECTION_COMPLIANCE')
+    $dlpStrips  = (& $tgtStrips  'INFORMATION_PROTECTION_COMPLIANCE')
+    # Same third conjunct as the money legs, and it matters MORE here rather than less: this block
+    # books nothing, so its entire output is a factual claim about the customer's licences. At least
+    # six shipping SKUs besides SPE_E5 carry INFORMATION_PROTECTION_COMPLIANCE, including SPE_F5_COMP,
+    # SPE_F5_SECCOMP, M365_PURVIEW_SUITE_BUSINESS, PURVIEW_SUITE_FLW,
+    # M365_SECURITY_COMPLIANCE_FOR_FLW and the standalone add-on -- 13 do, counted against
+    # M365SkuData.json's suiteIncludes (the rest are E5 spellings and the education/developer SKUs).
+    # Any of them co-held survives an E5 -> E1 move, so printing 'the target strips E5-tier DLP' at
+    # such a user states something the audit's own 'Assigned Licenses' column disproves. The count is
+    # given as a floor on purpose: the check below is the SKU-data lookup, never this list.
+    $dlpSurvive = Test-CoHeldProvider -HeldOthers $heldOthers -Plan 'INFORMATION_PROTECTION_COMPLIANCE' -SkuData $SkuData
+    $dlpNeed    = ($dlpScope -ne '') -or $dlpUnmeasured
+    if ($dlpCurrent -and $dlpStrips -and $dlpNeed -and (-not $dlpSurvive)) {
+        $review = $true
+        if ($dlpUnmeasured -and $dlpScope -eq '') {
+            [void]$notes.Add('DLP scope was not measured this run -- E5-tier compliance may be required; verify before acting.')
+        } else {
+            [void]$notes.Add('Target strips E5-tier DLP the user is in scope of -- compliance add-on cost is under review and not booked here.')
+        }
+        [void]$extraParts.Add('E5-tier compliance (DLP -- under review, EUR 0 booked)')
+    }
+
+    # Parts order is CA-then-MDO (Get-ComplianceNettingAddon's own contract) then DLP.
+    $parts = @()
+    $parts += @($net.DepParts)
+    $parts += @($extraParts.ToArray())
+    return [PSCustomObject]@{
+        MonthlyEUR = [decimal]$net.MonthlyAddon
+        Parts      = [string[]]$parts
+        Review     = [bool]$review
+        Notes      = ($notes -join ' ')
+    }
+}
+
+# One TargetLicenseSlice. Built UNREALIZED in the 'Additional' bucket by contract: Build (Task 21)
+# stamps realization afterwards, so a slice born Realized would leave that pass nothing to overturn.
+function New-TLSlice {
+    param([string]$Kind, [string]$FromSku, [string]$ToSku, [decimal]$MonthlyEUR, [string[]]$RealizingTags)
+    [PSCustomObject]@{
+        Kind = $Kind; FromSku = $FromSku; ToSku = $ToSku
+        MonthlyEUR = [decimal]$MonthlyEUR
+        Realized = $false; RealizingTags = [string[]]$RealizingTags; Bucket = 'Additional'
+    }
+}
+
+# Section 3.1 -- splits the post-clamp base delta into a base-tier slice plus, only on a
+# WithTeams -> NoTeams move, a Teams-unbundle slice. The compliance add-back folds into the BASE
+# slice only: it is the tier change that strips the bundled CA/MDO capability, never the Teams
+# position, so charging it against the Teams slice would misattribute the cost and could drive that
+# slice negative on its own.
+#
+# Global Constraints 6/7 hold here by construction, not by hope:
+#   base + teams = (cur - inter - addon) + (inter - list) = cur - list - addon = the post-clamp total,
+# so the surviving slices always sum to the amount they decompose, to the cent. Every emitted
+# MonthlyEUR is >= 0 -- the two-slice path is gated on both raw slices being non-negative, and every
+# other path emits the clamped total itself.
+#
+# RETURN FORM (measured, not assumed): plain `@()`, deliberately NOT the repo's leading-comma idiom.
+# A `,$array` return NESTS under an `@()`-wrapping consumer (probed: @(f) where f returns ,@(a,b)
+# yields Count 1 holding an Object[]) and, worse, turns the empty case into Count 1. Callers --
+# including Tasks 20/21 -- must therefore `@()`-wrap, since a single-slice result unrolls to a bare
+# object on assignment.
+function Get-DeltaSlices {
+    param([PSCustomObject]$Current, [PSCustomObject]$Target, [decimal]$AddOnMonthly)
+    $rawTotal  = [decimal]$Current.MonthlyEUR - ([decimal]$Target.ListMonthlyEUR + [decimal]$AddOnMonthly)
+    $postClamp = [Math]::Max([decimal]0, $rawTotal)
+    if ($postClamp -le [decimal]0) { return @() }
+
+    $baseRealizers = @($script:TL_BaseTierTags + $script:TL_OffLadderTags)
+    $unbundle = ($Current.Teams -eq 'WithTeams' -and $Target.Teams -eq 'NoTeams')
+    if (-not $unbundle) {
+        return @( New-TLSlice -Kind 'BaseTier' -FromSku $Current.BaseSku -ToSku $Target.TargetSku -MonthlyEUR $postClamp -RealizingTags $baseRealizers )
+    }
+
+    $baseSliceRaw  = [decimal]$Current.MonthlyEUR - ([decimal]$Target.IntermediateWithTeamsMonthlyEUR + [decimal]$AddOnMonthly)
+    $teamsSliceRaw = [decimal]$Target.IntermediateWithTeamsMonthlyEUR - [decimal]$Target.ListMonthlyEUR
+    if ($baseSliceRaw -lt [decimal]0 -or $teamsSliceRaw -lt [decimal]0) {
+        # Negative-slice collapse (spec 3.1): one un-decomposed slice, union realizing set.
+        $union = @($script:TL_BaseTierTags + $script:TL_TeamsTags + $script:TL_OffLadderTags) | Select-Object -Unique
+        return @( New-TLSlice -Kind 'Collapsed' -FromSku $Current.BaseSku -ToSku $Target.TargetSku -MonthlyEUR $postClamp -RealizingTags $union )
+    }
+    return @(
+        New-TLSlice -Kind 'BaseTier'      -FromSku $Current.BaseSku -ToSku $Target.IntermediateWithTeamsSku -MonthlyEUR $baseSliceRaw  -RealizingTags $baseRealizers
+        New-TLSlice -Kind 'TeamsUnbundle' -FromSku $Target.IntermediateWithTeamsSku -ToSku $Target.TargetSku -MonthlyEUR $teamsSliceRaw -RealizingTags $script:TL_TeamsTags
+    )
+}
+
+# Section 3.2 -- the three-part realization test that decides a slice's bucket. Committed is the
+# SELLABLE number, so this is the money-attribution gate for the whole view and Global Constraint 8
+# is encoded here literally: a slice is realized only when the row's OWN single-claimant savings
+# attribution names a tag that slice can be realized by, and that attribution actually booked money.
+# The three parts, in order:
+#   1. a realizing tag is present on the row at all (no tag -> nobody packaged this move);
+#   2. the attribution tag (Task 21 feeds the SAME single-claimant tag the plan packaged under) is in
+#      the slice's own RealizingTags -- an INACTIVE_ADDON claimant realizes an add-on reclaim, never
+#      the base move, and crediting it would book base euros the plan never packaged;
+#   3. that package booked Savings > 0 -- a Savings=0 Review action is a hedge, not a commitment, so
+#      it leaves the base candidate in Additional where a reader still has to vet it.
+# The CSV-only fallback (empty -RealizedSavingsTag) is the same rule with part 2 relaxed to "any
+# realizing tag present", for the caller that has the CSV but not the plan's attribution: part 1 has
+# already established the tag, so only the booked-savings half remains. Deliberately a plain [bool] --
+# divergence min-of-deltas (spec 3.3) reads the tag itself and lives in Build (Task 21), so widening
+# this return would give two functions a say in the same decision. $SkuData is accepted for the Task
+# 21 call contract and is deliberately UNUSED (same convention as Resolve-TargetBaseSku's -Family).
+function Test-SliceRealized {
+    param([PSCustomObject]$Slice, [string[]]$Tags, [string]$RealizedSavingsTag, [decimal]$RealizedSavingsEUR, $SkuData)
+    $rset = @($Slice.RealizingTags)
+    $present = @($rset | Where-Object { $Tags -contains $_ })
+    if ($present.Count -eq 0) { return $false }
+    if (-not [string]::IsNullOrEmpty($RealizedSavingsTag)) {
+        return (($rset -contains $RealizedSavingsTag) -and ([decimal]$RealizedSavingsEUR -gt [decimal]0))
+    }
+    # CSV-only fallback: a realizing tag is present AND the row booked savings.
+    return ([decimal]$RealizedSavingsEUR -gt [decimal]0)
+}
+
+# Sections 2.x/3.x -- THE per-user assembly, and the ONLY place the whole physics lives: population
+# -> base isolation -> usage rung -> target SKU + price -> compliance add-back -> the section-3.0
+# clamp -> slice decomposition -> realization + divergence -> Evidence/Confidence. Every primitive
+# above answers one question and nothing else; this function is where their answers compose, so the
+# clamp exists here exactly once (there is deliberately no T2a Get-TargetLicenseBaseModel) and no
+# helper re-derives any part of the sequence.
+#
+# THE MONEY IDENTITY, by construction on every path: X - Y = C + A with every term >= 0, where
+# X = CurrentBaseMonthlyEUR, Y = TargetBaseMonthlyEUR, C = sum of Committed slice amounts and
+# A = sum of Additional ones. The MONEY-TARGET REVERT is what makes that true on the branches that
+# identify no move (or refuse to price one): Excluded / NotAssessed / NoBase / Blocked / clamped /
+# price-guarded rows all set Y = X, so they contribute 0 to a total rather than a negative number.
+# A price-guarded row keeps the identified move in the DISPLAY fields (TargetBaseSku / TargetTier)
+# with TargetBaseListMonthlyEUR = 0, so the mix table can still show it under a footnote.
+#
+# CONFIDENCE LADDER: High is never emitted on a row proposing a base CHANGE -- structurally, not by
+# convention, since every branch that keeps High also reverts TargetBaseSku to the current one. The
+# blanket "no High in v1" alternative was rejected: it would print Confidence 'Review' next to the
+# inversion clamp's own customer label ("already at or below the target rung cost -- validated") and
+# next to an Excluded row that proposes nothing at all.
+function Build-TargetLicenseModel {
+    param(
+        [Parameter(Mandatory)][object]$UserRow,
+        [Parameter(Mandatory)]$SkuData,
+        [Parameter()][hashtable]$PlanContext = @{}
+    )
+    $upn  = (Get-RowField $UserRow 'User Principal Name').ToLower()
+    $name = Get-RowField $UserRow 'Display Name'
+    $dept = Get-RowField $UserRow 'Department'
+    $family = if ($PlanContext.ContainsKey('Family') -and $PlanContext.Family) { [string]$PlanContext.Family } else { 'Enterprise' }
+    # D4 per-user family tie-break is below -- it needs $cur.Tier (see after Resolve-CurrentBaseSku).
+
+    # Sentinels are dropped HERE, at the split, not at the empty-assigned guard below: doing it here
+    # also keeps '[UNLICENSED]' from being rendered as a RETAINED ADD-ON on an Excluded row (that
+    # branch returns before the guard). Real partnumbers keep their exact original spelling -- the
+    # Trim() is only in the comparison. See $script:TL_UnlicensedSentinels.
+    $assigned = @((Get-RowField $UserRow 'Assigned Licenses') -split '\s*;\s*' |
+                  Where-Object { $_ -and ($script:TL_UnlicensedSentinels -notcontains $_.Trim()) })
+    $tags     = @((Get-RowField $UserRow 'All Tags') -split '\s*;\s*' | Where-Object { $_ })
+    # Booked savings: the plan's own per-user attribution when the caller has it, else the row's own
+    # money cell. Read through Get-TlMoney, NOT Get-TlNumber -- see that function's note.
+    $savTag = if ($PlanContext.ContainsKey('RealizedSavingsTag')) { [string]$PlanContext.RealizedSavingsTag } else { '' }
+    $savEur = if ($PlanContext.ContainsKey('RealizedSavingsEUR')) { [decimal]$PlanContext.RealizedSavingsEUR }
+              else { Get-TlMoney (Get-RowField $UserRow 'Estimated Annual Savings (EUR)') }
+    # gap#2 -- attribution/row coherence, and it is THIS function's contract to enforce.
+    # Test-SliceRealized's part 2 trusts -RealizedSavingsTag without re-checking that the row carries
+    # it (deliberately: it answers tag-membership x booked-savings and nothing else). So an
+    # attribution naming a tag absent from this row's 'All Tags' -- a mis-wired or stale PlanContext
+    # -- would let a package this user was never in realize this user's slice. Discard the whole
+    # incoherent attribution, money included, and fall back to the row's own CSV evidence.
+    if ($savTag -and ($tags -notcontains $savTag)) {
+        $savTag = ''
+        $savEur = Get-TlMoney (Get-RowField $UserRow 'Estimated Annual Savings (EUR)')
+    }
+    $isD2 = (@($tags | Where-Object { $script:TL_D2Tags -contains $_ }).Count -gt 0)
+    $pop  = Get-UserPopulation -UserRow $UserRow -SkuData $SkuData
+    $cur  = Resolve-CurrentBaseSku -AssignedSkus $assigned -SkuData $SkuData
+
+    # D4: on a Mixed tenant, derive each user's family from their OWN base tier
+    # (Business-lineage base -> Business ladder; Enterprise/Frontline -> Enterprise tie-break),
+    # instead of flattening everyone to Enterprise (which would break FamilyLine + map Business
+    # users onto the Enterprise ladder). Business tier labels per Task 10's $script:TlCanonicalTier.
+    if ($family -eq 'Mixed' -or [string]::IsNullOrEmpty($family)) {
+        $family = if ($cur.Tier -in @('BusinessBasic','BusinessStandard','BusinessPremium')) { 'Business' } else { 'Enterprise' }
+    }
+
+    # Base scaffold (all display fields; the money revert is filled per branch).
+    $row = [ordered]@{
+        UPN=$upn; Name=$name; Dept=$dept
+        Population=$pop.Population; ExclusionReason=$pop.ExclusionReason; NotAssessedReason=$pop.NotAssessedReason
+        Family=$family
+        CurrentBaseSku=$cur.BaseSku; CurrentBaseCanonical=$cur.Canonical; CurrentBaseMonthlyEUR=[decimal]$cur.MonthlyEUR
+        CurrentTier=$cur.Tier; CurrentTeams=$cur.Teams; SecondaryBaseSku=$cur.SecondaryBaseSku
+        TargetBaseSku=$cur.BaseSku; TargetTier=$cur.Tier; TargetTeams=$cur.Teams
+        TargetBaseListMonthlyEUR=[decimal]$cur.MonthlyEUR; ComplianceAddOnMonthlyEUR=[decimal]0; ComplianceAddOnParts=[string[]]@()
+        TargetBaseMonthlyEUR=[decimal]$cur.MonthlyEUR
+        DeltaBaseMonthlyEUR=[decimal]0; DeltaBaseAnnualEUR=[decimal]0
+        Clamped=$false; ClampReason=''; CorrectlySized=$false; PriceGuarded=$false
+        Blocked=$false; BlockCodes=[string[]]@(); FloorTier=''   # accuracy fold (E1-narrow + E2)
+        Realization='None'; Divergence=$false; DivergenceNote=''; IsD2Consolidation=$isD2
+        Slices=@(); RetainedAddOns=[string[]]@(); TargetStack=[string[]]@()
+        Evidence=''; Confidence='High'
+    }
+
+    # Get-TargetStackDisplay is consumed BARE -- its documented contract is the repo's leading-comma
+    # return (',[string[]]'), which yields a real array on ASSIGNMENT even for the 1- and 0-element
+    # cases. Wrapping that call in @() NESTS it -- measured against this exact call, not assumed:
+    # bare -> Count 2 of [string], @()-wrapped -> Count 1 holding a [string[]], and the add-on filter
+    # below then yields the whole inner array instead of 'VISIOCLIENT'. Contrast Get-DeltaSlices
+    # below, which returns a plain @() and therefore MUST be @()-wrapped or a single slice unrolls to
+    # a bare object. Two different return forms, two different consumption rules, both deliberate.
+    $stackAll = Get-TargetStackDisplay -TargetBaseSku $cur.BaseSku -AssignedSkus $assigned -SkuData $SkuData
+    $retained = [string[]]@($stackAll | Where-Object { $_ -ne $cur.BaseSku })
+
+    # -- Excluded: target = current, delta 0 --
+    if ($pop.Population -eq 'Excluded') {
+        $row.RetainedAddOns = $retained
+        $row.TargetStack = $stackAll
+        $row.Evidence = "Excluded from right-sizing ($($pop.ExclusionReason)) -- target base kept as current."
+        $row.Confidence = 'High'
+        return [PSCustomObject]$row
+    }
+    # -- No base class --
+    if ($cur.NoBase) {
+        # Truly unlicensed -> out of the population entirely. Reached by a blank cell AND by an
+        # '[UNLICENSED]' / '[NOT IN DIRECTORY]' sentinel, which the split above has already removed.
+        if ($assigned.Count -eq 0) { return $null }
+        $row.RetainedAddOns = $retained
+        $row.TargetStack = $stackAll
+        $row.Population='NotAssessed'; $row.NotAssessedReason='no base suite detected'
+        $row.Evidence='No base suite detected -- add-on-only license stack; nothing to right-size at the base level.'
+        $row.Confidence='Review'
+        return [PSCustomObject]$row
+    }
+    # -- Not assessed: insufficient usage data --
+    if ($pop.Population -eq 'NotAssessed') {
+        $row.RetainedAddOns = $retained
+        $row.TargetStack = $stackAll
+        $row.Evidence="Not assessed -- $($pop.NotAssessedReason). Target base kept as current until data is available."
+        $row.Confidence='Review'
+        return [PSCustomObject]$row
+    }
+
+    # -- Assessed: usage tier -> target -> price -> compliance -> clamp -> slices -> realization --
+    # -CurrentBaseSku feeds Task 13b's A2 entitlement floor (Get-TeamsDependentAddonNote -ReplacedSku)
+    # and the unmeasured-Teams keep-current read; omitting it silently disables both.
+    $usage = Get-UsageBaseTier -UserRow $UserRow -CurrentTier $cur.Tier -SkuData $SkuData -CurrentBaseSku $cur.BaseSku
+    $row.RetainedAddOns = $retained
+    # Accuracy fold (E2): carry the machine-stable codes + floor onto the row for EVERY branch below,
+    # because a DISCLOSURE-only code fires on rows that are not blocked at all (A6/A3/A4). BlockCodes
+    # is model-internal and E1-narrow on purpose -- tests assert on it instead of string-matching
+    # customer prose, and it is written to no CSV or JSON field.
+    $row.BlockCodes = [string[]]@($usage.BlockCodes)
+    $row.FloorTier  = [string]$usage.FloorTier
+
+    if ($usage.Blocked) {
+        $row.Blocked = $true
+        $row.Evidence = "Usage-based downgrade withheld -- $($usage.BlockReason). Target base kept as current pending review."
+        $row.Confidence='Review'; $row.CorrectlySized=$false
+        $row.TargetStack = $stackAll
+        return [PSCustomObject]$row
+    }
+
+    $tgt = Resolve-TargetBaseSku -Tier $usage.Tier -Teams $usage.Teams -Family $family -CurrentCanonical $cur.Canonical -SkuData $SkuData
+    $addon = Get-TargetComplianceAddon -UserRow $UserRow -CurrentCanonical $cur.Canonical -TargetCanonical (Resolve-SkuCanonical -Held $tgt.TargetSku -SkuData $SkuData) -SkuData $SkuData
+    $row.ComplianceAddOnMonthlyEUR = [decimal]$addon.MonthlyEUR
+    $row.ComplianceAddOnParts      = [string[]]$addon.Parts
+
+    # Price guard: unpriced target -> delta 0, Review, mix footnote; identified move kept for display.
+    if (-not $tgt.Priced) {
+        $row.PriceGuarded=$true
+        $row.TargetBaseSku=$tgt.TargetSku; $row.TargetTier=$usage.Tier; $row.TargetTeams=$usage.Teams
+        $row.TargetBaseListMonthlyEUR=[decimal]0
+        $row.TargetBaseMonthlyEUR=[decimal]$cur.MonthlyEUR   # money reverts -> X-Y contributes 0
+        $row.Confidence='Review'
+        $row.Evidence = "Target $($tgt.TargetSku) ($($usage.Tier)) identified from usage -- list price unconfirmed, review before acting."
+        $row.TargetStack = [string[]]@(@($tgt.TargetSku) + $retained)
+        return [PSCustomObject]$row
+    }
+
+    $targetList  = [decimal]$tgt.ListMonthlyEUR
+    $targetTotal = $targetList + [decimal]$addon.MonthlyEUR
+    $rawDelta    = [decimal]$cur.MonthlyEUR - $targetTotal
+
+    # -- Clamp (spec 3.0). Never a negative contribution: a move that costs more than it saves is a
+    # finding about the CURRENT licence, not a negative saving to net off someone else's. --
+    if ($rawDelta -le [decimal]0) {
+        $row.Clamped=$true
+        $row.ClampReason = if ([decimal]$addon.MonthlyEUR -gt [decimal]0) { 'addback' } else { 'inversion' }
+        $row.CorrectlySized = ($row.ClampReason -eq 'inversion')   # addback = "not cost-effective once add-ons are retained" (Review), NOT validated
+        # Revert BOTH display + money to current.
+        $row.TargetBaseSku=$cur.BaseSku; $row.TargetTier=$cur.Tier; $row.TargetTeams=$cur.Teams
+        $row.TargetBaseListMonthlyEUR=[decimal]$cur.MonthlyEUR
+        $row.TargetBaseMonthlyEUR=[decimal]$cur.MonthlyEUR
+        $row.Confidence = if ($row.ClampReason -eq 'addback') { 'Review' } else { 'High' }
+        $lbl = if ($row.ClampReason -eq 'addback') { 'downgrade not cost-effective once required add-ons are retained -- review whether the lower base plus add-ons is worth pursuing' } else { 'already at or below the target rung cost -- validated' }
+        $row.Evidence = "Current base $($cur.BaseSku) at EUR $(Format-TlAmount $cur.MonthlyEUR)/mo -- identified $($usage.Tier) target ($($tgt.TargetSku)) prices at EUR $(Format-TlAmount $targetTotal)/mo: $lbl."
+        $row.TargetStack = $stackAll
+        return [PSCustomObject]$row
+    }
+
+    # -- Real move --
+    $delta = $rawDelta
+    $row.TargetBaseSku=$tgt.TargetSku; $row.TargetTier=$usage.Tier; $row.TargetTeams=$usage.Teams
+    $row.TargetBaseListMonthlyEUR=$targetList; $row.TargetBaseMonthlyEUR=$targetTotal
+    $row.DeltaBaseMonthlyEUR=$delta; $row.DeltaBaseAnnualEUR=[decimal]($delta * 12)
+
+    # Intermediate (target tier at the CURRENT Teams position) for the slice split.
+    $interMonthly = $targetList; $interSku = $tgt.TargetSku
+    if ($cur.Teams -eq 'WithTeams' -and $usage.Teams -eq 'NoTeams') {
+        $inter = Resolve-TargetBaseSku -Tier $usage.Tier -Teams 'WithTeams' -Family $family -CurrentCanonical $cur.Canonical -SkuData $SkuData
+        if ($inter.Priced) { $interMonthly = [decimal]$inter.ListMonthlyEUR; $interSku = $inter.TargetSku }
+    }
+    $curObj = [PSCustomObject]@{ BaseSku=$cur.BaseSku; Tier=$cur.Tier; Teams=$cur.Teams; MonthlyEUR=[decimal]$cur.MonthlyEUR }
+    $tgtObj = [PSCustomObject]@{ TargetSku=$tgt.TargetSku; Tier=$usage.Tier; Teams=$usage.Teams; ListMonthlyEUR=$targetList; IntermediateWithTeamsSku=$interSku; IntermediateWithTeamsMonthlyEUR=$interMonthly }
+    # @()-wrapped BY CONTRACT (see the note at the Get-TargetStackDisplay call above): Get-DeltaSlices
+    # returns a plain @(), so a single-slice result would unroll to a bare object on assignment.
+    $slices = @(Get-DeltaSlices -Current $curObj -Target $tgtObj -AddOnMonthly ([decimal]$addon.MonthlyEUR))
+
+    # -- Realization + divergence min-of-deltas (spec 3.2/3.3) --
+    $finalSlices = [System.Collections.Generic.List[object]]::new()
+    $anyRealized = $false
+    foreach ($sl in $slices) {
+        $realized = Test-SliceRealized -Slice $sl -Tags $tags -RealizedSavingsTag $savTag -RealizedSavingsEUR $savEur -SkuData $SkuData
+        if (-not $realized) { $sl.Realized=$false; $sl.Bucket='Additional'; $finalSlices.Add($sl); continue }
+
+        # Which realizing tag actually fired (prefer the single-claimant attribution tag, which the
+        # coherence guard above has already proven is on this row)?
+        $rtag = if ($savTag -and ($sl.RealizingTags -contains $savTag)) { $savTag } else { @($sl.RealizingTags | Where-Object { $tags -contains $_ }) | Select-Object -First 1 }
+        # The rung the PACKAGE implies. A realizing tag with NO entry in TL_TagImpliedTier is not a
+        # base-ladder move at all -- TEAMS_UNBUNDLING moves the Teams axis and leaves the rung alone --
+        # so the rung it implies is the one the user already holds, which prices its base move at
+        # exactly 0 through the unchanged pkgDelta computation below. (On a 'BaseTier' slice this arm
+        # is unreachable: that slice's realizer set is the base + off-ladder tags, all of them mapped.)
+        $impliedTier = if ($rtag -and $script:TL_TagImpliedTier.ContainsKey($rtag)) { $script:TL_TagImpliedTier[$rtag] } else { $cur.Tier }
+
+        # BOTH kinds carry the base-rung move: 'BaseTier' when Task 19 could decompose the delta,
+        # 'Collapsed' when it could not (spec 3.1). Scoping the cap to 'BaseTier' alone -- the brief's
+        # literal wording -- left the collapsed path uncapped, and a collapsed slice carries the UNION
+        # realizing set, so ANY realizing tag committed the ENTIRE delta no matter what rung its
+        # package actually moves the user to (reachable: a zero-Teams STANDARDPACK user with an F3
+        # target collapses, and a TEAMS_UNBUNDLING attribution then booked the whole base move nobody
+        # packaged). The plan's single-claimant principle (Constraint 8) governs over the brief's
+        # scoping, and extending the cap only ever moves euros from Committed to Additional -- the
+        # same conservative direction as the FRONTLINE_DOWNGRADE 'F3' call above.
+        $isBaseSlice = ($sl.Kind -eq 'BaseTier' -or $sl.Kind -eq 'Collapsed')
+
+        # ORDER IS LOAD-BEARING: ExoOnly must be tested BEFORE the cap. Resolve-TargetBaseSku's
+        # 'ExoOnly' arm returns the CURRENT canonical (there is no rung below Exchange-only to price),
+        # so the cap would compute a package delta of 0 and refuse to book a move that in fact goes
+        # FURTHER than the model's own.
+        if ($isBaseSlice -and $impliedTier -eq 'ExoOnly') {
+            # Off-ladder (256): book the model ladder delta; the package goes further, to standalone
+            # Exchange. A Teams-unbundle remainder, when there is one, stays Additional on its own.
+            # A collapsed slice keeps its own Kind -- 'Collapsed' records that the base and Teams
+            # halves were not separable, which renaming it would erase.
+            if ($sl.Kind -eq 'BaseTier') { $sl.Kind='OffLadderBase' }
+            $sl.Realized=$true; $sl.Bucket='Committed'
+            $row.Divergence=$true
+            $row.DivergenceNote='Plan package moves this user off-ladder to standalone Exchange; the base view books only the conservative ladder E1 delta.'
+            $finalSlices.Add($sl); $anyRealized=$true; continue
+        }
+        if ($isBaseSlice -and $impliedTier -ne $usage.Tier) {
+            # Divergence: the model's target tier and the package-implied tier disagree -> book only
+            # the overlap of the two deltas (min), never the larger one.
+            $pkg = Resolve-TargetBaseSku -Tier $impliedTier -Teams $cur.Teams -Family $family -CurrentCanonical $cur.Canonical -SkuData $SkuData
+            # An UNPRICED package rung books NOTHING, not everything. This fallback used to restore
+            # the whole slice, which is the UN-conservative direction inside the one mechanism whose
+            # entire purpose is conservatism -- and it got materially more reachable once the cap
+            # started running on collapsed slices too. A price the pricing sheet does not carry is not
+            # evidence that the package saves at least as much as the model claims; at 0 the euros
+            # fall to Additional under the zero-overlap guard below and the honesty sentence says
+            # plainly that nobody has vetted them. A price is never invented (repo convention).
+            # GROSS vs NET, stated rather than left for a reader to rediscover: $pkgDelta is the raw
+            # rung difference, while $sl.MonthlyEUR is already NET of the retained compliance add-on
+            # (Task 19 subtracts it before slicing). So the cap is looser than a like-for-like
+            # comparison would be, by AT MOST the add-on amount -- and only on rows that carry one,
+            # which the add-back clamp has already survived. The direction is the safe one: a looser
+            # cap can only fail to move euros OUT of Committed that a stricter one would have moved,
+            # never book euros the package does not support, since the Min below is still taken
+            # against the net slice. Netting $pkgDelta too was rejected as it would charge the same
+            # add-on twice on the branch where the package rung retains it as well.
+            $pkgDelta = if ($pkg.Priced) { [Math]::Max([decimal]0, [decimal]$cur.MonthlyEUR - [decimal]$pkg.ListMonthlyEUR) } else { [decimal]0 }
+            $committed = [Math]::Min([decimal]$sl.MonthlyEUR, [decimal]$pkgDelta)
+            $row.Divergence=$true
+            $overlapNote = if ($committed -gt [decimal]0) { ' Committed books the conservative overlap only.' }
+                           else { ' The package implies no base-rung move here, so nothing is booked as committed.' }
+            $row.DivergenceNote="Plan package targets $impliedTier; the usage model targets $($usage.Tier) -- review which applies.$overlapNote"
+            if ($committed -le [decimal]0) {
+                # Zero overlap -> the slice stays UNREALIZED. Booking a 0 while labelling the row
+                # 'Committed' would claim the plan packages this move (Task 22 counts committed rows
+                # off Realization) and would suppress the Additional-honesty sentence, on a row where
+                # nothing at all is committed.
+                $sl.Realized=$false; $sl.Bucket='Additional'; $finalSlices.Add($sl); continue
+            }
+            if ($committed -lt $sl.MonthlyEUR) {
+                # SPLIT so X-Y=C+A still holds to the cent: the overlap is Committed, the rest is a
+                # candidate nobody packaged.
+                $cSl = $sl.PSObject.Copy(); $cSl.MonthlyEUR=[decimal]$committed; $cSl.Realized=$true; $cSl.Bucket='Committed'
+                $aSl = $sl.PSObject.Copy(); $aSl.MonthlyEUR=[decimal]($sl.MonthlyEUR - $committed); $aSl.Realized=$false; $aSl.Bucket='Additional'
+                $finalSlices.Add($cSl); $finalSlices.Add($aSl); $anyRealized=$true; continue
+            }
+            $sl.Realized=$true; $sl.Bucket='Committed'; $finalSlices.Add($sl); $anyRealized=$true; continue
+        }
+        $sl.Realized=$true; $sl.Bucket='Committed'; $finalSlices.Add($sl); $anyRealized=$true
+    }
+    $row.Slices = @($finalSlices.ToArray())
+    $row.Realization = if ($anyRealized) { 'Committed' } elseif (@($row.Slices).Count -gt 0) { 'Additional' } else { 'None' }
+    $row.TargetStack = [string[]]@(@($tgt.TargetSku) + $retained)
+
+    # D2 consolidation: the plan consolidates this user up/sideways while the usage model identified a
+    # base downgrade (which stays Additional -- a D2 tag is in no slice's RealizingTags, so nothing is
+    # double-added). Flag it for the aggregate's ConsolidationLine, which counts IsD2Consolidation.
+    if ($isD2 -and -not $row.Divergence) {
+        $row.Divergence=$true
+        $row.DivergenceNote='The plan consolidates this user upward or sideways; the usage model identifies a downgrade -- review which applies.'
+    }
+
+    # D3 (accuracy fold): a package proposing something a base DOWNGRADE contradicts -- reuse the
+    # existing Divergence fields, never a second mechanism.
+    $contra = @($tags | Where-Object { $script:TL_ContradictionTags -contains $_ })
+    if ($contra.Count -gt 0 -and -not $row.Divergence) {
+        $what = if ($contra -contains 'SECURITY_GAP') { 'adding security coverage' } else { 'converting this mailbox to a shared mailbox' }
+        $row.Divergence=$true
+        $row.DivergenceNote="A plan package proposes $what while the usage model identifies a lower base -- review which applies."
+    }
+
+    # Confidence + Evidence. Medium is the ceiling here BY CONSTRUCTION: this branch is the only one
+    # that proposes a base change, so the E3 rule needs no separate check.
+    $conf = 'Medium'
+    if ($addon.Review -or $row.Divergence) { $conf='Review' }
+    if ($usage.Review) { $conf='Review' }      # accuracy fold: A6 / A3 / A4 disclosures demote
+    $row.Confidence = $conf
+    # A disclosure that never reaches the card is not a disclosure -- so the blocker/disclosure prose
+    # travels onto NON-blocked rows too.
+    $blkNote = if ($usage.BlockReason) { " Note: $($usage.BlockReason)." } else { '' }
+    $secNote = if ($cur.SecondaryBaseSku) { " Secondary base SKU present: $($cur.SecondaryBaseSku) (not summed into the base figure)." } else { '' }
+    $addNote = if ($addon.Notes) { " $($addon.Notes)" } else { '' }
+    $altNote = ''
+    if ($cur.Teams -eq 'WithTeams' -and $usage.Teams -eq 'NoTeams' -and $interMonthly -lt $targetList) {
+        $altNote = " With-Teams $($usage.Tier) lists at EUR $(Format-TlAmount $interMonthly)/mo -- verify EEA new-seat availability before choosing it."
+    }
+    # Additional-honesty sentence (accuracy-fold item D2, Required): distinguish "a lower base
+    # exists" from "a lower base exists and nobody has vetted it". ASCII '--', advisory tone.
+    $unpackagedNote = if ($row.Realization -eq 'Additional') {
+        ' Usage model identifies a lower base candidate that this plan does not yet package as a remediation action -- review before acting.'
+    } else { '' }
+    # Identifier-free by contract (SKU / tier / EUR only): the T3 leak test reads this field, and a
+    # UPN or display name here would put a person's identity on a customer-facing card.
+    $row.Evidence = "Current base $($cur.BaseSku) ($($cur.Tier), $($cur.Teams)) at EUR $(Format-TlAmount $cur.MonthlyEUR)/mo -- usage indicates $($usage.Tier) ($($usage.Teams)). Target $($tgt.TargetSku) at EUR $(Format-TlAmount $targetTotal)/mo -- base delta EUR $(Format-TlAmount $delta)/mo (EUR $(Format-TlAmount ($delta*12))/yr).$altNote$addNote$secNote$blkNote$unpackagedNote"
+    return [PSCustomObject]$row
+}
+
+# Sections 2c / 3.0 / 3.5 -- THE tenant roll-up. Per-user records in, one aggregate out: the four
+# money terms (X current base, Y target base, C committed, A additional), the population buckets,
+# the ideal-mix table, the family + consolidation lines, and the locked section-3.4 disclaimer.
+#
+# THE IDENTITY IS INHERITED, NOT RE-ESTABLISHED. Build-TargetLicenseModel already guarantees
+# X - Y == C + A on EVERY row with every term >= 0 (the money-target revert is what makes a
+# non-move branch contribute 0 instead of a negative), so summing each term independently preserves
+# it exactly: sum(X) - sum(Y) = sum(X - Y) = sum(C_row + A_row) = C + A. This function therefore
+# never re-derives a row's money -- it only adds up what Build decided.
+#
+# EVERY MONEY ACCUMULATION IS AN EXPLICIT [decimal] LOOP, deliberately NOT Measure-Object -Sum:
+# that cmdlet's Sum is not contractually decimal, and a silent double round-trip is precisely the
+# sub-cent drift the ship gate forbids. The x12 happens ONCE, on the finished monthly sums, so no
+# per-row rounding can accumulate either.
+#
+# Does NOT redeclare $script:TargetLicenseDisclaimer (T2a Task 8) or $script:TL_D2Tags (Task 21).
+# Both are referenced -- the disclaimer as this function's -Disclaimer default, the D2 set only
+# indirectly, through the IsD2Consolidation flag Build stamps from it.
+function Get-TargetLicenseAggregate {
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Rows,
+        [Parameter()][string]$Disclaimer = $script:TargetLicenseDisclaimer
+    )
+    # A $null entry is Build's "not in the population at all" answer (a truly unlicensed user), never
+    # a record -- so it must never reach Users or any count. This filter is BELT-AND-BRACES, not the
+    # primary guard, and the distinction is measured rather than assumed: PowerShell's
+    # [Parameter(Mandatory)] applies its implicit not-null check to a collection's ELEMENTS too, so
+    # an [object[]] carrying a $null is rejected at binding and never reaches this line. The CALLER
+    # is therefore the one that has to filter -- `$rows = foreach (...) { Build-TargetLicenseModel }`
+    # collects Build's nulls verbatim -- and a test pins that binder behaviour so the wiring finds
+    # out here instead of mid-run.
+    $all      = @($Rows | Where-Object { $_ })
+    $assessed = @($all | Where-Object { $_.Population -eq 'Assessed' })
+
+    $x = [decimal]0; $y = [decimal]0; $c = [decimal]0; $a = [decimal]0
+    foreach ($r in $assessed) {
+        # Y IS TargetBaseMonthlyEUR -- never (TargetBaseListMonthlyEUR + ComplianceAddOnMonthlyEUR).
+        # On a price-guarded row those components DO NOT sum to it: the guard zeroes the list price
+        # while reverting the authoritative figure to current, so a re-derived Y would read that
+        # user's target as EUR 0/mo and book their entire licence as opportunity. The clamped
+        # branches revert the same way. The components exist for DISPLAY; this is the money.
+        $x += [decimal]$r.CurrentBaseMonthlyEUR
+        $y += [decimal]$r.TargetBaseMonthlyEUR
+        # C/A are SLICE-level, deliberately not row-level. A row whose Realization reads 'Committed'
+        # can still carry an Additional residual -- the divergence split books only the OVERLAP of the
+        # model delta and the package-implied delta, leaving the rest unpackaged on the same row -- so
+        # bucketing euros by the row's verdict would quietly move that residual into the sellable
+        # number. Realization is the right key for a row COUNT and the wrong one for money.
+        # The else is a CATCH-ALL on purpose, and deliberately the opposite shape to the three
+        # population filters below (which spell out 'Assessed'/'Excluded'/'NotAssessed' so a future
+        # fourth value fails the reconciliation pin loudly). Here loudness would be the wrong
+        # instinct: an unrecognised bucket falling into Additional understates the sellable number
+        # and asks a human to vet those euros, which is the safe direction, whereas the explicit
+        # shape would drop them from BOTH totals and silently break X-Y=C+A. Committed is the
+        # narrow, opt-in side because it is the only side that claims money is already packaged.
+        foreach ($sl in @($r.Slices)) {
+            if ($sl.Bucket -eq 'Committed') { $c += [decimal]$sl.MonthlyEUR } else { $a += [decimal]$sl.MonthlyEUR }
+        }
+    }
+    $X = [decimal]($x * 12); $Y = [decimal]($y * 12); $C = [decimal]($c * 12); $A = [decimal]($a * 12)
+    $Opp = [decimal]($X - $Y)
+
+    # The three population filters are explicit and mutually exclusive by Build's own contract
+    # (Population is only ever 'Assessed' / 'Excluded' / 'NotAssessed'). Deliberately NOT written as
+    # "everything that is not Assessed or Excluded is NotAssessed": that would absorb a future fourth
+    # value silently, where this shape lets the reconciliation pin fail loudly instead.
+    $excluded    = @($all | Where-Object { $_.Population -eq 'Excluded' })
+    $notAssessed = @($all | Where-Object { $_.Population -eq 'NotAssessed' })
+    # Bucket order is sorted (biggest first, name as tie-break) rather than left at Group-Object's
+    # input order: these rows are rendered on a customer tab by T3/T4, and an input-ordered table
+    # would reshuffle itself between two runs of the same tenant. Sort-Object is NOT stable without
+    # -Stable (PR #47's lesson), and the tie-break makes the order total either way.
+    $bucketSort = @(@{ Expression = 'Count'; Descending = $true }, @{ Expression = 'Reason'; Descending = $false })
+    $exBuckets = @($excluded | Group-Object ExclusionReason |
+        ForEach-Object { [PSCustomObject]@{ Reason = $_.Name; Count = [int]$_.Count } } |
+        Sort-Object -Stable -Property $bucketSort)
+    $naBuckets = @($notAssessed | Group-Object NotAssessedReason |
+        ForEach-Object { [PSCustomObject]@{ Reason = $_.Name; Count = [int]$_.Count } } |
+        Sort-Object -Stable -Property $bucketSort)
+
+    # Ideal-mix table over assessed users, grouped by (display tier, Teams position, family, target
+    # SKU). TargetAnnualEUR sums the SAME authoritative TargetBaseMonthlyEUR that feeds Y, so the mix
+    # column totals to Y across all rows instead of telling a second story about the same money.
+    # PriceUnconfirmed carries Global Constraint 4 onto the table: an unpriced target is SHOWN with a
+    # footnote, never given an invented price and never dropped.
+    $mix = @($assessed | Group-Object -Property { "$($_.TargetTier)|$($_.TargetTeams)|$($_.Family)|$($_.TargetBaseSku)" } | ForEach-Object {
+        $first = $_.Group[0]
+        $grpMonthly = [decimal]0
+        $unconfirmed = $false
+        foreach ($g in $_.Group) {
+            $grpMonthly += [decimal]$g.TargetBaseMonthlyEUR
+            if ($g.PriceGuarded) { $unconfirmed = $true }
+        }
+        [PSCustomObject]@{
+            Tier              = $first.TargetTier
+            TeamsPosition     = $first.TargetTeams
+            Family            = $first.Family
+            TargetSku         = $first.TargetBaseSku
+            TargetSkuFriendly = (Resolve-SkuFriendlyName $first.TargetBaseSku)
+            UserCount         = [int]$_.Count
+            TargetAnnualEUR   = [decimal]($grpMonthly * 12)
+            PriceUnconfirmed  = [bool]$unconfirmed
+        }
+    } | Sort-Object -Stable -Property @(@{ Expression = 'UserCount'; Descending = $true }, @{ Expression = 'TargetSku'; Descending = $false }))
+
+    # Family line (D4 Mixed): fires ONLY when the assessed users actually span more than one family.
+    # Build derives each user's family from their OWN base tier, so on a Mixed tenant a Business
+    # holder is answered on the Business ladder and an Enterprise holder on the Enterprise one --
+    # this line is what tells the reader that is what happened. Printing "Mixed tenant" over a
+    # single-family cohort would be a false statement about the customer's estate, so it stays empty.
+    # A blank Family is dropped BEFORE the count test, not after: an empty group would otherwise both
+    # render as the bare fragment "2 , 1 Enterprise" and let a genuinely single-family cohort trip the
+    # "more than one family" gate. 'user(s)' is the repo's own form (sibling line below).
+    $famParts = @($assessed | Group-Object Family | Sort-Object -Stable -Property Name |
+        Where-Object { $_.Name } | ForEach-Object { "$($_.Count) $($_.Name)" })
+    $familyLine = ''
+    if ($famParts.Count -gt 1) {
+        $familyLine = 'Mixed tenant -- ' + ($famParts -join ', ') + ' user(s) targeted on their own within-family ladder.'
+    }
+
+    # Consolidation line (D2): assessed users a package consolidates up or sideways while the usage
+    # model still identifies a base downgrade. Counted off the IsD2Consolidation flag Build stamps,
+    # never off a phantom realization -- a D2 tag is in no slice's RealizingTags.
+    #
+    # SLICE-AWARE ON PURPOSE, and the rendered clause is why. The sentence tells the customer their
+    # downgrade candidates "appear under Additional", which is FALSE for a D2 row whose euros all sit
+    # in Committed -- reachable whenever a D2 tag CO-OCCURS with a realizing tag that the plan booked
+    # (a D2 tag is not exclusive), e.g. E3_TO_E1 + SUITE_INVERSION on the same user: the base slice is
+    # realized by E3_TO_E1 and buckets Committed while IsD2Consolidation is still true. Counting tag
+    # presence alone would point the reader at a bucket their money is not in. Requiring at least one
+    # non-Committed slice makes every counted user one the sentence is actually true about.
+    #
+    # AMOUNT-AWARE for the same reason it is slice-aware: a slice can sit in Additional carrying
+    # EUR 0.00 (a Teams-unbundle remainder priced at parity -- the divergence split cannot produce
+    # one, its gate is strictly $committed -lt the slice amount), and pointing a reader at an
+    # Additional column that shows them nothing is the same false promise in a smaller font. Only a
+    # slice with money in it makes the sentence true.
+    $d2count = @($assessed | Where-Object {
+        $_.IsD2Consolidation -and @($_.Slices | Where-Object { $_.Bucket -ne 'Committed' -and [decimal]$_.MonthlyEUR -gt [decimal]0 }).Count -gt 0
+    }).Count
+    $consolidationLine = ''
+    if ($d2count -gt 0) {
+        $consolidationLine = "$d2count user(s) are packaged for a suite consolidation/upgrade -- their usage-based base downgrade candidates appear under Additional (review which applies)."
+    }
+
+    [PSCustomObject]@{
+        CurrentBaseAnnualEUR = $X
+        TargetBaseAnnualEUR  = $Y
+        OpportunityAnnualEUR = $Opp
+        CommittedAnnualEUR   = $C
+        AdditionalAnnualEUR  = $A
+        AssessedCount        = [int]$assessed.Count
+        # CorrectlySized, NOT "price inversions". A genuine no-change row reaches the clamp with
+        # ClampReason 'inversion' BY CONSTRUCTION (raw delta 0, no add-back), so counting the reason
+        # code would report every validated user as a pricing anomaly. CorrectlySized is the field
+        # that means what this counter claims.
+        CorrectlySizedCount  = [int](@($assessed | Where-Object { $_.CorrectlySized }).Count)
+        # The other clamp arm: the move exists but retaining the stripped compliance add-on eats it.
+        OffsetByComplianceCount = [int](@($assessed | Where-Object { $_.ClampReason -eq 'addback' }).Count)
+        PriceGuardedCount    = [int](@($assessed | Where-Object { $_.PriceGuarded }).Count)
+        # Accuracy fold: rows a Task 13b safety floor held at current. Read off Blocked -- never off
+        # BlockCodes being non-empty (a DISCLOSURE-only code fires on rows that are not blocked at
+        # all), and never treat an EMPTY BlockCodes on a kept-current row as "no risks found".
+        BlockedCount         = [int](@($assessed | Where-Object { $_.Blocked }).Count)
+        ExcludedCount        = [int]$excluded.Count
+        NotAssessedCount     = [int]$notAssessed.Count
+        ExcludedBuckets      = $exBuckets
+        NotAssessedBuckets   = $naBuckets
+        MixRows              = $mix
+        FamilyLine           = $familyLine
+        ConsolidationLine    = $consolidationLine
+        Disclaimer           = $Disclaimer
+        MoneyBasis           = 'BaseLicenseOnly'
+        Users                = $all
+    }
+}
+
+Export-ModuleMember -Function @(
+    'Build-TargetLicenseModel',
+    'Get-TargetLicenseAggregate',
+    # T2b Task 23: the engine calls this to classify the tenant ONCE per plan, before the per-user
+    # loop. Exported rather than re-derived in RemediationEngine -- a second copy of the family +
+    # 250-seat arbitrage logic is exactly the drift this module exists to prevent. Its own header
+    # notes the SkuRows-loaded precondition it hands to that caller.
+    'Get-TargetTenantContext'
+)

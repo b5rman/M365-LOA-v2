@@ -2,6 +2,22 @@
 # Consumed by M365-RemediationPlan.ps1 (HTML) and M365-RemediationDoc.ps1 (docx) -- Plan 2/3.
 # Spec: docs/superpowers/specs/2026-06-12-remediation-plan-design.md
 
+# -- Dependency guard (ExcelWriter PR #95 precedent): the target-license pass at the end of
+# Build-RemediationPlan needs Build-TargetLicenseModel / Get-TargetLicenseAggregate /
+# Get-TargetTenantContext from TargetLicense.psm1 (which in turn guard-imports Helpers the same
+# way). The orchestrator and both post-processors import these first, but a bare
+# `Import-Module RemediationEngine.psm1` -- what several test files do -- would otherwise hit
+# CommandNotFound at those call sites. Deliberately NOT -Force (would reset Helpers' script-scope
+# logging and SKU state through the chain) and NOT -Global (nested visibility is sufficient).
+#
+# NOTE for anyone tempted to DRY these two modules together: TargetLicense's Get-TlMoney is a
+# deliberate KEEP-IN-SYNC copy of ConvertTo-RemDecimal below, NOT an oversight. The dependency runs
+# one way only -- RemediationEngine imports TargetLicense -- so TargetLicense importing this module
+# to reuse the parser would make the pair circular.
+if (-not (Get-Command Build-TargetLicenseModel -ErrorAction SilentlyContinue)) {
+    Import-Module "$PSScriptRoot\TargetLicense.psm1" -DisableNameChecking
+}
+
 function ConvertTo-RemDecimal {
     # KEEP IN SYNC with Parse-Decimal in M365-Heatmap.ps1 -- same locale-robust contract:
     # Input is a string CSV cell (not a typed [decimal]).
@@ -120,7 +136,12 @@ function Build-RemediationPlan {
         [Parameter(Mandatory)][AllowEmptyCollection()][array]$UserRows,
         [array]$SkuRows = @(),
         [Parameter(Mandatory)][hashtable]$ActionData,
-        [hashtable]$Config = @{ HourlyRateEUR = [decimal]125 }
+        [hashtable]$Config = @{ HourlyRateEUR = [decimal]125 },
+        # OPTIONAL by design: omitting it attaches an EMPTY TargetLicense aggregate rather than
+        # failing, so every existing caller (and every existing test) keeps working unchanged.
+        # Untyped -- Initialize-SkuData's return shape is the contract, and a [hashtable] cast here
+        # would turn a caller mistake into a bind-time crash instead of the fail-closed path.
+        [Parameter()]$SkuData = $null
     )
 
     # A zero rate makes every band 'none' silently -- fall back to the default so proposals are usable.
@@ -194,6 +215,15 @@ function Build-RemediationPlan {
     $distinctUsers = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $rowOrdinal = 0
 
+    # Row ordinal -> the single-claimant savings attribution this loop actually made, consumed by
+    # the target-license pass at the end of the function (T2b gap#2). RECORDED, never recomputed:
+    # the pick below is a three-tier order (Savings Breakdown earning tags -> first non-hygiene ->
+    # first mapped) that has already changed twice, and a second implementation of it would feed
+    # the model a tag the plan never packaged the user under -- which silently moves euros between
+    # Committed (the sellable number) and Additional, and can invent a divergence note. Keyed by
+    # ordinal rather than UPN because a blank/duplicate UPN must not merge two rows' attributions.
+    $savTagByRow = @{}
+
     # Precompute lane membership once -- avoids per-row reflection lookups over $actions.
     # $hygieneActions = savings-lane actions whose scenario ALWAYS yields Savings=0
     # (review/cleanup actions flagged "Hygiene": true in the JSON, e.g. DEVICE_ACCOUNT
@@ -212,6 +242,10 @@ function Build-RemediationPlan {
     }
 
     foreach ($row in $UserRows) {
+        # MUST stay ABOVE the no-tags `continue` below: the target-license pass walks $UserRows a
+        # second time and re-derives this same ordinal to look up $savTagByRow, so an increment
+        # that skips a row here shifts every subsequent row's attribution by one -- silently
+        # handing one user's packaged tag and euros to the next one.
         $rowOrdinal++
         $tags = @("$($row.'All Tags')" -split '\s*;\s*' | Where-Object { $_ })
         if ($tags.Count -eq 0) { continue }
@@ -274,6 +308,11 @@ function Build-RemediationPlan {
             $savTag = $savMapped | Select-Object -First 1
         }
         $compTag = $tags | Where-Object { $compActions.Contains($_) } | Select-Object -First 1
+
+        # Hand the decision -- not the recipe -- to the target-license pass. "$savTag" is '' when no
+        # mapped savings action claimed this row (Unplanned / compliance-only), which is exactly the
+        # "no attribution" answer that pass needs.
+        $savTagByRow[$rowOrdinal] = @{ Tag = "$savTag"; Savings = $savings }
 
         if ($savTag -or $compTag) {
             $rowUpn = "$($userObj.UPN)".Trim()
@@ -444,6 +483,90 @@ function Build-RemediationPlan {
     $totUsers = $distinctUsers.Count
     $totComp  = [decimal](($compliance | Measure-Object -Property ComplianceCostEUR -Sum).Sum + 0)
 
+    # -- Target-license model (base-license-only view, T2b) -----------------------------------
+    # A SECOND pass over $UserRows, deliberately not folded into the packaging loop above: that loop
+    # skips a row with no tags (`continue`), and a no-findings row is exactly the correctly-sized
+    # population this view exists to report. It reads only what the first pass DECIDED
+    # ($savTagByRow), never how it decided it.
+    #
+    # FAIL CLOSED. No -SkuData, or anything in the chain throwing, attaches the EMPTY aggregate --
+    # the full-shape object with zero money and the disclaimer, never $null and never a missing key.
+    # T3/T4 read those fields unguarded, so a stub or a null would turn a data problem into a
+    # renderer crash, and the remediation plan itself must never fail because of this view.
+    $targetLicense = $null
+    if ($null -ne $SkuData) {
+        try {
+            $tlCtx = Get-TargetTenantContext -SkuRows $SkuRows -SkuData $SkuData
+            # The SkuRows-loaded precondition Get-TargetTenantContext documents and hands to this
+            # caller: with zero rows it cannot tell a failed/absent SkuInventory CSV from a genuine
+            # zero-seat tenant, and answers Seats=0 -> gate OPEN. Business targets must not be
+            # offered off an inventory nobody read, so the gate closes here instead. (Currently
+            # latent -- Build-TargetLicenseModel does not consume the flag yet -- but passing a
+            # knowingly-unfounded $true forward is what plants the landmine for the first consumer.)
+            $tlBizFeasible = ([bool]$tlCtx.BusinessTargetsFeasible -and @($SkuRows).Count -gt 0)
+            $tlRecords = [System.Collections.Generic.List[object]]::new()
+            $tlOrdinal = 0
+            foreach ($row in $UserRows) {
+                $tlOrdinal++
+                $rSavTag = ''
+                $rSav    = [decimal]0
+                if ($savTagByRow.ContainsKey($tlOrdinal)) {
+                    $rSavTag = [string]$savTagByRow[$tlOrdinal].Tag
+                    $rSav    = [decimal]$savTagByRow[$tlOrdinal].Savings
+                }
+                $planCtx = @{
+                    # gap#3: pass the tenant family through UNCHANGED, 'Mixed' included.
+                    # Build-TargetLicenseModel derives each user's own ladder from their base tier;
+                    # pre-flattening 'Mixed' to 'Enterprise' here would put every Business user on
+                    # the Enterprise ladder and suppress the aggregate's FamilyLine.
+                    Family                  = $tlCtx.Family
+                    BusinessTargetsFeasible = $tlBizFeasible
+                    # Both keys are ALWAYS supplied, 0 included, so Build-TargetLicenseModel never
+                    # falls back to re-reading the row's own savings cell: the plan's attribution is
+                    # the single source of truth for what was booked, and one place decides it.
+                    #
+                    # WHAT THIS DOES NOT DO -- and the earlier note here claimed it did: it does not
+                    # keep an Unplanned row's base move out of Committed. $savTagByRow carries an
+                    # entry for EVERY row, including the unclaimed ones (Tag = '', Savings = that
+                    # row's own money), so an Unplanned row arrives at Build with an empty tag and a
+                    # NON-zero amount -- which is exactly Test-SliceRealized's CSV-only fallback
+                    # ("any realizing tag present AND the row booked money"), and it buckets
+                    # Committed. Supplying the key changes nothing there, because the amount it
+                    # supplies is the same number the fallback would have read.
+                    # What actually keeps that from happening is that no base-realizing tag can BE
+                    # unplanned: every one of them has a savings-lane RemediationActions.json entry,
+                    # so a row carrying one always gets a real $savTag here. That is the load-bearing
+                    # invariant, and it is drift-guarded in tests/TargetLicense.Tests.ps1 rather than
+                    # left to this comment.
+                    RealizedSavingsTag      = $rSavTag
+                    RealizedSavingsEUR      = $rSav
+                }
+                $rec = Build-TargetLicenseModel -UserRow $row -SkuData $SkuData -PlanContext $planCtx
+                # Build returns $null for a row outside the population altogether (a truly
+                # unlicensed account). Filter HERE: Get-TargetLicenseAggregate's -Rows is
+                # [Parameter(Mandatory)][object[]], and PowerShell's implicit not-null check
+                # applies to collection ELEMENTS -- an unfiltered list is rejected at bind time.
+                if ($null -ne $rec) { [void]$tlRecords.Add($rec) }
+            }
+            $targetLicense = Get-TargetLicenseAggregate -Rows @($tlRecords.ToArray())
+        } catch {
+            # Write-Warning, not Write-Log: Write-Log only ever writes to $script:logFile, and the
+            # standalone post-processors never call Initialize-LogFile -- so a Write-Log WARN here
+            # would be completely invisible in exactly the runs this path exists for. (It is also
+            # not guaranteed to resolve from this module's session state on a bare import.)
+            Write-Warning "target-license model failed -- attaching an empty aggregate. $($_.Exception.Message)"
+            $targetLicense = Get-TargetLicenseAggregate -Rows @()
+        }
+    } else {
+        # An EXPLICITLY bound $null is a caller malfunction, not a legacy call: the production
+        # shape is Initialize-SkuData having returned nothing. Warn on that, stay silent for the
+        # callers that simply never pass the parameter (every pre-T2b caller and test).
+        if ($PSBoundParameters.ContainsKey('SkuData')) {
+            Write-Warning 'target-license model skipped -- -SkuData was supplied as null; check that Initialize-SkuData ran before this call.'
+        }
+        $targetLicense = Get-TargetLicenseAggregate -Rows @()
+    }
+
     return @{
         Phases = @($phases)
         ComplianceLane = $compliance
@@ -455,6 +578,8 @@ function Build-RemediationPlan {
             ComplianceCostEUR = $totComp
             Band = Get-PaybackBand -EffortHours $totHours -HourlyRateEUR $rate -AnnualSavingsEUR $totSav
         }
+        # 5th key (T2b). Additive: the four keys above are byte-identical with or without -SkuData.
+        TargetLicense = $targetLicense
     }
 }
 

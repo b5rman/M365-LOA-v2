@@ -1043,3 +1043,1520 @@ Describe 'Get-TargetTenantContext' {
         }
     }
 }
+
+Describe 'Get-UserPopulation (population buckets -- spec 2.0)' {
+    # The brief's Describe-level `InModuleScope` cannot be used here: Pester v5 executes a Describe
+    # body at DISCOVERY, before this file's BeforeAll has imported the module, so it dies with "No
+    # modules named 'TargetLicense' are currently loaded" -- and the run still reports "Failed: 0"
+    # while silently skipping every test in the block (the exact count-is-the-real-check trap).
+    # House idiom instead: InModuleScope INSIDE each It, with the row builder defined once into the
+    # module's script scope by a BeforeAll so it is single-sourced and visible to all of them.
+    BeforeAll {
+        InModuleScope TargetLicense {
+            function script:New-PopRow {
+                param([hashtable]$Over = @{})
+                $base = @{
+                    'All Tags' = ''; 'Account Enabled' = 'True'; 'Mailbox Type' = 'UserMailbox'
+                    'Admin Roles' = ''; 'Missing Data Sources' = ''
+                }
+                foreach ($k in $Over.Keys) { $base[$k] = $Over[$k] }
+                [PSCustomObject]$base
+            }
+        }
+    }
+
+    It 'Get-RowField reads an absent column without throwing under StrictMode (the reason it exists)' {
+        InModuleScope TargetLicense {
+            # New-PopRow always carries all five columns, so no OTHER test in this block ever
+            # reaches the absent-property branch -- and that branch is the whole point of the
+            # function: an older run's CSV genuinely lacks columns a newer consumer asks for, and a
+            # bare property read would throw under this module's Set-StrictMode -Version Latest.
+            $sparse = [PSCustomObject]@{ 'All Tags' = 'DORMANT' }
+            Get-RowField $sparse 'Mailbox Type'            | Should -Be ''
+            Get-RowField $sparse 'Mailbox Type' 'fallback' | Should -Be 'fallback'
+            Get-RowField $null   'All Tags'                | Should -Be ''
+            Get-RowField $sparse 'All Tags'                | Should -Be 'DORMANT'
+        }
+    }
+
+    It 'a plain enabled user-mailbox with activity data is Assessed' {
+        InModuleScope TargetLicense {
+            $r = Get-UserPopulation -UserRow (New-PopRow) -SkuData @{}
+            $r.Population       | Should -Be 'Assessed'
+            $r.ExclusionReason  | Should -Be ''
+            $r.NotAssessedReason| Should -Be ''
+        }
+    }
+    It 'Account Enabled False excludes as Disabled' {
+        InModuleScope TargetLicense {
+            (Get-UserPopulation -UserRow (New-PopRow @{ 'Account Enabled' = 'False' }) -SkuData @{}).ExclusionReason | Should -Be 'Disabled'
+        }
+    }
+    It 'a disabled TAG excludes as Disabled even when Account Enabled reads True' {
+        InModuleScope TargetLicense {
+            (Get-UserPopulation -UserRow (New-PopRow @{ 'All Tags' = 'INACTIVE_HOLD' }) -SkuData @{}).ExclusionReason | Should -Be 'Disabled'
+        }
+    }
+    It 'Shared mailbox type excludes as Shared mailbox' {
+        InModuleScope TargetLicense {
+            (Get-UserPopulation -UserRow (New-PopRow @{ 'Mailbox Type' = 'SharedMailbox' }) -SkuData @{}).ExclusionReason | Should -Be 'Shared mailbox'
+        }
+    }
+    It 'Room mailbox excludes as Room/equipment' {
+        InModuleScope TargetLicense {
+            (Get-UserPopulation -UserRow (New-PopRow @{ 'Mailbox Type' = 'RoomMailbox' }) -SkuData @{}).ExclusionReason | Should -Be 'Room/equipment'
+        }
+    }
+    It 'DORMANT excludes as Dormant family; STALE_SIGNIN does NOT' {
+        InModuleScope TargetLicense {
+            (Get-UserPopulation -UserRow (New-PopRow @{ 'All Tags' = 'DORMANT' }) -SkuData @{}).ExclusionReason | Should -Be 'Dormant family'
+            (Get-UserPopulation -UserRow (New-PopRow @{ 'All Tags' = 'STALE_SIGNIN' }) -SkuData @{}).Population   | Should -Be 'Assessed'
+        }
+    }
+    It 'ADMIN_REVIEW or non-empty admin roles excludes as Admin productivity review' {
+        InModuleScope TargetLicense {
+            # v1 admin policy (spec 2.0): admin accounts are excluded outright, target = current.
+            # Low-privilege-admin right-sizing is deferred to v2 -- override only on an explicit ask.
+            (Get-UserPopulation -UserRow (New-PopRow @{ 'All Tags' = 'ADMIN_REVIEW' }) -SkuData @{}).ExclusionReason | Should -Be 'Admin productivity review'
+            (Get-UserPopulation -UserRow (New-PopRow @{ 'Admin Roles' = 'Global Administrator' }) -SkuData @{}).ExclusionReason | Should -Be 'Admin productivity review'
+        }
+    }
+    It 'DEVICE_ACCOUNT excludes as Device / kiosk' {
+        InModuleScope TargetLicense {
+            (Get-UserPopulation -UserRow (New-PopRow @{ 'All Tags' = 'DEVICE_ACCOUNT' }) -SkuData @{}).ExclusionReason | Should -Be 'Device / kiosk'
+        }
+    }
+    It 'exclusion wins over a would-be right-size (first match in table order)' {
+        InModuleScope TargetLicense {
+            # Disabled + Shared -> Disabled (earlier bucket)
+            (Get-UserPopulation -UserRow (New-PopRow @{ 'Account Enabled' = 'False'; 'Mailbox Type' = 'SharedMailbox' }) -SkuData @{}).ExclusionReason | Should -Be 'Disabled'
+        }
+    }
+    It 'an exclusion outranks an insufficient-data blocker (Excluded, never NotAssessed)' {
+        InModuleScope TargetLicense {
+            # The buckets run first and return early, so a disabled row carrying a blocker token
+            # must still read Excluded -- otherwise the same user is reported under two headings.
+            $r = Get-UserPopulation -UserRow (New-PopRow @{ 'Account Enabled' = 'False'; 'Missing Data Sources' = 'ActiveUserDetail' }) -SkuData @{}
+            $r.Population        | Should -Be 'Excluded'
+            $r.ExclusionReason   | Should -Be 'Disabled'
+            $r.NotAssessedReason | Should -Be ''
+        }
+    }
+    It 'missing ActiveUserDetail -> NotAssessed with an insufficient-data reason (real column vocabulary)' {
+        InModuleScope TargetLicense {
+            $r = Get-UserPopulation -UserRow (New-PopRow @{ 'Missing Data Sources' = 'ActiveUserDetail; EXOConfig' }) -SkuData @{}
+            $r.Population        | Should -Be 'NotAssessed'
+            $r.NotAssessedReason | Should -BeLike 'insufficient data:*ActiveUserDetail*'
+        }
+    }
+    It 'missing M365AppPlatform is the second real blocker' {
+        InModuleScope TargetLicense {
+            $r = Get-UserPopulation -UserRow (New-PopRow @{ 'Missing Data Sources' = 'M365AppPlatform' }) -SkuData @{}
+            $r.Population        | Should -Be 'NotAssessed'
+            $r.NotAssessedReason | Should -BeLike 'insufficient data:*M365AppPlatform*'
+        }
+    }
+    It 'R3: an AvailableData token never appears on the CSV and must not be treated as a blocker' {
+        InModuleScope TargetLicense {
+            # 'ActivityData' is an in-process Get-AvailableDataTokens value -- it occurs on 0 rows of
+            # every one of the 12 reference runs in output/ (3,362 to 3,392 rows each). Filtering on
+            # it made the whole insufficient-data gate dead code, and the original fixture used the
+            # same fabricated token, so the pin was green on a gate that could never fire.
+            (Get-UserPopulation -UserRow (New-PopRow @{ 'Missing Data Sources' = 'ActivityData' }) -SkuData @{}).Population | Should -Be 'Assessed'
+        }
+    }
+    It 'a rung-relevant source alone stays Assessed -- Task 13b A1 holds the target at current instead' {
+        InModuleScope TargetLicense {
+            (Get-UserPopulation -UserRow (New-PopRow @{ 'Missing Data Sources' = 'MailboxUsage' }) -SkuData @{}).Population | Should -Be 'Assessed'
+        }
+    }
+    It 'unmeasured EntraCA/ComplianceDLP alone does NOT force NotAssessed (user stays Assessed -- RC2 conservative-net path)' {
+        InModuleScope TargetLicense {
+            (Get-UserPopulation -UserRow (New-PopRow @{ 'Missing Data Sources' = 'EntraCA; ComplianceDLP' }) -SkuData @{}).Population | Should -Be 'Assessed'
+        }
+    }
+    It 'R3 drift guard: every insufficient-data blocker is a real Missing Data Sources token' {
+        InModuleScope TargetLicense {
+            # A comment cannot stop the R3 regression from coming back; this can. Each blocker must
+            # be a member of the UserContext.psm1:269-290 vocabulary constant, so renaming a token
+            # upstream -- or re-introducing an in-process AvailableData token, which is absent from
+            # that constant by construction -- fails here instead of silently re-deadening the gate.
+            $script:TlPopulationBlockers.Count | Should -BeGreaterThan 0
+            foreach ($b in $script:TlPopulationBlockers) {
+                $script:TlMissingSourceVocabulary | Should -Contain $b
+            }
+            $script:TlMissingSourceVocabulary | Should -Not -Contain 'ActivityData'
+        }
+    }
+}
+
+Describe 'Get-TargetComplianceAddon (directional net -- spec 2.4)' {
+    # HARNESS NOTE (same class as the accuracy fold above): the brief wrapped this Describe body in a
+    # single block-level `InModuleScope TargetLicense { ... }`. That form resolves the module during
+    # Pester's DISCOVERY phase -- before the file's BeforeAll has imported it -- so it aborts the
+    # container and contributes ZERO tests. Restructured onto the per-It idiom the rest of this file
+    # uses: the fixture builder lives in BeforeAll in TEST scope, and Get-CompAddon marshals the row
+    # and SkuData across the module boundary itself.
+    #
+    # Real prices, not fixtures, and both netted legs are priced non-zero on the shipping CSV
+    # (AAD_PREMIUM 6.41, ATP_ENTERPRISE 1.73) -- so every "nets" assertion below is discriminating
+    # rather than 0-equals-0. Verified against M365SkuData.json: SPE_E3 SuiteIncludes carries
+    # AAD_PREMIUM + ATP_ENTERPRISE, ENTERPRISEPACK carries ATP_ENTERPRISE only, STANDARDPACK carries
+    # neither, SPE_E5 carries INFORMATION_PROTECTION_COMPLIANCE, and EMS carries AAD_PREMIUM.
+    BeforeAll {
+        function New-CompRow {
+            param([hashtable]$Over = @{})
+            $base = @{
+                'Assigned Licenses' = 'SPE_E3'; 'CA Policy Scope' = ''; 'DLP User Scope' = ''
+                'MDO Policy Coverage' = ''; 'Missing Data Sources' = ''
+            }
+            foreach ($k in $Over.Keys) { $base[$k] = $Over[$k] }
+            [PSCustomObject]$base
+        }
+        function Get-CompAddon {
+            param([hashtable]$Over = @{}, [string]$Cur = 'SPE_E3', [string]$Tgt = 'STANDARDPACK')
+            InModuleScope TargetLicense -Parameters @{ R = (New-CompRow $Over); C = $Cur; T = $Tgt; S = $script:Sku } {
+                param($R, $C, $T, $S)
+                Get-TargetComplianceAddon -UserRow $R -CurrentCanonical $C -TargetCanonical $T -SkuData $S
+            }
+        }
+    }
+
+    It 'SPE_E3 -> E1 with a measured CA policy nets Entra P1 (AAD_PREMIUM) into the target' {
+        $r = Get-CompAddon @{ 'CA Policy Scope' = 'Require MFA' }
+        $r.MonthlyEUR | Should -Be (Get-SkuMonthlyPrice 'AAD_PREMIUM')
+        $r.Parts      | Should -Contain 'Conditional Access (Entra ID P1)'
+        $r.Review     | Should -BeFalse
+    }
+    It 'a surviving co-held standalone AAD_PREMIUM SUPPRESSES the CA net (third conjunct)' {
+        $r = Get-CompAddon @{ 'Assigned Licenses' = 'SPE_E3; AAD_PREMIUM'; 'CA Policy Scope' = 'Require MFA' }
+        $r.MonthlyEUR | Should -Be ([decimal]0)
+        $r.Parts      | Should -Not -Contain 'Conditional Access (Entra ID P1)'
+    }
+    It 'ENTERPRISEPACK (O365 E3) -> E1 nets MDO only -- current does not provide Entra P1' {
+        # Directionality, not need: the row IS in CA scope, but ENTERPRISEPACK never bundled Entra P1,
+        # so the move strips nothing and there is nothing to add back (Get-StandaloneEntraP1Note's fact).
+        $r = Get-CompAddon @{ 'Assigned Licenses' = 'ENTERPRISEPACK'; 'CA Policy Scope' = 'Require MFA'; 'MDO Policy Coverage' = 'Standard Preset' } 'ENTERPRISEPACK'
+        $r.MonthlyEUR | Should -Be (Get-SkuMonthlyPrice 'ATP_ENTERPRISE')
+        $r.Parts      | Should -Be @('Defender for Office 365 coverage (MDO P1)')
+    }
+    It 'a BuiltInProtection entry alongside a real domain scope does NOT disqualify the MDO leg (the ^BuiltInProtection$ anchor only excludes the bare preset)' {
+        $r = Get-CompAddon @{ 'Assigned Licenses' = 'ENTERPRISEPACK'; 'MDO Policy Coverage' = 'BuiltInProtection; DomainScope:contoso.com' } 'ENTERPRISEPACK'
+        $r.MonthlyEUR | Should -Be (Get-SkuMonthlyPrice 'ATP_ENTERPRISE')
+        $r.Parts      | Should -Contain 'Defender for Office 365 coverage (MDO P1)'
+    }
+    It 'a BARE BuiltInProtection preset nets nothing -- it creates no MDO P1 licensing requirement (110 convention)' {
+        # The negative twin of the pin above, and the case that actually fires on real data: on run
+        # 20260728_175442 the ONLY two shapes present are '' (3,317 rows) and bare 'BuiltInProtection'
+        # (75 rows). Without this, deleting the -notmatch clause outright still passes the pin above.
+        $r = Get-CompAddon @{ 'Assigned Licenses' = 'ENTERPRISEPACK'; 'MDO Policy Coverage' = 'BuiltInProtection' } 'ENTERPRISEPACK'
+        $r.MonthlyEUR | Should -Be ([decimal]0)
+        $r.Parts      | Should -Not -Contain 'Defender for Office 365 coverage (MDO P1)'
+    }
+    It 'empty CA scope WITHOUT the EntraCA token = measured zero -> no CA net' {
+        $r = Get-CompAddon
+        $r.MonthlyEUR | Should -Be ([decimal]0)
+        $r.Review     | Should -BeFalse
+    }
+    It 'EntraCA token present (unmeasured) -> conservative CA net + Review + disclosure' {
+        $r = Get-CompAddon @{ 'Missing Data Sources' = 'EntraCA' }
+        $r.MonthlyEUR | Should -Be (Get-SkuMonthlyPrice 'AAD_PREMIUM')
+        $r.Review     | Should -BeTrue
+        $r.Notes      | Should -BeLike '*not measured*'
+    }
+    It 'DLP scope present -> money leg stays 0 and Review (blocked until sign-off) but the need is disclosed' {
+        # 'Assigned Licenses' names the CURRENT base on purpose. Leaving the default 'SPE_E3' here
+        # while passing -Cur 'SPE_E5' made SPE_E3 an accidental SURVIVING co-hold, so CA and MDO were
+        # suppressed by the third conjunct rather than by the empty-scope path this test reads as
+        # exercising -- two mechanisms hiding behind one 0.
+        $r = Get-CompAddon @{ 'Assigned Licenses' = 'SPE_E5'; 'DLP User Scope' = 'EU-PII [Teams Chat DLP,Endpoint DLP]' } 'SPE_E5'
+        $r.MonthlyEUR | Should -Be ([decimal]0)
+        $r.Review     | Should -BeTrue
+        $r.Notes      | Should -BeLike '*DLP*'
+    }
+    It 'the blocked DLP leg is money-safe by CHOICE, not by accident -- the SKU carries a real price that is deliberately not booked' {
+        # Section 10 row 7: the DLP add-back is disclosed but never priced until Bruno signs off.
+        # INFORMATION_PROTECTION_COMPLIANCE is priced 10.40 on the shipping CSV, so a future edit that
+        # folds the DLP leg into the netting call would move MonthlyEUR off 0 and fail here. Asserting
+        # the price is non-zero FIRST is what makes the 0 below evidence of a decision.
+        (Get-SkuMonthlyPrice 'INFORMATION_PROTECTION_COMPLIANCE') | Should -BeGreaterThan ([decimal]0)
+        $r = Get-CompAddon @{ 'Assigned Licenses' = 'SPE_E5'; 'DLP User Scope' = 'EU-PII [Endpoint DLP]' } 'SPE_E5'
+        $r.MonthlyEUR | Should -Be ([decimal]0)
+    }
+    It 'all three legs at once -- Parts is exactly CA, MDO, DLP in that order and only CA+MDO are priced' {
+        $r = Get-CompAddon @{
+            'Assigned Licenses' = 'SPE_E5'; 'CA Policy Scope' = 'Require MFA'
+            'MDO Policy Coverage' = 'Standard Preset'; 'DLP User Scope' = 'EU-PII [Endpoint DLP]'
+        } 'SPE_E5'
+        $r.Parts | Should -Be @(
+            'Conditional Access (Entra ID P1)',
+            'Defender for Office 365 coverage (MDO P1)',
+            'E5-tier compliance (DLP -- under review, EUR 0 booked)')
+        # The DLP part is PRESENT while contributing nothing -- the money block proven end to end.
+        $r.MonthlyEUR | Should -Be ((Get-SkuMonthlyPrice 'AAD_PREMIUM') + (Get-SkuMonthlyPrice 'ATP_ENTERPRISE'))
+        $r.Review     | Should -BeTrue
+    }
+    It 'a surviving co-held STANDALONE Purview provider suppresses the DLP disclosure entirely' {
+        # The DLP block books nothing, so its whole output is a factual claim -- and 'the target strips
+        # E5-tier DLP' is false when the user keeps a Purview provider through the move. Standalone
+        # INFORMATION_PROTECTION_COMPLIANCE takes Test-CoHeldProvider's canonical-equals-plan branch.
+        $r = Get-CompAddon @{ 'Assigned Licenses' = 'SPE_E5; INFORMATION_PROTECTION_COMPLIANCE'; 'DLP User Scope' = 'EU-PII [Endpoint DLP]' } 'SPE_E5'
+        $r.Review     | Should -BeFalse
+        $r.Notes      | Should -Not -BeLike '*DLP*'
+        $r.Parts      | Should -Not -Contain 'E5-tier compliance (DLP -- under review, EUR 0 booked)'
+        $r.MonthlyEUR | Should -Be ([decimal]0)
+    }
+    It 'a surviving co-held Purview SUITE suppresses the DLP disclosure (SuiteIncludes branch)' {
+        # M365_PURVIEW_SUITE_BUSINESS carries INFORMATION_PROTECTION_COMPLIANCE in SuiteIncludes, so it
+        # reaches the same guard through Test-CoHeldProvider's second branch rather than the first.
+        $r = Get-CompAddon @{ 'Assigned Licenses' = 'SPE_E5; M365_PURVIEW_SUITE_BUSINESS'; 'DLP User Scope' = 'EU-PII [Endpoint DLP]' } 'SPE_E5'
+        $r.Review | Should -BeFalse
+        $r.Notes  | Should -Not -BeLike '*DLP*'
+        $r.Parts  | Should -Not -Contain 'E5-tier compliance (DLP -- under review, EUR 0 booked)'
+    }
+
+    # -- F3 (accuracy fold): a SURVIVING co-held provider suppresses the leg -----------------
+    It 'F3: a surviving EMS co-hold provides Entra P1 -- the CA leg is NOT netted (RC4/PR #38 bug class)' {
+        # The shipped bug this pins: an E3+EMS user keeps Entra P1 FROM EMS through an E3 -> E1 move,
+        # so netting AAD_PREMIUM on top would bill the customer for a licence they still hold.
+        $r = Get-CompAddon @{ 'Assigned Licenses' = 'SPE_E3; EMS'; 'CA Policy Scope' = 'Require MFA' }
+        $r.MonthlyEUR | Should -Be ([decimal]0)
+        $r.Parts      | Should -Not -Contain 'Conditional Access (Entra ID P1)'
+    }
+    It 'F3: a surviving standalone AAD_PREMIUM co-hold suppresses the CA leg' {
+        $r = Get-CompAddon @{ 'Assigned Licenses' = 'SPE_E3; AAD_PREMIUM'; 'CA Policy Scope' = 'Require MFA'; 'Missing Data Sources' = 'EntraCA' }
+        $r.MonthlyEUR | Should -Be ([decimal]0)   # survives even on the conservative unmeasured path
+    }
+    It 'F3: a surviving standalone ATP_ENTERPRISE co-hold suppresses the MDO leg' {
+        $r = Get-CompAddon @{ 'Assigned Licenses' = 'ENTERPRISEPACK; ATP_ENTERPRISE'; 'MDO Policy Coverage' = 'Standard Preset' } 'ENTERPRISEPACK'
+        $r.MonthlyEUR | Should -Be ([decimal]0)
+        $r.Parts      | Should -Not -Contain 'Defender for Office 365 coverage (MDO P1)'
+    }
+    It 'F3: a no-Teams spelling of the CURRENT base is the licence being replaced, not a surviving provider' {
+        # The "surviving" filter compares CANONICALS for a money reason. Verified live against
+        # M365SkuData.json: 'Microsoft_365_E3_(no_Teams)' aliases to SPE_E3 AND carries its own
+        # SuiteIncludes entry containing AAD_PREMIUM. Comparing held spellings literally would leave
+        # the base being REMOVED sitting in $heldOthers, where Test-CoHeldProvider reads it as an
+        # independent provider and suppresses the CA leg -- under-booking the add-back and
+        # OVERSTATING the saving on exactly the EEA/no-Teams tenants this repo keeps being bitten by.
+        $r = Get-CompAddon @{ 'Assigned Licenses' = 'Microsoft_365_E3_(no_Teams)'; 'CA Policy Scope' = 'Require MFA' }
+        $r.MonthlyEUR | Should -Be (Get-SkuMonthlyPrice 'AAD_PREMIUM')
+        $r.Parts      | Should -Contain 'Conditional Access (Entra ID P1)'
+    }
+}
+
+Describe 'Get-DeltaSlices (decomposition + negative-slice collapse -- spec 3.1)' {
+    # HARNESS NOTE (third sighting of the same class -- see the two Describes above): the brief wrapped
+    # this body in a single block-level `InModuleScope TargetLicense { ... }`, which resolves the module
+    # during Pester's DISCOVERY phase (before the file's BeforeAll import) and contributes ZERO tests.
+    # Restructured onto the per-It idiom; assertions byte-preserved. No fixture helper is needed here --
+    # this function is pure arithmetic over two literal PSCustomObjects, so each It builds its own
+    # inside the module scope with nothing to marshal across the boundary.
+    It 'no Teams unbundle (WithTeams->WithTeams) yields ONE base-tier slice = whole delta' {
+        InModuleScope TargetLicense {
+            $cur = [PSCustomObject]@{ BaseSku='SPE_E3'; Tier='E3'; Teams='WithTeams'; MonthlyEUR=[decimal]39.67 }
+            $tgt = [PSCustomObject]@{ TargetSku='STANDARDPACK'; Tier='E1'; Teams='WithTeams'; ListMonthlyEUR=[decimal]8.70; IntermediateWithTeamsSku='STANDARDPACK'; IntermediateWithTeamsMonthlyEUR=[decimal]8.70 }
+            $s = @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]0))
+            $s.Count           | Should -Be 1
+            $s[0].Kind         | Should -Be 'BaseTier'
+            $s[0].MonthlyEUR   | Should -Be ([decimal]30.97)
+            $s[0].RealizingTags| Should -Contain 'E3_TO_E1'
+        }
+    }
+    It 'both slices non-negative -> two slices (BaseTier + TeamsUnbundle) summing to the delta' {
+        InModuleScope TargetLicense {
+            # E3 WithTeams (27.58) -> E1 NoTeams (5.88); intermediate = E1 WithTeams (8.70).
+            $cur = [PSCustomObject]@{ BaseSku='ENTERPRISEPACK'; Tier='E3'; Teams='WithTeams'; MonthlyEUR=[decimal]27.58 }
+            $tgt = [PSCustomObject]@{ TargetSku='Office_365_E1_(no_Teams)'; Tier='E1'; Teams='NoTeams'; ListMonthlyEUR=[decimal]5.88; IntermediateWithTeamsSku='STANDARDPACK'; IntermediateWithTeamsMonthlyEUR=[decimal]8.70 }
+            $s = @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]0))
+            $s.Count | Should -Be 2
+            ($s | Where-Object Kind -eq 'BaseTier').MonthlyEUR      | Should -Be ([decimal]18.88)  # 27.58 - 8.70
+            ($s | Where-Object Kind -eq 'TeamsUnbundle').MonthlyEUR | Should -Be ([decimal]2.82)   # 8.70 - 5.88
+            (($s | Measure-Object -Property MonthlyEUR -Sum).Sum)  | Should -Be ([decimal]21.70)  # 27.58 - 5.88
+        }
+    }
+    It 'A1 flagship: a NEGATIVE Teams slice collapses to ONE slice = post-clamp total with union realizing tags' {
+        InModuleScope TargetLicense {
+            # STANDARDPACK (E1 WithTeams 8.70) -> Office_365_F3_EEA_(no_Teams) 6.00; intermediate F3 WithTeams = DESKLESSPACK 3.68.
+            $cur = [PSCustomObject]@{ BaseSku='STANDARDPACK'; Tier='E1'; Teams='WithTeams'; MonthlyEUR=[decimal]8.70 }
+            $tgt = [PSCustomObject]@{ TargetSku='Office_365_F3_EEA_(no_Teams)'; Tier='F3'; Teams='NoTeams'; ListMonthlyEUR=[decimal]6.00; IntermediateWithTeamsSku='DESKLESSPACK'; IntermediateWithTeamsMonthlyEUR=[decimal]3.68 }
+            $s = @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]0))
+            $s.Count            | Should -Be 1
+            $s[0].Kind          | Should -Be 'Collapsed'
+            $s[0].MonthlyEUR    | Should -Be ([decimal]2.70)
+            $s[0].RealizingTags | Should -Contain 'TEAMS_UNBUNDLING'
+            $s[0].RealizingTags | Should -Contain 'FRONTLINE'
+        }
+    }
+    It 'post-clamp delta <= 0 (inversion) returns NO slices' {
+        InModuleScope TargetLicense {
+            # Office_365_E1_(no_Teams) 5.88 -> Office_365_F3_EEA_(no_Teams) 6.00 (raw -0.12).
+            $cur = [PSCustomObject]@{ BaseSku='Office_365_E1_(no_Teams)'; Tier='E1'; Teams='NoTeams'; MonthlyEUR=[decimal]5.88 }
+            $tgt = [PSCustomObject]@{ TargetSku='Office_365_F3_EEA_(no_Teams)'; Tier='F3'; Teams='NoTeams'; ListMonthlyEUR=[decimal]6.00; IntermediateWithTeamsSku='Office_365_F3_EEA_(no_Teams)'; IntermediateWithTeamsMonthlyEUR=[decimal]6.00 }
+            @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]0)).Count | Should -Be 0
+        }
+    }
+    It 'compliance add-back folds into the base-tier slice only' {
+        InModuleScope TargetLicense {
+            $cur = [PSCustomObject]@{ BaseSku='SPE_E3'; Tier='E3'; Teams='WithTeams'; MonthlyEUR=[decimal]39.67 }
+            $tgt = [PSCustomObject]@{ TargetSku='STANDARDPACK'; Tier='E1'; Teams='WithTeams'; ListMonthlyEUR=[decimal]8.70; IntermediateWithTeamsSku='STANDARDPACK'; IntermediateWithTeamsMonthlyEUR=[decimal]8.70 }
+            $s = @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]6.10))  # e.g. AAD_PREMIUM add-back
+            $s.Count         | Should -Be 1
+            $s[0].MonthlyEUR | Should -Be ([decimal]24.87)  # 39.67 - (8.70 + 6.10)
+        }
+    }
+    It 'never emits a negative-amount slice' {
+        InModuleScope TargetLicense {
+            $cur = [PSCustomObject]@{ BaseSku='STANDARDPACK'; Tier='E1'; Teams='WithTeams'; MonthlyEUR=[decimal]8.70 }
+            $tgt = [PSCustomObject]@{ TargetSku='Office_365_F3_EEA_(no_Teams)'; Tier='F3'; Teams='NoTeams'; ListMonthlyEUR=[decimal]6.00; IntermediateWithTeamsSku='DESKLESSPACK'; IntermediateWithTeamsMonthlyEUR=[decimal]3.68 }
+            foreach ($sl in @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]0))) { $sl.MonthlyEUR | Should -BeGreaterOrEqual ([decimal]0) }
+        }
+    }
+
+    # -- Self-review additions (checklist: "sum of surviving slices == the clamped total it
+    # decomposes -- to the cent -- pin it"). The brief pins that identity on the two-slice path only;
+    # these two pin it on the OTHER path that can decompose (collapse) and on the construction-time
+    # contract Tasks 20/21 consume. Both are money-load-bearing: Global Constraint 6 requires
+    # X - Y = C + A by construction, which only holds if the slices a user contributes sum to that
+    # user's own clamped delta on EVERY path.
+    It 'a COLLAPSED slice still sums to the post-clamp total to the cent (never the un-collapsed 5.02 base slice)' {
+        InModuleScope TargetLicense {
+            # Discriminating by construction: the collapse case's base slice alone prices 5.02 while the
+            # honest post-clamp total is 2.70. Emitting the decomposed base slice instead of the collapsed
+            # total would OVERSTATE this user's contribution to X - Y by 2.32/mo -- so this pin fails on
+            # exactly the bug the collapse exists to prevent.
+            $cur = [PSCustomObject]@{ BaseSku='STANDARDPACK'; Tier='E1'; Teams='WithTeams'; MonthlyEUR=[decimal]8.70 }
+            $tgt = [PSCustomObject]@{ TargetSku='Office_365_F3_EEA_(no_Teams)'; Tier='F3'; Teams='NoTeams'; ListMonthlyEUR=[decimal]6.00; IntermediateWithTeamsSku='DESKLESSPACK'; IntermediateWithTeamsMonthlyEUR=[decimal]3.68 }
+            $s = @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]0))
+            (($s | Measure-Object -Property MonthlyEUR -Sum).Sum) | Should -Be ([decimal]2.70)
+        }
+    }
+    It 'on a TWO-slice move the add-back lands on the base slice only -- the Teams slice is untouched' {
+        InModuleScope TargetLicense {
+            # The brief's "folds into the base-tier slice only" pin runs on the single-slice path, where
+            # there is no other slice to fold into -- so it cannot catch a misfold. This one can: with
+            # both slices present, charging the 2.00 add-back to the Teams slice (or splitting it) leaves
+            # the SUM correct while moving euros between slices, and Task 20 realizes the two slices off
+            # DIFFERENT tag sets -- so a misfold silently reclassifies real money between Committed and
+            # Additional. The tier change is what strips the bundled CA/MDO capability, never the Teams
+            # position, so the base slice is the only honest home for it.
+            $cur = [PSCustomObject]@{ BaseSku='ENTERPRISEPACK'; Tier='E3'; Teams='WithTeams'; MonthlyEUR=[decimal]27.58 }
+            $tgt = [PSCustomObject]@{ TargetSku='Office_365_E1_(no_Teams)'; Tier='E1'; Teams='NoTeams'; ListMonthlyEUR=[decimal]5.88; IntermediateWithTeamsSku='STANDARDPACK'; IntermediateWithTeamsMonthlyEUR=[decimal]8.70 }
+            $s = @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]2.00))
+            $s.Count | Should -Be 2
+            ($s | Where-Object Kind -eq 'BaseTier').MonthlyEUR      | Should -Be ([decimal]16.88)  # 27.58 - (8.70 + 2.00)
+            ($s | Where-Object Kind -eq 'TeamsUnbundle').MonthlyEUR | Should -Be ([decimal]2.82)   # 8.70 - 5.88, add-back free
+            (($s | Measure-Object -Property MonthlyEUR -Sum).Sum)   | Should -Be ([decimal]19.70)  # 27.58 - 5.88 - 2.00
+        }
+    }
+    It 'every slice is built UNREALIZED in the Additional bucket -- realization is stamped later by Build' {
+        InModuleScope TargetLicense {
+            # Task 20/21 contract. If a slice were ever born Realized, Build's stamping pass would have
+            # nothing to overturn and the whole user's delta would land in Committed unread.
+            $cur = [PSCustomObject]@{ BaseSku='ENTERPRISEPACK'; Tier='E3'; Teams='WithTeams'; MonthlyEUR=[decimal]27.58 }
+            $tgt = [PSCustomObject]@{ TargetSku='Office_365_E1_(no_Teams)'; Tier='E1'; Teams='NoTeams'; ListMonthlyEUR=[decimal]5.88; IntermediateWithTeamsSku='STANDARDPACK'; IntermediateWithTeamsMonthlyEUR=[decimal]8.70 }
+            foreach ($sl in @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]0))) {
+                $sl.Realized | Should -BeFalse
+                $sl.Bucket   | Should -Be 'Additional'
+                $sl.FromSku  | Should -Not -BeNullOrEmpty
+                $sl.ToSku    | Should -Not -BeNullOrEmpty
+            }
+        }
+    }
+
+    # -- Task 20 controller-assigned pins. Both live here rather than in the Test-SliceRealized
+    # Describe below because both assert Get-DeltaSlices OUTPUT -- but both exist for Task 20's sake:
+    # the realization test reads a slice's amount and its RealizingTags and nothing else, so a wrong
+    # amount or a leaked tag is only ever visible as money landing in the wrong bucket.
+    It 'a COLLAPSED slice books the add-back too -- max(0, current - target - addon), never the add-back-free total' {
+        InModuleScope TargetLicense {
+            # The two add-back pins above both run on paths that emit the RAW slice arithmetic; the
+            # collapse path emits $postClamp, computed separately at the top of the function, so
+            # neither of them covers it. Discriminating by construction: dropping the add-back from
+            # the collapsed total yields 2.70 (the amount the collapse pin above asserts), so this
+            # It goes red on exactly that mutation while every other slice test stays green.
+            $cur = [PSCustomObject]@{ BaseSku='STANDARDPACK'; Tier='E1'; Teams='WithTeams'; MonthlyEUR=[decimal]8.70 }
+            $tgt = [PSCustomObject]@{ TargetSku='Office_365_F3_EEA_(no_Teams)'; Tier='F3'; Teams='NoTeams'; ListMonthlyEUR=[decimal]6.00; IntermediateWithTeamsSku='DESKLESSPACK'; IntermediateWithTeamsMonthlyEUR=[decimal]3.68 }
+            $s = @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]1.73))  # real ATP_ENTERPRISE price
+            $s.Count         | Should -Be 1
+            $s[0].Kind       | Should -Be 'Collapsed'
+            $s[0].MonthlyEUR | Should -Be ([decimal]0.97)   # 8.70 - (6.00 + 1.73)
+        }
+    }
+    It 'a BaseTier slice is NOT realizable by TEAMS_UNBUNDLING, and IS realizable off the off-ladder EXO tag' {
+        InModuleScope TargetLicense {
+            # The two slices of a decomposed move are realized off DIFFERENT tag sets (spec 3.2), which
+            # is the only thing keeping their euros apart: widening $baseRealizers with
+            # $script:TL_TeamsTags would let a TEAMS_UNBUNDLING-only user's base slice read Committed
+            # as well, moving the whole base-tier amount out of Additional on a package that never
+            # proposed a tier change. The positive half pins the off-ladder EXO tag, which is in the
+            # base set by design (a plan packaging EXO_ONLY_DOWNGRADE has realized the base move,
+            # just further down than the model ladder goes).
+            $cur = [PSCustomObject]@{ BaseSku='ENTERPRISEPACK'; Tier='E3'; Teams='WithTeams'; MonthlyEUR=[decimal]27.58 }
+            $tgt = [PSCustomObject]@{ TargetSku='Office_365_E1_(no_Teams)'; Tier='E1'; Teams='NoTeams'; ListMonthlyEUR=[decimal]5.88; IntermediateWithTeamsSku='STANDARDPACK'; IntermediateWithTeamsMonthlyEUR=[decimal]8.70 }
+            $s = @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]0))
+            $base = @($s | Where-Object Kind -eq 'BaseTier')[0]
+            $base.RealizingTags | Should -Not -Contain 'TEAMS_UNBUNDLING'
+            $base.RealizingTags | Should -Contain 'EXO_ONLY_DOWNGRADE'
+        }
+    }
+}
+
+Describe 'Test-SliceRealized (three-part realization -- spec 3.2)' {
+    # HARNESS NOTE (fifth sighting of the same class -- see the four Describes above): the brief wrapped
+    # this body in a single block-level `InModuleScope TargetLicense { ... }`, which Pester resolves
+    # during DISCOVERY, before this file's BeforeAll import, so the container dies while the run still
+    # reports "Failed: 0". Restructured onto the per-It idiom; assertions byte-preserved. The brief's
+    # BeforeEach fixture is kept, only moved INSIDE the module session state so the per-It bodies below
+    # read the very same slice object (New-TLSlice is module-private and cannot be called from test
+    # scope anyway).
+    BeforeEach {
+        InModuleScope TargetLicense {
+            $script:baseSlice = New-TLSlice -Kind 'BaseTier' -FromSku 'SPE_E3' -ToSku 'STANDARDPACK' -MonthlyEUR ([decimal]30.97) -RealizingTags @('E3_TO_E1','FRONTLINE','EXO_ONLY_DOWNGRADE')
+        }
+    }
+    It 'realized when the savings-attribution tag is in the slice set and savings > 0' {
+        InModuleScope TargetLicense {
+            Test-SliceRealized -Slice $script:baseSlice -Tags @('E3_TO_E1') -RealizedSavingsTag 'E3_TO_E1' -RealizedSavingsEUR ([decimal]371.64) -SkuData @{} | Should -BeTrue
+        }
+    }
+    It 'NOT realized when the attribution tag is outside the slice set (single-claimant went elsewhere)' {
+        InModuleScope TargetLicense {
+            Test-SliceRealized -Slice $script:baseSlice -Tags @('E3_TO_E1','INACTIVE_ADDON') -RealizedSavingsTag 'INACTIVE_ADDON' -RealizedSavingsEUR ([decimal]120) -SkuData @{} | Should -BeFalse
+        }
+    }
+    It 'Savings=0 Review -> NOT realized (Additional)' {
+        InModuleScope TargetLicense {
+            Test-SliceRealized -Slice $script:baseSlice -Tags @('E3_TO_E1') -RealizedSavingsTag 'E3_TO_E1' -RealizedSavingsEUR ([decimal]0) -SkuData @{} | Should -BeFalse
+        }
+    }
+    It 'CSV-only fallback: no attribution tag, but a realizing tag present + savings > 0 -> realized' {
+        InModuleScope TargetLicense {
+            Test-SliceRealized -Slice $script:baseSlice -Tags @('FRONTLINE') -RealizedSavingsTag '' -RealizedSavingsEUR ([decimal]88.80) -SkuData @{} | Should -BeTrue
+        }
+    }
+    It 'CSV-only fallback with no realizing tag present -> NOT realized' {
+        InModuleScope TargetLicense {
+            Test-SliceRealized -Slice $script:baseSlice -Tags @('COPILOT') -RealizedSavingsTag '' -RealizedSavingsEUR ([decimal]88.80) -SkuData @{} | Should -BeFalse
+        }
+    }
+    It 'collapsed slice realizes on its union set (Teams tag alone)' {
+        InModuleScope TargetLicense {
+            $col = New-TLSlice -Kind 'Collapsed' -FromSku 'STANDARDPACK' -ToSku 'Office_365_F3_EEA_(no_Teams)' -MonthlyEUR ([decimal]2.70) -RealizingTags @('E3_TO_E1','FRONTLINE','TEAMS_UNBUNDLING','EXO_ONLY_DOWNGRADE')
+            Test-SliceRealized -Slice $col -Tags @('TEAMS_UNBUNDLING') -RealizedSavingsTag 'TEAMS_UNBUNDLING' -RealizedSavingsEUR ([decimal]12) -SkuData @{} | Should -BeTrue
+        }
+    }
+
+    # -- Self-review additions. The brief's six cases cover the tag axes; these pin the two contract
+    # facts Task 21 reads back (a real [bool], never a truthy array) and the one asymmetry the brief's
+    # cases leave un-exercised.
+    It 'returns a real [bool] on every path -- Task 21 branches on it directly' {
+        InModuleScope TargetLicense {
+            # $present is built with @(... | Where-Object ...), so returning it (or any array/count
+            # expression) instead of a comparison would still be TRUTHY under Should -BeTrue while
+            # being an Object[]. Task 21 assigns this to $realized and branches on it.
+            (Test-SliceRealized -Slice $script:baseSlice -Tags @('E3_TO_E1') -RealizedSavingsTag 'E3_TO_E1' -RealizedSavingsEUR ([decimal]371.64) -SkuData @{}) | Should -BeOfType [bool]
+            (Test-SliceRealized -Slice $script:baseSlice -Tags @('COPILOT')  -RealizedSavingsTag ''          -RealizedSavingsEUR ([decimal]88.80) -SkuData @{}) | Should -BeOfType [bool]
+        }
+    }
+    It 'CSV-only fallback with a realizing tag present but ZERO booked savings -> NOT realized' {
+        InModuleScope TargetLicense {
+            # Found by mutation, not by reading: with the brief's six cases in place, replacing the
+            # fallback's whole return with a bare $true still passed everything -- every CSV-fallback
+            # case it pins books 88.80. Constraint 8's fallback is a CONJUNCTION (mapped non-hygiene
+            # tag present AND Estimated Annual Savings > 0), and this is its second half: a hedged
+            # Savings=0 Review row carries the tag but commits nothing, so its base candidate belongs
+            # in Additional exactly as the attribution-tag path already pins.
+            Test-SliceRealized -Slice $script:baseSlice -Tags @('FRONTLINE') -RealizedSavingsTag '' -RealizedSavingsEUR ([decimal]0) -SkuData @{} | Should -BeFalse
+        }
+    }
+    It 'part 1 gates the attribution branch too: a row carrying NO realizing tag never realizes, whatever the attribution tag says' {
+        InModuleScope TargetLicense {
+            # HONEST TITLE (fix wave 1): this pins part 1, NOT "the attribution tag must be on the
+            # row". The code deliberately does not enforce the latter -- Tags=@('FRONTLINE') with
+            # -RealizedSavingsTag 'E3_TO_E1' and savings > 0 returns $true, since part 1 is satisfied
+            # by FRONTLINE and part 2 only asks whether the attribution tag is in the SLICE set.
+            # Attribution coherence (feeding the tag the plan actually packaged under) is the
+            # caller's contract, gap#2 in Task 23, not this function's.
+            # What the fixture below really exercises: INACTIVE_ADDON is in neither the slice set nor
+            # any realizer set, so part 1 short-circuits BEFORE the attribution branch is reached --
+            # the sibling fallback pin covers the same early return on the empty-attribution path only.
+            Test-SliceRealized -Slice $script:baseSlice -Tags @('INACTIVE_ADDON') -RealizedSavingsTag 'E3_TO_E1' -RealizedSavingsEUR ([decimal]371.64) -SkuData @{} | Should -BeFalse
+        }
+    }
+    It 'a HYGIENE tag with real savings never realizes, on a slice carrying EVERY realizer the constants define (Constraint 8 non-hygiene clause)' {
+        InModuleScope TargetLicense {
+            # Property lock, NOT a restatement of the constants' current contents -- so this slice is
+            # deliberately built from the union of all three realizer sets rather than from
+            # $script:baseSlice's explicit three-tag list. Mutation-proven necessary: with the
+            # explicit fixture, adding STALE_SIGNIN to $script:TL_BaseTierTags left this test GREEN,
+            # because the fixture never reads the constants (M8/M9 both survived, then both caught).
+            # BIZ_BASIC_REVIEW and STALE_SIGNIN are RemediationActions.json "Hygiene": true actions --
+            # always Savings=0 Review findings that the engine never lets absorb a paying user's
+            # euros. Admitting one to any realizer set would let a hygiene row book its whole base
+            # delta as Committed, i.e. as sellable, off an action nobody committed to. The savings
+            # figure is deliberately non-zero so this can only fail on the tag axis.
+            $allRealizers = @($script:TL_BaseTierTags + $script:TL_TeamsTags + $script:TL_OffLadderTags) | Select-Object -Unique
+            $wide = New-TLSlice -Kind 'Collapsed' -FromSku 'SPE_E3' -ToSku 'STANDARDPACK' -MonthlyEUR ([decimal]30.97) -RealizingTags $allRealizers
+            foreach ($hyg in @('BIZ_BASIC_REVIEW', 'STALE_SIGNIN')) {
+                Test-SliceRealized -Slice $wide -Tags @($hyg) -RealizedSavingsTag '' -RealizedSavingsEUR ([decimal]371.64) -SkuData @{} | Should -BeFalse -Because "$hyg is a hygiene action and must never realize a base slice"
+            }
+        }
+    }
+}
+
+Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3)' {
+    # HARNESS NOTE. Build-TargetLicenseModel is the module's FIRST exported function, so the Its below
+    # call it directly in TEST scope -- no InModuleScope wrapper, and therefore none of the
+    # discovery-time module-resolution breakage the four Describes above had to be restructured around.
+    # The two private helpers this task adds (Get-TlMoney) are still probed with the per-It
+    # InModuleScope idiom, since they are deliberately not exported.
+    #
+    # Real prices throughout (the file-level $script:Sku is Initialize-SkuData over the shipping
+    # M365SkuData.json + M365SkuPricing.csv), so every money pin below is a real CSV row:
+    # STANDARDPACK 8.70, SPE_E3 39.67, SPE_E5 61.04, DESKLESSPACK 3.68, SPE_F1 9.09, M365_F1 2.73,
+    # Office_365_E1_(no_Teams) 5.88, Office_365_F3_EEA_(no_Teams) 6.00, Microsoft_365_F1_EEA_(no_Teams) 2.27.
+    BeforeAll {
+        # Fixture: the usage columns mirror the spec Appendix A profiles AND are FULLY MEASURED, the
+        # same deliberate opposite of Task 13's sparse golden rows that New-BlkRow adopted. Two columns
+        # the brief's sketch omitted are load-bearing and were added after tracing the classifier:
+        #   * 'Teams: Meetings Organized' -- Get-TlMeasuredSum returns $null when ANY of its five Teams
+        #     columns is absent, so without it every fixture row read "Teams unmeasured" and kept the
+        #     current base's WithTeams position, which makes A1's no-Teams F3 target (and A3's
+        #     no-Teams E1 target) unreachable.
+        #   * the OneDrive / SharePoint / Exchange counters -- B1's F1 gate needs all four measured, so
+        #     the F1 rung is unreachable without them (that is Task 13b's R1/B1 rebaseline working).
+        # Exchange is deliberately NON-zero here so no fixture reaches F1 by accident; the one test
+        # that wants F1 overrides it to a measured zero.
+        function New-URow {
+            param([hashtable]$Over = @{})
+            $base = @{
+                'User Principal Name'='u@x.com'; 'Display Name'='U'; 'Department'='D'
+                'Account Enabled'='True'; 'Mailbox Type'='UserMailbox'; 'Admin Roles'=''
+                'Assigned Licenses'='STANDARDPACK'; 'Annual License Cost (EUR)'='104.40'
+                'All Tags'=''; 'Missing Data Sources'=''
+                'CA Policy Scope'=''; 'DLP User Scope'=''; 'MDO Policy Coverage'=''
+                'Risk-based CA Policies'=''
+                'Estimated Annual Savings (EUR)'='0'
+                'Uses Desktop Apps'='No'; 'No Desktop Apps'='Yes'; 'Mailbox Size (MB)'='1229'
+                'Litigation Hold'='No'; 'Has Archive Mailbox'='No'; 'Archive Status'=''
+                'Teams: Team Chat'='0'; 'Teams: Private Chat'='0'; 'Teams: Calls'='0'
+                'Teams: Meetings'='0'; 'Teams: Meetings Organized'='0'; 'Teams Platforms'='Web'
+                'Exchange: Sent'='4'; 'Exchange: Received'='30'
+                'OneDrive: Files'='0'; 'OneDrive: Synced'='0'; 'OneDrive: Shared'='0'
+                'SharePoint: Files'='0'; 'SharePoint: Shared'='0'; 'SharePoint: Pages'='0'
+                'Teams Intensity'='None'; 'Exchange Intensity'='Low'
+            }
+            foreach ($k in $Over.Keys) { $base[$k] = $Over[$k] }
+            [PSCustomObject]$base
+        }
+    }
+
+    It 'A1 flagship: STANDARDPACK zero-Teams F3 target collapses to a single 2.70/mo slice' {
+        # 'All Tags' carries FRONTLINE as well as the PlanContext attribution: Test-SliceRealized's
+        # part 1 asks the ROW, so an attribution alone realizes nothing (and must not).
+        $ctx = @{ Family='Enterprise'; BusinessTargetsFeasible=$false; RealizedSavingsTag='FRONTLINE'; RealizedSavingsEUR=[decimal]32.40 }
+        $m = Build-TargetLicenseModel -UserRow (New-URow @{ 'All Tags'='FRONTLINE'; 'Estimated Annual Savings (EUR)'='32.40' }) -SkuData $script:Sku -PlanContext $ctx
+        $m.Population              | Should -Be 'Assessed'
+        $m.CurrentBaseMonthlyEUR   | Should -Be ([decimal]8.70)
+        $m.TargetBaseMonthlyEUR    | Should -Be ([decimal]6.00)
+        $m.DeltaBaseMonthlyEUR     | Should -Be ([decimal]2.70)
+        $m.DeltaBaseAnnualEUR      | Should -Be ([decimal]32.40)
+        @($m.Slices).Count         | Should -Be 1
+        $m.Slices[0].Kind          | Should -Be 'Collapsed'
+        $m.Realization             | Should -Be 'Committed'
+        $m.Evidence                | Should -Match 'EUR'
+        $m.Evidence                | Should -Not -Match 'u@x\.com'    # identifier-free
+        $m.Evidence                | Should -Not -Match '(?i)recommend'
+    }
+    It 'A2: E3 + idle Visio -- current_base is SPE_E3 alone (Visio not summed); base delta only' {
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E3; VISIOCLIENT'; 'Uses Desktop Apps'='No'; 'No Desktop Apps'='Yes'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'; 'All Tags'='E3_TO_E1; INACTIVE_ADDON'; 'Estimated Annual Savings (EUR)'='371.64' }
+        $ctx = @{ Family='Enterprise'; BusinessTargetsFeasible=$false; RealizedSavingsTag='E3_TO_E1'; RealizedSavingsEUR=[decimal]371.64 }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
+        $m.CurrentBaseSku        | Should -Be 'SPE_E3'
+        $m.CurrentBaseMonthlyEUR | Should -Be ([decimal]39.67)   # NOT the whole stack
+        $m.RetainedAddOns        | Should -Contain 'VISIOCLIENT'
+        # BARE-consumption pin for Get-TargetStackDisplay's leading-comma return: @()-wrapping that
+        # call NESTS it (measured: Count 1 holding a [string[]]), which turns the add-on filter into
+        # one inner array and would fail both of these.
+        @($m.RetainedAddOns)[0] | Should -BeOfType [string]
+        $m.Realization           | Should -Be 'Committed'
+    }
+    It 'A3: E5 email-only realized by EXO_ONLY_DOWNGRADE -> off-ladder base slice (52.34 committed) + Teams remainder (2.82 additional)' {
+        # Zero Teams -> the model unbundles the E1 target to Office_365_E1_(no_Teams) (5.88).
+        # Whole-row delta is E5 -> E1-no-Teams = 61.04 - 5.88 = 55.16, decomposed as an off-ladder
+        # base slice (61.04 - 8.70 = 52.34, the conservative ladder E1 WITH-Teams delta the EXO
+        # package books, Committed) plus a Teams-unbundle remainder (8.70 - 5.88 = 2.82, Additional).
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E5'; 'Uses Desktop Apps'='No'; 'No Desktop Apps'='Yes'; 'Teams: Team Chat'='0'; 'Teams Intensity'='None'; 'Exchange Intensity'='High'; 'Mailbox Size (MB)'='40000'; 'All Tags'='EXO_ONLY_DOWNGRADE'; 'Estimated Annual Savings (EUR)'='628.08' }
+        $ctx = @{ Family='Enterprise'; BusinessTargetsFeasible=$false; RealizedSavingsTag='EXO_ONLY_DOWNGRADE'; RealizedSavingsEUR=[decimal]628.08 }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
+        $m.TargetTier          | Should -Be 'E1'
+        $m.TargetTeams         | Should -Be 'NoTeams'
+        $m.DeltaBaseMonthlyEUR | Should -Be ([decimal]55.16)   # 61.04 - 5.88 (whole row)
+        $m.Realization         | Should -Be 'Committed'
+        $m.Divergence          | Should -BeTrue
+        ($m.Slices | Where-Object Realized).Kind | Should -Contain 'OffLadderBase'
+        (@($m.Slices | Where-Object { $_.Kind -eq 'OffLadderBase' })[0]).MonthlyEUR | Should -Be ([decimal]52.34)  # 61.04 - 8.70
+        (@($m.Slices | Where-Object { $_.Kind -eq 'TeamsUnbundle' -and -not $_.Realized })[0]).MonthlyEUR | Should -Be ([decimal]2.82)  # 8.70 - 5.88
+        # X - Y = C + A still holds: 52.34 committed + 2.82 additional == 55.16.
+        (($m.Slices | Measure-Object -Property MonthlyEUR -Sum).Sum) | Should -Be ([decimal]55.16)
+    }
+    It 'A4: FRONTLINE_RESCUE (E1) vs model F3 -> divergence flagged, C uses the conservative min' {
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Uses Desktop Apps'='No'; 'No Desktop Apps'='Yes'; 'Teams: Team Chat'='30'; 'Teams Intensity'='Medium'; 'Mailbox Size (MB)'='1500'; 'All Tags'='FRONTLINE_RESCUE'; 'Estimated Annual Savings (EUR)'='366.96' }
+        $ctx = @{ Family='Enterprise'; BusinessTargetsFeasible=$false; RealizedSavingsTag='FRONTLINE_RESCUE'; RealizedSavingsEUR=[decimal]366.96 }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
+        $m.TargetTier   | Should -Be 'F3'
+        $m.Divergence   | Should -BeTrue
+        $m.DivergenceNote | Should -Not -Be ''
+        # min-of-deltas governs (spec 3.3): committed must be the CONSERVATIVE overlap, never a
+        # silent full commit of the larger delta. Assert committed > 0 AND committed <= BOTH the
+        # model's own F3 delta and the package-implied E1 delta (derive from real prices, no drift).
+        # SCOPE, honestly: these are BOUNDS, so this test rules out the full-commit regression but
+        # does NOT discriminate the min itself -- any smaller figure, including a wrongly-halved one,
+        # satisfies both. The exact-equality pin lives on the FRONTLINE_DOWNGRADE test below
+        # ('caps Committed at the F3-implied delta', Should -Be $f3Implied); this one is deliberately
+        # left as bounds because its own model delta is net of a compliance add-back and the package
+        # delta is gross, so an equality here would pin that gross-vs-net gap rather than the rule.
+        $committed = ($m.Slices | Where-Object { $_.Bucket -eq 'Committed' } | Measure-Object -Property MonthlyEUR -Sum).Sum
+        $curMonthly     = Get-SkuMonthlyPrice 'SPE_E3'          # current base
+        $modelF3Delta   = $curMonthly - (Get-SkuMonthlyPrice 'SPE_F1')        # model target: F3 with Teams
+        $packageE1Delta = $curMonthly - (Get-SkuMonthlyPrice 'STANDARDPACK')  # FRONTLINE_RESCUE packages to E1
+        $committed | Should -BeGreaterThan ([decimal]0)
+        $committed | Should -BeLessOrEqual $modelF3Delta        # cannot exceed the model's own saving
+        $committed | Should -BeLessOrEqual $packageE1Delta      # nor the package-implied saving -> no silent full-commit
+    }
+    It 'A5: right-size-only -- heavy-desktop SPE_E5 keeps current, delta 0, no negative contribution' {
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E5'; 'Uses Desktop Apps'='Yes'; 'No Desktop Apps'='No'; 'Desktop Apps Used'='Word; Excel; Outlook'; 'Teams: Team Chat'='200'; 'Teams Intensity'='High' }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.DeltaBaseMonthlyEUR | Should -Be ([decimal]0)
+        $m.CorrectlySized      | Should -BeTrue
+        $m.Realization         | Should -Be 'None'
+        @($m.Slices).Count     | Should -Be 0
+    }
+    It 'A6: multi-SKU base isolation -- current_base = MICROSOFT365_E3 (39.67), add-ons retained on stack' {
+        $r = New-URow @{ 'Assigned Licenses'='MICROSOFT365_E3; Microsoft_365_Copilot; VISIOCLIENT'; 'Uses Desktop Apps'='Yes'; 'No Desktop Apps'='No' }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.CurrentBaseSku        | Should -Be 'MICROSOFT365_E3'
+        $m.CurrentBaseMonthlyEUR | Should -Be ([decimal]39.67)
+        $m.TargetStack           | Should -Contain 'Microsoft_365_Copilot'
+        $m.TargetStack           | Should -Contain 'VISIOCLIENT'
+    }
+    It 'A7: price-inversion clamp -- Office_365_E1_(no_Teams) 5.88 vs F3 6.00 -> delta 0, validated' {
+        $r = New-URow @{ 'Assigned Licenses'='Office_365_E1_(no_Teams)'; 'Annual License Cost (EUR)'='70.56'; 'Uses Desktop Apps'='No'; 'No Desktop Apps'='Yes'; 'Teams: Team Chat'='0'; 'Teams Intensity'='None'; 'Mailbox Size (MB)'='1200' }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.DeltaBaseMonthlyEUR | Should -Be ([decimal]0)
+        $m.Clamped             | Should -BeTrue
+        $m.ClampReason         | Should -Be 'inversion'
+        $m.CorrectlySized      | Should -BeTrue
+        $m.Evidence            | Should -Match '(?i)validated'
+    }
+    # TITLE NOTE: the brief's wording for this test read "current - (targetList + addon) < 0 with
+    # addon > 0". Pester 5 EXPANDS anything between angle brackets in an It name as a -ForEach
+    # template placeholder, so that title became the unparseable '$($ 0 with addon )' and the test
+    # died with "The term '$' is not recognized" before its body ran at all. Same assertion, angle
+    # brackets spelled out.
+    It 'contrived close-tier -- addback is near-unreachable at real prices: current minus (targetList + addon) goes negative while the addon is non-zero -> addback clamp, Review, NOT correctly sized' {
+        # Real Enterprise deltas dwarf the ~8 EUR of CA+MDO add-ons, so the addback branch never
+        # fires on live prices (see the "Section 2.4 tier bump -- DEFERRED (v1)" out-of-scope note).
+        # Force it by mocking the netting helper AS SEEN INSIDE the module so the retained add-on
+        # exceeds the tier saving; SPE_E3 with a measured CA scope keeps the add-back semantically real.
+        Mock -ModuleName TargetLicense Get-ComplianceNettingAddon {
+            @{ MonthlyAddon = [decimal]999; DepParts = @('Conditional Access (Entra ID P1)') }
+        }
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Uses Desktop Apps'='No'; 'No Desktop Apps'='Yes'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'; 'Mailbox Size (MB)'='5000'; 'CA Policy Scope'='Require MFA' }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.DeltaBaseMonthlyEUR | Should -Be ([decimal]0)
+        $m.Confidence          | Should -Be 'Review'
+        $m.CorrectlySized      | Should -BeFalse
+        $m.ClampReason         | Should -Be 'addback'
+        $m.Evidence            | Should -Match 'not cost-effective'
+    }
+    It 'D2 consolidation: a SUITE_INVERSION E3 user with a model E3->E1 downgrade lands in Additional with a divergence note (nothing double-added)' {
+        # SUITE_INVERSION is a D2 tag (consolidation up/sideways). The usage model still identifies an
+        # E1 base downgrade, but a D2 tag is never in a slice's RealizingTags, so the base slice is
+        # UNrealized (Additional). The row carries IsD2Consolidation + a review-which-applies note, and
+        # the single base slice sits entirely in Additional -- X-Y=C+A holds with C=0.
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Uses Desktop Apps'='No'; 'No Desktop Apps'='Yes'; 'Mailbox Size (MB)'='5000'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'; 'All Tags'='SUITE_INVERSION'; 'Estimated Annual Savings (EUR)'='120' }
+        $ctx = @{ Family='Enterprise'; BusinessTargetsFeasible=$false; RealizedSavingsTag='SUITE_INVERSION'; RealizedSavingsEUR=[decimal]120 }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
+        $m.TargetTier          | Should -Be 'E1'
+        $m.DeltaBaseMonthlyEUR | Should -Be ([decimal]30.97)   # 39.67 - 8.70
+        $m.IsD2Consolidation   | Should -BeTrue
+        $m.Divergence          | Should -BeTrue
+        $m.DivergenceNote      | Should -Not -Be ''
+        $m.Realization         | Should -Be 'Additional'       # D2 tag never realizes a ladder slice
+        # [decimal] cast on the Committed sum: Measure-Object over an EMPTY set returns a $null Sum,
+        # and C = 0 is precisely what this test is asserting.
+        [decimal](($m.Slices | Where-Object { $_.Bucket -eq 'Committed' }  | Measure-Object -Property MonthlyEUR -Sum).Sum) | Should -Be ([decimal]0)
+        ($m.Slices | Where-Object { $_.Bucket -eq 'Additional' } | Measure-Object -Property MonthlyEUR -Sum).Sum | Should -Be ([decimal]30.97)
+    }
+    It 'excluded row (disabled) -> Excluded record, target = current, delta 0, not $null' {
+        $m = Build-TargetLicenseModel -UserRow (New-URow @{ 'Account Enabled'='False'; 'Assigned Licenses'='STANDARDPACK' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.Population          | Should -Be 'Excluded'
+        $m.ExclusionReason     | Should -Be 'Disabled'
+        $m.DeltaBaseMonthlyEUR | Should -Be ([decimal]0)
+    }
+    It 'add-on-only, no base, no exclusion -> NotAssessed with "no base suite detected" (record, not $null)' {
+        $m = Build-TargetLicenseModel -UserRow (New-URow @{ 'Assigned Licenses'='VISIOCLIENT' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.Population        | Should -Be 'NotAssessed'
+        $m.NotAssessedReason | Should -BeLike '*no base suite detected*'
+    }
+    It 'truly unlicensed (no Assigned Licenses, no exclusion) -> $null' {
+        # A BLANK cell is the synthetic shape. The REAL one is a sentinel: OutputWriter writes
+        # '[UNLICENSED]' (2,335 of the 3,392 reference rows) or '[NOT IN DIRECTORY]' into this
+        # column and never leaves it empty, so before the sentinel filter this guard could not
+        # fire on real data and every such account shipped a NotAssessed record claiming
+        # 'no base suite detected' -- a reason that is false for an account holding nothing.
+        Build-TargetLicenseModel -UserRow (New-URow @{ 'Assigned Licenses'='' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' } | Should -Be $null
+        Build-TargetLicenseModel -UserRow (New-URow @{ 'Assigned Licenses'='[UNLICENSED]' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' } | Should -Be $null
+        Build-TargetLicenseModel -UserRow (New-URow @{ 'Assigned Licenses'='[NOT IN DIRECTORY]' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' } | Should -Be $null
+    }
+    It 'an EXCLUDED unlicensed account keeps its Excluded record, with no sentinel on the stack' {
+        # DELIBERATE ASYMMETRY, measured on the reference CSV rather than assumed: the Excluded
+        # branch returns BEFORE the empty-assigned guard, so 106 of that run's 2,335 sentinel rows
+        # (disabled / dormant-family / admin-review accounts that hold no licence) stay in the view
+        # as Excluded records instead of being dropped. That is left alone on purpose -- "Excluded
+        # from right-sizing (Disabled)" is a TRUE statement about such an account, unlike the
+        # 'no base suite detected' reason this filter removes, and hoisting the guard above the
+        # branch would move a customer-visible ExcludedCount (262 -> 156) for no money change.
+        # Filtering at the SPLIT is still what keeps the literal string '[UNLICENSED]' from being
+        # rendered as a retained add-on on those very rows.
+        $r = New-URow @{ 'Assigned Licenses'='[UNLICENSED]'; 'Account Enabled'='False' }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.Population        | Should -Be 'Excluded'
+        @($m.RetainedAddOns) | Should -Not -Contain '[UNLICENSED]'
+        @($m.TargetStack)    | Should -Not -Contain '[UNLICENSED]'
+    }
+    It 'a sentinel alongside a real licence leaves the real licence untouched' {
+        # Belt-and-braces on the filter's blast radius: it removes the sentinel and nothing else,
+        # so a row that does hold a base is still assessed exactly as before.
+        $m = Build-TargetLicenseModel -UserRow (New-URow @{ 'Assigned Licenses'='[UNLICENSED]; STANDARDPACK' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m                    | Should -Not -BeNullOrEmpty
+        $m.CurrentBaseSku     | Should -Be 'STANDARDPACK'
+        @($m.RetainedAddOns)  | Should -Not -Contain '[UNLICENSED]'
+    }
+    It 'a NotAssessed row (whole-row usage report missing) keeps target = current at delta 0' {
+        # The third early-return branch, distinct from NoBase above: the row HAS a base, but
+        # $script:TlPopulationBlockers fired, so no rung can be chosen.
+        $m = Build-TargetLicenseModel -UserRow (New-URow @{ 'Missing Data Sources'='ActiveUserDetail' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.Population          | Should -Be 'NotAssessed'
+        $m.TargetBaseSku       | Should -Be 'STANDARDPACK'
+        $m.DeltaBaseMonthlyEUR | Should -Be ([decimal]0)
+        $m.Confidence          | Should -Be 'Review'
+    }
+
+    # -- Accuracy fold (E1-narrow/E2, D2-honesty, D3, E3) ---------------------------------------
+    It 'E2: a blocked row carries the machine-stable codes and the floor, not just prose' {
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Litigation Hold'='Yes'; 'Missing Data Sources'='MailboxUsage' }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.Blocked             | Should -BeTrue
+        @($m.BlockCodes).Count | Should -BeGreaterOrEqual 1
+        $m.FloorTier           | Should -Not -Be ''
+        $m.DeltaBaseMonthlyEUR | Should -Be ([decimal]0)
+        $m.Confidence          | Should -Be 'Review'
+    }
+    It 'E2: EVERY firing blocker reaches BlockCodes, not just the last one assigned' {
+        # The whole point of the E2 widening: hold AND an unmeasured rung source fire together here,
+        # and a single BlockReason string used to keep only one of them.
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Litigation Hold'='Yes'; 'Missing Data Sources'='MailboxUsage' }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.BlockCodes | Should -Contain 'HOLD_OR_ARCHIVE'
+        $m.BlockCodes | Should -Contain 'UNMEASURED_SOURCE'
+    }
+    It 'a DISCLOSURE-only code (not blocked) still reaches BlockCodes and Evidence, and demotes Confidence' {
+        # A3/A4 fire on a row that is NOT blocked: E5 -> E1 strips the Intune entitlement E5 provides.
+        # A disclosure that never reaches the card is not a disclosure.
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E5'; 'Mailbox Size (MB)'='40000'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium' }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.Blocked             | Should -BeFalse
+        $m.BlockCodes          | Should -Contain 'INTUNE_ENTITLEMENT'
+        $m.DeltaBaseMonthlyEUR | Should -BeGreaterThan ([decimal]0)   # delta untouched by a disclosure
+        $m.Confidence          | Should -Be 'Review'
+        $m.Evidence            | Should -BeLike '*Intune*'
+    }
+    It 'D2 honesty: an Additional row says the candidate is not packaged yet' {
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'; 'Teams: Team Chat'='40'
+                         'Teams Intensity'='Medium'; 'All Tags'=''; 'Estimated Annual Savings (EUR)'='0' }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.Realization | Should -Be 'Additional'
+        $m.Evidence    | Should -BeLike '*does not yet package*'
+        $m.Evidence    | Should -Not -Match '(?i)recommend'
+    }
+    It 'D2 honesty: a Committed row does NOT carry the unpackaged sentence' {
+        $ctx = @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE'; RealizedSavingsEUR=[decimal]32.40 }
+        $m = Build-TargetLicenseModel -UserRow (New-URow @{ 'All Tags'='FRONTLINE'; 'Estimated Annual Savings (EUR)'='32.40' }) -SkuData $script:Sku -PlanContext $ctx
+        $m.Realization | Should -Be 'Committed'
+        $m.Evidence    | Should -Not -BeLike '*does not yet package*'
+    }
+    It 'D3: a SECURITY_GAP package alongside an identified base downgrade flags the existing Divergence field' {
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'; 'Teams: Team Chat'='40'
+                         'Teams Intensity'='Medium'; 'All Tags'='SECURITY_GAP' }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.Divergence     | Should -BeTrue
+        $m.DivergenceNote | Should -Not -Be ''
+        $m.Confidence     | Should -Be 'Review'
+    }
+    It 'D3: SHARED_MBX_CANDIDATE is a contradiction tag too -- verified NOT population-excluded by Task 17' {
+        # The brief asked for this to be re-verified at implement time rather than assumed: Task 17's
+        # shared-mailbox exclusion covers SHARED_MAILBOX / _HOLD / _RETAIN / DISABLED_SHARED_MAILBOX,
+        # and SHARED_MBX_CANDIDATE is NOT among them -- so such a row IS assessed here, and a package
+        # proposing to convert the mailbox (removing the licence outright) contradicts a base
+        # downgrade exactly the way SECURITY_GAP does. Both halves are asserted so this stays honest
+        # if Task 17's list ever drifts.
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'; 'Teams: Team Chat'='40'
+                         'Teams Intensity'='Medium'; 'All Tags'='SHARED_MBX_CANDIDATE' }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.Population     | Should -Be 'Assessed'
+        $m.Divergence     | Should -BeTrue
+        $m.DivergenceNote | Should -Not -Be ''
+        $m.Confidence     | Should -Be 'Review'
+    }
+    It 'E3: High is never emitted on a row proposing a base CHANGE (and IS kept on Excluded / inversion-clamped rows)' {
+        $change = Build-TargetLicenseModel -UserRow (New-URow) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $change.TargetBaseSku | Should -Not -Be $change.CurrentBaseSku
+        $change.Confidence    | Should -Not -Be 'High'
+        $excl = Build-TargetLicenseModel -UserRow (New-URow @{ 'Account Enabled'='False' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $excl.Confidence | Should -Be 'High'      # "(no High in v1)" is REJECTED -- see the design notes
+        $inv = Build-TargetLicenseModel -UserRow (New-URow @{ 'Assigned Licenses'='Office_365_E1_(no_Teams)'; 'Mailbox Size (MB)'='1200' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $inv.ClampReason  | Should -Be 'inversion'
+        $inv.Confidence   | Should -Be 'High'
+        $inv.TargetBaseSku| Should -Be $inv.CurrentBaseSku     # the money-target revert is what keeps High honest
+    }
+
+    # -- X - Y = C + A, by construction on every path (Global Constraints 6/7) -------------------
+    It 'the money identity holds on every branch: X - Y == C + A and every term is >= 0' {
+        $ctxA1 = @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE'; RealizedSavingsEUR=[decimal]32.40 }
+        $ctxA3 = @{ Family='Enterprise'; RealizedSavingsTag='EXO_ONLY_DOWNGRADE'; RealizedSavingsEUR=[decimal]628.08 }
+        $cases = @(
+            @{ Row = (New-URow @{ 'All Tags'='FRONTLINE'; 'Estimated Annual Savings (EUR)'='32.40' }); Ctx = $ctxA1 }                      # A1 collapsed
+            @{ Row = (New-URow @{ 'Assigned Licenses'='SPE_E5'; 'Mailbox Size (MB)'='40000'; 'All Tags'='EXO_ONLY_DOWNGRADE'; 'Estimated Annual Savings (EUR)'='628.08' }); Ctx = $ctxA3 }  # A3 off-ladder split
+            @{ Row = (New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'; 'Teams: Team Chat'='40'; 'All Tags'='SUITE_INVERSION' }); Ctx = @{ Family='Enterprise' } }      # D2 all-Additional
+            @{ Row = (New-URow @{ 'Assigned Licenses'='SPE_E5'; 'Uses Desktop Apps'='Yes'; 'Teams: Team Chat'='200' }); Ctx = @{ Family='Enterprise' } }                                    # A5 clamped
+            @{ Row = (New-URow @{ 'Assigned Licenses'='Office_365_E1_(no_Teams)'; 'Mailbox Size (MB)'='1200' }); Ctx = @{ Family='Enterprise' } }                                           # A7 inversion
+            @{ Row = (New-URow @{ 'Account Enabled'='False' }); Ctx = @{ Family='Enterprise' } }                                                                                           # Excluded
+            @{ Row = (New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Litigation Hold'='Yes' }); Ctx = @{ Family='Enterprise' } }                                                               # Blocked
+        )
+        foreach ($c in $cases) {
+            $m = Build-TargetLicenseModel -UserRow $c.Row -SkuData $script:Sku -PlanContext $c.Ctx
+            $x = [decimal]$m.CurrentBaseMonthlyEUR
+            $y = [decimal]$m.TargetBaseMonthlyEUR
+            $committed  = [decimal](($m.Slices | Where-Object { $_.Bucket -eq 'Committed'  } | Measure-Object -Property MonthlyEUR -Sum).Sum)
+            $additional = [decimal](($m.Slices | Where-Object { $_.Bucket -eq 'Additional' } | Measure-Object -Property MonthlyEUR -Sum).Sum)
+            ($x - $y)              | Should -Be ($committed + $additional)
+            ($x - $y)              | Should -BeGreaterOrEqual ([decimal]0)
+            $committed             | Should -BeGreaterOrEqual ([decimal]0)
+            $additional            | Should -BeGreaterOrEqual ([decimal]0)
+            $m.DeltaBaseMonthlyEUR | Should -Be ($x - $y)
+            foreach ($sl in @($m.Slices)) { [decimal]$sl.MonthlyEUR | Should -BeGreaterOrEqual ([decimal]0) }
+        }
+    }
+
+    # -- Assigned item 1: FRONTLINE_DOWNGRADE (081) realizer + implied tier ----------------------
+    It 'FRONTLINE_DOWNGRADE realizes a base slice AND caps Committed at the F3-implied delta (081 pairing)' {
+        # 081 emits this ONE tag for both its F3 and its F1 leg, so the implied-tier map keys it at the
+        # HIGHER rung (F3). Here the usage model targets F1, which is CHEAPER than the F3 the package
+        # implies, so min-of-deltas must book only the F3-implied overlap and leave the remainder in
+        # Additional -- under-committing an F1-booked row rather than overstating it.
+        $r = New-URow @{ 'Assigned Licenses'='STANDARDPACK'; 'Mailbox Size (MB)'='2'
+                         'Exchange: Sent'='0'; 'Exchange: Received'='0'
+                         'All Tags'='FRONTLINE_DOWNGRADE'; 'Estimated Annual Savings (EUR)'='43.32' }
+        $ctx = @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE_DOWNGRADE'; RealizedSavingsEUR=[decimal]43.32 }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
+        $m.TargetTier  | Should -Be 'F1'
+        $m.Realization | Should -Be 'Committed'      # dead without the realizer-set half of the pairing
+        $m.Divergence  | Should -BeTrue              # dead without the implied-tier half
+        $committed = [decimal](($m.Slices | Where-Object { $_.Bucket -eq 'Committed' } | Measure-Object -Property MonthlyEUR -Sum).Sum)
+        $f3Implied = (Get-SkuMonthlyPrice 'STANDARDPACK') - (Get-SkuMonthlyPrice 'DESKLESSPACK')
+        $committed | Should -Be $f3Implied                                   # capped at the package rung
+        $committed | Should -BeLessThan ([decimal]$m.DeltaBaseMonthlyEUR)    # the rest stayed Additional
+    }
+
+    # -- Fix wave 1: the divergence cap covers COLLAPSED slices too ------------------------------
+    It 'a collapsed slice realized by a Teams-axis tag is capped, not full-committed (Constraint 8)' {
+        # Reachable overstatement the BaseTier-only cap allowed: a zero-Teams STANDARDPACK user takes
+        # the F3 target, whose no-Teams spelling (6.00) prices ABOVE the with-Teams intermediate
+        # (DESKLESSPACK 3.68), so Task 19 collapses the delta into ONE slice carrying the UNION
+        # realizing set. TEAMS_UNBUNDLING is in that union and packages a Teams-axis move only -- it
+        # implies no base-rung change at all -- yet it used to commit the entire 2.70/mo base move.
+        $r = New-URow @{ 'All Tags'='TEAMS_UNBUNDLING'; 'Estimated Annual Savings (EUR)'='32.40' }
+        $ctx = @{ Family='Enterprise'; RealizedSavingsTag='TEAMS_UNBUNDLING'; RealizedSavingsEUR=[decimal]32.40 }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
+        @($m.Slices).Count      | Should -Be 1                    # capped to zero -> no 0.00 Committed twin
+        $m.Slices[0].Kind       | Should -Be 'Collapsed'
+        $m.DeltaBaseMonthlyEUR  | Should -Be ([decimal]2.70)
+        [decimal](($m.Slices | Where-Object { $_.Bucket -eq 'Committed'  } | Measure-Object -Property MonthlyEUR -Sum).Sum) | Should -Be ([decimal]0)
+        [decimal](($m.Slices | Where-Object { $_.Bucket -eq 'Additional' } | Measure-Object -Property MonthlyEUR -Sum).Sum) | Should -Be ([decimal]2.70)
+        $m.Divergence           | Should -BeTrue
+        $m.DivergenceNote       | Should -Not -Be ''
+    }
+    It 'a zero-overlap divergence leaves the row Additional -- Realization must not read Committed while booking 0' {
+        # The other half of the same scenario, asserted on the fields the aggregate and the card read:
+        # Task 22 counts committed rows off Realization, and the Additional-honesty sentence is gated
+        # on it, so a 0.00 "Committed" would both inflate that count and silence the disclosure.
+        $r = New-URow @{ 'All Tags'='TEAMS_UNBUNDLING'; 'Estimated Annual Savings (EUR)'='32.40' }
+        $ctx = @{ Family='Enterprise'; RealizedSavingsTag='TEAMS_UNBUNDLING'; RealizedSavingsEUR=[decimal]32.40 }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
+        $m.Realization | Should -Be 'Additional'
+        $m.Evidence    | Should -BeLike '*does not yet package*'
+        $m.Confidence  | Should -Be 'Review'
+        $m.Slices[0].Realized | Should -BeFalse
+    }
+
+    # -- Fix wave 2 ------------------------------------------------------------------------------
+    It 'every base/off-ladder realizing tag has an implied rung (lockstep drift guard)' {
+        # The realizer sets and TL_TagImpliedTier are a PAIR, and adding a tag to one without the
+        # other is a money bug in whichever direction the cap happens to fall (pre-fix-wave-1 it
+        # over-booked at the full model delta; now the unmapped fallback prices the package at the
+        # rung the user already holds, so it books ZERO and silently drops the euros). Same lockstep
+        # class as TagDisplay's DisplayMap/ColorAssignment and RemediationActions' tag coverage:
+        # a comment cannot stop the regression returning, this can.
+        InModuleScope TargetLicense {
+            $realizers = @($script:TL_BaseTierTags + $script:TL_OffLadderTags) | Select-Object -Unique
+            $unmapped = @($realizers | Where-Object { -not $script:TL_TagImpliedTier.ContainsKey($_) })
+            $unmapped | Should -BeNullOrEmpty -Because "every base-slice realizing tag needs a TL_TagImpliedTier entry: $($unmapped -join ', ')"
+            # And no overcorrection in the other direction either: the map holds implied rungs for
+            # realizing tags, not for tags nothing can realize. Set equality today, asserted as such.
+            $orphans = @($script:TL_TagImpliedTier.Keys | Where-Object { $realizers -notcontains $_ })
+            $orphans | Should -BeNullOrEmpty -Because "TL_TagImpliedTier should not carry rungs for non-realizing tags: $($orphans -join ', ')"
+        }
+    }
+    It 'every base/off-ladder realizing tag is a SAVINGS action in RemediationActions.json (lockstep drift guard)' {
+        # The OTHER half of the same pairing, and the more dangerous one to get wrong. A realizing
+        # tag with no savings-lane entry in RemediationActions.json can never be picked as the
+        # plan's single-claimant $savTag, so it reaches Build with $savTag = '' -- which is NOT
+        # "no attribution, leave it in Additional" but Test-SliceRealized's CSV-only fallback,
+        # "any realizing tag present AND the row booked money". Its whole base delta would then
+        # book Committed against savings NO package claims, i.e. the un-conservative direction, on
+        # exactly the rows the Unplanned appendix exists to flag as unclaimed.
+        # The engine's always-supplied RealizedSavingsEUR does not stop this (it supplies the same
+        # amount the fallback would read); this invariant is the only thing that does, so it is
+        # pinned here instead of described in a comment. Unreachable today, deliberately.
+        $realizers = InModuleScope TargetLicense { , (@($script:TL_BaseTierTags + $script:TL_OffLadderTags) | Select-Object -Unique) }
+        @($realizers).Count | Should -BeGreaterThan 0     # never pass vacuously on an empty set
+        $actions = (Get-Content (Join-Path $script:RepoRoot 'remediation\RemediationActions.json') -Raw | ConvertFrom-Json).Actions
+        $missing = @($realizers | Where-Object { -not $actions.PSObject.Properties[$_] })
+        $missing | Should -BeNullOrEmpty -Because "a base-realizing tag with no RemediationActions.json entry books Committed off the row's own savings: $($missing -join ', ')"
+        # Present but in the compliance lane is the same failure: $savActions excludes it, so
+        # $savTag is still '' and the fallback still fires.
+        $compLane = @($realizers | Where-Object { $actions.PSObject.Properties[$_] -and "$($actions.$_.Lane)" -eq 'Compliance' })
+        $compLane | Should -BeNullOrEmpty -Because "a base-realizing tag must be a SAVINGS action, not a compliance-lane one: $($compLane -join ', ')"
+    }
+    It 'BIZ_DOWNGRADE implies the package TARGET rung (Business Basic), so 145 euros land Committed' {
+        # Fix wave 3. The map shipped with 'BusinessStandard' -- 145-BusinessDowngrade's SOURCE, not
+        # its target (145:66 targets O365_BUSINESS_ESSENTIALS, or the EEA no-Teams Business Basic
+        # spelling). Because the package delta is priced as (current - implied rung), naming the rung
+        # the user already holds priced every 145 package at 0, and the zero-overlap guard then sent
+        # the ENTIRE genuinely-packaged delta to Additional. Single-claimant says the opposite: 145
+        # books current-minus-Basic as Committed. Real prices: Business Standard 12.74, the model's
+        # F3 target 3.68, Business Basic 6.37 -> the cap bites at 6.37 and 2.69 stays Additional.
+        $r = New-URow @{ 'Assigned Licenses'='O365_BUSINESS_PREMIUM'; 'Teams: Team Chat'='40'
+                         'All Tags'='BIZ_DOWNGRADE'; 'Estimated Annual Savings (EUR)'='76.44' }
+        $ctx = @{ Family='Business'; RealizedSavingsTag='BIZ_DOWNGRADE'; RealizedSavingsEUR=[decimal]76.44 }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
+        $m.CurrentTier | Should -Be 'BusinessStandard'
+        $m.Divergence  | Should -BeTrue
+        $m.Realization | Should -Be 'Committed'
+        $committed = [decimal](($m.Slices | Where-Object { $_.Bucket -eq 'Committed' } | Measure-Object -Property MonthlyEUR -Sum).Sum)
+        $packageBasicDelta = (Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM') - (Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS')
+        $committed | Should -BeGreaterThan ([decimal]0)          # 0 under the source-rung defect
+        $committed | Should -Be $packageBasicDelta               # min-of-deltas at the TARGET rung
+        $additional = [decimal](($m.Slices | Where-Object { $_.Bucket -eq 'Additional' } | Measure-Object -Property MonthlyEUR -Sum).Sum)
+        ($committed + $additional) | Should -Be ([decimal]$m.DeltaBaseMonthlyEUR)   # X-Y=C+A survives
+    }
+    It 'an UNPRICED package rung books nothing, not everything (conservative cap fallback)' {
+        # Contrived on purpose (the plan sanctions contrived fixtures for the close-tier cases): every
+        # shipping implied rung is priced today, so the fallback is forced by mocking the resolver AS
+        # SEEN INSIDE the module, filtered to the PACKAGE rung only ('E1') so the model's own F3 target
+        # and its with-Teams intermediate still resolve and price normally.
+        # FRONTLINE_RESCUE packages to E1 while the usage model targets F3 -- the A4 shape, with the
+        # package rung's price removed.
+        Mock -ModuleName TargetLicense Resolve-TargetBaseSku {
+            [pscustomobject]@{ TargetSku='STANDARDPACK'; ListMonthlyEUR=[decimal]0; Priced=$false }
+        } -ParameterFilter { $Tier -eq 'E1' }
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Teams: Team Chat'='30'; 'Mailbox Size (MB)'='1500'
+                         'All Tags'='FRONTLINE_RESCUE'; 'Estimated Annual Savings (EUR)'='366.96' }
+        $ctx = @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE_RESCUE'; RealizedSavingsEUR=[decimal]366.96 }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
+        $m.TargetTier          | Should -Be 'F3'                       # the model's own target still priced
+        $m.DeltaBaseMonthlyEUR | Should -BeGreaterThan ([decimal]0)     # ... so the row still identifies a move
+        $m.Divergence          | Should -BeTrue
+        [decimal](($m.Slices | Where-Object { $_.Bucket -eq 'Committed'  } | Measure-Object -Property MonthlyEUR -Sum).Sum) | Should -Be ([decimal]0)
+        [decimal](($m.Slices | Where-Object { $_.Bucket -eq 'Additional' } | Measure-Object -Property MonthlyEUR -Sum).Sum) | Should -Be ([decimal]$m.DeltaBaseMonthlyEUR)
+        $m.Realization         | Should -Be 'Additional'
+        $m.Evidence            | Should -BeLike '*does not yet package*'
+    }
+
+    # -- Assigned item 2: European-aware money parse (Get-TlMoney) -------------------------------
+    It 'Get-TlMoney reads European, US and plain money cells (Get-TlNumber cannot -- it is invariant-only)' {
+        InModuleScope TargetLicense {
+            Get-TlMoney '88,80'    | Should -Be ([decimal]88.80)
+            Get-TlMoney '1.234,56' | Should -Be ([decimal]1234.56)
+            Get-TlMoney '1234.56'  | Should -Be ([decimal]1234.56)
+            Get-TlMoney '1,234.56' | Should -Be ([decimal]1234.56)
+            Get-TlMoney '-114,96'  | Should -Be ([decimal]-114.96)
+            Get-TlMoney ''         | Should -Be ([decimal]0)
+            Get-TlMoney 'not a number' | Should -Be ([decimal]0)
+            # The discriminating contrast that makes the helper necessary rather than decorative:
+            # the invariant reader silently returns 0 for the European thousands form, which would
+            # turn a genuinely Committed row into an Additional one.
+            Get-TlNumber '1.234,56' | Should -Be ([decimal]0)
+        }
+    }
+    It 'a European-formatted savings cell still realizes the slice (CSV-only attribution path)' {
+        # No RealizedSavingsEUR in PlanContext, so the row's own 'Estimated Annual Savings (EUR)' cell
+        # is the booked-savings evidence. Swap Get-TlMoney back to Get-TlNumber here and this row reads
+        # Additional -- the exact silent under-commit the European parse exists to prevent.
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'; 'Teams: Team Chat'='40'
+                         'All Tags'='E3_TO_E1'; 'Estimated Annual Savings (EUR)'='1.234,56' }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.Realization | Should -Be 'Committed'
+    }
+    It 'a zero savings cell leaves the same row Additional (the money read is discriminating, not a rubber stamp)' {
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'; 'Teams: Team Chat'='40'
+                         'All Tags'='E3_TO_E1'; 'Estimated Annual Savings (EUR)'='0,00' }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.Realization | Should -Be 'Additional'
+    }
+
+    # -- gap#2: attribution-tag-on-row coherence ------------------------------------------------
+    It 'an attribution naming a tag this row does not carry is discarded, not trusted (gap#2)' {
+        # Test-SliceRealized's part 2 trusts -RealizedSavingsTag without re-checking row membership --
+        # deliberately the CALLER's contract. So an incoherent PlanContext (a tag absent from
+        # 'All Tags', with money attached) must not let another user's packaged move realize this
+        # row's slice. The attribution is dropped and the row falls back to its OWN CSV cell, which
+        # here is 0 -> Additional.
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'; 'Teams: Team Chat'='40'
+                         'All Tags'='FRONTLINE'; 'Estimated Annual Savings (EUR)'='0' }
+        $ctx = @{ Family='Enterprise'; RealizedSavingsTag='E3_TO_E1'; RealizedSavingsEUR=[decimal]371.64 }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
+        $m.Realization | Should -Be 'Additional'
+    }
+}
+
+Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
+    # HARNESS NOTE (7th sighting of the block-level InModuleScope breakage): a `BeforeAll` that wraps
+    # its body in `InModuleScope TargetLicense { ... }` resolves the module during Pester's DISCOVERY
+    # pass and dies. Every probe of a module-private constant below therefore uses the per-It
+    # InModuleScope idiom the rest of this file already uses. Get-TargetLicenseAggregate itself is
+    # exported, so the Its call it directly in TEST scope with no wrapper at all.
+    #
+    # FIXTURE NOTE. The brief's sketch re-ran Initialize-SkuData into a second `$script:sku` inside
+    # this Describe. PowerShell variable names are case-INSENSITIVE, so that is the very same
+    # `$script:Sku` the file-level BeforeAll already initialized -- a redundant re-init of the same
+    # variable, not a second fixture. Dropped; this block reuses `$script:Sku` exactly as the
+    # Build-TargetLicenseModel Describe above does.
+    #
+    # New-ARow is DELIBERATELY sparser than New-URow above: it omits 'Teams: Meetings Organized' and
+    # the OneDrive / SharePoint / Exchange counters, so Get-TlMeasuredSum reads those axes as
+    # UNMEASURED. That is a realistic shape (a trimmed CSV) and it exercises the aggregate against
+    # rows whose targets land on the conservative side. Consequences, measured against the shipped
+    # model rather than assumed, and relied on by the pins below:
+    #   * unmeasured Teams keeps the current base's WithTeams position (Task 13's R1 rule), so no
+    #     fixture here takes a no-Teams target;
+    #   * an unmeasured email/OneDrive/SharePoint trio makes B1's F1 gate unreachable, so a sub-2 GB
+    #     mailbox lands on F3 -- which is why every row that needs an E1 target below carries a
+    #     'Mailbox Size (MB)' at or above 2048.
+    BeforeAll {
+        function New-ARow {
+            param([hashtable]$Over = @{})
+            $base = @{
+                'User Principal Name'='u@x.com'; 'Display Name'='U'; 'Department'='D'
+                'Account Enabled'='True'; 'Mailbox Type'='UserMailbox'; 'Admin Roles'=''
+                'Assigned Licenses'='STANDARDPACK'; 'Annual License Cost (EUR)'='104.40'
+                'All Tags'=''; 'Missing Data Sources'=''
+                'CA Policy Scope'=''; 'DLP User Scope'=''; 'MDO Policy Coverage'=''
+                'Estimated Annual Savings (EUR)'='0'
+                'Uses Desktop Apps'='No'; 'No Desktop Apps'='Yes'; 'Mailbox Size (MB)'='1229'
+                'Teams: Team Chat'='0'; 'Teams: Private Chat'='0'; 'Teams: Calls'='0'
+                'Teams: Meetings'='0'; 'Teams Intensity'='None'; 'Exchange Intensity'='Low'
+            }
+            foreach ($k in $Over.Keys) { $base[$k] = $Over[$k] }
+            [PSCustomObject]$base
+        }
+    }
+
+    It 'empty input -> zeroed aggregate with the disclaimer present (fail-closed contract)' {
+        $a = Get-TargetLicenseAggregate -Rows @()
+        $a.AssessedCount        | Should -Be 0
+        $a.ExcludedCount        | Should -Be 0
+        $a.NotAssessedCount     | Should -Be 0
+        $a.CurrentBaseAnnualEUR | Should -Be ([decimal]0)
+        $a.TargetBaseAnnualEUR  | Should -Be ([decimal]0)
+        $a.OpportunityAnnualEUR | Should -Be ([decimal]0)
+        $a.CommittedAnnualEUR   | Should -Be ([decimal]0)
+        $a.AdditionalAnnualEUR  | Should -Be ([decimal]0)
+        $a.BlockedCount         | Should -Be 0
+        @($a.MixRows).Count     | Should -Be 0
+        $a.FamilyLine           | Should -Be ''
+        $a.ConsolidationLine    | Should -Be ''
+        # The three collections must be real EMPTY arrays, never $null: T3/T4 iterate them directly,
+        # and a $null would throw at the renderer instead of drawing an empty table. Asserted through
+        # the property's own .Count (not an @()-wrapper, which would manufacture the array the
+        # assertion is supposed to be checking for).
+        ($null -ne $a.ExcludedBuckets)    | Should -BeTrue
+        ($null -ne $a.NotAssessedBuckets) | Should -BeTrue
+        ($null -ne $a.Users)              | Should -BeTrue
+        $a.ExcludedBuckets.Count          | Should -Be 0
+        $a.NotAssessedBuckets.Count       | Should -Be 0
+        $a.Users.Count                    | Should -Be 0
+        $a.MoneyBasis           | Should -Be 'BaseLicenseOnly'
+        $a.Disclaimer           | Should -BeLike 'Base-license view only.*'
+        $a.Disclaimer           | Should -Not -Match '(?i)recommend'
+    }
+    It 'the default -Disclaimer is the section-3.4 constant VERBATIM, byte for byte' {
+        # -BeLike on a prefix would pass against a truncated or re-worded body, which is exactly the
+        # failure this locked-copy constant exists to prevent. Compare the whole string, case-exact,
+        # against the module's own single declaration -- and pin that this function does not carry a
+        # second copy of the text (the brief's one hard prohibition).
+        $expected = InModuleScope TargetLicense { $script:TargetLicenseDisclaimer }
+        (Get-TargetLicenseAggregate -Rows @()).Disclaimer | Should -BeExactly $expected
+        $src = Get-Content "$script:RepoRoot\modules\TargetLicense.psm1" -Raw
+        @([regex]::Matches($src, [regex]::Escape('$script:TargetLicenseDisclaimer ='))).Count | Should -Be 1
+    }
+    It 'X - Y == C + A to the cent, and every term >= 0, over a mixed cohort' {
+        $rows = @(
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='STANDARDPACK'; 'All Tags'='FRONTLINE'; 'Estimated Annual Savings (EUR)'='32.40' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE'; RealizedSavingsEUR=[decimal]32.40 }),
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'; 'All Tags'='E3_TO_E1'; 'Estimated Annual Savings (EUR)'='371.64' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='E3_TO_E1'; RealizedSavingsEUR=[decimal]371.64 }),
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'; 'All Tags'='E3_TO_E1'; 'Estimated Annual Savings (EUR)'='0' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }),   # unrealized -> Additional
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E5'; 'Uses Desktop Apps'='Yes'; 'No Desktop Apps'='No'; 'Teams: Team Chat'='200'; 'Teams Intensity'='High' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' })   # correctly-sized
+        ) | Where-Object { $_ }
+        $a = Get-TargetLicenseAggregate -Rows $rows
+        $a.OpportunityAnnualEUR | Should -Be ($a.CommittedAnnualEUR + $a.AdditionalAnnualEUR)   # cent-exact identity
+        $a.OpportunityAnnualEUR | Should -Be ($a.CurrentBaseAnnualEUR - $a.TargetBaseAnnualEUR)
+        $a.CurrentBaseAnnualEUR | Should -BeGreaterOrEqual ([decimal]0)
+        $a.TargetBaseAnnualEUR  | Should -BeGreaterOrEqual ([decimal]0)
+        $a.OpportunityAnnualEUR | Should -BeGreaterOrEqual ([decimal]0)
+        $a.CommittedAnnualEUR   | Should -BeGreaterOrEqual ([decimal]0)
+        $a.AdditionalAnnualEUR  | Should -BeGreaterOrEqual ([decimal]0)
+        $a.CommittedAnnualEUR   | Should -BeGreaterThan ([decimal]0)   # first two rows realized
+        $a.AdditionalAnnualEUR  | Should -BeGreaterThan ([decimal]0)   # third row unrealized
+        # Not merely self-consistent: the annual figures are the real monthly sums x 12, so a totalling
+        # bug that preserved the identity while scaling both sides would still fail here.
+        # X = 8.70 + 39.67 + 39.67 + 61.04 = 149.08/mo; Y = 3.68 + 9.09 + 9.09 + 61.04 = 82.90/mo.
+        $a.CurrentBaseAnnualEUR | Should -Be ([decimal]1788.96)
+        $a.TargetBaseAnnualEUR  | Should -Be ([decimal]994.80)
+        $a.OpportunityAnnualEUR | Should -Be ([decimal]794.16)
+        $a.Users.Count          | Should -Be 4
+    }
+    It 'counts + buckets: assessed/correctly-sized + excluded/not-assessed reconcile to the record count' {
+        $rows = @(
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E5'; 'Uses Desktop Apps'='Yes'; 'No Desktop Apps'='No'; 'Teams: Team Chat'='200'; 'Teams Intensity'='High' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }),   # correctly-sized
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Account Enabled'='False' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }),                                                                                     # excluded Disabled
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Missing Data Sources'='ActiveUserDetail' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' })                                                                     # not assessed (R3: real column vocabulary)
+        ) | Where-Object { $_ }
+        $a = Get-TargetLicenseAggregate -Rows $rows
+        ($a.AssessedCount + $a.ExcludedCount + $a.NotAssessedCount) | Should -Be $rows.Count
+        $a.AssessedCount       | Should -Be 1
+        $a.ExcludedCount       | Should -Be 1
+        $a.NotAssessedCount    | Should -Be 1
+        $a.CorrectlySizedCount | Should -Be 1
+        @($a.ExcludedBuckets | Where-Object { $_.Reason -eq 'Disabled' }).Count | Should -Be 1
+        @($a.NotAssessedBuckets).Count                                          | Should -BeGreaterOrEqual 1
+        # Every bucket carries a non-empty reason -- a blank row on the customer-facing tab reads as
+        # "we excluded someone and cannot say why".
+        foreach ($b in @($a.ExcludedBuckets) + @($a.NotAssessedBuckets)) { $b.Reason | Should -Not -BeNullOrEmpty }
+    }
+    It 'assigned semantic 1: a genuine no-change row is counted as CorrectlySized -- never as a "price inversion"' {
+        # The counter name is load-bearing. A row already at or below its target rung reaches the
+        # clamp with ClampReason 'inversion' BY CONSTRUCTION (raw delta 0, no add-back), so a counter
+        # labelled "price inversions" would report every validated no-change user as a pricing anomaly.
+        # Both halves asserted on one row so the trap stays visible.
+        $m = Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E5'; 'Uses Desktop Apps'='Yes'; 'No Desktop Apps'='No'; 'Teams: Team Chat'='200'; 'Teams Intensity'='High' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.ClampReason    | Should -Be 'inversion'
+        $m.CorrectlySized | Should -BeTrue
+        $a = Get-TargetLicenseAggregate -Rows @($m)
+        $a.CorrectlySizedCount     | Should -Be 1
+        $a.OffsetByComplianceCount | Should -Be 0      # 'inversion' is not the add-back bucket
+        $a.OpportunityAnnualEUR    | Should -Be ([decimal]0)
+    }
+    It 'mix table groups assessed users by (Tier,Teams,Family,TargetSku) with a friendly name' {
+        $rows = @(
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='STANDARDPACK'; 'All Tags'='FRONTLINE'; 'Estimated Annual Savings (EUR)'='32.40' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE'; RealizedSavingsEUR=[decimal]32.40 })
+        ) | Where-Object { $_ }
+        $a = Get-TargetLicenseAggregate -Rows $rows
+        @($a.MixRows).Count | Should -BeGreaterOrEqual 1
+        ($a.MixRows | Select-Object -First 1).TargetSkuFriendly | Should -Not -BeNullOrEmpty
+        ($a.MixRows | Select-Object -First 1).UserCount         | Should -BeGreaterOrEqual 1
+    }
+    It 'mix table: two users on the same rung collapse into ONE row, a third on another rung does not' {
+        # Grouping is the whole point of the table -- a per-user passthrough would satisfy a bare
+        # "Count >= 1" assertion, so the discriminating shape is asserted here instead.
+        $same1 = Build-TargetLicenseModel -UserRow (New-ARow @{ 'User Principal Name'='a@x.com'; 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $same2 = Build-TargetLicenseModel -UserRow (New-ARow @{ 'User Principal Name'='b@x.com'; 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $other = Build-TargetLicenseModel -UserRow (New-ARow @{ 'User Principal Name'='c@x.com'; 'Assigned Licenses'='STANDARDPACK' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $a = Get-TargetLicenseAggregate -Rows @($same1, $same2, $other)
+        @($a.MixRows).Count | Should -Be 2
+        $e1Row = @($a.MixRows | Where-Object { $_.TargetSku -eq 'STANDARDPACK' })
+        $e1Row.Count           | Should -Be 1
+        $e1Row[0].UserCount    | Should -Be 2
+        $e1Row[0].Tier         | Should -Be 'E1'
+        $e1Row[0].TeamsPosition| Should -Be 'WithTeams'
+        $e1Row[0].Family       | Should -Be 'Enterprise'
+        # 2 x STANDARDPACK at 8.70/mo = 208.80/yr of target spend on that rung.
+        $e1Row[0].TargetAnnualEUR | Should -Be ([decimal]208.80)
+        $e1Row[0].PriceUnconfirmed| Should -BeFalse
+    }
+    It 'ConsolidationLine fires when a D2 tag flags the row (IsD2Consolidation)' {
+        $rows = @(
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'; 'All Tags'='SUITE_INVERSION'; 'Estimated Annual Savings (EUR)'='120' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='SUITE_INVERSION'; RealizedSavingsEUR=[decimal]120 })
+        ) | Where-Object { $_ }
+        $a = Get-TargetLicenseAggregate -Rows $rows
+        $a.ConsolidationLine | Should -Not -Be ''
+        $a.ConsolidationLine | Should -Match '1 user'
+        # ... and stays silent when nothing is being consolidated (a line that always renders is not a
+        # signal). Same fixture minus the D2 tag.
+        $plain = Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        (Get-TargetLicenseAggregate -Rows @($plain)).ConsolidationLine | Should -Be ''
+    }
+    It 'ConsolidationLine counts only D2 users whose euros actually sit under Additional (fix wave 1)' {
+        # The rendered clause promises the reader that these users' "base downgrade candidates appear
+        # under Additional". A D2 tag is not exclusive: when it CO-OCCURS with a realizing tag the
+        # plan booked, the base slice is realized by that tag and buckets Committed while
+        # IsD2Consolidation stays true -- so a tag-presence count would point the customer at a bucket
+        # their money is not in. Both directions pinned on rows that differ ONLY in that respect.
+        $allCommitted = Build-TargetLicenseModel -UserRow (New-ARow @{
+            'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'
+            'All Tags'='E3_TO_E1; SUITE_INVERSION'; 'Estimated Annual Savings (EUR)'='371.64' }) `
+            -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='E3_TO_E1'; RealizedSavingsEUR=[decimal]371.64 }
+        $allCommitted.IsD2Consolidation | Should -BeTrue        # the D2 tag IS on the row ...
+        @($allCommitted.Slices | Where-Object { $_.Bucket -ne 'Committed' }).Count | Should -Be 0   # ... and every euro is Committed
+        (Get-TargetLicenseAggregate -Rows @($allCommitted)).ConsolidationLine | Should -Be ''
+
+        $additional = Build-TargetLicenseModel -UserRow (New-ARow @{
+            'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'
+            'All Tags'='SUITE_INVERSION'; 'Estimated Annual Savings (EUR)'='371.64' }) `
+            -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='SUITE_INVERSION'; RealizedSavingsEUR=[decimal]371.64 }
+        $additional.IsD2Consolidation | Should -BeTrue
+        @($additional.Slices | Where-Object { $_.Bucket -ne 'Committed' }).Count | Should -BeGreaterThan 0
+        $line = (Get-TargetLicenseAggregate -Rows @($additional)).ConsolidationLine
+        $line | Should -Not -Be ''
+        $line | Should -Match '1 user'
+        # And a cohort of both counts exactly the one the sentence is true about.
+        (Get-TargetLicenseAggregate -Rows @($allCommitted, $additional)).ConsolidationLine | Should -Match '^1 user'
+    }
+    It 'ConsolidationLine ignores a D2 row whose only non-Committed slice carries EUR 0.00 (final wave)' {
+        # The slice-aware count above still counted a row whose Additional bucket holds nothing to
+        # look at. A zero-amount Additional slice is a real shape, not a contrivance: Task 19 emits a
+        # TeamsUnbundle remainder of exactly 0 whenever the target's with-Teams and no-Teams
+        # spellings price the same, and the divergence split can leave one behind too. Telling that
+        # customer their downgrade candidates "appear under Additional" points them at an empty
+        # column -- the same false promise the fix-wave-1 count removed, one size smaller.
+        $row = Build-TargetLicenseModel -UserRow (New-ARow @{
+            'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'
+            'All Tags'='SUITE_INVERSION'; 'Estimated Annual Savings (EUR)'='371.64' }) `
+            -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='SUITE_INVERSION'; RealizedSavingsEUR=[decimal]371.64 }
+        # Positive control on the very same object: with money in the slice the line DOES fire, so
+        # the silence asserted below is the amount filter and not a broken fixture.
+        (Get-TargetLicenseAggregate -Rows @($row)).ConsolidationLine | Should -Match '^1 user'
+        # Re-price that slice at parity. Only ConsolidationLine is asserted afterwards -- the row's
+        # own X-Y=C+A identity is deliberately not, since the edit breaks it by construction.
+        foreach ($sl in @($row.Slices | Where-Object { $_.Bucket -ne 'Committed' })) { $sl.MonthlyEUR = [decimal]0 }
+        @($row.Slices | Where-Object { $_.Bucket -ne 'Committed' }).Count | Should -BeGreaterThan 0   # the slice is still there ...
+        (Get-TargetLicenseAggregate -Rows @($row)).ConsolidationLine | Should -Be ''                  # ... it just says nothing
+    }
+    It 'P4: an addback-offset row increments OffsetByComplianceCount and does NOT count as correctly-sized' {
+        # addback is near-unreachable at real prices -- force the retained add-on above the tier saving.
+        Mock -ModuleName TargetLicense Get-ComplianceNettingAddon {
+            @{ MonthlyAddon = [decimal]999; DepParts = @('Conditional Access (Entra ID P1)') }
+        }
+        $rows = @(
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'; 'Mailbox Size (MB)'='5000'; 'CA Policy Scope'='Require MFA' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' })
+        ) | Where-Object { $_ }
+        $a = Get-TargetLicenseAggregate -Rows $rows
+        $a.OffsetByComplianceCount | Should -Be 1
+        $a.CorrectlySizedCount     | Should -Be 0
+        $a.OpportunityAnnualEUR    | Should -Be ([decimal]0)   # the revert keeps it out of the money
+        # The addback clamp was the one branch class without the identity assertion.
+        $a.OpportunityAnnualEUR    | Should -Be ($a.CommittedAnnualEUR + $a.AdditionalAnnualEUR)
+    }
+    It 'assigned semantic 2: Y aggregates TargetBaseMonthlyEUR alone -- a price-guarded row contributes 0, not its unpriced components' {
+        # On a price-guarded row the components DO NOT sum to the authoritative figure: the model keeps
+        # the identified move in the display fields with TargetBaseListMonthlyEUR = 0 while reverting
+        # TargetBaseMonthlyEUR to current. Re-deriving Y as (list + add-on) would therefore read this
+        # user's target as EUR 0/mo and book their whole licence as opportunity. Forced by mocking the
+        # resolver AS SEEN INSIDE the module, filtered to this row's own target rung.
+        Mock -ModuleName TargetLicense Resolve-TargetBaseSku {
+            [pscustomobject]@{ TargetSku='DESKLESSPACK'; ListMonthlyEUR=[decimal]0; Priced=$false }
+        } -ParameterFilter { $Tier -eq 'F3' }
+        $m = Build-TargetLicenseModel -UserRow (New-ARow) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.PriceGuarded              | Should -BeTrue
+        $m.TargetBaseListMonthlyEUR  | Should -Be ([decimal]0)          # the component
+        $m.TargetBaseMonthlyEUR      | Should -Be ([decimal]8.70)       # the authoritative figure
+        $a = Get-TargetLicenseAggregate -Rows @($m)
+        $a.PriceGuardedCount    | Should -Be 1
+        $a.TargetBaseAnnualEUR  | Should -Be ([decimal]104.40)          # NOT 0 -- the component was not used
+        $a.OpportunityAnnualEUR | Should -Be ([decimal]0)
+        $a.OpportunityAnnualEUR | Should -Be ($a.CommittedAnnualEUR + $a.AdditionalAnnualEUR)
+        # Global Constraint 4: the move is still shown, under a "price unconfirmed" footnote -- a price
+        # is never invented. The mix row's own money comes from the SAME authoritative field as Y, so
+        # it reads 104.40 here and not the zeroed list component: a EUR 0.00 cell would be an invented
+        # figure that also contradicts the KPI printed beside it.
+        @($a.MixRows).Count                | Should -Be 1
+        $a.MixRows[0].PriceUnconfirmed     | Should -BeTrue
+        $a.MixRows[0].TargetAnnualEUR      | Should -Be ([decimal]104.40)
+        $a.MixRows[0].TargetAnnualEUR      | Should -Be $a.TargetBaseAnnualEUR
+    }
+    It 'assigned semantic 4: C and A are summed per SLICE, so a split row labelled Committed still discloses its Additional residual' {
+        # The trap: this row's Realization reads 'Committed' while 0.95/mo of it is a candidate nobody
+        # packaged (min-of-deltas caps the commit at the FRONTLINE_DOWNGRADE-implied F3 rung while the
+        # usage model targets F1). Summing C and A off the ROW's Realization would book the whole
+        # 5.97/mo as committed and silently overstate the sellable number.
+        $r = New-ARow @{
+            'Assigned Licenses'='STANDARDPACK'; 'Mailbox Size (MB)'='2'
+            'Exchange: Sent'='0'; 'Exchange: Received'='0'
+            'OneDrive: Files'='0'; 'OneDrive: Synced'='0'; 'OneDrive: Shared'='0'
+            'SharePoint: Files'='0'; 'SharePoint: Shared'='0'; 'SharePoint: Pages'='0'
+            'All Tags'='FRONTLINE_DOWNGRADE'; 'Estimated Annual Savings (EUR)'='43.32'
+        }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE_DOWNGRADE'; RealizedSavingsEUR=[decimal]43.32 }
+        $m.Realization     | Should -Be 'Committed'      # row level says Committed ...
+        @($m.Slices).Count | Should -Be 2                # ... but it split
+        $a = Get-TargetLicenseAggregate -Rows @($m)
+        $a.CommittedAnnualEUR   | Should -Be ([decimal]60.24)    # (8.70 - 3.68) x 12, the F3-implied cap
+        $a.AdditionalAnnualEUR  | Should -Be ([decimal]11.40)    # (3.68 - 2.73) x 12, the residual
+        $a.OpportunityAnnualEUR | Should -Be ([decimal]71.64)    # (8.70 - 2.73) x 12
+        $a.OpportunityAnnualEUR | Should -Be ($a.CommittedAnnualEUR + $a.AdditionalAnnualEUR)
+    }
+    It 'P7 compliance-lane disjointness: a 110 Compliance Cost + CA_COMPLIANCE tag never enters X-Y/C/A (spec 2.4)' {
+        # The model reads ONLY base monthly figures + slices; it never reads the 110-lane column
+        # 'Estimated Compliance Cost (EUR)'. So the base/add-back euros never double-book the 110
+        # Compliance Cost lane -- the real base right-size delta is booked alone.
+        # 'Mailbox Size (MB)'='5000' is load-bearing (see the fixture note): it is what puts this user
+        # on the E1 rung the E3_TO_E1 package implies, making the model figure and the packaged figure
+        # the SAME EUR 371.64 -- so a leak of the 500 EUR compliance lane could not hide in a rounding
+        # difference between two nearby rungs.
+        $rows = @(
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'; 'All Tags'='E3_TO_E1; CA_COMPLIANCE'; 'Estimated Annual Savings (EUR)'='371.64'; 'Estimated Compliance Cost (EUR)'='500' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='E3_TO_E1'; RealizedSavingsEUR=[decimal]371.64 })
+        ) | Where-Object { $_ }
+        $a = Get-TargetLicenseAggregate -Rows $rows
+        $a.OpportunityAnnualEUR | Should -Be ([decimal]371.64)                       # base delta only -- the 500 EUR 110 cost is excluded
+        $a.OpportunityAnnualEUR | Should -Be ($a.CommittedAnnualEUR + $a.AdditionalAnnualEUR)
+        $a.CommittedAnnualEUR   | Should -Be ([decimal]371.64)
+        $a.AdditionalAnnualEUR  | Should -Be ([decimal]0)
+    }
+    It 'accuracy fold: BlockedCount counts assessed rows a safety floor held at current, and they contribute 0 to X-Y' {
+        $rows = @(
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Litigation Hold'='Yes'; 'Missing Data Sources'='MailboxUsage' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' })
+        ) | Where-Object { $_ }
+        $a = Get-TargetLicenseAggregate -Rows $rows
+        $a.BlockedCount         | Should -Be 1
+        $a.AssessedCount        | Should -Be 1     # blocked is a HELD target, not a dropped user
+        $a.OpportunityAnnualEUR | Should -Be ([decimal]0)
+        $a.OpportunityAnnualEUR | Should -Be ($a.CommittedAnnualEUR + $a.AdditionalAnnualEUR)
+    }
+    It 'assigned semantic 6: BlockedCount reads Blocked, never BlockCodes -- a DISCLOSURE-only row is not blocked' {
+        # A3/A4 fire on a row that is NOT blocked (E5 -> E1 strips the Intune entitlement E5 provides),
+        # so BlockCodes is non-empty while the downgrade stands and books its full delta. Deriving
+        # "blocked" from a non-empty Codes array would report this user as held at current; deriving
+        # "no risks" from an EMPTY Codes array on a kept-current row is the same error mirrored.
+        $m = Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E5'; 'Mailbox Size (MB)'='40000'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        @($m.BlockCodes).Count | Should -BeGreaterThan 0
+        $m.Blocked             | Should -BeFalse
+        $a = Get-TargetLicenseAggregate -Rows @($m)
+        $a.BlockedCount         | Should -Be 0
+        $a.OpportunityAnnualEUR | Should -BeGreaterThan ([decimal]0)
+    }
+    It 'gap#3 FamilyLine (D4): a Business-base and an Enterprise-base user on a Mixed tenant derive per-user families and fire the line' {
+        $biz = Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPB' }) -SkuData $script:Sku -PlanContext @{ Family='Mixed'; BusinessTargetsFeasible=$true }
+        $ent = Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium' }) -SkuData $script:Sku -PlanContext @{ Family='Mixed' }
+        $biz.Family | Should -Be 'Business'
+        $ent.Family | Should -Be 'Enterprise'
+        $a = Get-TargetLicenseAggregate -Rows (@($biz, $ent) | Where-Object { $_ })
+        $a.FamilyLine | Should -Not -Be ''
+        $a.FamilyLine | Should -Match 'Business'
+        $a.FamilyLine | Should -Match 'Enterprise'
+        $a.FamilyLine | Should -Match 'user\(s\)'            # repo copy form, matching the sibling line
+        $a.FamilyLine | Should -Not -Match '--\s*,|,\s*,'    # no fragment from a blank family group
+        # ... and stays silent on a single-family cohort: "Mixed tenant" printed over one family would
+        # be a false statement about the customer's estate.
+        (Get-TargetLicenseAggregate -Rows @($ent)).FamilyLine | Should -Be ''
+        # A blank Family must not manufacture a second "family". SYNTHETIC BY NECESSITY: Build always
+        # resolves a family today (Enterprise or Business, never empty), so this degraded shape cannot
+        # be produced through it -- but the guard exists precisely for an input that has lost the
+        # field, and an unguarded join renders the bare fragment "Mixed tenant -- 1 , 1 Enterprise".
+        $blankFamily = [PSCustomObject]@{
+            UPN='blank@x.com'; Population='Assessed'; ExclusionReason=''; NotAssessedReason=''
+            Family=''; CurrentBaseSku='STANDARDPACK'; CurrentBaseMonthlyEUR=[decimal]8.70
+            TargetBaseSku='STANDARDPACK'; TargetTier='E1'; TargetTeams='WithTeams'
+            TargetBaseListMonthlyEUR=[decimal]8.70; ComplianceAddOnMonthlyEUR=[decimal]0
+            TargetBaseMonthlyEUR=[decimal]8.70
+            Clamped=$false; ClampReason=''; CorrectlySized=$false; PriceGuarded=$false
+            Blocked=$false; BlockCodes=[string[]]@(); Realization='None'; IsD2Consolidation=$false
+            Slices=@()
+        }
+        $mixedWithBlank = Get-TargetLicenseAggregate -Rows @($ent, $blankFamily)
+        $mixedWithBlank.FamilyLine | Should -Be ''
+    }
+    It 'multi-bucket cohort: reconciliation holds, buckets and mix rows are deterministically ordered, and the mix column totals to Y' {
+        # Every other It here leaves at most ONE entry per bucket, which never exercises the ordering
+        # or the multi-group sum at all. These rows are rendered on a customer tab by T3/T4, so an
+        # input-ordered table would reshuffle between two runs of the same tenant.
+        $rows = @(
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'User Principal Name'='d1@x.com'; 'Account Enabled'='False' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }),
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'User Principal Name'='d2@x.com'; 'Account Enabled'='False' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }),
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'User Principal Name'='s1@x.com'; 'Mailbox Type'='SharedMailbox' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }),
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'User Principal Name'='r1@x.com'; 'Mailbox Type'='RoomMailbox' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }),
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'User Principal Name'='n1@x.com'; 'Missing Data Sources'='ActiveUserDetail' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }),
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'User Principal Name'='n2@x.com'; 'Assigned Licenses'='VISIOCLIENT' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }),
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'User Principal Name'='a1@x.com'; 'Assigned Licenses'='SPB' }) -SkuData $script:Sku -PlanContext @{ Family='Mixed'; BusinessTargetsFeasible=$true }),
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'User Principal Name'='a2@x.com'; 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000' }) -SkuData $script:Sku -PlanContext @{ Family='Mixed' }),
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'User Principal Name'='a3@x.com'; 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000' }) -SkuData $script:Sku -PlanContext @{ Family='Mixed' })
+        ) | Where-Object { $_ }
+        $a = Get-TargetLicenseAggregate -Rows $rows
+        # Users is what Task 23 attaches and both renderers iterate, so it must carry every record
+        # and nothing else -- the reconciliation below partitions exactly this collection.
+        @($a.Users).Count | Should -Be $rows.Count
+        ($a.AssessedCount + $a.ExcludedCount + $a.NotAssessedCount) | Should -Be $rows.Count
+        $a.AssessedCount | Should -Be 3
+        $a.ExcludedCount | Should -Be 4
+        # Ordering: biggest bucket first, reason as the tie-break -- a total order either way round.
+        @($a.ExcludedBuckets).Count      | Should -Be 3
+        $a.ExcludedBuckets[0].Reason     | Should -Be 'Disabled'          # count 2 outranks the two 1s
+        $a.ExcludedBuckets[0].Count      | Should -Be 2
+        $a.ExcludedBuckets[1].Reason     | Should -Be 'Room/equipment'    # 1 = 1, so alphabetical
+        $a.ExcludedBuckets[2].Reason     | Should -Be 'Shared mailbox'
+        @($a.NotAssessedBuckets).Count   | Should -Be 2
+        @($a.MixRows).Count              | Should -Be 2
+        $a.MixRows[0].UserCount          | Should -Be 2                   # 2-user rung ahead of the 1-user rung
+        $a.MixRows[1].UserCount          | Should -Be 1
+        # The mix column and Y are the SAME money seen two ways (both read TargetBaseMonthlyEUR), so
+        # they must agree to the cent -- otherwise the tab's table contradicts its own KPI.
+        $mixTotal = [decimal]0
+        foreach ($m in @($a.MixRows)) { $mixTotal += [decimal]$m.TargetAnnualEUR }
+        $mixTotal | Should -Be $a.TargetBaseAnnualEUR
+        $a.OpportunityAnnualEUR | Should -Be ($a.CommittedAnnualEUR + $a.AdditionalAnnualEUR)
+    }
+    It 'a $null element is rejected AT THE BINDER, so the caller must drop Build non-records first (Task 23 hand-off)' {
+        # MEASURED, not assumed, and it surprised this task's own first draft. PowerShell's
+        # [Parameter(Mandatory)] applies an implicit not-null check to a collection parameter's
+        # ELEMENTS as well as to the argument itself, so an [object[]] carrying a $null never reaches
+        # the function body -- the body's own null-drop is belt-and-braces behind this, not the
+        # primary guard. That matters downstream: Build-TargetLicenseModel returns $null for a truly
+        # unlicensed user, and `$rows = foreach ($u in $users) { Build-TargetLicenseModel ... }`
+        # collects those nulls, so the wiring MUST filter (`| Where-Object { $_ }`) before calling.
+        # Pinned so the constraint fails loudly here rather than mid-run on a real tenant.
+        $withNull = @((Build-TargetLicenseModel -UserRow (New-ARow) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' })) + @($null)
+        @($withNull).Count | Should -Be 2      # the array really does carry the $null
+        # Matched on the error ID, not the message: the binder's wording is localized, so an English
+        # '*null*' pattern would fail this test on a non-English host for no real reason.
+        { Get-TargetLicenseAggregate -Rows $withNull } |
+            Should -Throw -ErrorId 'ParameterArgumentValidationErrorNullNotAllowed,Get-TargetLicenseAggregate'
+        # ... and the filtered form the wiring is required to pass binds and answers normally.
+        { Get-TargetLicenseAggregate -Rows (@($withNull | Where-Object { $_ })) } | Should -Not -Throw
+    }
+    It 'every customer-facing string is ASCII, advisory, and free of "recommend"' {
+        # The mix labels and the two lines land on a customer tab, so they carry the repo's prose rules
+        # (no directive verb, no byte above 0x7F, '--' not an em-dash, 'EUR' not a currency glyph).
+        $biz = Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPB' }) -SkuData $script:Sku -PlanContext @{ Family='Mixed'; BusinessTargetsFeasible=$true }
+        $d2  = Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Teams: Team Chat'='40'; 'All Tags'='SUITE_INVERSION'; 'Estimated Annual Savings (EUR)'='120' }) -SkuData $script:Sku -PlanContext @{ Family='Mixed'; RealizedSavingsTag='SUITE_INVERSION'; RealizedSavingsEUR=[decimal]120 }
+        $a = Get-TargetLicenseAggregate -Rows @($biz, $d2)
+        $strings = @($a.Disclaimer, $a.FamilyLine, $a.ConsolidationLine, $a.MoneyBasis) +
+                   @($a.MixRows | ForEach-Object { $_.TargetSkuFriendly; $_.Tier; $_.TeamsPosition; $_.Family })
+        $a.FamilyLine        | Should -Not -Be ''    # the sweep must have real prose to sweep
+        $a.ConsolidationLine | Should -Not -Be ''
+        foreach ($s in $strings) {
+            $s | Should -Not -Match '(?i)recommend'
+            $s | Should -Not -Match '[^\x00-\x7F]' -Because "customer-facing string must be ASCII: $s"
+        }
+    }
+}

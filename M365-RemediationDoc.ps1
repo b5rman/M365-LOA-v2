@@ -113,12 +113,18 @@ if (-not $CustomerName) {
 }
 
 # ── Load RemediationEngine and build plan ─────────────────────────────────────
+Import-Module "$PSScriptRoot\modules\Helpers.psm1" -Force
 Import-Module "$PSScriptRoot\modules\RemediationEngine.psm1" -Force
 
 $actionsPath = Join-Path $PSScriptRoot 'remediation\RemediationActions.json'
 $actionData  = Import-RemediationActions -Path $actionsPath
 $config      = Get-EngagementConfig -ScriptRoot $PSScriptRoot
-$plan        = Build-RemediationPlan -UserRows $userRows -SkuRows $skuRows -ActionData $actionData -Config $config
+# ORDER IS LOAD-BEARING -- see the identical block in M365-RemediationPlan.ps1: Initialize-SkuData
+# populates the Helpers module-scope price state the engine's target-license pass reads, and Helpers
+# must be imported before RemediationEngine so TargetLicense's dependency guard binds to THIS
+# initialized instance instead of nesting a fresh empty one (every price would read 0).
+$skuData     = Initialize-SkuData -ScriptRoot $PSScriptRoot -WarningAction SilentlyContinue
+$plan        = Build-RemediationPlan -UserRows $userRows -SkuRows $skuRows -ActionData $actionData -Config $config -SkuData $skuData
 
 # ── Format report date from run timestamp ─────────────────────────────────────
 $reportDate = $runStamp
@@ -156,8 +162,12 @@ foreach ($phase in @($plan.Phases)) {
 
 $strippedCompliance = @(Remove-UsersFromPackages -Packages @($plan.ComplianceLane))
 
-# Build-RemediationPlan always returns all four keys (Phases, ComplianceLane, Unplanned, Totals)
-# -- see modules/RemediationEngine.psm1 return block. Trust the contract; no ContainsKey guards needed.
+# Build-RemediationPlan always returns Phases, ComplianceLane, Unplanned and Totals -- see
+# modules/RemediationEngine.psm1 return block. Trust the contract; no ContainsKey guards needed.
+# Its 5th key, TargetLicense (the base-licence-only view), is deliberately NOT carried into this
+# payload: the proposal document renders package-level tables, and the docx section that consumes
+# the base-licence view lands with T4. Adding it here would only ship per-user identities into the
+# JSON for nothing to read.
 $strippedPlan = @{
     Phases         = $strippedPhases
     ComplianceLane = $strippedCompliance
