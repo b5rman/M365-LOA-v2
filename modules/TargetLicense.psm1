@@ -10,6 +10,23 @@ if (-not (Get-Command Get-SkuMonthlyPrice -ErrorAction SilentlyContinue)) {
     Import-Module "$PSScriptRoot\Helpers.psm1" -DisableNameChecking
 }
 
+# -- Realizing-tag sets (spec 3.2). A base slice can be realized by a ladder-down tag OR the
+# off-ladder EXO tag; the Teams slice only by TEAMS_UNBUNDLING; a collapsed slice by their union.
+# Realization map (accuracy-fold item D1): when 081 lands (assessment-bundle), add
+# FRONTLINE_DOWNGRADE to $script:TL_BaseTierTags and $script:TL_TagImpliedTier (-> 'F3'). No other
+# realization-map change is outstanding -- the ideas file's table is stale and would REGRESS
+# E3_TO_BP and F3_TO_F1, both already live below. Do not copy it.
+#
+# TASK 19 DISCLOSURE (verified, not assumed): 081-BusinessToFrontline.ps1 HAS already landed on
+# master (PR #111) and emits FRONTLINE_DOWNGRADE today -- so the "when 081 lands" trigger above is
+# already met. It is deliberately NOT applied here: the same note pairs the tag with a
+# $script:TL_TagImpliedTier entry, and that map is Task 20's to create. Adding the tag to the base
+# set alone would let a FRONTLINE_DOWNGRADE row realize a base slice with no tier check at all --
+# a money-affecting half-change. Task 20 must add BOTH together.
+$script:TL_BaseTierTags = @('E3_TO_E1','E1_TO_BASIC','E3_TO_BP','BIZ_DOWNGRADE','F3_TO_F1','FRONTLINE','FRONTLINE_RESCUE')
+$script:TL_TeamsTags    = @('TEAMS_UNBUNDLING')
+$script:TL_OffLadderTags= @('EXO_ONLY_DOWNGRADE')
+
 # Section-3.4 locked copy (ASCII: '--' for dashes, 'EUR' currency word, no smart quotes).
 # Defined ONCE here; Get-TargetLicenseAggregate (T2b) references this constant, never redeclares it.
 $script:TargetLicenseDisclaimer = 'Base-license view only. Figures on this tab are the cost of each user''s primary base suite (or base Exchange), not the full license stack. Do not add these totals to the plan''s Optimization Potential -- that total already includes add-on reclaims, account removals, pool waste, and many of the same base moves under Committed. Committed = base moves this plan already packages; Additional = usage-based base candidates not yet in a package (review before acting).'
@@ -877,6 +894,59 @@ function Get-TargetComplianceAddon {
         Review     = [bool]$review
         Notes      = ($notes -join ' ')
     }
+}
+
+# One TargetLicenseSlice. Built UNREALIZED in the 'Additional' bucket by contract: Build (Task 21)
+# stamps realization afterwards, so a slice born Realized would leave that pass nothing to overturn.
+function New-TLSlice {
+    param([string]$Kind, [string]$FromSku, [string]$ToSku, [decimal]$MonthlyEUR, [string[]]$RealizingTags)
+    [PSCustomObject]@{
+        Kind = $Kind; FromSku = $FromSku; ToSku = $ToSku
+        MonthlyEUR = [decimal]$MonthlyEUR
+        Realized = $false; RealizingTags = [string[]]$RealizingTags; Bucket = 'Additional'
+    }
+}
+
+# Section 3.1 -- splits the post-clamp base delta into a base-tier slice plus, only on a
+# WithTeams -> NoTeams move, a Teams-unbundle slice. The compliance add-back folds into the BASE
+# slice only: it is the tier change that strips the bundled CA/MDO capability, never the Teams
+# position, so charging it against the Teams slice would misattribute the cost and could drive that
+# slice negative on its own.
+#
+# Global Constraints 6/7 hold here by construction, not by hope:
+#   base + teams = (cur - inter - addon) + (inter - list) = cur - list - addon = the post-clamp total,
+# so the surviving slices always sum to the amount they decompose, to the cent. Every emitted
+# MonthlyEUR is >= 0 -- the two-slice path is gated on both raw slices being non-negative, and every
+# other path emits the clamped total itself.
+#
+# RETURN FORM (measured, not assumed): plain `@()`, deliberately NOT the repo's leading-comma idiom.
+# A `,$array` return NESTS under an `@()`-wrapping consumer (probed: @(f) where f returns ,@(a,b)
+# yields Count 1 holding an Object[]) and, worse, turns the empty case into Count 1. Callers --
+# including Tasks 20/21 -- must therefore `@()`-wrap, since a single-slice result unrolls to a bare
+# object on assignment.
+function Get-DeltaSlices {
+    param([PSCustomObject]$Current, [PSCustomObject]$Target, [decimal]$AddOnMonthly)
+    $rawTotal  = [decimal]$Current.MonthlyEUR - ([decimal]$Target.ListMonthlyEUR + [decimal]$AddOnMonthly)
+    $postClamp = [Math]::Max([decimal]0, $rawTotal)
+    if ($postClamp -le [decimal]0) { return @() }
+
+    $baseRealizers = @($script:TL_BaseTierTags + $script:TL_OffLadderTags)
+    $unbundle = ($Current.Teams -eq 'WithTeams' -and $Target.Teams -eq 'NoTeams')
+    if (-not $unbundle) {
+        return @( New-TLSlice -Kind 'BaseTier' -FromSku $Current.BaseSku -ToSku $Target.TargetSku -MonthlyEUR $postClamp -RealizingTags $baseRealizers )
+    }
+
+    $baseSliceRaw  = [decimal]$Current.MonthlyEUR - ([decimal]$Target.IntermediateWithTeamsMonthlyEUR + [decimal]$AddOnMonthly)
+    $teamsSliceRaw = [decimal]$Target.IntermediateWithTeamsMonthlyEUR - [decimal]$Target.ListMonthlyEUR
+    if ($baseSliceRaw -lt [decimal]0 -or $teamsSliceRaw -lt [decimal]0) {
+        # Negative-slice collapse (spec 3.1): one un-decomposed slice, union realizing set.
+        $union = @($script:TL_BaseTierTags + $script:TL_TeamsTags + $script:TL_OffLadderTags) | Select-Object -Unique
+        return @( New-TLSlice -Kind 'Collapsed' -FromSku $Current.BaseSku -ToSku $Target.TargetSku -MonthlyEUR $postClamp -RealizingTags $union )
+    }
+    return @(
+        New-TLSlice -Kind 'BaseTier'      -FromSku $Current.BaseSku -ToSku $Target.IntermediateWithTeamsSku -MonthlyEUR $baseSliceRaw  -RealizingTags $baseRealizers
+        New-TLSlice -Kind 'TeamsUnbundle' -FromSku $Target.IntermediateWithTeamsSku -ToSku $Target.TargetSku -MonthlyEUR $teamsSliceRaw -RealizingTags $script:TL_TeamsTags
+    )
 }
 
 Export-ModuleMember -Function @()

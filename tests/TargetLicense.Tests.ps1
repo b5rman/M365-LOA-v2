@@ -1344,3 +1344,123 @@ Describe 'Get-TargetComplianceAddon (directional net -- spec 2.4)' {
         $r.Parts      | Should -Contain 'Conditional Access (Entra ID P1)'
     }
 }
+
+Describe 'Get-DeltaSlices (decomposition + negative-slice collapse -- spec 3.1)' {
+    # HARNESS NOTE (third sighting of the same class -- see the two Describes above): the brief wrapped
+    # this body in a single block-level `InModuleScope TargetLicense { ... }`, which resolves the module
+    # during Pester's DISCOVERY phase (before the file's BeforeAll import) and contributes ZERO tests.
+    # Restructured onto the per-It idiom; assertions byte-preserved. No fixture helper is needed here --
+    # this function is pure arithmetic over two literal PSCustomObjects, so each It builds its own
+    # inside the module scope with nothing to marshal across the boundary.
+    It 'no Teams unbundle (WithTeams->WithTeams) yields ONE base-tier slice = whole delta' {
+        InModuleScope TargetLicense {
+            $cur = [PSCustomObject]@{ BaseSku='SPE_E3'; Tier='E3'; Teams='WithTeams'; MonthlyEUR=[decimal]39.67 }
+            $tgt = [PSCustomObject]@{ TargetSku='STANDARDPACK'; Tier='E1'; Teams='WithTeams'; ListMonthlyEUR=[decimal]8.70; IntermediateWithTeamsSku='STANDARDPACK'; IntermediateWithTeamsMonthlyEUR=[decimal]8.70 }
+            $s = @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]0))
+            $s.Count           | Should -Be 1
+            $s[0].Kind         | Should -Be 'BaseTier'
+            $s[0].MonthlyEUR   | Should -Be ([decimal]30.97)
+            $s[0].RealizingTags| Should -Contain 'E3_TO_E1'
+        }
+    }
+    It 'both slices non-negative -> two slices (BaseTier + TeamsUnbundle) summing to the delta' {
+        InModuleScope TargetLicense {
+            # E3 WithTeams (27.58) -> E1 NoTeams (5.88); intermediate = E1 WithTeams (8.70).
+            $cur = [PSCustomObject]@{ BaseSku='ENTERPRISEPACK'; Tier='E3'; Teams='WithTeams'; MonthlyEUR=[decimal]27.58 }
+            $tgt = [PSCustomObject]@{ TargetSku='Office_365_E1_(no_Teams)'; Tier='E1'; Teams='NoTeams'; ListMonthlyEUR=[decimal]5.88; IntermediateWithTeamsSku='STANDARDPACK'; IntermediateWithTeamsMonthlyEUR=[decimal]8.70 }
+            $s = @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]0))
+            $s.Count | Should -Be 2
+            ($s | Where-Object Kind -eq 'BaseTier').MonthlyEUR      | Should -Be ([decimal]18.88)  # 27.58 - 8.70
+            ($s | Where-Object Kind -eq 'TeamsUnbundle').MonthlyEUR | Should -Be ([decimal]2.82)   # 8.70 - 5.88
+            (($s | Measure-Object -Property MonthlyEUR -Sum).Sum)  | Should -Be ([decimal]21.70)  # 27.58 - 5.88
+        }
+    }
+    It 'A1 flagship: a NEGATIVE Teams slice collapses to ONE slice = post-clamp total with union realizing tags' {
+        InModuleScope TargetLicense {
+            # STANDARDPACK (E1 WithTeams 8.70) -> Office_365_F3_EEA_(no_Teams) 6.00; intermediate F3 WithTeams = DESKLESSPACK 3.68.
+            $cur = [PSCustomObject]@{ BaseSku='STANDARDPACK'; Tier='E1'; Teams='WithTeams'; MonthlyEUR=[decimal]8.70 }
+            $tgt = [PSCustomObject]@{ TargetSku='Office_365_F3_EEA_(no_Teams)'; Tier='F3'; Teams='NoTeams'; ListMonthlyEUR=[decimal]6.00; IntermediateWithTeamsSku='DESKLESSPACK'; IntermediateWithTeamsMonthlyEUR=[decimal]3.68 }
+            $s = @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]0))
+            $s.Count            | Should -Be 1
+            $s[0].Kind          | Should -Be 'Collapsed'
+            $s[0].MonthlyEUR    | Should -Be ([decimal]2.70)
+            $s[0].RealizingTags | Should -Contain 'TEAMS_UNBUNDLING'
+            $s[0].RealizingTags | Should -Contain 'FRONTLINE'
+        }
+    }
+    It 'post-clamp delta <= 0 (inversion) returns NO slices' {
+        InModuleScope TargetLicense {
+            # Office_365_E1_(no_Teams) 5.88 -> Office_365_F3_EEA_(no_Teams) 6.00 (raw -0.12).
+            $cur = [PSCustomObject]@{ BaseSku='Office_365_E1_(no_Teams)'; Tier='E1'; Teams='NoTeams'; MonthlyEUR=[decimal]5.88 }
+            $tgt = [PSCustomObject]@{ TargetSku='Office_365_F3_EEA_(no_Teams)'; Tier='F3'; Teams='NoTeams'; ListMonthlyEUR=[decimal]6.00; IntermediateWithTeamsSku='Office_365_F3_EEA_(no_Teams)'; IntermediateWithTeamsMonthlyEUR=[decimal]6.00 }
+            @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]0)).Count | Should -Be 0
+        }
+    }
+    It 'compliance add-back folds into the base-tier slice only' {
+        InModuleScope TargetLicense {
+            $cur = [PSCustomObject]@{ BaseSku='SPE_E3'; Tier='E3'; Teams='WithTeams'; MonthlyEUR=[decimal]39.67 }
+            $tgt = [PSCustomObject]@{ TargetSku='STANDARDPACK'; Tier='E1'; Teams='WithTeams'; ListMonthlyEUR=[decimal]8.70; IntermediateWithTeamsSku='STANDARDPACK'; IntermediateWithTeamsMonthlyEUR=[decimal]8.70 }
+            $s = @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]6.10))  # e.g. AAD_PREMIUM add-back
+            $s.Count         | Should -Be 1
+            $s[0].MonthlyEUR | Should -Be ([decimal]24.87)  # 39.67 - (8.70 + 6.10)
+        }
+    }
+    It 'never emits a negative-amount slice' {
+        InModuleScope TargetLicense {
+            $cur = [PSCustomObject]@{ BaseSku='STANDARDPACK'; Tier='E1'; Teams='WithTeams'; MonthlyEUR=[decimal]8.70 }
+            $tgt = [PSCustomObject]@{ TargetSku='Office_365_F3_EEA_(no_Teams)'; Tier='F3'; Teams='NoTeams'; ListMonthlyEUR=[decimal]6.00; IntermediateWithTeamsSku='DESKLESSPACK'; IntermediateWithTeamsMonthlyEUR=[decimal]3.68 }
+            foreach ($sl in @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]0))) { $sl.MonthlyEUR | Should -BeGreaterOrEqual ([decimal]0) }
+        }
+    }
+
+    # -- Self-review additions (checklist: "sum of surviving slices == the clamped total it
+    # decomposes -- to the cent -- pin it"). The brief pins that identity on the two-slice path only;
+    # these two pin it on the OTHER path that can decompose (collapse) and on the construction-time
+    # contract Tasks 20/21 consume. Both are money-load-bearing: Global Constraint 6 requires
+    # X - Y = C + A by construction, which only holds if the slices a user contributes sum to that
+    # user's own clamped delta on EVERY path.
+    It 'a COLLAPSED slice still sums to the post-clamp total to the cent (never the un-collapsed 5.02 base slice)' {
+        InModuleScope TargetLicense {
+            # Discriminating by construction: the collapse case's base slice alone prices 5.02 while the
+            # honest post-clamp total is 2.70. Emitting the decomposed base slice instead of the collapsed
+            # total would OVERSTATE this user's contribution to X - Y by 2.32/mo -- so this pin fails on
+            # exactly the bug the collapse exists to prevent.
+            $cur = [PSCustomObject]@{ BaseSku='STANDARDPACK'; Tier='E1'; Teams='WithTeams'; MonthlyEUR=[decimal]8.70 }
+            $tgt = [PSCustomObject]@{ TargetSku='Office_365_F3_EEA_(no_Teams)'; Tier='F3'; Teams='NoTeams'; ListMonthlyEUR=[decimal]6.00; IntermediateWithTeamsSku='DESKLESSPACK'; IntermediateWithTeamsMonthlyEUR=[decimal]3.68 }
+            $s = @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]0))
+            (($s | Measure-Object -Property MonthlyEUR -Sum).Sum) | Should -Be ([decimal]2.70)
+        }
+    }
+    It 'on a TWO-slice move the add-back lands on the base slice only -- the Teams slice is untouched' {
+        InModuleScope TargetLicense {
+            # The brief's "folds into the base-tier slice only" pin runs on the single-slice path, where
+            # there is no other slice to fold into -- so it cannot catch a misfold. This one can: with
+            # both slices present, charging the 2.00 add-back to the Teams slice (or splitting it) leaves
+            # the SUM correct while moving euros between slices, and Task 20 realizes the two slices off
+            # DIFFERENT tag sets -- so a misfold silently reclassifies real money between Committed and
+            # Additional. The tier change is what strips the bundled CA/MDO capability, never the Teams
+            # position, so the base slice is the only honest home for it.
+            $cur = [PSCustomObject]@{ BaseSku='ENTERPRISEPACK'; Tier='E3'; Teams='WithTeams'; MonthlyEUR=[decimal]27.58 }
+            $tgt = [PSCustomObject]@{ TargetSku='Office_365_E1_(no_Teams)'; Tier='E1'; Teams='NoTeams'; ListMonthlyEUR=[decimal]5.88; IntermediateWithTeamsSku='STANDARDPACK'; IntermediateWithTeamsMonthlyEUR=[decimal]8.70 }
+            $s = @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]2.00))
+            $s.Count | Should -Be 2
+            ($s | Where-Object Kind -eq 'BaseTier').MonthlyEUR      | Should -Be ([decimal]16.88)  # 27.58 - (8.70 + 2.00)
+            ($s | Where-Object Kind -eq 'TeamsUnbundle').MonthlyEUR | Should -Be ([decimal]2.82)   # 8.70 - 5.88, add-back free
+            (($s | Measure-Object -Property MonthlyEUR -Sum).Sum)   | Should -Be ([decimal]19.70)  # 27.58 - 5.88 - 2.00
+        }
+    }
+    It 'every slice is built UNREALIZED in the Additional bucket -- realization is stamped later by Build' {
+        InModuleScope TargetLicense {
+            # Task 20/21 contract. If a slice were ever born Realized, Build's stamping pass would have
+            # nothing to overturn and the whole user's delta would land in Committed unread.
+            $cur = [PSCustomObject]@{ BaseSku='ENTERPRISEPACK'; Tier='E3'; Teams='WithTeams'; MonthlyEUR=[decimal]27.58 }
+            $tgt = [PSCustomObject]@{ TargetSku='Office_365_E1_(no_Teams)'; Tier='E1'; Teams='NoTeams'; ListMonthlyEUR=[decimal]5.88; IntermediateWithTeamsSku='STANDARDPACK'; IntermediateWithTeamsMonthlyEUR=[decimal]8.70 }
+            foreach ($sl in @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]0))) {
+                $sl.Realized | Should -BeFalse
+                $sl.Bucket   | Should -Be 'Additional'
+                $sl.FromSku  | Should -Not -BeNullOrEmpty
+                $sl.ToSku    | Should -Not -BeNullOrEmpty
+            }
+        }
+    }
+}
