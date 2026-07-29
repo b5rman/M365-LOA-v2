@@ -266,6 +266,12 @@ BeforeAll {
     #   * a bottom-rung row   -> CorrectlySizedCount 1, and a mix rung whose target cost IS
     #                            that user's current cost (delta 0), which is exactly why a
     #                            per-rung euro figure must not be labelled a delta.
+    #   * a litigation-hold row -> BlockedCount 1: a lower rung its usage supports, WITHHELD by a
+    #                            safety floor. Its mix rung is pixel-identical to the validated one
+    #                            above (target == current, MoverCount 0, delta 0), which is the whole
+    #                            reason the tab has to name the blocked cohort and qualify the rung.
+    # It is also the MULTI-RUNG fixture (3 rungs), so a sum-across-rungs invariant asserted against
+    # it cannot pass on a single term.
     function script:New-RightsizingCohortFixtureRun {
         param([string]$Folder, [string]$Ts = '20990101_000000')
         New-Item -ItemType Directory -Path $Folder -Force | Out-Null
@@ -286,6 +292,12 @@ BeforeAll {
                 'Missing Data Sources' = 'ActiveUserDetail;M365AppPlatform'
                 'All Tags' = 'USAGE_OBSERVATION'; 'Estimated Annual Savings (EUR)' = '0'
                 'Assessment' = 'Usage reports did not cover this account.'
+            })
+            (New-RsRow @{
+                'User Principal Name' = 'held@contoso.com'; 'Display Name' = 'Held Back'; 'Department' = 'Legal'
+                'Litigation Hold' = 'True'
+                'All Tags' = 'USAGE_OBSERVATION'; 'Estimated Annual Savings (EUR)' = '0'
+                'Assessment' = 'A lower rung fits the usage but the hold withholds it.'
             })
             (New-RsRow @{
                 'User Principal Name' = 'lowest@contoso.com'; 'Display Name' = 'Lowest Rung'; 'Department' = 'Retail'
@@ -1018,6 +1030,21 @@ Describe 'M365-RemediationPlan.ps1 -- share-safe demo export (DR-012, decision D
             foreach ($n in $tlNames) {
                 $tlAllowed | Should -Contain $n -Because "TargetLicense.$n is emitted into BOTH the real and the share-safe demo file; if it can carry identity it must be stripped alongside Users[], and if it cannot, add it to this allow-list"
             }
+            # NESTED allow-list (T3 Task 25). The name sweep above is TOP-LEVEL only, so it cannot
+            # see inside MixRows -- and MixRows is the array that grows: it already gained MoverCount
+            # and DeltaAnnualEUR this task. A per-rung field that named users (SampleUpns, a
+            # "biggest mover" line, an interpolated evidence string) would ship into the share-safe
+            # demo file with the outer guard still green. Same rule as above: if it can carry
+            # identity it must be stripped, and if it cannot, add it here deliberately.
+            $mixAllowed = @(
+                'DeltaAnnualEUR','Family','MoverCount','PriceUnconfirmed','TargetAnnualEUR',
+                'TargetSku','TargetSkuFriendly','TeamsPosition','Tier','UserCount'
+            )
+            $mixRows = @($payload.TargetLicense.MixRows)
+            @($mixRows).Count | Should -BeGreaterThan 0 -Because 'a payload with no mix rows would make the nested sweep vacuous'
+            foreach ($mn in @($mixRows[0].PSObject.Properties.Name)) {
+                $mixAllowed | Should -Contain $mn -Because "TargetLicense.MixRows[].$mn ships into the share-safe demo file and the top-level allow-list cannot see it"
+            }
             # ... and the four legacy keys the renderer DOES consume are still all there, so a
             # future strip cannot pass this test by emitting an empty payload.
             foreach ($k in @('Phases','ComplianceLane','Unplanned','Totals')) { $keys | Should -Contain $k }
@@ -1536,9 +1563,54 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab aggregate' {
         $script:rsFn | Should -Match 'fmtEur\(opp\)'
         # ... and the per-rung deltas really do total that headline -- the engine's free invariant,
         # observed here through the SHIPPED payload rather than trusted from the module's own tests.
+        # Asserted against the MULTI-RUNG cohort fixture: the assessed-only fixture has a single mix
+        # rung, so its sum is one term and the assertion could not fail there.
+        @($script:tlCohort.MixRows).Count | Should -BeGreaterThan 1
         $sum = 0.0
-        foreach ($r in @($script:tlPlan.MixRows)) { $sum += [double]$r.DeltaAnnualEUR }
-        [math]::Abs($sum - [double]$script:tlPlan.OpportunityAnnualEUR) | Should -BeLessThan 0.01
+        foreach ($r in @($script:tlCohort.MixRows)) { $sum += [double]$r.DeltaAnnualEUR }
+        [math]::Abs($sum - [double]$script:tlCohort.OpportunityAnnualEUR) | Should -BeLessThan 0.01
+        [double]$script:tlCohort.OpportunityAnnualEUR | Should -BeGreaterThan 0
+    }
+
+    It 'Names the blocked and compliance-offset cohorts, so the assessed population adds up' {
+        # THE DEFECT: assessed = candidates + correctly-sized + blocked + compliance-offset, and the
+        # tab named only the first two. On a hold-heavy tenant most of the assessed population would
+        # appear in no cohort at all -- while their rung sat in the mix table looking endorsed.
+        # Non-vacuity from the payload: the cohort fixture really carries a blocked user, and their
+        # rung really is indistinguishable from the validated one.
+        [int]$script:tlCohort.BlockedCount        | Should -BeGreaterThan 0
+        [int]$script:tlCohort.CorrectlySizedCount | Should -BeGreaterThan 0
+        $held = @($script:tlCohort.MixRows | Where-Object { [int]$_.MoverCount -eq 0 })
+        @($held).Count | Should -BeGreaterThan 1 -Because 'the blocked rung and the validated rung are the same shape -- that is the defect'
+        # ... and the four states really do partition the assessed population.
+        $movers = 0; foreach ($r in @($script:tlCohort.MixRows)) { $movers += [int]$r.MoverCount }
+        ($movers + [int]$script:tlCohort.CorrectlySizedCount + [int]$script:tlCohort.BlockedCount +
+            [int]$script:tlCohort.OffsetByComplianceCount) | Should -Be ([int]$script:tlCohort.AssessedCount)
+        # RENDER: both cohort lines exist, read off the payload counts, and are SPLICED.
+        $script:rsFn | Should -Match 'tl\.BlockedCount'
+        $script:rsFn | Should -Match 'tl\.OffsetByComplianceCount'
+        $script:rsFn | Should -Match 'withheld by a safety floor'
+        $script:rsFn | Should -Match 'not cost-effective once the compliance add-ons'
+        $script:rsFn | Should -Match "if \(bl > 0\)"
+        $script:rsFn | Should -Match "if \(ob > 0\)"
+        # the candidate total is on the page too, so a reader can add the four up
+        $script:rsFn | Should -Match '\+ rsMoverTotal \+'
+        $script:rsFn | Should -Match 'rsMoverTotal \+= rsMovers'
+        # the blocked line must never read as an endorsement of the held license
+        $script:rsFn | Should -Not -Match 'blocked user\(s\) (are|were) correctly'
+    }
+
+    It 'Never presents a held-at-current rung as a model-endorsed target' {
+        # A withheld downgrade and a validated one are the same shape in MixRows (target == current,
+        # MoverCount 0). Under a "Target base" heading the withheld row reads as an endorsement of
+        # exactly the license the model was NOT allowed to move away from.
+        $script:rsFn | Should -Match '<th>Base license</th>'
+        $script:rsFn | Should -Not -Match '<th>Target base</th>'
+        $script:rsFn | Should -Match 'held at current'
+        $script:rsFn | Should -Match 'Number\(r\.MoverCount \|\| 0\) === 0'
+        # the KPI keeps its own "Target base" label -- that one IS the aggregate target and is not
+        # a per-rung endorsement, so the ban above is scoped to the table heading.
+        $script:rsFn | Should -Match 'Target base</div>'
     }
 
     It 'Turns WithTeams / NoTeams and tier tokens into customer prose, never splicing the raw token' {

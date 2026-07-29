@@ -1226,6 +1226,13 @@ function renderRightsizing() {
     var A = Number(tl.AdditionalAnnualEUR || 0);
     var cs = Number(tl.CorrectlySizedCount || 0);
     var pg = Number(tl.PriceGuardedCount || 0);
+    var bl = Number(tl.BlockedCount || 0);
+    var ob = Number(tl.OffsetByComplianceCount || 0);
+    // Every assessed user is in exactly one of four states -- candidate, correctly licensed, held by
+    // a safety floor, or offset by retained compliance add-ons -- and the summary lines below name
+    // all four so the cohort ADDS UP on the page. Naming only the first two left a hold-heavy tenant
+    // with most of its assessed population unaccounted for on screen.
+    var rsMoverTotal = 0;
 
     // X - Y = C + A. All four terms go through the SAME fmtEur, so the identity the aggregate
     // guarantees to the cent still reads as an identity after rounding -- mixing formatters here
@@ -1254,6 +1261,7 @@ function renderRightsizing() {
       var rsTileCount = 0;
       mix.forEach(function(r) {
         var rsMovers = Number(r.MoverCount || 0);
+        rsMoverTotal += rsMovers;        // accumulated BEFORE the gate -- every rung contributes
         if (rsMovers <= 0) { return; }   // a rung nobody is moving onto is not a candidate cohort
         rsTileCount++;
         var rsName = String(r.TargetSkuFriendly || r.TargetSku || '');
@@ -1284,11 +1292,21 @@ function renderRightsizing() {
       // rung's COST, which is also why a price-guarded row needs the fuller marker here -- that
       // figure is the user's retained current base, not the unpriced target's price. The tier token
       // is deliberately absent as a column: its customer label IS the friendly name in column one.
-      h += '<table class="modal-table"><thead><tr><th>Target base</th><th>Teams</th><th>Family</th><th class="num">Users</th><th class="num">Candidates</th><th class="num">Base cost &#8364;/yr</th></tr></thead><tbody>';
+      //
+      // The first column is headed "Base license", NOT "Target base", and a rung nobody is moving
+      // onto carries a "held at current" qualifier. Both exist for one reason: a row the model held
+      // at current is IDENTICAL in shape to a validated one (target == current, Candidates 0), and
+      // the withheld cases are the ones where that matters most -- a litigation hold, an active
+      // archive or a mailbox floor stopped a downgrade the usage WOULD have supported. Under a
+      // "Target base" heading that row reads as a model-endorsed target, i.e. as an endorsement of
+      // precisely the license the model was not allowed to move. The qualifier says only that the
+      // user stays put; the cohort lines below say why, and the per-user view carries the evidence.
+      h += '<table class="modal-table"><thead><tr><th>Base license</th><th>Teams</th><th>Family</th><th class="num">Users</th><th class="num">Candidates</th><th class="num">Base cost &#8364;/yr</th></tr></thead><tbody>';
       mix.forEach(function(r) {
         var rowMark = r.PriceUnconfirmed
           ? ' <span class="text-muted">(price unconfirmed -- shows the retained current base cost)</span>'
           : '';
+        if (Number(r.MoverCount || 0) === 0) { rowMark += ' <span class="text-muted">(held at current)</span>'; }
         h += '<tr><td>' + escHtml(r.TargetSkuFriendly || r.TargetSku) + rowMark + '</td>'
           + '<td>' + rsTeamsProse(r.TeamsPosition) + '</td>'
           + '<td>' + escHtml(r.Family) + '</td>'
@@ -1309,7 +1327,26 @@ function renderRightsizing() {
     // clamp's reason code: a genuine no-change row reaches that clamp BY CONSTRUCTION (nothing to
     // move, nothing to add back), so counting reason codes would report every validated user as a
     // pricing anomaly -- which is also why the word for that anomaly never appears in this copy.
-    h += '<div class="section-desc" style="margin-top:12px">' + cs + ' assessed user(s) validated correctly licensed -- no base change identified, 0 &#8364; base opportunity.</div>';
+    // Cohort accounting. Every assessed user sits in exactly one of these four states, so the
+    // figures add up to AssessedCount on the page -- the zero-count lines are suppressed as noise,
+    // and suppressing them cannot break the arithmetic (a state with nobody in it contributes 0).
+    h += '<div class="section-desc" style="margin-top:12px">Of ' + assessed + ' assessed user(s): '
+       + rsMoverTotal + ' candidate(s) for a base change, shown in the tiles above.</div>';
+    h += '<div class="section-desc">' + cs + ' assessed user(s) validated correctly licensed -- no base change identified, 0 &#8364; base opportunity.</div>';
+    if (bl > 0) {
+      // NOT "correctly licensed", and deliberately worded so it cannot be read that way: a lower
+      // rung WAS identified from usage and then withheld. Advisory, and it points at the evidence
+      // rather than restating a blocker it cannot see per-user from the aggregate.
+      h += '<div class="section-desc">' + bl + ' assessed user(s) have a usage-supported lower rung '
+         + 'withheld by a safety floor -- a litigation hold, an active archive or a mailbox-size '
+         + 'floor. They stay on their current license in the table above; the per-user view carries '
+         + 'the blocking evidence for each one.</div>';
+    }
+    if (ob > 0) {
+      h += '<div class="section-desc">' + ob + ' assessed user(s) have a lower rung identified, but '
+         + 'the change is not cost-effective once the compliance add-ons they would have to retain '
+         + 'are priced in -- review whether the lower base plus those add-ons is worth pursuing.</div>';
+    }
     if (pg > 0) {
       h += '<div class="section-desc">' + pg + ' user(s) have an identified tier move whose target price '
          + 'could not be confirmed. Their rung is marked price unconfirmed and shows the retained '
