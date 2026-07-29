@@ -1265,7 +1265,11 @@ Describe 'Get-TargetComplianceAddon (directional net -- spec 2.4)' {
         $r.Notes      | Should -BeLike '*not measured*'
     }
     It 'DLP scope present -> money leg stays 0 and Review (blocked until sign-off) but the need is disclosed' {
-        $r = Get-CompAddon @{ 'DLP User Scope' = 'EU-PII [Teams Chat DLP,Endpoint DLP]' } 'SPE_E5'
+        # 'Assigned Licenses' names the CURRENT base on purpose. Leaving the default 'SPE_E3' here
+        # while passing -Cur 'SPE_E5' made SPE_E3 an accidental SURVIVING co-hold, so CA and MDO were
+        # suppressed by the third conjunct rather than by the empty-scope path this test reads as
+        # exercising -- two mechanisms hiding behind one 0.
+        $r = Get-CompAddon @{ 'Assigned Licenses' = 'SPE_E5'; 'DLP User Scope' = 'EU-PII [Teams Chat DLP,Endpoint DLP]' } 'SPE_E5'
         $r.MonthlyEUR | Should -Be ([decimal]0)
         $r.Review     | Should -BeTrue
         $r.Notes      | Should -BeLike '*DLP*'
@@ -1276,8 +1280,39 @@ Describe 'Get-TargetComplianceAddon (directional net -- spec 2.4)' {
         # folds the DLP leg into the netting call would move MonthlyEUR off 0 and fail here. Asserting
         # the price is non-zero FIRST is what makes the 0 below evidence of a decision.
         (Get-SkuMonthlyPrice 'INFORMATION_PROTECTION_COMPLIANCE') | Should -BeGreaterThan ([decimal]0)
-        $r = Get-CompAddon @{ 'DLP User Scope' = 'EU-PII [Endpoint DLP]' } 'SPE_E5'
+        $r = Get-CompAddon @{ 'Assigned Licenses' = 'SPE_E5'; 'DLP User Scope' = 'EU-PII [Endpoint DLP]' } 'SPE_E5'
         $r.MonthlyEUR | Should -Be ([decimal]0)
+    }
+    It 'all three legs at once -- Parts is exactly CA, MDO, DLP in that order and only CA+MDO are priced' {
+        $r = Get-CompAddon @{
+            'Assigned Licenses' = 'SPE_E5'; 'CA Policy Scope' = 'Require MFA'
+            'MDO Policy Coverage' = 'Standard Preset'; 'DLP User Scope' = 'EU-PII [Endpoint DLP]'
+        } 'SPE_E5'
+        $r.Parts | Should -Be @(
+            'Conditional Access (Entra ID P1)',
+            'Defender for Office 365 coverage (MDO P1)',
+            'E5-tier compliance (DLP -- under review, EUR 0 booked)')
+        # The DLP part is PRESENT while contributing nothing -- the money block proven end to end.
+        $r.MonthlyEUR | Should -Be ((Get-SkuMonthlyPrice 'AAD_PREMIUM') + (Get-SkuMonthlyPrice 'ATP_ENTERPRISE'))
+        $r.Review     | Should -BeTrue
+    }
+    It 'a surviving co-held STANDALONE Purview provider suppresses the DLP disclosure entirely' {
+        # The DLP block books nothing, so its whole output is a factual claim -- and 'the target strips
+        # E5-tier DLP' is false when the user keeps a Purview provider through the move. Standalone
+        # INFORMATION_PROTECTION_COMPLIANCE takes Test-CoHeldProvider's canonical-equals-plan branch.
+        $r = Get-CompAddon @{ 'Assigned Licenses' = 'SPE_E5; INFORMATION_PROTECTION_COMPLIANCE'; 'DLP User Scope' = 'EU-PII [Endpoint DLP]' } 'SPE_E5'
+        $r.Review     | Should -BeFalse
+        $r.Notes      | Should -Not -BeLike '*DLP*'
+        $r.Parts      | Should -Not -Contain 'E5-tier compliance (DLP -- under review, EUR 0 booked)'
+        $r.MonthlyEUR | Should -Be ([decimal]0)
+    }
+    It 'a surviving co-held Purview SUITE suppresses the DLP disclosure (SuiteIncludes branch)' {
+        # M365_PURVIEW_SUITE_BUSINESS carries INFORMATION_PROTECTION_COMPLIANCE in SuiteIncludes, so it
+        # reaches the same guard through Test-CoHeldProvider's second branch rather than the first.
+        $r = Get-CompAddon @{ 'Assigned Licenses' = 'SPE_E5; M365_PURVIEW_SUITE_BUSINESS'; 'DLP User Scope' = 'EU-PII [Endpoint DLP]' } 'SPE_E5'
+        $r.Review | Should -BeFalse
+        $r.Notes  | Should -Not -BeLike '*DLP*'
+        $r.Parts  | Should -Not -Contain 'E5-tier compliance (DLP -- under review, EUR 0 booked)'
     }
 
     # -- F3 (accuracy fold): a SURVIVING co-held provider suppresses the leg -----------------

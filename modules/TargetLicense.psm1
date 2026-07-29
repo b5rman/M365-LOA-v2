@@ -765,7 +765,8 @@ function Get-UserPopulation {
 
 # Section 2.4 -- the compliance add-back a proposed base move would force the customer to re-buy.
 #
-# DIRECTIONAL BY CONSTRUCTION. A leg is netted only when ALL THREE hold:
+# DIRECTIONAL BY CONSTRUCTION. Every leg -- the two money legs AND the disclosure-only DLP one --
+# fires only when ALL THREE hold:
 #   1. the CURRENT base actually provides the capability plan (an O365 E3 holder never had Entra P1,
 #      so an E3 -> E1 move strips nothing and adds nothing back -- Get-StandaloneEntraP1Note's fact);
 #   2. the TARGET base strips it (no add-back when the target still bundles it); and
@@ -773,6 +774,11 @@ function Get-UserPopulation {
 #      once at Task 13b). Conjunct 3 is the RC4/PR #38 bug class: an E3+EMS user keeps Entra P1 from
 #      EMS through an E3 -> E1 move, and netting AAD_PREMIUM on top would bill them for a licence
 #      they still hold. All three are pinned, including the EMS shape that actually shipped broken.
+# What differs between the legs is the CONSEQUENCE, never the test: CA and MDO BOOK money through
+# Get-ComplianceNettingAddon, while DLP books EUR 0 and only discloses. Conjunct 3 binds DLP for the
+# same reason it binds the money legs -- 'the target strips E5-tier DLP the user is in scope of' is a
+# customer-facing factual claim, and it is FALSE when a co-held Purview provider survives the move,
+# which the audit's own licence data already disproves.
 #
 # TIER BUMP IS OUT OF SCOPE FOR v1. This nets only the two standalone legs (CA -> AAD_PREMIUM,
 # MDO -> ATP_ENTERPRISE) through Get-ComplianceNettingAddon, the repo's single source of truth for
@@ -842,8 +848,16 @@ function Get-TargetComplianceAddon {
     # dishonest option. Do not fold this into the Get-ComplianceNettingAddon call above.
     $dlpCurrent = (& $curProvides 'INFORMATION_PROTECTION_COMPLIANCE')
     $dlpStrips  = (& $tgtStrips  'INFORMATION_PROTECTION_COMPLIANCE')
+    # Same third conjunct as the money legs, and it matters MORE here rather than less: this block
+    # books nothing, so its entire output is a factual claim about the customer's licences. Six
+    # shipping SKUs besides SPE_E5 carry INFORMATION_PROTECTION_COMPLIANCE (SPE_F5_COMP,
+    # SPE_F5_SECCOMP, M365_PURVIEW_SUITE_BUSINESS, PURVIEW_SUITE_FLW,
+    # M365_SECURITY_COMPLIANCE_FOR_FLW, plus the standalone), and any of them co-held survives an
+    # E5 -> E1 move -- printing 'the target strips E5-tier DLP' at such a user states something the
+    # audit's own 'Assigned Licenses' column disproves.
+    $dlpSurvive = Test-CoHeldProvider -HeldOthers $heldOthers -Plan 'INFORMATION_PROTECTION_COMPLIANCE' -SkuData $SkuData
     $dlpNeed    = ($dlpScope -ne '') -or $dlpUnmeasured
-    if ($dlpCurrent -and $dlpStrips -and $dlpNeed) {
+    if ($dlpCurrent -and $dlpStrips -and $dlpNeed -and (-not $dlpSurvive)) {
         $review = $true
         if ($dlpUnmeasured -and $dlpScope -eq '') {
             [void]$notes.Add('DLP scope was not measured this run -- E5-tier compliance may be required; verify before acting.')
