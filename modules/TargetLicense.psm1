@@ -763,4 +763,106 @@ function Get-UserPopulation {
     return [PSCustomObject]@{ Population = 'Assessed'; ExclusionReason = ''; NotAssessedReason = '' }
 }
 
+# Section 2.4 -- the compliance add-back a proposed base move would force the customer to re-buy.
+#
+# DIRECTIONAL BY CONSTRUCTION. A leg is netted only when ALL THREE hold:
+#   1. the CURRENT base actually provides the capability plan (an O365 E3 holder never had Entra P1,
+#      so an E3 -> E1 move strips nothing and adds nothing back -- Get-StandaloneEntraP1Note's fact);
+#   2. the TARGET base strips it (no add-back when the target still bundles it); and
+#   3. NOTHING CO-HELD SURVIVES the move that independently provides it (Test-CoHeldProvider, defined
+#      once at Task 13b). Conjunct 3 is the RC4/PR #38 bug class: an E3+EMS user keeps Entra P1 from
+#      EMS through an E3 -> E1 move, and netting AAD_PREMIUM on top would bill them for a licence
+#      they still hold. All three are pinned, including the EMS shape that actually shipped broken.
+#
+# TIER BUMP IS OUT OF SCOPE FOR v1. This nets only the two standalone legs (CA -> AAD_PREMIUM,
+# MDO -> ATP_ENTERPRISE) through Get-ComplianceNettingAddon, the repo's single source of truth for
+# those prices and labels -- it never bumps the target to an intermediate rung that re-bundles the
+# stripped capability. Deferred to v2 with no money-safety hole: netting the add-on is the
+# conservative side of that choice (it books MORE cost against the move, never less).
+#
+# RC2 -- unmeasured is not zero. An empty 'CA Policy Scope' WITHOUT the 'EntraCA' token is a measured
+# zero and nets nothing; WITH the token the run never asked, so the add-on is retained conservatively
+# and the row is flagged Review with the cause disclosed. MDO has no such token (it is collected with
+# the mailbox data), so its empty cell is always a measured zero. A bare 'BuiltInProtection' is
+# Microsoft's free preset and creates no MDO P1 licensing requirement (110's rule) -- the regex is
+# ANCHORED so it excludes only that bare value, never a composite like
+# 'BuiltInProtection; DomainScope:contoso.com', which does carry a real policy.
+function Get-TargetComplianceAddon {
+    param([object]$UserRow, [string]$CurrentCanonical, [string]$TargetCanonical, $SkuData)
+    $si = if ($SkuData -and $SkuData.ContainsKey('SuiteIncludes')) { $SkuData.SuiteIncludes } else { @{} }
+    # Conjuncts 1 and 2, read straight off SuiteIncludes so the JSON stays the single source of truth.
+    $curProvides = { param($plan) $si.ContainsKey($CurrentCanonical) -and (@($si[$CurrentCanonical]) -contains $plan) }
+    $tgtStrips   = { param($plan) -not ($si.ContainsKey($TargetCanonical) -and (@($si[$TargetCanonical]) -contains $plan)) }
+
+    $held = @((Get-RowField $UserRow 'Assigned Licenses') -split '\s*;\s*' | Where-Object { $_ })
+    # "Surviving" = everything held except the base being replaced. Compared on the CANONICAL so an
+    # EEA / no-Teams / HUB spelling of the current base is recognised as the thing being removed
+    # rather than mistaken for an independent provider that survives.
+    $heldOthers = @($held | Where-Object { (Resolve-SkuCanonical -Held $_ -SkuData $SkuData) -ne $CurrentCanonical })
+
+    $missing = @((Get-RowField $UserRow 'Missing Data Sources') -split '\s*;\s*' | Where-Object { $_ })
+    $caUnmeasured  = $missing -contains 'EntraCA'
+    $dlpUnmeasured = $missing -contains 'ComplianceDLP'
+
+    $caScope  = (Get-RowField $UserRow 'CA Policy Scope').Trim()
+    $mdoScope = (Get-RowField $UserRow 'MDO Policy Coverage').Trim()
+    $dlpScope = (Get-RowField $UserRow 'DLP User Scope').Trim()
+
+    $review = $false
+    $notes  = [System.Collections.Generic.List[string]]::new()
+    $extraParts = [System.Collections.Generic.List[string]]::new()
+
+    # -- CA leg (Conditional Access == Entra ID P1 / AAD_PREMIUM) --
+    $caCurrent = (& $curProvides 'AAD_PREMIUM')
+    $caStrips  = (& $tgtStrips  'AAD_PREMIUM')
+    $caSurvive = Test-CoHeldProvider -HeldOthers $heldOthers -Plan 'AAD_PREMIUM' -SkuData $SkuData
+    $caNeed    = ($caScope -ne '') -or $caUnmeasured   # measured need OR unmeasured -> conservative
+    $addCa     = ($caCurrent -and $caStrips -and $caNeed -and (-not $caSurvive))
+    # Review only on the CONSERVATIVE path: a measured scope is a confirmed need, not a hedge. Gated
+    # on $addCa so an unmeasured row whose leg was suppressed anyway is not flagged for a decision
+    # that was never in question.
+    if ($addCa -and $caUnmeasured -and ($caScope -eq '')) {
+        $review = $true
+        [void]$notes.Add('CA scope was not measured this run -- the required add-on is retained conservatively; verify before acting.')
+    }
+
+    # -- MDO leg (Defender for Office 365 P1 / ATP_ENTERPRISE). Measured on the CSV; no RC2 token. --
+    $mdoCurrent = (& $curProvides 'ATP_ENTERPRISE')
+    $mdoStrips  = (& $tgtStrips  'ATP_ENTERPRISE')
+    $mdoSurvive = Test-CoHeldProvider -HeldOthers $heldOthers -Plan 'ATP_ENTERPRISE' -SkuData $SkuData
+    $mdoNeed    = ($mdoScope -ne '') -and ($mdoScope -notmatch '^(?i:BuiltInProtection)$')
+    $addMdo     = ($mdoCurrent -and $mdoStrips -and $mdoNeed -and (-not $mdoSurvive))
+
+    $net = Get-ComplianceNettingAddon -AddCaLeg ([bool]$addCa) -AddMdoLeg ([bool]$addMdo)
+
+    # -- DLP leg (INFORMATION_PROTECTION_COMPLIANCE) -- MONEY DELIBERATELY BLOCKED (section 10 row 7).
+    # The SKU is priced on the shipping CSV, so this 0 is a decision and not an accident: the E5-tier
+    # compliance add-back stays unbooked pending sign-off. The NEED is still surfaced in Notes and
+    # Parts so the reader sees what the move would cost them in capability -- silence would be the
+    # dishonest option. Do not fold this into the Get-ComplianceNettingAddon call above.
+    $dlpCurrent = (& $curProvides 'INFORMATION_PROTECTION_COMPLIANCE')
+    $dlpStrips  = (& $tgtStrips  'INFORMATION_PROTECTION_COMPLIANCE')
+    $dlpNeed    = ($dlpScope -ne '') -or $dlpUnmeasured
+    if ($dlpCurrent -and $dlpStrips -and $dlpNeed) {
+        $review = $true
+        if ($dlpUnmeasured -and $dlpScope -eq '') {
+            [void]$notes.Add('DLP scope was not measured this run -- E5-tier compliance may be required; verify before acting.')
+        } else {
+            [void]$notes.Add('Target strips E5-tier DLP the user is in scope of -- compliance add-on cost is under review and not booked here.')
+        }
+        [void]$extraParts.Add('E5-tier compliance (DLP -- under review, EUR 0 booked)')
+    }
+
+    # Parts order is CA-then-MDO (Get-ComplianceNettingAddon's own contract) then DLP.
+    $parts = @()
+    $parts += @($net.DepParts)
+    $parts += @($extraParts.ToArray())
+    return [PSCustomObject]@{
+        MonthlyEUR = [decimal]$net.MonthlyAddon
+        Parts      = [string[]]$parts
+        Review     = [bool]$review
+        Notes      = ($notes -join ' ')
+    }
+}
+
 Export-ModuleMember -Function @()

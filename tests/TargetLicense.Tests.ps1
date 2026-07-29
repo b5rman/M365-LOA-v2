@@ -1189,3 +1189,123 @@ Describe 'Get-UserPopulation (population buckets -- spec 2.0)' {
         }
     }
 }
+
+Describe 'Get-TargetComplianceAddon (directional net -- spec 2.4)' {
+    # HARNESS NOTE (same class as the accuracy fold above): the brief wrapped this Describe body in a
+    # single block-level `InModuleScope TargetLicense { ... }`. That form resolves the module during
+    # Pester's DISCOVERY phase -- before the file's BeforeAll has imported it -- so it aborts the
+    # container and contributes ZERO tests. Restructured onto the per-It idiom the rest of this file
+    # uses: the fixture builder lives in BeforeAll in TEST scope, and Get-CompAddon marshals the row
+    # and SkuData across the module boundary itself.
+    #
+    # Real prices, not fixtures, and both netted legs are priced non-zero on the shipping CSV
+    # (AAD_PREMIUM 6.41, ATP_ENTERPRISE 1.73) -- so every "nets" assertion below is discriminating
+    # rather than 0-equals-0. Verified against M365SkuData.json: SPE_E3 SuiteIncludes carries
+    # AAD_PREMIUM + ATP_ENTERPRISE, ENTERPRISEPACK carries ATP_ENTERPRISE only, STANDARDPACK carries
+    # neither, SPE_E5 carries INFORMATION_PROTECTION_COMPLIANCE, and EMS carries AAD_PREMIUM.
+    BeforeAll {
+        function New-CompRow {
+            param([hashtable]$Over = @{})
+            $base = @{
+                'Assigned Licenses' = 'SPE_E3'; 'CA Policy Scope' = ''; 'DLP User Scope' = ''
+                'MDO Policy Coverage' = ''; 'Missing Data Sources' = ''
+            }
+            foreach ($k in $Over.Keys) { $base[$k] = $Over[$k] }
+            [PSCustomObject]$base
+        }
+        function Get-CompAddon {
+            param([hashtable]$Over = @{}, [string]$Cur = 'SPE_E3', [string]$Tgt = 'STANDARDPACK')
+            InModuleScope TargetLicense -Parameters @{ R = (New-CompRow $Over); C = $Cur; T = $Tgt; S = $script:Sku } {
+                param($R, $C, $T, $S)
+                Get-TargetComplianceAddon -UserRow $R -CurrentCanonical $C -TargetCanonical $T -SkuData $S
+            }
+        }
+    }
+
+    It 'SPE_E3 -> E1 with a measured CA policy nets Entra P1 (AAD_PREMIUM) into the target' {
+        $r = Get-CompAddon @{ 'CA Policy Scope' = 'Require MFA' }
+        $r.MonthlyEUR | Should -Be (Get-SkuMonthlyPrice 'AAD_PREMIUM')
+        $r.Parts      | Should -Contain 'Conditional Access (Entra ID P1)'
+        $r.Review     | Should -BeFalse
+    }
+    It 'a surviving co-held standalone AAD_PREMIUM SUPPRESSES the CA net (third conjunct)' {
+        $r = Get-CompAddon @{ 'Assigned Licenses' = 'SPE_E3; AAD_PREMIUM'; 'CA Policy Scope' = 'Require MFA' }
+        $r.MonthlyEUR | Should -Be ([decimal]0)
+        $r.Parts      | Should -Not -Contain 'Conditional Access (Entra ID P1)'
+    }
+    It 'ENTERPRISEPACK (O365 E3) -> E1 nets MDO only -- current does not provide Entra P1' {
+        # Directionality, not need: the row IS in CA scope, but ENTERPRISEPACK never bundled Entra P1,
+        # so the move strips nothing and there is nothing to add back (Get-StandaloneEntraP1Note's fact).
+        $r = Get-CompAddon @{ 'Assigned Licenses' = 'ENTERPRISEPACK'; 'CA Policy Scope' = 'Require MFA'; 'MDO Policy Coverage' = 'Standard Preset' } 'ENTERPRISEPACK'
+        $r.MonthlyEUR | Should -Be (Get-SkuMonthlyPrice 'ATP_ENTERPRISE')
+        $r.Parts      | Should -Be @('Defender for Office 365 coverage (MDO P1)')
+    }
+    It 'a BuiltInProtection entry alongside a real domain scope does NOT disqualify the MDO leg (the ^BuiltInProtection$ anchor only excludes the bare preset)' {
+        $r = Get-CompAddon @{ 'Assigned Licenses' = 'ENTERPRISEPACK'; 'MDO Policy Coverage' = 'BuiltInProtection; DomainScope:contoso.com' } 'ENTERPRISEPACK'
+        $r.MonthlyEUR | Should -Be (Get-SkuMonthlyPrice 'ATP_ENTERPRISE')
+        $r.Parts      | Should -Contain 'Defender for Office 365 coverage (MDO P1)'
+    }
+    It 'a BARE BuiltInProtection preset nets nothing -- it creates no MDO P1 licensing requirement (110 convention)' {
+        # The negative twin of the pin above, and the case that actually fires on real data: on run
+        # 20260728_175442 the ONLY two shapes present are '' (3,317 rows) and bare 'BuiltInProtection'
+        # (75 rows). Without this, deleting the -notmatch clause outright still passes the pin above.
+        $r = Get-CompAddon @{ 'Assigned Licenses' = 'ENTERPRISEPACK'; 'MDO Policy Coverage' = 'BuiltInProtection' } 'ENTERPRISEPACK'
+        $r.MonthlyEUR | Should -Be ([decimal]0)
+        $r.Parts      | Should -Not -Contain 'Defender for Office 365 coverage (MDO P1)'
+    }
+    It 'empty CA scope WITHOUT the EntraCA token = measured zero -> no CA net' {
+        $r = Get-CompAddon
+        $r.MonthlyEUR | Should -Be ([decimal]0)
+        $r.Review     | Should -BeFalse
+    }
+    It 'EntraCA token present (unmeasured) -> conservative CA net + Review + disclosure' {
+        $r = Get-CompAddon @{ 'Missing Data Sources' = 'EntraCA' }
+        $r.MonthlyEUR | Should -Be (Get-SkuMonthlyPrice 'AAD_PREMIUM')
+        $r.Review     | Should -BeTrue
+        $r.Notes      | Should -BeLike '*not measured*'
+    }
+    It 'DLP scope present -> money leg stays 0 and Review (blocked until sign-off) but the need is disclosed' {
+        $r = Get-CompAddon @{ 'DLP User Scope' = 'EU-PII [Teams Chat DLP,Endpoint DLP]' } 'SPE_E5'
+        $r.MonthlyEUR | Should -Be ([decimal]0)
+        $r.Review     | Should -BeTrue
+        $r.Notes      | Should -BeLike '*DLP*'
+    }
+    It 'the blocked DLP leg is money-safe by CHOICE, not by accident -- the SKU carries a real price that is deliberately not booked' {
+        # Section 10 row 7: the DLP add-back is disclosed but never priced until Bruno signs off.
+        # INFORMATION_PROTECTION_COMPLIANCE is priced 10.40 on the shipping CSV, so a future edit that
+        # folds the DLP leg into the netting call would move MonthlyEUR off 0 and fail here. Asserting
+        # the price is non-zero FIRST is what makes the 0 below evidence of a decision.
+        (Get-SkuMonthlyPrice 'INFORMATION_PROTECTION_COMPLIANCE') | Should -BeGreaterThan ([decimal]0)
+        $r = Get-CompAddon @{ 'DLP User Scope' = 'EU-PII [Endpoint DLP]' } 'SPE_E5'
+        $r.MonthlyEUR | Should -Be ([decimal]0)
+    }
+
+    # -- F3 (accuracy fold): a SURVIVING co-held provider suppresses the leg -----------------
+    It 'F3: a surviving EMS co-hold provides Entra P1 -- the CA leg is NOT netted (RC4/PR #38 bug class)' {
+        # The shipped bug this pins: an E3+EMS user keeps Entra P1 FROM EMS through an E3 -> E1 move,
+        # so netting AAD_PREMIUM on top would bill the customer for a licence they still hold.
+        $r = Get-CompAddon @{ 'Assigned Licenses' = 'SPE_E3; EMS'; 'CA Policy Scope' = 'Require MFA' }
+        $r.MonthlyEUR | Should -Be ([decimal]0)
+        $r.Parts      | Should -Not -Contain 'Conditional Access (Entra ID P1)'
+    }
+    It 'F3: a surviving standalone AAD_PREMIUM co-hold suppresses the CA leg' {
+        $r = Get-CompAddon @{ 'Assigned Licenses' = 'SPE_E3; AAD_PREMIUM'; 'CA Policy Scope' = 'Require MFA'; 'Missing Data Sources' = 'EntraCA' }
+        $r.MonthlyEUR | Should -Be ([decimal]0)   # survives even on the conservative unmeasured path
+    }
+    It 'F3: a surviving standalone ATP_ENTERPRISE co-hold suppresses the MDO leg' {
+        $r = Get-CompAddon @{ 'Assigned Licenses' = 'ENTERPRISEPACK; ATP_ENTERPRISE'; 'MDO Policy Coverage' = 'Standard Preset' } 'ENTERPRISEPACK'
+        $r.MonthlyEUR | Should -Be ([decimal]0)
+        $r.Parts      | Should -Not -Contain 'Defender for Office 365 coverage (MDO P1)'
+    }
+    It 'F3: a no-Teams spelling of the CURRENT base is the licence being replaced, not a surviving provider' {
+        # The "surviving" filter compares CANONICALS for a money reason. Verified live against
+        # M365SkuData.json: 'Microsoft_365_E3_(no_Teams)' aliases to SPE_E3 AND carries its own
+        # SuiteIncludes entry containing AAD_PREMIUM. Comparing held spellings literally would leave
+        # the base being REMOVED sitting in $heldOthers, where Test-CoHeldProvider reads it as an
+        # independent provider and suppresses the CA leg -- under-booking the add-back and
+        # OVERSTATING the saving on exactly the EEA/no-Teams tenants this repo keeps being bitten by.
+        $r = Get-CompAddon @{ 'Assigned Licenses' = 'Microsoft_365_E3_(no_Teams)'; 'CA Policy Scope' = 'Require MFA' }
+        $r.MonthlyEUR | Should -Be (Get-SkuMonthlyPrice 'AAD_PREMIUM')
+        $r.Parts      | Should -Contain 'Conditional Access (Entra ID P1)'
+    }
+}
