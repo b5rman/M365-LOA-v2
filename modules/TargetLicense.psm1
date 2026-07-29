@@ -22,7 +22,8 @@ if (-not (Get-Command Get-SkuMonthlyPrice -ErrorAction SilentlyContinue)) {
 # already met. It is deliberately NOT applied here: the same note pairs the tag with a
 # $script:TL_TagImpliedTier entry, and that map is Task 20's to create. Adding the tag to the base
 # set alone would let a FRONTLINE_DOWNGRADE row realize a base slice with no tier check at all --
-# a money-affecting half-change. Task 20 must add BOTH together.
+# a money-affecting half-change. Whichever task adds it must add BOTH halves together; Task 20
+# established that this is Task 21 (see immediately below), so that instruction stands alone.
 #
 # TASK 20 RE-DEFERRAL TO TASK 21 (re-verified against the shipped code, not the note above):
 # $script:TL_TagImpliedTier is Task 21's file, and Test-SliceRealized -- Task 20's whole contract --

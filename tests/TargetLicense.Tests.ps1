@@ -1570,12 +1570,37 @@ Describe 'Test-SliceRealized (three-part realization -- spec 3.2)' {
             Test-SliceRealized -Slice $script:baseSlice -Tags @('FRONTLINE') -RealizedSavingsTag '' -RealizedSavingsEUR ([decimal]0) -SkuData @{} | Should -BeFalse
         }
     }
-    It 'an attribution tag INSIDE the slice set still needs that tag on the row (Constraint 8 keys on tags the row carries)' {
+    It 'part 1 gates the attribution branch too: a row carrying NO realizing tag never realizes, whatever the attribution tag says' {
         InModuleScope TargetLicense {
-            # The single-claimant tag is always derived from the row's own All Tags in Task 21, so
-            # this shape is defensive -- but the alternative (trusting -RealizedSavingsTag alone)
-            # would book a base move Committed for a user whose tags never carried it.
+            # HONEST TITLE (fix wave 1): this pins part 1, NOT "the attribution tag must be on the
+            # row". The code deliberately does not enforce the latter -- Tags=@('FRONTLINE') with
+            # -RealizedSavingsTag 'E3_TO_E1' and savings > 0 returns $true, since part 1 is satisfied
+            # by FRONTLINE and part 2 only asks whether the attribution tag is in the SLICE set.
+            # Attribution coherence (feeding the tag the plan actually packaged under) is the
+            # caller's contract, gap#2 in Task 23, not this function's.
+            # What the fixture below really exercises: INACTIVE_ADDON is in neither the slice set nor
+            # any realizer set, so part 1 short-circuits BEFORE the attribution branch is reached --
+            # the sibling fallback pin covers the same early return on the empty-attribution path only.
             Test-SliceRealized -Slice $script:baseSlice -Tags @('INACTIVE_ADDON') -RealizedSavingsTag 'E3_TO_E1' -RealizedSavingsEUR ([decimal]371.64) -SkuData @{} | Should -BeFalse
+        }
+    }
+    It 'a HYGIENE tag with real savings never realizes, on a slice carrying EVERY realizer the constants define (Constraint 8 non-hygiene clause)' {
+        InModuleScope TargetLicense {
+            # Property lock, NOT a restatement of the constants' current contents -- so this slice is
+            # deliberately built from the union of all three realizer sets rather than from
+            # $script:baseSlice's explicit three-tag list. Mutation-proven necessary: with the
+            # explicit fixture, adding STALE_SIGNIN to $script:TL_BaseTierTags left this test GREEN,
+            # because the fixture never reads the constants (M8/M9 both survived, then both caught).
+            # BIZ_BASIC_REVIEW and STALE_SIGNIN are RemediationActions.json "Hygiene": true actions --
+            # always Savings=0 Review findings that the engine never lets absorb a paying user's
+            # euros. Admitting one to any realizer set would let a hygiene row book its whole base
+            # delta as Committed, i.e. as sellable, off an action nobody committed to. The savings
+            # figure is deliberately non-zero so this can only fail on the tag axis.
+            $allRealizers = @($script:TL_BaseTierTags + $script:TL_TeamsTags + $script:TL_OffLadderTags) | Select-Object -Unique
+            $wide = New-TLSlice -Kind 'Collapsed' -FromSku 'SPE_E3' -ToSku 'STANDARDPACK' -MonthlyEUR ([decimal]30.97) -RealizingTags $allRealizers
+            foreach ($hyg in @('BIZ_BASIC_REVIEW', 'STALE_SIGNIN')) {
+                Test-SliceRealized -Slice $wide -Tags @($hyg) -RealizedSavingsTag '' -RealizedSavingsEUR ([decimal]371.64) -SkuData @{} | Should -BeFalse -Because "$hyg is a hygiene action and must never realize a base slice"
+            }
         }
     }
 }
