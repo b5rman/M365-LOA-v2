@@ -472,6 +472,13 @@ function Get-UsageBaseTier {
         $tRank = if ($script:TlTierRank.ContainsKey($tier)) { $script:TlTierRank[$tier] } else { 0 }
         if ($tRank -lt $fRank) { $tier = $fl.FloorTier }
     }
+    # A2's entitlement floor overrides the usage-derived position. Whether it BOUND -- i.e. actually
+    # lifted a no-Teams answer -- is a different fact from whether it fired, and it is the one Build
+    # needs: ForceWithTeams is engaged on EVERY holder of a Teams-dependent add-on, including one whose
+    # own Teams usage already put them at with-Teams, where the force changed nothing and the resulting
+    # stay is genuine. Reporting that user as held by a licensing dependency would assert "usage
+    # supports less" about someone whose usage supports exactly what they hold.
+    $forceBound = ($fl.ForceWithTeams -and $teamsPos -eq 'NoTeams')
     if ($fl.ForceWithTeams) { $teamsPos = 'WithTeams' }
 
     # Right-size-only: never target a tier at or above the current tier's rank.
@@ -483,6 +490,7 @@ function Get-UsageBaseTier {
         Tier = $tier; Teams = $teamsPos
         Blocked = [bool]$fl.Blocked; BlockCodes = [string[]]@($fl.Codes); BlockReason = [string]$fl.Reason
         FloorTier = [string]$fl.FloorTier; Review = [bool]$fl.Review
+        ForceWithTeamsBound = [bool]$forceBound
     }
 }
 
@@ -1161,6 +1169,7 @@ function Build-TargetLicenseModel {
         TargetBaseMonthlyEUR=[decimal]$cur.MonthlyEUR
         DeltaBaseMonthlyEUR=[decimal]0; DeltaBaseAnnualEUR=[decimal]0
         Clamped=$false; ClampReason=''; CorrectlySized=$false; PriceGuarded=$false
+        DependencyHeld=$false                                   # T3-26: a stay the A2 force caused
         Blocked=$false; BlockCodes=[string[]]@(); FloorTier=''   # accuracy fold (E1-narrow + E2)
         Realization='None'; Divergence=$false; DivergenceNote=''; IsD2Consolidation=$isD2
         Slices=@(); RetainedAddOns=[string[]]@(); TargetStack=[string[]]@()
@@ -1252,14 +1261,33 @@ function Build-TargetLicenseModel {
     if ($rawDelta -le [decimal]0) {
         $row.Clamped=$true
         $row.ClampReason = if ([decimal]$addon.MonthlyEUR -gt [decimal]0) { 'addback' } else { 'inversion' }
-        $row.CorrectlySized = ($row.ClampReason -eq 'inversion')   # addback = "not cost-effective once add-ons are retained" (Review), NOT validated
+        # THREE outcomes share this arm, and only one of them is a validation (T3-26 ruling).
+        # A2's entitlement force pins the Teams axis to with-Teams, which collapses the target back
+        # onto the current base and lands the row here with ClampReason 'inversion'. Borrowing
+        # CorrectlySized for that was a category error inherited from T2a's same-tier A2 hoist -- the
+        # plan gained a way to FORCE a stay and never gained a name for one, so the forced stays fell
+        # into the only no-change bucket that existed. Nothing about such an account was validated:
+        # its usage supports less, and a licensing dependency (the held Teams-dependent add-on
+        # requiring a with-Teams base) is what keeps it where it is. It gets its own flag, its own
+        # aggregate count, and Review -- never High, which would certify a judgement nobody made.
+        # ClampReason stays 'inversion' (the arithmetic really is a non-positive delta) and the money
+        # is untouched, so the X - Y = C + A identity is unaffected either way.
+        $row.DependencyHeld = ($row.ClampReason -eq 'inversion' -and $usage.ForceWithTeamsBound)
+        $row.CorrectlySized = ($row.ClampReason -eq 'inversion' -and -not $row.DependencyHeld)   # addback = "not cost-effective once add-ons are retained" (Review), NOT validated
         # Revert BOTH display + money to current.
         $row.TargetBaseSku=$cur.BaseSku; $row.TargetTier=$cur.Tier; $row.TargetTeams=$cur.Teams
         $row.TargetBaseListMonthlyEUR=[decimal]$cur.MonthlyEUR
         $row.TargetBaseMonthlyEUR=[decimal]$cur.MonthlyEUR
-        $row.Confidence = if ($row.ClampReason -eq 'addback') { 'Review' } else { 'High' }
-        $lbl = if ($row.ClampReason -eq 'addback') { 'downgrade not cost-effective once required add-ons are retained -- review whether the lower base plus add-ons is worth pursuing' } else { 'already at or below the target rung cost -- validated' }
-        $row.Evidence = "Current base $($cur.BaseSku) at EUR $(Format-TlAmount $cur.MonthlyEUR)/mo -- identified $($usage.Tier) target ($($tgt.TargetSku)) prices at EUR $(Format-TlAmount $targetTotal)/mo: $lbl."
+        $row.Confidence = if ($row.CorrectlySized) { 'High' } else { 'Review' }
+        if ($row.DependencyHeld) {
+            # Its own sentence, not a $lbl variant: the fact is about the TEAMS axis, so the shared
+            # "identified <tier> target prices at ..." framing (a rung comparison) would describe a
+            # comparison that never decided anything here.
+            $row.Evidence = "Current base $($cur.BaseSku) at EUR $(Format-TlAmount $cur.MonthlyEUR)/mo -- measured Teams activity would support a no-Teams base, but a held Teams-dependent add-on requires the Teams entitlement, so no no-Teams target is offered. Target base kept as current -- review the add-on before revisiting the base."
+        } else {
+            $lbl = if ($row.ClampReason -eq 'addback') { 'downgrade not cost-effective once required add-ons are retained -- review whether the lower base plus add-ons is worth pursuing' } else { 'already at or below the target rung cost -- validated' }
+            $row.Evidence = "Current base $($cur.BaseSku) at EUR $(Format-TlAmount $cur.MonthlyEUR)/mo -- identified $($usage.Tier) target ($($tgt.TargetSku)) prices at EUR $(Format-TlAmount $targetTotal)/mo: $lbl."
+        }
         $row.TargetStack = $stackAll
         return [PSCustomObject]$row
     }
@@ -1600,6 +1628,10 @@ function Get-TargetLicenseAggregate {
         # code would report every validated user as a pricing anomaly. CorrectlySized is the field
         # that means what this counter claims.
         CorrectlySizedCount  = [int](@($assessed | Where-Object { $_.CorrectlySized }).Count)
+        # T3-26: the inversion clamp's OTHER outcome -- a stay the A2 Teams-dependency force caused,
+        # which used to be folded in above and reported as validated. Its own count, so the tab can
+        # name it; Build sets CorrectlySized false on these rows, so the two counts never overlap.
+        DependencyHeldCount  = [int](@($assessed | Where-Object { $_.DependencyHeld }).Count)
         # The other clamp arm: the move exists but retaining the stripped compliance add-on eats it.
         OffsetByComplianceCount = [int](@($assessed | Where-Object { $_.ClampReason -eq 'addback' }).Count)
         PriceGuardedCount    = [int](@($assessed | Where-Object { $_.PriceGuarded }).Count)

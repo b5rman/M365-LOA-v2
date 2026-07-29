@@ -1750,6 +1750,55 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
         $m.CorrectlySized      | Should -BeTrue
         $m.Evidence            | Should -Match '(?i)validated'
     }
+    It 'A2 forced stay is DependencyHeld, never CorrectlySized: the constraint decided it, not the usage' {
+        # The exact shape T2a's same-tier A2 hoist created and nothing then classified: a desktop E3
+        # user holding a standalone Teams Phone add-on with measured-zero Teams counters. Without the
+        # force the target flips to the no-Teams E3 twin (a real delta); WITH it the Teams axis is
+        # pinned to with-Teams, the target collapses back onto the current base, and the row lands in
+        # the inversion clamp -- where it used to borrow CorrectlySized and read "validated" on the
+        # card while inflating CorrectlySizedCount. Nothing about this account was validated.
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E3; MCOEV'; 'Uses Desktop Apps'='Yes'; 'No Desktop Apps'='No'
+                         'Teams: Team Chat'='0'; 'Teams: Private Chat'='0'; 'Teams: Calls'='0'; 'Teams: Meetings'='0' }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        # fixture preconditions -- a model change must not quietly stop producing this shape
+        $m.CurrentBaseSku      | Should -Be 'SPE_E3'
+        $m.TargetBaseSku       | Should -Be $m.CurrentBaseSku
+        $m.BlockCodes          | Should -Contain 'TEAMS_ADDON_DEPENDENCY'
+        $m.Clamped             | Should -BeTrue
+        $m.ClampReason         | Should -Be 'inversion'   # unchanged: the clamp arm is the same arm
+        # the ruling
+        $m.DependencyHeld      | Should -BeTrue
+        $m.CorrectlySized      | Should -BeFalse
+        $m.Confidence          | Should -Be 'Review' -Because 'a constraint decided this, not the usage -- High would certify a judgement nobody made'
+        $m.Evidence            | Should -Not -Match '(?i)validated'
+        $m.Evidence            | Should -Match '(?i)Teams-dependent add-on'
+        # identity of the money is untouched -- this reclassification moves no euros
+        $m.DeltaBaseMonthlyEUR | Should -Be ([decimal]0)
+        $m.DeltaBaseAnnualEUR  | Should -Be ([decimal]0)
+    }
+    It 'A genuine no-change inversion WITHOUT the force keeps CorrectlySized + High (the reclassification is scoped)' {
+        # Same clamp arm, no Teams-dependent add-on: nothing forced the stay, so the row really is
+        # validated. If this went Review/DependencyHeld too, the new cohort would just be the old
+        # CorrectlySized one under a gloomier name.
+        $r = New-URow @{ 'Assigned Licenses'='Office_365_E1_(no_Teams)'; 'Annual License Cost (EUR)'='70.56'; 'Uses Desktop Apps'='No'; 'No Desktop Apps'='Yes'; 'Teams: Team Chat'='0'; 'Teams Intensity'='None'; 'Mailbox Size (MB)'='1200' }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.ClampReason    | Should -Be 'inversion'
+        $m.DependencyHeld | Should -BeFalse
+        $m.CorrectlySized | Should -BeTrue
+        $m.Confidence     | Should -Be 'High'
+    }
+    It 'The A2 force only flags a stay it actually CAUSED -- a real Teams user is validated, not dependency-held' {
+        # ForceWithTeams is engaged on ANY holder of a Teams-dependent add-on, including one whose own
+        # Teams usage already put them at with-Teams. There the force changed nothing, so the stay is
+        # genuine -- and the card's claim ("usage supports less, the add-on requires with-Teams") would
+        # be FALSE. Flagging on the raw flag rather than on it having BOUND is the trap this pins.
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E3; MCOEV'; 'Uses Desktop Apps'='Yes'; 'No Desktop Apps'='No'
+                         'Teams: Team Chat'='200'; 'Teams Intensity'='High' }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.BlockCodes     | Should -Contain 'TEAMS_ADDON_DEPENDENCY' -Because 'the force IS engaged on this row'
+        $m.DependencyHeld | Should -BeFalse -Because 'the user is already a with-Teams user -- the force changed nothing'
+        $m.CorrectlySized | Should -BeTrue
+    }
     # TITLE NOTE: the brief's wording for this test read "current - (targetList + addon) < 0 with
     # addon > 0". Pester 5 EXPANDS anything between angle brackets in an It name as a -ForEach
     # template placeholder, so that title became the unparseable '$($ 0 with addon )' and the test
@@ -2453,6 +2502,45 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
         $e5[0].DeltaAnnualEUR   | Should -Be ([decimal]0)
         $e5[0].TargetAnnualEUR  | Should -BeGreaterThan ([decimal]0)   # it still costs money -- just no delta
     }
+    It 'T3-26 DependencyHeldCount is its own cohort, and the five states partition AssessedCount exactly' {
+        # The partition Task 25's cohort lines render. Before the ruling a dependency-forced stay was
+        # counted as CorrectlySized, so the tab reported it as validated -- the partition still summed,
+        # which is exactly why only a DEDICATED count catches it. All five states are present here on
+        # purpose: a fixture missing one lets a mis-assignment hide inside the term it was folded into.
+        # 'Teams: Meetings Organized' is LOAD-BEARING here, and New-ARow does not carry it:
+        # Get-TlMeasuredSum returns $null when ANY of its columns is absent, so without it the Teams
+        # axis reads UNMEASURED, keeps the current base's with-Teams position, and the force has
+        # nothing to lift -- correctly yielding DependencyHeld = $false. The flag means "measured
+        # Teams activity would support a no-Teams base", so it must never fire on unmeasured data.
+        $dep = Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3; MCOEV'; 'Uses Desktop Apps'='Yes'; 'No Desktop Apps'='No'; 'Teams: Meetings Organized'='0' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $mover = Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $valid = Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E5'; 'Uses Desktop Apps'='Yes'; 'No Desktop Apps'='No'; 'Teams: Team Chat'='200'; 'Teams Intensity'='High' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $held  = Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Litigation Hold'='True'; 'Mailbox Size (MB)'='5000'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $offset = $null
+        Mock -ModuleName TargetLicense Get-ComplianceNettingAddon { @{ MonthlyAddon = [decimal]999; DepParts = @('Conditional Access (Entra ID P1)') } } -ParameterFilter { $AddCaLeg }
+        $offset = Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'; 'CA Policy Scope'='Require MFA' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+
+        # fixture preconditions: five DISTINCT states, asserted before the partition so the sum below
+        # cannot pass by every row landing in the same bucket
+        $dep.DependencyHeld    | Should -BeTrue
+        $valid.CorrectlySized  | Should -BeTrue
+        $held.Blocked          | Should -BeTrue
+        $offset.ClampReason    | Should -Be 'addback'
+        $mover.DeltaBaseAnnualEUR | Should -BeGreaterThan ([decimal]0)
+
+        $a = Get-TargetLicenseAggregate -Rows @($dep, $mover, $valid, $held, $offset)
+        $a.AssessedCount           | Should -Be 5
+        $a.DependencyHeldCount     | Should -Be 1
+        $a.CorrectlySizedCount     | Should -Be 1 -Because 'the dependency-held row must no longer be counted here'
+        $a.BlockedCount            | Should -Be 1
+        $a.OffsetByComplianceCount | Should -Be 1
+        $movers = 0; foreach ($r in @($a.MixRows)) { $movers += [int]$r.MoverCount }
+        $movers | Should -Be 1
+        ($movers + $a.CorrectlySizedCount + $a.DependencyHeldCount + $a.BlockedCount + $a.OffsetByComplianceCount) |
+            Should -Be $a.AssessedCount -Because 'every assessed user sits in exactly one state, and the tab renders that partition'
+        # the reclassification moves no money -- the dependency-held row contributes 0 on both sides
+        $a.OpportunityAnnualEUR | Should -Be ($a.CommittedAnnualEUR + $a.AdditionalAnnualEUR)
+    }
     It 'assigned semantic 4: C and A are summed per SLICE, so a split row labelled Committed still discloses its Additional residual' {
         # The trap: this row's Realization reads 'Committed' while 0.95/mo of it is a candidate nobody
         # packaged (min-of-deltas caps the commit at the FRONTLINE_DOWNGRADE-implied F3 rung while the
@@ -2546,6 +2634,7 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
             TargetBaseMonthlyEUR=[decimal]8.70
             DeltaBaseMonthlyEUR=[decimal]0; DeltaBaseAnnualEUR=[decimal]0
             Clamped=$false; ClampReason=''; CorrectlySized=$false; PriceGuarded=$false
+            DependencyHeld=$false
             Blocked=$false; BlockCodes=[string[]]@(); Realization='None'; IsD2Consolidation=$false
             Slices=@()
         }

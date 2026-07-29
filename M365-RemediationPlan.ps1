@@ -1219,6 +1219,10 @@ function rsIsTargetMove(u) {
 function renderRightsizing() {
   var el = document.getElementById('rightsizing');
   if (!el) return;
+  // Cleared on EVERY render, not only on the populated path: the panel re-renders, and a stale
+  // array left by a previous payload would leave data-tl indices addressing rows that are no
+  // longer on screen (and the early-return branches below never reach the assignment at all).
+  _rsUsers = [];
   var tl = REMPLAN.TargetLicense;
   var h = '<h2>License Right-Sizing</h2>';
   h += '<div class="section-desc">Target base-suite view: the smallest base license the measured usage supports. Base license only -- add-on cost and reclaim stay with the remediation packages.</div>';
@@ -1274,10 +1278,14 @@ function renderRightsizing() {
     var pg = Number(tl.PriceGuardedCount || 0);
     var bl = Number(tl.BlockedCount || 0);
     var ob = Number(tl.OffsetByComplianceCount || 0);
-    // Every assessed user is in exactly one of four states -- candidate, correctly licensed, held by
-    // a safety floor, or offset by retained compliance add-ons -- and the summary lines below name
-    // all four so the cohort ADDS UP on the page. Naming only the first two left a hold-heavy tenant
-    // with most of its assessed population unaccounted for on screen.
+    var dh = Number(tl.DependencyHeldCount || 0);
+    // Every assessed user is in exactly one of FIVE states -- candidate, correctly licensed, held by
+    // a safety floor, held by a licensing dependency, or offset by retained compliance add-ons --
+    // and the summary lines below name all five so the cohort ADDS UP on the page. Naming only the
+    // first two left a hold-heavy tenant with most of its assessed population unaccounted for on
+    // screen. The dependency state is the newest (T3-26) and was the most misleading while it was
+    // missing: those rows were counted as correctly licensed, so an account whose base a held
+    // add-on had PINNED was reported to the customer as one the model had validated.
     var rsMoverTotal = 0;
 
     // X - Y = C + A. All four terms go through the SAME fmtEur, so the identity the aggregate
@@ -1388,6 +1396,15 @@ function renderRightsizing() {
          + 'floor. They stay on their current license in the table above; the per-user view carries '
          + 'the blocking evidence for each one.</div>';
     }
+    if (dh > 0) {
+      // NOT "correctly licensed", and deliberately not phrased as one: the usage supports less and a
+      // held add-on is what keeps the base where it is. Advisory -- the actionable question is about
+      // the ADD-ON, not the base, which is the opposite of what a validated reading would suggest.
+      h += '<div class="section-desc">' + dh + ' assessed user(s) are held by a licensing dependency '
+         + '-- their measured usage would support a lower base, but a Teams-dependent add-on they '
+         + 'hold requires the Teams entitlement the current base supplies. Review whether the add-on '
+         + 'is still needed before revisiting the base; the per-user view carries the evidence.</div>';
+    }
     if (ob > 0) {
       h += '<div class="section-desc">' + ob + ' assessed user(s) have a lower rung identified, but '
          + 'the change is not cost-effective once the compliance add-ons they would have to retain '
@@ -1428,6 +1445,7 @@ function renderRightsizing() {
     // TargetLicense.Users from BOTH outputs until the demo anonymizer can rewrite those
     // identities, so today this branch renders the advisory line -- deliberately NOT silence,
     // which a reader would take as "there is no per-user detail behind these figures".
+    var rsHasUsers = !!(tl && Object.prototype.hasOwnProperty.call(tl, 'Users'));
     _rsUsers = asArray(tl.Users).filter(function(u) { return u && u.Population === 'Assessed'; });
     // A->Z by display name, matching every other affected-user list in this file, and sorted
     // BEFORE the render so a row's data-tl index addresses the same row in _rsUsers.
@@ -1436,7 +1454,13 @@ function renderRightsizing() {
     });
     h += '<h2 style="margin-top:18px">Per-user targets</h2>';
     if (!_rsUsers.length) {
-      h += '<div class="section-desc">Per-user target detail is not carried in the report payload -- the figures above are the tenant-level roll-up.</div>';
+      // TWO different facts, and conflating them would report a data gap as a finding: the key
+      // ABSENT means the payload does not carry per-user rows at all (what ships today, pending the
+      // demo anonymizer); the key PRESENT with nothing assessed means the cohort really is empty.
+      h += '<div class="section-desc">' + (rsHasUsers
+          ? 'No assessed account reached the per-user view this run -- the cohort counts above say who was excluded and who could not be assessed.'
+          : 'Per-user target detail is not carried in the report payload -- the figures above are the tenant-level roll-up.')
+        + '</div>';
     } else {
       h += '<div class="section-desc">The base license target for each assessed account -- click a row for the '
          + 'full current-stack to target-stack detail. Committed marks a base move this plan already packages '
@@ -1449,10 +1473,13 @@ function renderRightsizing() {
       h += '<table class="modal-table"><thead><tr><th>User</th><th>Current base</th><th>Base license</th>'
          + '<th class="num">Base delta &#8364;/yr</th><th>Status</th></tr></thead><tbody>';
       _rsUsers.forEach(function(u, i) {
+        // Same missing-field coercion the modal uses. A trimmed row otherwise renders the literal
+        // string "undefined" into a customer cell -- and rsIsTargetMove reads absent-vs-present
+        // through the same String(x || '') guard, so a missing field is never mistaken for a move.
         var rsHeld = rsIsTargetMove(u) ? '' : ' <span class="text-muted">(held at current)</span>';
-        h += '<tr class="u-row" data-tl="' + i + '"><td>' + escHtml(u.Name || u.UPN) + '</td>'
-           + '<td>' + escHtml(u.CurrentBaseSku) + '</td>'
-           + '<td>' + escHtml(u.TargetBaseSku) + rsHeld + '</td>'
+        h += '<tr class="u-row" data-tl="' + i + '"><td>' + escHtml(u.Name || u.UPN || '') + '</td>'
+           + '<td>' + escHtml(u.CurrentBaseSku || '') + '</td>'
+           + '<td>' + escHtml(u.TargetBaseSku || '') + rsHeld + '</td>'
            + '<td class="num">' + fmtEur(u.DeltaBaseAnnualEUR) + ' &#8364;</td>'
            + '<td>' + rsBucketChip(u) + '</td></tr>';
       });
@@ -1467,6 +1494,7 @@ function renderRightsizing() {
 // One chip per assessed user, drawn from the SAME vocabulary as the cohort lines above, so the
 // per-user table and the tenant summary cannot tell different stories about the same account:
 //   held for review    -- a lower rung fitted the usage and a safety floor withheld it
+//   held by dependency -- the usage supports less; a held add-on pins the base (T3-26)
 //   validated          -- no base change identified; 0 EUR base opportunity
 //   price unconfirmed  -- a move was identified, its target price was not (no saving booked)
 //   not cost-effective -- a lower base exists but the add-ons it forces back cost more
@@ -1479,6 +1507,10 @@ function renderRightsizing() {
 function rsBucketChip(u) {
   if (!u) { return '<span class="chip chip-neutral">--</span>'; }
   if (u.Blocked) { return '<span class="chip chip-blocked">held for review</span>'; }
+  // Checked BEFORE the validated arm below, deliberately. These two used to be the same engine
+  // flag, and the whole point of separating them is that a dependency-forced stay must never read
+  // as a validation -- so if a model regression ever set both, the cautious label has to win.
+  if (u.DependencyHeld) { return '<span class="chip chip-neutral">held by dependency</span>'; }
   if (u.CorrectlySized) { return '<span class="chip chip-validated">validated</span>'; }
   if (u.PriceGuarded) { return '<span class="chip chip-neutral">price unconfirmed</span>'; }
   if (u.Clamped) { return '<span class="chip chip-neutral">not cost-effective</span>'; }
@@ -1549,13 +1581,19 @@ function showRightsizingUserModal(i) {
   // statement as "no risk exists", and this block never makes the second one.
   var codes = asArray(u.BlockCodes).map(String);
   if (codes.length) {
-    var floor = rsTierProse(u.FloorTier);
+    // rsTierProse is TOTAL and yields '' on an unrecognised rung, which would print the label with
+    // nothing after it. The floor of a held row is at worst the base the account already holds.
+    var floor = u.Blocked ? (rsTierProse(u.FloorTier) || 'the base it holds today') : rsTierProse(u.FloorTier);
     h += '<div class="modal-section"><div class="m-label">' + (u.Blocked ? 'Held by' : 'Noted') + '</div><p>'
        + escHtml(codes.join(', '))
        + (floor ? ' &middot; lowest base still supported: ' + floor : '') + '</p>'
        + '<div class="section-desc">' + (u.Blocked
            ? 'A lower base fits the measured usage and was withheld by these safety floors -- the evidence below states the reason in full.'
-           : 'Disclosures recorded against this account, not blockers -- the base above still stands.')
+           // States only that codes were RECORDED, and points at the evidence. It must not add an
+           // all-clear of any kind: a TEAMS_ADDON_DEPENDENCY row is one whose base a held add-on
+           // PINNED, so reassuring the reader that the base above is unaffected would validate
+           // exactly the license the dependency is keeping in place.
+           : 'Recorded against this account while the target base was worked out -- the evidence below states each one in full.')
        + '</div></div>';
   }
 

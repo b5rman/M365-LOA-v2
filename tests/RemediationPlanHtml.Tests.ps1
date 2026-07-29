@@ -1018,12 +1018,14 @@ Describe 'M365-RemediationPlan.ps1 -- share-safe demo export (DR-012, decision D
             # strip blocks only a property literally named Users, so a future identity-bearing
             # aggregate field (SampleUpns, TopSpenders, an interpolated per-user line...) would
             # flow into the share-safe demo with nothing red. Pinning the emitted names as a
-            # SUBSET of today's 19 forces a deliberate review of THIS guard when the aggregate
+            # SUBSET of today's 20 forces a deliberate review of THIS guard when the aggregate
             # grows. Keep in lockstep with Get-TargetLicenseAggregate's output object.
+            # DependencyHeldCount joined at T3-26 -- a count, identity-free, same class as its
+            # four sibling cohort counters.
             $tlAllowed = @(
                 'AdditionalAnnualEUR','AssessedCount','BlockedCount','CommittedAnnualEUR',
-                'ConsolidationLine','CorrectlySizedCount','CurrentBaseAnnualEUR','Disclaimer',
-                'ExcludedBuckets','ExcludedCount','FamilyLine','MixRows','MoneyBasis',
+                'ConsolidationLine','CorrectlySizedCount','CurrentBaseAnnualEUR','DependencyHeldCount',
+                'Disclaimer','ExcludedBuckets','ExcludedCount','FamilyLine','MixRows','MoneyBasis',
                 'NotAssessedBuckets','NotAssessedCount','OffsetByComplianceCount',
                 'OpportunityAnnualEUR','PriceGuardedCount','TargetBaseAnnualEUR'
             )
@@ -1697,6 +1699,19 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab aggregate' {
         $script:rsFn | Should -Not -Match '[^\x00-\x7F]'
         $script:rsFn | Should -Not -Match '(?i)licence'
     }
+
+    It 'Names the dependency-held cohort, and the five states still partition the assessed population' {
+        # T3-26: a stay the A2 Teams-dependency force caused used to be counted (and rendered) as
+        # validated. It is now its own cohort, so the tab has to name it -- otherwise the partition
+        # silently loses a term and a held account reads as one nobody looked at.
+        $script:rsFn | Should -Match 'tl\.DependencyHeldCount'
+        $script:rsFn | Should -Match 'held by a licensing dependency'
+        $script:rsFn | Should -Match 'if \(dh > 0\)'
+        # the line must not read as an endorsement of the licence the dependency pinned
+        $script:rsFn | Should -Not -Match '(?i)dependency[^.]{0,40}correctly licensed'
+        # non-vacuity from the payload: the counter really is emitted by the aggregate
+        $script:tlPlan.PSObject.Properties.Name | Should -Contain 'DependencyHeldCount'
+    }
 }
 
 # ---- T3 Task 26: per-user drill-down -------------------------------------------------
@@ -1714,6 +1729,8 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab drill-down' {
         $script:modalFnDd = [regex]::Match($script:htmlDd, 'function showRightsizingUserModal\([\s\S]*?\n\}').Value
         $script:chipFnDd  = [regex]::Match($script:htmlDd, 'function rsBucketChip\([\s\S]*?\n\}').Value
         $script:moveFnDd  = [regex]::Match($script:htmlDd, 'function rsIsTargetMove\([\s\S]*?\n\}').Value
+        $script:teamsFnDd = [regex]::Match($script:htmlDd, 'function rsTeamsProse\([\s\S]*?\n\}').Value
+        $script:tierFnDd  = [regex]::Match($script:htmlDd, 'function rsTierProse\([\s\S]*?\n\}').Value
         $md = [regex]::Match($script:htmlDd, 'const REMPLAN\s*=\s*(\{.*\});')
         $script:tlDd = ($md.Groups[1].Value | ConvertFrom-Json).TargetLicense
     }
@@ -1787,6 +1804,23 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab drill-down' {
         # on a no-change row" is the T2b contract's other half: the block simply does not render.
         $script:modalFnDd | Should -Not -Match '(?i)no (known )?(risks|blockers|issues)'
         $script:modalFnDd | Should -Not -Match '(?i)nothing (is )?blocking'
+        # The non-blocked arm states ONLY that codes were recorded and points at the evidence. Its
+        # first draft added "the base above still stands" -- an all-clear the codes cannot support:
+        # a TEAMS_ADDON_DEPENDENCY row is one whose base was PINNED, not one that was cleared.
+        $script:modalFnDd | Should -Not -Match '(?i)still stands'
+        $script:modalFnDd | Should -Match '(?i)recorded'
+    }
+
+    It 'Chips a dependency-forced stay as its own state, never as validated (T3-26 ruling)' {
+        # The engine now separates them; the chip must not put them back together. Order matters:
+        # the DependencyHeld arm sits ABOVE CorrectlySized, so a row carrying both (a model
+        # regression) can only ever fall to the more cautious label.
+        $script:chipFnDd | Should -Match 'u\.DependencyHeld'
+        $script:chipFnDd | Should -Match 'held by dependency'
+        $script:chipFnDd | Should -Not -Match "DependencyHeld[^\n]*chip-validated"
+        # ordering pinned on the CODE, not on bare names (the surrounding comment names both)
+        $script:chipFnDd.IndexOf('u.DependencyHeld') | Should -BeGreaterThan -1
+        $script:chipFnDd.IndexOf('u.DependencyHeld') | Should -BeLessThan $script:chipFnDd.IndexOf('u.CorrectlySized')
     }
 
     It 'Renders the Review confidence marker ONLY where the target actually differs (T2b hard contract)' {
@@ -1865,13 +1899,59 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab drill-down' {
 
     It 'Uses target terminology only in the drill-down modal (source-invariant, contract 1.2)' {
         $script:modalFnDd | Should -BeLike '*target stack*'
-        $script:modalFnDd | Should -Not -Match '(?i)recommend'
-        $script:modalFnDd | Should -Not -Match '[^\x00-\x7F]'
-        $script:modalFnDd | Should -Not -Match '(?i)licence'
-        $script:modalFnDd | Should -Not -Match '(?i)\bdowngrade to\b'
-        $script:modalFnDd | Should -Not -Match '(?i)\byou should\b'
-        $script:chipFnDd  | Should -Not -Match '[^\x00-\x7F]'
-        $script:moveFnDd  | Should -Not -Match '[^\x00-\x7F]'
+        # ASCII + advisory sweep over EVERY function this tab added, the vocabulary mappers
+        # included -- they emit customer prose and were outside the earlier sweep entirely.
+        $script:teamsFnDd | Should -Not -BeNullOrEmpty
+        $script:tierFnDd  | Should -Not -BeNullOrEmpty
+        foreach ($fn in @($script:modalFnDd, $script:chipFnDd, $script:moveFnDd, $script:teamsFnDd, $script:tierFnDd)) {
+            $fn | Should -Not -Match '[^\x00-\x7F]'
+            $fn | Should -Not -Match '(?i)recommend'
+            $fn | Should -Not -Match '(?i)licence'
+            $fn | Should -Not -Match '(?i)\bdowngrade to\b'
+            $fn | Should -Not -Match '(?i)\byou should\b'
+        }
+    }
+
+    It 'Guards missing fields the same way in the table as in the modal (no literal "undefined" on a card)' {
+        # The modal coerces every field it reads (String(x || ''), asArray, escHtml's null guard);
+        # the table's first draft did not, so a trimmed row rendered the string "undefined" into a
+        # customer cell. The same guard also keeps rsIsTargetMove from reading absent-vs-present as
+        # a move: String(undefined || '') === String('' ) on both sides is equality, not a change.
+        $script:rsFnDd   | Should -Match "escHtml\(u\.CurrentBaseSku \|\| ''\)"
+        $script:rsFnDd   | Should -Match "escHtml\(u\.TargetBaseSku \|\| ''\)"
+        $script:moveFnDd | Should -Match "String\(u\.TargetBaseSku \|\| ''\)"
+        $script:moveFnDd | Should -Match "String\(u\.CurrentTeams \|\| ''\)"
+    }
+
+    It 'Pins the two drill-down row splices (computed-but-never-concatenated class)' {
+        # PR #134 lesson: a qualifier or a chip that is built and never concatenated satisfies every
+        # static-literal assertion in this file while rendering nothing at all.
+        $script:rsFnDd | Should -Match '\+ rsHeld \+'
+        $script:rsFnDd | Should -Match '\+ rsBucketChip\(u\) \+'
+    }
+
+    It 'Falls back to prose, never to a blank, when a blocked row FloorTier is unrecognised (m1)' {
+        # rsTierProse is TOTAL and returns '' on an unknown rung, which on a blocked row would print
+        # "lowest base still supported:" followed by nothing. The floor of a held row is at worst
+        # the base it already holds, so that is what the fallback says. Pinned as the FALLBACK
+        # EXPRESSION -- the phrase alone also occurs in the unchanged-stack sentence above, so a
+        # bare literal grep would pass with no fallback in place at all.
+        $script:modalFnDd | Should -Match "rsTierProse\(u\.FloorTier\) \|\| 'the base it holds today'"
+    }
+
+    It 'Branches the dormant advisory line on whether Users is present at all (m5)' {
+        # Two different facts, and conflating them reports a measurement gap as a finding:
+        # the key ABSENT means the payload does not carry per-user rows; the key PRESENT with no
+        # assessed row means the cohort really is empty.
+        $script:rsFnDd | Should -Match 'not carried in the report payload'
+        $script:rsFnDd | Should -Match 'rsHasUsers'
+        $script:rsFnDd | Should -Match "'Users' in tl|tl\.Users"
+    }
+
+    It 'Resets _rsUsers at the top of the renderer (m6)' {
+        # The panel re-renders; a stale array from a previous payload would leave data-tl indices
+        # addressing rows that are no longer on screen.
+        $script:rsFnDd | Should -Match '_rsUsers = \[\];'
     }
 }
 
@@ -1923,6 +2003,7 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing drill-down runtime (n
                 RetainedAddOns = @('VISIOCLIENT'); TargetStack = @('SPE_E3', 'VISIOCLIENT')
                 Evidence = 'Evidence sentence one -- clause two.'
                 Realization = 'None'; CorrectlySized = $false; PriceGuarded = $false; Clamped = $false
+                DependencyHeld = $false
                 Blocked = $false; BlockCodes = @(); FloorTier = ''; Confidence = 'High'
             }
             foreach ($k in $Over.Keys) { $u[$k] = $Over[$k] }
@@ -1944,8 +2025,15 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing drill-down runtime (n
                            Confidence = 'Review'
                            Evidence = 'Usage-based downgrade withheld -- litigation hold present.' })
             (New-TlUser @{ Name = 'Ddd Validated'; UPN = 'ddd@contoso.com'; CorrectlySized = $true })
+            # THE TRUE A2 SHAPE, exactly as Build-TargetLicenseModel now emits it: an inversion clamp
+            # the Teams-dependency force caused. DependencyHeld, NOT CorrectlySized; Review; codes
+            # present; nothing moves. This row is the gate for the whole T3-26 wave -- it must chip
+            # as held-by-dependency, must NOT show a Review marker (no move), and must not borrow
+            # either money note.
             (New-TlUser @{ Name = 'Eee Disclosed'; UPN = 'eee@contoso.com'
-                           BlockCodes = @('TEAMS_ADDON_DEPENDENCY'); Confidence = 'Review' })
+                           DependencyHeld = $true; Clamped = $true
+                           BlockCodes = @('TEAMS_ADDON_DEPENDENCY'); Confidence = 'Review'
+                           Evidence = 'Current base SPE_E3 at EUR 39.67/mo -- measured Teams activity would support a no-Teams base, but a held Teams-dependent add-on requires the Teams entitlement.' })
             # AXIS PROBES, deliberately not model-realistic shapes: the model resolves the
             # partnumber and the tier together, so a real row rarely moves on one axis alone.
             # These two exist so a rsIsTargetMove() narrowed to a partnumber comparison fails at
@@ -1954,6 +2042,9 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing drill-down runtime (n
                            TargetTeams = 'NoTeams'; Realization = 'Additional'; Confidence = 'Medium' })
             (New-TlUser @{ Name = 'Ggg TierAxis'; UPN = 'ggg@contoso.com'
                            TargetTier = 'E1'; Realization = 'Additional'; Confidence = 'Medium' })
+            (New-TlUser @{ Name = 'Hhh SkuAxis'; UPN = 'hhh@contoso.com'
+                           TargetBaseSku = 'MICROSOFT365_E3'; TargetStack = @('MICROSOFT365_E3', 'VISIOCLIENT')
+                           Realization = 'Additional'; Confidence = 'Medium' })
             (New-TlUser @{ Name = 'Zzz NotAssessed'; UPN = 'zzz@contoso.com'; Population = 'NotAssessed' })
         )
 
@@ -2014,7 +2105,7 @@ console.log(__get('rightsizing').innerHTML);
     It 'Renders one row per ASSESSED user, sorted, index-addressed, and drops every other population' {
         $panel = $script:rsRt['PANEL']
         $panel | Should -BeLike '*Per-user targets*'
-        ([regex]::Matches($panel, 'data-tl="')).Count | Should -Be 7
+        ([regex]::Matches($panel, 'data-tl="')).Count | Should -Be 8
         $panel | Should -BeLike '*Aaa Committed*'
         $panel | Should -BeLike '*Eee Disclosed*'
         $panel | Should -Not -BeLike '*Zzz NotAssessed*'
@@ -2025,14 +2116,18 @@ console.log(__get('rightsizing').innerHTML);
 
     It 'Marks only the non-movers as held at current, and chips each state distinctly' {
         $panel = $script:rsRt['PANEL']
-        # Four movers carry no qualifier -- one per axis (partnumber+tier, Teams, Teams-only,
-        # tier-only) -- and exactly the three genuine non-movers do. A rsIsTargetMove() narrowed
-        # to any subset of the three axes moves this count.
+        # Five movers carry no qualifier -- one per axis in isolation (Teams-only, tier-only,
+        # partnumber-only) plus the two multi-axis ones -- and exactly the three genuine non-movers
+        # do. A rsIsTargetMove() narrowed to any SUBSET of the three axes moves this count.
         ([regex]::Matches($panel, 'held at current')).Count | Should -Be 3
         $panel | Should -BeLike '*chip-committed*'
         $panel | Should -BeLike '*chip-additional*'
         $panel | Should -BeLike '*chip-validated*'
         $panel | Should -BeLike '*chip-blocked*'
+        # the dependency-held row is its own chip, and is NOT the validated one
+        $panel | Should -BeLike '*held by dependency*'
+        $panel | Should -Match 'Eee Disclosed[\s\S]{0,400}?held by dependency'
+        $panel | Should -Not -Match 'Eee Disclosed[\s\S]{0,400}?>validated<'
     }
 
     It 'Opens a per-user modal with the current stack, target stack, delta and prose ladder move' {
@@ -2064,11 +2159,21 @@ console.log(__get('rightsizing').innerHTML);
     }
 
     It 'Suppresses the Review marker where nothing moves, and never calls an empty code list a clean bill' {
-        # A2 class: Review = true, codes non-empty, target == current on all three axes.
+        # THE T3-26 GATE. True A2 shape: DependencyHeld, Review = true, codes non-empty, target ==
+        # current on all three axes. It must read as its own state -- not validated, not a to-do.
         $m4 = $script:rsRt['MODAL4']
+        $m4 | Should -BeLike '*held by dependency*'
+        $m4 | Should -Not -BeLike '*validated*'
         $m4 | Should -Not -BeLike '*confidence: Review*'
         $m4 | Should -BeLike '*TEAMS_ADDON_DEPENDENCY*'
-        $m4 | Should -Not -BeLike '*Held by*' -Because 'the row is not blocked -- the code is a disclosure'
+        # CASE-SENSITIVE and markup-anchored: -BeLike/-Match are case-insensitive here, and the
+        # chip text "held by dependency" would satisfy a loose '*Held by*' ban on the very row
+        # whose chip it is.
+        $m4 | Should -Not -Match '(?-i)>Held by<' -Because 'the row is not blocked -- the code is a disclosure'
+        $m4 | Should -Match '(?-i)>Noted<'
+        $m4 | Should -Not -BeLike '*still stands*' -Because 'its base was PINNED, not cleared'
+        $m4 | Should -Not -BeLike '*already packages*'
+        $m4 | Should -Not -BeLike '*beyond the plan packages*'
         # the validated row has NO codes: the section is absent, never "no risks"
         $m3 = $script:rsRt['MODAL3']
         $m3 | Should -BeLike '*validated*'
