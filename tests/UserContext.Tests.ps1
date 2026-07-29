@@ -695,3 +695,24 @@ Describe 'Build-UserContext stamps MailboxLocation (hybrid on-premises detection
         $ctx.MailboxLocation | Should -Be 'Unknown'
     }
 }
+
+Describe 'HasCpcEnterprise detector (PR #135 final review M-1/M-2)' {
+    # Behavioral leg of the four-site lockstep: Build-UserContext must classify via the
+    # shared Test-CpcEnterpriseSku predicate, so the level-based CPC_LVL Enterprise
+    # (Preview) spellings set the flag and the Business/Shared ladders never do.
+    It 'Sets HasCpcEnterprise for CPC_E_ and CPC_LVL_ spellings, never for Business/Shared Cloud PCs' {
+        foreach ($case in @(
+            @{ Lic = 'SPE_E3; CPC_E_2C_8GB_128GB';           Expected = $true }
+            @{ Lic = 'SPE_E3; CPC_LVL_2';                    Expected = $true }
+            @{ Lic = 'SPE_E3; CPC_B_2C_4GB_64GB';            Expected = $false }
+            @{ Lic = 'SPE_E3; Windows_365_S_2vCPU_4GB_64GB'; Expected = $false }
+        )) {
+            $inv = New-MockSkuInventoryData
+            $inv.UserLicenseMap['user@contoso.com'] = $case.Lic
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData $inv -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+            $ctx.HasCpcEnterprise | Should -Be $case.Expected -Because "'$($case.Lic)'"
+        }
+    }
+}

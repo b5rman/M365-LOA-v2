@@ -184,11 +184,6 @@ $script:TlKioskTiers         = @('F3','F1')
 $script:TlKioskMailboxCapMB  = 2048            # 080 GUARD 4 kiosk cap -- hard, no buffer
 $script:TlQuotaBuffer        = [decimal]0.9    # repo convention (190's E3_TO_BP gate)
 
-# A5: Windows 365 Enterprise prerequisite floor (150:42-57) -- Intune + Entra ID P1 + Windows
-# Enterprise. M365 F3 (SPE_F1) carries all three (150:57, 080:180) and SPB does on the Business
-# ladder; E1 / Business Basic / Business Standard / F1 do not. This is a FLOOR, never keep-current.
-$script:TlCloudPcSkuPattern = '^(CPC_E_|Windows_365_E_)'
-
 # Resolves a held partnumber to its canonical base via SkuData.PlanCapabilityAliases
 # (e.g. MICROSOFT365_E3 -> SPE_E3, Office_365_E3_(no_Teams) -> ENTERPRISEPACK), so every
 # EEA / no-Teams / HUB / COMM spelling collapses onto the base this module reasons about.
@@ -614,8 +609,11 @@ function Get-TargetLicenseBlockers {
     }
 
     # -- A5: Windows 365 Enterprise prerequisite FLOOR (never keep-current -- 080 GUARD 3's shipped
-    # E5 -> E3 saving must survive).
-    if (@($held | Where-Object { $_ -match $script:TlCloudPcSkuPattern }).Count -gt 0) {
+    # E5 -> E3 saving must survive). Intune + Entra ID P1 + Windows Enterprise (150:42-57): M365 F3
+    # (SPE_F1) carries all three (150:57, 080:180) and SPB does on the Business ladder; E1 /
+    # Business Basic / Business Standard / F1 do not. Enterprise detection is the shared
+    # Test-CpcEnterpriseSku predicate (Helpers) -- never re-inline the pattern here.
+    if (@($held | Where-Object { Test-CpcEnterpriseSku $_ }).Count -gt 0) {
         [void]$floors.Add($(if ($Family -eq 'Business') { 'BusinessPremium' } else { 'F3' }))
         $review = $true
         [void]$codes.Add('VDI_OR_CLOUD_PC')

@@ -2391,6 +2391,26 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline' {
         $rec.Text | Should -Match 'frontline-eligibility terms'
     }
 
+    It 'GUARD3 names the level-based CPC_LVL Enterprise (Preview) spelling in the rec text (PR #135 M-1 lockstep)' {
+        # The GUARD3 body re-detects the Cloud PC SKU from SkuList to name it -- that
+        # detection must share the CPC_LVL-aware predicate, or a CPC_LVL holder gets an
+        # empty "()" in the customer-facing text while the flag-driven guard still fires.
+        $ctx = New-BaseUserContext
+        $ctx.HasAnyActivity = $true
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+        $ctx.HasArchiveMailbox = $false
+        $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 200
+        $ctx.HasCpcEnterprise = $true
+        $ctx.SkuList = @('SPE_E5', 'CPC_LVL_2')
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:scenario080) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match ([regex]::Escape('Windows 365 Enterprise 2 vCPU 8 GB 128 GB (Preview)')) -Because 'the held CPC_LVL_2 must be named via its catalogue friendly name, not dropped to an empty parenthesis'
+    }
+
     # Task C9 fix wave 1 (FIX 1 re-sweep): the current suite named at the start of this rec
     # ($currentSuiteName) is not necessarily E3 -- this scenario also pipelines E5/SPB
     # holders -- so the bare "E3" naming the CPC upgrade target had no full-name antecedent
@@ -7276,6 +7296,19 @@ Describe 'Scenario evaluation -- 150-CloudPcUtilization' {
         $prereq.Tier | Should -Be 3
         $prereq.Text | Should -Match 'Microsoft Intune'
         $prereq.Text | Should -Match 'Entra ID P1'
+    }
+
+    It 'Fires CPC_PREREQUISITE for the level-based CPC_LVL Enterprise (Preview) spelling (PR #135 M-1 lockstep)' {
+        # CPC_LVL_2 carries the same CPC_2 Enterprise service plan as CPC_E_2C_8GB_128GB
+        # (Learn catalogue, verified 2026-07-30) -- the prerequisite gate must treat it as
+        # Enterprise, and the rec must name it via its catalogue friendly name.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('CPC_LVL_2')
+        # Empty EffectiveSkuSet: no INTUNE_A, AAD_PREMIUM; no qualifying bundle -> all 3 missing
+        $results = Invoke-Scenarios -Scenarios @($script:scenario150) -Context $ctx -TenantContext $script:tenant150
+        $prereq = $results | Where-Object { $_.Tag -eq 'CPC_PREREQUISITE' }
+        $prereq | Should -Not -BeNullOrEmpty -Because 'CPC_LVL_2 is a Windows 365 Enterprise SKU and must reach the Enterprise prerequisite check'
+        $prereq.Text | Should -Match ([regex]::Escape('Windows 365 Enterprise 2 vCPU 8 GB 128 GB (Preview)'))
     }
 
     It '14-day recency guard suppresses utilization check when CPC connected within 14 days' {

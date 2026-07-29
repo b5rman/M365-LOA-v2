@@ -471,7 +471,7 @@ function Build-UserContext {
     $userSkuList = @($assignedSkus -split ";\s*" | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne "[UNLICENSED]" -and $_ -ne "[NOT IN DIRECTORY]" })
     $ctx.SkuList = $userSkuList
     $ctx.IsPhoneResource = ($userSkuList -contains "PHONESYSTEM_VIRTUALUSER" -and @($userSkuList | Where-Object { -not $SkuData.FreeSkuSet.Contains($_) -and $_ -ne "PHONESYSTEM_VIRTUALUSER" }).Count -eq 0)
-    $ctx.HasCpcEnterprise = @($userSkuList | Where-Object { $_ -match '^(CPC_E_|Windows_365_E_)' }).Count -gt 0
+    $ctx.HasCpcEnterprise = @($userSkuList | Where-Object { Test-CpcEnterpriseSku $_ }).Count -gt 0
 
     [decimal]$userMonthlyCost = 0
     foreach ($sku in $userSkuList) { $userMonthlyCost += Get-SkuMonthlyPrice $sku }

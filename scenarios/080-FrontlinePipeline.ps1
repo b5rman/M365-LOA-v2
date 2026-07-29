@@ -183,7 +183,7 @@
             $e3Price = Get-SkuMonthlyPrice "SPE_E3"
             $e3Save = [math]::Round(($currentPrice - $e3Price) * 12, 2)
             if ($e3Save -gt 0) {
-                $cpcSkuName = ($ctx.SkuList | Where-Object { $_ -match '^(CPC_E_|Windows_365_E_)' } | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
+                $cpcSkuName = ($ctx.SkuList | Where-Object { Test-CpcEnterpriseSku $_ } | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'FRONTLINE'; $rec.Category = 'Frontline Right-Sizing'
                 # Task C9 fix wave 1 (FIX 1 re-sweep): "but E3 avoids..." was a bare

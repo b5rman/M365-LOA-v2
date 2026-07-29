@@ -2273,6 +2273,74 @@ Describe 'Get-CpcFamilyFloorPrice (RC1 ord 54)' {
     }
 }
 
+Describe 'Test-CpcEnterpriseSku (PR #135 final review M-1/M-2)' {
+    # Single source of truth for "is this partnumber a Windows 365 ENTERPRISE Cloud PC?".
+    # Catalogue basis (Learn licensing-service-plan-reference, verified 2026-07-30):
+    # Enterprise = CPC_E_* plus the level-based CPC_LVL_1/2/3 "(Preview)" spellings;
+    # Business = CPC_B_* / Windows_365_Business_*; Shared/Frontline = Windows_365_S_*.
+    It 'Matches the canonical CPC_E_ Enterprise partnumbers' {
+        foreach ($sku in @('CPC_E_1C_2GB_64GB', 'CPC_E_2C_8GB_128GB', 'CPC_E_8C_32GB_512GB')) {
+            Test-CpcEnterpriseSku $sku | Should -BeTrue -Because "$sku is a catalogue Enterprise partnumber"
+        }
+    }
+
+    It 'Matches the level-based CPC_LVL Enterprise (Preview) partnumbers the old pattern missed (M-1)' {
+        foreach ($sku in @('CPC_LVL_1', 'CPC_LVL_2', 'CPC_LVL_3')) {
+            Test-CpcEnterpriseSku $sku | Should -BeTrue -Because "$sku is 'Windows 365 Enterprise ... (Preview)' in the Learn catalogue and carries the same CPC_n Enterprise service plans as its CPC_E_ size twin"
+        }
+    }
+
+    It 'Does not match Business or Shared Use Cloud PCs (different ladders, different prerequisites)' {
+        foreach ($sku in @('CPC_B_2C_4GB_64GB', 'CPC_B_16C_64GB_1TB',
+                           'Windows_365_S_2vCPU_4GB_64GB', 'Windows_365_Business_16_vCPU,_64_GB,_512_GB')) {
+            Test-CpcEnterpriseSku $sku | Should -BeFalse -Because "$sku is not an Enterprise Cloud PC"
+        }
+    }
+
+    It 'Does not match the dropped Windows_365_E_ alternation -- no catalogue edition ever used that spelling (M-2)' {
+        Test-CpcEnterpriseSku 'Windows_365_E_2C_8GB_128GB' | Should -BeFalse -Because 'Enterprise partnumbers have only ever been CPC_E_* / CPC_LVL_*; the alternation was speculative and Microsoft went CPC_LVL_ instead'
+    }
+
+    It 'Does not match non-CPC SKUs, empty, or null input' {
+        Test-CpcEnterpriseSku 'SPE_E3' | Should -BeFalse
+        Test-CpcEnterpriseSku '' | Should -BeFalse
+        Test-CpcEnterpriseSku $null | Should -BeFalse
+    }
+
+    It 'Strips zero-width characters before matching (same defence as Get-CpcFamilyFloorPrice)' {
+        Test-CpcEnterpriseSku "$([char]0xFEFF)CPC_LVL_2" | Should -BeTrue
+        Test-CpcEnterpriseSku "CPC_$([char]0x200B)E_2C_8GB_128GB" | Should -BeTrue
+    }
+
+    Context 'Four-site lockstep (the drift that motivated the consolidation)' {
+        BeforeAll {
+            $script:cpcDetectorSites = @(
+                "$PSScriptRoot\..\modules\UserContext.psm1"
+                "$PSScriptRoot\..\modules\TargetLicense.psm1"
+                "$PSScriptRoot\..\scenarios\080-FrontlinePipeline.ps1"
+                "$PSScriptRoot\..\scenarios\150-CloudPcUtilization.ps1"
+            )
+        }
+
+        It 'Every historical detector site calls the shared predicate' {
+            foreach ($site in $script:cpcDetectorSites) {
+                (Get-Content -LiteralPath $site -Raw) | Should -Match 'Test-CpcEnterpriseSku' -Because "$(Split-Path $site -Leaf) must use the shared predicate, not an inline pattern copy"
+            }
+        }
+
+        It 'No module or scenario re-inlines an Enterprise Cloud PC alternation (Helpers.psm1 owns the only copy)' {
+            $sources = @(Get-ChildItem "$PSScriptRoot\..\modules\*.psm1") + @(Get-ChildItem "$PSScriptRoot\..\scenarios\*.ps1")
+            foreach ($f in $sources) {
+                if ($f.Name -eq 'Helpers.psm1') { continue }
+                $raw = Get-Content -LiteralPath $f.FullName -Raw
+                $raw | Should -Not -Match 'CPC_E_?\|' -Because "$($f.Name) must not carry its own Enterprise-detector alternation -- extend Test-CpcEnterpriseSku instead"
+                $raw | Should -Not -Match 'CPC_LVL_?\|' -Because "$($f.Name) must not carry its own Enterprise-detector alternation -- extend Test-CpcEnterpriseSku instead"
+                $raw | Should -Not -Match '\|CPC_LVL' -Because "$($f.Name) must not carry its own Enterprise-detector alternation -- extend Test-CpcEnterpriseSku instead"
+            }
+        }
+    }
+}
+
 Describe 'Test-PbiPremiumCapacitySku (RC6 ord 4, CRITICAL)' {
     It 'Returns false for PBI_PREMIUM_PER_USER (matches the capacity prefix but is per-user)' {
         Test-PbiPremiumCapacitySku -SkuPartNumber 'PBI_PREMIUM_PER_USER' | Should -BeFalse

@@ -37,7 +37,7 @@
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         # -- Cloud PC Enterprise prerequisite check --
-        $userEntCpcSkus = @($userCpcSkus | Where-Object { $_ -match '^(CPC_E|Windows_365_E)' })
+        $userEntCpcSkus = @($userCpcSkus | Where-Object { Test-CpcEnterpriseSku $_ })
         if ($userEntCpcSkus.Count -gt 0) {
             $hasIntuneReq  = $ctx.EffectiveSkuSet.Contains("INTUNE_A")
             $hasEntraP1Req = ($ctx.EffectiveSkuSet.Contains("AAD_PREMIUM") -or $ctx.EffectiveSkuSet.Contains("AAD_PREMIUM_P2"))
