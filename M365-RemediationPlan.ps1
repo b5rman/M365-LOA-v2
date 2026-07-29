@@ -629,7 +629,7 @@ function New-RemediationPlanScriptHead {
         [Parameter(Mandatory)][string]$ProgressKeyValue,
         [Parameter(Mandatory)][bool]$IsDemoOutput
     )
-    # T2b attaches a 5th plan key, TargetLicense (the base-licence-only view). It is carried
+    # T2b attaches a 5th plan key, TargetLicense (the base-license-only view). It is carried
     # into the rendered payload MINUS its Users[], and the split is the whole point:
     #   * the AGGREGATE half -- scalars, cohort counts, reason buckets, the ideal-mix table,
     #     FamilyLine/ConsolidationLine and the section-3.4 Disclaimer -- is PII-free (SKU /
@@ -1140,7 +1140,7 @@ function renderUnplanned() {
 // ==== License Right-Sizing tab =================================================
 // Net-new second tab. showTab toggles the two .tab-panel elements; renderRightsizing
 // paints REMPLAN.TargetLicense (built by modules/TargetLicense.psm1 via the engine).
-// All money on this tab is BASE-LICENCE-ONLY (see the section-3.4 disclaimer it renders).
+// All money on this tab is BASE-LICENSE-ONLY (see the section-3.4 disclaimer it renders).
 function showTab(id) {
   var panels = document.querySelectorAll('.tab-panel');
   for (var i = 0; i < panels.length; i++) { panels[i].hidden = (panels[i].id !== id); }
@@ -1163,12 +1163,30 @@ function showTab(id) {
 function renderRightsizing() {
   var el = document.getElementById('rightsizing');
   if (!el) return;
-  var tl = REMPLAN.TargetLicense || {};
-  var assessed = Number(tl.AssessedCount || 0);
+  var tl = REMPLAN.TargetLicense;
   var h = '<h2>License Right-Sizing</h2>';
-  h += '<div class="section-desc">Target base-suite view: the smallest base licence the measured usage supports. Base licence only -- add-on cost and reclaim stay with the remediation packages.</div>';
+  h += '<div class="section-desc">Target base-suite view: the smallest base license the measured usage supports. Base license only -- add-on cost and reclaim stay with the remediation packages.</div>';
+  // THREE empty states, deliberately not one (RC2 class -- unmeasured must never be asserted as
+  // favourable). "Everyone is already right-sized" is a FINDING, and it is true of exactly one of
+  // these three: a computed aggregate whose whole population was assessed and needed no move. It
+  // is NOT true when the view was never computed, and NOT true when nobody could be assessed --
+  // in both of those a single cheerful sentence would report a measurement gap as a clean bill.
+  if (!tl) {
+    h += '<div class="pkg-empty">The target-license view was not computed for this run.</div>';
+    el.innerHTML = h;
+    return;
+  }
+  var assessed    = Number(tl.AssessedCount || 0);
+  var excluded    = Number(tl.ExcludedCount || 0);
+  var notAssessed = Number(tl.NotAssessedCount || 0);
   if (assessed === 0) {
-    h += '<div class="pkg-empty">No assessed users -- every licensed account is already at or below its usage-supported base tier, or base pricing was unavailable this run.</div>';
+    if (excluded + notAssessed > 0) {
+      h += '<div class="pkg-empty">No account could be assessed for right-sizing this run -- '
+         + excluded + ' excluded, ' + notAssessed + ' not assessed. That is a gap in what could be '
+         + 'measured, not a finding that the estate is already right-sized.</div>';
+    } else {
+      h += '<div class="pkg-empty">No licensed accounts reached the target-license view this run.</div>';
+    }
   }
   // Section-3.4 locked disclaimer, authored ASCII in TargetLicense.psm1 and rendered verbatim.
   if (tl.Disclaimer) { h += '<div class="methodology">' + escHtml(tl.Disclaimer) + '</div>'; }

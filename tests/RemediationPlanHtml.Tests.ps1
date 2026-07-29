@@ -888,7 +888,31 @@ Describe 'M365-RemediationPlan.ps1 -- share-safe demo export (DR-012, decision D
             $keys = @($payload.PSObject.Properties.Name)
             # The aggregate IS present (the tab has to render something) but carries no Users[].
             $keys | Should -Contain 'TargetLicense'
-            @($payload.TargetLicense.PSObject.Properties.Name) | Should -Not -Contain 'Users'
+            $tlNames = @($payload.TargetLicense.PSObject.Properties.Name)
+            $tlNames | Should -Not -Contain 'Users'
+            # NON-VACUITY CONTROLS. Without these the whole loop body passes on a NULL
+            # TargetLicense: -Contain sees the key, a null exposes @() property names so the
+            # Users check passes trivially, and the four identity greps have nothing to catch.
+            # This fixture's TL-only user makes the aggregate genuinely non-trivial (measured:
+            # AssessedCount 1, ExcludedCount 1, 463-char disclaimer, on BOTH files).
+            $payload.TargetLicense.Disclaimer | Should -Not -BeNullOrEmpty
+            [int]$payload.TargetLicense.AssessedCount | Should -BeGreaterOrEqual 1
+            # ALLOW-LIST. The old whole-key strip was future-proof by construction; a Users-only
+            # strip blocks only a property literally named Users, so a future identity-bearing
+            # aggregate field (SampleUpns, TopSpenders, an interpolated per-user line...) would
+            # flow into the share-safe demo with nothing red. Pinning the emitted names as a
+            # SUBSET of today's 19 forces a deliberate review of THIS guard when the aggregate
+            # grows. Keep in lockstep with Get-TargetLicenseAggregate's output object.
+            $tlAllowed = @(
+                'AdditionalAnnualEUR','AssessedCount','BlockedCount','CommittedAnnualEUR',
+                'ConsolidationLine','CorrectlySizedCount','CurrentBaseAnnualEUR','Disclaimer',
+                'ExcludedBuckets','ExcludedCount','FamilyLine','MixRows','MoneyBasis',
+                'NotAssessedBuckets','NotAssessedCount','OffsetByComplianceCount',
+                'OpportunityAnnualEUR','PriceGuardedCount','TargetBaseAnnualEUR'
+            )
+            foreach ($n in $tlNames) {
+                $tlAllowed | Should -Contain $n -Because "TargetLicense.$n is emitted into BOTH the real and the share-safe demo file; if it can carry identity it must be stripped alongside Users[], and if it cannot, add it to this allow-list"
+            }
             # ... and the four legacy keys the renderer DOES consume are still all there, so a
             # future strip cannot pass this test by emitting an empty payload.
             foreach ($k in @('Phases','ComplianceLane','Unplanned','Totals')) { $keys | Should -Contain $k }
@@ -1248,6 +1272,22 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab scaffold' {
         $script:rsFn | Should -BeLike '*el.innerHTML = h;*'
         # 3. the copy is NEVER re-declared here -- it is authored once in TargetLicense.psm1
         $script:rsFn | Should -Not -BeLike '*Base-license view only*'
+    }
+    It 'Never reports an unmeasured or unassessable cohort as an already-right-sized estate (RC2 class)' {
+        # "AssessedCount === 0" has three different causes and only ONE of them is the good news.
+        # A single cheerful empty state would print a clean bill for a view that was never computed
+        # (null aggregate) or a cohort where every account was Excluded/NotAssessed.
+        $script:rsFn | Should -BeLike '*was not computed for this run*'
+        $script:rsFn | Should -BeLike '*ExcludedCount*'
+        $script:rsFn | Should -BeLike '*NotAssessedCount*'
+        $script:rsFn | Should -BeLike '*not a finding that the estate is already right-sized*'
+        # the original claim, retired: true only of an assessed cohort that needed no move
+        $script:rsFn | Should -Not -BeLike '*every licensed account is already at or below*'
+        # customer-facing copy stays ASCII and never says "recommend" (contract 1.2 / 1.3)
+        $script:rsFn | Should -Not -Match '[^\x00-\x7F]'
+        $script:rsFn | Should -Not -Match '(?i)recommend'
+        # spelling matches the tab label and the disclaimer ("license", not "licence")
+        $script:rsFn | Should -Not -Match '(?i)licence'
     }
 }
 
