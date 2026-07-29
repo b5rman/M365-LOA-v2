@@ -1043,3 +1043,149 @@ Describe 'Get-TargetTenantContext' {
         }
     }
 }
+
+Describe 'Get-UserPopulation (population buckets -- spec 2.0)' {
+    # The brief's Describe-level `InModuleScope` cannot be used here: Pester v5 executes a Describe
+    # body at DISCOVERY, before this file's BeforeAll has imported the module, so it dies with "No
+    # modules named 'TargetLicense' are currently loaded" -- and the run still reports "Failed: 0"
+    # while silently skipping every test in the block (the exact count-is-the-real-check trap).
+    # House idiom instead: InModuleScope INSIDE each It, with the row builder defined once into the
+    # module's script scope by a BeforeAll so it is single-sourced and visible to all of them.
+    BeforeAll {
+        InModuleScope TargetLicense {
+            function script:New-PopRow {
+                param([hashtable]$Over = @{})
+                $base = @{
+                    'All Tags' = ''; 'Account Enabled' = 'True'; 'Mailbox Type' = 'UserMailbox'
+                    'Admin Roles' = ''; 'Missing Data Sources' = ''
+                }
+                foreach ($k in $Over.Keys) { $base[$k] = $Over[$k] }
+                [PSCustomObject]$base
+            }
+        }
+    }
+
+    It 'Get-RowField reads an absent column without throwing under StrictMode (the reason it exists)' {
+        InModuleScope TargetLicense {
+            # New-PopRow always carries all five columns, so no OTHER test in this block ever
+            # reaches the absent-property branch -- and that branch is the whole point of the
+            # function: an older run's CSV genuinely lacks columns a newer consumer asks for, and a
+            # bare property read would throw under this module's Set-StrictMode -Version Latest.
+            $sparse = [PSCustomObject]@{ 'All Tags' = 'DORMANT' }
+            Get-RowField $sparse 'Mailbox Type'            | Should -Be ''
+            Get-RowField $sparse 'Mailbox Type' 'fallback' | Should -Be 'fallback'
+            Get-RowField $null   'All Tags'                | Should -Be ''
+            Get-RowField $sparse 'All Tags'                | Should -Be 'DORMANT'
+        }
+    }
+
+    It 'a plain enabled user-mailbox with activity data is Assessed' {
+        InModuleScope TargetLicense {
+            $r = Get-UserPopulation -UserRow (New-PopRow) -SkuData @{}
+            $r.Population       | Should -Be 'Assessed'
+            $r.ExclusionReason  | Should -Be ''
+            $r.NotAssessedReason| Should -Be ''
+        }
+    }
+    It 'Account Enabled False excludes as Disabled' {
+        InModuleScope TargetLicense {
+            (Get-UserPopulation -UserRow (New-PopRow @{ 'Account Enabled' = 'False' }) -SkuData @{}).ExclusionReason | Should -Be 'Disabled'
+        }
+    }
+    It 'a disabled TAG excludes as Disabled even when Account Enabled reads True' {
+        InModuleScope TargetLicense {
+            (Get-UserPopulation -UserRow (New-PopRow @{ 'All Tags' = 'INACTIVE_HOLD' }) -SkuData @{}).ExclusionReason | Should -Be 'Disabled'
+        }
+    }
+    It 'Shared mailbox type excludes as Shared mailbox' {
+        InModuleScope TargetLicense {
+            (Get-UserPopulation -UserRow (New-PopRow @{ 'Mailbox Type' = 'SharedMailbox' }) -SkuData @{}).ExclusionReason | Should -Be 'Shared mailbox'
+        }
+    }
+    It 'Room mailbox excludes as Room/equipment' {
+        InModuleScope TargetLicense {
+            (Get-UserPopulation -UserRow (New-PopRow @{ 'Mailbox Type' = 'RoomMailbox' }) -SkuData @{}).ExclusionReason | Should -Be 'Room/equipment'
+        }
+    }
+    It 'DORMANT excludes as Dormant family; STALE_SIGNIN does NOT' {
+        InModuleScope TargetLicense {
+            (Get-UserPopulation -UserRow (New-PopRow @{ 'All Tags' = 'DORMANT' }) -SkuData @{}).ExclusionReason | Should -Be 'Dormant family'
+            (Get-UserPopulation -UserRow (New-PopRow @{ 'All Tags' = 'STALE_SIGNIN' }) -SkuData @{}).Population   | Should -Be 'Assessed'
+        }
+    }
+    It 'ADMIN_REVIEW or non-empty admin roles excludes as Admin productivity review' {
+        InModuleScope TargetLicense {
+            # v1 admin policy (spec 2.0): admin accounts are excluded outright, target = current.
+            # Low-privilege-admin right-sizing is deferred to v2 -- override only on an explicit ask.
+            (Get-UserPopulation -UserRow (New-PopRow @{ 'All Tags' = 'ADMIN_REVIEW' }) -SkuData @{}).ExclusionReason | Should -Be 'Admin productivity review'
+            (Get-UserPopulation -UserRow (New-PopRow @{ 'Admin Roles' = 'Global Administrator' }) -SkuData @{}).ExclusionReason | Should -Be 'Admin productivity review'
+        }
+    }
+    It 'DEVICE_ACCOUNT excludes as Device / kiosk' {
+        InModuleScope TargetLicense {
+            (Get-UserPopulation -UserRow (New-PopRow @{ 'All Tags' = 'DEVICE_ACCOUNT' }) -SkuData @{}).ExclusionReason | Should -Be 'Device / kiosk'
+        }
+    }
+    It 'exclusion wins over a would-be right-size (first match in table order)' {
+        InModuleScope TargetLicense {
+            # Disabled + Shared -> Disabled (earlier bucket)
+            (Get-UserPopulation -UserRow (New-PopRow @{ 'Account Enabled' = 'False'; 'Mailbox Type' = 'SharedMailbox' }) -SkuData @{}).ExclusionReason | Should -Be 'Disabled'
+        }
+    }
+    It 'an exclusion outranks an insufficient-data blocker (Excluded, never NotAssessed)' {
+        InModuleScope TargetLicense {
+            # The buckets run first and return early, so a disabled row carrying a blocker token
+            # must still read Excluded -- otherwise the same user is reported under two headings.
+            $r = Get-UserPopulation -UserRow (New-PopRow @{ 'Account Enabled' = 'False'; 'Missing Data Sources' = 'ActiveUserDetail' }) -SkuData @{}
+            $r.Population        | Should -Be 'Excluded'
+            $r.ExclusionReason   | Should -Be 'Disabled'
+            $r.NotAssessedReason | Should -Be ''
+        }
+    }
+    It 'missing ActiveUserDetail -> NotAssessed with an insufficient-data reason (real column vocabulary)' {
+        InModuleScope TargetLicense {
+            $r = Get-UserPopulation -UserRow (New-PopRow @{ 'Missing Data Sources' = 'ActiveUserDetail; EXOConfig' }) -SkuData @{}
+            $r.Population        | Should -Be 'NotAssessed'
+            $r.NotAssessedReason | Should -BeLike 'insufficient data:*ActiveUserDetail*'
+        }
+    }
+    It 'missing M365AppPlatform is the second real blocker' {
+        InModuleScope TargetLicense {
+            $r = Get-UserPopulation -UserRow (New-PopRow @{ 'Missing Data Sources' = 'M365AppPlatform' }) -SkuData @{}
+            $r.Population        | Should -Be 'NotAssessed'
+            $r.NotAssessedReason | Should -BeLike 'insufficient data:*M365AppPlatform*'
+        }
+    }
+    It 'R3: an AvailableData token never appears on the CSV and must not be treated as a blocker' {
+        InModuleScope TargetLicense {
+            # 'ActivityData' is an in-process Get-AvailableDataTokens value -- it occurs on 0 rows of
+            # every one of the 12 reference runs in output/ (3,362 to 3,392 rows each). Filtering on
+            # it made the whole insufficient-data gate dead code, and the original fixture used the
+            # same fabricated token, so the pin was green on a gate that could never fire.
+            (Get-UserPopulation -UserRow (New-PopRow @{ 'Missing Data Sources' = 'ActivityData' }) -SkuData @{}).Population | Should -Be 'Assessed'
+        }
+    }
+    It 'a rung-relevant source alone stays Assessed -- Task 13b A1 holds the target at current instead' {
+        InModuleScope TargetLicense {
+            (Get-UserPopulation -UserRow (New-PopRow @{ 'Missing Data Sources' = 'MailboxUsage' }) -SkuData @{}).Population | Should -Be 'Assessed'
+        }
+    }
+    It 'unmeasured EntraCA/ComplianceDLP alone does NOT force NotAssessed (user stays Assessed -- RC2 conservative-net path)' {
+        InModuleScope TargetLicense {
+            (Get-UserPopulation -UserRow (New-PopRow @{ 'Missing Data Sources' = 'EntraCA; ComplianceDLP' }) -SkuData @{}).Population | Should -Be 'Assessed'
+        }
+    }
+    It 'R3 drift guard: every insufficient-data blocker is a real Missing Data Sources token' {
+        InModuleScope TargetLicense {
+            # A comment cannot stop the R3 regression from coming back; this can. Each blocker must
+            # be a member of the UserContext.psm1:269-290 vocabulary constant, so renaming a token
+            # upstream -- or re-introducing an in-process AvailableData token, which is absent from
+            # that constant by construction -- fails here instead of silently re-deadening the gate.
+            $script:TlPopulationBlockers.Count | Should -BeGreaterThan 0
+            foreach ($b in $script:TlPopulationBlockers) {
+                $script:TlMissingSourceVocabulary | Should -Contain $b
+            }
+            $script:TlMissingSourceVocabulary | Should -Not -Contain 'ActivityData'
+        }
+    }
+}

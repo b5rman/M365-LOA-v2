@@ -49,16 +49,30 @@ $script:TlHoldBlockedTiers = @('E1', 'BusinessBasic', 'F3', 'F1', 'ExoOnly')
 
 # 'Missing Data Sources' vocabulary (UserContext.psm1:269-290). AvailableData tokens
 # ('ActivityData', 'M365AppUsageData', 'PstnData') are IN-PROCESS ONLY and NEVER appear on the CSV --
-# never test for them here or in Get-UserPopulation (R3).
+# never test for them here or in Get-UserPopulation (R3). Measured, not assumed: 'ActivityData'
+# occurs on ZERO rows of all twelve reference runs in output/ (3,362 to 3,392 rows each), which is
+# precisely why Task 17's insufficient-data gate was dead code while filtering on it.
 # NOT EXHAUSTIVE, deliberately: the CSV also carries 'EntraCA' (UserContext.psm1:296) and
-# 'ComplianceDLP' (stamped by the orchestrator, not by Build-UserContext). Neither gates any rung
-# this module selects, so both are out of $script:TlRungSources -- but Task 17 (R3) must not treat
-# this list as the complete set of legal tokens.
+# 'ComplianceDLP' (stamped by the orchestrator, not by Build-UserContext). Both are LEGAL tokens;
+# neither gates any rung this module selects, so both are out of $script:TlRungSources AND out of
+# $script:TlPopulationBlockers below -- an unmeasured CA/DLP leg is netted conservatively
+# (spec 2.4 / C2) instead of dropping the user out of the assessed population. Task 17 consumes
+# this constant as its drift-guard anchor, NOT as the complete set of legal tokens.
 $script:TlMissingSourceVocabulary = @(
     'ActiveUserDetail','M365AppPlatform','EmailActivity','TeamsActivity','OneDriveActivity',
     'SharePointActivity','MailboxUsage','EmailAppUsage','OneDriveUsage','TeamsDeviceUsage',
     'EXOConfig','CloudLicensing'
 )
+
+# Task 17 / R3: the ONLY tokens that drop a row out of the assessed population. Both name a
+# WHOLE-ROW usage report -- without them there is no usage signal to reason from at all, so no rung
+# can be chosen. Every finer-grained source (MailboxUsage, EmailActivity, OneDriveActivity,
+# SharePointActivity, EXOConfig) is RUNG-relevant rather than row-fatal and is deliberately absent
+# here: Task 13b's A1 blocker already keeps such a user Assessed with the target held at current and
+# the cause disclosed, so double-blocking them would hide a user this view can still answer for.
+# Co-located with the vocabulary above on purpose, and pinned as a subset of it by the R3 drift
+# guard -- a comment cannot stop the regression from returning, but that test can.
+$script:TlPopulationBlockers = @('ActiveUserDetail', 'M365AppPlatform')
 
 # A1 (widened past EXOConfig): the sources each candidate rung's SELECTION actually depends on.
 # A missing source is never a measured clear -- the target keeps current and discloses (design 2.0:42).
@@ -671,6 +685,82 @@ function Get-TargetTenantContext {
         CombinedArbitrageSeats  = $seats
         BusinessTargetsFeasible = ($seats -le 250)
     }
+}
+
+# StrictMode-safe CSV column read, shared by Tasks 17/18/21. Get-TlCell above answers the same
+# question for the usage readers; this one adds the caller-chosen -Default that the population and
+# compliance legs need, and keeps a single reader for the columns they share. Under
+# Set-StrictMode -Version Latest a bare $Row.'Col' on a column Import-Csv never materialised throws,
+# so the property bag is probed first -- absent property and null value both yield $Default.
+function Get-RowField {
+    param([object]$Row, [string]$Name, [string]$Default = '')
+    if ($null -eq $Row) { return $Default }
+    $p = $Row.PSObject.Properties[$Name]
+    if ($null -eq $p -or $null -eq $p.Value) { return $Default }
+    return [string]$p.Value
+}
+
+# Sections 2.0 / 2.5 -- which of the three populations a CSV row belongs to, and why.
+#   Assessed    -- a target base may be identified for this user.
+#   Excluded    -- the target is pinned to current by POLICY (the row is a shared mailbox, a room, an
+#                  admin, a kiosk, disabled, or dormant). First match in the spec-2.0 table order
+#                  wins, and an exclusion always outranks a would-be right-size, so one user is
+#                  never reported under two headings.
+#   NotAssessed -- the run collected no usage signal for this row at all, so no rung can be chosen.
+# v1 ADMIN POLICY (spec 2.0): non-empty 'Admin Roles' OR the ADMIN_REVIEW tag excludes outright,
+# target = current. Low-privilege-admin right-sizing is deferred to v2 -- only override on an
+# explicit ask, since 060-AdminReview already owns the admin account's licence question.
+function Get-UserPopulation {
+    # -SkuData is accepted for the Task 21 call contract and is deliberately UNUSED: every bucket
+    # above is decided from CSV columns alone, no SKU lookup is involved. Same convention as
+    # Resolve-TargetBaseSku's -Family -- do not remove it to silence an unused-parameter warning.
+    param([object]$UserRow, $SkuData)
+    $tags = @((Get-RowField $UserRow 'All Tags') -split '\s*;\s*' | Where-Object { $_ })
+    # [string[]] on BOTH the ctor collection and every Overlaps argument below: HashSet[string]
+    # exposes only IEnumerable[string] overloads, and PowerShell will not bind a bare object[] to
+    # them -- an uncast @('DORMANT','...') throws "Cannot find an overload for Overlaps", which is a
+    # thrown exception rather than a wrong answer, but it would take the whole row down.
+    $tagSet = [System.Collections.Generic.HashSet[string]]::new([string[]]$tags, [System.StringComparer]::OrdinalIgnoreCase)
+    $enabled = Get-RowField $UserRow 'Account Enabled'
+    $mbx     = Get-RowField $UserRow 'Mailbox Type'
+    $admin   = Get-RowField $UserRow 'Admin Roles'
+
+    # Exclusion buckets -- first match in spec-2.0 table order wins.
+    if (($enabled -match '^(?i:false|no)$') -or $tagSet.Overlaps([string[]]@('DISABLED_ACCOUNT','DISABLED_ACCOUNT_REVIEW','DISABLED_SHARED_MAILBOX','INACTIVE_HOLD'))) {
+        return [PSCustomObject]@{ Population = 'Excluded'; ExclusionReason = 'Disabled'; NotAssessedReason = '' }
+    }
+    if (($mbx -match '(?i:shared)') -or $tagSet.Overlaps([string[]]@('SHARED_MAILBOX','SHARED_MAILBOX_HOLD','SHARED_MAILBOX_RETAIN','DISABLED_SHARED_MAILBOX'))) {
+        return [PSCustomObject]@{ Population = 'Excluded'; ExclusionReason = 'Shared mailbox'; NotAssessedReason = '' }
+    }
+    if (($mbx -match '(?i:room|equipment)') -or $tagSet.Contains('ROOM_EQUIPMENT')) {
+        return [PSCustomObject]@{ Population = 'Excluded'; ExclusionReason = 'Room/equipment'; NotAssessedReason = '' }
+    }
+    if ($tagSet.Overlaps([string[]]@('DORMANT','DORMANT_ADMIN','AUTOMATION_ACCOUNT'))) {
+        return [PSCustomObject]@{ Population = 'Excluded'; ExclusionReason = 'Dormant family'; NotAssessedReason = '' }
+    }
+    if ($tagSet.Contains('ADMIN_REVIEW') -or ($admin.Trim() -ne '')) {
+        return [PSCustomObject]@{ Population = 'Excluded'; ExclusionReason = 'Admin productivity review'; NotAssessedReason = '' }
+    }
+    if ($tagSet.Contains('DEVICE_ACCOUNT')) {
+        return [PSCustomObject]@{ Population = 'Excluded'; ExclusionReason = 'Device / kiosk'; NotAssessedReason = '' }
+    }
+
+    # Insufficient data: only the two whole-row usage reports block here (see the
+    # $script:TlPopulationBlockers note above for why every finer-grained source stays Assessed and
+    # is handled per-rung by Task 13b's A1 blocker instead). The CA/DLP tokens EntraCA and
+    # ComplianceDLP are legal column values but never block: the compliance leg is netted
+    # conservatively (spec 2.4 / C2), so the user keeps a usable target.
+    # R3 VOCABULARY RULE -- do not regress: 'Missing Data Sources' carries the
+    # UserContext.psm1:269-290 vocabulary ($script:TlMissingSourceVocabulary) plus T0's EntraCA /
+    # ComplianceDLP. The AvailableData tokens 'ActivityData', 'M365AppUsageData' and 'PstnData' are
+    # IN-PROCESS ONLY (Get-AvailableDataTokens) and appear on ZERO CSV rows, so testing for them
+    # here does not merely under-block, it makes this entire gate unreachable.
+    $missing = @((Get-RowField $UserRow 'Missing Data Sources') -split '\s*;\s*' | Where-Object { $_ })
+    $blockers = @($missing | Where-Object { $_ -in $script:TlPopulationBlockers })
+    if ($blockers.Count -gt 0) {
+        return [PSCustomObject]@{ Population = 'NotAssessed'; ExclusionReason = ''; NotAssessedReason = "insufficient data: $($blockers -join ',')" }
+    }
+    return [PSCustomObject]@{ Population = 'Assessed'; ExclusionReason = ''; NotAssessedReason = '' }
 }
 
 Export-ModuleMember -Function @()
