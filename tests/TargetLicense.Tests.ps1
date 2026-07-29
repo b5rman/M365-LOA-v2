@@ -1604,3 +1604,379 @@ Describe 'Test-SliceRealized (three-part realization -- spec 3.2)' {
         }
     }
 }
+
+Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3)' {
+    # HARNESS NOTE. Build-TargetLicenseModel is the module's FIRST exported function, so the Its below
+    # call it directly in TEST scope -- no InModuleScope wrapper, and therefore none of the
+    # discovery-time module-resolution breakage the four Describes above had to be restructured around.
+    # The two private helpers this task adds (Get-TlMoney) are still probed with the per-It
+    # InModuleScope idiom, since they are deliberately not exported.
+    #
+    # Real prices throughout (the file-level $script:Sku is Initialize-SkuData over the shipping
+    # M365SkuData.json + M365SkuPricing.csv), so every money pin below is a real CSV row:
+    # STANDARDPACK 8.70, SPE_E3 39.67, SPE_E5 61.04, DESKLESSPACK 3.68, SPE_F1 9.09, M365_F1 2.73,
+    # Office_365_E1_(no_Teams) 5.88, Office_365_F3_EEA_(no_Teams) 6.00, Microsoft_365_F1_EEA_(no_Teams) 2.27.
+    BeforeAll {
+        # Fixture: the usage columns mirror the spec Appendix A profiles AND are FULLY MEASURED, the
+        # same deliberate opposite of Task 13's sparse golden rows that New-BlkRow adopted. Two columns
+        # the brief's sketch omitted are load-bearing and were added after tracing the classifier:
+        #   * 'Teams: Meetings Organized' -- Get-TlMeasuredSum returns $null when ANY of its five Teams
+        #     columns is absent, so without it every fixture row read "Teams unmeasured" and kept the
+        #     current base's WithTeams position, which makes A1's no-Teams F3 target (and A3's
+        #     no-Teams E1 target) unreachable.
+        #   * the OneDrive / SharePoint / Exchange counters -- B1's F1 gate needs all four measured, so
+        #     the F1 rung is unreachable without them (that is Task 13b's R1/B1 rebaseline working).
+        # Exchange is deliberately NON-zero here so no fixture reaches F1 by accident; the one test
+        # that wants F1 overrides it to a measured zero.
+        function New-URow {
+            param([hashtable]$Over = @{})
+            $base = @{
+                'User Principal Name'='u@x.com'; 'Display Name'='U'; 'Department'='D'
+                'Account Enabled'='True'; 'Mailbox Type'='UserMailbox'; 'Admin Roles'=''
+                'Assigned Licenses'='STANDARDPACK'; 'Annual License Cost (EUR)'='104.40'
+                'All Tags'=''; 'Missing Data Sources'=''
+                'CA Policy Scope'=''; 'DLP User Scope'=''; 'MDO Policy Coverage'=''
+                'Risk-based CA Policies'=''
+                'Estimated Annual Savings (EUR)'='0'
+                'Uses Desktop Apps'='No'; 'No Desktop Apps'='Yes'; 'Mailbox Size (MB)'='1229'
+                'Litigation Hold'='No'; 'Has Archive Mailbox'='No'; 'Archive Status'=''
+                'Teams: Team Chat'='0'; 'Teams: Private Chat'='0'; 'Teams: Calls'='0'
+                'Teams: Meetings'='0'; 'Teams: Meetings Organized'='0'; 'Teams Platforms'='Web'
+                'Exchange: Sent'='4'; 'Exchange: Received'='30'
+                'OneDrive: Files'='0'; 'OneDrive: Synced'='0'; 'OneDrive: Shared'='0'
+                'SharePoint: Files'='0'; 'SharePoint: Shared'='0'; 'SharePoint: Pages'='0'
+                'Teams Intensity'='None'; 'Exchange Intensity'='Low'
+            }
+            foreach ($k in $Over.Keys) { $base[$k] = $Over[$k] }
+            [PSCustomObject]$base
+        }
+    }
+
+    It 'A1 flagship: STANDARDPACK zero-Teams F3 target collapses to a single 2.70/mo slice' {
+        # 'All Tags' carries FRONTLINE as well as the PlanContext attribution: Test-SliceRealized's
+        # part 1 asks the ROW, so an attribution alone realizes nothing (and must not).
+        $ctx = @{ Family='Enterprise'; BusinessTargetsFeasible=$false; RealizedSavingsTag='FRONTLINE'; RealizedSavingsEUR=[decimal]32.40 }
+        $m = Build-TargetLicenseModel -UserRow (New-URow @{ 'All Tags'='FRONTLINE'; 'Estimated Annual Savings (EUR)'='32.40' }) -SkuData $script:Sku -PlanContext $ctx
+        $m.Population              | Should -Be 'Assessed'
+        $m.CurrentBaseMonthlyEUR   | Should -Be ([decimal]8.70)
+        $m.TargetBaseMonthlyEUR    | Should -Be ([decimal]6.00)
+        $m.DeltaBaseMonthlyEUR     | Should -Be ([decimal]2.70)
+        $m.DeltaBaseAnnualEUR      | Should -Be ([decimal]32.40)
+        @($m.Slices).Count         | Should -Be 1
+        $m.Slices[0].Kind          | Should -Be 'Collapsed'
+        $m.Realization             | Should -Be 'Committed'
+        $m.Evidence                | Should -Match 'EUR'
+        $m.Evidence                | Should -Not -Match 'u@x\.com'    # identifier-free
+        $m.Evidence                | Should -Not -Match '(?i)recommend'
+    }
+    It 'A2: E3 + idle Visio -- current_base is SPE_E3 alone (Visio not summed); base delta only' {
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E3; VISIOCLIENT'; 'Uses Desktop Apps'='No'; 'No Desktop Apps'='Yes'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'; 'All Tags'='E3_TO_E1; INACTIVE_ADDON'; 'Estimated Annual Savings (EUR)'='371.64' }
+        $ctx = @{ Family='Enterprise'; BusinessTargetsFeasible=$false; RealizedSavingsTag='E3_TO_E1'; RealizedSavingsEUR=[decimal]371.64 }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
+        $m.CurrentBaseSku        | Should -Be 'SPE_E3'
+        $m.CurrentBaseMonthlyEUR | Should -Be ([decimal]39.67)   # NOT the whole stack
+        $m.RetainedAddOns        | Should -Contain 'VISIOCLIENT'
+        # BARE-consumption pin for Get-TargetStackDisplay's leading-comma return: @()-wrapping that
+        # call NESTS it (measured: Count 1 holding a [string[]]), which turns the add-on filter into
+        # one inner array and would fail both of these.
+        @($m.RetainedAddOns)[0] | Should -BeOfType [string]
+        $m.Realization           | Should -Be 'Committed'
+    }
+    It 'A3: E5 email-only realized by EXO_ONLY_DOWNGRADE -> off-ladder base slice (52.34 committed) + Teams remainder (2.82 additional)' {
+        # Zero Teams -> the model unbundles the E1 target to Office_365_E1_(no_Teams) (5.88).
+        # Whole-row delta is E5 -> E1-no-Teams = 61.04 - 5.88 = 55.16, decomposed as an off-ladder
+        # base slice (61.04 - 8.70 = 52.34, the conservative ladder E1 WITH-Teams delta the EXO
+        # package books, Committed) plus a Teams-unbundle remainder (8.70 - 5.88 = 2.82, Additional).
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E5'; 'Uses Desktop Apps'='No'; 'No Desktop Apps'='Yes'; 'Teams: Team Chat'='0'; 'Teams Intensity'='None'; 'Exchange Intensity'='High'; 'Mailbox Size (MB)'='40000'; 'All Tags'='EXO_ONLY_DOWNGRADE'; 'Estimated Annual Savings (EUR)'='628.08' }
+        $ctx = @{ Family='Enterprise'; BusinessTargetsFeasible=$false; RealizedSavingsTag='EXO_ONLY_DOWNGRADE'; RealizedSavingsEUR=[decimal]628.08 }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
+        $m.TargetTier          | Should -Be 'E1'
+        $m.TargetTeams         | Should -Be 'NoTeams'
+        $m.DeltaBaseMonthlyEUR | Should -Be ([decimal]55.16)   # 61.04 - 5.88 (whole row)
+        $m.Realization         | Should -Be 'Committed'
+        $m.Divergence          | Should -BeTrue
+        ($m.Slices | Where-Object Realized).Kind | Should -Contain 'OffLadderBase'
+        (@($m.Slices | Where-Object { $_.Kind -eq 'OffLadderBase' })[0]).MonthlyEUR | Should -Be ([decimal]52.34)  # 61.04 - 8.70
+        (@($m.Slices | Where-Object { $_.Kind -eq 'TeamsUnbundle' -and -not $_.Realized })[0]).MonthlyEUR | Should -Be ([decimal]2.82)  # 8.70 - 5.88
+        # X - Y = C + A still holds: 52.34 committed + 2.82 additional == 55.16.
+        (($m.Slices | Measure-Object -Property MonthlyEUR -Sum).Sum) | Should -Be ([decimal]55.16)
+    }
+    It 'A4: FRONTLINE_RESCUE (E1) vs model F3 -> divergence flagged, C uses the conservative min' {
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Uses Desktop Apps'='No'; 'No Desktop Apps'='Yes'; 'Teams: Team Chat'='30'; 'Teams Intensity'='Medium'; 'Mailbox Size (MB)'='1500'; 'All Tags'='FRONTLINE_RESCUE'; 'Estimated Annual Savings (EUR)'='366.96' }
+        $ctx = @{ Family='Enterprise'; BusinessTargetsFeasible=$false; RealizedSavingsTag='FRONTLINE_RESCUE'; RealizedSavingsEUR=[decimal]366.96 }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
+        $m.TargetTier   | Should -Be 'F3'
+        $m.Divergence   | Should -BeTrue
+        $m.DivergenceNote | Should -Not -Be ''
+        # min-of-deltas governs (spec 3.3): committed must be the CONSERVATIVE overlap, never a
+        # silent full commit of the larger delta. Assert committed > 0 AND committed <= BOTH the
+        # model's own F3 delta and the package-implied E1 delta (derive from real prices, no drift).
+        $committed = ($m.Slices | Where-Object { $_.Bucket -eq 'Committed' } | Measure-Object -Property MonthlyEUR -Sum).Sum
+        $curMonthly     = Get-SkuMonthlyPrice 'SPE_E3'          # current base
+        $modelF3Delta   = $curMonthly - (Get-SkuMonthlyPrice 'SPE_F1')        # model target: F3 with Teams
+        $packageE1Delta = $curMonthly - (Get-SkuMonthlyPrice 'STANDARDPACK')  # FRONTLINE_RESCUE packages to E1
+        $committed | Should -BeGreaterThan ([decimal]0)
+        $committed | Should -BeLessOrEqual $modelF3Delta        # cannot exceed the model's own saving
+        $committed | Should -BeLessOrEqual $packageE1Delta      # nor the package-implied saving -> no silent full-commit
+    }
+    It 'A5: right-size-only -- heavy-desktop SPE_E5 keeps current, delta 0, no negative contribution' {
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E5'; 'Uses Desktop Apps'='Yes'; 'No Desktop Apps'='No'; 'Desktop Apps Used'='Word; Excel; Outlook'; 'Teams: Team Chat'='200'; 'Teams Intensity'='High' }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.DeltaBaseMonthlyEUR | Should -Be ([decimal]0)
+        $m.CorrectlySized      | Should -BeTrue
+        $m.Realization         | Should -Be 'None'
+        @($m.Slices).Count     | Should -Be 0
+    }
+    It 'A6: multi-SKU base isolation -- current_base = MICROSOFT365_E3 (39.67), add-ons retained on stack' {
+        $r = New-URow @{ 'Assigned Licenses'='MICROSOFT365_E3; Microsoft_365_Copilot; VISIOCLIENT'; 'Uses Desktop Apps'='Yes'; 'No Desktop Apps'='No' }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.CurrentBaseSku        | Should -Be 'MICROSOFT365_E3'
+        $m.CurrentBaseMonthlyEUR | Should -Be ([decimal]39.67)
+        $m.TargetStack           | Should -Contain 'Microsoft_365_Copilot'
+        $m.TargetStack           | Should -Contain 'VISIOCLIENT'
+    }
+    It 'A7: price-inversion clamp -- Office_365_E1_(no_Teams) 5.88 vs F3 6.00 -> delta 0, validated' {
+        $r = New-URow @{ 'Assigned Licenses'='Office_365_E1_(no_Teams)'; 'Annual License Cost (EUR)'='70.56'; 'Uses Desktop Apps'='No'; 'No Desktop Apps'='Yes'; 'Teams: Team Chat'='0'; 'Teams Intensity'='None'; 'Mailbox Size (MB)'='1200' }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.DeltaBaseMonthlyEUR | Should -Be ([decimal]0)
+        $m.Clamped             | Should -BeTrue
+        $m.ClampReason         | Should -Be 'inversion'
+        $m.CorrectlySized      | Should -BeTrue
+        $m.Evidence            | Should -Match '(?i)validated'
+    }
+    # TITLE NOTE: the brief's wording for this test read "current - (targetList + addon) < 0 with
+    # addon > 0". Pester 5 EXPANDS anything between angle brackets in an It name as a -ForEach
+    # template placeholder, so that title became the unparseable '$($ 0 with addon )' and the test
+    # died with "The term '$' is not recognized" before its body ran at all. Same assertion, angle
+    # brackets spelled out.
+    It 'contrived close-tier -- addback is near-unreachable at real prices: current minus (targetList + addon) goes negative while the addon is non-zero -> addback clamp, Review, NOT correctly sized' {
+        # Real Enterprise deltas dwarf the ~8 EUR of CA+MDO add-ons, so the addback branch never
+        # fires on live prices (see the "Section 2.4 tier bump -- DEFERRED (v1)" out-of-scope note).
+        # Force it by mocking the netting helper AS SEEN INSIDE the module so the retained add-on
+        # exceeds the tier saving; SPE_E3 with a measured CA scope keeps the add-back semantically real.
+        Mock -ModuleName TargetLicense Get-ComplianceNettingAddon {
+            @{ MonthlyAddon = [decimal]999; DepParts = @('Conditional Access (Entra ID P1)') }
+        }
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Uses Desktop Apps'='No'; 'No Desktop Apps'='Yes'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'; 'Mailbox Size (MB)'='5000'; 'CA Policy Scope'='Require MFA' }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.DeltaBaseMonthlyEUR | Should -Be ([decimal]0)
+        $m.Confidence          | Should -Be 'Review'
+        $m.CorrectlySized      | Should -BeFalse
+        $m.ClampReason         | Should -Be 'addback'
+        $m.Evidence            | Should -Match 'not cost-effective'
+    }
+    It 'D2 consolidation: a SUITE_INVERSION E3 user with a model E3->E1 downgrade lands in Additional with a divergence note (nothing double-added)' {
+        # SUITE_INVERSION is a D2 tag (consolidation up/sideways). The usage model still identifies an
+        # E1 base downgrade, but a D2 tag is never in a slice's RealizingTags, so the base slice is
+        # UNrealized (Additional). The row carries IsD2Consolidation + a review-which-applies note, and
+        # the single base slice sits entirely in Additional -- X-Y=C+A holds with C=0.
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Uses Desktop Apps'='No'; 'No Desktop Apps'='Yes'; 'Mailbox Size (MB)'='5000'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'; 'All Tags'='SUITE_INVERSION'; 'Estimated Annual Savings (EUR)'='120' }
+        $ctx = @{ Family='Enterprise'; BusinessTargetsFeasible=$false; RealizedSavingsTag='SUITE_INVERSION'; RealizedSavingsEUR=[decimal]120 }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
+        $m.TargetTier          | Should -Be 'E1'
+        $m.DeltaBaseMonthlyEUR | Should -Be ([decimal]30.97)   # 39.67 - 8.70
+        $m.IsD2Consolidation   | Should -BeTrue
+        $m.Divergence          | Should -BeTrue
+        $m.DivergenceNote      | Should -Not -Be ''
+        $m.Realization         | Should -Be 'Additional'       # D2 tag never realizes a ladder slice
+        # [decimal] cast on the Committed sum: Measure-Object over an EMPTY set returns a $null Sum,
+        # and C = 0 is precisely what this test is asserting.
+        [decimal](($m.Slices | Where-Object { $_.Bucket -eq 'Committed' }  | Measure-Object -Property MonthlyEUR -Sum).Sum) | Should -Be ([decimal]0)
+        ($m.Slices | Where-Object { $_.Bucket -eq 'Additional' } | Measure-Object -Property MonthlyEUR -Sum).Sum | Should -Be ([decimal]30.97)
+    }
+    It 'excluded row (disabled) -> Excluded record, target = current, delta 0, not $null' {
+        $m = Build-TargetLicenseModel -UserRow (New-URow @{ 'Account Enabled'='False'; 'Assigned Licenses'='STANDARDPACK' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.Population          | Should -Be 'Excluded'
+        $m.ExclusionReason     | Should -Be 'Disabled'
+        $m.DeltaBaseMonthlyEUR | Should -Be ([decimal]0)
+    }
+    It 'add-on-only, no base, no exclusion -> NotAssessed with "no base suite detected" (record, not $null)' {
+        $m = Build-TargetLicenseModel -UserRow (New-URow @{ 'Assigned Licenses'='VISIOCLIENT' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.Population        | Should -Be 'NotAssessed'
+        $m.NotAssessedReason | Should -BeLike '*no base suite detected*'
+    }
+    It 'truly unlicensed (no Assigned Licenses, no exclusion) -> $null' {
+        Build-TargetLicenseModel -UserRow (New-URow @{ 'Assigned Licenses'='' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' } | Should -Be $null
+    }
+    It 'a NotAssessed row (whole-row usage report missing) keeps target = current at delta 0' {
+        # The third early-return branch, distinct from NoBase above: the row HAS a base, but
+        # $script:TlPopulationBlockers fired, so no rung can be chosen.
+        $m = Build-TargetLicenseModel -UserRow (New-URow @{ 'Missing Data Sources'='ActiveUserDetail' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.Population          | Should -Be 'NotAssessed'
+        $m.TargetBaseSku       | Should -Be 'STANDARDPACK'
+        $m.DeltaBaseMonthlyEUR | Should -Be ([decimal]0)
+        $m.Confidence          | Should -Be 'Review'
+    }
+
+    # -- Accuracy fold (E1-narrow/E2, D2-honesty, D3, E3) ---------------------------------------
+    It 'E2: a blocked row carries the machine-stable codes and the floor, not just prose' {
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Litigation Hold'='Yes'; 'Missing Data Sources'='MailboxUsage' }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.Blocked             | Should -BeTrue
+        @($m.BlockCodes).Count | Should -BeGreaterOrEqual 1
+        $m.FloorTier           | Should -Not -Be ''
+        $m.DeltaBaseMonthlyEUR | Should -Be ([decimal]0)
+        $m.Confidence          | Should -Be 'Review'
+    }
+    It 'E2: EVERY firing blocker reaches BlockCodes, not just the last one assigned' {
+        # The whole point of the E2 widening: hold AND an unmeasured rung source fire together here,
+        # and a single BlockReason string used to keep only one of them.
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Litigation Hold'='Yes'; 'Missing Data Sources'='MailboxUsage' }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.BlockCodes | Should -Contain 'HOLD_OR_ARCHIVE'
+        $m.BlockCodes | Should -Contain 'UNMEASURED_SOURCE'
+    }
+    It 'a DISCLOSURE-only code (not blocked) still reaches BlockCodes and Evidence, and demotes Confidence' {
+        # A3/A4 fire on a row that is NOT blocked: E5 -> E1 strips the Intune entitlement E5 provides.
+        # A disclosure that never reaches the card is not a disclosure.
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E5'; 'Mailbox Size (MB)'='40000'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium' }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.Blocked             | Should -BeFalse
+        $m.BlockCodes          | Should -Contain 'INTUNE_ENTITLEMENT'
+        $m.DeltaBaseMonthlyEUR | Should -BeGreaterThan ([decimal]0)   # delta untouched by a disclosure
+        $m.Confidence          | Should -Be 'Review'
+        $m.Evidence            | Should -BeLike '*Intune*'
+    }
+    It 'D2 honesty: an Additional row says the candidate is not packaged yet' {
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'; 'Teams: Team Chat'='40'
+                         'Teams Intensity'='Medium'; 'All Tags'=''; 'Estimated Annual Savings (EUR)'='0' }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.Realization | Should -Be 'Additional'
+        $m.Evidence    | Should -BeLike '*does not yet package*'
+        $m.Evidence    | Should -Not -Match '(?i)recommend'
+    }
+    It 'D2 honesty: a Committed row does NOT carry the unpackaged sentence' {
+        $ctx = @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE'; RealizedSavingsEUR=[decimal]32.40 }
+        $m = Build-TargetLicenseModel -UserRow (New-URow @{ 'All Tags'='FRONTLINE'; 'Estimated Annual Savings (EUR)'='32.40' }) -SkuData $script:Sku -PlanContext $ctx
+        $m.Realization | Should -Be 'Committed'
+        $m.Evidence    | Should -Not -BeLike '*does not yet package*'
+    }
+    It 'D3: a SECURITY_GAP package alongside an identified base downgrade flags the existing Divergence field' {
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'; 'Teams: Team Chat'='40'
+                         'Teams Intensity'='Medium'; 'All Tags'='SECURITY_GAP' }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.Divergence     | Should -BeTrue
+        $m.DivergenceNote | Should -Not -Be ''
+        $m.Confidence     | Should -Be 'Review'
+    }
+    It 'D3: SHARED_MBX_CANDIDATE is a contradiction tag too -- verified NOT population-excluded by Task 17' {
+        # The brief asked for this to be re-verified at implement time rather than assumed: Task 17's
+        # shared-mailbox exclusion covers SHARED_MAILBOX / _HOLD / _RETAIN / DISABLED_SHARED_MAILBOX,
+        # and SHARED_MBX_CANDIDATE is NOT among them -- so such a row IS assessed here, and a package
+        # proposing to convert the mailbox (removing the licence outright) contradicts a base
+        # downgrade exactly the way SECURITY_GAP does. Both halves are asserted so this stays honest
+        # if Task 17's list ever drifts.
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'; 'Teams: Team Chat'='40'
+                         'Teams Intensity'='Medium'; 'All Tags'='SHARED_MBX_CANDIDATE' }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.Population     | Should -Be 'Assessed'
+        $m.Divergence     | Should -BeTrue
+        $m.DivergenceNote | Should -Not -Be ''
+        $m.Confidence     | Should -Be 'Review'
+    }
+    It 'E3: High is never emitted on a row proposing a base CHANGE (and IS kept on Excluded / inversion-clamped rows)' {
+        $change = Build-TargetLicenseModel -UserRow (New-URow) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $change.TargetBaseSku | Should -Not -Be $change.CurrentBaseSku
+        $change.Confidence    | Should -Not -Be 'High'
+        $excl = Build-TargetLicenseModel -UserRow (New-URow @{ 'Account Enabled'='False' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $excl.Confidence | Should -Be 'High'      # "(no High in v1)" is REJECTED -- see the design notes
+        $inv = Build-TargetLicenseModel -UserRow (New-URow @{ 'Assigned Licenses'='Office_365_E1_(no_Teams)'; 'Mailbox Size (MB)'='1200' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $inv.ClampReason  | Should -Be 'inversion'
+        $inv.Confidence   | Should -Be 'High'
+        $inv.TargetBaseSku| Should -Be $inv.CurrentBaseSku     # the money-target revert is what keeps High honest
+    }
+
+    # -- X - Y = C + A, by construction on every path (Global Constraints 6/7) -------------------
+    It 'the money identity holds on every branch: X - Y == C + A and every term is >= 0' {
+        $ctxA1 = @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE'; RealizedSavingsEUR=[decimal]32.40 }
+        $ctxA3 = @{ Family='Enterprise'; RealizedSavingsTag='EXO_ONLY_DOWNGRADE'; RealizedSavingsEUR=[decimal]628.08 }
+        $cases = @(
+            @{ Row = (New-URow @{ 'All Tags'='FRONTLINE'; 'Estimated Annual Savings (EUR)'='32.40' }); Ctx = $ctxA1 }                      # A1 collapsed
+            @{ Row = (New-URow @{ 'Assigned Licenses'='SPE_E5'; 'Mailbox Size (MB)'='40000'; 'All Tags'='EXO_ONLY_DOWNGRADE'; 'Estimated Annual Savings (EUR)'='628.08' }); Ctx = $ctxA3 }  # A3 off-ladder split
+            @{ Row = (New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'; 'Teams: Team Chat'='40'; 'All Tags'='SUITE_INVERSION' }); Ctx = @{ Family='Enterprise' } }      # D2 all-Additional
+            @{ Row = (New-URow @{ 'Assigned Licenses'='SPE_E5'; 'Uses Desktop Apps'='Yes'; 'Teams: Team Chat'='200' }); Ctx = @{ Family='Enterprise' } }                                    # A5 clamped
+            @{ Row = (New-URow @{ 'Assigned Licenses'='Office_365_E1_(no_Teams)'; 'Mailbox Size (MB)'='1200' }); Ctx = @{ Family='Enterprise' } }                                           # A7 inversion
+            @{ Row = (New-URow @{ 'Account Enabled'='False' }); Ctx = @{ Family='Enterprise' } }                                                                                           # Excluded
+            @{ Row = (New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Litigation Hold'='Yes' }); Ctx = @{ Family='Enterprise' } }                                                               # Blocked
+        )
+        foreach ($c in $cases) {
+            $m = Build-TargetLicenseModel -UserRow $c.Row -SkuData $script:Sku -PlanContext $c.Ctx
+            $x = [decimal]$m.CurrentBaseMonthlyEUR
+            $y = [decimal]$m.TargetBaseMonthlyEUR
+            $committed  = [decimal](($m.Slices | Where-Object { $_.Bucket -eq 'Committed'  } | Measure-Object -Property MonthlyEUR -Sum).Sum)
+            $additional = [decimal](($m.Slices | Where-Object { $_.Bucket -eq 'Additional' } | Measure-Object -Property MonthlyEUR -Sum).Sum)
+            ($x - $y)              | Should -Be ($committed + $additional)
+            ($x - $y)              | Should -BeGreaterOrEqual ([decimal]0)
+            $committed             | Should -BeGreaterOrEqual ([decimal]0)
+            $additional            | Should -BeGreaterOrEqual ([decimal]0)
+            $m.DeltaBaseMonthlyEUR | Should -Be ($x - $y)
+            foreach ($sl in @($m.Slices)) { [decimal]$sl.MonthlyEUR | Should -BeGreaterOrEqual ([decimal]0) }
+        }
+    }
+
+    # -- Assigned item 1: FRONTLINE_DOWNGRADE (081) realizer + implied tier ----------------------
+    It 'FRONTLINE_DOWNGRADE realizes a base slice AND caps Committed at the F3-implied delta (081 pairing)' {
+        # 081 emits this ONE tag for both its F3 and its F1 leg, so the implied-tier map keys it at the
+        # HIGHER rung (F3). Here the usage model targets F1, which is CHEAPER than the F3 the package
+        # implies, so min-of-deltas must book only the F3-implied overlap and leave the remainder in
+        # Additional -- under-committing an F1-booked row rather than overstating it.
+        $r = New-URow @{ 'Assigned Licenses'='STANDARDPACK'; 'Mailbox Size (MB)'='2'
+                         'Exchange: Sent'='0'; 'Exchange: Received'='0'
+                         'All Tags'='FRONTLINE_DOWNGRADE'; 'Estimated Annual Savings (EUR)'='43.32' }
+        $ctx = @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE_DOWNGRADE'; RealizedSavingsEUR=[decimal]43.32 }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
+        $m.TargetTier  | Should -Be 'F1'
+        $m.Realization | Should -Be 'Committed'      # dead without the realizer-set half of the pairing
+        $m.Divergence  | Should -BeTrue              # dead without the implied-tier half
+        $committed = [decimal](($m.Slices | Where-Object { $_.Bucket -eq 'Committed' } | Measure-Object -Property MonthlyEUR -Sum).Sum)
+        $f3Implied = (Get-SkuMonthlyPrice 'STANDARDPACK') - (Get-SkuMonthlyPrice 'DESKLESSPACK')
+        $committed | Should -Be $f3Implied                                   # capped at the package rung
+        $committed | Should -BeLessThan ([decimal]$m.DeltaBaseMonthlyEUR)    # the rest stayed Additional
+    }
+
+    # -- Assigned item 2: European-aware money parse (Get-TlMoney) -------------------------------
+    It 'Get-TlMoney reads European, US and plain money cells (Get-TlNumber cannot -- it is invariant-only)' {
+        InModuleScope TargetLicense {
+            Get-TlMoney '88,80'    | Should -Be ([decimal]88.80)
+            Get-TlMoney '1.234,56' | Should -Be ([decimal]1234.56)
+            Get-TlMoney '1234.56'  | Should -Be ([decimal]1234.56)
+            Get-TlMoney '1,234.56' | Should -Be ([decimal]1234.56)
+            Get-TlMoney '-114,96'  | Should -Be ([decimal]-114.96)
+            Get-TlMoney ''         | Should -Be ([decimal]0)
+            Get-TlMoney 'not a number' | Should -Be ([decimal]0)
+            # The discriminating contrast that makes the helper necessary rather than decorative:
+            # the invariant reader silently returns 0 for the European thousands form, which would
+            # turn a genuinely Committed row into an Additional one.
+            Get-TlNumber '1.234,56' | Should -Be ([decimal]0)
+        }
+    }
+    It 'a European-formatted savings cell still realizes the slice (CSV-only attribution path)' {
+        # No RealizedSavingsEUR in PlanContext, so the row's own 'Estimated Annual Savings (EUR)' cell
+        # is the booked-savings evidence. Swap Get-TlMoney back to Get-TlNumber here and this row reads
+        # Additional -- the exact silent under-commit the European parse exists to prevent.
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'; 'Teams: Team Chat'='40'
+                         'All Tags'='E3_TO_E1'; 'Estimated Annual Savings (EUR)'='1.234,56' }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.Realization | Should -Be 'Committed'
+    }
+    It 'a zero savings cell leaves the same row Additional (the money read is discriminating, not a rubber stamp)' {
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'; 'Teams: Team Chat'='40'
+                         'All Tags'='E3_TO_E1'; 'Estimated Annual Savings (EUR)'='0,00' }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.Realization | Should -Be 'Additional'
+    }
+
+    # -- gap#2: attribution-tag-on-row coherence ------------------------------------------------
+    It 'an attribution naming a tag this row does not carry is discarded, not trusted (gap#2)' {
+        # Test-SliceRealized's part 2 trusts -RealizedSavingsTag without re-checking row membership --
+        # deliberately the CALLER's contract. So an incoherent PlanContext (a tag absent from
+        # 'All Tags', with money attached) must not let another user's packaged move realize this
+        # row's slice. The attribution is dropped and the row falls back to its OWN CSV cell, which
+        # here is 0 -> Additional.
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'; 'Teams: Team Chat'='40'
+                         'All Tags'='FRONTLINE'; 'Estimated Annual Savings (EUR)'='0' }
+        $ctx = @{ Family='Enterprise'; RealizedSavingsTag='E3_TO_E1'; RealizedSavingsEUR=[decimal]371.64 }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
+        $m.Realization | Should -Be 'Additional'
+    }
+}
