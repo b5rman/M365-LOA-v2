@@ -167,12 +167,14 @@ $strippedCompliance = @(Remove-UsersFromPackages -Packages @($plan.ComplianceLan
 # path (contract section 3c fail-closed). The docx renders the pre-aggregated rollup
 # only, so drop the per-user drill-down array (TargetLicense.Users) the same way
 # packages drop Users[]; this also keeps every per-user Name/UPN/Dept out of the
-# proposal payload. Guard defensively: $plan is a hashtable, so .TargetLicense is
-# $null (not a throw) if a contract break ever removed it.
-$strippedTargetLicense = $null
-if ($null -ne $plan.TargetLicense) {
-    $strippedTargetLicense = $plan.TargetLicense | Select-Object -ExcludeProperty Users
-}
+# proposal payload.
+# The engine guarantees a non-null aggregate on every path (modules/RemediationEngine.psm1
+# emits TargetLicense from Get-TargetLicenseAggregate real/catch/no-SkuData alike -- "a stub
+# or a null would turn a data problem into a renderer crash"), so trust the contract here
+# exactly as the four keys below do. NOTE: a bare $plan.TargetLicense probe would NOT be a
+# safe guard anyway -- under Set-StrictMode -Version Latest (line 27) a missing hashtable
+# key THROWS PropertyNotFoundException rather than returning $null.
+$strippedTargetLicense = $plan.TargetLicense | Select-Object -ExcludeProperty Users
 
 # Build-RemediationPlan returns Phases/ComplianceLane/Unplanned/Totals PLUS the
 # TargetLicense aggregate -- five keys. $strippedPlan is a literal, so every key must

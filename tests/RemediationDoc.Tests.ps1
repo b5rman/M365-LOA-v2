@@ -114,6 +114,88 @@ Describe 'M365-RemediationDoc.ps1 -- payload generation' {
         $tl.PSObject.Properties['AssessedCount']        | Should -Not -BeNullOrEmpty
     }
 
+    It 'TargetLicense money fields are the engine aggregate passed through untouched' {
+        # The presence checks above assert on a PSPropertyInfo OBJECT, which is non-empty
+        # whatever the value is -- so they would stay green if the payload zeroed, rounded or
+        # string-ified every figure. This pins pass-through equality against the engine's own
+        # aggregate built from the same inputs.
+        #
+        # TWO passes on purpose. The Describe fixture's 'Assigned Licenses' cells carry FRIENDLY
+        # NAMES, while the real column carries PARTNUMBERS ($ctx.AssignedSkus in
+        # OutputWriter.psm1) -- so no fixture row resolves a base suite, AssessedCount is 0 and
+        # the whole rollup is zero. Equality on that alone is 0 -eq 0, i.e. vacuous. Pass 2 runs
+        # the script again over a realistic partnumber shape where all five figures are
+        # non-zero, so any divergence between payload and engine fails here. The Describe
+        # fixture rows are deliberately left untouched (Totals.UserCount = 2 is pinned above).
+        $repoRoot = Join-Path $PSScriptRoot '..'
+        Import-Module (Join-Path $repoRoot 'modules\Helpers.psm1') -Force
+        Import-Module (Join-Path $repoRoot 'modules\RemediationEngine.psm1') -Force
+        $actionData = Import-RemediationActions -Path (Join-Path $repoRoot 'remediation\RemediationActions.json')
+        $config     = Get-EngagementConfig -ScriptRoot $repoRoot
+        # ORDER IS LOAD-BEARING, same as M365-RemediationDoc.ps1:122 -- Initialize-SkuData must
+        # populate Helpers' price state before Build-RemediationPlan or every price reads 0.
+        $skuData    = Initialize-SkuData -ScriptRoot $repoRoot -WarningAction SilentlyContinue 6> $null
+
+        # -- Pass 1: the Describe's own fixture, same call shape the script uses --
+        $eng = Build-RemediationPlan `
+            -UserRows @(Import-Csv -Path (Join-Path $script:folder 'M365_LicenseOptimization_20990101_000000.csv') -Encoding UTF8) `
+            -SkuRows  @(Import-Csv -Path (Join-Path $script:folder 'M365_SkuInventory_20990101_000000.csv') -Encoding UTF8) `
+            -ActionData $actionData -Config $config -SkuData $skuData
+        $tl = ((Get-Content $script:payloadPath -Raw) | ConvertFrom-Json).plan.TargetLicense
+        $tl.CurrentBaseAnnualEUR  | Should -Be $eng.TargetLicense.CurrentBaseAnnualEUR
+        $tl.TargetBaseAnnualEUR   | Should -Be $eng.TargetLicense.TargetBaseAnnualEUR
+        $tl.OpportunityAnnualEUR  | Should -Be $eng.TargetLicense.OpportunityAnnualEUR
+        $tl.CommittedAnnualEUR    | Should -Be $eng.TargetLicense.CommittedAnnualEUR
+        $tl.AdditionalAnnualEUR   | Should -Be $eng.TargetLicense.AdditionalAnnualEUR
+
+        # -- Pass 2: realistic partnumber rows -> every money field non-zero --
+        # E3_TO_E1 is a savings-lane realizer tag, so this row also books a non-zero Committed
+        # slice; the untagged ENTERPRISEPACK row lands in Additional. No SkuInventory CSV is
+        # written, so both the script and the call below see -SkuRows @().
+        $folder2 = Join-Path $TestDrive 'doc-tlmoney'
+        New-Item -ItemType Directory -Path $folder2 -Force | Out-Null
+        $rows2 = @(
+            [PSCustomObject]@{
+                'User Principal Name' = 'c@contoso.com'; 'Display Name' = 'Carol'; 'Department' = 'Ops'
+                'All Tags' = 'E3_TO_E1'
+                'Estimated Annual Savings (EUR)' = '150'
+                'Estimated Compliance Cost (EUR)' = '0'
+                'Assigned Licenses' = 'SPE_E3'
+                'Annual License Cost (EUR)' = '476'
+                'Assessment' = 'Web and mobile only -- review whether Office 365 E1 covers the need.'
+            }
+            [PSCustomObject]@{
+                'User Principal Name' = 'd@contoso.com'; 'Display Name' = 'Dave'; 'Department' = 'Ops'
+                'All Tags' = ''
+                'Estimated Annual Savings (EUR)' = '0'
+                'Estimated Compliance Cost (EUR)' = '0'
+                'Assigned Licenses' = 'ENTERPRISEPACK'
+                'Annual License Cost (EUR)' = '331'
+                'Assessment' = 'No finding.'
+            }
+        )
+        $rows2 | Export-Csv -Path (Join-Path $folder2 'M365_LicenseOptimization_20990202_000000.csv') -NoTypeInformation -Encoding UTF8
+        & $script:scriptPath -OutputFolder $folder2 -CustomerName 'Contoso' -PayloadOnly *> $null
+        $tl2 = ((Get-Content (Join-Path $folder2 'M365_RemediationProposal_20990202_000000.json') -Raw) | ConvertFrom-Json).plan.TargetLicense
+        $eng2 = Build-RemediationPlan -UserRows @($rows2) -SkuRows @() `
+            -ActionData $actionData -Config $config -SkuData $skuData
+
+        # Guards against the assertions below silently going vacuous again if the model's
+        # target picks ever change: every compared figure must actually be non-zero here.
+        $eng2.TargetLicense.AssessedCount | Should -Be 2
+        foreach ($f in 'CurrentBaseAnnualEUR','TargetBaseAnnualEUR','OpportunityAnnualEUR','CommittedAnnualEUR','AdditionalAnnualEUR') {
+            $eng2.TargetLicense.$f | Should -BeGreaterThan 0
+            # A string-ified payload cell would still satisfy -Be (PowerShell coerces the right
+            # operand to the left operand's type), so pin the JSON type too.
+            $tl2.$f | Should -BeOfType [double]
+        }
+        $tl2.CurrentBaseAnnualEUR | Should -Be $eng2.TargetLicense.CurrentBaseAnnualEUR
+        $tl2.TargetBaseAnnualEUR  | Should -Be $eng2.TargetLicense.TargetBaseAnnualEUR
+        $tl2.OpportunityAnnualEUR | Should -Be $eng2.TargetLicense.OpportunityAnnualEUR
+        $tl2.CommittedAnnualEUR   | Should -Be $eng2.TargetLicense.CommittedAnnualEUR
+        $tl2.AdditionalAnnualEUR  | Should -Be $eng2.TargetLicense.AdditionalAnnualEUR
+    }
+
     It 'TargetLicense marks the base-license-only money basis' {
         $p = (Get-Content $script:payloadPath -Raw) | ConvertFrom-Json
         $p.plan.TargetLicense.MoneyBasis | Should -Be 'BaseLicenseOnly'
