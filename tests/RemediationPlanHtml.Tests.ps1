@@ -154,6 +154,45 @@ BeforeAll {
         ) | Export-Csv -Path (Join-Path $Folder "M365_SkuInventory_$Ts.csv") -NoTypeInformation -Encoding UTF8
         return $Folder
     }
+
+    # T2b: the second row is deliberately TARGET-LICENCE-ONLY -- it carries a real base
+    # partnumber (so Build-TargetLicenseModel emits a record for it) but no mapped savings
+    # tag, no compliance tag and zero money, so the engine puts it in NO package and NO
+    # Unplanned entry. Its identity can therefore reach the rendered HTML through exactly
+    # one route -- plan.TargetLicense.Users -- which is what makes the strip in
+    # New-RemediationPlanScriptHead testable by grep. The first row is an ordinary packaged
+    # user, present only so the plan still renders a populated dashboard (and as the
+    # positive control that the fixture really flowed through the pipeline).
+    function script:New-TargetLicenseOnlyFixtureRun {
+        param([string]$Folder, [string]$Ts = '20990101_000000')
+        New-Item -ItemType Directory -Path $Folder -Force | Out-Null
+        @(
+            [PSCustomObject]@{
+                'User Principal Name' = 'a@contoso.com'; 'Display Name' = 'Alice'; 'Department' = 'Sales'
+                'All Tags' = 'DISABLED_ACCOUNT'
+                'Estimated Annual Savings (EUR)' = '500'; 'Estimated Compliance Cost (EUR)' = '0'
+                'Assigned Licenses' = 'SPE_E3'; 'Annual License Cost (EUR)' = '500'
+                'Assessment' = 'Account sign-in is blocked, no litigation hold detected. Review whether the license can be removed.'
+            }
+            [PSCustomObject]@{
+                'User Principal Name' = 'tlonly.quixotebadger@planted-tl-example.test'
+                'Display Name' = 'Tlonly Quixotebadger'; 'Department' = 'Antarctic Mango Cultivation'
+                'All Tags' = ''
+                'Estimated Annual Savings (EUR)' = '0'; 'Estimated Compliance Cost (EUR)' = '0'
+                'Assigned Licenses' = 'STANDARDPACK'; 'Annual License Cost (EUR)' = '104.40'
+                'Assessment' = 'No findings.'
+            }
+        ) | Export-Csv -Path (Join-Path $Folder "M365_LicenseOptimization_$Ts.csv") -NoTypeInformation -Encoding UTF8
+        @(
+            [PSCustomObject]@{
+                'SkuPartNumber' = 'SPE_E3'; 'Friendly Name' = 'Microsoft 365 E3'; 'AppliesTo' = 'User'
+                'Total' = 100; 'ConsumedUnits' = 95; 'Available' = 5
+                'Monthly Unit Price (EUR)' = '33.10'
+                'Next Lifecycle Date' = '27/06/2099'; 'Subscription Status' = 'Enabled'; 'Is Trial' = 'False'
+            }
+        ) | Export-Csv -Path (Join-Path $Folder "M365_SkuInventory_$Ts.csv") -NoTypeInformation -Encoding UTF8
+        return $Folder
+    }
 }
 
 Describe 'M365-RemediationPlan.ps1 -- scaffold' {
@@ -819,6 +858,38 @@ Describe 'M365-RemediationPlan.ps1 -- share-safe demo export (DR-012, decision D
         # above passing vacuously on a broken renderer)
         $r.Real | Should -BeLike '*Zzyzx Quibblewocket*'
         $r.Real | Should -BeLike '*PLANTED-ASSESSMENT-MARKER-7f3a9c*'
+    }
+
+    It 'Strips plan.TargetLicense from BOTH emitted heads, so its Users[] identities reach neither file (T2b)' {
+        # The ONLY thing keeping the target-licence view's per-user records (UPN / Name /
+        # Dept / Evidence, one per licensed user in the tenant) out of the share-safe demo
+        # export is the shallow copy in New-RemediationPlanScriptHead -- ConvertTo-DemoAnonymizedPlan
+        # rewrites package Users only, so an un-stripped TargetLicense would ship real
+        # identities into the file that exists precisely to be shareable. T3 re-adds the key
+        # WITH anonymization; until then this is the net, and it covers BOTH code paths in
+        # that function: the real file passes the engine's hashtable (IDictionary branch) and
+        # the demo file the ConvertFrom-Json clone (PSObject branch).
+        $folder = New-TargetLicenseOnlyFixtureRun -Folder (Join-Path $TestDrive 'tl-strip')
+        $r = Invoke-RendererDemo -Folder $folder
+        foreach ($html in @($r.Real, $r.Demo)) {
+            $html | Should -Not -BeLike '*Tlonly Quixotebadger*'
+            $html | Should -Not -BeLike '*tlonly.quixotebadger*'
+            $html | Should -Not -BeLike '*planted-tl-example.test*'
+            $html | Should -Not -BeLike '*Antarctic Mango Cultivation*'
+            $m = [regex]::Match($html, 'const REMPLAN\s*=\s*(\{.*\});')
+            $m.Success | Should -BeTrue
+            $keys = @(($m.Groups[1].Value | ConvertFrom-Json).PSObject.Properties.Name)
+            $keys | Should -Not -Contain 'TargetLicense'
+            # ... and the four legacy keys the renderer DOES consume are still all there, so a
+            # future strip cannot pass this test by emitting an empty payload.
+            foreach ($k in @('Phases','ComplianceLane','Unplanned','Totals')) { $keys | Should -Contain $k }
+        }
+        # Positive control: the fixture really did flow through the plan/JSON pipeline (the
+        # PACKAGED user of the same fixture is rendered), so the grep-negatives above are not
+        # passing vacuously on a renderer that produced nothing. Mutation-verified in addition:
+        # deleting the strip turns the two REMPLAN key assertions AND the real file's four
+        # identity greps red.
+        $r.Real | Should -BeLike '*Alice*'
     }
 
     It 'The demo file never renders the real tenant name anywhere in its content, including the visible header (DR-012 CRITICAL)' {

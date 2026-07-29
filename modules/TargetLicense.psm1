@@ -40,11 +40,21 @@ $script:TL_OffLadderTags= @('EXO_ONLY_DOWNGRADE')
 # own Task 21 listing said 'BusinessStandard', which is 145-BusinessDowngrade's SOURCE); verified
 # against 145-BusinessDowngrade.ps1:66, whose target is O365_BUSINESS_ESSENTIALS (or the EEA
 # no-Teams Business Basic spelling) -- the BusinessBasic rung -- and corrected in fix wave 3.
-# FRONTLINE_DOWNGRADE is deliberately mapped to 'F3' even though 081 emits the SAME tag for both its
-# F3 and its F1 leg. One tag, one entry -- and F3 is the HIGHER (dearer) rung, so the
-# package-implied delta it yields is the SMALLER one. On a row 081 actually booked at F1 that
-# UNDER-commits: euros move from Committed to Additional, never the other way round. An F1 entry
-# would do the opposite and overstate the sellable number on every F3-booked row.
+# THREE OF THESE ENTRIES ARE ONE-TAG-TWO-TARGET COLLAPSES, and every one of them resolves to the
+# DEARER rung ON PURPOSE, not by accident of whichever leg was written down first. The map is
+# keyed by TAG, but a scenario may emit one tag for two different targets; the implied delta is
+# (current - implied rung), so naming the dearer rung yields the SMALLER package delta, and the Min
+# in Build then under-commits rather than overstates. Euros only ever move from Committed to
+# Additional, which is the direction a reader can correct; the reverse is a claim they cannot.
+#   * FRONTLINE_DOWNGRADE -- 081 emits it for both its F3 and its F1 leg; mapped F3 (the dearer).
+#     An F1 entry would overstate the sellable number on every F3-booked row.
+#   * FRONTLINE -- 080 carries the same tag on its F3 and its F1 target (080:212-224 picks between
+#     them on usage, 080:302 tags the one rec); mapped F3.
+#   * FRONTLINE_RESCUE -- 080's rescue leg (080:94-97) targets Business Basic on a non-Enterprise
+#     tenant under the 250-seat arbitrage gate and E1 otherwise. Mapped E1 (8.70 vs Business Basic
+#     6.37), the dearer of the two, so a Business-family rescue row under-commits. A family-aware
+#     lookup is the obvious refinement -- Build already knows the row's $family before it reads this
+#     map -- if that under-commit ever matters on a real tenant. Conservative, not incorrect.
 $script:TL_TagImpliedTier = @{
     'E3_TO_E1'           = 'E1'
     'E1_TO_BASIC'        = 'BusinessBasic'
@@ -64,6 +74,15 @@ $script:TL_TagImpliedTier = @{
 # Defined here (Build consumes it); Get-TargetLicenseAggregate references this constant, never
 # redeclares it.
 $script:TL_D2Tags = @('SUITE_INVERSION','E5_CONSOLIDATION','BUNDLE','BUNDLE_OPPORTUNITY','BIZ_PREMIUM_INVERSION')
+
+# OutputWriter writes these two SENTINELS into 'Assigned Licenses' -- they are not partnumbers and
+# not licences, and the cell is never left blank for such a user. So Build's empty-assigned guard
+# ("no licences at all -> out of the population") could not fire for them, and on the reference run
+# 2,335 of 3,392 rows shipped as NotAssessed records asserting 'no base suite detected', which is a
+# false reason for an account that holds nothing to detect a base in. SummaryEngine.psm1 (:101, :626)
+# filters exactly this pair before counting licensed users; this mirrors that rule rather than
+# inventing a second one. Compared TRIMMED, since the split preserves whitespace at the cell's ends.
+$script:TL_UnlicensedSentinels = @('[UNLICENSED]','[NOT IN DIRECTORY]')
 
 # Accuracy-fold item D3: tags whose package proposes something a base DOWNGRADE contradicts. Feeds
 # the EXISTING Divergence/DivergenceNote fields -- no second mechanism, and no money effect (a
@@ -950,12 +969,14 @@ function Get-TargetComplianceAddon {
     $dlpCurrent = (& $curProvides 'INFORMATION_PROTECTION_COMPLIANCE')
     $dlpStrips  = (& $tgtStrips  'INFORMATION_PROTECTION_COMPLIANCE')
     # Same third conjunct as the money legs, and it matters MORE here rather than less: this block
-    # books nothing, so its entire output is a factual claim about the customer's licences. Six
-    # shipping SKUs besides SPE_E5 carry INFORMATION_PROTECTION_COMPLIANCE (SPE_F5_COMP,
+    # books nothing, so its entire output is a factual claim about the customer's licences. At least
+    # six shipping SKUs besides SPE_E5 carry INFORMATION_PROTECTION_COMPLIANCE, including SPE_F5_COMP,
     # SPE_F5_SECCOMP, M365_PURVIEW_SUITE_BUSINESS, PURVIEW_SUITE_FLW,
-    # M365_SECURITY_COMPLIANCE_FOR_FLW, plus the standalone), and any of them co-held survives an
-    # E5 -> E1 move -- printing 'the target strips E5-tier DLP' at such a user states something the
-    # audit's own 'Assigned Licenses' column disproves.
+    # M365_SECURITY_COMPLIANCE_FOR_FLW and the standalone add-on -- 13 do, counted against
+    # M365SkuData.json's suiteIncludes (the rest are E5 spellings and the education/developer SKUs).
+    # Any of them co-held survives an E5 -> E1 move, so printing 'the target strips E5-tier DLP' at
+    # such a user states something the audit's own 'Assigned Licenses' column disproves. The count is
+    # given as a floor on purpose: the check below is the SKU-data lookup, never this list.
     $dlpSurvive = Test-CoHeldProvider -HeldOthers $heldOthers -Plan 'INFORMATION_PROTECTION_COMPLIANCE' -SkuData $SkuData
     $dlpNeed    = ($dlpScope -ne '') -or $dlpUnmeasured
     if ($dlpCurrent -and $dlpStrips -and $dlpNeed -and (-not $dlpSurvive)) {
@@ -1094,7 +1115,12 @@ function Build-TargetLicenseModel {
     $family = if ($PlanContext.ContainsKey('Family') -and $PlanContext.Family) { [string]$PlanContext.Family } else { 'Enterprise' }
     # D4 per-user family tie-break is below -- it needs $cur.Tier (see after Resolve-CurrentBaseSku).
 
-    $assigned = @((Get-RowField $UserRow 'Assigned Licenses') -split '\s*;\s*' | Where-Object { $_ })
+    # Sentinels are dropped HERE, at the split, not at the empty-assigned guard below: doing it here
+    # also keeps '[UNLICENSED]' from being rendered as a RETAINED ADD-ON on an Excluded row (that
+    # branch returns before the guard). Real partnumbers keep their exact original spelling -- the
+    # Trim() is only in the comparison. See $script:TL_UnlicensedSentinels.
+    $assigned = @((Get-RowField $UserRow 'Assigned Licenses') -split '\s*;\s*' |
+                  Where-Object { $_ -and ($script:TL_UnlicensedSentinels -notcontains $_.Trim()) })
     $tags     = @((Get-RowField $UserRow 'All Tags') -split '\s*;\s*' | Where-Object { $_ })
     # Booked savings: the plan's own per-user attribution when the caller has it, else the row's own
     # money cell. Read through Get-TlMoney, NOT Get-TlNumber -- see that function's note.
@@ -1161,7 +1187,9 @@ function Build-TargetLicenseModel {
     }
     # -- No base class --
     if ($cur.NoBase) {
-        if ($assigned.Count -eq 0) { return $null }   # truly unlicensed -> out of population
+        # Truly unlicensed -> out of the population entirely. Reached by a blank cell AND by an
+        # '[UNLICENSED]' / '[NOT IN DIRECTORY]' sentinel, which the split above has already removed.
+        if ($assigned.Count -eq 0) { return $null }
         $row.RetainedAddOns = $retained
         $row.TargetStack = $stackAll
         $row.Population='NotAssessed'; $row.NotAssessedReason='no base suite detected'
@@ -1308,6 +1336,15 @@ function Build-TargetLicenseModel {
             # evidence that the package saves at least as much as the model claims; at 0 the euros
             # fall to Additional under the zero-overlap guard below and the honesty sentence says
             # plainly that nobody has vetted them. A price is never invented (repo convention).
+            # GROSS vs NET, stated rather than left for a reader to rediscover: $pkgDelta is the raw
+            # rung difference, while $sl.MonthlyEUR is already NET of the retained compliance add-on
+            # (Task 19 subtracts it before slicing). So the cap is looser than a like-for-like
+            # comparison would be, by AT MOST the add-on amount -- and only on rows that carry one,
+            # which the add-back clamp has already survived. The direction is the safe one: a looser
+            # cap can only fail to move euros OUT of Committed that a stricter one would have moved,
+            # never book euros the package does not support, since the Min below is still taken
+            # against the net slice. Netting $pkgDelta too was rejected as it would charge the same
+            # add-on twice on the branch where the package rung retains it as well.
             $pkgDelta = if ($pkg.Priced) { [Math]::Max([decimal]0, [decimal]$cur.MonthlyEUR - [decimal]$pkg.ListMonthlyEUR) } else { [decimal]0 }
             $committed = [Math]::Min([decimal]$sl.MonthlyEUR, [decimal]$pkgDelta)
             $row.Divergence=$true
@@ -1427,6 +1464,13 @@ function Get-TargetLicenseAggregate {
         # model delta and the package-implied delta, leaving the rest unpackaged on the same row -- so
         # bucketing euros by the row's verdict would quietly move that residual into the sellable
         # number. Realization is the right key for a row COUNT and the wrong one for money.
+        # The else is a CATCH-ALL on purpose, and deliberately the opposite shape to the three
+        # population filters below (which spell out 'Assessed'/'Excluded'/'NotAssessed' so a future
+        # fourth value fails the reconciliation pin loudly). Here loudness would be the wrong
+        # instinct: an unrecognised bucket falling into Additional understates the sellable number
+        # and asks a human to vet those euros, which is the safe direction, whereas the explicit
+        # shape would drop them from BOTH totals and silently break X-Y=C+A. Committed is the
+        # narrow, opt-in side because it is the only side that claims money is already packaged.
         foreach ($sl in @($r.Slices)) {
             if ($sl.Bucket -eq 'Committed') { $c += [decimal]$sl.MonthlyEUR } else { $a += [decimal]$sl.MonthlyEUR }
         }
@@ -1503,8 +1547,14 @@ function Get-TargetLicenseAggregate {
     # realized by E3_TO_E1 and buckets Committed while IsD2Consolidation is still true. Counting tag
     # presence alone would point the reader at a bucket their money is not in. Requiring at least one
     # non-Committed slice makes every counted user one the sentence is actually true about.
+    #
+    # AMOUNT-AWARE for the same reason it is slice-aware: a slice can sit in Additional carrying
+    # EUR 0.00 (a Teams-unbundle remainder priced at parity, and the divergence split's Additional
+    # half whenever the overlap consumed the whole slice), and pointing a reader at an Additional
+    # column that shows them nothing is the same false promise in a smaller font. Only a slice with
+    # money in it makes the sentence true.
     $d2count = @($assessed | Where-Object {
-        $_.IsD2Consolidation -and @($_.Slices | Where-Object { $_.Bucket -ne 'Committed' }).Count -gt 0
+        $_.IsD2Consolidation -and @($_.Slices | Where-Object { $_.Bucket -ne 'Committed' -and [decimal]$_.MonthlyEUR -gt [decimal]0 }).Count -gt 0
     }).Count
     $consolidationLine = ''
     if ($d2count -gt 0) {

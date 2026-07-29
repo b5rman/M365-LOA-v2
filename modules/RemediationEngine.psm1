@@ -521,16 +521,23 @@ function Build-RemediationPlan {
                     # the Enterprise ladder and suppress the aggregate's FamilyLine.
                     Family                  = $tlCtx.Family
                     BusinessTargetsFeasible = $tlBizFeasible
-                    # Both keys are ALWAYS supplied, 0 included, which deliberately suppresses
-                    # Build-TargetLicenseModel's fallback to the row's own savings cell. That
-                    # fallback answers "this row booked money somewhere"; the question here is
-                    # "did a PACKAGE book it", and for a row stranded in the Unplanned appendix
-                    # the honest answer is no, so its base move belongs in Additional.
-                    # Behaviourally equivalent to omitting the key TODAY (measured, not assumed:
-                    # dropping it leaves all 111 tests in this file green), because every
-                    # base-realizing tag currently has a RemediationActions.json entry. It stops
-                    # being equivalent the moment a new scenario emits one that does not -- which
-                    # is the exact class the Unplanned appendix exists to catch loudly.
+                    # Both keys are ALWAYS supplied, 0 included, so Build-TargetLicenseModel never
+                    # falls back to re-reading the row's own savings cell: the plan's attribution is
+                    # the single source of truth for what was booked, and one place decides it.
+                    #
+                    # WHAT THIS DOES NOT DO -- and the earlier note here claimed it did: it does not
+                    # keep an Unplanned row's base move out of Committed. $savTagByRow carries an
+                    # entry for EVERY row, including the unclaimed ones (Tag = '', Savings = that
+                    # row's own money), so an Unplanned row arrives at Build with an empty tag and a
+                    # NON-zero amount -- which is exactly Test-SliceRealized's CSV-only fallback
+                    # ("any realizing tag present AND the row booked money"), and it buckets
+                    # Committed. Supplying the key changes nothing there, because the amount it
+                    # supplies is the same number the fallback would have read.
+                    # What actually keeps that from happening is that no base-realizing tag can BE
+                    # unplanned: every one of them has a savings-lane RemediationActions.json entry,
+                    # so a row carrying one always gets a real $savTag here. That is the load-bearing
+                    # invariant, and it is drift-guarded in tests/TargetLicense.Tests.ps1 rather than
+                    # left to this comment.
                     RealizedSavingsTag      = $rSavTag
                     RealizedSavingsEUR      = $rSav
                 }

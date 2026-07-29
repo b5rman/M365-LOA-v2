@@ -1711,6 +1711,12 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
         # min-of-deltas governs (spec 3.3): committed must be the CONSERVATIVE overlap, never a
         # silent full commit of the larger delta. Assert committed > 0 AND committed <= BOTH the
         # model's own F3 delta and the package-implied E1 delta (derive from real prices, no drift).
+        # SCOPE, honestly: these are BOUNDS, so this test rules out the full-commit regression but
+        # does NOT discriminate the min itself -- any smaller figure, including a wrongly-halved one,
+        # satisfies both. The exact-equality pin lives on the FRONTLINE_DOWNGRADE test below
+        # ('caps Committed at the F3-implied delta', Should -Be $f3Implied); this one is deliberately
+        # left as bounds because its own model delta is net of a compliance add-back and the package
+        # delta is gross, so an equality here would pin that gross-vs-net gap rather than the rule.
         $committed = ($m.Slices | Where-Object { $_.Bucket -eq 'Committed' } | Measure-Object -Property MonthlyEUR -Sum).Sum
         $curMonthly     = Get-SkuMonthlyPrice 'SPE_E3'          # current base
         $modelF3Delta   = $curMonthly - (Get-SkuMonthlyPrice 'SPE_F1')        # model target: F3 with Teams
@@ -1796,7 +1802,38 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
         $m.NotAssessedReason | Should -BeLike '*no base suite detected*'
     }
     It 'truly unlicensed (no Assigned Licenses, no exclusion) -> $null' {
+        # A BLANK cell is the synthetic shape. The REAL one is a sentinel: OutputWriter writes
+        # '[UNLICENSED]' (2,335 of the 3,392 reference rows) or '[NOT IN DIRECTORY]' into this
+        # column and never leaves it empty, so before the sentinel filter this guard could not
+        # fire on real data and every such account shipped a NotAssessed record claiming
+        # 'no base suite detected' -- a reason that is false for an account holding nothing.
         Build-TargetLicenseModel -UserRow (New-URow @{ 'Assigned Licenses'='' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' } | Should -Be $null
+        Build-TargetLicenseModel -UserRow (New-URow @{ 'Assigned Licenses'='[UNLICENSED]' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' } | Should -Be $null
+        Build-TargetLicenseModel -UserRow (New-URow @{ 'Assigned Licenses'='[NOT IN DIRECTORY]' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' } | Should -Be $null
+    }
+    It 'an EXCLUDED unlicensed account keeps its Excluded record, with no sentinel on the stack' {
+        # DELIBERATE ASYMMETRY, measured on the reference CSV rather than assumed: the Excluded
+        # branch returns BEFORE the empty-assigned guard, so 106 of that run's 2,335 sentinel rows
+        # (disabled / dormant-family / admin-review accounts that hold no licence) stay in the view
+        # as Excluded records instead of being dropped. That is left alone on purpose -- "Excluded
+        # from right-sizing (Disabled)" is a TRUE statement about such an account, unlike the
+        # 'no base suite detected' reason this filter removes, and hoisting the guard above the
+        # branch would move a customer-visible ExcludedCount (262 -> 156) for no money change.
+        # Filtering at the SPLIT is still what keeps the literal string '[UNLICENSED]' from being
+        # rendered as a retained add-on on those very rows.
+        $r = New-URow @{ 'Assigned Licenses'='[UNLICENSED]'; 'Account Enabled'='False' }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.Population        | Should -Be 'Excluded'
+        @($m.RetainedAddOns) | Should -Not -Contain '[UNLICENSED]'
+        @($m.TargetStack)    | Should -Not -Contain '[UNLICENSED]'
+    }
+    It 'a sentinel alongside a real licence leaves the real licence untouched' {
+        # Belt-and-braces on the filter's blast radius: it removes the sentinel and nothing else,
+        # so a row that does hold a base is still assessed exactly as before.
+        $m = Build-TargetLicenseModel -UserRow (New-URow @{ 'Assigned Licenses'='[UNLICENSED]; STANDARDPACK' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m                    | Should -Not -BeNullOrEmpty
+        $m.CurrentBaseSku     | Should -Be 'STANDARDPACK'
+        @($m.RetainedAddOns)  | Should -Not -Contain '[UNLICENSED]'
     }
     It 'a NotAssessed row (whole-row usage report missing) keeps target = current at delta 0' {
         # The third early-return branch, distinct from NoBase above: the row HAS a base, but
@@ -1982,6 +2019,27 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
             $orphans = @($script:TL_TagImpliedTier.Keys | Where-Object { $realizers -notcontains $_ })
             $orphans | Should -BeNullOrEmpty -Because "TL_TagImpliedTier should not carry rungs for non-realizing tags: $($orphans -join ', ')"
         }
+    }
+    It 'every base/off-ladder realizing tag is a SAVINGS action in RemediationActions.json (lockstep drift guard)' {
+        # The OTHER half of the same pairing, and the more dangerous one to get wrong. A realizing
+        # tag with no savings-lane entry in RemediationActions.json can never be picked as the
+        # plan's single-claimant $savTag, so it reaches Build with $savTag = '' -- which is NOT
+        # "no attribution, leave it in Additional" but Test-SliceRealized's CSV-only fallback,
+        # "any realizing tag present AND the row booked money". Its whole base delta would then
+        # book Committed against savings NO package claims, i.e. the un-conservative direction, on
+        # exactly the rows the Unplanned appendix exists to flag as unclaimed.
+        # The engine's always-supplied RealizedSavingsEUR does not stop this (it supplies the same
+        # amount the fallback would read); this invariant is the only thing that does, so it is
+        # pinned here instead of described in a comment. Unreachable today, deliberately.
+        $realizers = InModuleScope TargetLicense { , (@($script:TL_BaseTierTags + $script:TL_OffLadderTags) | Select-Object -Unique) }
+        @($realizers).Count | Should -BeGreaterThan 0     # never pass vacuously on an empty set
+        $actions = (Get-Content (Join-Path $script:RepoRoot 'remediation\RemediationActions.json') -Raw | ConvertFrom-Json).Actions
+        $missing = @($realizers | Where-Object { -not $actions.PSObject.Properties[$_] })
+        $missing | Should -BeNullOrEmpty -Because "a base-realizing tag with no RemediationActions.json entry books Committed off the row's own savings: $($missing -join ', ')"
+        # Present but in the compliance lane is the same failure: $savActions excludes it, so
+        # $savTag is still '' and the fallback still fires.
+        $compLane = @($realizers | Where-Object { $actions.PSObject.Properties[$_] -and "$($actions.$_.Lane)" -eq 'Compliance' })
+        $compLane | Should -BeNullOrEmpty -Because "a base-realizing tag must be a SAVINGS action, not a compliance-lane one: $($compLane -join ', ')"
     }
     It 'BIZ_DOWNGRADE implies the package TARGET rung (Business Basic), so 145 euros land Committed' {
         # Fix wave 3. The map shipped with 'BusinessStandard' -- 145-BusinessDowngrade's SOURCE, not
@@ -2275,6 +2333,26 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
         $line | Should -Match '1 user'
         # And a cohort of both counts exactly the one the sentence is true about.
         (Get-TargetLicenseAggregate -Rows @($allCommitted, $additional)).ConsolidationLine | Should -Match '^1 user'
+    }
+    It 'ConsolidationLine ignores a D2 row whose only non-Committed slice carries EUR 0.00 (final wave)' {
+        # The slice-aware count above still counted a row whose Additional bucket holds nothing to
+        # look at. A zero-amount Additional slice is a real shape, not a contrivance: Task 19 emits a
+        # TeamsUnbundle remainder of exactly 0 whenever the target's with-Teams and no-Teams
+        # spellings price the same, and the divergence split can leave one behind too. Telling that
+        # customer their downgrade candidates "appear under Additional" points them at an empty
+        # column -- the same false promise the fix-wave-1 count removed, one size smaller.
+        $row = Build-TargetLicenseModel -UserRow (New-ARow @{
+            'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'
+            'All Tags'='SUITE_INVERSION'; 'Estimated Annual Savings (EUR)'='371.64' }) `
+            -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='SUITE_INVERSION'; RealizedSavingsEUR=[decimal]371.64 }
+        # Positive control on the very same object: with money in the slice the line DOES fire, so
+        # the silence asserted below is the amount filter and not a broken fixture.
+        (Get-TargetLicenseAggregate -Rows @($row)).ConsolidationLine | Should -Match '^1 user'
+        # Re-price that slice at parity. Only ConsolidationLine is asserted afterwards -- the row's
+        # own X-Y=C+A identity is deliberately not, since the edit breaks it by construction.
+        foreach ($sl in @($row.Slices | Where-Object { $_.Bucket -ne 'Committed' })) { $sl.MonthlyEUR = [decimal]0 }
+        @($row.Slices | Where-Object { $_.Bucket -ne 'Committed' }).Count | Should -BeGreaterThan 0   # the slice is still there ...
+        (Get-TargetLicenseAggregate -Rows @($row)).ConsolidationLine | Should -Be ''                  # ... it just says nothing
     }
     It 'P4: an addback-offset row increments OffsetByComplianceCount and does NOT count as correctly-sized' {
         # addback is near-unreachable at real prices -- force the retained add-on above the tier saving.
