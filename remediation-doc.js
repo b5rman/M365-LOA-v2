@@ -73,7 +73,11 @@ if (data === null || typeof data !== 'object' || Array.isArray(data)) {
     // single-element array to a bare object, and an empty array to `[]` (still
     // an array) -- so the valid shapes here are "array" or "single object",
     // never a primitive (string/number/boolean).
-    for (const key of ['Phases', 'ComplianceLane', 'Unplanned']) {
+    // TargetLicense (base-license-only cohort rollup) is validated the same way:
+    // M365-RemediationDoc.ps1 always attaches it as the 5th plan key, so a missing
+    // or null value here is an upstream contract break -- fail loud rather than
+    // silently emit a proposal without the License Right-Sizing section.
+    for (const key of ['Phases', 'ComplianceLane', 'Unplanned', 'TargetLicense']) {
       const val = plan[key];
       if (val === undefined) {
         shapeErrors.push(`"plan.${key}" is missing`);

@@ -248,3 +248,16 @@ Describe 'remediation-doc.js customer wording (Bruno 2026-07-20)' {
         ($codeLines -join "`n") | Should -Match ([regex]::Escape('For per-user detail, see the interactive remediation dashboard, which provides drill-down for every work package.'))
     }
 }
+
+Describe 'remediation-doc.js payload validation (TargetLicense required)' {
+    BeforeAll {
+        $script:jsText = (Get-Content "$PSScriptRoot\..\remediation-doc.js") -join "`n"
+    }
+
+    It 'Requires plan.TargetLicense in the shape validator (a dropped section fails loud, never silent)' {
+        # The validated-keys loop is the tripwire: if M365-RemediationDoc.ps1 ever
+        # stops attaching the 5th key, node refuses to render rather than quietly
+        # producing a proposal missing the License Right-Sizing section.
+        $script:jsText | Should -Match ([regex]::Escape("['Phases', 'ComplianceLane', 'Unplanned', 'TargetLicense']"))
+    }
+}
