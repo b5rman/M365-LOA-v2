@@ -242,6 +242,10 @@ function Build-RemediationPlan {
     }
 
     foreach ($row in $UserRows) {
+        # MUST stay ABOVE the no-tags `continue` below: the target-license pass walks $UserRows a
+        # second time and re-derives this same ordinal to look up $savTagByRow, so an increment
+        # that skips a row here shifts every subsequent row's attribution by one -- silently
+        # handing one user's packaged tag and euros to the next one.
         $rowOrdinal++
         $tags = @("$($row.'All Tags')" -split '\s*;\s*' | Where-Object { $_ })
         if ($tags.Count -eq 0) { continue }
@@ -547,6 +551,12 @@ function Build-RemediationPlan {
             $targetLicense = Get-TargetLicenseAggregate -Rows @()
         }
     } else {
+        # An EXPLICITLY bound $null is a caller malfunction, not a legacy call: the production
+        # shape is Initialize-SkuData having returned nothing. Warn on that, stay silent for the
+        # callers that simply never pass the parameter (every pre-T2b caller and test).
+        if ($PSBoundParameters.ContainsKey('SkuData')) {
+            Write-Warning 'target-license model skipped -- -SkuData was supplied as null; check that Initialize-SkuData ran before this call.'
+        }
         $targetLicense = Get-TargetLicenseAggregate -Rows @()
     }
 
