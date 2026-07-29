@@ -760,4 +760,39 @@ Describe 'Resolve-TargetBaseSku (deterministic partnumber + priced-spelling reco
             (Resolve-TargetBaseSku -Tier 'ExoOnly' -Teams 'WithTeams' -Family 'Enterprise' -CurrentCanonical 'EXCHANGEENTERPRISE' -SkuData $Sku).TargetSku | Should -Be 'EXCHANGEENTERPRISE'
         }
     }
+
+    It '2.2.3 drift pin: EVERY emitted no-Teams spelling is priced by its OWN row, not by the alias fallback' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            # The spelling list is DERIVED from the switch itself -- every tier crossed with both
+            # lineage seeds at Teams='NoTeams' -- so a renamed target is picked up automatically and
+            # only the tier grid below is hand-maintained. -Family is inert (Get-UsageBaseTier already
+            # baked family into $Tier); the semantically correct value is passed for readability only.
+            $ladder = [ordered]@{
+                'E5' = 'Enterprise'; 'E3' = 'Enterprise'; 'E1' = 'Enterprise'
+                'F3' = 'Enterprise'; 'F1' = 'Enterprise'
+                'BusinessPremium' = 'Business'; 'BusinessStandard' = 'Business'; 'BusinessBasic' = 'Business'
+            }
+            $spellings = [System.Collections.Generic.List[string]]::new()
+            foreach ($tier in $ladder.Keys) {
+                # An M365 canonical and an O365 canonical: the switch branches on lineage for E5/E3/F3.
+                foreach ($cur in @('SPE_E3', 'ENTERPRISEPACK')) {
+                    $t = (Resolve-TargetBaseSku -Tier $tier -Teams 'NoTeams' -Family $ladder[$tier] -CurrentCanonical $cur -SkuData $Sku).TargetSku
+                    if ($spellings -notcontains $t) { [void]$spellings.Add($t) }
+                }
+            }
+            # Vacuity guard: a broken derivation would leave the price loop below asserting nothing.
+            $spellings.Count | Should -Be 11 -Because 'the switch emits 11 distinct no-Teams spellings -- a change here means a rung was added, dropped, or merged'
+
+            foreach ($s in $spellings) {
+                # Get-SkuMonthlyPrice is a DIRECT row lookup with no alias fallback. The module's own
+                # Get-ResolvedSkuPrice does fall back to the WITH-Teams canonical (planCapabilityAliases
+                # maps 10 of these 11), so a dropped or renamed no-Teams row would still report
+                # Priced=$true while quoting the with-Teams price -- e.g. E5 no-Teams surfacing as
+                # 61.04 instead of 53.25, presented to the customer as a confirmed figure. Asserting
+                # .Priced inherits exactly that blindness; asserting the own row is what discriminates.
+                Get-SkuMonthlyPrice $s | Should -BeGreaterThan 0 -Because "$s must carry its own M365SkuPricing.csv row, or the alias fallback silently quotes the with-Teams price as confirmed"
+            }
+        }
+    }
 }

@@ -514,13 +514,17 @@ function Get-TargetLicenseBlockers {
 #     Office 365 E3 holder right-sizing to E1 stays on the O365 row rather than being silently
 #     moved onto a Microsoft 365 bundle that adds Intune/Entra they never bought;
 #   * TEAMS position picks the no-Teams twin, and every no-Teams spelling emitted below is the
-#     ALREADY-PRICED canonical one (section 2.2.3 priced-spelling reconciliation) -- e.g.
-#     O365_w/o_Teams_Bundle_E3 (19.79), never the unpriced Office_365_E3_(no_Teams) twin.
+#     canonical priced one section 2.2.3 settled on for that rung -- e.g. O365_w/o_Teams_Bundle_E3
+#     (19.79). The test suite pins each emitted spelling to its OWN M365SkuPricing.csv row, because
+#     Get-ResolvedSkuPrice's alias fallback would otherwise quote the with-Teams price unnoticed.
 # Pricing goes through the module's single Get-ResolvedSkuPrice path, so an unpriced target
 # surfaces as Priced=$false with MonthlyEUR 0 -- a price is never invented, and the caller still
 # has the tier move to show. ExoOnly / anything unrecognised returns the current canonical: there
 # is no rung below Exchange-only to move to, so the honest answer is "stay where you are".
 function Resolve-TargetBaseSku {
+    # -Family is accepted for the T2b Task 15/21 call contract and is deliberately UNUSED here:
+    # Get-UsageBaseTier has already baked family into $Tier (a Business holder only ever gets
+    # Business rungs), so re-reading it would be a second, drift-prone source of truth. Do not remove.
     param([string]$Tier, [string]$Teams, [string]$Family, [string]$CurrentCanonical, $SkuData)
 
     $noTeams = ($Teams -eq 'NoTeams')
