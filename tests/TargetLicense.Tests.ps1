@@ -24,6 +24,25 @@ Describe 'TargetLicense module scaffold' {
         (($d.ToCharArray() | Where-Object { [int][char]$_ -gt 127 }) | Measure-Object).Count | Should -Be 0
     }
 
+    It 'both T2a files are ASCII-only with no BOM (repo encoding contract)' {
+        # File-level guard, not string-level. The disclaimer test above scans ONE constant, so an
+        # em-dash or EUR glyph anywhere else -- a code comment, a block note, a test title -- passes
+        # it unseen. The repo has been bitten twice by exactly that class: the em-dash sweep
+        # (commit 6583b8e) and the post-processor BOM/#Requires interaction, where a cp1252 quote
+        # byte inside an em-dash shattered parsing under PowerShell 5.1.
+        foreach ($rel in @('modules\TargetLicense.psm1', 'tests\TargetLicense.Tests.ps1')) {
+            $path = Join-Path $script:RepoRoot $rel
+            $bytes = [System.IO.File]::ReadAllBytes($path)
+            $bytes.Length | Should -BeGreaterThan 0 -Because "$rel must exist and be readable"
+            # A UTF-8/UTF-16 BOM is itself non-ASCII, so the sweep below subsumes it -- checked
+            # separately anyway so the failure message names the real cause.
+            $bom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) -or
+                   ($bytes.Length -ge 2 -and (($bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) -or ($bytes[0] -eq 0xFE -and $bytes[1] -eq 0xFF)))
+            $bom | Should -BeFalse -Because "$rel must not carry a byte-order mark"
+            @($bytes | Where-Object { $_ -gt 0x7F }).Count | Should -Be 0 -Because "$rel must be ASCII-only (use '--' for dashes and the word EUR, never the glyphs)"
+        }
+    }
+
     It 'dependency guard imports Helpers itself in a clean session (guard branch exercised)' {
         # Neither test above can fail if the guard block is deleted: BeforeAll imports Helpers
         # into THIS session BEFORE TargetLicense, so Get-SkuMonthlyPrice resolves from that
@@ -259,6 +278,11 @@ Describe 'Get-ResolvedSkuPrice' {
         # shapes: priced held, unpriced held + priced canonical, and both unpriced.
         InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
             param($Sku)
+            # Same drift guard as the fallback test above, duplicated deliberately rather than
+            # relied upon from there: if a CSP sweep ever prices this row, the second pair below
+            # silently degrades into a THIRD priced-held case and this It stops covering the
+            # unpriced-held shape it claims to cover -- with every assertion still green.
+            (Get-SkuMonthlyPrice 'Microsoft_365_E5_without_Audio_Conferencing') | Should -Be ([decimal]0) -Because 'the unpriced-held shape below is only exercised while this spelling stays unpriced'
             foreach ($pair in @(
                 @{ Held = 'MICROSOFT365_E3';                              Canonical = 'SPE_E3' }  # priced held
                 @{ Held = 'Microsoft_365_E5_without_Audio_Conferencing';  Canonical = 'SPE_E5' }  # unpriced held + priced canonical
@@ -458,6 +482,29 @@ Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/
         It 'A2: a co-held standalone Teams license keeps the add-ons based -- no floor' {
             (Get-BlkTier @{ 'Assigned Licenses'='SPE_E3; MCOEV; Microsoft_Teams_EEA_New' }).Teams | Should -Be 'NoTeams'
         }
+        It 'A2 applies on a SAME-TIER Teams move, not only on a rung downgrade (hoisted above the rank early return)' {
+            # The A2 pins above all propose a rung downgrade, so all of them reach the floor through
+            # the normal path. This is the shape that did NOT: a desktop E3 user right-sizes to E3
+            # (candidate rank == current rank), the blockers' "no downgrade proposed -- nothing to
+            # refuse" early return fired first, and A2 never ran. The Teams position is a separate
+            # axis from the ladder rank, so with measured-zero Teams counters the target flipped to
+            # the no-Teams E3 twin -- a real booked delta that strips the MCOEV holder's Teams base,
+            # under a note asserting exactly that this is not offered.
+            $u = Get-BlkTier @{ 'Uses Desktop Apps'='Yes'; 'Assigned Licenses'='SPE_E3; MCOEV' }
+            $u.Tier       | Should -Be 'E3'                          # same tier: the rank axis is unchanged
+            $u.Teams      | Should -Be 'WithTeams'
+            $u.BlockCodes | Should -Contain 'TEAMS_ADDON_DEPENDENCY'
+            $u.Blocked    | Should -BeFalse -Because 'this is a Teams-axis force, not a ladder block'
+            $u.FloorTier  | Should -Be ''   -Because 'no rung floor is implied by a same-tier Teams force'
+
+            # The consequence a faithful consumer must never reach: composing the module's own
+            # resolver on this answer has to land a with-Teams partnumber.
+            InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku; T = $u.Tier; P = $u.Teams } {
+                param($Sku, $T, $P)
+                (Resolve-TargetBaseSku -Tier $T -Teams $P -Family 'Enterprise' -CurrentCanonical 'SPE_E3' -SkuData $Sku).TargetSku |
+                    Should -Be 'SPE_E3' -Because 'a Teams-dependent add-on holder must never be landed on a no-Teams base'
+            }
+        }
 
         # -- B4: target mailbox-quota upper bound -----------------------------------------------
         It 'B4: a mailbox above the E1 rung quota x buffer blocks the E1 target' {
@@ -521,6 +568,18 @@ Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/
         It 'A3: a surviving co-held Intune provider suppresses the disclosure (third conjunct)' {
             (Get-BlkTier @{ 'Mailbox Size (MB)'='9000'; 'Assigned Licenses'='SPE_E3; INTUNE_A' }).BlockCodes | Should -Not -Contain 'INTUNE_ENTITLEMENT'
         }
+        It 'contract: -CurrentBaseSku is LOAD-BEARING -- omitting it silently drops the A3 disclosure' {
+            # Identical facts, one differing argument. A3 derives $curCanon from -CurrentBaseSku, so
+            # an empty value makes "the current base provides Intune" unprovable and the disclosure
+            # vanishes -- no throw, no warning, no code. That failure direction is the dangerous one
+            # (a stripped entitlement goes undisclosed), which is why the contract is pinned as
+            # behaviour here and stated on the parameter itself, rather than left to a comment.
+            $facts = @{ 'Mailbox Size (MB)'='9000' }
+            (Get-BlkTier $facts).BlockCodes |
+                Should -Contain 'INTUNE_ENTITLEMENT' -Because 'the held base spelling is what proves the current base provides Intune'
+            (Get-BlkTier $facts -Base '').BlockCodes |
+                Should -Not -Contain 'INTUNE_ENTITLEMENT' -Because 'omitting the held base spelling disables the disclosure silently -- callers must always pass it'
+        }
         It 'A4 disclosure only: risk-based CA on a P2-bundling base discloses the P2 strip, tier untouched' {
             $u = Get-BlkTier @{ 'Assigned Licenses'='SPE_E5'; 'Mailbox Size (MB)'='9000'
                                 'Risk-based CA Policies'='Risky sign-in policy' } -Cur 'E5' -Base 'SPE_E5'
@@ -528,7 +587,7 @@ Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/
             $u.Review     | Should -BeTrue
             $u.BlockCodes | Should -Contain 'RISK_CA_P2'
         }
-        It 'A4: no risk-based CA in scope -> no disclosure (SPB bundles Entra P1 only, never P2)' {
+        It 'A4: no risk-based CA in scope -> no disclosure even on a P2-bundling SPE_E5 base (the gate is the policy, not the bundle)' {
             (Get-BlkTier @{ 'Assigned Licenses'='SPE_E5'; 'Mailbox Size (MB)'='9000' } -Cur 'E5' -Base 'SPE_E5').BlockCodes | Should -Not -Contain 'RISK_CA_P2'
         }
 
@@ -543,12 +602,31 @@ Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/
             @($u.BlockCodes).Count | Should -BeGreaterOrEqual 3
             $u.BlockReason | Should -Match 'hold'          # Task 13's original pin still holds
         }
-        It 'every block reason is ASCII and advisory (contract 1.1-1.3)' {
-            foreach ($o in @(@{ 'Litigation Hold'='Yes' }, @{ 'Missing Data Sources'='MailboxUsage' },
-                             @{ 'Mailbox Size (MB)'='47000' }, @{ 'Assigned Licenses'='SPE_E3; MCOEV' })) {
-                $r = (Get-BlkTier $o).BlockReason
-                $r | Should -Not -Match '[^\x00-\x7F]'
-                $r | Should -Not -Match '(?i)recommend'
+        It 'every block reason is ASCII and advisory (contract 1.1-1.3) -- all 8 note shapes' {
+            # Covers the FULL set of emitted codes, not the 4 the first draft reached: a note added or
+            # reworded on the four disclosure/floor shapes below was previously unswept, and those are
+            # exactly the ones whose wording is longest. Each case asserts its own code FIRES before
+            # asserting the reason's tone -- without that, a fixture that quietly stopped triggering
+            # would leave this sweeping an empty string and passing.
+            foreach ($case in @(
+                @{ Code='HOLD_OR_ARCHIVE';        Over=@{ 'Litigation Hold'='Yes' } }
+                @{ Code='UNMEASURED_SOURCE';      Over=@{ 'Missing Data Sources'='MailboxUsage' } }
+                @{ Code='MAILBOX_QUOTA';          Over=@{ 'Mailbox Size (MB)'='47000' } }
+                @{ Code='TEAMS_ADDON_DEPENDENCY'; Over=@{ 'Assigned Licenses'='SPE_E3; MCOEV' } }
+                @{ Code='VDI_OR_CLOUD_PC';        Over=@{ 'Assigned Licenses'='SPE_E3; CPC_E_2C_8GB_128GB' } }
+                @{ Code='TEAMS_DESKTOP_CLIENT';   Over=@{ 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'
+                                                          'Exchange: Received'='0'; 'Teams Platforms'='Windows' } }
+                @{ Code='INTUNE_ENTITLEMENT';     Over=@{ 'Mailbox Size (MB)'='9000' } }
+                @{ Code='RISK_CA_P2';             Cur='E5'; Base='SPE_E5'
+                   Over=@{ 'Assigned Licenses'='SPE_E5'; 'Mailbox Size (MB)'='9000'
+                           'Risk-based CA Policies'='Risky sign-in policy' } }
+            )) {
+                $cur  = if ($case.ContainsKey('Cur'))  { $case.Cur }  else { 'E3' }
+                $base = if ($case.ContainsKey('Base')) { $case.Base } else { 'SPE_E3' }
+                $u = Get-BlkTier $case.Over -Cur $cur -Base $base
+                $u.BlockCodes  | Should -Contain $case.Code -Because "the $($case.Code) fixture must actually fire, or its note is never swept"
+                $u.BlockReason | Should -Not -Match '[^\x00-\x7F]'
+                $u.BlockReason | Should -Not -Match '(?i)recommend'
             }
         }
 

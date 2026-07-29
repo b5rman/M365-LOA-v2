@@ -104,6 +104,12 @@ function Resolve-SkuCanonical {
     return $Held
 }
 
+# Teams POSITION of a licence, read off the HELD spelling (partnumber first, SkuData friendly name
+# as the fallback). Feeding it a canonical is a contract violation, not a nicety: alias resolution
+# collapses every no-Teams spelling onto its with-Teams canonical, so a genuine no-Teams holder would
+# come back 'WithTeams'. Load-bearing on caller-supplied input since the Teams-position R1 migration
+# made Get-UsageBaseTier fall back to this function's answer for the current base whenever the row's
+# Teams counters are unmeasured.
 function Test-TlNoTeams {
     param([string]$Held, $SkuData)
     $norm = (('' + $Held) -replace '[_ ]', '').ToLowerInvariant()
@@ -162,7 +168,7 @@ function Resolve-CurrentBaseSku {
     if ($bases.Count -eq 0) {
         return [pscustomobject]@{ BaseSku = ''; Canonical = ''; MonthlyEUR = [decimal]0; Tier = ''; Teams = ''; SecondaryBaseSku = ''; NoBase = $true }
     }
-    # Deterministic winner: highest rank, then highest held price, then lexicographic held (stable
+    # Deterministic winner: highest rank, then highest resolved price, then lexicographic held (stable
     # without needing Sort-Object -Stable because the final key is a total order). Never sum bases.
     $sorted = @($bases | Sort-Object -Property `
         @{ Expression = 'Rank'; Descending = $true }, `
@@ -370,6 +376,16 @@ function Get-TargetLicenseBlockers {
         [string]$CandidateTier,
         [string]$CurrentTier,
         [string]$Family,
+        # CONTRACT: the HELD spelling (e.g. 'Office_365_E3_(no_Teams)'), never the canonical it
+        # alias-resolves to -- A3/A4 resolve the canonical themselves, and the Teams keep-current read
+        # in Get-UsageBaseTier can only see a no-Teams position on the held row.
+        # LOAD-BEARING in three places, and its default of '' is silent in all three: A2 passes it as
+        # -ReplacedSku (the add-on floor cannot tell which base is being replaced); Get-UsageBaseTier
+        # reads it for the unmeasured-Teams keep-current position; and A3/A4 derive $curCanon from it,
+        # so an empty value makes "the current base provides X" unprovable and drops the disclosure
+        # entirely. Omitting it therefore does not fail loudly -- it quietly disables disclosures,
+        # which is the NON-conservative direction. Callers must always supply it. Pinned by the
+        # '-CurrentBaseSku is load-bearing' test.
         [string]$CurrentBaseSku = '',
         $SkuData
     )
@@ -378,14 +394,39 @@ function Get-TargetLicenseBlockers {
     $floors = [System.Collections.Generic.List[string]]::new()
     $blocked = $false; $review = $false; $forceWithTeams = $false
 
+    $held = @((Get-TlCell $UserRow 'Assigned Licenses') -split '\s*;\s*' | Where-Object { $_ })
+
+    # -- A2: Teams-dependent add-on ENTITLEMENT floor (not a PSTN-usage axis -- there is no per-user
+    # PSTN column on the CSV, and entitlement alone is sufficient by this rule). Reuses the shipped,
+    # prefix-complete Get-TeamsDependentAddonNote, which already excludes PHONESYSTEM_VIRTUALUSER and
+    # already suppresses itself when another held SKU still provides TEAMS1.
+    # DELIBERATELY ABOVE the rank early return below. The fold rule is unconditional -- "held
+    # Teams-dependent add-on -> never target a no-Teams base" -- and the Teams position is a SEPARATE
+    # axis from the ladder rank. Below the return, a SAME-TIER Teams move (an E3 + MCOEV desktop user
+    # with measured-zero Teams counters, retargeted at the no-Teams E3 twin for a real booked delta)
+    # escaped this floor entirely, stripping the very entitlement the note below says is not offered.
+    if ($held.Count -gt 0) {
+        $tdNote = Get-TeamsDependentAddonNote -SkuList ([string[]]$held) -SkuData $SkuData -ReplacedSku $CurrentBaseSku
+        if ($tdNote) {
+            $forceWithTeams = $true; $review = $true
+            [void]$codes.Add('TEAMS_ADDON_DEPENDENCY')
+            [void]$notes.Add('a standalone Teams-dependent add-on is held, so a no-Teams target base is not offered')
+        }
+    }
+
     $curRank  = if ($script:TlTierRank.ContainsKey($CurrentTier))   { $script:TlTierRank[$CurrentTier] }   else { 0 }
     $candRank = if ($script:TlTierRank.ContainsKey($CandidateTier)) { $script:TlTierRank[$CandidateTier] } else { 0 }
     if ($candRank -ge $curRank) {
-        # No downgrade proposed -- nothing to refuse. Blockers never opine on a user staying put.
-        return [pscustomobject]@{ Blocked=$false; Codes=[string[]]@(); Reason=''; FloorTier=''; Review=$false; ForceWithTeams=$false }
+        # No LADDER downgrade proposed -- nothing to refuse on the tier axis, so Blocked stays false
+        # and no floor is emitted. A2 above still travels out: the Teams axis moves independently of
+        # the rank, which is why this return forwards the accumulated codes/reason rather than empty
+        # ones. Everything BELOW this point reasons about a rung move and is correctly skipped.
+        return [pscustomobject]@{
+            Blocked = $false; Codes = [string[]]@($codes.ToArray()); Reason = ($notes -join ' -- ')
+            FloorTier = ''; Review = [bool]$review; ForceWithTeams = [bool]$forceWithTeams
+        }
     }
 
-    $held    = @((Get-TlCell $UserRow 'Assigned Licenses') -split '\s*;\s*' | Where-Object { $_ })
     $missing = @((Get-TlCell $UserRow 'Missing Data Sources') -split '\s*;\s*' | Where-Object { $_ })
 
     # -- Hold / active archive (spec 2.6). Moved here from Get-UsageBaseTier so every blocker emits a
@@ -427,19 +468,6 @@ function Get-TargetLicenseBlockers {
             $blocked = $true
             [void]$codes.Add('MAILBOX_QUOTA')
             [void]$notes.Add('the mailbox is larger than the identified target rung can hold -- target base kept as current')
-        }
-    }
-
-    # -- A2: Teams-dependent add-on ENTITLEMENT floor (not a PSTN-usage axis -- there is no per-user
-    # PSTN column on the CSV, and entitlement alone is sufficient by this rule). Reuses the shipped,
-    # prefix-complete Get-TeamsDependentAddonNote, which already excludes PHONESYSTEM_VIRTUALUSER and
-    # already suppresses itself when another held SKU still provides TEAMS1.
-    if ($held.Count -gt 0) {
-        $tdNote = Get-TeamsDependentAddonNote -SkuList ([string[]]$held) -SkuData $SkuData -ReplacedSku $CurrentBaseSku
-        if ($tdNote) {
-            $forceWithTeams = $true; $review = $true
-            [void]$codes.Add('TEAMS_ADDON_DEPENDENCY')
-            [void]$notes.Add('a standalone Teams-dependent add-on is held, so a no-Teams target base is not offered')
         }
     }
 
@@ -517,10 +545,15 @@ function Get-TargetLicenseBlockers {
 #     canonical priced one section 2.2.3 settled on for that rung -- e.g. O365_w/o_Teams_Bundle_E3
 #     (19.79). The test suite pins each emitted spelling to its OWN M365SkuPricing.csv row, because
 #     Get-ResolvedSkuPrice's alias fallback would otherwise quote the with-Teams price unnoticed.
-# Pricing goes through the module's single Get-ResolvedSkuPrice path, so an unpriced target
-# surfaces as Priced=$false with MonthlyEUR 0 -- a price is never invented, and the caller still
-# has the tier move to show. ExoOnly / anything unrecognised returns the current canonical: there
-# is no rung below Exchange-only to move to, so the honest answer is "stay where you are".
+# Pricing goes through the module's single Get-ResolvedSkuPrice path, so a target priced on NEITHER
+# its own row NOR its canonical's surfaces as Priced=$false with MonthlyEUR 0 -- a price is never
+# invented, and the caller still has the tier move to show. That flag is deliberately NOT a
+# missing-row detector, which is the sentence above's whole point: 10 of the 11 no-Teams spellings
+# alias-resolve to a PRICED with-Teams canonical, so a dropped or renamed no-Teams row does not go
+# Priced=$false -- the fallback quotes the with-Teams price at Priced=$true. Only the drift pin,
+# which asserts each spelling's own row, can catch that.
+# ExoOnly / anything unrecognised returns the current canonical: there is no rung below
+# Exchange-only to move to, so the honest answer is "stay where you are".
 function Resolve-TargetBaseSku {
     # -Family is accepted for the T2b Task 15/21 call contract and is deliberately UNUSED here:
     # Get-UsageBaseTier has already baked family into $Tier (a Business holder only ever gets
@@ -611,6 +644,11 @@ function Get-TargetStackDisplay {
 # Both the tight ('SkuPartNumber') and spaced ('Sku Part Number') column spellings are read: the
 # shipped Export-SkuInventoryCsv writes the tight ones, the fallback covers a hand-built or
 # re-exported sheet.
+# EMPTY / FAILED INPUT IS GATE-OPEN BY DESIGN: an unreadable or missing SkuInventory CSV arrives here
+# as zero rows, which reads as Seats=0 and therefore BusinessTargetsFeasible=$true. A pure transform
+# cannot tell that apart from a genuine zero-seat tenant -- there is no load flag in the row shape --
+# so the SkuRows-loaded precondition belongs to the T2b caller, which must not offer Business targets
+# off an inventory it failed to read.
 function Get-TargetTenantContext {
     param([object[]]$SkuRows, $SkuData)
     $subscribed = @()
