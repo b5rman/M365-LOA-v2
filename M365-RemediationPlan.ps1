@@ -556,6 +556,14 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 .tab-panel[hidden]{display:none}
 .rs-flow{font-family:'JetBrains Mono',monospace;font-size:13px;color:var(--text-secondary);margin:6px 0;line-height:1.7}
 .rs-arrow{color:var(--p-teal);padding:0 6px}
+/* Per-user target status chips. Reuse the .chip family and the existing palette pairs --
+   no new colour is introduced. chip-validated reads a shade stronger than chip-neutral:
+   "validated" is a finding, the neutral states are the absence of one. */
+.chip-committed{background:var(--teal-dim);color:var(--p-teal)}
+.chip-additional{background:var(--steel-dim);color:var(--p-steel)}
+.chip-validated{background:var(--overlay-soft);color:var(--text-secondary)}
+.chip-neutral{background:var(--overlay-soft);color:var(--text-dim)}
+.chip-blocked{background:var(--peach-dim);color:var(--p-peach)}
 </style>
 </head>
 <body>
@@ -1160,6 +1168,54 @@ function showTab(id) {
   });
 })();
 
+// Internal-vocabulary mappers, shared by the aggregate renderer and the per-user
+// drill-down modal below it. The model speaks its own tokens -- 'WithTeams', ladder tier
+// codes ('F3', 'BusinessPremium', 'ExoOnly') -- and none of that is customer prose, so none
+// of it may reach the page. Both are TOTAL: an unrecognised value returns a generic phrase
+// or an empty string, NEVER the token itself, so a future model value degrades to vaguer
+// copy (or an omitted clause) instead of leaking an internal name onto a customer
+// deliverable. Every return is a LITERAL (no payload text passes through), which is why
+// their output is spliced unescaped -- if you ever return part of the input, escHtml it at
+// the same time. File-scope rather than nested BECAUSE two renderers now share them: the
+// drill-down modal is built at click time, outside renderRightsizing's closure, and a second
+// copy of this vocabulary is exactly the drift the single mapper exists to prevent.
+function rsTeamsProse(t) {
+  if (t === 'NoTeams') { return 'without Teams'; }
+  if (t === 'WithTeams') { return 'with Teams'; }
+  return '';
+}
+// Ladder rung -> the label a customer would recognise. E-/F-codes are already Microsoft's
+// own public names and pass through; the compound Business rungs and the Exchange-only rung
+// are not. An unranked tier can legitimately flow through the model (T2b: CurrentTier is not
+// guaranteed to be a ladder rung), and it returns '' so the caller omits the clause.
+function rsTierProse(t) {
+  var m = {
+    'E5': 'E5', 'E3': 'E3', 'E1': 'E1', 'F3': 'F3', 'F1': 'F1',
+    'BusinessPremium': 'Business Premium', 'BusinessStandard': 'Business Standard',
+    'BusinessBasic': 'Business Basic', 'ExoOnly': 'Exchange Online only'
+  };
+  var k = String(t || '');
+  return Object.prototype.hasOwnProperty.call(m, k) ? m[k] : '';
+}
+
+// Assessed-cohort rows behind the per-user drill-down table, in rendered order so a row's
+// data-tl index is its index here. Populated by renderRightsizing(), read by the modal.
+var _rsUsers = [];
+
+// Does the model's target actually MOVE this user? Three axes, because the model can move any
+// one of them independently: the partnumber (a spelling/edition change), the ladder tier, or
+// the Teams position (an EEA unbundle keeps the tier). T2b hard contract -- the Review
+// confidence marker and the "held at current" qualifier both key off this, because a same-tier
+// entitlement disclosure (A2 class, the 105-TeamsPhone population) sets Review = true BY
+// DESIGN on a row that is not moving at all, and printing "Review" there asks the reader to
+// review a change nobody proposed.
+function rsIsTargetMove(u) {
+  if (!u) { return false; }
+  return String(u.TargetBaseSku || '') !== String(u.CurrentBaseSku || '')
+      || String(u.TargetTier || '')    !== String(u.CurrentTier || '')
+      || String(u.TargetTeams || '')   !== String(u.CurrentTeams || '');
+}
+
 function renderRightsizing() {
   var el = document.getElementById('rightsizing');
   if (!el) return;
@@ -1189,20 +1245,10 @@ function renderRightsizing() {
   var rsDisclaimer = tl.Disclaimer ? '<div class="methodology">' + escHtml(tl.Disclaimer) + '</div>' : '';
   var rsDiscPlaced = false;
 
-  // Internal-vocabulary mappers. The aggregate speaks the model's tokens -- 'WithTeams',
-  // ladder tier codes ('F3', 'BusinessPremium'), and NotAssessedReason strings that name
-  // Microsoft's own report objects ("insufficient data: <report>,<report>"). None of that is
-  // customer prose, and none of it may reach the page. Both mappers are TOTAL: an unrecognised
-  // value returns a generic phrase, never the token itself, so a future model value degrades to
-  // vaguer copy instead of leaking an internal name onto a customer deliverable. Every return is
-  // a LITERAL (no payload text passes through), which is why their output is spliced unescaped --
-  // if you ever return part of the input, escHtml it at the same time.
-  // Nested deliberately -- this vocabulary belongs to this tab and to nothing else.
-  function rsTeamsProse(t) {
-    if (t === 'NoTeams') { return 'without Teams'; }
-    if (t === 'WithTeams') { return 'with Teams'; }
-    return '';
-  }
+  // NotAssessedReason names Microsoft's own report objects ("insufficient data:
+  // <report>,<report>") -- internal vocabulary, same posture as the rsTeamsProse/rsTierProse
+  // mappers above (TOTAL, literal-only returns, spliced unescaped). Nested deliberately:
+  // unlike those two, the cohort-bucket vocabulary belongs to this renderer and nothing else.
   function rsNotAssessedProse(reason, n) {
     var r = String(reason || '');
     if (/^insufficient data/i.test(r)) { return 'usage data incomplete for ' + n + ' account(s)'; }
@@ -1372,11 +1418,170 @@ function renderRightsizing() {
       });
       if (rsCohortParts.length) { h += '<div class="section-desc text-muted">' + rsCohortParts.join(' &middot; ') + '</div>'; }
     }
+
+    // ---- Per-user targets (ASSESSED cohort only) -------------------------------------------
+    // The excluded / not-assessed cohorts stay as counts above BY DESIGN: neither carries a
+    // target, so listing them under a base-change column would put rows with no finding into a
+    // table that reads as a change list.
+    //
+    // DORMANT UNTIL THE PAYLOAD CARRIES Users[]. New-RemediationPlanScriptHead strips
+    // TargetLicense.Users from BOTH outputs until the demo anonymizer can rewrite those
+    // identities, so today this branch renders the advisory line -- deliberately NOT silence,
+    // which a reader would take as "there is no per-user detail behind these figures".
+    _rsUsers = asArray(tl.Users).filter(function(u) { return u && u.Population === 'Assessed'; });
+    // A->Z by display name, matching every other affected-user list in this file, and sorted
+    // BEFORE the render so a row's data-tl index addresses the same row in _rsUsers.
+    _rsUsers.sort(function(a, b) {
+      return String(a.Name || a.UPN || '').localeCompare(String(b.Name || b.UPN || ''), undefined, { sensitivity: 'base' });
+    });
+    h += '<h2 style="margin-top:18px">Per-user targets</h2>';
+    if (!_rsUsers.length) {
+      h += '<div class="section-desc">Per-user target detail is not carried in the report payload -- the figures above are the tenant-level roll-up.</div>';
+    } else {
+      h += '<div class="section-desc">The base license target for each assessed account -- click a row for the '
+         + 'full current-stack to target-stack detail. Committed marks a base move this plan already packages '
+         + 'as a remediation action; Additional marks a base candidate identified beyond those packages.</div>';
+      // Column two is headed "Base license", not "Target base", and a row that is not moving
+      // says so -- the same non-endorsement guard as the mix table above, and for the same
+      // reason: a row the model HELD at current is identical in shape to a validated one, and
+      // the held rows are precisely the ones where an implied endorsement would be wrong. The
+      // euro column is the DELTA (what moving saves), never the rung cost.
+      h += '<table class="modal-table"><thead><tr><th>User</th><th>Current base</th><th>Base license</th>'
+         + '<th class="num">Base delta &#8364;/yr</th><th>Status</th></tr></thead><tbody>';
+      _rsUsers.forEach(function(u, i) {
+        var rsHeld = rsIsTargetMove(u) ? '' : ' <span class="text-muted">(held at current)</span>';
+        h += '<tr class="u-row" data-tl="' + i + '"><td>' + escHtml(u.Name || u.UPN) + '</td>'
+           + '<td>' + escHtml(u.CurrentBaseSku) + '</td>'
+           + '<td>' + escHtml(u.TargetBaseSku) + rsHeld + '</td>'
+           + '<td class="num">' + fmtEur(u.DeltaBaseAnnualEUR) + ' &#8364;</td>'
+           + '<td>' + rsBucketChip(u) + '</td></tr>';
+      });
+      h += '</tbody></table>';
+    }
   }
 
   if (!rsDiscPlaced) { h += rsDisclaimer; }
   el.innerHTML = h;
 }
+
+// One chip per assessed user, drawn from the SAME vocabulary as the cohort lines above, so the
+// per-user table and the tenant summary cannot tell different stories about the same account:
+//   held for review    -- a lower rung fitted the usage and a safety floor withheld it
+//   validated          -- no base change identified; 0 EUR base opportunity
+//   price unconfirmed  -- a move was identified, its target price was not (no saving booked)
+//   not cost-effective -- a lower base exists but the add-ons it forces back cost more
+//   Committed          -- a base move this plan already packages as a remediation action
+//   Additional         -- a base candidate identified beyond those packages
+// Build-TargetLicenseModel makes these mutually exclusive (every branch returns), so today the
+// order changes nothing. It is written worst-case-first anyway, as the safe failure mode if that
+// ever stops holding: a refusal to advise must never surface as 'validated', and a genuinely
+// correctly-licensed account must never surface as a candidate for a change.
+function rsBucketChip(u) {
+  if (!u) { return '<span class="chip chip-neutral">--</span>'; }
+  if (u.Blocked) { return '<span class="chip chip-blocked">held for review</span>'; }
+  if (u.CorrectlySized) { return '<span class="chip chip-validated">validated</span>'; }
+  if (u.PriceGuarded) { return '<span class="chip chip-neutral">price unconfirmed</span>'; }
+  if (u.Clamped) { return '<span class="chip chip-neutral">not cost-effective</span>'; }
+  var r = String(u.Realization || '');
+  if (r === 'Committed') { return '<span class="chip chip-committed">Committed</span>'; }
+  if (r === 'Additional') { return '<span class="chip chip-additional">Additional</span>'; }
+  return '<span class="chip chip-neutral">--</span>';
+}
+
+// Second-level detail for one assessed user: current stack -> target stack -> delta -> status
+// -> accuracy fold -> evidence. Index-only lookup via _rsUsers, so no user string ever travels
+// in an attribute or a handler. Evidence is authored identifier-free by TargetLicense.psm1;
+// escHtml still guards every field it and the stacks are built from (XSS posture).
+function showRightsizingUserModal(i) {
+  var u = _rsUsers[i];
+  if (!u) return;
+  var isMove = rsIsTargetMove(u);
+  var curAdds = asArray(u.RetainedAddOns).map(String);
+  var cur = escHtml(String(u.CurrentBaseSku || '') + (curAdds.length ? ' + ' + curAdds.join(' + ') : ''));
+  var tgt = escHtml(asArray(u.TargetStack).map(String).join(' + '));
+  var h = '<h3>' + escHtml(u.Name || u.UPN || 'User') + ' -- target base</h3>';
+  h += '<div class="modal-section"><div class="m-label">Current stack &#8594; target stack</div>'
+     + '<div class="rs-flow">' + cur + ' <span class="rs-arrow">-&gt;</span> ' + tgt + '</div>'
+     + '<div class="section-desc">' + (isMove
+         ? 'Retained add-ons carry across unchanged -- only the base license differs.'
+         : 'The base license is unchanged: this account stays on the base it holds today.')
+     + '</div></div>';
+
+  // Base delta, with the ladder move stated in customer prose. Both mappers are TOTAL and
+  // return '' on an unrecognised token, so an unranked tier omits the clause instead of
+  // printing 'BusinessPremium' at a customer. A clause is added only where that axis actually
+  // moved -- naming the current Teams position on a row that keeps it reads as a change.
+  var rsBits = [];
+  var tierFrom = rsTierProse(u.CurrentTier), tierTo = rsTierProse(u.TargetTier);
+  if (isMove && tierFrom && tierTo && tierFrom !== tierTo) { rsBits.push(tierFrom + ' to ' + tierTo); }
+  var teamsFrom = rsTeamsProse(u.CurrentTeams), teamsTo = rsTeamsProse(u.TargetTeams);
+  if (isMove && teamsTo && teamsFrom !== teamsTo) { rsBits.push(teamsTo); }
+  h += '<div class="modal-section"><div class="m-label">Base delta</div><p>'
+     + fmtEur(u.DeltaBaseAnnualEUR) + ' &#8364;/yr'
+     + (rsBits.length ? ' (' + rsBits.join(', ') + ')' : '') + '</p></div>';
+
+  // T2b hard contract: the Review marker renders ONLY where the target actually differs from
+  // current. Rows that keep Review while standing still are real and common (A2 entitlement
+  // disclosures, and every held row -- whose chip already says so), and asking the reader to
+  // review a change nobody proposed is how a no-op grows a to-do. High/Medium still render:
+  // "this account is validated, High confidence" is a finding, not a request.
+  var conf = String(u.Confidence || '');
+  var showConf = conf && (conf !== 'Review' || isMove);
+  // The money chips carry their meaning here as well as in the table legend -- the modal is a
+  // standalone view, and a bare "Committed" invites the reading this contract forbids (that it
+  // is every euro the plan realizes for this account, rather than the base move it packages).
+  // Keyed off the CHIP, not off Realization, so the note can never describe a chip that another
+  // arm won: a held or price-guarded row states its own status and nothing else.
+  var chip = rsBucketChip(u);
+  var chipNote = chip.indexOf('chip-committed') >= 0
+        ? 'A base move this plan already packages as a remediation action.'
+        : (chip.indexOf('chip-additional') >= 0
+            ? 'A base candidate identified beyond the plan packages -- no remediation action covers it yet.'
+            : '');
+  h += '<div class="modal-section"><div class="m-label">Status</div><p>' + chip
+     + (showConf ? ' &middot; confidence: ' + escHtml(conf) : '') + '</p>'
+     + (chipNote ? '<div class="section-desc">' + chipNote + '</div>' : '') + '</div>';
+
+  // Accuracy fold: EVERY firing code, not just the last one (E2), plus the lowest rung the
+  // floors still support. Codes fire on rows that are NOT blocked at all (disclosure-only
+  // classes), which is why the heading branches -- calling a disclosure a blocker overstates
+  // it. An EMPTY code list renders nothing and claims nothing: "no code fired" is not the same
+  // statement as "no risk exists", and this block never makes the second one.
+  var codes = asArray(u.BlockCodes).map(String);
+  if (codes.length) {
+    var floor = rsTierProse(u.FloorTier);
+    h += '<div class="modal-section"><div class="m-label">' + (u.Blocked ? 'Held by' : 'Noted') + '</div><p>'
+       + escHtml(codes.join(', '))
+       + (floor ? ' &middot; lowest base still supported: ' + floor : '') + '</p>'
+       + '<div class="section-desc">' + (u.Blocked
+           ? 'A lower base fits the measured usage and was withheld by these safety floors -- the evidence below states the reason in full.'
+           : 'Disclosures recorded against this account, not blockers -- the base above still stands.')
+       + '</div></div>';
+  }
+
+  // ONE advisory paragraph, deliberately not split into bullets. The model authors this string
+  // as period-less multi-clause prose joined on ' -- ', and its clauses are not independent
+  // sentences, so both available splitters would cut mid-thought (the heatmap's sentence
+  // splitter as readily as a ' -- ' split).
+  h += '<div class="modal-section"><div class="m-label">Evidence</div><p>' + escHtml(u.Evidence) + '</p></div>';
+  document.getElementById('modal-content').innerHTML = h;
+  document.getElementById('modal-root').classList.add('open');
+}
+
+// ONE delegated listener on the stable #rightsizing parent (survives every re-render); the row
+// index travels via data-tl so no user string ever lands in an inline handler. Scoped to this
+// panel deliberately -- the package modal has its own '.u-row' listener on #modal-content, and
+// the two must not cross-fire.
+(function() {
+  var mount = document.getElementById('rightsizing');
+  if (!mount) return;
+  mount.addEventListener('click', function(e) {
+    var row = e.target.closest ? e.target.closest('.u-row') : null;
+    if (row && row.getAttribute('data-tl') !== null) {
+      showRightsizingUserModal(parseInt(row.getAttribute('data-tl'), 10));
+    }
+  });
+})();
 
 // ---- Package detail modal ------------------------------------------------------
 // Shared renderer: works for phase packages (savings) and compliance-lane
