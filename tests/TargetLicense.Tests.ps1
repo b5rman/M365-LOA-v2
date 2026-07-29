@@ -1463,4 +1463,119 @@ Describe 'Get-DeltaSlices (decomposition + negative-slice collapse -- spec 3.1)'
             }
         }
     }
+
+    # -- Task 20 controller-assigned pins. Both live here rather than in the Test-SliceRealized
+    # Describe below because both assert Get-DeltaSlices OUTPUT -- but both exist for Task 20's sake:
+    # the realization test reads a slice's amount and its RealizingTags and nothing else, so a wrong
+    # amount or a leaked tag is only ever visible as money landing in the wrong bucket.
+    It 'a COLLAPSED slice books the add-back too -- max(0, current - target - addon), never the add-back-free total' {
+        InModuleScope TargetLicense {
+            # The two add-back pins above both run on paths that emit the RAW slice arithmetic; the
+            # collapse path emits $postClamp, computed separately at the top of the function, so
+            # neither of them covers it. Discriminating by construction: dropping the add-back from
+            # the collapsed total yields 2.70 (the amount the collapse pin above asserts), so this
+            # It goes red on exactly that mutation while every other slice test stays green.
+            $cur = [PSCustomObject]@{ BaseSku='STANDARDPACK'; Tier='E1'; Teams='WithTeams'; MonthlyEUR=[decimal]8.70 }
+            $tgt = [PSCustomObject]@{ TargetSku='Office_365_F3_EEA_(no_Teams)'; Tier='F3'; Teams='NoTeams'; ListMonthlyEUR=[decimal]6.00; IntermediateWithTeamsSku='DESKLESSPACK'; IntermediateWithTeamsMonthlyEUR=[decimal]3.68 }
+            $s = @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]1.73))  # real ATP_ENTERPRISE price
+            $s.Count         | Should -Be 1
+            $s[0].Kind       | Should -Be 'Collapsed'
+            $s[0].MonthlyEUR | Should -Be ([decimal]0.97)   # 8.70 - (6.00 + 1.73)
+        }
+    }
+    It 'a BaseTier slice is NOT realizable by TEAMS_UNBUNDLING, and IS realizable off the off-ladder EXO tag' {
+        InModuleScope TargetLicense {
+            # The two slices of a decomposed move are realized off DIFFERENT tag sets (spec 3.2), which
+            # is the only thing keeping their euros apart: widening $baseRealizers with
+            # $script:TL_TeamsTags would let a TEAMS_UNBUNDLING-only user's base slice read Committed
+            # as well, moving the whole base-tier amount out of Additional on a package that never
+            # proposed a tier change. The positive half pins the off-ladder EXO tag, which is in the
+            # base set by design (a plan packaging EXO_ONLY_DOWNGRADE has realized the base move,
+            # just further down than the model ladder goes).
+            $cur = [PSCustomObject]@{ BaseSku='ENTERPRISEPACK'; Tier='E3'; Teams='WithTeams'; MonthlyEUR=[decimal]27.58 }
+            $tgt = [PSCustomObject]@{ TargetSku='Office_365_E1_(no_Teams)'; Tier='E1'; Teams='NoTeams'; ListMonthlyEUR=[decimal]5.88; IntermediateWithTeamsSku='STANDARDPACK'; IntermediateWithTeamsMonthlyEUR=[decimal]8.70 }
+            $s = @(Get-DeltaSlices -Current $cur -Target $tgt -AddOnMonthly ([decimal]0))
+            $base = @($s | Where-Object Kind -eq 'BaseTier')[0]
+            $base.RealizingTags | Should -Not -Contain 'TEAMS_UNBUNDLING'
+            $base.RealizingTags | Should -Contain 'EXO_ONLY_DOWNGRADE'
+        }
+    }
+}
+
+Describe 'Test-SliceRealized (three-part realization -- spec 3.2)' {
+    # HARNESS NOTE (fifth sighting of the same class -- see the four Describes above): the brief wrapped
+    # this body in a single block-level `InModuleScope TargetLicense { ... }`, which Pester resolves
+    # during DISCOVERY, before this file's BeforeAll import, so the container dies while the run still
+    # reports "Failed: 0". Restructured onto the per-It idiom; assertions byte-preserved. The brief's
+    # BeforeEach fixture is kept, only moved INSIDE the module session state so the per-It bodies below
+    # read the very same slice object (New-TLSlice is module-private and cannot be called from test
+    # scope anyway).
+    BeforeEach {
+        InModuleScope TargetLicense {
+            $script:baseSlice = New-TLSlice -Kind 'BaseTier' -FromSku 'SPE_E3' -ToSku 'STANDARDPACK' -MonthlyEUR ([decimal]30.97) -RealizingTags @('E3_TO_E1','FRONTLINE','EXO_ONLY_DOWNGRADE')
+        }
+    }
+    It 'realized when the savings-attribution tag is in the slice set and savings > 0' {
+        InModuleScope TargetLicense {
+            Test-SliceRealized -Slice $script:baseSlice -Tags @('E3_TO_E1') -RealizedSavingsTag 'E3_TO_E1' -RealizedSavingsEUR ([decimal]371.64) -SkuData @{} | Should -BeTrue
+        }
+    }
+    It 'NOT realized when the attribution tag is outside the slice set (single-claimant went elsewhere)' {
+        InModuleScope TargetLicense {
+            Test-SliceRealized -Slice $script:baseSlice -Tags @('E3_TO_E1','INACTIVE_ADDON') -RealizedSavingsTag 'INACTIVE_ADDON' -RealizedSavingsEUR ([decimal]120) -SkuData @{} | Should -BeFalse
+        }
+    }
+    It 'Savings=0 Review -> NOT realized (Additional)' {
+        InModuleScope TargetLicense {
+            Test-SliceRealized -Slice $script:baseSlice -Tags @('E3_TO_E1') -RealizedSavingsTag 'E3_TO_E1' -RealizedSavingsEUR ([decimal]0) -SkuData @{} | Should -BeFalse
+        }
+    }
+    It 'CSV-only fallback: no attribution tag, but a realizing tag present + savings > 0 -> realized' {
+        InModuleScope TargetLicense {
+            Test-SliceRealized -Slice $script:baseSlice -Tags @('FRONTLINE') -RealizedSavingsTag '' -RealizedSavingsEUR ([decimal]88.80) -SkuData @{} | Should -BeTrue
+        }
+    }
+    It 'CSV-only fallback with no realizing tag present -> NOT realized' {
+        InModuleScope TargetLicense {
+            Test-SliceRealized -Slice $script:baseSlice -Tags @('COPILOT') -RealizedSavingsTag '' -RealizedSavingsEUR ([decimal]88.80) -SkuData @{} | Should -BeFalse
+        }
+    }
+    It 'collapsed slice realizes on its union set (Teams tag alone)' {
+        InModuleScope TargetLicense {
+            $col = New-TLSlice -Kind 'Collapsed' -FromSku 'STANDARDPACK' -ToSku 'Office_365_F3_EEA_(no_Teams)' -MonthlyEUR ([decimal]2.70) -RealizingTags @('E3_TO_E1','FRONTLINE','TEAMS_UNBUNDLING','EXO_ONLY_DOWNGRADE')
+            Test-SliceRealized -Slice $col -Tags @('TEAMS_UNBUNDLING') -RealizedSavingsTag 'TEAMS_UNBUNDLING' -RealizedSavingsEUR ([decimal]12) -SkuData @{} | Should -BeTrue
+        }
+    }
+
+    # -- Self-review additions. The brief's six cases cover the tag axes; these pin the two contract
+    # facts Task 21 reads back (a real [bool], never a truthy array) and the one asymmetry the brief's
+    # cases leave un-exercised.
+    It 'returns a real [bool] on every path -- Task 21 branches on it directly' {
+        InModuleScope TargetLicense {
+            # $present is built with @(... | Where-Object ...), so returning it (or any array/count
+            # expression) instead of a comparison would still be TRUTHY under Should -BeTrue while
+            # being an Object[]. Task 21 assigns this to $realized and branches on it.
+            (Test-SliceRealized -Slice $script:baseSlice -Tags @('E3_TO_E1') -RealizedSavingsTag 'E3_TO_E1' -RealizedSavingsEUR ([decimal]371.64) -SkuData @{}) | Should -BeOfType [bool]
+            (Test-SliceRealized -Slice $script:baseSlice -Tags @('COPILOT')  -RealizedSavingsTag ''          -RealizedSavingsEUR ([decimal]88.80) -SkuData @{}) | Should -BeOfType [bool]
+        }
+    }
+    It 'CSV-only fallback with a realizing tag present but ZERO booked savings -> NOT realized' {
+        InModuleScope TargetLicense {
+            # Found by mutation, not by reading: with the brief's six cases in place, replacing the
+            # fallback's whole return with a bare $true still passed everything -- every CSV-fallback
+            # case it pins books 88.80. Constraint 8's fallback is a CONJUNCTION (mapped non-hygiene
+            # tag present AND Estimated Annual Savings > 0), and this is its second half: a hedged
+            # Savings=0 Review row carries the tag but commits nothing, so its base candidate belongs
+            # in Additional exactly as the attribution-tag path already pins.
+            Test-SliceRealized -Slice $script:baseSlice -Tags @('FRONTLINE') -RealizedSavingsTag '' -RealizedSavingsEUR ([decimal]0) -SkuData @{} | Should -BeFalse
+        }
+    }
+    It 'an attribution tag INSIDE the slice set still needs that tag on the row (Constraint 8 keys on tags the row carries)' {
+        InModuleScope TargetLicense {
+            # The single-claimant tag is always derived from the row's own All Tags in Task 21, so
+            # this shape is defensive -- but the alternative (trusting -RealizedSavingsTag alone)
+            # would book a base move Committed for a user whose tags never carried it.
+            Test-SliceRealized -Slice $script:baseSlice -Tags @('INACTIVE_ADDON') -RealizedSavingsTag 'E3_TO_E1' -RealizedSavingsEUR ([decimal]371.64) -SkuData @{} | Should -BeFalse
+        }
+    }
 }

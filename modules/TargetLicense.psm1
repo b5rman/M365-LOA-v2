@@ -23,6 +23,14 @@ if (-not (Get-Command Get-SkuMonthlyPrice -ErrorAction SilentlyContinue)) {
 # $script:TL_TagImpliedTier entry, and that map is Task 20's to create. Adding the tag to the base
 # set alone would let a FRONTLINE_DOWNGRADE row realize a base slice with no tier check at all --
 # a money-affecting half-change. Task 20 must add BOTH together.
+#
+# TASK 20 RE-DEFERRAL TO TASK 21 (re-verified against the shipped code, not the note above):
+# $script:TL_TagImpliedTier is Task 21's file, and Test-SliceRealized -- Task 20's whole contract --
+# carries NO tier check by design: it answers tag-membership x booked-savings and returns a bare
+# [bool], while the implied-tier / min-of-deltas divergence leg lives in Build. So adding
+# FRONTLINE_DOWNGRADE here in Task 20 would ship exactly the half-change Task 19 refused: an 081 row
+# would realize a base slice Committed at the FULL model delta, with no comparison against what the
+# F3 package the plan actually booked is worth. BOTH halves are therefore Task 21's, together.
 $script:TL_BaseTierTags = @('E3_TO_E1','E1_TO_BASIC','E3_TO_BP','BIZ_DOWNGRADE','F3_TO_F1','FRONTLINE','FRONTLINE_RESCUE')
 $script:TL_TeamsTags    = @('TEAMS_UNBUNDLING')
 $script:TL_OffLadderTags= @('EXO_ONLY_DOWNGRADE')
@@ -947,6 +955,35 @@ function Get-DeltaSlices {
         New-TLSlice -Kind 'BaseTier'      -FromSku $Current.BaseSku -ToSku $Target.IntermediateWithTeamsSku -MonthlyEUR $baseSliceRaw  -RealizingTags $baseRealizers
         New-TLSlice -Kind 'TeamsUnbundle' -FromSku $Target.IntermediateWithTeamsSku -ToSku $Target.TargetSku -MonthlyEUR $teamsSliceRaw -RealizingTags $script:TL_TeamsTags
     )
+}
+
+# Section 3.2 -- the three-part realization test that decides a slice's bucket. Committed is the
+# SELLABLE number, so this is the money-attribution gate for the whole view and Global Constraint 8
+# is encoded here literally: a slice is realized only when the row's OWN single-claimant savings
+# attribution names a tag that slice can be realized by, and that attribution actually booked money.
+# The three parts, in order:
+#   1. a realizing tag is present on the row at all (no tag -> nobody packaged this move);
+#   2. the attribution tag (Task 21 feeds the SAME single-claimant tag the plan packaged under) is in
+#      the slice's own RealizingTags -- an INACTIVE_ADDON claimant realizes an add-on reclaim, never
+#      the base move, and crediting it would book base euros the plan never packaged;
+#   3. that package booked Savings > 0 -- a Savings=0 Review action is a hedge, not a commitment, so
+#      it leaves the base candidate in Additional where a reader still has to vet it.
+# The CSV-only fallback (empty -RealizedSavingsTag) is the same rule with part 2 relaxed to "any
+# realizing tag present", for the caller that has the CSV but not the plan's attribution: part 1 has
+# already established the tag, so only the booked-savings half remains. Deliberately a plain [bool] --
+# divergence min-of-deltas (spec 3.3) reads the tag itself and lives in Build (Task 21), so widening
+# this return would give two functions a say in the same decision. $SkuData is accepted for the Task
+# 21 call contract and is deliberately UNUSED (same convention as Resolve-TargetBaseSku's -Family).
+function Test-SliceRealized {
+    param([PSCustomObject]$Slice, [string[]]$Tags, [string]$RealizedSavingsTag, [decimal]$RealizedSavingsEUR, $SkuData)
+    $rset = @($Slice.RealizingTags)
+    $present = @($rset | Where-Object { $Tags -contains $_ })
+    if ($present.Count -eq 0) { return $false }
+    if (-not [string]::IsNullOrEmpty($RealizedSavingsTag)) {
+        return (($rset -contains $RealizedSavingsTag) -and ([decimal]$RealizedSavingsEUR -gt [decimal]0))
+    }
+    # CSV-only fallback: a realizing tag is present AND the row booked savings.
+    return ([decimal]$RealizedSavingsEUR -gt [decimal]0)
 }
 
 Export-ModuleMember -Function @()
