@@ -1476,17 +1476,30 @@ function Get-TargetLicenseAggregate {
     # holder is answered on the Business ladder and an Enterprise holder on the Enterprise one --
     # this line is what tells the reader that is what happened. Printing "Mixed tenant" over a
     # single-family cohort would be a false statement about the customer's estate, so it stays empty.
-    $famGroups = @($assessed | Group-Object Family | Sort-Object -Stable -Property Name)
+    # A blank Family is dropped BEFORE the count test, not after: an empty group would otherwise both
+    # render as the bare fragment "2 , 1 Enterprise" and let a genuinely single-family cohort trip the
+    # "more than one family" gate. 'user(s)' is the repo's own form (sibling line below).
+    $famParts = @($assessed | Group-Object Family | Sort-Object -Stable -Property Name |
+        Where-Object { $_.Name } | ForEach-Object { "$($_.Count) $($_.Name)" })
     $familyLine = ''
-    if ($famGroups.Count -gt 1) {
-        $familyLine = 'Mixed tenant -- ' + (($famGroups | ForEach-Object { "$($_.Count) $($_.Name)" }) -join ', ') + ' users targeted on their own within-family ladder.'
+    if ($famParts.Count -gt 1) {
+        $familyLine = 'Mixed tenant -- ' + ($famParts -join ', ') + ' user(s) targeted on their own within-family ladder.'
     }
 
     # Consolidation line (D2): assessed users a package consolidates up or sideways while the usage
     # model still identifies a base downgrade. Counted off the IsD2Consolidation flag Build stamps,
-    # never off a phantom realization -- a D2 tag is in no slice's RealizingTags, so those users'
-    # base candidates sit in Additional and this line is the only place they are named.
-    $d2count = @($assessed | Where-Object { $_.IsD2Consolidation }).Count
+    # never off a phantom realization -- a D2 tag is in no slice's RealizingTags.
+    #
+    # SLICE-AWARE ON PURPOSE, and the rendered clause is why. The sentence tells the customer their
+    # downgrade candidates "appear under Additional", which is FALSE for a D2 row whose euros all sit
+    # in Committed -- reachable whenever a D2 tag CO-OCCURS with a realizing tag that the plan booked
+    # (a D2 tag is not exclusive), e.g. E3_TO_E1 + SUITE_INVERSION on the same user: the base slice is
+    # realized by E3_TO_E1 and buckets Committed while IsD2Consolidation is still true. Counting tag
+    # presence alone would point the reader at a bucket their money is not in. Requiring at least one
+    # non-Committed slice makes every counted user one the sentence is actually true about.
+    $d2count = @($assessed | Where-Object {
+        $_.IsD2Consolidation -and @($_.Slices | Where-Object { $_.Bucket -ne 'Committed' }).Count -gt 0
+    }).Count
     $consolidationLine = ''
     if ($d2count -gt 0) {
         $consolidationLine = "$d2count user(s) are packaged for a suite consolidation/upgrade -- their usage-based base downgrade candidates appear under Additional (review which applies)."

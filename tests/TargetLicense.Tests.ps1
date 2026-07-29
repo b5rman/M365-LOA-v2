@@ -2109,6 +2109,16 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
         @($a.MixRows).Count     | Should -Be 0
         $a.FamilyLine           | Should -Be ''
         $a.ConsolidationLine    | Should -Be ''
+        # The three collections must be real EMPTY arrays, never $null: T3/T4 iterate them directly,
+        # and a $null would throw at the renderer instead of drawing an empty table. Asserted through
+        # the property's own .Count (not an @()-wrapper, which would manufacture the array the
+        # assertion is supposed to be checking for).
+        ($null -ne $a.ExcludedBuckets)    | Should -BeTrue
+        ($null -ne $a.NotAssessedBuckets) | Should -BeTrue
+        ($null -ne $a.Users)              | Should -BeTrue
+        $a.ExcludedBuckets.Count          | Should -Be 0
+        $a.NotAssessedBuckets.Count       | Should -Be 0
+        $a.Users.Count                    | Should -Be 0
         $a.MoneyBasis           | Should -Be 'BaseLicenseOnly'
         $a.Disclaimer           | Should -BeLike 'Base-license view only.*'
         $a.Disclaimer           | Should -Not -Match '(?i)recommend'
@@ -2218,6 +2228,32 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
         $plain = Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
         (Get-TargetLicenseAggregate -Rows @($plain)).ConsolidationLine | Should -Be ''
     }
+    It 'ConsolidationLine counts only D2 users whose euros actually sit under Additional (fix wave 1)' {
+        # The rendered clause promises the reader that these users' "base downgrade candidates appear
+        # under Additional". A D2 tag is not exclusive: when it CO-OCCURS with a realizing tag the
+        # plan booked, the base slice is realized by that tag and buckets Committed while
+        # IsD2Consolidation stays true -- so a tag-presence count would point the customer at a bucket
+        # their money is not in. Both directions pinned on rows that differ ONLY in that respect.
+        $allCommitted = Build-TargetLicenseModel -UserRow (New-ARow @{
+            'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'
+            'All Tags'='E3_TO_E1; SUITE_INVERSION'; 'Estimated Annual Savings (EUR)'='371.64' }) `
+            -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='E3_TO_E1'; RealizedSavingsEUR=[decimal]371.64 }
+        $allCommitted.IsD2Consolidation | Should -BeTrue        # the D2 tag IS on the row ...
+        @($allCommitted.Slices | Where-Object { $_.Bucket -ne 'Committed' }).Count | Should -Be 0   # ... and every euro is Committed
+        (Get-TargetLicenseAggregate -Rows @($allCommitted)).ConsolidationLine | Should -Be ''
+
+        $additional = Build-TargetLicenseModel -UserRow (New-ARow @{
+            'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'
+            'All Tags'='SUITE_INVERSION'; 'Estimated Annual Savings (EUR)'='371.64' }) `
+            -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='SUITE_INVERSION'; RealizedSavingsEUR=[decimal]371.64 }
+        $additional.IsD2Consolidation | Should -BeTrue
+        @($additional.Slices | Where-Object { $_.Bucket -ne 'Committed' }).Count | Should -BeGreaterThan 0
+        $line = (Get-TargetLicenseAggregate -Rows @($additional)).ConsolidationLine
+        $line | Should -Not -Be ''
+        $line | Should -Match '1 user'
+        # And a cohort of both counts exactly the one the sentence is true about.
+        (Get-TargetLicenseAggregate -Rows @($allCommitted, $additional)).ConsolidationLine | Should -Match '^1 user'
+    }
     It 'P4: an addback-offset row increments OffsetByComplianceCount and does NOT count as correctly-sized' {
         # addback is near-unreachable at real prices -- force the retained add-on above the tier saving.
         Mock -ModuleName TargetLicense Get-ComplianceNettingAddon {
@@ -2230,6 +2266,8 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
         $a.OffsetByComplianceCount | Should -Be 1
         $a.CorrectlySizedCount     | Should -Be 0
         $a.OpportunityAnnualEUR    | Should -Be ([decimal]0)   # the revert keeps it out of the money
+        # The addback clamp was the one branch class without the identity assertion.
+        $a.OpportunityAnnualEUR    | Should -Be ($a.CommittedAnnualEUR + $a.AdditionalAnnualEUR)
     }
     It 'assigned semantic 2: Y aggregates TargetBaseMonthlyEUR alone -- a price-guarded row contributes 0, not its unpriced components' {
         # On a price-guarded row the components DO NOT sum to the authoritative figure: the model keeps
@@ -2327,9 +2365,27 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
         $a.FamilyLine | Should -Not -Be ''
         $a.FamilyLine | Should -Match 'Business'
         $a.FamilyLine | Should -Match 'Enterprise'
+        $a.FamilyLine | Should -Match 'user\(s\)'            # repo copy form, matching the sibling line
+        $a.FamilyLine | Should -Not -Match '--\s*,|,\s*,'    # no fragment from a blank family group
         # ... and stays silent on a single-family cohort: "Mixed tenant" printed over one family would
         # be a false statement about the customer's estate.
         (Get-TargetLicenseAggregate -Rows @($ent)).FamilyLine | Should -Be ''
+        # A blank Family must not manufacture a second "family". SYNTHETIC BY NECESSITY: Build always
+        # resolves a family today (Enterprise or Business, never empty), so this degraded shape cannot
+        # be produced through it -- but the guard exists precisely for an input that has lost the
+        # field, and an unguarded join renders the bare fragment "Mixed tenant -- 1 , 1 Enterprise".
+        $blankFamily = [PSCustomObject]@{
+            UPN='blank@x.com'; Population='Assessed'; ExclusionReason=''; NotAssessedReason=''
+            Family=''; CurrentBaseSku='STANDARDPACK'; CurrentBaseMonthlyEUR=[decimal]8.70
+            TargetBaseSku='STANDARDPACK'; TargetTier='E1'; TargetTeams='WithTeams'
+            TargetBaseListMonthlyEUR=[decimal]8.70; ComplianceAddOnMonthlyEUR=[decimal]0
+            TargetBaseMonthlyEUR=[decimal]8.70
+            Clamped=$false; ClampReason=''; CorrectlySized=$false; PriceGuarded=$false
+            Blocked=$false; BlockCodes=[string[]]@(); Realization='None'; IsD2Consolidation=$false
+            Slices=@()
+        }
+        $mixedWithBlank = Get-TargetLicenseAggregate -Rows @($ent, $blankFamily)
+        $mixedWithBlank.FamilyLine | Should -Be ''
     }
     It 'multi-bucket cohort: reconciliation holds, buckets and mix rows are deterministically ordered, and the mix column totals to Y' {
         # Every other It here leaves at most ONE entry per bucket, which never exercises the ordering
@@ -2381,7 +2437,10 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
         # Pinned so the constraint fails loudly here rather than mid-run on a real tenant.
         $withNull = @((Build-TargetLicenseModel -UserRow (New-ARow) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' })) + @($null)
         @($withNull).Count | Should -Be 2      # the array really does carry the $null
-        { Get-TargetLicenseAggregate -Rows $withNull } | Should -Throw -ExpectedMessage '*null*'
+        # Matched on the error ID, not the message: the binder's wording is localized, so an English
+        # '*null*' pattern would fail this test on a non-English host for no real reason.
+        { Get-TargetLicenseAggregate -Rows $withNull } |
+            Should -Throw -ErrorId 'ParameterArgumentValidationErrorNullNotAllowed,Get-TargetLicenseAggregate'
         # ... and the filtered form the wiring is required to pass binds and answers normally.
         { Get-TargetLicenseAggregate -Rows (@($withNull | Where-Object { $_ })) } | Should -Not -Throw
     }
