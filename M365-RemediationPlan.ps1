@@ -656,6 +656,84 @@ $htmlTail = @"
 # share-safe file) since REMPLAN/PROGRESS_KEY/IS_DEMO_OUTPUT differ between the
 # two; TAG_DISPLAY_LABELS/TAG_LABEL_STYLE_MAP are identical for both (not personal
 # data) and were already computed once, above.
+# StrictMode-safe member read/enumerate for either shape the plan takes by the time it is
+# serialized: the engine's hashtable (real file) or a ConvertFrom-Json PSCustomObject (the demo
+# clone). A bare dot-read of an absent property on a PSCustomObject THROWS under
+# `Set-StrictMode -Version Latest`, so the two shapes cannot share one naive accessor.
+function Get-PlanMember {
+    param($Obj, [Parameter(Mandatory)][string]$Name)
+    if ($null -eq $Obj) { return $null }
+    if ($Obj -is [System.Collections.IDictionary]) {
+        if ($Obj.Contains($Name)) { return $Obj[$Name] }
+        return $null
+    }
+    if ($Obj.PSObject.Properties.Match($Name).Count -gt 0) { return $Obj.$Name }
+    return $null
+}
+function Get-PlanMemberName {
+    param($Obj)
+    if ($null -eq $Obj) { return @() }
+    if ($Obj -is [System.Collections.IDictionary]) { return @($Obj.Keys) }
+    return @($Obj.PSObject.Properties.Name)
+}
+
+# Identity trim for the right-sizing cohort, applied at the single serialization choke point
+# below so BOTH emitted files get it from one place.
+#
+# TargetLicense.Users carries a record per licensed account, but only the ASSESSED cohort is ever
+# RENDERED per-user: renderRightsizing filters on Population === 'Assessed' before it builds a row,
+# and no other surface in this dashboard reads the cohort at all. The Excluded and NotAssessed
+# records are there so the counts and the reason buckets add up -- and those are AGGREGATE fields,
+# computed already. Their Name / UPN / Dept therefore have no consumer anywhere: on the reference
+# run that is 443 identity records of 1163, none of them reachable from any pixel, shipped into a
+# file a consultant hands to a customer.
+#
+# BLANKED, NOT REMOVED, deliberately and three ways over: the record still states its own Population
+# and reason (the cohort keeps adding up, and a future surface can still count it); the array shape
+# stays uniform, so the guard suite's field sweeps still see every property name a non-assessed
+# record can carry; and both demo anonymizers stay correct without being told about this at all,
+# because both already leave a blank field blank.
+function New-IdentityTrimmedPlan {
+    param([Parameter(Mandatory)]$Plan)
+
+    $tl = Get-PlanMember -Obj $Plan -Name 'TargetLicense'
+    if (-not $tl) { return $Plan }
+    $users = @(Get-PlanMember -Obj $tl -Name 'Users')
+    if ($users.Count -eq 0) { return $Plan }
+
+    $trimmed = [System.Collections.Generic.List[object]]::new()
+    foreach ($u in $users) {
+        if ("$(Get-PlanMember -Obj $u -Name 'Population')" -eq 'Assessed') { $trimmed.Add($u); continue }
+        # PSObject.Copy() is a SHALLOW clone that preserves property ORDER and value TYPES exactly.
+        # A rebuild through a hashtable would reorder the record, and a JSON round-trip would retype
+        # every decimal on the real file's payload -- neither is acceptable for a change whose whole
+        # point is that nothing else about the output moves.
+        if ($u -is [System.Collections.IDictionary]) {
+            $c = @{}
+            foreach ($k in $u.Keys) { $c[$k] = $u[$k] }
+            foreach ($f in @('Name', 'UPN', 'Dept')) { if ($c.ContainsKey($f)) { $c[$f] = '' } }
+        } else {
+            $c = $u.PSObject.Copy()
+            foreach ($f in @('Name', 'UPN', 'Dept')) {
+                if ($c.PSObject.Properties.Match($f).Count -gt 0) { $c.$f = '' }
+            }
+        }
+        $trimmed.Add($c)
+    }
+
+    # Rebuild the two containers around the new array WITHOUT mutating the caller's plan: the
+    # engine's plan object is the caller's own live object, and the demo run renders from a second
+    # object built off it. Immutability is the project convention here, not a nicety.
+    $tlCopy = [ordered]@{}
+    foreach ($k in (Get-PlanMemberName $tl)) { $tlCopy[$k] = $tl.$k }
+    $tlCopy['Users'] = $trimmed.ToArray()
+
+    $planCopy = [ordered]@{}
+    foreach ($k in (Get-PlanMemberName $Plan)) { $planCopy[$k] = $Plan.$k }
+    $planCopy['TargetLicense'] = [PSCustomObject]$tlCopy
+    return [PSCustomObject]$planCopy
+}
+
 function New-RemediationPlanScriptHead {
     param(
         [Parameter(Mandatory)]$Plan,
@@ -679,7 +757,12 @@ function New-RemediationPlanScriptHead {
     # demo file carries the same records under fake ones. The guard test greps planted
     # identities in both files and sweeps every emitted field name -- see
     # tests/RemediationPlanHtml.Tests.ps1's share-safe Describes.
-    $planJson = To-JsonString $Plan
+    #
+    # ONE thing is still removed on the way out, and it is removed HERE because this is the single
+    # point both files pass through: the identity fields of the cohort records nothing renders --
+    # see New-IdentityTrimmedPlan above. That is a payload-weight and data-minimisation trim, not a
+    # share-safety mechanism: the demo file's share-safety still rests entirely on the anonymizer.
+    $planJson = To-JsonString (New-IdentityTrimmedPlan -Plan $Plan)
     $head  = "<script>`nconst REMPLAN = " + $planJson + ";`n"
     $head += "const TAG_DISPLAY_LABELS = " + $jsTagDisplayLabels + ";`n"
     $head += "const TAG_LABEL_STYLE_MAP = " + $jsTagLabelStyleMap + ";`n"
@@ -1043,7 +1126,7 @@ function renderKpis() {
   var comp = Number(t.ComplianceCostEUR) || 0;
   var h = '';
   h += '<div class="kpi good" title="Sum of the annual savings attributed to each package. Single-claimant: every user carries at most one savings package, so this total never double-counts a user across packages.">'
-    + '<div class="label">Recoverable</div><div class="value">' + fmtEur(t.SavingsEUR) + ' &#8364;</div><div class="sub">annual licence savings</div></div>';
+    + '<div class="label">Recoverable</div><div class="value">' + fmtEur(t.SavingsEUR) + ' &#8364;</div><div class="sub">annual license savings</div></div>';
   h += '<div class="kpi" title="Remediation actions: every work package shown on this dashboard, across all three savings phases plus the compliance lane.">'
     + '<div class="label">Remediation actions</div><div class="value">' + pkgCount + '</div><div class="sub">across savings &amp; compliance</div></div>';
   h += '<div class="kpi comp" title="Estimated annual cost to close licensing or security gaps (Conditional Access, Defender for Office, PIM, Intune enrollment). This is a cost, not a saving, and is never mixed into the Recoverable total.">'
@@ -1197,6 +1280,29 @@ function rsTierProse(t) {
   };
   var k = String(t || '');
   return Object.prototype.hasOwnProperty.call(m, k) ? m[k] : '';
+}
+// Accuracy-fold code -> the sentence a customer can act on. THIRD mapper on the same contract as
+// the two above (TOTAL, literal-only returns, spliced unescaped), and file-scope for the same
+// reason: two surfaces now state these causes -- the blocked-cohort summary and the per-user fold
+// -- and a second copy of the vocabulary is exactly the drift a single mapper exists to prevent.
+// 'UNMEASURED_SOURCE' is a token the model uses to reason with; it is not something to put in front
+// of a reader, and until now the drill-down printed it verbatim.
+// Every return is a CLAUSE, so a caller can write "N held because " + prose and get a sentence.
+// An unrecognised code degrades to the generic clause rather than leaking the raw token: a code
+// added to the model later reaches this page as vaguer copy, never as jargon.
+function rsBlockCodeProse(c) {
+  var m = {
+    'UNMEASURED_SOURCE': 'the usage data the lower base depends on was not measured this run',
+    'HOLD_OR_ARCHIVE': 'a litigation hold or an active archive mailbox is present',
+    'MAILBOX_QUOTA': 'the mailbox is larger than the lower base can hold',
+    'TEAMS_ADDON_DEPENDENCY': 'a held Teams-dependent add-on requires the Teams entitlement the current base supplies',
+    'VDI_OR_CLOUD_PC': 'a held Windows 365 Enterprise license requires Intune, Entra ID P1 and Windows Enterprise, which the lowest rungs do not carry',
+    'TEAMS_DESKTOP_CLIENT': 'the Teams desktop client is in use, so this is not a web-only or mobile-only profile',
+    'INTUNE_ENTITLEMENT': 'the lower base does not carry the Intune device management the current one provides',
+    'RISK_CA_P2': 'risk-based Conditional Access is in scope and the lower base does not carry Entra ID P2'
+  };
+  var k = String(c || '');
+  return Object.prototype.hasOwnProperty.call(m, k) ? m[k] : 'a condition was recorded while the target base was worked out';
 }
 
 // Assessed-cohort rows behind the per-user drill-down table, in rendered order so a row's
@@ -1382,20 +1488,73 @@ function renderRightsizing() {
     // clamp's reason code: a genuine no-change row reaches that clamp BY CONSTRUCTION (nothing to
     // move, nothing to add back), so counting reason codes would report every validated user as a
     // pricing anomaly -- which is also why the word for that anomaly never appears in this copy.
-    // Cohort accounting. Every assessed user sits in exactly one of these four states, so the
-    // figures add up to AssessedCount on the page -- the zero-count lines are suppressed as noise,
-    // and suppressing them cannot break the arithmetic (a state with nobody in it contributes 0).
+    // Cohort accounting. Every assessed user sits in exactly one of the FIVE states named at the
+    // top of this branch, so the figures add up to AssessedCount on the page -- the zero-count
+    // lines are suppressed as noise, and suppressing them cannot break the arithmetic (a state with
+    // nobody in it contributes 0). The price-unconfirmed line below is NOT a sixth state: a
+    // price-guarded row is a CANDIDATE (its target really does differ from current, so MixRows
+    // counts it as a mover) whose delta was reverted to 0, and that line qualifies it.
     h += '<div class="section-desc" style="margin-top:12px">Of ' + assessed + ' assessed user(s): '
        + rsMoverTotal + ' candidate(s) for a base change, shown in the tiles above.</div>';
     h += '<div class="section-desc">' + cs + ' assessed user(s) validated correctly licensed -- no base change identified, 0 &#8364; base opportunity.</div>';
     if (bl > 0) {
-      // NOT "correctly licensed", and deliberately worded so it cannot be read that way: a lower
-      // rung WAS identified from usage and then withheld. Advisory, and it points at the evidence
-      // rather than restating a blocker it cannot see per-user from the aggregate.
-      h += '<div class="section-desc">' + bl + ' assessed user(s) have a usage-supported lower rung '
-         + 'withheld by a safety floor -- a litigation hold, an active archive or a mailbox-size '
-         + 'floor. They stay on their current license in the table above; the per-user view carries '
-         + 'the blocking evidence for each one.</div>';
+      // NOT "correctly licensed", and deliberately worded so it cannot be read that way: the
+      // account stayed on the base it holds instead of moving to a lower rung.
+      //
+      // THE CAUSES ARE COUNTED FROM THE COHORT, never asserted from a fixed list. This line used to
+      // name "a litigation hold, an active archive or a mailbox-size floor" as the reason for all
+      // of them. On the reference run that described 1 of 505 held accounts and misdescribed the
+      // other 504, whose code is UNMEASURED_SOURCE -- and for those it also called the withheld
+      // rung one the measured usage supported, which INVERTS what that code means: the usage the
+      // target depends on is exactly what was not measured, so nothing about a lower rung is
+      // supported by it. (The retired phrase is not repeated here: the guard for it in
+      // tests/RemediationPlanHtml.Tests.ps1 is a source-level ban and cannot tell a comment from
+      // customer copy.)
+      // A cause with nobody in it is never named. A row carrying both is counted in its own bucket
+      // and stated once, so no account is described twice.
+      var rsFloorCodes = ['HOLD_OR_ARCHIVE', 'MAILBOX_QUOTA'];
+      // Floors are collected PER BUCKET, not once across the whole cohort. A cohort-wide list
+      // re-imports the original defect one level down: the rows held purely by a hold would be
+      // told about a mailbox-size floor that only the OTHER bucket tripped. Each clause names only
+      // what the accounts it counts actually carry.
+      var rsUnOnly = 0, rsFlOnly = 0, rsBothCause = 0, rsNoCause = 0;
+      var rsFloorsFl = [], rsFloorsBoth = [];
+      asArray(tl.Users).forEach(function(u) {
+        if (!u || !u.Blocked) { return; }
+        var cs = asArray(u.BlockCodes).map(String);
+        var hasUn = cs.indexOf('UNMEASURED_SOURCE') >= 0;
+        var mine = [];
+        cs.forEach(function(c) {
+          if (rsFloorCodes.indexOf(c) >= 0 && mine.indexOf(c) < 0) { mine.push(c); }
+        });
+        var into = null;
+        if (hasUn && mine.length) { rsBothCause++; into = rsFloorsBoth; }
+        else if (hasUn)           { rsUnOnly++; }
+        else if (mine.length)     { rsFlOnly++; into = rsFloorsFl; }
+        else                      { rsNoCause++; }
+        if (into) { mine.forEach(function(c) { if (into.indexOf(c) < 0) { into.push(c); } }); }
+      });
+      function rsFloorProse(list) {
+        return list.map(function(c) { return rsBlockCodeProse(c); }).join(', or ');
+      }
+      var rsCauses = [];
+      if (rsUnOnly > 0) { rsCauses.push(rsUnOnly + ' because ' + rsBlockCodeProse('UNMEASURED_SOURCE')); }
+      if (rsFlOnly > 0) { rsCauses.push(rsFlOnly + ' because ' + rsFloorProse(rsFloorsFl)); }
+      // Self-contained by construction -- it restates BOTH clauses rather than saying "both", which
+      // would be undefined on a cohort where every held row carries both codes and neither
+      // single-cause clause above renders at all.
+      if (rsBothCause > 0) { rsCauses.push(rsBothCause + ' because ' + rsBlockCodeProse('UNMEASURED_SOURCE') + ' and ' + rsFloorProse(rsFloorsBoth)); }
+      if (rsNoCause > 0) { rsCauses.push(rsNoCause + ' because ' + rsBlockCodeProse('')); }
+      // The breakdown renders only when it ACCOUNTS FOR THE WHOLE COHORT. A payload without Users[]
+      // leaves every counter at 0, and a payload whose rows disagree with the aggregate count would
+      // print a breakdown that does not add up -- in both cases the honest output is the count and
+      // the pointer to the evidence, with no causes claimed.
+      var rsCauseTotal = rsUnOnly + rsFlOnly + rsBothCause + rsNoCause;
+      h += '<div class="section-desc">' + bl + ' assessed user(s) were held at the base they hold '
+         + 'today rather than moved to a lower rung'
+         + ((rsCauses.length && rsCauseTotal === bl) ? ': ' + rsCauses.join('; ') : '')
+         + '. They stay on their current license in the table above; the per-user view carries '
+         + 'the evidence for each one.</div>';
     }
     if (dh > 0) {
       // NOT "correctly licensed", and deliberately not phrased as one: the usage supports less and a
@@ -1457,8 +1616,9 @@ function renderRightsizing() {
     h += '<h2 style="margin-top:18px">Per-user targets</h2>';
     if (!_rsUsers.length) {
       // TWO different facts, and conflating them would report a data gap as a finding: the key
-      // ABSENT means the payload does not carry per-user rows at all (what ships today, pending the
-      // demo anonymizer); the key PRESENT with nothing assessed means the cohort really is empty.
+      // ABSENT means the payload does not carry per-user rows at all -- a shape this script no
+      // longer emits, answered anyway because silence would read as "there is no detail behind
+      // these figures"; the key PRESENT with nothing assessed means the cohort really is empty.
       h += '<div class="section-desc">' + (rsHasUsers
           ? 'No assessed account reached the per-user view this run -- the cohort counts above say who was excluded and who could not be assessed.'
           : 'Per-user target detail is not carried in the report payload -- the figures above are the tenant-level roll-up.')
@@ -1586,8 +1746,18 @@ function showRightsizingUserModal(i) {
     // rsTierProse is TOTAL and yields '' on an unrecognised rung, which would print the label with
     // nothing after it. The floor of a held row is at worst the base the account already holds.
     var floor = u.Blocked ? (rsTierProse(u.FloorTier) || 'the base it holds today') : rsTierProse(u.FloorTier);
+    // Through rsBlockCodeProse, never spliced raw: these are the model's internal tokens, and
+    // "HOLD_OR_ARCHIVE, MAILBOX_QUOTA" is not something to hand a customer. De-duplicated because
+    // two unrecognised codes both resolve to the mapper's generic clause, and printing it twice
+    // would read as two separate findings. Literal-only returns, so spliced unescaped exactly like
+    // the sibling mappers -- if one ever returns part of its input, escHtml it at the same time.
+    var rsCodeProse = [];
+    codes.forEach(function(c) {
+      var p = rsBlockCodeProse(c);
+      if (rsCodeProse.indexOf(p) < 0) { rsCodeProse.push(p); }
+    });
     h += '<div class="modal-section"><div class="m-label">' + (u.Blocked ? 'Held by' : 'Noted') + '</div><p>'
-       + escHtml(codes.join(', '))
+       + rsCodeProse.join('; ')
        + (floor ? ' &middot; lowest base still supported: ' + floor : '') + '</p>'
        + '<div class="section-desc">' + (u.Blocked
            ? 'A lower base fits the measured usage and was withheld by these safety floors -- the evidence below states the reason in full.'
@@ -2113,9 +2283,14 @@ function DEMO_Anonymize() {
   // Demo is throwaway: never show or persist real progress under fake names.
   PROGRESS = {};
   USER_OCCUR = null;   // UPNs were rewritten -- rebuild the cross-tile index on next render
-  // Re-render after anonymization. renderRightsizing() is NOT optional: the tab painted its
-  // per-user table from the real names on load, and rewriting the payload underneath it
-  // leaves those names on screen until something repaints.
+  // Re-render after anonymization, in step with the four renderers above it. On the SHIPPED boot
+  // order this is PARITY AND DEFENCE, not a fix for a live leak: the demo branch runs before the
+  // first paint (see the demo-trigger block at the bottom of this script), so the tab has never
+  // displayed a real name by the time this line executes. It belongs here anyway, for the same
+  // reason its four siblings do -- this function's contract is "the page now shows anonymized
+  // data", and any call that is NOT the boot one (a re-ordered boot, a later invocation) leaves
+  // real names on a painted table under a rewritten payload. Omitting it also makes the cohort
+  // walk above invisible to the reader, which is how a silent regression of the whole tab hides.
   document.getElementById('modal-root').classList.remove('open');
   renderKpis();
   renderPhases();

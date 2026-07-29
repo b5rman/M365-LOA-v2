@@ -311,6 +311,45 @@ BeforeAll {
         New-RsSkuCsv -Folder $Folder -Ts $Ts
         return $Folder
     }
+
+    # Planted-PII fixture whose PII row is BOTH ASSESSED AND PACKAGED, plus a second planted row
+    # that is deliberately EXCLUDED and carries its OWN distinct sentinels.
+    #
+    # It exists because New-RemediationPlanScriptHead now blanks Name/UPN/Dept on every NON-Assessed
+    # TargetLicense.Users record (nothing renders them). That silently turned the leak sweep vacuous:
+    # the old PII fixture's only user is DISABLED_ACCOUNT -> Excluded, so after the trim its cohort
+    # record has no identity left to leak, and "the demo file does not contain the planted name"
+    # became true of a record that no longer contains anything at all. The assessed row restores a
+    # real subject for that sweep -- it carries the full RS usage columns, so its record is a genuine
+    # assessed one with multi-clause Evidence and populated Slices -- and being packaged as well
+    # makes it the subject of the one-identity-per-person pin too. The excluded row, with its own
+    # sentinels, is what proves the trim.
+    function script:New-RsPlantedPiiFixtureRun {
+        param([string]$Folder, [string]$Ts = '20990101_000000')
+        New-Item -ItemType Directory -Path $Folder -Force | Out-Null
+        @(
+            (New-RsRow @{
+                'User Principal Name' = 'zzyzx.quibblewocket@planted-domain-example.test'
+                'Display Name' = 'Zzyzx Quibblewocket'; 'Department' = 'Uranium Enrichment Skunkworks'
+                'All Tags' = 'E3_TO_E1'; 'Estimated Annual Savings (EUR)' = '200'
+                'Assessment' = 'PLANTED-ASSESSMENT-MARKER-7f3a9c: web/mobile-only usage on Microsoft 365 E3.'
+            })
+            # DISABLED (-> Excluded) and deliberately UNPACKAGED -- no mapped tag, no money -- so
+            # TargetLicense.Users is the ONLY route by which its identity could reach either file.
+            # Tagging it DISABLED_ACCOUNT would put it in a remediation package, where its name
+            # belongs on screen and always has, and the trim assertion would fail on a legitimate
+            # rendering rather than on a leak.
+            (New-RsRow @{
+                'User Principal Name' = 'vorpal.snicklefritz@planted-excluded-example.test'
+                'Display Name' = 'Vorpal Snicklefritz'; 'Department' = 'Deep Sea Yodelling Faculty'
+                'Account Enabled' = 'False'
+                'All Tags' = ''; 'Estimated Annual Savings (EUR)' = '0'
+                'Assessment' = 'No findings.'
+            })
+        ) | Export-Csv -Path (Join-Path $Folder "M365_LicenseOptimization_$Ts.csv") -NoTypeInformation -Encoding UTF8
+        New-RsSkuCsv -Folder $Folder -Ts $Ts
+        return $Folder
+    }
 }
 
 Describe 'M365-RemediationPlan.ps1 -- scaffold' {
@@ -522,6 +561,13 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         # UserCount = distinct real people (RemediationEngine.psm1 $distinctUsers),
         # never a sum of package UserCount -- must not claim otherwise.
         $script:html | Should -BeLike '*distinct*'
+    }
+    It 'Spells the Recoverable KPI subtitle "license", matching every other label on both tabs (M3)' {
+        # One word, and it was the only British spelling left in this file's rendered output --
+        # next to a Right-Sizing tab whose own label, disclaimer and cohort lines all say
+        # "license". Mixed spelling in one customer deliverable reads as carelessness.
+        $script:html | Should -BeLike '*annual license savings*'
+        $script:html | Should -Not -BeLike '*annual licence savings*'
     }
     It 'formatRec skips a COPILOT_ACTIVE segment only when it is NOT the primary one (parity with the heatmap)' {
         # REBASELINED 2026-07-28: non-primary COPILOT_ACTIVE segments now render on the Copilot
@@ -1062,19 +1108,29 @@ Describe 'M365-RemediationPlan.ps1 -- share-safe demo export (DR-012, decision D
             foreach ($n in $tlNames) {
                 $tlAllowed | Should -Contain $n -Because "TargetLicense.$n is emitted into BOTH the real and the share-safe demo file; if it can carry identity the demo anonymizer must rewrite it, and if it cannot, add it to this allow-list"
             }
+            # UNION ACROSS EVERY RECORD, not [0] alone. Records are not uniform in practice -- the
+            # model returns early down several branches, and a JSON round-trip drops nothing but
+            # also adds nothing -- so a field that only ever appears on, say, a price-guarded or a
+            # not-assessed record was invisible to a sweep that read the first record and stopped.
+            # That is the exact shape of the leak this allow-list exists to catch: a new field
+            # nobody told this file about, on a row type the fixture happens not to sort first.
             $mixRows = @($payload.TargetLicense.MixRows)
             @($mixRows).Count | Should -BeGreaterThan 0 -Because 'a payload with no mix rows would make the nested sweep vacuous'
-            foreach ($mn in @($mixRows[0].PSObject.Properties.Name)) {
+            foreach ($mn in @($mixRows | ForEach-Object { $_.PSObject.Properties.Name } | Sort-Object -Unique)) {
                 $mixAllowed | Should -Contain $mn -Because "TargetLicense.MixRows[].$mn ships into the share-safe demo file and the top-level allow-list cannot see it"
             }
             $tlUsers = @($payload.TargetLicense.Users)
             @($tlUsers).Count | Should -BeGreaterThan 0 -Because 'an empty cohort would make the per-record sweeps vacuous on both files'
-            foreach ($un in @($tlUsers[0].PSObject.Properties.Name)) {
+            # Non-vacuity for the union itself: this fixture really does carry more than one
+            # population, so the sweep really is reading more than one record shape.
+            @($tlUsers | Select-Object -ExpandProperty Population | Sort-Object -Unique).Count |
+                Should -BeGreaterThan 1 -Because 'a single-population cohort would make the union sweep no better than reading record [0]'
+            foreach ($un in @($tlUsers | ForEach-Object { $_.PSObject.Properties.Name } | Sort-Object -Unique)) {
                 $userAllowed | Should -Contain $un -Because "TargetLicense.Users[].$un ships into the share-safe demo file; the anonymizer rewrites UPN/Name/Dept and nothing else, so a new identity-bearing field would leak"
             }
             $allSlices = @($tlUsers | ForEach-Object { $_.Slices } | Where-Object { $_ })
             @($allSlices).Count | Should -BeGreaterThan 0 -Because 'a cohort with no slices would make the slice sweep vacuous'
-            foreach ($sn in @($allSlices[0].PSObject.Properties.Name)) {
+            foreach ($sn in @($allSlices | ForEach-Object { $_.PSObject.Properties.Name } | Sort-Object -Unique)) {
                 $sliceAllowed | Should -Contain $sn -Because "TargetLicense.Users[].Slices[].$sn ships into the share-safe demo file and neither outer allow-list can see it"
             }
             # ... and the four legacy keys the renderer DOES consume are still all there, so a
@@ -1090,9 +1146,23 @@ Describe 'M365-RemediationPlan.ps1 -- share-safe demo export (DR-012, decision D
         @($demoUsers).Count | Should -Be @($realUsers).Count
         @($demoUsers | Where-Object { $_.Population -eq 'Assessed' }).Count |
             Should -Be @($realUsers | Where-Object { $_.Population -eq 'Assessed' }).Count -Because 'the assessed cohort is what the drill-down renders'
-        foreach ($u in $demoUsers) {
-            "$($u.UPN)"  | Should -BeLike '*@redacted.local' -Because 'every fixture user has a real UPN, so every demo record must carry a rewritten one'
+        # SPLIT BY POPULATION, because the two halves now make DIFFERENT promises. The assessed
+        # records are the ones the drill-down paints, so they must carry a rewritten identity;
+        # every other record is identity-trimmed at the serialization choke point, so the stronger
+        # guarantee there is that there is no identity present to rewrite in the first place.
+        foreach ($u in @($demoUsers | Where-Object { $_.Population -eq 'Assessed' })) {
+            "$($u.UPN)"  | Should -BeLike '*@redacted.local' -Because 'every fixture user has a real UPN, so every rendered demo record must carry a rewritten one'
             "$($u.Name)" | Should -Not -BeNullOrEmpty -Because 'a blanked-out name would hide the row rather than anonymize it'
+        }
+        $nonAssessed = @($demoUsers | Where-Object { $_.Population -ne 'Assessed' })
+        @($nonAssessed).Count | Should -BeGreaterThan 0 -Because 'this fixture carries an excluded row -- without one the trim assertions below are vacuous'
+        foreach ($u in $nonAssessed) {
+            "$($u.UPN)"  | Should -BeNullOrEmpty -Because 'nothing renders a non-assessed cohort record, so its identity is trimmed at the choke point rather than shipped'
+            "$($u.Name)" | Should -BeNullOrEmpty
+            "$($u.Dept)" | Should -BeNullOrEmpty
+            # ... and what the record is FOR is untouched: the counts and reason buckets above are
+            # derived from these fields, so trimming identity must not cost the cohort its meaning.
+            "$($u.Population)" | Should -Not -BeNullOrEmpty
         }
 
         # Positive control: the fixture really did flow through the plan/JSON pipeline (the
@@ -1237,9 +1307,13 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab share-safe demo (
     It 'Wires TargetLicense.Users into BOTH demo paths (source pins)' {
         $folder = New-RightsizingFixtureRun -Folder (Join-Path $TestDrive 'rs-demowire')
         $r = Invoke-RendererDemo -Folder $folder
-        # JS client-side path walks TargetLicense.Users and re-renders the tab. Without the
-        # re-render the walk is invisible: the panel keeps the HTML it painted from the real
-        # names on load (the PR #134 computed-but-never-rendered class, inverted).
+        # JS client-side path walks TargetLicense.Users and re-renders the tab. On the SHIPPED boot
+        # order the re-render is parity and defence rather than a live-leak fix -- the demo branch
+        # runs before the first paint, so the tab has never displayed a real name by then -- but it
+        # is pinned for the same reason its four sibling renderers are: this function's contract is
+        # "the page now shows anonymized data", and any call that is not the boot one leaves stale
+        # real names over a rewritten payload. It also keeps the cohort walk VISIBLE (the PR #134
+        # computed-but-never-rendered class, inverted).
         $demoFn = [regex]::Match($r.Real, 'function DEMO_Anonymize\(\)[\s\S]*?\n\}').Value
         $demoFn | Should -Not -BeNullOrEmpty
         $demoFn | Should -BeLike '*TargetLicense*'
@@ -1252,15 +1326,28 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab share-safe demo (
         $psFn | Should -BeLike '*$u.UPN*'
     }
 
-    It 'The demo file scrubs every TargetLicense.Users Name/UPN/Dept and Evidence -- share-safe (contract 1.11)' {
-        $folder = New-DemoPiiFixtureRun -Folder (Join-Path $TestDrive 'rs-leak')
+    It 'The demo file scrubs every ASSESSED TargetLicense.Users Name/UPN/Dept and Evidence -- share-safe (contract 1.11)' {
+        # AIMED AT AN ASSESSED RECORD, and that is the whole point of the fixture swap. The
+        # identity trim at the serialization choke point blanks Name/UPN/Dept on every NON-assessed
+        # record, so this sweep pointed at the old PII fixture's Excluded row would now be scanning
+        # a record with no identity in it -- passing for the wrong reason, which is worse than
+        # failing. The assessed row is the one the anonymizer is actually responsible for.
+        $folder = New-RsPlantedPiiFixtureRun -Folder (Join-Path $TestDrive 'rs-leak')
         $r = Invoke-RendererDemo -Folder $folder -TenantName 'Contoso & Co'
 
-        # Positive control: the REAL file's TargetLicense cohort carries the planted PII,
-        # so the negative assertions below cannot pass vacuously on an empty cohort.
+        # Positive control: the REAL file's TargetLicense cohort carries the planted PII on an
+        # ASSESSED record, so the negative assertions below cannot pass vacuously.
         $realPlan = ([regex]::Match($r.Real, 'const REMPLAN\s*=\s*(\{.*\});').Groups[1].Value | ConvertFrom-Json)
-        @($realPlan.TargetLicense.Users).Count | Should -BeGreaterThan 0 -Because 'the PII fixture must produce a TargetLicense record for this leak test to mean anything'
-        @($realPlan.TargetLicense.Users | Where-Object { $_.Name -eq 'Zzyzx Quibblewocket' }).Count | Should -BeGreaterThan 0
+        $realAssessed = @($realPlan.TargetLicense.Users | Where-Object { $_.Population -eq 'Assessed' })
+        @($realAssessed).Count | Should -BeGreaterThan 0 -Because 'the PII fixture must produce an ASSESSED TargetLicense record for this leak test to mean anything'
+        @($realAssessed | Where-Object { $_.Name -eq 'Zzyzx Quibblewocket' }).Count | Should -BeGreaterThan 0
+        # ... and the record it sweeps is a FULL one: the assessed Evidence sentence is the
+        # five-fragment one (current base, usage, target, delta, notes) and the slice decomposition
+        # ran. A stub record would make the whole-record blob sweep below nearly empty.
+        $piiRow = @($realAssessed | Where-Object { $_.Name -eq 'Zzyzx Quibblewocket' })[0]
+        "$($piiRow.Evidence)" | Should -BeLike '*Current base*'
+        "$($piiRow.Evidence)" | Should -BeLike '*base delta*'
+        @($piiRow.Slices).Count | Should -BeGreaterThan 0 -Because 'the blob sweep must cover a populated Slices array, not an empty one'
 
         # Full-page grep-negative, TargetLicense included.
         $r.Demo | Should -Not -BeLike '*Zzyzx Quibblewocket*'
@@ -1270,10 +1357,12 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab share-safe demo (
 
         # And specifically inside the anonymized TargetLicense.Users payload, Evidence scanned.
         $demoPlan = ([regex]::Match($r.Demo, 'const REMPLAN\s*=\s*(\{.*\});').Groups[1].Value | ConvertFrom-Json)
-        @($demoPlan.TargetLicense.Users).Count | Should -BeGreaterThan 0
-        foreach ($u in @($demoPlan.TargetLicense.Users)) {
+        $demoAssessed = @($demoPlan.TargetLicense.Users | Where-Object { $_.Population -eq 'Assessed' })
+        @($demoAssessed).Count | Should -Be @($realAssessed).Count -Because 'anonymized, never dropped'
+        foreach ($u in $demoAssessed) {
             $u.Name              | Should -Not -Be 'Zzyzx Quibblewocket'
             "$($u.UPN)"          | Should -Not -BeLike '*zzyzx.quibblewocket*'
+            "$($u.UPN)"          | Should -BeLike '*@redacted.local'
             "$($u.Dept)"         | Should -Not -Be 'Uranium Enrichment Skunkworks'
             "$($u.Evidence)"     | Should -Not -BeLike '*Zzyzx*'
             "$($u.Evidence)"     | Should -Not -BeLike '*Quibblewocket*'
@@ -1290,21 +1379,68 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab share-safe demo (
         }
     }
 
+    It 'Never ships the identity of a cohort record nothing renders -- on EITHER file' {
+        # The trim's own guard, and the reason the sweep above had to move to an assessed row.
+        # renderRightsizing filters on Population === 'Assessed' before it builds a row, and no
+        # other surface reads the cohort, so the Excluded/NotAssessed records' Name/UPN/Dept have no
+        # consumer anywhere. They are removed at the serialization choke point -- which makes the
+        # REAL file's guarantee here STRONGER than the demo file's: the demo one rewrites identity,
+        # this one never emits it. Distinct sentinels from the assessed row, so a fixture mix-up
+        # cannot make this pass by accident.
+        $folder = New-RsPlantedPiiFixtureRun -Folder (Join-Path $TestDrive 'rs-trim')
+        $r = Invoke-RendererDemo -Folder $folder -TenantName 'Contoso & Co'
+        foreach ($which in @('Real', 'Demo')) {
+            $r[$which] | Should -Not -BeLike '*Vorpal Snicklefritz*' -Because "the excluded row's identity must not reach the $which file at all"
+            $r[$which] | Should -Not -BeLike '*vorpal.snicklefritz*'
+            $r[$which] | Should -Not -BeLike '*planted-excluded-example.test*'
+            $r[$which] | Should -Not -BeLike '*Deep Sea Yodelling Faculty*'
+
+            $plan = ([regex]::Match($r[$which], 'const REMPLAN\s*=\s*(\{.*\});').Groups[1].Value | ConvertFrom-Json)
+            $nonAssessed = @($plan.TargetLicense.Users | Where-Object { $_.Population -ne 'Assessed' })
+            @($nonAssessed).Count | Should -BeGreaterThan 0 -Because "the fixture's disabled row must reach the $which cohort as a record, or this test proves nothing"
+            foreach ($u in $nonAssessed) {
+                "$($u.Name)" | Should -BeNullOrEmpty
+                "$($u.UPN)"  | Should -BeNullOrEmpty
+                "$($u.Dept)" | Should -BeNullOrEmpty
+                # BLANKED, NOT REMOVED: the record still carries what the cohort counts and the
+                # reason buckets are built from, and the field NAMES still exist for the allow-list
+                # sweep above to see. Dropping the record would trade one blind spot for another.
+                $u.PSObject.Properties.Name | Should -Contain 'Name'
+                $u.PSObject.Properties.Name | Should -Contain 'UPN'
+                "$($u.Population)"      | Should -Not -BeNullOrEmpty
+                "$($u.ExclusionReason)" | Should -Not -BeNullOrEmpty
+            }
+            # ... and the aggregate the excluded row feeds is untouched by the trim.
+            [int]$plan.TargetLicense.ExcludedCount | Should -BeGreaterThan 0
+        }
+        # Positive control on the SAME run: the assessed row's identity is still on the real file,
+        # so the negatives above are about the trim and not about a renderer that emitted nothing.
+        $r.Real | Should -BeLike '*Zzyzx Quibblewocket*'
+    }
+
     It 'Gives a user appearing in both a package and the right-sizing tab ONE consistent fake identity' {
-        # The single PII-fixture user is both packaged (DISABLED_ACCOUNT) and present in
-        # TargetLicense.Users, so the shared name/dept maps must map it to the same fake
-        # name in both places (not two different characters). Two identities for one person
-        # would double them in any demo walkthrough that reads both surfaces.
-        $folder = New-DemoPiiFixtureRun -Folder (Join-Path $TestDrive 'rs-consistent')
+        # KEYED ON AN ASSESSED RECORD: a non-assessed one carries no identity to be consistent
+        # about after the trim, so this pin has to be about the population that keeps one. The
+        # fixture's assessed row is packaged (E3_TO_E1) as well as present in TargetLicense.Users,
+        # so the shared name/dept maps must map it to the same fake name in both places. Two
+        # identities for one person would double them in any demo walkthrough reading both surfaces.
+        $folder = New-RsPlantedPiiFixtureRun -Folder (Join-Path $TestDrive 'rs-consistent')
         $r = Invoke-RendererDemo -Folder $folder
         $demoPlan = ([regex]::Match($r.Demo, 'const REMPLAN\s*=\s*(\{.*\});').Groups[1].Value | ConvertFrom-Json)
-        $pkgUser = $demoPlan.Phases | ForEach-Object { $_.Packages } |
+        $pkgUsers = @($demoPlan.Phases | ForEach-Object { $_.Packages } |
             Where-Object { @($_.Tags) -notcontains 'UNASSIGNED_POOL' } |
-            ForEach-Object { $_.Users } | Select-Object -First 1
-        $tlUser = @($demoPlan.TargetLicense.Users) | Select-Object -First 1
-        $pkgUser.Name | Should -Not -BeNullOrEmpty
-        $tlUser.Name  | Should -Be $pkgUser.Name
-        $tlUser.UPN   | Should -Be $pkgUser.UPN -Because 'the UPN is derived from the same character name, so a shared identity shares both fields'
+            ForEach-Object { $_.Users })
+        $tlAssessed = @($demoPlan.TargetLicense.Users | Where-Object { $_.Population -eq 'Assessed' })
+        @($tlAssessed).Count | Should -BeGreaterThan 0
+        $tlUser = $tlAssessed[0]
+        $tlUser.Name | Should -Not -BeNullOrEmpty
+        # The SAME person on the package side -- matched by the anonymized UPN, because the two
+        # surfaces sort independently and a positional [0] on both would be a coincidence, not a
+        # contract. Its existence is the assertion: a second character for the same human would
+        # leave the cohort's UPN with no package counterpart at all.
+        $pkgUser = @($pkgUsers | Where-Object { "$($_.UPN)" -eq "$($tlUser.UPN)" })
+        @($pkgUser).Count | Should -Be 1 -Because 'the packaged assessed user shares ONE fake identity across both surfaces'
+        $pkgUser[0].Name | Should -Be $tlUser.Name
     }
 }
 
@@ -1712,15 +1848,25 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab aggregate' {
         [int]$script:tlCohort.CorrectlySizedCount | Should -BeGreaterThan 0
         $held = @($script:tlCohort.MixRows | Where-Object { [int]$_.MoverCount -eq 0 })
         @($held).Count | Should -BeGreaterThan 1 -Because 'the blocked rung and the validated rung are the same shape -- that is the defect'
-        # ... and the four states really do partition the assessed population.
+        # ... and the FIVE states really do partition the assessed population. DependencyHeldCount is
+        # 0 on this fixture, and it is summed anyway: a term left out of a partition check is only
+        # correct by accident, and this one was (the comment said "four states" while the renderer's
+        # own header said five). A price-guarded row is deliberately NOT a sixth term -- it is a
+        # CANDIDATE whose delta was reverted, so MixRows already counts it under $movers.
         $movers = 0; foreach ($r in @($script:tlCohort.MixRows)) { $movers += [int]$r.MoverCount }
         ($movers + [int]$script:tlCohort.CorrectlySizedCount + [int]$script:tlCohort.BlockedCount +
+            [int]$script:tlCohort.DependencyHeldCount +
             [int]$script:tlCohort.OffsetByComplianceCount) | Should -Be ([int]$script:tlCohort.AssessedCount)
         # RENDER: both cohort lines exist, read off the payload counts, and are SPLICED.
         $script:rsFn | Should -Match 'tl\.BlockedCount'
         $script:rsFn | Should -Match 'tl\.OffsetByComplianceCount'
-        $script:rsFn | Should -Match 'withheld by a safety floor'
+        $script:rsFn | Should -Match 'were held at the base they hold '
         $script:rsFn | Should -Match 'not cost-effective once the compliance add-ons'
+        # The blocked line's causes are now COUNTED from the cohort, so the old fixed clause must be
+        # gone -- it named a safety floor as the reason for every held account, which on the
+        # reference run described 1 of 505 and misdescribed the other 504 (see the item-1 Describe).
+        $script:rsFn | Should -Not -Match 'withheld by a safety floor'
+        $script:rsFn | Should -Not -Match '(?i)usage-supported lower rung'
         $script:rsFn | Should -Match "if \(bl > 0\)"
         $script:rsFn | Should -Match "if \(ob > 0\)"
         # the candidate total is on the page too, so a reader can add the four up
@@ -1728,6 +1874,31 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab aggregate' {
         $script:rsFn | Should -Match 'rsMoverTotal \+= rsMovers'
         # the blocked line must never read as an endorsement of the held license
         $script:rsFn | Should -Not -Match 'blocked user\(s\) (are|were) correctly'
+    }
+
+    It 'Keeps Blocked rows out of the mover cohort entirely: no axis moves, no delta booked (item 5)' {
+        # THE UNSTATED ASSUMPTION the whole cohort arithmetic rests on. The tab presents "candidates"
+        # and "held" as disjoint populations that sum to AssessedCount, and it computes the mover
+        # side from the three target-vs-current axes while computing the held side from Blocked --
+        # two independent reads of the same rows. If a blocked row ever moved an axis it would be
+        # counted in BOTH, and if it carried a non-zero delta the MixRows delta column (which sums
+        # every row's own DeltaBaseAnnualEUR) would book a saving for a change the model refused to
+        # make. Build-TargetLicenseModel returns from its Blocked branch before touching any of the
+        # four fields, so this holds BY CONSTRUCTION today -- which is exactly why nothing was
+        # asserting it, and why a later edit to that branch could break the page's arithmetic
+        # silently. Verified against the reference run (505 blocked rows, 0 violations).
+        $blocked = @($script:tlCohort.Users | Where-Object { $_.Blocked })
+        @($blocked).Count | Should -BeGreaterThan 0 -Because 'the cohort fixture carries a litigation-hold row -- without one this pin is vacuous'
+        foreach ($u in $blocked) {
+            "$($u.TargetBaseSku)" | Should -Be "$($u.CurrentBaseSku)" -Because 'a held row that moved its partnumber would be counted as a candidate AND as held'
+            "$($u.TargetTier)"    | Should -Be "$($u.CurrentTier)"
+            "$($u.TargetTeams)"   | Should -Be "$($u.CurrentTeams)"
+            [double]$u.DeltaBaseAnnualEUR | Should -Be 0 -Because 'the delta column sums every row, so a held row with a delta books a saving for a change that was refused'
+        }
+        # ... and the mover count really is computed from those axes, not from a flag that could
+        # drift away from them.
+        $script:rsFn | Should -Match 'MixRows'
+        $script:rsFn | Should -Match 'r\.MoverCount'
     }
 
     It 'Never presents a held-at-current rung as a model-endorsed target' {
@@ -1858,6 +2029,7 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab drill-down' {
         $script:moveFnDd  = [regex]::Match($script:htmlDd, 'function rsIsTargetMove\([\s\S]*?\n\}').Value
         $script:teamsFnDd = [regex]::Match($script:htmlDd, 'function rsTeamsProse\([\s\S]*?\n\}').Value
         $script:tierFnDd  = [regex]::Match($script:htmlDd, 'function rsTierProse\([\s\S]*?\n\}').Value
+        $script:codeFnDd  = [regex]::Match($script:htmlDd, 'function rsBlockCodeProse\([\s\S]*?\n\}').Value
         $md = [regex]::Match($script:htmlDd, 'const REMPLAN\s*=\s*(\{.*\});')
         $script:tlDd = ($md.Groups[1].Value | ConvertFrom-Json).TargetLicense
     }
@@ -1924,8 +2096,13 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab drill-down' {
         $script:chipFnDd  | Should -BeLike '*held for review*'
         $script:modalFnDd | Should -BeLike '*BlockCodes*'
         $script:modalFnDd | Should -BeLike '*FloorTier*'
-        # EVERY code, not just the first/last one (E2) -- the join is the pin.
-        $script:modalFnDd | Should -Match "codes\.join\(', '\)"
+        # EVERY code, not just the first/last one (E2) -- the join is the pin. The joined values are
+        # rsBlockCodeProse OUTPUT, not the raw tokens: the fold used to print "HOLD_OR_ARCHIVE,
+        # MAILBOX_QUOTA" verbatim at a customer, and a model-internal token is not a finding anyone
+        # can act on. De-duplicated because two unrecognised codes share the generic clause.
+        $script:modalFnDd | Should -Match 'rsCodeProse\.join'
+        $script:modalFnDd | Should -Match 'rsBlockCodeProse\(c\)'
+        $script:modalFnDd | Should -Not -Match "escHtml\(codes\.join"
         $script:modalFnDd | Should -Match 'asArray\(u\.BlockCodes\)'
         # ... and an EMPTY code list is never turned into a clean bill. "Reason can be non-empty
         # on a no-change row" is the T2b contract's other half: the block simply does not render.
@@ -2036,13 +2213,35 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab drill-down' {
         # included -- they emit customer prose and were outside the earlier sweep entirely.
         $script:teamsFnDd | Should -Not -BeNullOrEmpty
         $script:tierFnDd  | Should -Not -BeNullOrEmpty
-        foreach ($fn in @($script:modalFnDd, $script:chipFnDd, $script:moveFnDd, $script:teamsFnDd, $script:tierFnDd)) {
+        $script:codeFnDd  | Should -Not -BeNullOrEmpty
+        foreach ($fn in @($script:modalFnDd, $script:chipFnDd, $script:moveFnDd, $script:teamsFnDd, $script:tierFnDd, $script:codeFnDd)) {
             $fn | Should -Not -Match '[^\x00-\x7F]'
             $fn | Should -Not -Match '(?i)recommend'
             $fn | Should -Not -Match '(?i)licence'
             $fn | Should -Not -Match '(?i)\bdowngrade to\b'
             $fn | Should -Not -Match '(?i)\byou should\b'
         }
+    }
+
+    It 'Turns every accuracy-fold code into customer prose through ONE total mapper (item 8)' {
+        # Same contract as rsTeamsProse / rsTierProse, and it exists for the same reason: two
+        # surfaces state these causes now (the blocked-cohort summary and this fold), and a second
+        # copy of the vocabulary is the drift a shared mapper prevents.
+        ([regex]::Matches($script:htmlDd, 'function rsBlockCodeProse\(')).Count | Should -Be 1
+        # TOTAL: an unrecognised code returns a generic CLAUSE, never the token. Pinned as the
+        # fallback EXPRESSION -- a literal grep for the phrase would pass with no fallback wired.
+        $script:codeFnDd | Should -Match "hasOwnProperty\.call\(m, k\) \? m\[k\] : 'a condition was recorded"
+        # Every code the model can emit has an entry: a code that falls through to the generic
+        # clause is a code whose real cause the reader never learns. Kept in lockstep with
+        # Get-TargetLicenseBlockers' own $codes.Add sites in modules/TargetLicense.psm1.
+        foreach ($code in @('UNMEASURED_SOURCE', 'HOLD_OR_ARCHIVE', 'MAILBOX_QUOTA',
+                            'TEAMS_ADDON_DEPENDENCY', 'VDI_OR_CLOUD_PC', 'TEAMS_DESKTOP_CLIENT',
+                            'INTUNE_ENTITLEMENT', 'RISK_CA_P2')) {
+            $script:codeFnDd | Should -Match "'$code':" -Because "$code is emitted by modules/TargetLicense.psm1 and would otherwise reach the reader as the generic clause"
+        }
+        # The returns are CLAUSES, so a caller can write "N held because " + prose and get a
+        # sentence -- and they are literals, which is why both call sites splice them unescaped.
+        $script:codeFnDd | Should -Not -Match '(?i)\breturn c\b|return String\(c'
     }
 
     It 'Guards missing fields the same way in the table as in the modal (no literal "undefined" on a card)' {
@@ -2072,13 +2271,21 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab drill-down' {
         $script:modalFnDd | Should -Match "rsTierProse\(u\.FloorTier\) \|\| 'the base it holds today'"
     }
 
-    It 'Branches the dormant advisory line on whether Users is present at all (m5)' {
+    It 'Branches the advisory line on whether Users is present at all (m5)' {
         # Two different facts, and conflating them reports a measurement gap as a finding:
         # the key ABSENT means the payload does not carry per-user rows; the key PRESENT with no
         # assessed row means the cohort really is empty.
+        #
+        # The third assertion here used to be `'Users' in tl|tl\.Users`, which is not a pin at all:
+        # this renderer reads tl.Users unconditionally a few lines further down, so the alternation
+        # matched whether or not the branch existed. What actually carries the contract is the
+        # hasOwnProperty test (the ONLY way to tell an absent key from an empty array) and BOTH
+        # sentences being present with rsHasUsers selecting between them. Runtime proof that they
+        # really do differ is in the drill-down runtime Describe below.
+        $script:rsFnDd | Should -Match "rsHasUsers = !!\(tl && Object\.prototype\.hasOwnProperty\.call\(tl, 'Users'\)\)"
+        $script:rsFnDd | Should -Match '\(rsHasUsers\s*\r?\n?\s*\?'
+        $script:rsFnDd | Should -Match 'No assessed account reached the per-user view this run'
         $script:rsFnDd | Should -Match 'not carried in the report payload'
-        $script:rsFnDd | Should -Match 'rsHasUsers'
-        $script:rsFnDd | Should -Match "'Users' in tl|tl\.Users"
     }
 
     It 'Resets _rsUsers at the top of the renderer (m6)' {
@@ -2120,6 +2327,7 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing drill-down runtime (n
             (Get-JsFn $html 'function fmtEur\(n\) \{[\s\S]*?\n\}' 'fmtEur'),
             (Get-JsFn $html 'function rsTeamsProse\([\s\S]*?\n\}' 'rsTeamsProse'),
             (Get-JsFn $html 'function rsTierProse\([\s\S]*?\n\}' 'rsTierProse'),
+            (Get-JsFn $html 'function rsBlockCodeProse\([\s\S]*?\n\}' 'rsBlockCodeProse'),
             (Get-JsFn $html 'function rsIsTargetMove\([\s\S]*?\n\}' 'rsIsTargetMove'),
             (Get-JsFn $html 'function rsBucketChip\([\s\S]*?\n\}' 'rsBucketChip'),
             (Get-JsFn $html 'function showRightsizingUserModal\([\s\S]*?\n\}' 'showRightsizingUserModal'),
@@ -2181,8 +2389,13 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing drill-down runtime (n
             (New-TlUser @{ Name = 'Zzz NotAssessed'; UPN = 'zzz@contoso.com'; Population = 'NotAssessed' })
         )
 
+        # $UsersOverride / $BlockedCountOverride drive the item-1 blocked-cause cohorts (a cohort
+        # whose only cause is a data gap must not be told it tripped a safety floor), and
+        # -EmptyUsers produces the shape the m5 branch distinguishes from an ABSENT key: Users
+        # present, cohort genuinely empty. Every one of those is a payload the aggregate fixtures
+        # cannot produce, which is why they are built here rather than from a CSV.
         function script:New-TlPayload {
-            param([bool]$WithUsers)
+            param([bool]$WithUsers, $UsersOverride, $BlockedCountOverride, [switch]$EmptyUsers)
             $tl = [ordered]@{
                 MoneyBasis = 'BaseLicenseOnly'; AssessedCount = 5; ExcludedCount = 0; NotAssessedCount = 1
                 CurrentBaseAnnualEUR = 1000; TargetBaseAnnualEUR = 686; OpportunityAnnualEUR = 314
@@ -2195,21 +2408,28 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing drill-down runtime (n
                 ExcludedBuckets = @(); NotAssessedBuckets = @()
                 ConsolidationLine = ''; FamilyLine = ''; Disclaimer = 'Base license only.'
             }
-            if ($WithUsers) { $tl['Users'] = $script:tlUsers }
+            if ($null -ne $BlockedCountOverride) { $tl['BlockedCount'] = [int]$BlockedCountOverride }
+            if ($WithUsers) {
+                if ($EmptyUsers)                    { $tl['Users'] = @() }
+                elseif ($null -ne $UsersOverride)   { $tl['Users'] = @($UsersOverride) }
+                else                                { $tl['Users'] = $script:tlUsers }
+            }
             return (ConvertTo-Json @{ TargetLicense = $tl } -Depth 8 -Compress)
         }
 
         # Runs the lifted functions in node with a stub DOM; returns the mounted innerHTML of
         # the panel plus one modal per requested index, split on unmistakable markers.
         function script:Invoke-RsHarness {
-            param([bool]$WithUsers, [int[]]$ModalIndexes = @())
+            param([bool]$WithUsers, [int[]]$ModalIndexes = @(), $UsersOverride, $BlockedCountOverride, [switch]$EmptyUsers)
+            $payloadJson = New-TlPayload -WithUsers $WithUsers -UsersOverride $UsersOverride `
+                                         -BlockedCountOverride $BlockedCountOverride -EmptyUsers:$EmptyUsers
             $js = @"
 var __el = {};
 function __get(id) { if (!__el[id]) { __el[id] = { innerHTML: '', classList: { add: function(){}, remove: function(){} } }; } return __el[id]; }
 var document = { getElementById: __get };
 var _rsUsers = [];
 $fns
-var REMPLAN = $(New-TlPayload -WithUsers $WithUsers);
+var REMPLAN = $payloadJson;
 renderRightsizing();
 console.log('%%PANEL%%');
 console.log(__get('rightsizing').innerHTML);
@@ -2233,6 +2453,33 @@ console.log(__get('rightsizing').innerHTML);
 
         $script:rsRt = Invoke-RsHarness -WithUsers $true -ModalIndexes @(0, 1, 2, 3, 4)
         $script:rsRtEmpty = Invoke-RsHarness -WithUsers $false
+        # Users PRESENT, cohort genuinely EMPTY -- the other half of the m5 branch, which had no
+        # runtime coverage at all and whose source pin matched a substring the renderer contains
+        # for unrelated reasons.
+        $script:rsRtEmptyCohort = Invoke-RsHarness -WithUsers $true -EmptyUsers
+
+        # ---- item-1 blocked-cause cohorts ------------------------------------------------------
+        # A cohort whose ONLY cause is the RC2 data gap. The pre-fix line told all of these
+        # accounts a safety floor had withheld a "usage-supported lower rung" -- two false claims
+        # in one sentence, since the usage the target depends on is exactly what was not measured.
+        $script:tlUnmeasuredOnly = @(
+            (New-TlUser @{ Name = 'Aaa Unmeasured'; UPN = 'aaa@contoso.com'; Blocked = $true
+                           BlockCodes = @('UNMEASURED_SOURCE'); FloorTier = 'E3'; Confidence = 'Review' })
+            (New-TlUser @{ Name = 'Bbb Unmeasured'; UPN = 'bbb@contoso.com'; Blocked = $true
+                           BlockCodes = @('UNMEASURED_SOURCE', 'TEAMS_DESKTOP_CLIENT'); FloorTier = 'E3'; Confidence = 'Review' })
+        )
+        # Both causes present, INCLUDING a row that carries both at once -- the bucket that must be
+        # stated exactly once rather than counted under each cause it satisfies.
+        $script:tlMixedCause = @(
+            (New-TlUser @{ Name = 'Aaa Unmeasured'; UPN = 'aaa@contoso.com'; Blocked = $true
+                           BlockCodes = @('UNMEASURED_SOURCE'); FloorTier = 'E3'; Confidence = 'Review' })
+            (New-TlUser @{ Name = 'Bbb Floor'; UPN = 'bbb@contoso.com'; Blocked = $true
+                           BlockCodes = @('HOLD_OR_ARCHIVE'); FloorTier = 'E3'; Confidence = 'Review' })
+            (New-TlUser @{ Name = 'Ccc Both'; UPN = 'ccc@contoso.com'; Blocked = $true
+                           BlockCodes = @('UNMEASURED_SOURCE', 'MAILBOX_QUOTA'); FloorTier = 'E3'; Confidence = 'Review' })
+        )
+        $script:rsRtUnmeasured = Invoke-RsHarness -WithUsers $true -UsersOverride $script:tlUnmeasuredOnly -BlockedCountOverride 2
+        $script:rsRtMixedCause = Invoke-RsHarness -WithUsers $true -UsersOverride $script:tlMixedCause -BlockedCountOverride 3
     }
 
     It 'Renders one row per ASSESSED user, sorted, index-addressed, and drops every other population' {
@@ -2282,11 +2529,17 @@ console.log(__get('rightsizing').innerHTML);
         $script:rsRt['MODAL1'] | Should -Not -Match 'WithTeams|NoTeams'
     }
 
-    It 'Holds a blocked row visibly: chip, EVERY firing code, and the lowest supported base' {
+    It 'Holds a blocked row visibly: chip, EVERY firing code as prose, and the lowest supported base' {
         $m2 = $script:rsRt['MODAL2']
         $m2 | Should -BeLike '*held for review*'
         $m2 | Should -BeLike '*Held by*'
-        $m2 | Should -BeLike '*HOLD_OR_ARCHIVE, MAILBOX_QUOTA*'
+        # EVERY firing code, each rendered through rsBlockCodeProse. This row carries two, so the
+        # join is exercised as well as the mapping.
+        $m2 | Should -BeLike '*a litigation hold or an active archive mailbox is present*'
+        $m2 | Should -BeLike '*the mailbox is larger than the lower base can hold*'
+        # ... and the model's own tokens do not reach the customer. This modal printed them
+        # verbatim before item 8: "HOLD_OR_ARCHIVE, MAILBOX_QUOTA" is not a finding anyone can act on.
+        $m2 | Should -Not -Match 'HOLD_OR_ARCHIVE|MAILBOX_QUOTA|UNMEASURED_SOURCE'
         $m2 | Should -BeLike '*lowest base still supported: E3*'
         $m2 | Should -BeLike '*litigation hold present*'
     }
@@ -2298,7 +2551,10 @@ console.log(__get('rightsizing').innerHTML);
         $m4 | Should -BeLike '*held by dependency*'
         $m4 | Should -Not -BeLike '*validated*'
         $m4 | Should -Not -BeLike '*confidence: Review*'
-        $m4 | Should -BeLike '*TEAMS_ADDON_DEPENDENCY*'
+        # The disclosure code is STATED (an empty fold would be the real regression here) -- as
+        # prose, never as the token, same contract as the blocked row above.
+        $m4 | Should -BeLike '*a held Teams-dependent add-on requires the Teams entitlement*'
+        $m4 | Should -Not -Match 'TEAMS_ADDON_DEPENDENCY'
         # CASE-SENSITIVE and markup-anchored: -BeLike/-Match are case-insensitive here, and the
         # chip text "held by dependency" would satisfy a loose '*Held by*' ban on the very row
         # whose chip it is.
@@ -2331,6 +2587,66 @@ console.log(__get('rightsizing').innerHTML);
         $panel | Should -BeLike '*Ideal target mix*'
         $panel | Should -BeLike '*Base license only.*'
     }
+
+    It 'Tells a PRESENT-but-empty cohort apart from an ABSENT one at runtime (m5)' {
+        # The m5 branch's whole job is that these two payloads produce DIFFERENT sentences, and
+        # until now only one of them was ever executed -- the source pin for the other matched
+        # 'tl.Users', a substring the renderer contains for unrelated reasons, so a renderer that
+        # collapsed both facts into one sentence would still have passed.
+        $panel = $script:rsRtEmptyCohort['PANEL']
+        $panel | Should -BeLike '*Per-user targets*'
+        $panel | Should -BeLike '*No assessed account reached the per-user view this run*'
+        $panel | Should -Not -BeLike '*not carried in the report payload*' -Because 'the key IS present -- claiming otherwise reports a real empty cohort as a payload gap'
+        $panel | Should -Not -BeLike '*data-tl=*'
+        # ... and the ABSENT payload says the opposite thing, on the same renderer.
+        $script:rsRtEmpty['PANEL'] | Should -Not -BeLike '*No assessed account reached the per-user view this run*'
+    }
+
+    It 'Names ONLY the causes the held cohort actually contains -- never a floor nobody tripped (item 1)' {
+        # THE DEFECT, measured on the reference run: BlockCodes split 504 UNMEASURED_SOURCE /
+        # 1 HOLD_OR_ARCHIVE / 0 MAILBOX_QUOTA, under a sentence that named "a litigation hold, an
+        # active archive or a mailbox-size floor" as the reason for all 505 -- and called the
+        # withheld rung "usage-supported" for the 504 whose usage is precisely what went unmeasured.
+        $panel = $script:rsRtUnmeasured['PANEL']
+        $panel | Should -Match '2 assessed user\(s\) were held at the base they hold today'
+        $panel | Should -Match '2 because the usage data the lower base depends on was not measured this run'
+        # The three floor causes have ZERO members in this cohort, so none of them may be named.
+        $panel | Should -Not -Match '(?i)litigation hold'
+        $panel | Should -Not -Match '(?i)active archive'
+        $panel | Should -Not -Match '(?i)larger than the lower base'
+        $panel | Should -Not -Match '(?i)safety floor'
+        # ... and the inverted claim is gone with it.
+        $panel | Should -Not -Match '(?i)usage-supported'
+        # Raw tokens never reach the page, here or anywhere.
+        $panel | Should -Not -Match 'UNMEASURED_SOURCE|HOLD_OR_ARCHIVE|MAILBOX_QUOTA|TEAMS_DESKTOP_CLIENT'
+    }
+
+    It 'Splits the held cohort by real cause, counting a row that carries both exactly once' {
+        $panel = $script:rsRtMixedCause['PANEL']
+        $panel | Should -Match '3 assessed user\(s\) were held at the base they hold today'
+        # One per bucket -- 1 data gap, 1 floor, 1 both -- and the both-row states both clauses
+        # itself rather than saying "both", which would be undefined if it were the only bucket.
+        $panel | Should -Match '1 because the usage data the lower base depends on was not measured this run'
+        $panel | Should -Match '1 because a litigation hold or an active archive mailbox is present'
+        $panel | Should -Match '1 because the usage data the lower base depends on was not measured this run and the mailbox is larger than the lower base can hold'
+        # The bucket counts must add to the cohort: a row counted under each cause it satisfies
+        # would make the parts sum to 4 out of 3.
+        ([regex]::Matches($panel, '\d+ because ')).Count | Should -Be 3
+        # The floor clause names the floor THIS cohort tripped and not the other one: no row here
+        # carries HOLD_OR_ARCHIVE and MAILBOX_QUOTA together, so they never appear in one clause.
+        $panel | Should -Not -Match 'is present, or the mailbox is larger'
+        $panel | Should -Not -Match 'UNMEASURED_SOURCE|HOLD_OR_ARCHIVE|MAILBOX_QUOTA'
+    }
+
+    It 'States the held count without inventing causes when the payload carries no cohort to count' {
+        # Users absent -> every counter is 0 -> the breakdown is withheld rather than guessed.
+        # BlockedCount still comes off the aggregate, so the COUNT is still reported: the honest
+        # output is "N were held", not silence and not a cause the payload cannot support.
+        $panel = $script:rsRtEmpty['PANEL']
+        $panel | Should -Match '1 assessed user\(s\) were held at the base they hold today'
+        $panel | Should -Not -Match '(?i) because '
+        $panel | Should -Not -Match '(?i)litigation hold'
+    }
 }
 
 # ---- T3 Task 27: RUNTIME proof of the ?demo=1 client path over the new tab -------------
@@ -2356,6 +2672,7 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing under the ?demo=1 cli
             (Get-DemoJsFn $htmlDemoRt 'function fmtEur\(n\) \{[\s\S]*?\n\}' 'fmtEur'),
             (Get-DemoJsFn $htmlDemoRt 'function rsTeamsProse\([\s\S]*?\n\}' 'rsTeamsProse'),
             (Get-DemoJsFn $htmlDemoRt 'function rsTierProse\([\s\S]*?\n\}' 'rsTierProse'),
+            (Get-DemoJsFn $htmlDemoRt 'function rsBlockCodeProse\([\s\S]*?\n\}' 'rsBlockCodeProse'),
             (Get-DemoJsFn $htmlDemoRt 'function rsIsTargetMove\([\s\S]*?\n\}' 'rsIsTargetMove'),
             (Get-DemoJsFn $htmlDemoRt 'function rsBucketChip\([\s\S]*?\n\}' 'rsBucketChip'),
             (Get-DemoJsFn $htmlDemoRt 'function renderRightsizing\(\)[\s\S]*?\n\}' 'renderRightsizing'),
@@ -2482,18 +2799,23 @@ console.log(JSON.stringify({ pkg: REMPLAN.Phases[0].Packages[0].Users[0], tl: RE
 }
 
 # ---- Post-processor UTF-8 BOM guard ---------------------------------------------------
-# All four post-processors carry `#Requires -Version 7.0` AND em-dash/euro characters in
+# All FIVE post-processors carry `#Requires -Version 7.0` AND em-dash/euro characters in
 # their customer-facing strings. Without a BOM, Windows PowerShell 5.1 reads those bytes as
 # ANSI, and a cp1252 quote byte inside an em-dash shatters parsing BEFORE the #Requires line
 # can produce its clear "needs PowerShell 7" message -- the user gets a parser error instead.
 # The BOM is therefore load-bearing, invisible in every diff, and trivially lost to any tool
 # that rewrites a file as UTF-8-without-BOM (which most editors and scripts default to).
+#
+# M365-RemediationDoc.ps1 was missing from this list while carrying the identical exposure
+# (verified: it has the #Requires line, non-ASCII string bytes, and the BOM). A guard that
+# covers four of the five files leaves the fifth exactly as unprotected as if no guard existed.
 Describe 'Post-processors keep their UTF-8 BOM (PowerShell 5.1 fails fast, not cryptically)' {
     It 'Starts <Name> with the EF BB BF byte-order mark' -ForEach @(
         @{ Name = 'M365-Heatmap.ps1' }
         @{ Name = 'M365-SummaryXLS.ps1' }
         @{ Name = 'M365-AssessmentDoc.ps1' }
         @{ Name = 'M365-RemediationPlan.ps1' }
+        @{ Name = 'M365-RemediationDoc.ps1' }
     ) {
         $path = Join-Path (Split-Path -Parent $PSCommandPath) "..\$Name"
         Test-Path -LiteralPath $path | Should -BeTrue -Because "$Name must exist to be guarded"
