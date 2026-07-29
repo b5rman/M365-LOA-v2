@@ -148,7 +148,6 @@ function Resolve-CurrentBaseSku {
     $bases = @()
     foreach ($held in $AssignedSkus) {
         $h = ([string]$held).Trim()
-        if (-not $h) { continue }
         $canon = Resolve-SkuCanonical -Held $h -SkuData $SkuData
         $cls = Get-TlBaseClassification -Held $h -Canonical $canon -SkuData $SkuData
         if (-not $cls.IsBase) { continue }
@@ -573,8 +572,12 @@ function Resolve-TargetBaseSku {
 # exists to prevent. Classification is Get-TlBaseClassification's, so the held-spelling gates it
 # carries hold here too: an Unattended-License E3 is NOT base-class and correctly surfaces as a
 # retained entitlement rather than vanishing into the target base it happens to alias to.
-# De-duplicated, order preserved, target base always element 0. Partnumbers, not friendly names --
-# T2b resolves display naming at render time (Resolve-SkuFriendlyName), so this stays the raw list.
+# De-duplicated, order preserved. Element 0 is the target base WHENEVER THERE IS ONE -- not
+# unconditionally: Resolve-TargetBaseSku's default arm passes $CurrentCanonical straight through, so
+# a NoBase user yields an empty TargetBaseSku, the seeding guard below skips it, and the first
+# retained add-on lands at element 0 instead. T2b must not treat element 0 as always the base.
+# Partnumbers, not friendly names -- T2b resolves display naming at render time
+# (Resolve-SkuFriendlyName), so this stays the raw list.
 function Get-TargetStackDisplay {
     param([string]$TargetBaseSku, [string[]]$AssignedSkus, $SkuData)
     $stack = [System.Collections.Generic.List[string]]::new()
@@ -587,7 +590,11 @@ function Get-TargetStackDisplay {
         if ($cls.IsBase) { continue }             # base classes are folded into TargetBaseSku
         if (-not $stack.Contains($h)) { [void]$stack.Add($h) }
     }
-    return [string[]]$stack.ToArray()
+    # Leading comma: without it the pipeline unrolls a 1-element stack (the base-only user, the
+    # commonest shape) to a bare [string] and a 0-element stack to $null. Repo idiom -- see
+    # Helpers.psm1 Get-AvailableDataTokens, whose missing comma once string-concatenated the token
+    # array and silently skipped 29 scenarios in a live run.
+    return ,[string[]]$stack.ToArray()
 }
 
 Export-ModuleMember -Function @()

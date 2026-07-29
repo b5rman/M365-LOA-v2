@@ -801,7 +801,7 @@ Describe 'Get-TargetStackDisplay' {
     It 'returns the target base plus non-base retained add-ons, de-duplicated' {
         InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
             param($Sku)
-            $s = @(Get-TargetStackDisplay -TargetBaseSku 'STANDARDPACK' -AssignedSkus @('SPE_E3','VISIOCLIENT','Microsoft_365_Copilot') -SkuData $Sku)
+            $s = Get-TargetStackDisplay -TargetBaseSku 'STANDARDPACK' -AssignedSkus @('SPE_E3','VISIOCLIENT','Microsoft_365_Copilot') -SkuData $Sku
             $s[0] | Should -Be 'STANDARDPACK'
             $s   | Should -Contain 'VISIOCLIENT'
             $s   | Should -Contain 'Microsoft_365_Copilot'
@@ -811,7 +811,7 @@ Describe 'Get-TargetStackDisplay' {
     It 'excludes every base-class SKU and keeps identity suites + add-ons as retained' {
         InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
             param($Sku)
-            $s = @(Get-TargetStackDisplay -TargetBaseSku 'SPE_E3' -AssignedSkus @('SPE_E3','EMSPREMIUM','VISIOCLIENT') -SkuData $Sku)
+            $s = Get-TargetStackDisplay -TargetBaseSku 'SPE_E3' -AssignedSkus @('SPE_E3','EMSPREMIUM','VISIOCLIENT') -SkuData $Sku
             $s | Should -Contain 'EMSPREMIUM'      # identity suite: not a base class -> retained
             $s | Should -Contain 'VISIOCLIENT'
             (@($s | Where-Object { $_ -eq 'SPE_E3' })).Count | Should -Be 1   # only the target-base entry, no dup
@@ -820,7 +820,7 @@ Describe 'Get-TargetStackDisplay' {
     It 'is base-only safe (target base alone, no add-ons)' {
         InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
             param($Sku)
-            $s = @(Get-TargetStackDisplay -TargetBaseSku 'STANDARDPACK' -AssignedSkus @('STANDARDPACK') -SkuData $Sku)
+            $s = Get-TargetStackDisplay -TargetBaseSku 'STANDARDPACK' -AssignedSkus @('STANDARDPACK') -SkuData $Sku
             $s.Count | Should -Be 1
             $s[0]    | Should -Be 'STANDARDPACK'
         }
@@ -832,7 +832,7 @@ Describe 'Get-TargetStackDisplay' {
             # is dropped by the IsBase check BEFORE the Contains guard is consulted -- so that guard
             # is unexercised there (mutation-verified: deleting it leaves all three brief tests
             # green). A repeated ADD-ON is the only shape that reaches it.
-            $s = @(Get-TargetStackDisplay -TargetBaseSku 'STANDARDPACK' -AssignedSkus @('VISIOCLIENT','VISIOCLIENT') -SkuData $Sku)
+            $s = Get-TargetStackDisplay -TargetBaseSku 'STANDARDPACK' -AssignedSkus @('VISIOCLIENT','VISIOCLIENT') -SkuData $Sku
             (@($s | Where-Object { $_ -eq 'VISIOCLIENT' })).Count | Should -Be 1
             $s.Count | Should -Be 2
         }
@@ -845,9 +845,43 @@ Describe 'Get-TargetStackDisplay' {
             # separately-paid entitlement the user keeps, so it must appear as a retained add-on
             # rather than vanishing into the target base it happens to alias to.
             $unattended = 'Microsoft_365_E3_EEA_(no_Teams)_Unattended_License'
-            $s = @(Get-TargetStackDisplay -TargetBaseSku 'STANDARDPACK' -AssignedSkus @('SPE_E3', $unattended) -SkuData $Sku)
+            $s = Get-TargetStackDisplay -TargetBaseSku 'STANDARDPACK' -AssignedSkus @('SPE_E3', $unattended) -SkuData $Sku
             $s | Should -Contain $unattended
             $s | Should -Not -Contain 'SPE_E3'
+        }
+    }
+    It 'keeps [string[]] shape on a single-element stack (raw return, deliberately unwrapped)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            # Every other test in this Describe wraps the call in @(...), which re-boxes an unrolled
+            # bare [string] straight back into an array -- so none of them can see this defect. Here
+            # the return is captured RAW. A base-only user is the commonest shape, and without the
+            # leading comma on the module's return the pipeline unrolls the 1-element array to a
+            # bare [string]: .Count still reads 1 (scalars report Count 1), but [0] indexes into the
+            # STRING and yields 'S', the SKU's first character, not the SKU.
+            $raw = Get-TargetStackDisplay -TargetBaseSku 'STANDARDPACK' -AssignedSkus @('STANDARDPACK') -SkuData $Sku
+            $raw -is [string[]] | Should -BeTrue -Because 'the leading-comma return must preserve array shape for a single-element stack'
+            $raw.Count | Should -Be 1
+            $raw[0] | Should -Be 'STANDARDPACK' -Because 'an unrolled bare [string] would index to its first character instead'
+        }
+    }
+    It 'does not seed the stack with a blank target base (NoBase user)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            # Reachable in production: Resolve-TargetBaseSku's default arm returns $CurrentCanonical
+            # unchanged, so a NoBase user carries an empty TargetSku into here. A blank first element
+            # would render as an empty base row in the T2b stack.
+            $s = Get-TargetStackDisplay -TargetBaseSku '   ' -AssignedSkus @('VISIOCLIENT') -SkuData $Sku
+            $s.Count | Should -Be 1
+            $s[0] | Should -Be 'VISIOCLIENT' -Because 'the blank base must be skipped, so the first retained add-on lands at element 0'
+        }
+    }
+    It 'skips a whitespace-only entry in AssignedSkus' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $s = Get-TargetStackDisplay -TargetBaseSku 'STANDARDPACK' -AssignedSkus @('VISIOCLIENT', '   ') -SkuData $Sku
+            $s.Count | Should -Be 2
+            $s | Should -Not -Contain ''
         }
     }
 }
