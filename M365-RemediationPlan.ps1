@@ -245,13 +245,20 @@ if (-not $TenantName) {
 }
 
 # ── Load RemediationEngine and build plan ───────────────────────────────────────
+Import-Module "$PSScriptRoot\modules\Helpers.psm1" -Force
 Import-Module "$PSScriptRoot\modules\RemediationEngine.psm1" -Force
 Import-Module "$PSScriptRoot\modules\TagDisplay.psm1" -Force
 
 $actionsPath = Join-Path $PSScriptRoot 'remediation\RemediationActions.json'
 $actionData  = Import-RemediationActions -Path $actionsPath
 $config      = Get-EngagementConfig -ScriptRoot $PSScriptRoot
-$plan        = Build-RemediationPlan -UserRows $userRows -SkuRows $skuRows -ActionData $actionData -Config $config
+# ORDER IS LOAD-BEARING: Initialize-SkuData populates Helpers' module-scope SKU/price state, and the
+# engine's target-license pass prices every base SKU through it. Called BEFORE Build-RemediationPlan
+# (and with Helpers imported before RemediationEngine, above, so TargetLicense's own dependency guard
+# binds to THIS initialized instance rather than nesting a fresh empty one) -- otherwise every price
+# reads 0 and the base-licence view silently reports the tenant as costing nothing.
+$skuData     = Initialize-SkuData -ScriptRoot $PSScriptRoot -WarningAction SilentlyContinue
+$plan        = Build-RemediationPlan -UserRows $userRows -SkuRows $skuRows -ActionData $actionData -Config $config -SkuData $skuData
 
 # ── Format report date from run timestamp ───────────────────────────────────────
 # 'MMMM yyyy' (month + year only, no day) to match the assessment heatmap header
@@ -605,7 +612,23 @@ function New-RemediationPlanScriptHead {
         [Parameter(Mandatory)][string]$ProgressKeyValue,
         [Parameter(Mandatory)][bool]$IsDemoOutput
     )
-    $planJson = To-JsonString $Plan
+    # T2b attaches a 5th plan key, TargetLicense (the base-licence-only view, with a per-user
+    # Users[] carrying UPN / Name / Dept / Evidence). It is deliberately NOT carried into the
+    # rendered payload yet: the License Right-Sizing tab AND the demo anonymization of those rows
+    # both land in T3, and ConvertTo-DemoAnonymizedPlan currently rewrites package Users only --
+    # so shipping it now would put real identities into the -DemoOutput file that exists precisely
+    # to be share-safe. Shallow copy, never a mutation of the engine's plan (both shapes handled:
+    # the real file passes the engine's hashtable, the demo file the ConvertFrom-Json clone).
+    $renderPlan = $Plan
+    if ($Plan -is [System.Collections.IDictionary]) {
+        if ($Plan.Contains('TargetLicense')) {
+            $renderPlan = @{}
+            foreach ($k in $Plan.Keys) { if ($k -ne 'TargetLicense') { $renderPlan[$k] = $Plan[$k] } }
+        }
+    } elseif ($Plan.PSObject.Properties['TargetLicense']) {
+        $renderPlan = $Plan | Select-Object -ExcludeProperty TargetLicense
+    }
+    $planJson = To-JsonString $renderPlan
     $head  = "<script>`nconst REMPLAN = " + $planJson + ";`n"
     $head += "const TAG_DISPLAY_LABELS = " + $jsTagDisplayLabels + ";`n"
     $head += "const TAG_LABEL_STYLE_MAP = " + $jsTagLabelStyleMap + ";`n"

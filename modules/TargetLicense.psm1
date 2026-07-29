@@ -1545,5 +1545,10 @@ function Get-TargetLicenseAggregate {
 
 Export-ModuleMember -Function @(
     'Build-TargetLicenseModel',
-    'Get-TargetLicenseAggregate'
+    'Get-TargetLicenseAggregate',
+    # T2b Task 23: the engine calls this to classify the tenant ONCE per plan, before the per-user
+    # loop. Exported rather than re-derived in RemediationEngine -- a second copy of the family +
+    # 250-seat arbitrage logic is exactly the drift this module exists to prevent. Its own header
+    # notes the SkuRows-loaded precondition it hands to that caller.
+    'Get-TargetTenantContext'
 )

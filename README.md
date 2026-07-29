@@ -552,11 +552,12 @@ modules/
   SummaryEngine.psm1                     # Executive summary CSV + .txt report
   TagDisplay.psm1                        # Shared tag label/colour maps (heatmap + remediation dashboard)
   RemediationEngine.psm1                 # Phased remediation-plan engine (pure CSV transform, no Graph)
+  TargetLicense.psm1                     # Base-licence right-sizing model (pure CSV transform, no Graph)
 scenarios/                               # 65 per-scenario .ps1 files, each returns a hashtable
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 23 Pester test files, 2,120 tests
+tests/                                   # 27 Pester test files, 3,443 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -630,6 +631,17 @@ the with-Teams edition. Nothing in the generated deliverables changes in this re
 engine ships dark until the License Right-Sizing tab arrives. This view will present candidate
 targets at Review confidence for verification -- it never adds its figures to the Optimization
 Potential.
+
+The engine is now wired in: whenever the remediation plan or the remediation proposal is
+generated, this base-licence view is computed alongside the phased plan and travels with it. It
+reads only the finished assessment files -- no additional tenant access, no extra permissions --
+and it is deliberately conservative, so an account whose usage data did not load, or whose target
+price is unconfirmed, keeps its current licence and contributes nothing to the figures. Each
+account's booked total is attributed to the same action the plan already packages it under, so
+the two views cannot disagree about who is being moved where. If the calculation cannot be
+completed for any reason it is skipped with a warning and the remediation plan is produced
+exactly as before. Nothing is rendered yet -- the License Right-Sizing tab and the matching
+proposal section arrive in the next two releases.
 
 ### v0.9.97 -- Copilot Active moves to the Copilot tab, and the two user counts agree
 
