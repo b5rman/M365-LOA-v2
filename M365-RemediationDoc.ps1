@@ -162,17 +162,27 @@ foreach ($phase in @($plan.Phases)) {
 
 $strippedCompliance = @(Remove-UsersFromPackages -Packages @($plan.ComplianceLane))
 
-# Build-RemediationPlan always returns Phases, ComplianceLane, Unplanned and Totals -- see
-# modules/RemediationEngine.psm1 return block. Trust the contract; no ContainsKey guards needed.
-# Its 5th key, TargetLicense (the base-licence-only view), is deliberately NOT carried into this
-# payload: the proposal document renders package-level tables, and the docx section that consumes
-# the base-licence view lands with T4. Adding it here would only ship per-user identities into the
-# JSON for nothing to read.
+# TargetLicense (base-license-only cohort/mix view) is Build-RemediationPlan's 5th
+# return key -- an empty aggregate when -SkuData is unavailable, never $null in that
+# path (contract section 3c fail-closed). The docx renders the pre-aggregated rollup
+# only, so drop the per-user drill-down array (TargetLicense.Users) the same way
+# packages drop Users[]; this also keeps every per-user Name/UPN/Dept out of the
+# proposal payload. Guard defensively: $plan is a hashtable, so .TargetLicense is
+# $null (not a throw) if a contract break ever removed it.
+$strippedTargetLicense = $null
+if ($null -ne $plan.TargetLicense) {
+    $strippedTargetLicense = $plan.TargetLicense | Select-Object -ExcludeProperty Users
+}
+
+# Build-RemediationPlan returns Phases/ComplianceLane/Unplanned/Totals PLUS the
+# TargetLicense aggregate -- five keys. $strippedPlan is a literal, so every key must
+# be listed here explicitly; any key omitted is silently dropped.
 $strippedPlan = @{
     Phases         = $strippedPhases
     ComplianceLane = $strippedCompliance
     Unplanned      = $plan.Unplanned
     Totals         = $plan.Totals
+    TargetLicense  = $strippedTargetLicense
 }
 
 $payload = @{

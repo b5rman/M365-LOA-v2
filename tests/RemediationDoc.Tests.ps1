@@ -86,6 +86,48 @@ Describe 'M365-RemediationDoc.ps1 -- payload generation' {
         $pkg.UserCount | Should -BeGreaterThan 0
     }
 
+    It 'Payload carries the TargetLicense aggregate as the 5th plan key' {
+        # $strippedPlan is a 4-key literal, so a 5th key must be added explicitly or the
+        # whole License Right-Sizing section silently vanishes from the docx.
+        $p = (Get-Content $script:payloadPath -Raw) | ConvertFrom-Json
+        $p.plan.PSObject.Properties['TargetLicense'] | Should -Not -BeNullOrEmpty
+        $p.plan.TargetLicense | Should -Not -BeNullOrEmpty
+    }
+
+    It 'TargetLicense drops the per-user drill-down array (docx renders the cohort rollup only)' {
+        # Users[] carries Name/UPN/Dept; the proposal is package/cohort level, so it is
+        # stripped exactly like each package's Users[] -- this also keeps per-user
+        # identifiers out of the docx payload entirely.
+        $p = (Get-Content $script:payloadPath -Raw) | ConvertFrom-Json
+        $p.plan.TargetLicense.PSObject.Properties['Users'] | Should -BeNullOrEmpty
+    }
+
+    It 'TargetLicense carries the aggregate rollup fields the docx section reads' {
+        $p = (Get-Content $script:payloadPath -Raw) | ConvertFrom-Json
+        $tl = $p.plan.TargetLicense
+        $tl.PSObject.Properties['MixRows']              | Should -Not -BeNullOrEmpty
+        $tl.PSObject.Properties['CurrentBaseAnnualEUR'] | Should -Not -BeNullOrEmpty
+        $tl.PSObject.Properties['TargetBaseAnnualEUR']  | Should -Not -BeNullOrEmpty
+        $tl.PSObject.Properties['OpportunityAnnualEUR'] | Should -Not -BeNullOrEmpty
+        $tl.PSObject.Properties['CommittedAnnualEUR']   | Should -Not -BeNullOrEmpty
+        $tl.PSObject.Properties['AdditionalAnnualEUR']  | Should -Not -BeNullOrEmpty
+        $tl.PSObject.Properties['AssessedCount']        | Should -Not -BeNullOrEmpty
+    }
+
+    It 'TargetLicense marks the base-license-only money basis' {
+        $p = (Get-Content $script:payloadPath -Raw) | ConvertFrom-Json
+        $p.plan.TargetLicense.MoneyBasis | Should -Be 'BaseLicenseOnly'
+    }
+
+    It 'TargetLicense carries the locked section-3.4 base-license disclaimer verbatim' {
+        # The docx renders TargetLicense.Disclaimer directly (single source of truth =
+        # T2a's $script:TargetLicenseDisclaimer). Pinning it end-to-end here locks the
+        # locked copy across both PRs. ASCII only: "--" for dashes, plain apostrophes.
+        $p = (Get-Content $script:payloadPath -Raw) | ConvertFrom-Json
+        $expected = "Base-license view only. Figures on this tab are the cost of each user's primary base suite (or base Exchange), not the full license stack. Do not add these totals to the plan's Optimization Potential -- that total already includes add-on reclaims, account removals, pool waste, and many of the same base moves under Committed. Committed = base moves this plan already packages; Additional = usage-based base candidates not yet in a package (review before acting)."
+        $p.plan.TargetLicense.Disclaimer | Should -Be $expected
+    }
+
     It 'Fails with a clear error when no LicenseOptimization CSV exists' {
         $empty = Join-Path $TestDrive 'empty'; New-Item -ItemType Directory $empty -Force | Out-Null
         { & $script:scriptPath -OutputFolder $empty -CustomerName 'X' -PayloadOnly *> $null } | Should -Throw '*LicenseOptimization*'
