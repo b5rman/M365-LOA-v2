@@ -1254,24 +1254,56 @@ function Build-TargetLicenseModel {
         # Which realizing tag actually fired (prefer the single-claimant attribution tag, which the
         # coherence guard above has already proven is on this row)?
         $rtag = if ($savTag -and ($sl.RealizingTags -contains $savTag)) { $savTag } else { @($sl.RealizingTags | Where-Object { $tags -contains $_ }) | Select-Object -First 1 }
-        $impliedTier = if ($rtag -and $script:TL_TagImpliedTier.ContainsKey($rtag)) { $script:TL_TagImpliedTier[$rtag] } else { $usage.Tier }
+        # The rung the PACKAGE implies. A realizing tag with NO entry in TL_TagImpliedTier is not a
+        # base-ladder move at all -- TEAMS_UNBUNDLING moves the Teams axis and leaves the rung alone --
+        # so the rung it implies is the one the user already holds, which prices its base move at
+        # exactly 0 through the unchanged pkgDelta computation below. (On a 'BaseTier' slice this arm
+        # is unreachable: that slice's realizer set is the base + off-ladder tags, all of them mapped.)
+        $impliedTier = if ($rtag -and $script:TL_TagImpliedTier.ContainsKey($rtag)) { $script:TL_TagImpliedTier[$rtag] } else { $cur.Tier }
 
-        if ($sl.Kind -eq 'BaseTier' -and $impliedTier -eq 'ExoOnly') {
+        # BOTH kinds carry the base-rung move: 'BaseTier' when Task 19 could decompose the delta,
+        # 'Collapsed' when it could not (spec 3.1). Scoping the cap to 'BaseTier' alone -- the brief's
+        # literal wording -- left the collapsed path uncapped, and a collapsed slice carries the UNION
+        # realizing set, so ANY realizing tag committed the ENTIRE delta no matter what rung its
+        # package actually moves the user to (reachable: a zero-Teams STANDARDPACK user with an F3
+        # target collapses, and a TEAMS_UNBUNDLING attribution then booked the whole base move nobody
+        # packaged). The plan's single-claimant principle (Constraint 8) governs over the brief's
+        # scoping, and extending the cap only ever moves euros from Committed to Additional -- the
+        # same conservative direction as the FRONTLINE_DOWNGRADE 'F3' call above.
+        $isBaseSlice = ($sl.Kind -eq 'BaseTier' -or $sl.Kind -eq 'Collapsed')
+
+        # ORDER IS LOAD-BEARING: ExoOnly must be tested BEFORE the cap. Resolve-TargetBaseSku's
+        # 'ExoOnly' arm returns the CURRENT canonical (there is no rung below Exchange-only to price),
+        # so the cap would compute a package delta of 0 and refuse to book a move that in fact goes
+        # FURTHER than the model's own.
+        if ($isBaseSlice -and $impliedTier -eq 'ExoOnly') {
             # Off-ladder (256): book the model ladder delta; the package goes further, to standalone
             # Exchange. A Teams-unbundle remainder, when there is one, stays Additional on its own.
-            $sl.Kind='OffLadderBase'; $sl.Realized=$true; $sl.Bucket='Committed'
+            # A collapsed slice keeps its own Kind -- 'Collapsed' records that the base and Teams
+            # halves were not separable, which renaming it would erase.
+            if ($sl.Kind -eq 'BaseTier') { $sl.Kind='OffLadderBase' }
+            $sl.Realized=$true; $sl.Bucket='Committed'
             $row.Divergence=$true
             $row.DivergenceNote='Plan package moves this user off-ladder to standalone Exchange; the base view books only the conservative ladder E1 delta.'
             $finalSlices.Add($sl); $anyRealized=$true; continue
         }
-        if ($sl.Kind -eq 'BaseTier' -and $rtag -and $impliedTier -ne $usage.Tier -and $script:TL_TagImpliedTier.ContainsKey($rtag)) {
+        if ($isBaseSlice -and $impliedTier -ne $usage.Tier) {
             # Divergence: the model's target tier and the package-implied tier disagree -> book only
             # the overlap of the two deltas (min), never the larger one.
             $pkg = Resolve-TargetBaseSku -Tier $impliedTier -Teams $cur.Teams -Family $family -CurrentCanonical $cur.Canonical -SkuData $SkuData
             $pkgDelta = if ($pkg.Priced) { [Math]::Max([decimal]0, [decimal]$cur.MonthlyEUR - [decimal]$pkg.ListMonthlyEUR) } else { $sl.MonthlyEUR }
             $committed = [Math]::Min([decimal]$sl.MonthlyEUR, [decimal]$pkgDelta)
             $row.Divergence=$true
-            $row.DivergenceNote="Plan package targets $impliedTier; the usage model targets $($usage.Tier) -- review which applies. Committed books the conservative overlap only."
+            $overlapNote = if ($committed -gt [decimal]0) { ' Committed books the conservative overlap only.' }
+                           else { ' The package implies no base-rung move here, so nothing is booked as committed.' }
+            $row.DivergenceNote="Plan package targets $impliedTier; the usage model targets $($usage.Tier) -- review which applies.$overlapNote"
+            if ($committed -le [decimal]0) {
+                # Zero overlap -> the slice stays UNREALIZED. Booking a 0 while labelling the row
+                # 'Committed' would claim the plan packages this move (Task 22 counts committed rows
+                # off Realization) and would suppress the Additional-honesty sentence, on a row where
+                # nothing at all is committed.
+                $sl.Realized=$false; $sl.Bucket='Additional'; $finalSlices.Add($sl); continue
+            }
             if ($committed -lt $sl.MonthlyEUR) {
                 # SPLIT so X-Y=C+A still holds to the cent: the overlap is Committed, the rest is a
                 # candidate nobody packaged.

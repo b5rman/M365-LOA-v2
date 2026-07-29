@@ -1934,6 +1934,37 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
         $committed | Should -BeLessThan ([decimal]$m.DeltaBaseMonthlyEUR)    # the rest stayed Additional
     }
 
+    # -- Fix wave 1: the divergence cap covers COLLAPSED slices too ------------------------------
+    It 'a collapsed slice realized by a Teams-axis tag is capped, not full-committed (Constraint 8)' {
+        # Reachable overstatement the BaseTier-only cap allowed: a zero-Teams STANDARDPACK user takes
+        # the F3 target, whose no-Teams spelling (6.00) prices ABOVE the with-Teams intermediate
+        # (DESKLESSPACK 3.68), so Task 19 collapses the delta into ONE slice carrying the UNION
+        # realizing set. TEAMS_UNBUNDLING is in that union and packages a Teams-axis move only -- it
+        # implies no base-rung change at all -- yet it used to commit the entire 2.70/mo base move.
+        $r = New-URow @{ 'All Tags'='TEAMS_UNBUNDLING'; 'Estimated Annual Savings (EUR)'='32.40' }
+        $ctx = @{ Family='Enterprise'; RealizedSavingsTag='TEAMS_UNBUNDLING'; RealizedSavingsEUR=[decimal]32.40 }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
+        @($m.Slices).Count      | Should -Be 1                    # capped to zero -> no 0.00 Committed twin
+        $m.Slices[0].Kind       | Should -Be 'Collapsed'
+        $m.DeltaBaseMonthlyEUR  | Should -Be ([decimal]2.70)
+        [decimal](($m.Slices | Where-Object { $_.Bucket -eq 'Committed'  } | Measure-Object -Property MonthlyEUR -Sum).Sum) | Should -Be ([decimal]0)
+        [decimal](($m.Slices | Where-Object { $_.Bucket -eq 'Additional' } | Measure-Object -Property MonthlyEUR -Sum).Sum) | Should -Be ([decimal]2.70)
+        $m.Divergence           | Should -BeTrue
+        $m.DivergenceNote       | Should -Not -Be ''
+    }
+    It 'a zero-overlap divergence leaves the row Additional -- Realization must not read Committed while booking 0' {
+        # The other half of the same scenario, asserted on the fields the aggregate and the card read:
+        # Task 22 counts committed rows off Realization, and the Additional-honesty sentence is gated
+        # on it, so a 0.00 "Committed" would both inflate that count and silence the disclosure.
+        $r = New-URow @{ 'All Tags'='TEAMS_UNBUNDLING'; 'Estimated Annual Savings (EUR)'='32.40' }
+        $ctx = @{ Family='Enterprise'; RealizedSavingsTag='TEAMS_UNBUNDLING'; RealizedSavingsEUR=[decimal]32.40 }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
+        $m.Realization | Should -Be 'Additional'
+        $m.Evidence    | Should -BeLike '*does not yet package*'
+        $m.Confidence  | Should -Be 'Review'
+        $m.Slices[0].Realized | Should -BeFalse
+    }
+
     # -- Assigned item 2: European-aware money parse (Get-TlMoney) -------------------------------
     It 'Get-TlMoney reads European, US and plain money cells (Get-TlNumber cannot -- it is invariant-only)' {
         InModuleScope TargetLicense {
