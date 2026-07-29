@@ -15,9 +15,13 @@ if (-not (Get-Command Get-SkuMonthlyPrice -ErrorAction SilentlyContinue)) {
 #
 # FRONTLINE_DOWNGRADE (081-BusinessToFrontline, shipped PR #111) LANDED IN TASK 21, both halves in
 # one commit. Tasks 19 and 20 each refused to add it alone, and were right to: the realizer set and
-# $script:TL_TagImpliedTier below have to arrive together, because the tag on its own would let an
-# 081 row realize a base slice Committed at the FULL model delta with no comparison against what the
-# F3 package the plan actually booked is worth. Do not split them again.
+# $script:TL_TagImpliedTier below have to arrive together. Do not split them again -- and note the
+# failure mode INVERTED in fix wave 1. It used to be over-booking (a tag with no map entry realized
+# a base slice Committed at the FULL model delta, with no comparison against what the package the
+# plan actually booked is worth). Since the cap's unmapped fallback became "the rung the user
+# already holds", such a tag now prices its package at 0 and books NOTHING -- it silently DROPS the
+# money instead of overstating it. Conservative, still wrong, and now enforced rather than
+# described: the 'every realizing tag has an implied rung' drift guard fails on a half-change.
 # No other realization-map change is outstanding -- the ideas file's table is stale and would REGRESS
 # E3_TO_BP and F3_TO_F1, both already live below. Do not copy it.
 $script:TL_BaseTierTags = @('E3_TO_E1','E1_TO_BASIC','E3_TO_BP','BIZ_DOWNGRADE','F3_TO_F1','FRONTLINE','FRONTLINE_RESCUE','FRONTLINE_DOWNGRADE')
@@ -1291,7 +1295,14 @@ function Build-TargetLicenseModel {
             # Divergence: the model's target tier and the package-implied tier disagree -> book only
             # the overlap of the two deltas (min), never the larger one.
             $pkg = Resolve-TargetBaseSku -Tier $impliedTier -Teams $cur.Teams -Family $family -CurrentCanonical $cur.Canonical -SkuData $SkuData
-            $pkgDelta = if ($pkg.Priced) { [Math]::Max([decimal]0, [decimal]$cur.MonthlyEUR - [decimal]$pkg.ListMonthlyEUR) } else { $sl.MonthlyEUR }
+            # An UNPRICED package rung books NOTHING, not everything. This fallback used to restore
+            # the whole slice, which is the UN-conservative direction inside the one mechanism whose
+            # entire purpose is conservatism -- and it got materially more reachable once the cap
+            # started running on collapsed slices too. A price the pricing sheet does not carry is not
+            # evidence that the package saves at least as much as the model claims; at 0 the euros
+            # fall to Additional under the zero-overlap guard below and the honesty sentence says
+            # plainly that nobody has vetted them. A price is never invented (repo convention).
+            $pkgDelta = if ($pkg.Priced) { [Math]::Max([decimal]0, [decimal]$cur.MonthlyEUR - [decimal]$pkg.ListMonthlyEUR) } else { [decimal]0 }
             $committed = [Math]::Min([decimal]$sl.MonthlyEUR, [decimal]$pkgDelta)
             $row.Divergence=$true
             $overlapNote = if ($committed -gt [decimal]0) { ' Committed books the conservative overlap only.' }

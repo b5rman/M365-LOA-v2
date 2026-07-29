@@ -1965,6 +1965,47 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
         $m.Slices[0].Realized | Should -BeFalse
     }
 
+    # -- Fix wave 2 ------------------------------------------------------------------------------
+    It 'every base/off-ladder realizing tag has an implied rung (lockstep drift guard)' {
+        # The realizer sets and TL_TagImpliedTier are a PAIR, and adding a tag to one without the
+        # other is a money bug in whichever direction the cap happens to fall (pre-fix-wave-1 it
+        # over-booked at the full model delta; now the unmapped fallback prices the package at the
+        # rung the user already holds, so it books ZERO and silently drops the euros). Same lockstep
+        # class as TagDisplay's DisplayMap/ColorAssignment and RemediationActions' tag coverage:
+        # a comment cannot stop the regression returning, this can.
+        InModuleScope TargetLicense {
+            $realizers = @($script:TL_BaseTierTags + $script:TL_OffLadderTags) | Select-Object -Unique
+            $unmapped = @($realizers | Where-Object { -not $script:TL_TagImpliedTier.ContainsKey($_) })
+            $unmapped | Should -BeNullOrEmpty -Because "every base-slice realizing tag needs a TL_TagImpliedTier entry: $($unmapped -join ', ')"
+            # And no overcorrection in the other direction either: the map holds implied rungs for
+            # realizing tags, not for tags nothing can realize. Set equality today, asserted as such.
+            $orphans = @($script:TL_TagImpliedTier.Keys | Where-Object { $realizers -notcontains $_ })
+            $orphans | Should -BeNullOrEmpty -Because "TL_TagImpliedTier should not carry rungs for non-realizing tags: $($orphans -join ', ')"
+        }
+    }
+    It 'an UNPRICED package rung books nothing, not everything (conservative cap fallback)' {
+        # Contrived on purpose (the plan sanctions contrived fixtures for the close-tier cases): every
+        # shipping implied rung is priced today, so the fallback is forced by mocking the resolver AS
+        # SEEN INSIDE the module, filtered to the PACKAGE rung only ('E1') so the model's own F3 target
+        # and its with-Teams intermediate still resolve and price normally.
+        # FRONTLINE_RESCUE packages to E1 while the usage model targets F3 -- the A4 shape, with the
+        # package rung's price removed.
+        Mock -ModuleName TargetLicense Resolve-TargetBaseSku {
+            [pscustomobject]@{ TargetSku='STANDARDPACK'; ListMonthlyEUR=[decimal]0; Priced=$false }
+        } -ParameterFilter { $Tier -eq 'E1' }
+        $r = New-URow @{ 'Assigned Licenses'='SPE_E3'; 'Teams: Team Chat'='30'; 'Mailbox Size (MB)'='1500'
+                         'All Tags'='FRONTLINE_RESCUE'; 'Estimated Annual Savings (EUR)'='366.96' }
+        $ctx = @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE_RESCUE'; RealizedSavingsEUR=[decimal]366.96 }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
+        $m.TargetTier          | Should -Be 'F3'                       # the model's own target still priced
+        $m.DeltaBaseMonthlyEUR | Should -BeGreaterThan ([decimal]0)     # ... so the row still identifies a move
+        $m.Divergence          | Should -BeTrue
+        [decimal](($m.Slices | Where-Object { $_.Bucket -eq 'Committed'  } | Measure-Object -Property MonthlyEUR -Sum).Sum) | Should -Be ([decimal]0)
+        [decimal](($m.Slices | Where-Object { $_.Bucket -eq 'Additional' } | Measure-Object -Property MonthlyEUR -Sum).Sum) | Should -Be ([decimal]$m.DeltaBaseMonthlyEUR)
+        $m.Realization         | Should -Be 'Additional'
+        $m.Evidence            | Should -BeLike '*does not yet package*'
+    }
+
     # -- Assigned item 2: European-aware money parse (Get-TlMoney) -------------------------------
     It 'Get-TlMoney reads European, US and plain money cells (Get-TlNumber cannot -- it is invariant-only)' {
         InModuleScope TargetLicense {
