@@ -1,0 +1,1045 @@
+BeforeAll {
+    $script:RepoRoot = Split-Path $PSScriptRoot -Parent
+    # Production order: Helpers into the session + Initialize FIRST, then TargetLicense.
+    # This makes TargetLicense's guard find Get-SkuMonthlyPrice already present (no nested
+    # re-import), so its internal calls resolve to the SAME initialized Helpers instance.
+    Import-Module "$script:RepoRoot\modules\Helpers.psm1" -Force -DisableNameChecking
+    $script:Sku = Initialize-SkuData -ScriptRoot $script:RepoRoot -WarningAction SilentlyContinue
+    Import-Module "$script:RepoRoot\modules\TargetLicense.psm1" -Force -DisableNameChecking
+}
+
+Describe 'TargetLicense module scaffold' {
+    It 'imports and the Helpers dependency guard leaves Get-SkuMonthlyPrice resolvable with real prices' {
+        (Get-Command Get-SkuMonthlyPrice -ErrorAction SilentlyContinue) | Should -Not -BeNullOrEmpty
+        (Get-SkuMonthlyPrice 'STANDARDPACK') | Should -Be ([decimal]8.70)
+    }
+
+    It 'exposes the section-3.4 locked disclaimer as an ASCII constant with no directive wording' {
+        $d = InModuleScope TargetLicense { $script:TargetLicenseDisclaimer }
+        $d | Should -BeLike 'Base-license view only.*'
+        $d | Should -BeLike '*Do not add*Optimization Potential*'
+        $d | Should -BeLike '*Committed = base moves this plan already packages*'
+        $d | Should -Not -Match 'recommend'
+        # ASCII-only: no byte above 0x7F (no em-dash, no EUR glyph, no smart quotes)
+        (($d.ToCharArray() | Where-Object { [int][char]$_ -gt 127 }) | Measure-Object).Count | Should -Be 0
+    }
+
+    It 'both T2a files are ASCII-only with no BOM (repo encoding contract)' {
+        # File-level guard, not string-level. The disclaimer test above scans ONE constant, so an
+        # em-dash or EUR glyph anywhere else -- a code comment, a block note, a test title -- passes
+        # it unseen. The repo has been bitten twice by exactly that class: the em-dash sweep
+        # (commit 6583b8e) and the post-processor BOM/#Requires interaction, where a cp1252 quote
+        # byte inside an em-dash shattered parsing under PowerShell 5.1.
+        foreach ($rel in @('modules\TargetLicense.psm1', 'tests\TargetLicense.Tests.ps1')) {
+            $path = Join-Path $script:RepoRoot $rel
+            $bytes = [System.IO.File]::ReadAllBytes($path)
+            $bytes.Length | Should -BeGreaterThan 0 -Because "$rel must exist and be readable"
+            # A UTF-8/UTF-16 BOM is itself non-ASCII, so the sweep below subsumes it -- checked
+            # separately anyway so the failure message names the real cause.
+            $bom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) -or
+                   ($bytes.Length -ge 2 -and (($bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) -or ($bytes[0] -eq 0xFE -and $bytes[1] -eq 0xFF)))
+            $bom | Should -BeFalse -Because "$rel must not carry a byte-order mark"
+            @($bytes | Where-Object { $_ -gt 0x7F }).Count | Should -Be 0 -Because "$rel must be ASCII-only (use '--' for dashes and the word EUR, never the glyphs)"
+        }
+    }
+
+    It 'dependency guard imports Helpers itself in a clean session (guard branch exercised)' {
+        # Neither test above can fail if the guard block is deleted: BeforeAll imports Helpers
+        # into THIS session BEFORE TargetLicense, so Get-SkuMonthlyPrice resolves from that
+        # import no matter what the module does (the RED run passed test 1 with the module
+        # absent entirely). A clean child pwsh holds no Helpers, so the guard's Import-Module
+        # branch is the ONLY thing that can make the module's call sites resolve.
+        #
+        # Probe INSIDE TargetLicense's own session state, not the caller's: a nested import
+        # without -Global is by design invisible to the caller, and that module scope is
+        # exactly where the Get-SkuMonthlyPrice / Get-ComplianceNettingAddon call sites run.
+        # Child-script idiom (not -Command) mirrors tests/ExcelWriter.Tests.ps1:749 and keeps
+        # the interpolated path out of the shell's hands.
+        $modPath = (Resolve-Path "$PSScriptRoot\..\modules\TargetLicense.psm1").Path
+        $childPath = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-tl-guard-{0}.ps1" -f [guid]::NewGuid().ToString('N').Substring(0, 8))
+        $childBody = @'
+# Precondition: prove the child session is genuinely clean before the import under test.
+'PRE-HELPERS:' + [bool](Get-Module Helpers)
+Import-Module '__MODPATH__' -DisableNameChecking -WarningAction SilentlyContinue
+& (Get-Module TargetLicense) { 'GUARD-RESOLVES:' + [bool](Get-Command Get-SkuMonthlyPrice -ErrorAction SilentlyContinue) }
+'@
+        Set-Content -Path $childPath -Value $childBody.Replace('__MODPATH__', $modPath) -Encoding UTF8
+        try {
+            $probe = pwsh -NoProfile -NonInteractive -File $childPath
+            $probe | Should -Contain 'PRE-HELPERS:False'
+            $probe | Should -Contain 'GUARD-RESOLVES:True'
+        } finally {
+            Remove-Item $childPath -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+Describe 'Resolve-SkuCanonical' {
+    It 'resolves a known alias to its canonical base' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            Resolve-SkuCanonical -Held 'MICROSOFT365_E3' -SkuData $Sku | Should -Be 'SPE_E3'
+            Resolve-SkuCanonical -Held 'M365_F1_COMM'    -SkuData $Sku | Should -Be 'M365_F1'
+            Resolve-SkuCanonical -Held 'Office_365_E3_(no_Teams)' -SkuData $Sku | Should -Be 'ENTERPRISEPACK'
+        }
+    }
+
+    It 'returns the held partnumber unchanged when no alias exists' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            Resolve-SkuCanonical -Held 'SPE_E3' -SkuData $Sku | Should -Be 'SPE_E3'
+            Resolve-SkuCanonical -Held 'NOT_A_REAL_SKU' -SkuData $Sku | Should -Be 'NOT_A_REAL_SKU'
+        }
+    }
+
+    It 'is null-safe when SkuData or its alias map is absent' {
+        InModuleScope TargetLicense {
+            Resolve-SkuCanonical -Held 'SPE_E3' -SkuData $null | Should -Be 'SPE_E3'
+            Resolve-SkuCanonical -Held 'SPE_E3' -SkuData @{} | Should -Be 'SPE_E3'
+        }
+    }
+}
+
+Describe 'Get-TlBaseClassification' {
+    It 'classifies with-Teams enterprise + business + frontline bases with correct tier/teams/rank' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $std = Get-TlBaseClassification -Held 'STANDARDPACK' -Canonical 'STANDARDPACK' -SkuData $Sku
+            $std.IsBase | Should -BeTrue; $std.Tier | Should -Be 'E1'; $std.Teams | Should -Be 'WithTeams'; $std.Rank | Should -Be 40
+
+            $e5 = Get-TlBaseClassification -Held 'SPE_E5' -Canonical 'SPE_E5' -SkuData $Sku
+            $e5.Tier | Should -Be 'E5'; $e5.Rank | Should -Be 60
+
+            $f3 = Get-TlBaseClassification -Held 'SPE_F1' -Canonical 'SPE_F1' -SkuData $Sku
+            $f3.Tier | Should -Be 'F3'; $f3.Teams | Should -Be 'WithTeams'
+
+            $bs = Get-TlBaseClassification -Held 'O365_BUSINESS_PREMIUM' -Canonical 'O365_BUSINESS_PREMIUM' -SkuData $Sku
+            $bs.Tier | Should -Be 'BusinessStandard'; $bs.Rank | Should -Be 40
+
+            $exo = Get-TlBaseClassification -Held 'EXCHANGEENTERPRISE' -Canonical 'EXCHANGEENTERPRISE' -SkuData $Sku
+            $exo.Tier | Should -Be 'ExoOnly'; $exo.Rank | Should -Be 5
+        }
+    }
+
+    It 'detects no-Teams held spellings as NoTeams while tier comes from the canonical' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $e1nt = Get-TlBaseClassification -Held 'Office_365_E1_(no_Teams)' -Canonical 'STANDARDPACK' -SkuData $Sku
+            $e1nt.Tier | Should -Be 'E1'; $e1nt.Teams | Should -Be 'NoTeams'
+
+            $bsnt = Get-TlBaseClassification -Held 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS' -Canonical 'O365_BUSINESS_PREMIUM' -SkuData $Sku
+            $bsnt.Tier | Should -Be 'BusinessStandard'; $bsnt.Teams | Should -Be 'NoTeams'
+
+            $e3nt = Get-TlBaseClassification -Held 'O365_w/o_Teams_Bundle_E3' -Canonical 'ENTERPRISEPACK' -SkuData $Sku
+            $e3nt.Teams | Should -Be 'NoTeams'
+        }
+    }
+
+    It 'classifies add-ons and identity suites as NOT base' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            (Get-TlBaseClassification -Held 'VISIOCLIENT' -Canonical 'VISIOCLIENT' -SkuData $Sku).IsBase | Should -BeFalse
+            (Get-TlBaseClassification -Held 'Microsoft_365_Copilot' -Canonical 'Microsoft_365_Copilot' -SkuData $Sku).IsBase | Should -BeFalse
+            (Get-TlBaseClassification -Held 'EMSPREMIUM' -Canonical 'EMSPREMIUM' -SkuData $Sku).IsBase | Should -BeFalse
+        }
+    }
+
+    It 'design decision A: Unattended-License and Extra-Features spellings are NOT base class (never chosen as current_base)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            # Unattended-License is an RPA/automation E3 variant whose usage is invisible to activity
+            # reports, and Extra-Features is an add-on with no Office/Exchange/Teams/Intune plan --
+            # both are excluded from base classification even though the Unattended spelling alias-
+            # resolves to an E3 base canonical (the classifier gates on the HELD spelling).
+            (Get-TlBaseClassification -Held 'Microsoft_365_E3_EEA_(no_Teams)_Unattended_License' -Canonical 'SPE_E3' -SkuData $Sku).IsBase | Should -BeFalse
+            (Get-TlBaseClassification -Held 'Microsoft_365_E3_Extra_Features' -Canonical 'Microsoft_365_E3_Extra_Features' -SkuData $Sku).IsBase | Should -BeFalse
+        }
+    }
+}
+
+Describe 'Resolve-CurrentBaseSku (section 2.0.1 pin tests)' {
+    It 'a) drops add-ons: SPE_E3;VISIOCLIENT;Microsoft_365_Copilot -> base SPE_E3 only' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $r = Resolve-CurrentBaseSku -AssignedSkus @('SPE_E3','VISIOCLIENT','Microsoft_365_Copilot') -SkuData $Sku
+            $r.NoBase | Should -BeFalse
+            $r.BaseSku | Should -Be 'SPE_E3'; $r.Tier | Should -Be 'E3'
+            $r.MonthlyEUR | Should -Be ([decimal]39.67)
+            $r.SecondaryBaseSku | Should -Be ''
+        }
+    }
+    It 'b) suite beats EMS: ENTERPRISEPACK;EMSPREMIUM -> base ENTERPRISEPACK' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $r = Resolve-CurrentBaseSku -AssignedSkus @('ENTERPRISEPACK','EMSPREMIUM') -SkuData $Sku
+            $r.BaseSku | Should -Be 'ENTERPRISEPACK'; $r.Tier | Should -Be 'E3'; $r.SecondaryBaseSku | Should -Be ''
+        }
+    }
+    It 'c) single base: STANDARDPACK -> STANDARDPACK / E1' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            (Resolve-CurrentBaseSku -AssignedSkus @('STANDARDPACK') -SkuData $Sku).Tier | Should -Be 'E1'
+        }
+    }
+    It 'd) standalone EXO base: EXCHANGEENTERPRISE -> ExoOnly' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            (Resolve-CurrentBaseSku -AssignedSkus @('EXCHANGEENTERPRISE') -SkuData $Sku).Tier | Should -Be 'ExoOnly'
+        }
+    }
+    It 'e) alias base priced on the held row: MICROSOFT365_E3 -> tier E3, price 39.67, canonical SPE_E3' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $r = Resolve-CurrentBaseSku -AssignedSkus @('MICROSOFT365_E3') -SkuData $Sku
+            $r.BaseSku | Should -Be 'MICROSOFT365_E3'; $r.Canonical | Should -Be 'SPE_E3'
+            $r.Tier | Should -Be 'E3'; $r.MonthlyEUR | Should -Be ([decimal]39.67)
+        }
+    }
+    It 'A6) multi-base picks the single highest tier and names the secondary, never sums' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $r = Resolve-CurrentBaseSku -AssignedSkus @('STANDARDPACK','SPE_E5','VISIOCLIENT') -SkuData $Sku
+            $r.BaseSku | Should -Be 'SPE_E5'; $r.MonthlyEUR | Should -Be ([decimal]61.04)
+            $r.SecondaryBaseSku | Should -Be 'STANDARDPACK'
+        }
+    }
+    It 'returns NoBase when only add-ons are held' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $r = Resolve-CurrentBaseSku -AssignedSkus @('Microsoft_365_Copilot','VISIOCLIENT') -SkuData $Sku
+            $r.NoBase | Should -BeTrue; $r.BaseSku | Should -Be ''
+        }
+    }
+    It 'composed path: a DERIVED canonical still classifies the excluded E3 spellings as NOT base' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            # Drift guard. The design-decision-A test above hardcodes -Canonical, so a future
+            # SkuData alias-map edit (e.g. adding SPE_E3_RPA1 -> SPE_E3) could silently re-base an
+            # excluded spelling with no red test. Here the canonical is DERIVED via the resolver,
+            # exactly as Resolve-CurrentBaseSku composes the two functions internally, so the
+            # exclusion is pinned end to end for both named spellings: the Unattended one because
+            # the classifier's HELD-spelling gate catches it, the Extra-Features one because it
+            # alias-resolves to nothing and is absent from the tier map.
+            foreach ($held in @('Microsoft_365_E3_EEA_(no_Teams)_Unattended_License','Microsoft_365_E3_Extra_Features')) {
+                $canon = Resolve-SkuCanonical -Held $held -SkuData $Sku
+                (Get-TlBaseClassification -Held $held -Canonical $canon -SkuData $Sku).IsBase | Should -BeFalse
+                (Resolve-CurrentBaseSku -AssignedSkus @($held) -SkuData $Sku).NoBase | Should -BeTrue
+            }
+        }
+    }
+    It 'tolerates a blank/whitespace entry in AssignedSkus without disturbing the winner' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            # No other test in this Describe passes a blank to this function, which is why a lost
+            # blank-entry guard here went unseen through a full review. Defence-in-depth: today a
+            # blank flows to Resolve-SkuCanonical '' -> IsBase=$false and is dropped by the next
+            # guard, so this pin documents the SHAPE contract rather than catching that guard's
+            # removal. It fails loudly if a future classifier change ever lets '' read as base-class,
+            # or if a blank starts throwing.
+            { Resolve-CurrentBaseSku -AssignedSkus @('SPE_E3','   ','VISIOCLIENT') -SkuData $Sku } | Should -Not -Throw
+            $r = Resolve-CurrentBaseSku -AssignedSkus @('SPE_E3','   ','VISIOCLIENT') -SkuData $Sku
+            $r.BaseSku | Should -Be 'SPE_E3'
+            $r.NoBase | Should -BeFalse
+            $r.SecondaryBaseSku | Should -Be '' -Because 'a blank must never be ranked as a second base'
+        }
+    }
+}
+
+Describe 'Get-ResolvedSkuPrice' {
+    It 'prices the held spelling when priced' {
+        InModuleScope TargetLicense {
+            $r = Get-ResolvedSkuPrice -Held 'MICROSOFT365_E3' -Canonical 'SPE_E3'
+            $r.MonthlyEUR | Should -Be ([decimal]39.67); $r.Priced | Should -BeTrue
+        }
+    }
+    It 'falls back to the canonical when the held spelling is unpriced' {
+        InModuleScope TargetLicense {
+            # The brief's original example ('Office_365_E3_(no_Teams)') is PRICED on master today
+            # (19.79, added by PR #111), which would silently turn this into a held-first test.
+            # Substituted per the brief's own drift note with a spelling that is genuinely unpriced:
+            # the no-Audio-Conferencing E5 variant, which alias-resolves to a priced SPE_E5.
+            # The precondition below is the drift guard -- if a future pricing sweep prices the held
+            # row, this fails loudly here instead of quietly pinning the wrong branch.
+            (Get-SkuMonthlyPrice 'Microsoft_365_E5_without_Audio_Conferencing') | Should -Be ([decimal]0) -Because 'the fallback branch is only exercised while the held spelling stays unpriced'
+            $r = Get-ResolvedSkuPrice -Held 'Microsoft_365_E5_without_Audio_Conferencing' -Canonical 'SPE_E5'
+            $r.MonthlyEUR | Should -Be ([decimal]61.04); $r.Priced | Should -BeTrue
+        }
+    }
+    It 'reports Priced=$false and 0 when neither spelling is priced' {
+        InModuleScope TargetLicense {
+            $r = Get-ResolvedSkuPrice -Held 'NOT_A_REAL_SKU' -Canonical 'ALSO_NOT_REAL'
+            $r.MonthlyEUR | Should -Be ([decimal]0); $r.Priced | Should -BeFalse
+        }
+    }
+    It 'Resolve-CurrentBaseSku monthly equals Get-ResolvedSkuPrice for held/canonical pairs' {
+        # Keep-in-sync pin (final-review F2). Resolve-CurrentBaseSku now CALLS this helper, so the
+        # two pricing paths are one by construction; this pin is what keeps them one if anyone ever
+        # re-inlines the logic. Asserts PATH AGREEMENT, not a specific number, across all three
+        # shapes: priced held, unpriced held + priced canonical, and both unpriced.
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            # Same drift guard as the fallback test above, duplicated deliberately rather than
+            # relied upon from there: if a CSP sweep ever prices this row, the second pair below
+            # silently degrades into a THIRD priced-held case and this It stops covering the
+            # unpriced-held shape it claims to cover -- with every assertion still green.
+            (Get-SkuMonthlyPrice 'Microsoft_365_E5_without_Audio_Conferencing') | Should -Be ([decimal]0) -Because 'the unpriced-held shape below is only exercised while this spelling stays unpriced'
+            foreach ($pair in @(
+                @{ Held = 'MICROSOFT365_E3';                              Canonical = 'SPE_E3' }  # priced held
+                @{ Held = 'Microsoft_365_E5_without_Audio_Conferencing';  Canonical = 'SPE_E5' }  # unpriced held + priced canonical
+            )) {
+                $viaResolved = (Get-ResolvedSkuPrice -Held $pair.Held -Canonical $pair.Canonical).MonthlyEUR
+                $viaCurrent  = (Resolve-CurrentBaseSku -AssignedSkus @($pair.Held) -SkuData $Sku).MonthlyEUR
+                $viaCurrent | Should -Be $viaResolved -Because "both pricing paths must agree for $($pair.Held)"
+            }
+            # both-unpriced shape: a NoBase held returns 0, matching Get-ResolvedSkuPrice's 0.
+            (Resolve-CurrentBaseSku -AssignedSkus @('NOT_A_REAL_SKU') -SkuData $Sku).MonthlyEUR |
+                Should -Be (Get-ResolvedSkuPrice -Held 'NOT_A_REAL_SKU' -Canonical 'ALSO_NOT_REAL').MonthlyEUR
+        }
+    }
+}
+
+Describe 'Get-UsageBaseTier (golden synthetic rows)' {
+    It 'web-only + small mailbox + zero Teams -> F3 / NoTeams (right-sized under an E1 holder)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $row = [pscustomobject]@{ 'Uses Desktop Apps'=''; 'Mailbox Size (MB)'='1229'; 'Litigation Hold'='No'
+                'Has Archive Mailbox'=''; 'Archive Status'=''; 'Teams: Team Chat'='0'; 'Teams: Private Chat'='0'
+                'Teams: Calls'='0'; 'Teams: Meetings'='0'; 'Teams: Meetings Organized'='0'; 'Exchange: Sent'='4'; 'Exchange: Received'='30' }
+            $u = Get-UsageBaseTier -UserRow $row -CurrentTier 'E1' -SkuData $Sku
+            $u.Tier | Should -Be 'F3'; $u.Teams | Should -Be 'NoTeams'; $u.Blocked | Should -BeFalse
+        }
+    }
+    It 'sparse row (no OneDrive/SharePoint columns) can no longer certify F1 -- unmeasured, not zero (R1/B1 rebaseline)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            # Rebaselined by the accuracy fold: this row measures no OneDrive or SharePoint signal at
+            # all, so it cannot satisfy 080:198's zero-OD/zero-SP conjuncts. Correct behaviour -- the
+            # pre-fold gate read "column absent" as "activity zero".
+            $row = [pscustomobject]@{ 'Uses Desktop Apps'=''; 'Mailbox Size (MB)'='0'; 'Teams: Calls'='0'
+                'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+            (Get-UsageBaseTier -UserRow $row -CurrentTier 'E3' -SkuData $Sku).Tier | Should -Not -Be 'F1'
+        }
+    }
+    It 'uses desktop Office -> floors at E3 (Enterprise)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $row = [pscustomobject]@{ 'Uses Desktop Apps'='Yes'; 'Mailbox Size (MB)'='500'; 'Teams: Calls'='9' }
+            (Get-UsageBaseTier -UserRow $row -CurrentTier 'E5' -SkuData $Sku).Tier | Should -Be 'E5'  # E5 ceiling kept
+            (Get-UsageBaseTier -UserRow $row -CurrentTier 'E3' -SkuData $Sku).Tier | Should -Be 'E3'
+        }
+    }
+    It 'litigation hold blocks a sub-E3 downgrade and keeps current with a reason' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $row = [pscustomobject]@{ 'Uses Desktop Apps'=''; 'Mailbox Size (MB)'='500'; 'Litigation Hold'='Yes'
+                'Teams: Calls'='0'; 'Exchange: Sent'='2'; 'Exchange: Received'='9' }
+            $u = Get-UsageBaseTier -UserRow $row -CurrentTier 'E3' -SkuData $Sku
+            $u.Tier | Should -Be 'E3'; $u.Blocked | Should -BeTrue; $u.BlockReason | Should -Match 'hold'
+        }
+    }
+    It 'right-size-only: usage above current never upsells (heavy E1 user stays E1)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $row = [pscustomobject]@{ 'Uses Desktop Apps'='Yes'; 'Mailbox Size (MB)'='5000'; 'Teams: Calls'='40' }
+            # desktop would imply E3 (rank 50) but current is E1 (rank 40) -> cap to E1
+            (Get-UsageBaseTier -UserRow $row -CurrentTier 'E1' -SkuData $Sku).Tier | Should -Be 'E1'
+        }
+    }
+    It 'infers Business family from CurrentTier and returns Business labels' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $row = [pscustomobject]@{ 'Uses Desktop Apps'=''; 'Mailbox Size (MB)'='4000'; 'Teams: Calls'='5' }
+            (Get-UsageBaseTier -UserRow $row -CurrentTier 'BusinessStandard' -SkuData $Sku).Tier | Should -Be 'BusinessBasic'
+        }
+    }
+    It 'never upsells a Business holder to Enterprise E5 (no Business E5 rung -- spec section 2.2 / testing list)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            # Heavy usage on a Business Premium/Standard holder must cap within the Business ladder
+            # (or keep current) -- the ladder has no Business-E5 rung, so no Enterprise E5 upsell.
+            $heavy = [pscustomobject]@{ 'Uses Desktop Apps'='Yes'; 'Mailbox Size (MB)'='90000'; 'Teams: Team Chat'='500'; 'Teams: Meetings'='200' }
+            $bp = Get-UsageBaseTier -UserRow $heavy -CurrentTier 'BusinessPremium' -SkuData $Sku
+            $bp.Tier | Should -Be 'BusinessPremium'          # capped at current (ceiling), never E5
+            $bp.Tier | Should -Not -BeIn @('E5','SPE_E5','ENTERPRISEPREMIUM')
+            $bs = Get-UsageBaseTier -UserRow $heavy -CurrentTier 'BusinessStandard' -SkuData $Sku
+            $bs.Tier | Should -Not -BeIn @('E5','E3','SPE_E5','ENTERPRISEPREMIUM','ENTERPRISEPACK')  # stays within Business ladder
+        }
+    }
+}
+
+Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/A2/B4/A6/A5/A3/A4)' {
+    # HARNESS NOTE. The brief wrapped this whole Describe body in a single block-level
+    # `InModuleScope TargetLicense { ... }`. That form resolves the module during Pester's
+    # DISCOVERY phase -- before the file's BeforeAll has imported it -- so it aborts the container
+    # with "No modules named 'TargetLicense' are currently loaded" and contributes ZERO tests.
+    # Restructured onto the per-It InModuleScope idiom the rest of this file already uses (module
+    # resolution happens at RUN time, after the import): the two fixture helpers live in BeforeAll
+    # in TEST scope, and Get-BlkTier marshals the row + SkuData across the boundary itself.
+    BeforeAll {
+        function New-BlkRow {
+            # A FULLY MEASURED baseline: every tier-gate column present and numeric, no missing
+            # sources. Tests override only the axis under test. This is the deliberate opposite of
+            # Task 13's sparse golden rows -- that sparseness is exactly what R1 refuses to read as 0.
+            param([hashtable]$Over = @{})
+            $base = @{
+                'Uses Desktop Apps'='No'; 'Mailbox Size (MB)'='1229'
+                'Litigation Hold'='No'; 'Has Archive Mailbox'='No'; 'Archive Status'=''
+                'Teams: Team Chat'='0'; 'Teams: Private Chat'='0'; 'Teams: Calls'='0'
+                'Teams: Meetings'='0'; 'Teams: Meetings Organized'='0'; 'Teams Platforms'='Web'
+                'Exchange: Sent'='4'; 'Exchange: Received'='30'
+                'OneDrive: Files'='0'; 'OneDrive: Synced'='0'; 'OneDrive: Shared'='0'
+                'SharePoint: Files'='0'; 'SharePoint: Shared'='0'; 'SharePoint: Pages'='0'
+                'Assigned Licenses'='SPE_E3'; 'Risk-based CA Policies'=''; 'Missing Data Sources'=''
+            }
+            foreach ($k in $Over.Keys) { $base[$k] = $Over[$k] }
+            [PSCustomObject]$base
+        }
+        function Get-BlkTier {
+            param([hashtable]$Over = @{}, [string]$Cur = 'E3', [string]$Base = 'SPE_E3')
+            InModuleScope TargetLicense -Parameters @{ R = (New-BlkRow $Over); C = $Cur; B = $Base; S = $script:Sku } {
+                param($R, $C, $B, $S)
+                Get-UsageBaseTier -UserRow $R -CurrentTier $C -SkuData $S -CurrentBaseSku $B
+            }
+        }
+    }
+
+    # -- R1: blank is unmeasured, not zero ------------------------------------------------
+        It 'R1: Get-TlMeasuredNumber returns $null for blank and [decimal]0 for a real zero' {
+            InModuleScope TargetLicense {
+                Get-TlMeasuredNumber ''    | Should -BeNullOrEmpty    # repo idiom for "returns null" (EntraCollection.Tests.ps1:40)
+                Get-TlMeasuredNumber '   ' | Should -BeNullOrEmpty
+                Get-TlMeasuredNumber '0'   | Should -Be ([decimal]0)
+                Get-TlMeasuredNumber '12'  | Should -Be ([decimal]12)
+                Get-TlNumber ''            | Should -Be ([decimal]0)   # coalescing sibling UNCHANGED (Task 16)
+            }
+        }
+        It 'R1: Get-TlMeasuredSum is $null when ANY component column is unmeasured' {
+            InModuleScope TargetLicense -Parameters @{ Blank = (New-BlkRow @{ 'OneDrive: Synced'='' }); Full = (New-BlkRow) } {
+                param($Blank, $Full)
+                $names = @('OneDrive: Files','OneDrive: Synced','OneDrive: Shared')
+                Get-TlMeasuredSum -Row $Blank -Names $names | Should -BeNullOrEmpty
+                Get-TlMeasuredSum -Row $Full  -Names $names | Should -Be ([decimal]0)
+            }
+        }
+        It 'R1 root cause: a blank Mailbox Size carrying the MailboxUsage token is unmeasured -- never F1, target keeps current' {
+            $u = Get-BlkTier @{ 'Mailbox Size (MB)'=''; 'Exchange: Sent'='0'; 'Exchange: Received'='0'
+                                'Missing Data Sources'='MailboxUsage' }
+            $u.Tier       | Should -Not -Be 'F1'
+            $u.Tier       | Should -Be 'E3'
+            $u.Blocked    | Should -BeTrue
+            $u.BlockCodes | Should -Contain 'UNMEASURED_SOURCE'
+        }
+
+        # -- B1: 080:198 parity ---------------------------------------------------------------
+        It 'B1: zero email but real OneDrive activity is NOT F1 (the conjunct the pre-fold gate lacked)' {
+            (Get-BlkTier @{ 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'OneDrive: Files'='140' }).Tier | Should -Be 'F3'
+        }
+        It 'B1: zero email but real SharePoint activity is NOT F1' {
+            (Get-BlkTier @{ 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'SharePoint: Files'='60' }).Tier | Should -Be 'F3'
+        }
+        It 'B1: a 30 MB mailbox is NOT F1 -- the threshold is 5 MB, not 50' {
+            (Get-BlkTier @{ 'Mailbox Size (MB)'='30'; 'Exchange: Sent'='0'; 'Exchange: Received'='0' }).Tier | Should -Be 'F3'
+        }
+        It 'B1: full parity passes -- zero email, zero OneDrive, zero SharePoint, measured 2 MB mailbox -> F1' {
+            $u = Get-BlkTier @{ 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+            $u.Tier    | Should -Be 'F1'
+            $u.Blocked | Should -BeFalse
+        }
+        It 'B1: an unmeasured OneDrive column cannot certify the zero-OneDrive conjunct -> not F1' {
+            (Get-BlkTier @{ 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'OneDrive: Files'='' }).Tier | Should -Not -Be 'F1'
+        }
+
+        # -- A1: unmeasured-source honesty (widened past EXOConfig) ----------------------------
+        It 'A1: a missing EmailActivity source blocks the downgrade and names the source' {
+            $u = Get-BlkTier @{ 'Missing Data Sources'='EmailActivity' }
+            $u.Blocked     | Should -BeTrue
+            $u.Tier        | Should -Be 'E3'
+            $u.BlockCodes  | Should -Contain 'UNMEASURED_SOURCE'
+            $u.BlockReason | Should -Match 'EmailActivity'
+        }
+        It 'A1: a missing EXOConfig source blocks a hold-blocked rung -- "no hold, no archive" cannot be certified' {
+            (Get-BlkTier @{ 'Missing Data Sources'='EXOConfig' }).Blocked | Should -BeTrue
+        }
+        It 'A1 negative control: a fully measured row is NOT blocked and carries no codes' {
+            $u = Get-BlkTier
+            $u.Blocked    | Should -BeFalse
+            $u.FloorTier  | Should -Be ''
+            @($u.BlockCodes).Count | Should -Be 0
+        }
+
+        # -- A2: Teams-dependent add-on ENTITLEMENT floor ---------------------------------------
+        It 'A2: an E3 holder with a standalone Teams Phone add-on and zero Teams counters never targets a no-Teams base' {
+            $u = Get-BlkTier @{ 'Assigned Licenses'='SPE_E3; MCOEV; MCOMEETADV' }
+            $u.Teams      | Should -Be 'WithTeams'      # entitlement floor -- NOT a usage claim
+            $u.BlockCodes | Should -Contain 'TEAMS_ADDON_DEPENDENCY'
+            $u.Review     | Should -BeTrue
+        }
+        It 'A2: PHONESYSTEM_VIRTUALUSER is a resource account, not a user add-on -- no floor' {
+            $u = Get-BlkTier @{ 'Assigned Licenses'='SPE_E3; PHONESYSTEM_VIRTUALUSER' }
+            $u.Teams      | Should -Be 'NoTeams'
+            $u.BlockCodes | Should -Not -Contain 'TEAMS_ADDON_DEPENDENCY'
+        }
+        It 'A2: a co-held standalone Teams license keeps the add-ons based -- no floor' {
+            (Get-BlkTier @{ 'Assigned Licenses'='SPE_E3; MCOEV; Microsoft_Teams_EEA_New' }).Teams | Should -Be 'NoTeams'
+        }
+        It 'A2 applies on a SAME-TIER Teams move, not only on a rung downgrade (hoisted above the rank early return)' {
+            # The A2 pins above all propose a rung downgrade, so all of them reach the floor through
+            # the normal path. This is the shape that did NOT: a desktop E3 user right-sizes to E3
+            # (candidate rank == current rank), the blockers' "no downgrade proposed -- nothing to
+            # refuse" early return fired first, and A2 never ran. The Teams position is a separate
+            # axis from the ladder rank, so with measured-zero Teams counters the target flipped to
+            # the no-Teams E3 twin -- a real booked delta that strips the MCOEV holder's Teams base,
+            # under a note asserting exactly that this is not offered.
+            $u = Get-BlkTier @{ 'Uses Desktop Apps'='Yes'; 'Assigned Licenses'='SPE_E3; MCOEV' }
+            $u.Tier       | Should -Be 'E3'                          # same tier: the rank axis is unchanged
+            $u.Teams      | Should -Be 'WithTeams'
+            $u.BlockCodes | Should -Contain 'TEAMS_ADDON_DEPENDENCY'
+            $u.Blocked    | Should -BeFalse -Because 'this is a Teams-axis force, not a ladder block'
+            $u.FloorTier  | Should -Be ''   -Because 'no rung floor is implied by a same-tier Teams force'
+
+            # The consequence a faithful consumer must never reach: composing the module's own
+            # resolver on this answer has to land a with-Teams partnumber.
+            InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku; T = $u.Tier; P = $u.Teams } {
+                param($Sku, $T, $P)
+                (Resolve-TargetBaseSku -Tier $T -Teams $P -Family 'Enterprise' -CurrentCanonical 'SPE_E3' -SkuData $Sku).TargetSku |
+                    Should -Be 'SPE_E3' -Because 'a Teams-dependent add-on holder must never be landed on a no-Teams base'
+            }
+        }
+
+        # -- B4: target mailbox-quota upper bound -----------------------------------------------
+        It 'B4: a mailbox above the E1 rung quota x buffer blocks the E1 target' {
+            $u = Get-BlkTier @{ 'Mailbox Size (MB)'='47000'; 'Exchange: Sent'='800'; 'Exchange: Received'='2000' }
+            $u.Tier       | Should -Be 'E3'
+            $u.Blocked    | Should -BeTrue
+            $u.BlockCodes | Should -Contain 'MAILBOX_QUOTA'
+        }
+        It 'B4: the Business rung reads its OWN 100 GB quota via Get-MailboxQuotaGB (fails if 50 is hardcoded)' {
+            $u = Get-BlkTier @{ 'Mailbox Size (MB)'='47000'; 'Assigned Licenses'='SPB' } -Cur 'BusinessPremium' -Base 'SPB'
+            $u.Tier       | Should -Be 'BusinessBasic'
+            $u.BlockCodes | Should -Not -Contain 'MAILBOX_QUOTA'
+        }
+        It 'B4: the F-series 2 GB kiosk cap holds -- a 2100 MB mailbox never lands on an F rung' {
+            (Get-BlkTier @{ 'Mailbox Size (MB)'='2100'; 'Exchange: Sent'='0'; 'Exchange: Received'='0' }).Tier | Should -Not -BeIn @('F1','F3')
+        }
+
+        # -- A6: Teams desktop honesty (evidence half only) -------------------------------------
+        It 'A6: a Teams desktop client demotes an F-rung target to Review and emits its code' {
+            $u = Get-BlkTier @{ 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Teams Platforms'='Web; Windows' }
+            $u.Review     | Should -BeTrue
+            $u.BlockCodes | Should -Contain 'TEAMS_DESKTOP_CLIENT'
+            $u.Blocked    | Should -BeFalse
+        }
+        It 'A6: an EMPTY Teams Platforms column is unmeasured -- assert nothing, emit no code' {
+            (Get-BlkTier @{ 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Teams Platforms'='' }).BlockCodes | Should -Not -Contain 'TEAMS_DESKTOP_CLIENT'
+        }
+        It 'A6 REJECTED-RULE guard: a Teams desktop client does NOT floor the target at E1 (F1 and F3 both include the Teams desktop client)' {
+            $u = Get-BlkTier @{ 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Teams Platforms'='Windows' }
+            $u.Tier      | Should -Be 'F1'
+            $u.FloorTier | Should -Not -Be 'E1'
+        }
+
+        # -- A5: Cloud PC prerequisite FLOOR ----------------------------------------------------
+        It 'A5: a Windows 365 Enterprise holder floors at F3 -- E1/F1 carry none of Intune + Entra P1 + Windows Enterprise' {
+            $u = Get-BlkTier @{ 'Assigned Licenses'='SPE_E3; CPC_E_2C_8GB_128GB'; 'Mailbox Size (MB)'='2'
+                                'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+            $u.FloorTier  | Should -Be 'F3'
+            $u.Tier       | Should -Be 'F3'
+            $u.BlockCodes | Should -Contain 'VDI_OR_CLOUD_PC'
+        }
+        It 'A5: on the Business ladder the Cloud PC floor is Business Premium' {
+            $u = Get-BlkTier @{ 'Assigned Licenses'='SPB; CPC_E_2C_8GB_128GB'; 'Mailbox Size (MB)'='2'
+                                'Exchange: Sent'='0'; 'Exchange: Received'='0' } -Cur 'BusinessPremium' -Base 'SPB'
+            $u.FloorTier | Should -Be 'BusinessPremium'
+        }
+        It 'A5 is a FLOOR, not a keep-current block -- a Cloud PC holder is still right-sized to a rung above the floor' {
+            $u = Get-BlkTier @{ 'Assigned Licenses'='SPE_E5; CPC_E_2C_8GB_128GB'; 'Mailbox Size (MB)'='9000' } -Cur 'E5' -Base 'SPE_E5'
+            $u.Tier    | Should -Be 'E1'
+            $u.Blocked | Should -BeFalse
+        }
+
+        # -- A3 / A4: disclosure only (money deferred to v1.1) -----------------------------------
+        It 'A3 disclosure only: an Intune-stripping target discloses and demotes, but the tier and delta are untouched' {
+            $u = Get-BlkTier @{ 'Mailbox Size (MB)'='9000' }
+            $u.Tier       | Should -Be 'E1'
+            $u.Blocked    | Should -BeFalse
+            $u.Review     | Should -BeTrue
+            $u.BlockCodes | Should -Contain 'INTUNE_ENTITLEMENT'
+        }
+        It 'A3: a surviving co-held Intune provider suppresses the disclosure (third conjunct)' {
+            (Get-BlkTier @{ 'Mailbox Size (MB)'='9000'; 'Assigned Licenses'='SPE_E3; INTUNE_A' }).BlockCodes | Should -Not -Contain 'INTUNE_ENTITLEMENT'
+        }
+        It 'contract: -CurrentBaseSku is LOAD-BEARING -- omitting it silently drops the A3 disclosure' {
+            # Identical facts, one differing argument. A3 derives $curCanon from -CurrentBaseSku, so
+            # an empty value makes "the current base provides Intune" unprovable and the disclosure
+            # vanishes -- no throw, no warning, no code. That failure direction is the dangerous one
+            # (a stripped entitlement goes undisclosed), which is why the contract is pinned as
+            # behaviour here and stated on the parameter itself, rather than left to a comment.
+            $facts = @{ 'Mailbox Size (MB)'='9000' }
+            (Get-BlkTier $facts).BlockCodes |
+                Should -Contain 'INTUNE_ENTITLEMENT' -Because 'the held base spelling is what proves the current base provides Intune'
+            (Get-BlkTier $facts -Base '').BlockCodes |
+                Should -Not -Contain 'INTUNE_ENTITLEMENT' -Because 'omitting the held base spelling disables the disclosure silently -- callers must always pass it'
+        }
+        It 'A4 disclosure only: risk-based CA on a P2-bundling base discloses the P2 strip, tier untouched' {
+            $u = Get-BlkTier @{ 'Assigned Licenses'='SPE_E5'; 'Mailbox Size (MB)'='9000'
+                                'Risk-based CA Policies'='Risky sign-in policy' } -Cur 'E5' -Base 'SPE_E5'
+            $u.Blocked    | Should -BeFalse
+            $u.Review     | Should -BeTrue
+            $u.BlockCodes | Should -Contain 'RISK_CA_P2'
+        }
+        It 'A4: no risk-based CA in scope -> no disclosure even on a P2-bundling SPE_E5 base (the gate is the policy, not the bundle)' {
+            (Get-BlkTier @{ 'Assigned Licenses'='SPE_E5'; 'Mailbox Size (MB)'='9000' } -Cur 'E5' -Base 'SPE_E5').BlockCodes | Should -Not -Contain 'RISK_CA_P2'
+        }
+
+        # -- E2: emit EVERY firing blocker, not just the first ----------------------------------
+        It 'E2: a held + Cloud PC + Teams-desktop user loses none of its three reasons' {
+            $u = Get-BlkTier @{ 'Litigation Hold'='Yes'; 'Teams Platforms'='Windows'
+                                'Assigned Licenses'='SPE_E3; CPC_E_2C_8GB_128GB'
+                                'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+            $u.BlockCodes | Should -Contain 'HOLD_OR_ARCHIVE'
+            $u.BlockCodes | Should -Contain 'VDI_OR_CLOUD_PC'
+            $u.BlockCodes | Should -Contain 'TEAMS_DESKTOP_CLIENT'
+            @($u.BlockCodes).Count | Should -BeGreaterOrEqual 3
+            $u.BlockReason | Should -Match 'hold'          # Task 13's original pin still holds
+        }
+        It 'every block reason is ASCII and advisory (contract 1.1-1.3) -- all 8 note shapes' {
+            # Covers the FULL set of emitted codes, not the 4 the first draft reached: a note added or
+            # reworded on the four disclosure/floor shapes below was previously unswept, and those are
+            # exactly the ones whose wording is longest. Each case asserts its own code FIRES before
+            # asserting the reason's tone -- without that, a fixture that quietly stopped triggering
+            # would leave this sweeping an empty string and passing.
+            foreach ($case in @(
+                @{ Code='HOLD_OR_ARCHIVE';        Over=@{ 'Litigation Hold'='Yes' } }
+                @{ Code='UNMEASURED_SOURCE';      Over=@{ 'Missing Data Sources'='MailboxUsage' } }
+                @{ Code='MAILBOX_QUOTA';          Over=@{ 'Mailbox Size (MB)'='47000' } }
+                @{ Code='TEAMS_ADDON_DEPENDENCY'; Over=@{ 'Assigned Licenses'='SPE_E3; MCOEV' } }
+                @{ Code='VDI_OR_CLOUD_PC';        Over=@{ 'Assigned Licenses'='SPE_E3; CPC_E_2C_8GB_128GB' } }
+                @{ Code='TEAMS_DESKTOP_CLIENT';   Over=@{ 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'
+                                                          'Exchange: Received'='0'; 'Teams Platforms'='Windows' } }
+                @{ Code='INTUNE_ENTITLEMENT';     Over=@{ 'Mailbox Size (MB)'='9000' } }
+                @{ Code='RISK_CA_P2';             Cur='E5'; Base='SPE_E5'
+                   Over=@{ 'Assigned Licenses'='SPE_E5'; 'Mailbox Size (MB)'='9000'
+                           'Risk-based CA Policies'='Risky sign-in policy' } }
+            )) {
+                $cur  = if ($case.ContainsKey('Cur'))  { $case.Cur }  else { 'E3' }
+                $base = if ($case.ContainsKey('Base')) { $case.Base } else { 'SPE_E3' }
+                $u = Get-BlkTier $case.Over -Cur $cur -Base $base
+                $u.BlockCodes  | Should -Contain $case.Code -Because "the $($case.Code) fixture must actually fire, or its note is never swept"
+                $u.BlockReason | Should -Not -Match '[^\x00-\x7F]'
+                $u.BlockReason | Should -Not -Match '(?i)recommend'
+            }
+        }
+
+        # -- Controller-assigned fold items (recorded in the task report) ------------------------
+        # (1) Teams-POSITION R1 migration. Task 13 summed the Teams counters with the COALESCING
+        # reader, so a row carrying no Teams columns at all read as a measured zero -> 'NoTeams' ->
+        # a no-Teams target base, stripping a Teams entitlement the audit never looked at (the
+        # 090/081 failure class). Silence must never produce NoTeams.
+        It 'R1-Teams: a row with NO Teams columns is unmeasured -- keeps the current Teams position, never NoTeams from silence' {
+            InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+                param($Sku)
+                $row = [pscustomobject]@{ 'Uses Desktop Apps'='No'; 'Mailbox Size (MB)'='1229'
+                    'Exchange: Sent'='4'; 'Exchange: Received'='30' }
+                (Get-UsageBaseTier -UserRow $row -CurrentTier 'E3' -SkuData $Sku -CurrentBaseSku 'SPE_E3').Teams |
+                    Should -Be 'WithTeams'
+                # An unknown current base also keeps Teams -- the conservative direction.
+                (Get-UsageBaseTier -UserRow $row -CurrentTier 'E3' -SkuData $Sku).Teams | Should -Be 'WithTeams'
+            }
+        }
+        It 'R1-Teams: a PARTIALLY measured Teams row is still unmeasured (one blank counter is enough)' {
+            (Get-BlkTier @{ 'Teams: Private Chat'='' }).Teams | Should -Be 'WithTeams'
+        }
+        It 'R1-Teams: an already no-Teams current base keeps its no-Teams position when unmeasured' {
+            InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+                param($Sku)
+                $row = [pscustomobject]@{ 'Uses Desktop Apps'='No'; 'Mailbox Size (MB)'='1229'
+                    'Exchange: Sent'='4'; 'Exchange: Received'='30' }
+                (Get-UsageBaseTier -UserRow $row -CurrentTier 'E3' -SkuData $Sku `
+                    -CurrentBaseSku 'Office_365_E3_(no_Teams)').Teams | Should -Be 'NoTeams'
+            }
+        }
+        It 'R1-Teams positive: a fully measured row with real Teams activity is WithTeams' {
+            (Get-BlkTier @{ 'Teams: Private Chat'='73' }).Teams | Should -Be 'WithTeams'
+        }
+
+        # (2) Archive Status must be ANCHORED -- an unanchored '(?i)active' substring match also
+        # matches 'Inactive'/'NotActive', which would block a downgrade on the opposite fact.
+        It 'Archive anchor: an Inactive archive status does NOT block (an unanchored match would)' {
+            $u = Get-BlkTier @{ 'Archive Status'='Inactive'; 'Mailbox Size (MB)'='2'
+                                'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+            $u.Blocked    | Should -BeFalse
+            $u.BlockCodes | Should -Not -Contain 'HOLD_OR_ARCHIVE'
+        }
+        It 'Archive anchor: a real Active archive status DOES block a hold-blocked rung' {
+            $u = Get-BlkTier @{ 'Archive Status'='Active'; 'Mailbox Size (MB)'='2'
+                                'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+            $u.Blocked    | Should -BeTrue
+            $u.BlockCodes | Should -Contain 'HOLD_OR_ARCHIVE'
+        }
+        It 'Archive-only path: an archive mailbox with NO litigation hold still blocks a sub-E3 rung' {
+            $u = Get-BlkTier @{ 'Has Archive Mailbox'='Yes'; 'Litigation Hold'='No'; 'Mailbox Size (MB)'='2'
+                                'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+            $u.Blocked    | Should -BeTrue
+            $u.Tier       | Should -Be 'E3'
+            $u.BlockCodes | Should -Contain 'HOLD_OR_ARCHIVE'
+        }
+
+        # (3) Direct reader-contract pins. Get-TlNumber is the COALESCING sibling and must stay
+        # coalescing (Task 16 arithmetic depends on it); Get-TlCell normalises an absent column and
+        # a null row to the empty string rather than throwing under Set-StrictMode -Version Latest.
+        It 'reader contract: Get-TlNumber coalesces blanks and junk to 0 and keeps sign/thousands' {
+            InModuleScope TargetLicense {
+                Get-TlNumber ''      | Should -Be ([decimal]0)
+                Get-TlNumber '0'     | Should -Be ([decimal]0)
+                Get-TlNumber '1,229' | Should -Be ([decimal]1229)
+                Get-TlNumber 'abc'   | Should -Be ([decimal]0)
+                Get-TlNumber '-3'    | Should -Be ([decimal]-3)
+            }
+        }
+        It 'reader contract: Get-TlCell returns empty for an absent column and for a null row' {
+            InModuleScope TargetLicense {
+                # Contract note: the shipped reader normalises an absent column / null row to the
+                # EMPTY STRING (not $null) so every downstream -match / .Trim() is safe under
+                # Set-StrictMode -Version Latest. Both forms are pinned so neither can drift.
+                $row = [pscustomobject]@{ 'Mailbox Size (MB)'='7' }
+                Get-TlCell $row 'No Such Column'     | Should -BeNullOrEmpty
+                Get-TlCell $row 'No Such Column'     | Should -Be ''
+                Get-TlCell $null 'Mailbox Size (MB)' | Should -BeNullOrEmpty
+                Get-TlCell $row 'Mailbox Size (MB)'  | Should -Be '7'
+            }
+        }
+        It 'reader contract: Get-TlMeasuredNumber keeps sign/thousands but refuses junk' {
+            InModuleScope TargetLicense {
+                Get-TlMeasuredNumber '1,229' | Should -Be ([decimal]1229)
+                Get-TlMeasuredNumber '-3'    | Should -Be ([decimal]-3)
+                Get-TlMeasuredNumber 'abc'   | Should -BeNullOrEmpty
+            }
+        }
+
+    # -- C2: safety-floor conflict with the shipped scenario layer --------------------------------
+    # Deliberately NOT "golden set parity with scenarios" -- full parity is out of scope, and
+    # distilling eight scenarios into fixtures risks encoding a wrong reading (PR #100 precedent:
+    # two tests pinned the wrong product name). These six assert ONE invariant only:
+    #
+    #     for the same facts, the model must never target BELOW the safe floor the corresponding
+    #     scenario enforces. It MAY be stricter.
+    #
+    # So each is a Should -Not (or a floor-rank comparison) against the scenario's floor -- never a
+    # Should -Be mirroring the scenario's own chosen output, which would fossilise a second copy of
+    # the scenario layer's answer inside this module's tests.
+    Context 'C2 -- never target below a shipped scenario floor' {
+        BeforeAll {
+            $script:TlRank = InModuleScope TargetLicense { $script:TlTierRank }
+            $script:TlHoldBlocked = InModuleScope TargetLicense { $script:TlHoldBlockedTiers }
+            # Read the quota the model itself will apply to the E1 rung, rather than hardcoding 50 --
+            # 190's own gate is Get-MailboxQuotaGB-derived and the Business family already moved to
+            # 100 GB once (July 2026 packaging).
+            $script:TlE1CapMB = InModuleScope TargetLicense -Parameters @{ S = $script:Sku } {
+                param($S)
+                ([decimal](Get-MailboxQuotaGB -SkuData $S -Skus @($script:TlTierQuotaSku['E1']))) * 1024 * $script:TlQuotaBuffer
+            }
+        }
+
+        It 'C2-1 (080:198 F1 gate): any OneDrive or SharePoint activity keeps the target off F1' {
+            # 080 requires zero OD AND zero SP before it will call anyone F1. Columns deliberately
+            # different from the B1 pins above so this is not the same fixture twice.
+            $zeroMail = @{ 'Mailbox Size (MB)'='1'; 'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+            (Get-BlkTier ($zeroMail + @{ 'OneDrive: Shared'='3' })).Tier   | Should -Not -Be 'F1'
+            (Get-BlkTier ($zeroMail + @{ 'SharePoint: Pages'='11' })).Tier | Should -Not -Be 'F1'
+        }
+
+        It 'C2-2 (080 GUARD 4 / spec 2.6 kiosk cap): a mailbox over 2048 MB never lands on an F rung' {
+            # Mutation-verified defence in depth: this invariant is upheld INDEPENDENTLY by the
+            # >= 2048 tier branch in Get-UsageBaseTier AND by the kiosk leg of B4's quota gate in
+            # Get-TargetLicenseBlockers. Removing either one alone keeps this green; removing both
+            # fails it. Do not "simplify" one away on the grounds that the other covers it.
+            foreach ($mb in @('2049', '9000')) {
+                (Get-BlkTier @{ 'Mailbox Size (MB)'=$mb; 'Exchange: Sent'='0'; 'Exchange: Received'='0' }).Tier |
+                    Should -Not -BeIn @('F1','F3')
+            }
+        }
+
+        It 'C2-3 (150:42-57 Windows 365 prerequisites): a Cloud PC holder never targets below the F3 floor' {
+            # 150 requires Intune + Entra ID P1 + Windows Enterprise. E1 / Business Basic / F1 carry
+            # none of them; F3 (SPE_F1) does, and Business Premium does on the Business ladder.
+            $facts = @{ 'Assigned Licenses'='SPE_E3; CPC_E_2C_8GB_128GB'; 'Mailbox Size (MB)'='1'
+                        'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+            $script:TlRank[(Get-BlkTier $facts).Tier] | Should -BeGreaterOrEqual $script:TlRank['F3']
+
+            $bizFacts = @{ 'Assigned Licenses'='SPB; Windows_365_E_2C_8GB_128GB'; 'Mailbox Size (MB)'='1'
+                           'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+            $script:TlRank[(Get-BlkTier $bizFacts -Cur 'BusinessPremium' -Base 'SPB').Tier] |
+                Should -BeGreaterOrEqual $script:TlRank['BusinessPremium']
+        }
+
+        It 'C2-4 (190 E3_TO_BP mailbox gate): a mailbox over the target rung quota x 0.9 never targets that rung' {
+            # The fixture is DERIVED from the module's own quota + buffer on purpose, so this pin can
+            # never hardcode 50 GB and can never be broken by a legitimate quota change (the Business
+            # family already moved 50 -> 100 once). It therefore pins the GATE, not the constants:
+            # mutation-verified to fail when the quota gate is removed, and deliberately insensitive
+            # to the buffer VALUE -- that constant is pinned by the sibling B4 pins above, which use
+            # a fixed 47000 MB and fail if either 0.9 or Get-MailboxQuotaGB is tampered with.
+            $over = [string]([int]$script:TlE1CapMB + 1)
+            (Get-BlkTier @{ 'Mailbox Size (MB)'=$over; 'Exchange: Sent'='800'; 'Exchange: Received'='2000' }).Tier |
+                Should -Not -Be 'E1'
+            # Non-vacuity control (NOT a scenario mirror): with the same shape just UNDER the cap the
+            # E1 rung is reachable, so the assertion above is testing the quota gate and not some
+            # unrelated guard that suppresses E1 for every row of this shape.
+            $under = [string]([int]$script:TlE1CapMB - 1)
+            (Get-BlkTier @{ 'Mailbox Size (MB)'=$under; 'Exchange: Sent'='800'; 'Exchange: Received'='2000' }).Tier |
+                Should -Be 'E1'
+        }
+
+        It 'C2-5 (090 / 256 Teams-dependent add-on): a held calling/conferencing add-on floors Teams at WithTeams' {
+            # SKUs deliberately different from the A2 pins (MCOEV / MCOMEETADV) -- the floor is the
+            # whole MCOEV* / MCOPSTN* / MCOMEETADV* family, not the two literals already pinned.
+            foreach ($addon in @('MCOPSTN1', 'MCOEV_FACULTY', 'MCOMEETADV_GOV')) {
+                (Get-BlkTier @{ 'Assigned Licenses' = "SPE_E3; $addon" }).Teams |
+                    Should -Be 'WithTeams' -Because "a held $addon needs a Teams-capable base"
+            }
+        }
+
+        It 'C2-6 (050 / 120 / 255 hold + archive floor): a hold or an active archive never targets a hold-blocked rung' {
+            $shape = @{ 'Mailbox Size (MB)'='1'; 'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+            (Get-BlkTier ($shape + @{ 'Litigation Hold'='Yes' })).Tier   | Should -Not -BeIn $script:TlHoldBlocked
+            (Get-BlkTier ($shape + @{ 'Archive Status'='Active' })).Tier | Should -Not -BeIn $script:TlHoldBlocked
+            (Get-BlkTier ($shape + @{ 'Has Archive Mailbox'='Yes' }) -Cur 'BusinessPremium' -Base 'SPB').Tier |
+                Should -Not -BeIn $script:TlHoldBlocked
+        }
+    }
+}
+
+Describe 'Resolve-TargetBaseSku (deterministic partnumber + priced-spelling reconciliation)' {
+    It 'E3 with Teams: M365 lineage -> SPE_E3 (39.67), O365 lineage -> ENTERPRISEPACK (27.58)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $m = Resolve-TargetBaseSku -Tier 'E3' -Teams 'WithTeams' -Family 'Enterprise' -CurrentCanonical 'SPE_E3' -SkuData $Sku
+            $m.TargetSku | Should -Be 'SPE_E3'; $m.ListMonthlyEUR | Should -Be ([decimal]39.67); $m.Priced | Should -BeTrue
+            $o = Resolve-TargetBaseSku -Tier 'E3' -Teams 'WithTeams' -Family 'Enterprise' -CurrentCanonical 'ENTERPRISEPACK' -SkuData $Sku
+            $o.TargetSku | Should -Be 'ENTERPRISEPACK'; $o.ListMonthlyEUR | Should -Be ([decimal]27.58)
+        }
+    }
+    It 'E3 no Teams O365 reconciles to the PRICED spelling O365_w/o_Teams_Bundle_E3 (19.79)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $r = Resolve-TargetBaseSku -Tier 'E3' -Teams 'NoTeams' -Family 'Enterprise' -CurrentCanonical 'ENTERPRISEPACK' -SkuData $Sku
+            $r.TargetSku | Should -Be 'O365_w/o_Teams_Bundle_E3'; $r.ListMonthlyEUR | Should -Be ([decimal]19.79); $r.Priced | Should -BeTrue
+        }
+    }
+    It 'E1 is O365-only for both lineages; no-Teams -> Office_365_E1_(no_Teams) (5.88)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            (Resolve-TargetBaseSku -Tier 'E1' -Teams 'WithTeams' -Family 'Enterprise' -CurrentCanonical 'SPE_E3' -SkuData $Sku).TargetSku | Should -Be 'STANDARDPACK'
+            $nt = Resolve-TargetBaseSku -Tier 'E1' -Teams 'NoTeams' -Family 'Enterprise' -CurrentCanonical 'STANDARDPACK' -SkuData $Sku
+            $nt.TargetSku | Should -Be 'Office_365_E1_(no_Teams)'; $nt.ListMonthlyEUR | Should -Be ([decimal]5.88)
+        }
+    }
+    It 'F3 no Teams: O365 -> Office_365_F3_EEA_(no_Teams) (6.00), M365 -> Microsoft_365_F3_EEA_(no_Teams) (8.12)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            (Resolve-TargetBaseSku -Tier 'F3' -Teams 'NoTeams' -Family 'Enterprise' -CurrentCanonical 'DESKLESSPACK' -SkuData $Sku).TargetSku | Should -Be 'Office_365_F3_EEA_(no_Teams)'
+            (Resolve-TargetBaseSku -Tier 'F3' -Teams 'NoTeams' -Family 'Enterprise' -CurrentCanonical 'SPE_E3' -SkuData $Sku).TargetSku | Should -Be 'Microsoft_365_F3_EEA_(no_Teams)'
+        }
+    }
+    It 'Business Standard no Teams -> MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS (10.83)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $r = Resolve-TargetBaseSku -Tier 'BusinessStandard' -Teams 'NoTeams' -Family 'Business' -CurrentCanonical 'O365_BUSINESS_PREMIUM' -SkuData $Sku
+            $r.TargetSku | Should -Be 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS'; $r.ListMonthlyEUR | Should -Be ([decimal]10.83)
+        }
+    }
+    It 'ExoOnly and unknown tiers return the current canonical (no lower rung)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            (Resolve-TargetBaseSku -Tier 'ExoOnly' -Teams 'WithTeams' -Family 'Enterprise' -CurrentCanonical 'EXCHANGEENTERPRISE' -SkuData $Sku).TargetSku | Should -Be 'EXCHANGEENTERPRISE'
+        }
+    }
+
+    It '2.2.3 drift pin: EVERY emitted no-Teams spelling is priced by its OWN row, not by the alias fallback' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            # The spelling list is DERIVED from the switch itself -- every tier crossed with both
+            # lineage seeds at Teams='NoTeams' -- so a renamed target is picked up automatically and
+            # only the tier grid below is hand-maintained. -Family is inert (Get-UsageBaseTier already
+            # baked family into $Tier); the semantically correct value is passed for readability only.
+            $ladder = [ordered]@{
+                'E5' = 'Enterprise'; 'E3' = 'Enterprise'; 'E1' = 'Enterprise'
+                'F3' = 'Enterprise'; 'F1' = 'Enterprise'
+                'BusinessPremium' = 'Business'; 'BusinessStandard' = 'Business'; 'BusinessBasic' = 'Business'
+            }
+            $spellings = [System.Collections.Generic.List[string]]::new()
+            foreach ($tier in $ladder.Keys) {
+                # An M365 canonical and an O365 canonical: the switch branches on lineage for E5/E3/F3.
+                foreach ($cur in @('SPE_E3', 'ENTERPRISEPACK')) {
+                    $t = (Resolve-TargetBaseSku -Tier $tier -Teams 'NoTeams' -Family $ladder[$tier] -CurrentCanonical $cur -SkuData $Sku).TargetSku
+                    if ($spellings -notcontains $t) { [void]$spellings.Add($t) }
+                }
+            }
+            # Vacuity guard: a broken derivation would leave the price loop below asserting nothing.
+            $spellings.Count | Should -Be 11 -Because 'the switch emits 11 distinct no-Teams spellings -- a change here means a rung was added, dropped, or merged'
+
+            foreach ($s in $spellings) {
+                # Get-SkuMonthlyPrice is a DIRECT row lookup with no alias fallback. The module's own
+                # Get-ResolvedSkuPrice does fall back to the WITH-Teams canonical (planCapabilityAliases
+                # maps 10 of these 11), so a dropped or renamed no-Teams row would still report
+                # Priced=$true while quoting the with-Teams price -- e.g. E5 no-Teams surfacing as
+                # 61.04 instead of 53.25, presented to the customer as a confirmed figure. Asserting
+                # .Priced inherits exactly that blindness; asserting the own row is what discriminates.
+                Get-SkuMonthlyPrice $s | Should -BeGreaterThan 0 -Because "$s must carry its own M365SkuPricing.csv row, or the alias fallback silently quotes the with-Teams price as confirmed"
+            }
+        }
+    }
+}
+
+Describe 'Get-TargetStackDisplay' {
+    It 'returns the target base plus non-base retained add-ons, de-duplicated' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $s = Get-TargetStackDisplay -TargetBaseSku 'STANDARDPACK' -AssignedSkus @('SPE_E3','VISIOCLIENT','Microsoft_365_Copilot') -SkuData $Sku
+            $s[0] | Should -Be 'STANDARDPACK'
+            $s   | Should -Contain 'VISIOCLIENT'
+            $s   | Should -Contain 'Microsoft_365_Copilot'
+            $s   | Should -Not -Contain 'SPE_E3'    # a base-class SKU is represented by the target base, not retained
+        }
+    }
+    It 'excludes every base-class SKU and keeps identity suites + add-ons as retained' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $s = Get-TargetStackDisplay -TargetBaseSku 'SPE_E3' -AssignedSkus @('SPE_E3','EMSPREMIUM','VISIOCLIENT') -SkuData $Sku
+            $s | Should -Contain 'EMSPREMIUM'      # identity suite: not a base class -> retained
+            $s | Should -Contain 'VISIOCLIENT'
+            (@($s | Where-Object { $_ -eq 'SPE_E3' })).Count | Should -Be 1   # only the target-base entry, no dup
+        }
+    }
+    It 'is base-only safe (target base alone, no add-ons)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $s = Get-TargetStackDisplay -TargetBaseSku 'STANDARDPACK' -AssignedSkus @('STANDARDPACK') -SkuData $Sku
+            $s.Count | Should -Be 1
+            $s[0]    | Should -Be 'STANDARDPACK'
+        }
+    }
+    It 'de-duplicates a repeated non-base SKU (the Contains guard, which base-exclusion hides)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            # The first test's title says "de-duplicated", but every SKU it repeats is base-class and
+            # is dropped by the IsBase check BEFORE the Contains guard is consulted -- so that guard
+            # is unexercised there (mutation-verified: deleting it leaves all three brief tests
+            # green). A repeated ADD-ON is the only shape that reaches it.
+            $s = Get-TargetStackDisplay -TargetBaseSku 'STANDARDPACK' -AssignedSkus @('VISIOCLIENT','VISIOCLIENT') -SkuData $Sku
+            (@($s | Where-Object { $_ -eq 'VISIOCLIENT' })).Count | Should -Be 1
+            $s.Count | Should -Be 2
+        }
+    }
+    It 'surfaces a co-held Unattended-License spelling as retained (Task 10 held-spelling gate)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            # Get-TlBaseClassification gates IsBase on the HELD spelling, so the Unattended E3
+            # variant is NOT base-class even though it alias-resolves to SPE_E3. It is a real,
+            # separately-paid entitlement the user keeps, so it must appear as a retained add-on
+            # rather than vanishing into the target base it happens to alias to.
+            $unattended = 'Microsoft_365_E3_EEA_(no_Teams)_Unattended_License'
+            $s = Get-TargetStackDisplay -TargetBaseSku 'STANDARDPACK' -AssignedSkus @('SPE_E3', $unattended) -SkuData $Sku
+            $s | Should -Contain $unattended
+            $s | Should -Not -Contain 'SPE_E3'
+        }
+    }
+    It 'keeps [string[]] shape on a single-element stack (raw return, deliberately unwrapped)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            # Every other test in this Describe wraps the call in @(...), which re-boxes an unrolled
+            # bare [string] straight back into an array -- so none of them can see this defect. Here
+            # the return is captured RAW. A base-only user is the commonest shape, and without the
+            # leading comma on the module's return the pipeline unrolls the 1-element array to a
+            # bare [string]: .Count still reads 1 (scalars report Count 1), but [0] indexes into the
+            # STRING and yields 'S', the SKU's first character, not the SKU.
+            $raw = Get-TargetStackDisplay -TargetBaseSku 'STANDARDPACK' -AssignedSkus @('STANDARDPACK') -SkuData $Sku
+            $raw -is [string[]] | Should -BeTrue -Because 'the leading-comma return must preserve array shape for a single-element stack'
+            $raw.Count | Should -Be 1
+            $raw[0] | Should -Be 'STANDARDPACK' -Because 'an unrolled bare [string] would index to its first character instead'
+        }
+    }
+    It 'does not seed the stack with a blank target base (NoBase user)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            # Reachable in production: Resolve-TargetBaseSku's default arm returns $CurrentCanonical
+            # unchanged, so a NoBase user carries an empty TargetSku into here. A blank first element
+            # would render as an empty base row in the T2b stack.
+            $s = Get-TargetStackDisplay -TargetBaseSku '   ' -AssignedSkus @('VISIOCLIENT') -SkuData $Sku
+            $s.Count | Should -Be 1
+            $s[0] | Should -Be 'VISIOCLIENT' -Because 'the blank base must be skipped, so the first retained add-on lands at element 0'
+        }
+    }
+    It 'skips a whitespace-only entry in AssignedSkus' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $s = Get-TargetStackDisplay -TargetBaseSku 'STANDARDPACK' -AssignedSkus @('VISIOCLIENT', '   ') -SkuData $Sku
+            $s.Count | Should -Be 2
+            $s | Should -Not -Contain ''
+        }
+    }
+}
+
+Describe 'Get-TargetTenantContext' {
+    It 'classifies an Enterprise tenant and closes the Business gate above 250 arbitrage seats' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $rows = @(
+                [pscustomobject]@{ SkuPartNumber='SPE_E3'; ConsumedUnits='800' },
+                [pscustomobject]@{ SkuPartNumber='SPE_E5'; ConsumedUnits='50' }
+            )
+            $c = Get-TargetTenantContext -SkuRows $rows -SkuData $Sku
+            $c.Family | Should -Be 'Enterprise'
+            $c.CombinedArbitrageSeats | Should -BeGreaterThan 250
+            $c.BusinessTargetsFeasible | Should -BeFalse
+        }
+    }
+    It 'allows Business targets on a small tenant under the 250-seat gate' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $rows = @( [pscustomobject]@{ SkuPartNumber='O365_BUSINESS_PREMIUM'; ConsumedUnits='40' } )
+            $c = Get-TargetTenantContext -SkuRows $rows -SkuData $Sku
+            $c.CombinedArbitrageSeats  | Should -BeLessOrEqual 250
+            $c.BusinessTargetsFeasible | Should -BeTrue
+        }
+    }
+    It 'is empty-input safe (returns a shaped object, never throws)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $c = Get-TargetTenantContext -SkuRows @() -SkuData $Sku
+            $c | Should -Not -BeNullOrEmpty
+            $c.PSObject.Properties.Name | Should -Contain 'BusinessTargetsFeasible'
+            $c.PSObject.Properties.Name | Should -Contain 'Family'
+        }
+    }
+    It 'gates at exactly 250 seats -- 250 is eligible, 251 is not (250 gate, NOT the 300 hard cap)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            # The 850-seat and 40-seat cases above cannot tell '-le 250' apart from '-lt 250'
+            # or from '-le 300'. This pins the boundary itself: 300 is Microsoft's hard
+            # Business-family cap, 250 is the eligibility gate that keeps headroom under it
+            # (Global Constraint 9 / 190-Arbitrage's contract).
+            $at = Get-TargetTenantContext -SkuData $Sku -SkuRows @(
+                [pscustomobject]@{ SkuPartNumber='O365_BUSINESS_PREMIUM'; ConsumedUnits='250' })
+            $at.CombinedArbitrageSeats  | Should -Be 250
+            $at.BusinessTargetsFeasible | Should -BeTrue -Because '250 is inclusive -- the gate is -le 250'
+
+            $over = Get-TargetTenantContext -SkuData $Sku -SkuRows @(
+                [pscustomobject]@{ SkuPartNumber='O365_BUSINESS_PREMIUM'; ConsumedUnits='251' })
+            $over.CombinedArbitrageSeats  | Should -Be 251
+            $over.BusinessTargetsFeasible | Should -BeFalse -Because 'one seat over closes the gate; the 300 cap is NOT the gate'
+        }
+    }
+    It 'emits the exact types the T2b PlanContext consumes (string / int / real bool)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $c = Get-TargetTenantContext -SkuData $Sku -SkuRows @(
+                [pscustomobject]@{ SkuPartNumber='O365_BUSINESS_PREMIUM'; ConsumedUnits='40' })
+            $c.Family                  | Should -BeOfType [string]
+            $c.CombinedArbitrageSeats  | Should -BeOfType [int]
+            # A real [bool], never a truthy string -- $PlanContext.BusinessTargetsFeasible is
+            # branched on directly in T2b.
+            $c.BusinessTargetsFeasible | Should -BeOfType [bool]
+        }
+    }
+}
