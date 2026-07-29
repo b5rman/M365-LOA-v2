@@ -616,7 +616,20 @@ App registration\
 
 ## Version
 
-Current: **v0.9.97**
+Current: **v0.9.98**
+
+### v0.9.98 -- Target-license engine foundations (internal, no deliverable change yet)
+
+Groundwork for the upcoming License Right-Sizing view: a new internal engine module that can
+read a finished assessment and work out, per account, the smallest base licence the measured
+usage actually supports -- with hard safety floors (litigation hold and archives, mailbox size
+against the target's real quota, Cloud PC prerequisites, Teams-dependent add-ons, and any
+account whose data sources did not load keeps its current licence and says so). Every no-Teams
+target it can name is priced from its own confirmed price row -- a price is never inferred from
+the with-Teams edition. Nothing in the generated deliverables changes in this release; the
+engine ships dark until the License Right-Sizing tab arrives. This view will present candidate
+targets at Review confidence for verification -- it never adds its figures to the Optimization
+Potential.
 
 ### v0.9.97 -- Copilot Active moves to the Copilot tab, and the two user counts agree
 
