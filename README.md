@@ -617,7 +617,21 @@ App registration\
 
 ## Version
 
-Current: **v0.9.98**
+Current: **v0.9.99**
+
+### v0.9.99 -- Target-license engine complete (internal; the view arrives with the next release)
+
+The target-license engine now produces its full result: for every assessable account, the
+smallest base licence the measured usage supports, the yearly difference against the current
+base licence, and an honest split of that difference into amounts the remediation plan already
+packages versus amounts identified beyond it -- reconciling exactly, to the cent, on real
+assessment data. Accounts whose data did not load keep their current licence and say so; an
+account with no licence at all is no longer counted as "could not be assessed". Compliance
+add-ons the target would strip (Conditional Access, Defender for Office 365) are priced back
+in before any saving is stated, and a capability the audit could not measure is never treated
+as absent. Nothing visible changes in this release: the License Right-Sizing tab and document
+section arrive next, and their figures will be presented for verification at Review confidence
+-- they are never added to the report's Optimization Potential.
 
 ### v0.9.98 -- Target-license engine foundations (internal, no deliverable change yet)
 

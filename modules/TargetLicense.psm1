@@ -1549,10 +1549,10 @@ function Get-TargetLicenseAggregate {
     # non-Committed slice makes every counted user one the sentence is actually true about.
     #
     # AMOUNT-AWARE for the same reason it is slice-aware: a slice can sit in Additional carrying
-    # EUR 0.00 (a Teams-unbundle remainder priced at parity, and the divergence split's Additional
-    # half whenever the overlap consumed the whole slice), and pointing a reader at an Additional
-    # column that shows them nothing is the same false promise in a smaller font. Only a slice with
-    # money in it makes the sentence true.
+    # EUR 0.00 (a Teams-unbundle remainder priced at parity -- the divergence split cannot produce
+    # one, its gate is strictly $committed -lt the slice amount), and pointing a reader at an
+    # Additional column that shows them nothing is the same false promise in a smaller font. Only a
+    # slice with money in it makes the sentence true.
     $d2count = @($assessed | Where-Object {
         $_.IsD2Consolidation -and @($_.Slices | Where-Object { $_.Bucket -ne 'Committed' -and [decimal]$_.MonthlyEUR -gt [decimal]0 }).Count -gt 0
     }).Count
