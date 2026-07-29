@@ -1179,6 +1179,37 @@ function renderRightsizing() {
   var assessed    = Number(tl.AssessedCount || 0);
   var excluded    = Number(tl.ExcludedCount || 0);
   var notAssessed = Number(tl.NotAssessedCount || 0);
+
+  // Section-3.4 locked disclaimer, authored ASCII in TargetLicense.psm1 and rendered verbatim.
+  // Built once here and placed by whichever branch runs: on the populated path it sits
+  // ADJACENT TO THE TILES (the tiles carry euro figures that must never be added to the plan's
+  // Optimization Potential, and the sentence saying so is worthless three tables further down);
+  // on the empty paths there are no tiles, so it closes the section. rsDiscPlaced keeps a single
+  // trailing splice from printing the whole paragraph a second time.
+  var rsDisclaimer = tl.Disclaimer ? '<div class="methodology">' + escHtml(tl.Disclaimer) + '</div>' : '';
+  var rsDiscPlaced = false;
+
+  // Internal-vocabulary mappers. The aggregate speaks the model's tokens -- 'WithTeams',
+  // ladder tier codes ('F3', 'BusinessPremium'), and NotAssessedReason strings that name
+  // Microsoft's own report objects ("insufficient data: <report>,<report>"). None of that is
+  // customer prose, and none of it may reach the page. Both mappers are TOTAL: an unrecognised
+  // value returns a generic phrase, never the token itself, so a future model value degrades to
+  // vaguer copy instead of leaking an internal name onto a customer deliverable. Every return is
+  // a LITERAL (no payload text passes through), which is why their output is spliced unescaped --
+  // if you ever return part of the input, escHtml it at the same time.
+  // Nested deliberately -- this vocabulary belongs to this tab and to nothing else.
+  function rsTeamsProse(t) {
+    if (t === 'NoTeams') { return 'without Teams'; }
+    if (t === 'WithTeams') { return 'with Teams'; }
+    return '';
+  }
+  function rsNotAssessedProse(reason, n) {
+    var r = String(reason || '');
+    if (/^insufficient data/i.test(r)) { return 'usage data incomplete for ' + n + ' account(s)'; }
+    if (/^no base suite/i.test(r)) { return 'no base license found to assess, ' + n + ' account(s)'; }
+    return 'not assessed, ' + n + ' account(s)';
+  }
+
   if (assessed === 0) {
     if (excluded + notAssessed > 0) {
       h += '<div class="pkg-empty">No account could be assessed for right-sizing this run -- '
@@ -1187,9 +1218,116 @@ function renderRightsizing() {
     } else {
       h += '<div class="pkg-empty">No licensed accounts reached the target-license view this run.</div>';
     }
+  } else {
+    var X = Number(tl.CurrentBaseAnnualEUR || 0);
+    var Y = Number(tl.TargetBaseAnnualEUR || 0);
+    var opp = Number(tl.OpportunityAnnualEUR || 0);
+    var C = Number(tl.CommittedAnnualEUR || 0);
+    var A = Number(tl.AdditionalAnnualEUR || 0);
+    var cs = Number(tl.CorrectlySizedCount || 0);
+    var pg = Number(tl.PriceGuardedCount || 0);
+
+    // X - Y = C + A. All four terms go through the SAME fmtEur, so the identity the aggregate
+    // guarantees to the cent still reads as an identity after rounding -- mixing formatters here
+    // is how a reconciled model starts looking like an arithmetic error on screen.
+    h += '<div class="kpis">';
+    h += '<div class="kpi"><div class="label">Current base</div><div class="value">' + fmtEur(X) + ' &#8364;</div><div class="sub">per year, ' + assessed + ' assessed user(s)</div></div>';
+    h += '<div class="kpi good"><div class="label">Target base</div><div class="value">' + fmtEur(Y) + ' &#8364;</div><div class="sub">per year at the target mix</div></div>';
+    h += '<div class="kpi good"><div class="label">Committed</div><div class="value">' + fmtEur(C) + ' &#8364;</div><div class="sub">base moves this plan already packages</div></div>';
+    h += '<div class="kpi"><div class="label">Additional</div><div class="value">' + fmtEur(A) + ' &#8364;</div><div class="sub">usage-based base candidates not yet in a package</div></div>';
+    h += '</div>';
+    h += '<div class="rs-flow">Base right-sizing opportunity: ' + fmtEur(X) + ' &#8364; <span class="rs-arrow">-&gt;</span> ' + fmtEur(Y) + ' &#8364;/yr = ' + fmtEur(opp) + ' &#8364;/yr (Committed ' + fmtEur(C) + ' &#8364; + Additional ' + fmtEur(A) + ' &#8364;)</div>';
+
+    // ---- Ideal target mix, as tiles ------------------------------------------------------
+    // One tile per target rung, in the Overview KPI shell. The euro figure is the rung's TARGET
+    // BASE COST -- MixRows.TargetAnnualEUR sums the same TargetBaseMonthlyEUR that feeds Y, so
+    // the tiles total to Y instead of telling a second story about the same money. It is NOT a
+    // saving and NOT a difference from today: the aggregate carries no per-rung current cost, so
+    // no per-rung difference can be computed, and labelling this figure as one would be false --
+    // measurably so on a rung holding a CorrectlySized user, whose target cost IS their current
+    // cost. The move that IS derivable is the tenant-level X -> Y above.
+    var mix = asArray(tl.MixRows);
+    if (mix.length) {
+      h += '<h2 style="margin-top:18px">Ideal target mix</h2>';
+      h += '<div class="section-desc">Each tile is a target rung, not a move list -- ' + cs + ' of the '
+         + assessed + ' assessed user(s) already sit at the rung their usage supports. Every rung is a '
+         + 'candidate target: verify the blockers in the per-user evidence before acting.</div>';
+      var rsTileHtml = '';
+      mix.forEach(function(r) {
+        var rsName = String(r.TargetSkuFriendly || r.TargetSku || '');
+        var rsTeams = rsTeamsProse(r.TeamsPosition);
+        // Global Constraint 4: an unpriced target is SHOWN, never given an invented price and
+        // never dropped -- and the aggregate reverts such a row's authoritative figure to the
+        // user's CURRENT base, so the euro beside it is not this rung's price. Without this
+        // marker the figure silently changes meaning row by row.
+        var rsMark = r.PriceUnconfirmed
+          ? ' <span class="text-muted">(price unconfirmed -- shows the retained current base cost)</span>'
+          : '';
+        var rsSub = fmtEur(r.TargetAnnualEUR) + ' &#8364;/yr base cost at this rung';
+        if (rsTeams) { rsSub += ' &middot; ' + rsTeams; }
+        rsTileHtml += '<div class="kpi good">'
+          + '<div class="label">Ideal ' + escHtml(rsName) + rsMark + '</div>'
+          + '<div class="value">' + Number(r.UserCount || 0) + '</div>'
+          + '<div class="sub">' + rsSub + '</div></div>';
+      });
+      h += '<div class="kpis">' + rsTileHtml + '</div>';
+      h += rsDisclaimer;
+      rsDiscPlaced = true;
+
+      // Detail behind the tiles. The tier token is deliberately absent as a column: its customer
+      // label IS the friendly name already in the first column ('Microsoft 365 F3'), and printing
+      // the raw code beside it would put model vocabulary on the page for no reader benefit.
+      h += '<table class="modal-table"><thead><tr><th>Target base</th><th>Teams</th><th>Family</th><th class="num">Users</th><th class="num">Base cost &#8364;/yr</th></tr></thead><tbody>';
+      mix.forEach(function(r) {
+        var rowMark = r.PriceUnconfirmed ? ' <span class="text-muted">(price unconfirmed)</span>' : '';
+        h += '<tr><td>' + escHtml(r.TargetSkuFriendly || r.TargetSku) + rowMark + '</td>'
+          + '<td>' + rsTeamsProse(r.TeamsPosition) + '</td>'
+          + '<td>' + escHtml(r.Family) + '</td>'
+          + '<td class="num">' + Number(r.UserCount || 0) + '</td>'
+          + '<td class="num">' + fmtEur(r.TargetAnnualEUR) + ' &#8364;</td></tr>';
+      });
+      h += '</tbody></table>';
+    }
+
+    // D2 consolidation + Mixed-family narrative lines. Both are authored in TargetLicense.psm1
+    // and are EMPTY unless true of this tenant (a single-family cohort gets no "Mixed tenant"
+    // claim), so the guard is the whole condition -- never substitute a fallback sentence.
+    if (tl.ConsolidationLine) { h += '<div class="section-desc" style="margin-top:12px">' + escHtml(tl.ConsolidationLine) + '</div>'; }
+    if (tl.FamilyLine) { h += '<div class="section-desc">' + escHtml(tl.FamilyLine) + '</div>'; }
+
+    // CorrectlySized is the field that means "no base change identified". Do NOT swap in the
+    // clamp's reason code: a genuine no-change row reaches that clamp BY CONSTRUCTION (nothing to
+    // move, nothing to add back), so counting reason codes would report every validated user as a
+    // pricing anomaly -- which is also why the word for that anomaly never appears in this copy.
+    h += '<div class="section-desc" style="margin-top:12px">' + cs + ' assessed user(s) validated correctly licensed -- no base change identified, 0 &#8364; base opportunity.</div>';
+    if (pg > 0) {
+      h += '<div class="section-desc">' + pg + ' user(s) have an identified tier move whose target price '
+         + 'could not be confirmed. Their rung is marked price unconfirmed and shows the retained '
+         + 'current base cost, so no unpriced move is booked as an opportunity.</div>';
+    }
+
+    // Cohorts that never entered the figures above. Counts only, and explicitly NOT money: the
+    // excluded bucket is policy-driven (disabled, shared, room, admin, kiosk, dormant) and holds
+    // rows whose license question belongs to the remediation packages -- some of them carry no
+    // license at all. Presenting the count next to a euro column would read as a second pot.
+    if (excluded + notAssessed > 0) {
+      h += '<h2 style="margin-top:18px">Outside the base view</h2>';
+      h += '<div class="section-desc">' + excluded + ' account(s) excluded by policy, ' + notAssessed
+         + ' not assessed. Neither cohort contributes to any figure above, and neither is '
+         + 'an estimate of recoverable spend -- the excluded accounts are answered by the '
+         + 'remediation packages.</div>';
+      var rsCohortParts = [];
+      asArray(tl.ExcludedBuckets).forEach(function(b) {
+        rsCohortParts.push(escHtml(b.Reason) + ': ' + Number(b.Count || 0));
+      });
+      asArray(tl.NotAssessedBuckets).forEach(function(b) {
+        rsCohortParts.push(rsNotAssessedProse(b.Reason, Number(b.Count || 0)));
+      });
+      if (rsCohortParts.length) { h += '<div class="section-desc text-muted">' + rsCohortParts.join(' &middot; ') + '</div>'; }
+    }
   }
-  // Section-3.4 locked disclaimer, authored ASCII in TargetLicense.psm1 and rendered verbatim.
-  if (tl.Disclaimer) { h += '<div class="methodology">' + escHtml(tl.Disclaimer) + '</div>'; }
+
+  if (!rsDiscPlaced) { h += rsDisclaimer; }
   el.innerHTML = h;
 }
 

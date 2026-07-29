@@ -193,6 +193,111 @@ BeforeAll {
         ) | Export-Csv -Path (Join-Path $Folder "M365_SkuInventory_$Ts.csv") -NoTypeInformation -Encoding UTF8
         return $Folder
     }
+
+    # -- T3 Task 25: License Right-Sizing AGGREGATE fixtures --------------------------
+    # The 'Assigned Licenses' cell MUST carry a raw PARTNUMBER (SPE_E3), never a friendly
+    # name: the target-licence model isolates the current base by partnumber
+    # (Resolve-SkuCanonical / Get-TlBaseClassification key on SPE_E3 / STANDARDPACK /
+    # PlanCapabilityAliases), so a friendly-name cell classifies as NoBase -> the user lands
+    # in NotAssessed -> AssessedCount = 0 and the tab has nothing to sell. 'License Friendly
+    # Names' keeps the friendly string. Every other fixture in this file predates the
+    # target-licence engine and deliberately keeps its friendly-name cells.
+    $script:RsFixtureBase = @{
+        'Account Enabled' = 'True'; 'Mailbox Type' = 'UserMailbox'
+        'Litigation Hold' = 'False'; 'Has Archive Mailbox' = 'False'
+        'Archive Status' = ''; 'Auto-Expanding Archive' = 'False'
+        'Uses Desktop Apps' = 'False'; 'No Desktop Apps' = 'True'; 'Uses Mobile Only' = 'False'
+        'Mailbox Size (MB)' = '1200'
+        'Teams: Team Chat' = '0'; 'Teams: Private Chat' = '0'; 'Teams: Calls' = '0'; 'Teams: Meetings' = '0'
+        'Exchange: Sent' = '3'; 'Exchange: Received' = '20'; 'Exchange: Read' = '10'
+        'CA Policy Scope' = ''; 'DLP User Scope' = ''; 'Missing Data Sources' = ''
+        'Estimated Compliance Cost (EUR)' = '0'
+        'Assigned Licenses' = 'SPE_E3'; 'License Friendly Names' = 'Microsoft 365 E3'
+        'Annual License Cost (EUR)' = '397'
+    }
+    # Clone-then-overlay: `$base + @{...}` THROWS on any key the overlay repeats
+    # ("Item has already been added"), which every row that varies a base column would.
+    function script:New-RsRow {
+        param([hashtable]$Over)
+        $h = $script:RsFixtureBase.Clone()
+        foreach ($k in $Over.Keys) { $h[$k] = $Over[$k] }
+        [PSCustomObject]$h
+    }
+    function script:New-RsSkuCsv {
+        param([string]$Folder, [string]$Ts)
+        @(
+            [PSCustomObject]@{
+                'SkuPartNumber' = 'SPE_E3'; 'Friendly Name' = 'Microsoft 365 E3'; 'AppliesTo' = 'User'
+                'Total' = 100; 'ConsumedUnits' = 95; 'Available' = 5
+                'Monthly Unit Price (EUR)' = '33.10'
+                'Next Lifecycle Date' = '27/06/2099'; 'Subscription Status' = 'Enabled'; 'Is Trial' = 'False'
+            }
+        ) | Export-Csv -Path (Join-Path $Folder "M365_SkuInventory_$Ts.csv") -NoTypeInformation -Encoding UTF8
+    }
+
+    # Pure ASSESSED cohort: two web/mobile-only M365 E3 holders, one packaged (E3_TO_E1 ->
+    # Committed) and one not (USAGE_OBSERVATION -> Additional), so X - Y = C + A has a
+    # non-zero term on BOTH sides instead of reconciling trivially.
+    function script:New-RightsizingFixtureRun {
+        param([string]$Folder, [string]$Ts = '20990101_000000')
+        New-Item -ItemType Directory -Path $Folder -Force | Out-Null
+        @(
+            (New-RsRow @{
+                'User Principal Name' = 'shrink@contoso.com'; 'Display Name' = 'Shrinker One'; 'Department' = 'Sales'
+                'All Tags' = 'E3_TO_E1'; 'Estimated Annual Savings (EUR)' = '200'
+                'Assessment' = 'Web/mobile-only usage on Microsoft 365 E3. Review whether a lower base tier fits.'
+            })
+            (New-RsRow @{
+                'User Principal Name' = 'extra@contoso.com'; 'Display Name' = 'Extra Two'; 'Department' = 'Support'
+                'All Tags' = 'USAGE_OBSERVATION'; 'Estimated Annual Savings (EUR)' = '0'
+                'Assessment' = 'Web/mobile-only usage on Microsoft 365 E3, not yet packaged.'
+            })
+        ) | Export-Csv -Path (Join-Path $Folder "M365_LicenseOptimization_$Ts.csv") -NoTypeInformation -Encoding UTF8
+        New-RsSkuCsv -Folder $Folder -Ts $Ts
+        return $Folder
+    }
+
+    # Same shape PLUS the three cohorts the aggregate reports but the pure-assessed fixture
+    # cannot produce, so the prose contracts are exercised against REAL payload values
+    # rather than asserted source-invariantly:
+    #   * a disabled row      -> ExcludedBuckets   [{ Disabled, 1 }]
+    #   * a no-usage-data row -> NotAssessedBuckets[{ 'insufficient data: ActiveUserDetail,M365AppPlatform', 1 }]
+    #                            (INTERNAL report names -- the raw token must never render)
+    #   * a bottom-rung row   -> CorrectlySizedCount 1, and a mix rung whose target cost IS
+    #                            that user's current cost (delta 0), which is exactly why a
+    #                            per-rung euro figure must not be labelled a delta.
+    function script:New-RightsizingCohortFixtureRun {
+        param([string]$Folder, [string]$Ts = '20990101_000000')
+        New-Item -ItemType Directory -Path $Folder -Force | Out-Null
+        @(
+            (New-RsRow @{
+                'User Principal Name' = 'shrink@contoso.com'; 'Display Name' = 'Shrinker One'; 'Department' = 'Sales'
+                'All Tags' = 'E3_TO_E1'; 'Estimated Annual Savings (EUR)' = '200'
+                'Assessment' = 'Web/mobile-only usage on Microsoft 365 E3.'
+            })
+            (New-RsRow @{
+                'User Principal Name' = 'off@contoso.com'; 'Display Name' = 'Off Boarded'; 'Department' = 'Sales'
+                'Account Enabled' = 'False'
+                'All Tags' = 'DISABLED_ACCOUNT'; 'Estimated Annual Savings (EUR)' = '397'
+                'Assessment' = 'Account sign-in is blocked.'
+            })
+            (New-RsRow @{
+                'User Principal Name' = 'nodata@contoso.com'; 'Display Name' = 'No Data'; 'Department' = 'Ops'
+                'Missing Data Sources' = 'ActiveUserDetail;M365AppPlatform'
+                'All Tags' = 'USAGE_OBSERVATION'; 'Estimated Annual Savings (EUR)' = '0'
+                'Assessment' = 'Usage reports did not cover this account.'
+            })
+            (New-RsRow @{
+                'User Principal Name' = 'lowest@contoso.com'; 'Display Name' = 'Lowest Rung'; 'Department' = 'Retail'
+                'Assigned Licenses' = 'M365_F1'; 'License Friendly Names' = 'Microsoft 365 F1'
+                'Annual License Cost (EUR)' = '32'; 'Mailbox Size (MB)' = '5'
+                'All Tags' = 'USAGE_OBSERVATION'; 'Estimated Annual Savings (EUR)' = '0'
+                'Assessment' = 'Already on the lowest rung its usage supports.'
+            })
+        ) | Export-Csv -Path (Join-Path $Folder "M365_LicenseOptimization_$Ts.csv") -NoTypeInformation -Encoding UTF8
+        New-RsSkuCsv -Folder $Folder -Ts $Ts
+        return $Folder
+    }
 }
 
 Describe 'M365-RemediationPlan.ps1 -- scaffold' {
@@ -1287,6 +1392,208 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab scaffold' {
         $script:rsFn | Should -Not -Match '[^\x00-\x7F]'
         $script:rsFn | Should -Not -Match '(?i)recommend'
         # spelling matches the tab label and the disclaimer ("license", not "licence")
+        $script:rsFn | Should -Not -Match '(?i)licence'
+    }
+}
+
+Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab aggregate' {
+    BeforeAll {
+        $script:htmlRs = Invoke-Renderer -Folder (New-RightsizingFixtureRun -Folder (Join-Path $TestDrive 'rs-agg'))
+        $m = [regex]::Match($script:htmlRs, 'const REMPLAN\s*=\s*(\{.*\});')
+        $script:tlPlan = ($m.Groups[1].Value | ConvertFrom-Json).TargetLicense
+        # renderRightsizing's OWN source. Every "does the page say X" assertion below is a
+        # source assertion by necessity: the panel is built client-side into an empty
+        # <div id="rightsizing">, so the shipped file contains the renderer, never its output.
+        # Isolating the function is what stops those assertions passing on a literal that
+        # happens to sit elsewhere in the page (the payload carries the disclaimer verbatim).
+        $script:rsFn = [regex]::Match($script:htmlRs, 'function renderRightsizing\(\)[\s\S]*?\n\}').Value
+        # Second fixture: supplies the excluded / not-assessed / correctly-sized cohorts the
+        # pure-assessed one cannot, so the prose-mapping pins below are provably non-vacuous
+        # (the internal tokens they must never render really are in the payload).
+        $htmlCo = Invoke-Renderer -Folder (New-RightsizingCohortFixtureRun -Folder (Join-Path $TestDrive 'rs-cohort'))
+        $mc = [regex]::Match($htmlCo, 'const REMPLAN\s*=\s*(\{.*\});')
+        $script:tlCohort = ($mc.Groups[1].Value | ConvertFrom-Json).TargetLicense
+    }
+
+    It 'Carries a populated TargetLicense aggregate in the REMPLAN payload' {
+        $script:tlPlan | Should -Not -BeNullOrEmpty
+        $script:tlPlan.MoneyBasis | Should -Be 'BaseLicenseOnly'
+        [int]$script:tlPlan.AssessedCount | Should -BeGreaterThan 0 -Because 'the fixture must produce assessed users or the tab has nothing to sell'
+        @($script:tlPlan.MixRows).Count | Should -BeGreaterThan 0
+    }
+
+    It 'Reconciles X - Y = C + A to the cent with every term >= 0 (contract invariant)' {
+        $diff = [math]::Abs([double]$script:tlPlan.OpportunityAnnualEUR - ([double]$script:tlPlan.CommittedAnnualEUR + [double]$script:tlPlan.AdditionalAnnualEUR))
+        $diff | Should -BeLessThan 0.01
+        [double]$script:tlPlan.CurrentBaseAnnualEUR | Should -BeGreaterOrEqual 0
+        [double]$script:tlPlan.TargetBaseAnnualEUR  | Should -BeGreaterOrEqual 0
+        [double]$script:tlPlan.CommittedAnnualEUR   | Should -BeGreaterOrEqual 0
+        [double]$script:tlPlan.AdditionalAnnualEUR  | Should -BeGreaterOrEqual 0
+        # non-vacuity: both sides of the split carry money, so a renderer that dropped one
+        # term would change the sentence rather than silently reconcile 0 = 0 + 0.
+        [double]$script:tlPlan.CommittedAnnualEUR  | Should -BeGreaterThan 0
+        [double]$script:tlPlan.AdditionalAnnualEUR | Should -BeGreaterThan 0
+    }
+
+    It 'Renders the aggregate figures, ideal mix, and cohort counts' {
+        $script:rsFn | Should -BeLike '*Current base*'
+        $script:rsFn | Should -BeLike '*Target base*'
+        $script:rsFn | Should -BeLike '*Committed*'
+        $script:rsFn | Should -BeLike '*Additional*'
+        $script:rsFn | Should -BeLike '*Ideal target mix*'
+        $script:rsFn | Should -BeLike '*validated correctly licensed*'
+        $script:rsFn | Should -BeLike '*Outside the base view*'
+    }
+
+    It 'Consumes the aggregate cohort + mix fields from the payload (renderer wiring pins)' {
+        $script:rsFn | Should -BeLike '*CurrentBaseAnnualEUR*'
+        $script:rsFn | Should -BeLike '*TargetBaseAnnualEUR*'
+        $script:rsFn | Should -BeLike '*OpportunityAnnualEUR*'
+        $script:rsFn | Should -BeLike '*CommittedAnnualEUR*'
+        $script:rsFn | Should -BeLike '*AdditionalAnnualEUR*'
+        $script:rsFn | Should -BeLike '*MixRows*'
+        $script:rsFn | Should -BeLike '*ExcludedBuckets*'
+        $script:rsFn | Should -BeLike '*NotAssessedBuckets*'
+        $script:rsFn | Should -BeLike '*ConsolidationLine*'
+        $script:rsFn | Should -BeLike '*FamilyLine*'
+        $script:rsFn | Should -BeLike '*PriceUnconfirmed*'
+        $script:rsFn | Should -BeLike '*CorrectlySizedCount*'
+        $script:rsFn | Should -BeLike '*PriceGuardedCount*'
+    }
+
+    It 'Renders one tile per target rung -- count, rung cost, friendly name -- and SPLICES them' {
+        # Owner directive: the population buckets are Overview-grade tiles, one per target
+        # rung, reusing the existing .kpis/.kpi shell (no new CSS).
+        $script:rsFn | Should -BeLike '*rsTileHtml*'
+        $script:rsFn | Should -BeLike '*TargetSkuFriendly*'
+        $script:rsFn | Should -BeLike '*UserCount*'
+        $script:rsFn | Should -BeLike '*TargetAnnualEUR*'
+        # SPLICE PIN (PR #134 class): a tile string that is computed but never concatenated
+        # satisfies every static-literal assertion above while rendering nothing.
+        $script:rsFn | Should -Match '\+\s*rsTileHtml\s*\+'
+        # the tile shell is the existing Overview KPI shell, not a bespoke one
+        $script:rsFn | Should -BeLike '*<div class="kpi good">*'
+    }
+
+    It 'Keeps the base-license-only disclaimer adjacent to the tiles, not buried at the end' {
+        # The tiles carry euro figures that must NEVER be added to Optimization Potential;
+        # the disclaimer saying so has to be next to them, not below the detail tables.
+        $script:rsFn | Should -BeLike '*escHtml(tl.Disclaimer)*'
+        $script:rsFn | Should -Match 'rsTileHtml[\s\S]{0,600}?rsDisclaimer'
+        # ... and rendered exactly once on the populated path. There are two splice sites (next
+        # to the tiles, and closing the empty-state paths) and the second MUST be guarded, or a
+        # populated report prints the whole paragraph twice.
+        ([regex]::Matches($script:rsFn, 'h \+= rsDisclaimer')).Count | Should -Be 2
+        $script:rsFn | Should -Match 'if \(!rsDiscPlaced\)'
+        $script:rsFn | Should -Match 'rsDiscPlaced = true'
+    }
+
+    It 'Marks a price-unconfirmed rung and states its euro figure is the retained current cost' {
+        # T2b contract: on a price-guarded row the aggregate reverts the authoritative figure
+        # to CURRENT, so the rung's euro cell is not the target price and the column header
+        # lies without the marker.
+        $script:rsFn | Should -BeLike '*price unconfirmed*'
+        $script:rsFn | Should -Match '(?i)current base cost'
+        $script:rsFn | Should -Match 'r\.PriceUnconfirmed'
+        $script:rsFn | Should -Match '\+\s*rsMark'
+    }
+
+    It 'Counts CorrectlySized and never calls that bucket a price inversion' {
+        # A genuine no-change row reaches the clamp with ClampReason 'inversion' BY
+        # CONSTRUCTION, so naming the bucket after the reason code would report every
+        # validated user as a pricing anomaly.
+        $script:rsFn | Should -BeLike '*tl.CorrectlySizedCount*'
+        $script:rsFn | Should -Not -Match '(?i)inversion'
+    }
+
+    It 'Never labels a per-rung euro figure a delta -- the aggregate carries no per-rung delta' {
+        # MixRows.TargetAnnualEUR is the rung's TARGET COST (it sums the same
+        # TargetBaseMonthlyEUR that feeds Y). There is no per-rung CURRENT cost anywhere in
+        # the 19-field payload, so a per-rung delta cannot be computed and must not be
+        # claimed. Proof it would be a lie, from the cohort fixture: the bottom rung holds a
+        # CorrectlySized user whose target cost IS their current cost -- a real delta of 0.
+        [int]$script:tlCohort.CorrectlySizedCount | Should -BeGreaterThan 0
+        $script:rsFn | Should -Not -Match '(?i)delta' -Because 'no per-rung delta exists in the payload; adding one means adding an aggregate field and revisiting the PII allow-list, not relabelling a cost column'
+        # the aggregate-level move IS derivable and IS rendered, from the payload terms
+        $script:rsFn | Should -Match 'rs-arrow'
+    }
+
+    It 'Turns WithTeams / NoTeams and tier tokens into customer prose, never splicing the raw token' {
+        # Non-vacuity: the payload really does carry the internal spellings.
+        @($script:tlPlan.MixRows)[0].TeamsPosition | Should -Match '^(WithTeams|NoTeams)$'
+        @($script:tlPlan.MixRows)[0].Tier          | Should -Not -BeNullOrEmpty
+        $script:rsFn | Should -BeLike '*with Teams*'
+        $script:rsFn | Should -BeLike '*without Teams*'
+        # CALL-SITE pin: declaration + the tile call + the table call. A name-only grep stays
+        # green when a call site is swapped back to the raw field (see the sibling
+        # NotAssessedReason test for the mutation that proved this class of blind spot).
+        ([regex]::Matches($script:rsFn, 'rsTeamsProse\(')).Count | Should -Be 3
+        # the raw fields are never spliced -- escaped OR bare. Teams always goes through the
+        # mapper, and the tier token is not rendered at all (its customer label is the
+        # friendly-name field, which the mix table's first column already carries).
+        $script:rsFn | Should -Not -Match 'escHtml\(\s*r\.TeamsPosition'
+        $script:rsFn | Should -Not -Match '\+\s*r\.TeamsPosition'
+        $script:rsFn | Should -Not -Match 'escHtml\(\s*r\.Tier'
+        $script:rsFn | Should -Not -Match '\+\s*r\.Tier'
+    }
+
+    It 'Turns NotAssessedReason internal report names into customer prose' {
+        # Non-vacuity: the reason really is a list of internal report names.
+        @($script:tlCohort.NotAssessedBuckets).Count | Should -BeGreaterThan 0
+        @($script:tlCohort.NotAssessedBuckets)[0].Reason | Should -BeLike 'insufficient data:*'
+        @($script:tlCohort.NotAssessedBuckets)[0].Reason | Should -BeLike '*ActiveUserDetail*'
+        $script:rsFn | Should -BeLike '*usage data incomplete*'
+        # CALL-SITE pins, not name pins. Mutation-verified: swapping the not-assessed loop back
+        # to escHtml(b.Reason) leaves the mapper DECLARED and every name/literal grep green while
+        # the internal report names render -- the exact defect this test exists to catch.
+        # Declaration + exactly one call:
+        ([regex]::Matches($script:rsFn, 'rsNotAssessedProse\(')).Count | Should -Be 2
+        # ... and the raw Reason is spliced exactly ONCE, by the EXCLUDED loop, whose values
+        # ('Disabled', 'Shared mailbox', 'Room/equipment', ...) are already customer prose. A
+        # second occurrence means a not-assessed token took the raw path.
+        ([regex]::Matches($script:rsFn, 'escHtml\(b\.Reason\)')).Count | Should -Be 1
+        $script:rsFn | Should -Not -Match 'ActiveUserDetail|M365AppPlatform'
+    }
+
+    It 'Never implies the excluded cohort is recoverable spend' {
+        # Non-vacuity: the excluded bucket is real, and it is the disabled-account family --
+        # rows whose license question is answered by the plan's own packages, and which can
+        # be unlicensed entirely.
+        @($script:tlCohort.ExcludedBuckets).Count | Should -BeGreaterThan 0
+        [int]$script:tlCohort.ExcludedCount | Should -BeGreaterThan 0
+        $script:rsFn | Should -BeLike '*excluded by policy*'
+        $script:rsFn | Should -Match '(?i)an estimate of recoverable spend'
+        $script:rsFn | Should -Match '(?i)contributes to any figure above'
+    }
+
+    It 'Describes Committed with the disclaimer vocabulary, never as all euros the plan realizes' {
+        $script:rsFn | Should -BeLike '*base moves this plan already packages*'
+        $script:rsFn | Should -Not -Match '(?i)all (of the )?(euros|savings) (the|this) plan'
+        $script:rsFn | Should -Not -Match '(?i)total savings for this user'
+    }
+
+    It 'Keeps ship-posture advisory language (Review confidence, never directive)' {
+        $script:rsFn | Should -Match '(?i)candidate'
+        $script:rsFn | Should -Match '(?i)verify'
+        $script:rsFn | Should -Not -Match '(?i)recommend'
+        # directive verb forms the assessment tone rule bans on customer copy
+        $script:rsFn | Should -Not -Match '(?i)\bdowngrade to\b'
+        $script:rsFn | Should -Not -Match '(?i)\byou should\b'
+    }
+
+    It 'Escapes every payload-derived string it splices (XSS contract)' {
+        foreach ($f in @('TargetSkuFriendly', 'Family', 'ConsolidationLine', 'FamilyLine', 'Disclaimer')) {
+            $script:rsFn | Should -Match "escHtml\([^)]*$f" -Because "$f is payload-derived text and must go through escHtml"
+        }
+    }
+
+    It 'Uses target terminology only -- never "recommended" (source-invariant, contract 1.2)' {
+        $script:rsFn | Should -BeLike '*Target base*'
+        $script:rsFn | Should -Not -Match '(?i)recommend'
+    }
+
+    It 'Renders ASCII-only strings in the right-sizing renderer (contract 1.3)' {
+        $script:rsFn | Should -Not -Match '[^\x00-\x7F]'
         $script:rsFn | Should -Not -Match '(?i)licence'
     }
 }
