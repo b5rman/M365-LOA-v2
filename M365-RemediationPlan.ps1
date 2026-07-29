@@ -174,6 +174,31 @@ function ConvertTo-DemoAnonymizedPlan {
             }
         }
     }
+
+    # License Right-Sizing tab rows (TargetLicense.Users) share the same identity space as the
+    # packages above -- anonymized with the SAME $nameMap/$deptMap so a user who appears in both
+    # a package AND the right-sizing tab gets ONE consistent fake identity rather than two
+    # different characters for the same person. Field-by-field parity with the package walk (an
+    # originally-blank field stays blank instead of acquiring a fabricated value).
+    #
+    # Evidence, ExclusionReason, NotAssessedReason and the block/clamp codes are NOT rewritten:
+    # TargetLicense.psm1 authors them from SKU / tier / EUR tokens only, never from the person.
+    # That is an authorship contract, not an assumption -- the mandatory leak test serializes
+    # every anonymized record whole and greps it for the planted identity, so a future field
+    # that starts naming the user fails there rather than shipping quietly.
+    if ($clone.PSObject.Properties.Match('TargetLicense').Count -gt 0 -and $clone.TargetLicense) {
+        foreach ($u in @($clone.TargetLicense.Users)) {
+            $origUpn  = "$($u.UPN)".Trim()
+            $origName = "$($u.Name)".Trim()
+            $origKey  = if ($origUpn) { $origUpn } elseif ($origName) { $origName } else { '' }
+            $charName = Get-DemoAnonValue -Key $origKey -Pool $script:DemoCharacterNames -Map $nameMap -Index ([ref]$nameIdx)
+            $u.Name = if ($origName) { $charName } else { '' }
+            $u.UPN  = if ($origUpn -and $charName) { ($charName.ToLowerInvariant() -replace '\s+', '.') + '@redacted.local' } else { '' }
+            if ($u.PSObject.Properties.Match('Dept').Count -gt 0) {
+                $u.Dept = Get-DemoAnonValue -Key "$($u.Dept)" -Pool $script:DemoDeptNames -Map $deptMap -Index ([ref]$deptIdx)
+            }
+        }
+    }
     return $clone
 }
 
@@ -637,48 +662,24 @@ function New-RemediationPlanScriptHead {
         [Parameter(Mandatory)][string]$ProgressKeyValue,
         [Parameter(Mandatory)][bool]$IsDemoOutput
     )
-    # T2b attaches a 5th plan key, TargetLicense (the base-license-only view). It is carried
-    # into the rendered payload MINUS its Users[], and the split is the whole point:
+    # T2b attaches a 5th plan key, TargetLicense (the base-license-only view), and BOTH of its
+    # halves now reach the page whole:
     #   * the AGGREGATE half -- scalars, cohort counts, reason buckets, the ideal-mix table,
     #     FamilyLine/ConsolidationLine and the section-3.4 Disclaimer -- is PII-free (SKU /
-    #     tier / EUR / counts only) and is what T3's License Right-Sizing tab renders;
-    #   * Users[] carries UPN / Name / Dept / Evidence per licensed user and is STRIPPED for
-    #     BOTH outputs, because ConvertTo-DemoAnonymizedPlan rewrites package Users only --
-    #     shipping those rows now would put real identities into the -DemoOutput file that
-    #     exists precisely to be share-safe. Task 27 re-adds them WITH anonymization and owns
-    #     the leak test; until then this strip is the net (and its guard test greps for
-    #     planted identities in both files, not merely for the key's absence).
-    # Shallow copy, never a mutation of the engine's plan (both shapes handled: the real file
-    # passes the engine's hashtable, the demo file the ConvertFrom-Json clone). The aggregate
-    # itself is a PSCustomObject on both paths; the IDictionary arm is belt-and-braces.
-    $tlAggregate = $null
-    $hasTl = $false
-    if ($Plan -is [System.Collections.IDictionary]) {
-        if ($Plan.Contains('TargetLicense')) { $hasTl = $true; $tlAggregate = $Plan['TargetLicense'] }
-    } elseif ($Plan.PSObject.Properties['TargetLicense']) {
-        $hasTl = $true; $tlAggregate = $Plan.TargetLicense
-    }
-    $tlView = $null
-    if ($null -ne $tlAggregate) {
-        if ($tlAggregate -is [System.Collections.IDictionary]) {
-            $tlView = @{}
-            foreach ($tk in $tlAggregate.Keys) { if ($tk -ne 'Users') { $tlView[$tk] = $tlAggregate[$tk] } }
-        } else {
-            $tlView = $tlAggregate | Select-Object -ExcludeProperty Users
-        }
-    }
-    $renderPlan = $Plan
-    if ($hasTl) {
-        if ($Plan -is [System.Collections.IDictionary]) {
-            $renderPlan = @{}
-            foreach ($k in $Plan.Keys) { if ($k -ne 'TargetLicense') { $renderPlan[$k] = $Plan[$k] } }
-            $renderPlan['TargetLicense'] = $tlView
-        } else {
-            $renderPlan = $Plan | Select-Object -ExcludeProperty TargetLicense
-            $renderPlan | Add-Member -NotePropertyName 'TargetLicense' -NotePropertyValue $tlView -Force
-        }
-    }
-    $planJson = To-JsonString $renderPlan
+    #     tier / EUR / counts only) and is what the License Right-Sizing tab's roll-up renders;
+    #   * Users[] carries UPN / Name / Dept / Evidence per licensed user and drives the tab's
+    #     per-user drill-down.
+    # T3 Task 24 through 26 shipped with Users[] STRIPPED here, because the only demo
+    # anonymizer at the time (ConvertTo-DemoAnonymizedPlan) rewrote package Users only, and
+    # those rows would have put real identities into the -DemoOutput file that exists precisely
+    # to be share-safe. Task 27 taught BOTH demo paths to walk the cohort (the PS-side
+    # anonymizer above, which runs BEFORE this function on the demo plan, and the client-side
+    # DEMO_Anonymize in the emitted JS), so the strip is gone and the plan is serialized as-is:
+    # the real file carries real identities exactly as its package tables always have, and the
+    # demo file carries the same records under fake ones. The guard test greps planted
+    # identities in both files and sweeps every emitted field name -- see
+    # tests/RemediationPlanHtml.Tests.ps1's share-safe Describes.
+    $planJson = To-JsonString $Plan
     $head  = "<script>`nconst REMPLAN = " + $planJson + ";`n"
     $head += "const TAG_DISPLAY_LABELS = " + $jsTagDisplayLabels + ";`n"
     $head += "const TAG_LABEL_STYLE_MAP = " + $jsTagLabelStyleMap + ";`n"
@@ -1441,10 +1442,11 @@ function renderRightsizing() {
     // target, so listing them under a base-change column would put rows with no finding into a
     // table that reads as a change list.
     //
-    // DORMANT UNTIL THE PAYLOAD CARRIES Users[]. New-RemediationPlanScriptHead strips
-    // TargetLicense.Users from BOTH outputs until the demo anonymizer can rewrite those
-    // identities, so today this branch renders the advisory line -- deliberately NOT silence,
-    // which a reader would take as "there is no per-user detail behind these figures".
+    // LIVE since T3 Task 27: the payload carries Users[] on both the real file and the
+    // share-safe demo export (whose copy is anonymized before the file is written). The
+    // absent-key branch below is kept anyway -- this renderer must stay honest about a payload
+    // that does not carry the cohort, and saying nothing at all would read as "there is no
+    // per-user detail behind these figures".
     var rsHasUsers = !!(tl && Object.prototype.hasOwnProperty.call(tl, 'Users'));
     _rsUsers = asArray(tl.Users).filter(function(u) { return u && u.Population === 'Assessed'; });
     // A->Z by display name, matching every other affected-user list in this file, and sorted
@@ -2093,16 +2095,34 @@ function DEMO_Anonymize() {
   }
   asArray(REMPLAN.Phases).forEach(function(ph) { asArray(ph.Packages).forEach(anonPackageUsers); });
   asArray(REMPLAN.ComplianceLane).forEach(anonPackageUsers);
+  // License Right-Sizing cohort: the tab's second identity-bearing array, walked with the
+  // SAME shared name/dept maps as the package walk above, so a user who appears in both
+  // surfaces gets one consistent fake identity. Evidence and the reason/code fields are
+  // authored identifier-free by TargetLicense.psm1 (SKU / tier / EUR tokens only), so no
+  // client scrub is needed for them -- the server-side leak test is what holds that claim.
+  if (REMPLAN.TargetLicense && REMPLAN.TargetLicense.Users) {
+    asArray(REMPLAN.TargetLicense.Users).forEach(function(user) {
+      var origUpn = String(user.UPN || '').trim();
+      var origName = String(user.Name || '').trim();
+      var charName = DEMO_GetCharacterName(origUpn || origName || '');
+      user.Name = origName ? charName : '';
+      user.UPN  = (origUpn && charName) ? (charName.toLowerCase().replace(/\s+/g, '.') + '@redacted.local') : '';
+      user.Dept = DEMO_GetDeptName(user.Dept || '');
+    });
+  }
   // Demo is throwaway: never show or persist real progress under fake names.
   PROGRESS = {};
   USER_OCCUR = null;   // UPNs were rewritten -- rebuild the cross-tile index on next render
-  // Re-render after anonymization
+  // Re-render after anonymization. renderRightsizing() is NOT optional: the tab painted its
+  // per-user table from the real names on load, and rewriting the payload underneath it
+  // leaves those names on screen until something repaints.
   document.getElementById('modal-root').classList.remove('open');
   renderKpis();
   renderPhases();
   renderUnplanned();
   renderProgressToolbar();
   renderDemoBanner();
+  renderRightsizing();
 }
 
 // ---- Per-package filter (inside each modal, not on the main page) ---------------

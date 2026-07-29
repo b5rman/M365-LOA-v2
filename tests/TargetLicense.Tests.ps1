@@ -1787,6 +1787,25 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
         $m.CorrectlySized | Should -BeTrue
         $m.Confidence     | Should -Be 'High'
     }
+    It 'A row carrying NO Teams columns at all is never dependency-held (unmeasured is not "supports less")' {
+        # T3-26 review item. DependencyHeld renders a claim about the CUSTOMER'S USAGE -- "the
+        # measured usage would support a lower base, a held add-on pins it" -- so it must never
+        # fire off silence. A row with the Teams counters ABSENT (a trimmed CSV, a pre-T0 export,
+        # a report that failed to download) has no measured Teams activity in either direction:
+        # Get-UsageBaseTier keeps the position the current base already carries rather than
+        # reading absence as zero, so the A2 force lands on a with-Teams answer and BINDS
+        # NOTHING. The negative is the whole point -- the same row with the counters PRESENT and
+        # zero is the sibling test above, which asserts DependencyHeld true.
+        $row = New-URow @{ 'Assigned Licenses'='SPE_E3; MCOEV'; 'Uses Desktop Apps'='Yes'; 'No Desktop Apps'='No' } |
+               Select-Object -ExcludeProperty 'Teams: *'
+        @($row.PSObject.Properties.Name) | Should -Not -Contain 'Teams: Team Chat' -Because 'the fixture is only meaningful if the columns really are absent'
+        $m = Build-TargetLicenseModel -UserRow $row -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.Population     | Should -Be 'Assessed' -Because 'absent Teams counters are not one of the whole-row usage reports that block assessment'
+        $m.BlockCodes     | Should -Contain 'TEAMS_ADDON_DEPENDENCY' -Because 'the force IS engaged -- the add-on is held; this test is about whether it BOUND'
+        $m.CurrentTeams   | Should -Be 'WithTeams'
+        $m.TargetTeams    | Should -Be 'WithTeams' -Because 'silence must never be read as a no-Teams answer'
+        $m.DependencyHeld | Should -BeFalse -Because 'nothing was measured, so nothing supports a claim that the usage supports less'
+    }
     It 'The A2 force only flags a stay it actually CAUSED -- a real Teams user is validated, not dependency-held' {
         # ForceWithTeams is engaged on ANY holder of a Teams-dependent add-on, including one whose own
         # Teams usage already put them at with-Teams. There the force changed nothing, so the stay is

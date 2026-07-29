@@ -159,8 +159,9 @@ BeforeAll {
     # partnumber (so Build-TargetLicenseModel emits a record for it) but no mapped savings
     # tag, no compliance tag and zero money, so the engine puts it in NO package and NO
     # Unplanned entry. Its identity can therefore reach the rendered HTML through exactly
-    # one route -- plan.TargetLicense.Users -- which is what makes the strip in
-    # New-RemediationPlanScriptHead testable by grep. The first row is an ordinary packaged
+    # one route -- plan.TargetLicense.Users -- which is what makes BOTH halves of the Task 27
+    # contract testable by grep (present on the real file, anonymized on the demo file; it
+    # was the strip test's fixture before that). The first row is an ordinary packaged
     # user, present only so the plan still renders a populated dashboard (and as the
     # positive control that the fixture really flowed through the pipeline).
     function script:New-TargetLicenseOnlyFixtureRun {
@@ -977,85 +978,126 @@ Describe 'M365-RemediationPlan.ps1 -- share-safe demo export (DR-012, decision D
         $r.Real | Should -BeLike '*PLANTED-ASSESSMENT-MARKER-7f3a9c*'
     }
 
-    It 'Strips plan.TargetLicense.Users from BOTH emitted heads, so its identities reach neither file (T2b)' {
-        # The ONLY thing keeping the target-licence view's per-user records (UPN / Name /
-        # Dept / Evidence, one per licensed user in the tenant) out of the share-safe demo
-        # export is the shallow copy in New-RemediationPlanScriptHead -- ConvertTo-DemoAnonymizedPlan
-        # rewrites package Users only, so an un-stripped TargetLicense.Users would ship real
-        # identities into the file that exists precisely to be shareable. Task 27 re-adds those
-        # rows WITH anonymization; until then this is the net, and it covers BOTH code paths in
-        # that function: the real file passes the engine's hashtable (IDictionary branch) and
-        # the demo file the ConvertFrom-Json clone (PSObject branch).
-        #
-        # T3 Task 24 narrowed the strip from the WHOLE key to Users[] alone: the aggregate half
-        # (scalars, cohort counts, reason buckets, mix table, disclaimer) is SKU/tier/EUR/count
-        # data with no identity in it, and the License Right-Sizing tab reads it. So this test
-        # now asserts what it always actually meant -- no identities, no Users[] -- rather than
-        # the key's absence, which was only ever a proxy for those two.
+    It 'Ships plan.TargetLicense.Users on the real file and an ANONYMIZED copy on the demo file (T3 Task 27)' {
+        # T3 Task 27 TURNED THIS GUARD AROUND, deliberately and with the rigour it had as a strip
+        # test. Until now New-RemediationPlanScriptHead removed TargetLicense.Users from BOTH
+        # outputs, because ConvertTo-DemoAnonymizedPlan rewrote package Users only and an
+        # un-stripped cohort would have put real identities into the file that exists precisely to
+        # be shareable. The anonymizer now walks that cohort too, so the strip is gone and the
+        # contract splits the way every other per-user surface in this dashboard already does:
+        #   * the REAL file CARRIES the identities. It never was share-safe -- its package tables
+        #     have always listed real people -- and the drill-down needs those rows;
+        #   * the DEMO file carries the SAME NUMBER of records with every identity rewritten.
+        # "The demo file has no planted strings" would pass on a renderer that silently dropped
+        # the cohort, so the record count and the @redacted.local shape are pinned beside the
+        # greps. Both code paths in New-RemediationPlanScriptHead are still covered: the real file
+        # passes the engine's hashtable, the demo file the ConvertFrom-Json clone.
         $folder = New-TargetLicenseOnlyFixtureRun -Folder (Join-Path $TestDrive 'tl-strip')
         $r = Invoke-RendererDemo -Folder $folder
-        foreach ($html in @($r.Real, $r.Demo)) {
-            $html | Should -Not -BeLike '*Tlonly Quixotebadger*'
-            $html | Should -Not -BeLike '*tlonly.quixotebadger*'
-            $html | Should -Not -BeLike '*planted-tl-example.test*'
-            $html | Should -Not -BeLike '*Antarctic Mango Cultivation*'
-            $m = [regex]::Match($html, 'const REMPLAN\s*=\s*(\{.*\});')
+
+        # This fixture's second user reaches the HTML through exactly ONE route -- TargetLicense.Users
+        # (no package, no Unplanned entry) -- which is what makes both halves testable by grep.
+        $r.Real | Should -BeLike '*Tlonly Quixotebadger*'
+        $r.Real | Should -BeLike '*planted-tl-example.test*'
+        $r.Demo | Should -Not -BeLike '*Tlonly Quixotebadger*'
+        $r.Demo | Should -Not -BeLike '*tlonly.quixotebadger*'
+        $r.Demo | Should -Not -BeLike '*planted-tl-example.test*'
+        $r.Demo | Should -Not -BeLike '*Antarctic Mango Cultivation*'
+
+        # ALLOW-LIST. A Users-only strip used to block exactly one property name; nothing blocks
+        # anything now, so these sweeps ARE the guard: every emitted field must be a name someone
+        # deliberately reviewed for identity. Keep in lockstep with Get-TargetLicenseAggregate.
+        $tlAllowed = @(
+            'AdditionalAnnualEUR','AssessedCount','BlockedCount','CommittedAnnualEUR',
+            'ConsolidationLine','CorrectlySizedCount','CurrentBaseAnnualEUR','DependencyHeldCount',
+            'Disclaimer','ExcludedBuckets','ExcludedCount','FamilyLine','MixRows','MoneyBasis',
+            'NotAssessedBuckets','NotAssessedCount','OffsetByComplianceCount',
+            'OpportunityAnnualEUR','PriceGuardedCount','TargetBaseAnnualEUR','Users'
+        )
+        # NESTED allow-list #1 (T3 Task 25): MixRows, the per-rung table. Identity-free by design.
+        $mixAllowed = @(
+            'DeltaAnnualEUR','Family','MoverCount','PriceUnconfirmed','TargetAnnualEUR',
+            'TargetSku','TargetSkuFriendly','TeamsPosition','Tier','UserCount'
+        )
+        # NESTED allow-list #2 (T3 Task 27): the Users records themselves -- now the ONLY
+        # identity-bearing array in this payload, and the one the demo anonymizer has to keep up
+        # with. THREE of these names are rewritten there (UPN / Name / Dept) and every other one
+        # must be identity-free BY AUTHORSHIP: Evidence and the two Reason fields are prose the
+        # model composes from SKU / tier / EUR tokens only. A new field that carried a person
+        # (Manager, SampleColleague, an interpolated sentence naming the user) would ship into the
+        # share-safe demo untouched, because a walk that rewrites three named fields cannot rewrite
+        # a fourth it has never heard of. Adding a name here is the deliberate review of exactly
+        # that question -- and the leak Describe below scans the whole record, not just this list.
+        $userAllowed = @(
+            'BlockCodes','Blocked','ClampReason','Clamped','ComplianceAddOnMonthlyEUR',
+            'ComplianceAddOnParts','Confidence','CorrectlySized','CurrentBaseCanonical',
+            'CurrentBaseMonthlyEUR','CurrentBaseSku','CurrentTeams','CurrentTier',
+            'DeltaBaseAnnualEUR','DeltaBaseMonthlyEUR','DependencyHeld','Dept','Divergence',
+            'DivergenceNote','Evidence','ExclusionReason','Family','FloorTier','IsD2Consolidation',
+            'Name','NotAssessedReason','Population','PriceGuarded','Realization','RetainedAddOns',
+            'SecondaryBaseSku','Slices','TargetBaseListMonthlyEUR','TargetBaseMonthlyEUR',
+            'TargetBaseSku','TargetStack','TargetTeams','TargetTier','UPN'
+        )
+        # NESTED allow-list #3: Slices, the only nested OBJECT array inside a Users record (its
+        # other collection fields are plain string arrays, which the leak sweep reads directly).
+        $sliceAllowed = @('Bucket','FromSku','Kind','MonthlyEUR','RealizingTags','Realized','ToSku')
+
+        $payloads = @{}
+        foreach ($which in @('Real', 'Demo')) {
+            $m = [regex]::Match($r[$which], 'const REMPLAN\s*=\s*(\{.*\});')
             $m.Success | Should -BeTrue
             $payload = $m.Groups[1].Value | ConvertFrom-Json
+            $payloads[$which] = $payload
+
             $keys = @($payload.PSObject.Properties.Name)
-            # The aggregate IS present (the tab has to render something) but carries no Users[].
             $keys | Should -Contain 'TargetLicense'
             $tlNames = @($payload.TargetLicense.PSObject.Properties.Name)
-            $tlNames | Should -Not -Contain 'Users'
+            $tlNames | Should -Contain 'Users' -Because 'the per-user drill-down is dead without it, on BOTH files -- the demo one shows the same cohort under fake names'
             # NON-VACUITY CONTROLS. Without these the whole loop body passes on a NULL
-            # TargetLicense: -Contain sees the key, a null exposes @() property names so the
-            # Users check passes trivially, and the four identity greps have nothing to catch.
-            # This fixture's TL-only user makes the aggregate genuinely non-trivial (measured:
-            # AssessedCount 1, ExcludedCount 1, 463-char disclaimer, on BOTH files).
+            # TargetLicense: -Contain would fail, but a trimmed-to-nothing aggregate would leave
+            # every sweep below with no names to check. Measured on this fixture: AssessedCount 1,
+            # ExcludedCount 1, a 463-char disclaimer, 2 Users records, on BOTH files.
             $payload.TargetLicense.Disclaimer | Should -Not -BeNullOrEmpty
             [int]$payload.TargetLicense.AssessedCount | Should -BeGreaterOrEqual 1
-            # ALLOW-LIST. The old whole-key strip was future-proof by construction; a Users-only
-            # strip blocks only a property literally named Users, so a future identity-bearing
-            # aggregate field (SampleUpns, TopSpenders, an interpolated per-user line...) would
-            # flow into the share-safe demo with nothing red. Pinning the emitted names as a
-            # SUBSET of today's 20 forces a deliberate review of THIS guard when the aggregate
-            # grows. Keep in lockstep with Get-TargetLicenseAggregate's output object.
-            # DependencyHeldCount joined at T3-26 -- a count, identity-free, same class as its
-            # four sibling cohort counters.
-            $tlAllowed = @(
-                'AdditionalAnnualEUR','AssessedCount','BlockedCount','CommittedAnnualEUR',
-                'ConsolidationLine','CorrectlySizedCount','CurrentBaseAnnualEUR','DependencyHeldCount',
-                'Disclaimer','ExcludedBuckets','ExcludedCount','FamilyLine','MixRows','MoneyBasis',
-                'NotAssessedBuckets','NotAssessedCount','OffsetByComplianceCount',
-                'OpportunityAnnualEUR','PriceGuardedCount','TargetBaseAnnualEUR'
-            )
             foreach ($n in $tlNames) {
-                $tlAllowed | Should -Contain $n -Because "TargetLicense.$n is emitted into BOTH the real and the share-safe demo file; if it can carry identity it must be stripped alongside Users[], and if it cannot, add it to this allow-list"
+                $tlAllowed | Should -Contain $n -Because "TargetLicense.$n is emitted into BOTH the real and the share-safe demo file; if it can carry identity the demo anonymizer must rewrite it, and if it cannot, add it to this allow-list"
             }
-            # NESTED allow-list (T3 Task 25). The name sweep above is TOP-LEVEL only, so it cannot
-            # see inside MixRows -- and MixRows is the array that grows: it already gained MoverCount
-            # and DeltaAnnualEUR this task. A per-rung field that named users (SampleUpns, a
-            # "biggest mover" line, an interpolated evidence string) would ship into the share-safe
-            # demo file with the outer guard still green. Same rule as above: if it can carry
-            # identity it must be stripped, and if it cannot, add it here deliberately.
-            $mixAllowed = @(
-                'DeltaAnnualEUR','Family','MoverCount','PriceUnconfirmed','TargetAnnualEUR',
-                'TargetSku','TargetSkuFriendly','TeamsPosition','Tier','UserCount'
-            )
             $mixRows = @($payload.TargetLicense.MixRows)
             @($mixRows).Count | Should -BeGreaterThan 0 -Because 'a payload with no mix rows would make the nested sweep vacuous'
             foreach ($mn in @($mixRows[0].PSObject.Properties.Name)) {
                 $mixAllowed | Should -Contain $mn -Because "TargetLicense.MixRows[].$mn ships into the share-safe demo file and the top-level allow-list cannot see it"
             }
+            $tlUsers = @($payload.TargetLicense.Users)
+            @($tlUsers).Count | Should -BeGreaterThan 0 -Because 'an empty cohort would make the per-record sweeps vacuous on both files'
+            foreach ($un in @($tlUsers[0].PSObject.Properties.Name)) {
+                $userAllowed | Should -Contain $un -Because "TargetLicense.Users[].$un ships into the share-safe demo file; the anonymizer rewrites UPN/Name/Dept and nothing else, so a new identity-bearing field would leak"
+            }
+            $allSlices = @($tlUsers | ForEach-Object { $_.Slices } | Where-Object { $_ })
+            @($allSlices).Count | Should -BeGreaterThan 0 -Because 'a cohort with no slices would make the slice sweep vacuous'
+            foreach ($sn in @($allSlices[0].PSObject.Properties.Name)) {
+                $sliceAllowed | Should -Contain $sn -Because "TargetLicense.Users[].Slices[].$sn ships into the share-safe demo file and neither outer allow-list can see it"
+            }
             # ... and the four legacy keys the renderer DOES consume are still all there, so a
-            # future strip cannot pass this test by emitting an empty payload.
+            # future trim cannot pass this test by emitting an empty payload.
             foreach ($k in @('Phases','ComplianceLane','Unplanned','Totals')) { $keys | Should -Contain $k }
         }
+
+        # ANONYMIZED, NOT DROPPED. The grep-negatives above are equally happy with a demo file
+        # whose cohort vanished, which would be a silent regression of the whole tab in the one
+        # file a consultant actually shows people.
+        $realUsers = @($payloads['Real'].TargetLicense.Users)
+        $demoUsers = @($payloads['Demo'].TargetLicense.Users)
+        @($demoUsers).Count | Should -Be @($realUsers).Count
+        @($demoUsers | Where-Object { $_.Population -eq 'Assessed' }).Count |
+            Should -Be @($realUsers | Where-Object { $_.Population -eq 'Assessed' }).Count -Because 'the assessed cohort is what the drill-down renders'
+        foreach ($u in $demoUsers) {
+            "$($u.UPN)"  | Should -BeLike '*@redacted.local' -Because 'every fixture user has a real UPN, so every demo record must carry a rewritten one'
+            "$($u.Name)" | Should -Not -BeNullOrEmpty -Because 'a blanked-out name would hide the row rather than anonymize it'
+        }
+
         # Positive control: the fixture really did flow through the plan/JSON pipeline (the
-        # PACKAGED user of the same fixture is rendered), so the grep-negatives above are not
-        # passing vacuously on a renderer that produced nothing. Mutation-verified in addition:
-        # deleting the strip turns the two REMPLAN key assertions AND the real file's four
-        # identity greps red.
+        # PACKAGED user of the same fixture is rendered), so nothing above passes vacuously on a
+        # renderer that produced nothing.
         $r.Real | Should -BeLike '*Alice*'
     }
 
@@ -1177,6 +1219,92 @@ Describe 'M365-RemediationPlan.ps1 -- share-safe demo export (DR-012, decision D
         $noNameUser.UPN | Should -Not -BeNullOrEmpty
         $noNameUser.Dept | Should -Not -Be 'Facilities'
         $noNameUser.Dept | Should -Not -BeNullOrEmpty
+    }
+}
+
+# ---- T3 Task 27: the License Right-Sizing cohort is share-safe in BOTH demo paths ------
+# The tab put a SECOND identity-bearing array into this dashboard, and the demo machinery
+# had exactly one walk (packages). Two independent paths have to cover it or the tab is a
+# hole in a feature whose entire purpose is being shareable:
+#   * the PS-side ConvertTo-DemoAnonymizedPlan, which rewrites the plan BEFORE the
+#     -DemoOutput file is written (the genuinely share-safe export), and
+#   * the JS-side DEMO_Anonymize, the ?demo=1 quick fix that rewrites the REAL file's
+#     payload in memory (never share-safe as a file, but it is what lands in a screen
+#     share, so a real name left on the right-sizing tab is a live leak).
+# Both reuse the SAME name/dept maps as the package walk, so a user who appears in a
+# package AND in the cohort gets ONE fake identity rather than two.
+Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab share-safe demo (mandatory leak test)' {
+    It 'Wires TargetLicense.Users into BOTH demo paths (source pins)' {
+        $folder = New-RightsizingFixtureRun -Folder (Join-Path $TestDrive 'rs-demowire')
+        $r = Invoke-RendererDemo -Folder $folder
+        # JS client-side path walks TargetLicense.Users and re-renders the tab. Without the
+        # re-render the walk is invisible: the panel keeps the HTML it painted from the real
+        # names on load (the PR #134 computed-but-never-rendered class, inverted).
+        $demoFn = [regex]::Match($r.Real, 'function DEMO_Anonymize\(\)[\s\S]*?\n\}').Value
+        $demoFn | Should -Not -BeNullOrEmpty
+        $demoFn | Should -BeLike '*TargetLicense*'
+        $demoFn | Should -BeLike '*renderRightsizing();*'
+        # PS-side -DemoOutput anonymizer walks TargetLicense.Users
+        $src = Get-Content $script:scriptPath -Raw
+        $psFn = [regex]::Match($src, 'function ConvertTo-DemoAnonymizedPlan[\s\S]*?\n\}').Value
+        $psFn | Should -Not -BeNullOrEmpty
+        $psFn | Should -BeLike '*TargetLicense*'
+        $psFn | Should -BeLike '*$u.UPN*'
+    }
+
+    It 'The demo file scrubs every TargetLicense.Users Name/UPN/Dept and Evidence -- share-safe (contract 1.11)' {
+        $folder = New-DemoPiiFixtureRun -Folder (Join-Path $TestDrive 'rs-leak')
+        $r = Invoke-RendererDemo -Folder $folder -TenantName 'Contoso & Co'
+
+        # Positive control: the REAL file's TargetLicense cohort carries the planted PII,
+        # so the negative assertions below cannot pass vacuously on an empty cohort.
+        $realPlan = ([regex]::Match($r.Real, 'const REMPLAN\s*=\s*(\{.*\});').Groups[1].Value | ConvertFrom-Json)
+        @($realPlan.TargetLicense.Users).Count | Should -BeGreaterThan 0 -Because 'the PII fixture must produce a TargetLicense record for this leak test to mean anything'
+        @($realPlan.TargetLicense.Users | Where-Object { $_.Name -eq 'Zzyzx Quibblewocket' }).Count | Should -BeGreaterThan 0
+
+        # Full-page grep-negative, TargetLicense included.
+        $r.Demo | Should -Not -BeLike '*Zzyzx Quibblewocket*'
+        $r.Demo | Should -Not -BeLike '*zzyzx.quibblewocket*'
+        $r.Demo | Should -Not -BeLike '*planted-domain-example.test*'
+        $r.Demo | Should -Not -BeLike '*Uranium Enrichment Skunkworks*'
+
+        # And specifically inside the anonymized TargetLicense.Users payload, Evidence scanned.
+        $demoPlan = ([regex]::Match($r.Demo, 'const REMPLAN\s*=\s*(\{.*\});').Groups[1].Value | ConvertFrom-Json)
+        @($demoPlan.TargetLicense.Users).Count | Should -BeGreaterThan 0
+        foreach ($u in @($demoPlan.TargetLicense.Users)) {
+            $u.Name              | Should -Not -Be 'Zzyzx Quibblewocket'
+            "$($u.UPN)"          | Should -Not -BeLike '*zzyzx.quibblewocket*'
+            "$($u.Dept)"         | Should -Not -Be 'Uranium Enrichment Skunkworks'
+            "$($u.Evidence)"     | Should -Not -BeLike '*Zzyzx*'
+            "$($u.Evidence)"     | Should -Not -BeLike '*Quibblewocket*'
+
+            # WHOLE-RECORD sweep, not just the five fields above. The anonymizer rewrites three
+            # named fields; every OTHER field is identity-free by authorship, and this is where
+            # that claim is actually tested -- Evidence, ExclusionReason, NotAssessedReason,
+            # ClampReason, DivergenceNote, BlockCodes, RetainedAddOns, TargetStack, the Slices
+            # objects, and anything a future task adds without telling this file about it.
+            $blob = ($u | ConvertTo-Json -Depth 8 -Compress)
+            foreach ($sentinel in @('Zzyzx', 'Quibblewocket', 'planted-domain-example', 'Uranium Enrichment Skunkworks')) {
+                $blob | Should -Not -BeLike "*$sentinel*" -Because "no field of an anonymized right-sizing record may carry '$sentinel'"
+            }
+        }
+    }
+
+    It 'Gives a user appearing in both a package and the right-sizing tab ONE consistent fake identity' {
+        # The single PII-fixture user is both packaged (DISABLED_ACCOUNT) and present in
+        # TargetLicense.Users, so the shared name/dept maps must map it to the same fake
+        # name in both places (not two different characters). Two identities for one person
+        # would double them in any demo walkthrough that reads both surfaces.
+        $folder = New-DemoPiiFixtureRun -Folder (Join-Path $TestDrive 'rs-consistent')
+        $r = Invoke-RendererDemo -Folder $folder
+        $demoPlan = ([regex]::Match($r.Demo, 'const REMPLAN\s*=\s*(\{.*\});').Groups[1].Value | ConvertFrom-Json)
+        $pkgUser = $demoPlan.Phases | ForEach-Object { $_.Packages } |
+            Where-Object { @($_.Tags) -notcontains 'UNASSIGNED_POOL' } |
+            ForEach-Object { $_.Users } | Select-Object -First 1
+        $tlUser = @($demoPlan.TargetLicense.Users) | Select-Object -First 1
+        $pkgUser.Name | Should -Not -BeNullOrEmpty
+        $tlUser.Name  | Should -Be $pkgUser.Name
+        $tlUser.UPN   | Should -Be $pkgUser.UPN -Because 'the UPN is derived from the same character name, so a shared identity shares both fields'
     }
 }
 
@@ -1392,8 +1520,8 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab scaffold' {
         $script:htmlTab | Should -BeLike '*Committed = base moves this plan already packages*'
     }
     It 'Sources the disclaimer from the payload and actually splices it into the mount (splice pins)' {
-        # 1. the aggregate subset really reaches the browser (no Users[] -- that is Task 27's,
-        #    after anonymization; the guarded strip test above pins the identity half)
+        # 1. the aggregate really reaches the browser (the identity half -- Users[], wired
+        #    through both demo anonymizers at Task 27 -- is pinned by the share-safe Describes)
         $m = [regex]::Match($script:htmlTab, 'const REMPLAN\s*=\s*(\{.*\});')
         $m.Success | Should -BeTrue
         $tl = ($m.Groups[1].Value | ConvertFrom-Json).TargetLicense
@@ -1717,11 +1845,10 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab aggregate' {
 # ---- T3 Task 26: per-user drill-down -------------------------------------------------
 # SOURCE-INVARIANT by necessity, exactly like the aggregate Describe above: the panel is
 # built client-side into an empty <div id="rightsizing">, so the shipped file carries the
-# renderer and never its output. The RUNTIME behaviour of the same code -- against a
-# payload that actually carries TargetLicense.Users -- is proved separately by the node
-# harness Describe below, which is the only way to exercise the populated path while
-# New-RemediationPlanScriptHead still strips Users[] from both outputs (Task 27 re-adds
-# it through the demo anonymizer).
+# renderer and never its output. The RUNTIME behaviour of the same code -- against a payload
+# that actually carries TargetLicense.Users -- is proved separately by the node harness
+# Describe below, over states a small fixture cannot produce. Since Task 27 the payload does
+# carry the cohort on both emitted files, so these pins describe live output.
 Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab drill-down' {
     BeforeAll {
         $script:htmlDd = Invoke-Renderer -Folder (New-RightsizingFixtureRun -Folder (Join-Path $TestDrive 'rs-drill'))
@@ -1857,12 +1984,18 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab drill-down' {
         $script:modalFnDd | Should -Not -Match 'escHtml\(\s*u\.FloorTier'
     }
 
-    It 'Stays honest while the payload still strips Users[] (dormant render path)' {
-        # Non-vacuity: the shipped payload really does NOT carry per-user rows yet.
+    It 'Carries the per-user cohort in the payload, and keeps the honest branch for one that does not (T3 Task 27)' {
+        # This test's premise turned over at Task 27. The strip that kept Users[] out of both
+        # emitted files is gone (both demo paths now anonymize the cohort), so the shipped
+        # payload DOES carry per-user rows -- which is what makes every drill-down assertion in
+        # this Describe about live output rather than dormant code.
         $script:tlDd | Should -Not -BeNullOrEmpty
         [int]$script:tlDd.AssessedCount | Should -BeGreaterThan 0
-        $script:tlDd.PSObject.Properties.Name | Should -Not -Contain 'Users'
-        # So the section must SAY that, not fall silent (silence reads as "no detail exists").
+        $script:tlDd.PSObject.Properties.Name | Should -Contain 'Users'
+        @($script:tlDd.Users | Where-Object { $_.Population -eq 'Assessed' }).Count |
+            Should -BeGreaterThan 0 -Because 'the drill-down renders the assessed cohort, so an empty one would leave it dormant in practice'
+        # The renderer still refuses to fall silent on a payload that carries no cohort at all:
+        # silence reads as "there is no detail behind these figures", a different claim.
         $script:rsFnDd | Should -Match 'not carried in the report payload'
         $script:rsFnDd | Should -Match 'if \(!_rsUsers\.length\)'
     }
@@ -1958,17 +2091,17 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab drill-down' {
 # ---- T3 Task 26: RUNTIME proof of the drill-down against a populated Users[] ----------
 # `node --check` (the Describe below) is syntax-only, and every other assertion in this
 # file is a source grep. Neither can answer the question that actually matters here:
-# does the drill-down RENDER correctly when TargetLicense.Users is present? It cannot be
-# answered from a rendered file today, because New-RemediationPlanScriptHead strips
-# Users[] from both outputs until Task 27 wires it through the demo anonymizer.
+# does the drill-down RENDER correctly for every state a user can be in? A fixture cannot
+# produce most of them, and the panel is built client-side so the rendered file never
+# carries its own output.
 #
 # So this harness lifts the SHIPPED functions out of the rendered HTML (never a copy
 # maintained here), stubs the three DOM calls they make, and runs them in node against a
-# synthetic payload that DOES carry Users -- covering the states the aggregate cannot
+# synthetic payload that carries Users -- covering the states the aggregate cannot
 # produce on a fixture: a Committed mover, an Additional mover, a blocked row with two
 # codes and a floor, a validated row, and the A2-class row that carries Review = true
-# while nothing moves. It also runs the same code with Users absent, which is exactly
-# what ships today.
+# while nothing moves. It also runs the same code with Users ABSENT -- a payload shape
+# this script no longer emits (Task 27), but one the renderer must still answer honestly.
 Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing drill-down runtime (node)' -Skip:(-not $script:hasNode) {
     BeforeAll {
         $html = Invoke-Renderer -Folder (New-RightsizingFixtureRun -Folder (Join-Path $TestDrive 'rs-drill-rt'))
@@ -2185,14 +2318,187 @@ console.log(__get('rightsizing').innerHTML);
         $script:rsRt['MODAL2'] | Should -Not -BeLike '*confidence: Review*'
     }
 
-    It 'Falls back to an honest advisory line when the payload carries no Users (ships today)' {
+    It 'Falls back to an honest advisory line when the payload carries no Users' {
+        # A shape this script no longer emits (Task 27 wired the cohort into both files), kept
+        # because the renderer must answer a cohort-less payload with a statement rather than
+        # with silence -- and because the two facts it distinguishes (key absent vs cohort
+        # empty) are still two different facts.
         $panel = $script:rsRtEmpty['PANEL']
         $panel | Should -BeLike '*Per-user targets*'
         $panel | Should -BeLike '*not carried in the report payload*'
         $panel | Should -Not -BeLike '*data-tl=*'
-        # the aggregate above it still renders in full -- the dormant table is not a dead panel
+        # the aggregate above it still renders in full -- the table-less panel is not a dead one
         $panel | Should -BeLike '*Ideal target mix*'
         $panel | Should -BeLike '*Base license only.*'
+    }
+}
+
+# ---- T3 Task 27: RUNTIME proof of the ?demo=1 client path over the new tab -------------
+# The PS-side -DemoOutput anonymizer is proved against real rendered files (the share-safe
+# Describes above grep the emitted HTML). The CLIENT-side quick fix cannot be: it rewrites
+# the payload in the browser, so nothing about its effect exists in any file on disk. A
+# source pin can show the walk is written; only running it can show the tab actually stops
+# displaying the real names -- which is the failure that matters, because ?demo=1 is what a
+# consultant switches on mid-screen-share. Same lifting discipline as the drill-down
+# harness above: the SHIPPED functions, never a copy maintained here.
+Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing under the ?demo=1 client path (node)' -Skip:(-not $script:hasNode) {
+    BeforeAll {
+        $htmlDemoRt = Invoke-Renderer -Folder (New-RightsizingFixtureRun -Folder (Join-Path $TestDrive 'rs-demo-rt'))
+        function script:Get-DemoJsFn {
+            param([string]$Html, [string]$Pattern, [string]$Name)
+            $m = [regex]::Match($Html, $Pattern)
+            if (-not $m.Success) { throw "could not lift $Name out of the rendered HTML" }
+            return $m.Value
+        }
+        $demoFns = @(
+            (Get-DemoJsFn $htmlDemoRt 'function escHtml\(s\) \{[\s\S]*?\n\}' 'escHtml'),
+            (Get-DemoJsFn $htmlDemoRt 'function asArray\(x\)[^\n]*' 'asArray'),
+            (Get-DemoJsFn $htmlDemoRt 'function fmtEur\(n\) \{[\s\S]*?\n\}' 'fmtEur'),
+            (Get-DemoJsFn $htmlDemoRt 'function rsTeamsProse\([\s\S]*?\n\}' 'rsTeamsProse'),
+            (Get-DemoJsFn $htmlDemoRt 'function rsTierProse\([\s\S]*?\n\}' 'rsTierProse'),
+            (Get-DemoJsFn $htmlDemoRt 'function rsIsTargetMove\([\s\S]*?\n\}' 'rsIsTargetMove'),
+            (Get-DemoJsFn $htmlDemoRt 'function rsBucketChip\([\s\S]*?\n\}' 'rsBucketChip'),
+            (Get-DemoJsFn $htmlDemoRt 'function renderRightsizing\(\)[\s\S]*?\n\}' 'renderRightsizing'),
+            # the character/department POOLS are lifted too, so a pool edit is exercised here
+            (Get-DemoJsFn $htmlDemoRt 'var DEMO_CHARACTER_NAMES = \[[^\n]*\];' 'DEMO_CHARACTER_NAMES'),
+            (Get-DemoJsFn $htmlDemoRt 'var DEMO_DEPT_NAMES = \[[^\n]*\];' 'DEMO_DEPT_NAMES'),
+            (Get-DemoJsFn $htmlDemoRt 'function DEMO_GetCharacterName\([\s\S]*?\n\}' 'DEMO_GetCharacterName'),
+            (Get-DemoJsFn $htmlDemoRt 'function DEMO_GetDeptName\([\s\S]*?\n\}' 'DEMO_GetDeptName'),
+            (Get-DemoJsFn $htmlDemoRt 'function DEMO_Anonymize\(\)[\s\S]*?\n\}' 'DEMO_Anonymize')
+        ) -join "`n`n"
+
+        # One person in BOTH surfaces (package + cohort) and one cohort-only user, so the
+        # single-identity assertion has something to be wrong about.
+        $payload = ConvertTo-Json -Depth 8 -Compress @{
+            Phases = @(@{ Packages = @(@{
+                Action = 'Remove license'; Tags = @('DISABLED_ACCOUNT')
+                Users = @(@{ UPN = 'both.sentinelov@planted-rt-example.test'; Name = 'Bothways Sentinelov'
+                             Dept = 'Sentinel Cartography'; Rec = 'Assessment prose.'; SavingsEUR = 500 })
+            }) })
+            ComplianceLane = @()
+            TargetLicense = @{
+                MoneyBasis = 'BaseLicenseOnly'; AssessedCount = 2; ExcludedCount = 0; NotAssessedCount = 0
+                CurrentBaseAnnualEUR = 800; TargetBaseAnnualEUR = 500; OpportunityAnnualEUR = 300
+                CommittedAnnualEUR = 300; AdditionalAnnualEUR = 0
+                CorrectlySizedCount = 0; PriceGuardedCount = 0; BlockedCount = 0
+                OffsetByComplianceCount = 0; DependencyHeldCount = 0
+                MixRows = @(@{ TargetSku = 'STANDARDPACK'; TargetSkuFriendly = 'Office 365 E1'
+                               TeamsPosition = 'WithTeams'; Tier = 'E1'; Family = 'Enterprise'
+                               UserCount = 2; MoverCount = 2; TargetAnnualEUR = 209; DeltaAnnualEUR = 300
+                               PriceUnconfirmed = $false })
+                ExcludedBuckets = @(); NotAssessedBuckets = @()
+                ConsolidationLine = ''; FamilyLine = ''; Disclaimer = 'Base license only.'
+                Users = @(
+                    @{ Population = 'Assessed'; UPN = 'both.sentinelov@planted-rt-example.test'
+                       Name = 'Bothways Sentinelov'; Dept = 'Sentinel Cartography'
+                       CurrentBaseSku = 'SPE_E3'; CurrentTier = 'E3'; CurrentTeams = 'WithTeams'
+                       TargetBaseSku = 'STANDARDPACK'; TargetTier = 'E1'; TargetTeams = 'WithTeams'
+                       DeltaBaseAnnualEUR = 290.4; Realization = 'Committed'; Confidence = 'Medium'
+                       RetainedAddOns = @(); TargetStack = @('STANDARDPACK')
+                       BlockCodes = @(); Evidence = 'Base delta EUR 24.20/mo.' }
+                    @{ Population = 'Assessed'; UPN = 'cohortonly.sentinelov@planted-rt-example.test'
+                       Name = 'Cohortonly Sentinelov'; Dept = 'Sentinel Cartography'
+                       CurrentBaseSku = 'SPE_E3'; CurrentTier = 'E3'; CurrentTeams = 'WithTeams'
+                       TargetBaseSku = 'STANDARDPACK'; TargetTier = 'E1'; TargetTeams = 'WithTeams'
+                       DeltaBaseAnnualEUR = 9.6; Realization = 'Additional'; Confidence = 'Medium'
+                       RetainedAddOns = @(); TargetStack = @('STANDARDPACK')
+                       BlockCodes = @(); Evidence = 'Base delta EUR 0.80/mo.' }
+                )
+            }
+        }
+
+        $js = @"
+var __el = {};
+function __get(id) { if (!__el[id]) { __el[id] = { innerHTML: '', classList: { add: function(){}, remove: function(){} } }; } return __el[id]; }
+var document = { getElementById: __get };
+var _rsUsers = [];
+var DEMO_nameMap = {}, DEMO_nameIndex = 0, DEMO_deptMap = {}, DEMO_deptIndex = 0, DEMO_applied = false;
+var PROGRESS = {}, USER_OCCUR = null;
+var PROGRESS_KEY = 'loa-remplan::Real Tenant Name::20990101_000000';
+var ACTIVE_PROGRESS_KEY = PROGRESS_KEY;
+function renderKpis() {}
+function renderPhases() {}
+function renderUnplanned() {}
+function renderProgressToolbar() {}
+function renderDemoBanner() {}
+$demoFns
+var REMPLAN = $payload;
+renderRightsizing();
+console.log('%%BEFORE%%');
+console.log(__get('rightsizing').innerHTML);
+DEMO_Anonymize();
+console.log('%%AFTER%%');
+console.log(__get('rightsizing').innerHTML);
+console.log('%%STATE%%');
+console.log(JSON.stringify({ pkg: REMPLAN.Phases[0].Packages[0].Users[0], tl: REMPLAN.TargetLicense.Users, key: ACTIVE_PROGRESS_KEY }));
+"@
+        $tmpJs = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-demoharness-$([guid]::NewGuid().ToString('N')).js")
+        try {
+            [System.IO.File]::WriteAllText($tmpJs, $js, [System.Text.Encoding]::UTF8)
+            $raw = (& node $tmpJs 2>&1 | Out-String)
+            if ($LASTEXITCODE -ne 0) { throw "demo harness failed (exit $LASTEXITCODE):`n$raw" }
+        } finally {
+            Remove-Item -Path $tmpJs -Force -ErrorAction SilentlyContinue
+        }
+        $parts = [regex]::Split($raw, '%%(BEFORE|AFTER|STATE)%%')
+        $script:demoRt = @{}
+        for ($i = 1; $i -lt $parts.Count; $i += 2) { $script:demoRt[$parts[$i]] = $parts[$i + 1] }
+        $script:demoState = $script:demoRt['STATE'] | ConvertFrom-Json
+    }
+
+    It 'Repaints the right-sizing tab so no real name survives the ?demo=1 switch' {
+        # Positive control FIRST: the panel really did display the real names before the switch.
+        # Without it, a renderer that produced an empty panel would pass the negative below.
+        $script:demoRt['BEFORE'] | Should -BeLike '*Bothways Sentinelov*'
+        $script:demoRt['BEFORE'] | Should -BeLike '*Cohortonly Sentinelov*'
+        # ... and after it, neither name is on screen anywhere in the panel.
+        $script:demoRt['AFTER'] | Should -Not -BeLike '*Bothways Sentinelov*'
+        $script:demoRt['AFTER'] | Should -Not -BeLike '*Cohortonly Sentinelov*'
+        $script:demoRt['AFTER'] | Should -Not -BeLike '*planted-rt-example.test*'
+        # The table is still THERE -- two rows, repainted under fake names, not blanked out.
+        ([regex]::Matches($script:demoRt['AFTER'], 'data-tl="')).Count | Should -Be 2
+        $script:demoRt['AFTER'] | Should -BeLike '*Per-user targets*'
+    }
+
+    It 'Rewrites every cohort identity in the in-memory payload, keeping one identity per person' {
+        $tl = @($script:demoState.tl)
+        @($tl).Count | Should -Be 2
+        foreach ($u in $tl) {
+            "$($u.Name)" | Should -Not -BeLike '*Sentinelov*'
+            "$($u.UPN)"  | Should -BeLike '*@redacted.local'
+            "$($u.Dept)" | Should -Not -Be 'Sentinel Cartography'
+        }
+        # The person in BOTH surfaces keeps ONE identity: the package walk and the cohort walk
+        # share DEMO_nameMap, so the second encounter reuses the first's character rather than
+        # handing the same human a second name.
+        $script:demoState.pkg.Name | Should -Not -BeLike '*Sentinelov*'
+        $tl[0].Name | Should -Be $script:demoState.pkg.Name
+        $tl[0].UPN  | Should -Be $script:demoState.pkg.UPN
+        # ... and the cohort-only user is a DIFFERENT person, not collapsed into the same one.
+        $tl[1].Name | Should -Not -Be $tl[0].Name
+        # the pre-existing tenant-name protection still holds on this path
+        $script:demoState.key | Should -Not -BeLike '*Real Tenant Name*'
+    }
+}
+
+# ---- Post-processor UTF-8 BOM guard ---------------------------------------------------
+# All four post-processors carry `#Requires -Version 7.0` AND em-dash/euro characters in
+# their customer-facing strings. Without a BOM, Windows PowerShell 5.1 reads those bytes as
+# ANSI, and a cp1252 quote byte inside an em-dash shatters parsing BEFORE the #Requires line
+# can produce its clear "needs PowerShell 7" message -- the user gets a parser error instead.
+# The BOM is therefore load-bearing, invisible in every diff, and trivially lost to any tool
+# that rewrites a file as UTF-8-without-BOM (which most editors and scripts default to).
+Describe 'Post-processors keep their UTF-8 BOM (PowerShell 5.1 fails fast, not cryptically)' {
+    It 'Starts <Name> with the EF BB BF byte-order mark' -ForEach @(
+        @{ Name = 'M365-Heatmap.ps1' }
+        @{ Name = 'M365-SummaryXLS.ps1' }
+        @{ Name = 'M365-AssessmentDoc.ps1' }
+        @{ Name = 'M365-RemediationPlan.ps1' }
+    ) {
+        $path = Join-Path (Split-Path -Parent $PSCommandPath) "..\$Name"
+        Test-Path -LiteralPath $path | Should -BeTrue -Because "$Name must exist to be guarded"
+        $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $path))
+        @($bytes[0], $bytes[1], $bytes[2]) | Should -Be @(0xEF, 0xBB, 0xBF) -Because "$Name mixes #Requires -Version 7.0 with non-ASCII string bytes -- without the BOM a 5.1 launch dies on a parser error instead of the version message"
     }
 }
 
