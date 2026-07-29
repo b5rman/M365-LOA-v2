@@ -548,6 +548,14 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 .demo-banner{margin-top:14px;padding:10px 16px;border-radius:10px;font-size:12px;font-weight:600;line-height:1.5;position:relative}
 .demo-banner-unsafe{background:var(--pink-dim);border:1px solid var(--p-pink);color:var(--p-pink)}
 .demo-banner-safe{background:var(--teal-dim);border:1px solid var(--teal-glow);color:var(--p-teal)}
+/* License Right-Sizing tab bar */
+.tab-bar{display:flex;gap:6px;border-bottom:1px solid var(--navy-border);margin-bottom:22px;flex-wrap:wrap}
+.tab-btn{background:none;border:none;border-bottom:2px solid transparent;color:var(--text-secondary);font-family:'Sora',sans-serif;font-size:14px;font-weight:600;padding:10px 18px;cursor:pointer;transition:color .15s,border-color .15s}
+.tab-btn:hover{color:var(--text-primary)}
+.tab-btn.active{color:var(--p-teal);border-bottom-color:var(--p-teal)}
+.tab-panel[hidden]{display:none}
+.rs-flow{font-family:'JetBrains Mono',monospace;font-size:13px;color:var(--text-secondary);margin:6px 0;line-height:1.7}
+.rs-arrow{color:var(--p-teal);padding:0 6px}
 </style>
 </head>
 <body>
@@ -590,10 +598,19 @@ $htmlTail = @"
 </header>
 
 <main>
-  <div id="progresstoolbar"></div>
-  <div id="phases"></div>
-  $unplannedMarker
-  <div id="unplanned"></div>
+  <div class="tab-bar" id="tab-bar" role="tablist">
+    <button type="button" class="tab-btn active" id="tab-btn-remediation" data-tab="panel-remediation" role="tab" aria-selected="true">Remediation Plan</button>
+    <button type="button" class="tab-btn" id="tab-btn-rightsizing" data-tab="panel-rightsizing" role="tab" aria-selected="false">License Right-Sizing</button>
+  </div>
+  <div class="tab-panel" id="panel-remediation" role="tabpanel" aria-labelledby="tab-btn-remediation">
+    <div id="progresstoolbar"></div>
+    <div id="phases"></div>
+    $unplannedMarker
+    <div id="unplanned"></div>
+  </div>
+  <div class="tab-panel" id="panel-rightsizing" role="tabpanel" aria-labelledby="tab-btn-rightsizing" hidden>
+    <div id="rightsizing"></div>
+  </div>
 </main>
 "@
 
@@ -612,21 +629,46 @@ function New-RemediationPlanScriptHead {
         [Parameter(Mandatory)][string]$ProgressKeyValue,
         [Parameter(Mandatory)][bool]$IsDemoOutput
     )
-    # T2b attaches a 5th plan key, TargetLicense (the base-licence-only view, with a per-user
-    # Users[] carrying UPN / Name / Dept / Evidence). It is deliberately NOT carried into the
-    # rendered payload yet: the License Right-Sizing tab AND the demo anonymization of those rows
-    # both land in T3, and ConvertTo-DemoAnonymizedPlan currently rewrites package Users only --
-    # so shipping it now would put real identities into the -DemoOutput file that exists precisely
-    # to be share-safe. Shallow copy, never a mutation of the engine's plan (both shapes handled:
-    # the real file passes the engine's hashtable, the demo file the ConvertFrom-Json clone).
-    $renderPlan = $Plan
+    # T2b attaches a 5th plan key, TargetLicense (the base-licence-only view). It is carried
+    # into the rendered payload MINUS its Users[], and the split is the whole point:
+    #   * the AGGREGATE half -- scalars, cohort counts, reason buckets, the ideal-mix table,
+    #     FamilyLine/ConsolidationLine and the section-3.4 Disclaimer -- is PII-free (SKU /
+    #     tier / EUR / counts only) and is what T3's License Right-Sizing tab renders;
+    #   * Users[] carries UPN / Name / Dept / Evidence per licensed user and is STRIPPED for
+    #     BOTH outputs, because ConvertTo-DemoAnonymizedPlan rewrites package Users only --
+    #     shipping those rows now would put real identities into the -DemoOutput file that
+    #     exists precisely to be share-safe. Task 27 re-adds them WITH anonymization and owns
+    #     the leak test; until then this strip is the net (and its guard test greps for
+    #     planted identities in both files, not merely for the key's absence).
+    # Shallow copy, never a mutation of the engine's plan (both shapes handled: the real file
+    # passes the engine's hashtable, the demo file the ConvertFrom-Json clone). The aggregate
+    # itself is a PSCustomObject on both paths; the IDictionary arm is belt-and-braces.
+    $tlAggregate = $null
+    $hasTl = $false
     if ($Plan -is [System.Collections.IDictionary]) {
-        if ($Plan.Contains('TargetLicense')) {
+        if ($Plan.Contains('TargetLicense')) { $hasTl = $true; $tlAggregate = $Plan['TargetLicense'] }
+    } elseif ($Plan.PSObject.Properties['TargetLicense']) {
+        $hasTl = $true; $tlAggregate = $Plan.TargetLicense
+    }
+    $tlView = $null
+    if ($null -ne $tlAggregate) {
+        if ($tlAggregate -is [System.Collections.IDictionary]) {
+            $tlView = @{}
+            foreach ($tk in $tlAggregate.Keys) { if ($tk -ne 'Users') { $tlView[$tk] = $tlAggregate[$tk] } }
+        } else {
+            $tlView = $tlAggregate | Select-Object -ExcludeProperty Users
+        }
+    }
+    $renderPlan = $Plan
+    if ($hasTl) {
+        if ($Plan -is [System.Collections.IDictionary]) {
             $renderPlan = @{}
             foreach ($k in $Plan.Keys) { if ($k -ne 'TargetLicense') { $renderPlan[$k] = $Plan[$k] } }
+            $renderPlan['TargetLicense'] = $tlView
+        } else {
+            $renderPlan = $Plan | Select-Object -ExcludeProperty TargetLicense
+            $renderPlan | Add-Member -NotePropertyName 'TargetLicense' -NotePropertyValue $tlView -Force
         }
-    } elseif ($Plan.PSObject.Properties['TargetLicense']) {
-        $renderPlan = $Plan | Select-Object -ExcludeProperty TargetLicense
     }
     $planJson = To-JsonString $renderPlan
     $head  = "<script>`nconst REMPLAN = " + $planJson + ";`n"
@@ -1092,6 +1134,44 @@ function renderUnplanned() {
       + '</div>';
   });
   h += '</div>';
+  el.innerHTML = h;
+}
+
+// ==== License Right-Sizing tab =================================================
+// Net-new second tab. showTab toggles the two .tab-panel elements; renderRightsizing
+// paints REMPLAN.TargetLicense (built by modules/TargetLicense.psm1 via the engine).
+// All money on this tab is BASE-LICENCE-ONLY (see the section-3.4 disclaimer it renders).
+function showTab(id) {
+  var panels = document.querySelectorAll('.tab-panel');
+  for (var i = 0; i < panels.length; i++) { panels[i].hidden = (panels[i].id !== id); }
+  var btns = document.querySelectorAll('.tab-btn');
+  for (var j = 0; j < btns.length; j++) {
+    var on = btns[j].getAttribute('data-tab') === id;
+    btns[j].classList.toggle('active', on);
+    btns[j].setAttribute('aria-selected', on ? 'true' : 'false');
+  }
+}
+(function() {
+  var bar = document.getElementById('tab-bar');
+  if (!bar) return;
+  bar.addEventListener('click', function(e) {
+    var btn = e.target.closest ? e.target.closest('.tab-btn') : null;
+    if (btn && btn.getAttribute('data-tab')) showTab(btn.getAttribute('data-tab'));
+  });
+})();
+
+function renderRightsizing() {
+  var el = document.getElementById('rightsizing');
+  if (!el) return;
+  var tl = REMPLAN.TargetLicense || {};
+  var assessed = Number(tl.AssessedCount || 0);
+  var h = '<h2>License Right-Sizing</h2>';
+  h += '<div class="section-desc">Target base-suite view: the smallest base licence the measured usage supports. Base licence only -- add-on cost and reclaim stay with the remediation packages.</div>';
+  if (assessed === 0) {
+    h += '<div class="pkg-empty">No assessed users -- every licensed account is already at or below its usage-supported base tier, or base pricing was unavailable this run.</div>';
+  }
+  // Section-3.4 locked disclaimer, authored ASCII in TargetLicense.psm1 and rendered verbatim.
+  if (tl.Disclaimer) { h += '<div class="methodology">' + escHtml(tl.Disclaimer) + '</div>'; }
   el.innerHTML = h;
 }
 
@@ -1709,6 +1789,7 @@ renderPhases();
 renderUnplanned();
 renderProgressToolbar();
 renderDemoBanner();
+renderRightsizing();
 
 // Auto-open the guide on first visit (once per browser; skipped in demo mode so it
 // never lands in a presentation screenshot). Mirrors the heatmap welcome behaviour:

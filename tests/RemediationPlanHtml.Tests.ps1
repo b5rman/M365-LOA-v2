@@ -860,15 +860,21 @@ Describe 'M365-RemediationPlan.ps1 -- share-safe demo export (DR-012, decision D
         $r.Real | Should -BeLike '*PLANTED-ASSESSMENT-MARKER-7f3a9c*'
     }
 
-    It 'Strips plan.TargetLicense from BOTH emitted heads, so its Users[] identities reach neither file (T2b)' {
+    It 'Strips plan.TargetLicense.Users from BOTH emitted heads, so its identities reach neither file (T2b)' {
         # The ONLY thing keeping the target-licence view's per-user records (UPN / Name /
         # Dept / Evidence, one per licensed user in the tenant) out of the share-safe demo
         # export is the shallow copy in New-RemediationPlanScriptHead -- ConvertTo-DemoAnonymizedPlan
-        # rewrites package Users only, so an un-stripped TargetLicense would ship real
-        # identities into the file that exists precisely to be shareable. T3 re-adds the key
-        # WITH anonymization; until then this is the net, and it covers BOTH code paths in
+        # rewrites package Users only, so an un-stripped TargetLicense.Users would ship real
+        # identities into the file that exists precisely to be shareable. Task 27 re-adds those
+        # rows WITH anonymization; until then this is the net, and it covers BOTH code paths in
         # that function: the real file passes the engine's hashtable (IDictionary branch) and
         # the demo file the ConvertFrom-Json clone (PSObject branch).
+        #
+        # T3 Task 24 narrowed the strip from the WHOLE key to Users[] alone: the aggregate half
+        # (scalars, cohort counts, reason buckets, mix table, disclaimer) is SKU/tier/EUR/count
+        # data with no identity in it, and the License Right-Sizing tab reads it. So this test
+        # now asserts what it always actually meant -- no identities, no Users[] -- rather than
+        # the key's absence, which was only ever a proxy for those two.
         $folder = New-TargetLicenseOnlyFixtureRun -Folder (Join-Path $TestDrive 'tl-strip')
         $r = Invoke-RendererDemo -Folder $folder
         foreach ($html in @($r.Real, $r.Demo)) {
@@ -878,8 +884,11 @@ Describe 'M365-RemediationPlan.ps1 -- share-safe demo export (DR-012, decision D
             $html | Should -Not -BeLike '*Antarctic Mango Cultivation*'
             $m = [regex]::Match($html, 'const REMPLAN\s*=\s*(\{.*\});')
             $m.Success | Should -BeTrue
-            $keys = @(($m.Groups[1].Value | ConvertFrom-Json).PSObject.Properties.Name)
-            $keys | Should -Not -Contain 'TargetLicense'
+            $payload = $m.Groups[1].Value | ConvertFrom-Json
+            $keys = @($payload.PSObject.Properties.Name)
+            # The aggregate IS present (the tab has to render something) but carries no Users[].
+            $keys | Should -Contain 'TargetLicense'
+            @($payload.TargetLicense.PSObject.Properties.Name) | Should -Not -Contain 'Users'
             # ... and the four legacy keys the renderer DOES consume are still all there, so a
             # future strip cannot pass this test by emitting an empty payload.
             foreach ($k in @('Phases','ComplianceLane','Unplanned','Totals')) { $keys | Should -Contain $k }
@@ -1183,6 +1192,62 @@ Describe 'M365-RemediationPlan.ps1 -- self-hosted font embedding (task B5: mecha
             Remove-Item -Path $script:repoFontDir -Recurse -Force -ErrorAction SilentlyContinue
         }
         Test-Path $script:repoFontDir | Should -BeFalse -Because 'the temporary fixture directory must never leak into the working tree'
+    }
+}
+
+Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab scaffold' {
+    BeforeAll {
+        $script:htmlTab = Invoke-Renderer -Folder (New-FixtureRun -Folder (Join-Path $TestDrive 'rs-scaffold'))
+        # renderRightsizing's own source, isolated so the splice assertions below cannot be
+        # satisfied by an identical string appearing somewhere else in the page (the payload
+        # carries the disclaimer verbatim too, so a bare page-wide -BeLike proves nothing
+        # about the renderer -- PR #134's "computed but never concatenated" blind spot).
+        $script:rsFn = [regex]::Match($script:htmlTab, 'function renderRightsizing\(\)[\s\S]*?\n\}').Value
+    }
+    It 'Ships a two-tab bar (Remediation Plan default + License Right-Sizing)' {
+        $script:htmlTab | Should -BeLike '*id="tab-bar"*'
+        $script:htmlTab | Should -BeLike '*data-tab="panel-remediation"*'
+        $script:htmlTab | Should -BeLike '*data-tab="panel-rightsizing"*'
+        $script:htmlTab | Should -BeLike '*>Remediation Plan<*'
+        $script:htmlTab | Should -BeLike '*>License Right-Sizing<*'
+        # default tab is the remediation plan (active class on its button)
+        $script:htmlTab | Should -Match 'tab-btn active[^>]*data-tab="panel-remediation"'
+    }
+    It 'Wraps the existing Plan content in #panel-remediation without renaming its mounts' {
+        $script:htmlTab | Should -BeLike '*id="panel-remediation"*'
+        $script:htmlTab | Should -BeLike '*id="progresstoolbar"*'
+        $script:htmlTab | Should -BeLike '*id="phases"*'
+        $script:htmlTab | Should -BeLike '*id="unplanned"*'
+    }
+    It 'Adds a hidden #panel-rightsizing with a #rightsizing mount' {
+        $script:htmlTab | Should -Match 'id="panel-rightsizing"[^>]*hidden'
+        $script:htmlTab | Should -BeLike '*id="rightsizing"*'
+    }
+    It 'Ships showTab + tab-bar click delegation and renders the tab on init' {
+        $script:htmlTab | Should -BeLike '*function showTab*'
+        $script:htmlTab | Should -BeLike "*getElementById('tab-bar')*"
+        $script:htmlTab | Should -BeLike '*function renderRightsizing*'
+        $script:htmlTab | Should -BeLike '*renderRightsizing();*'
+    }
+    It 'Renders the section-3.4 base-license-only disclaimer from the aggregate' {
+        $script:htmlTab | Should -BeLike '*Base-license view only*'
+        $script:htmlTab | Should -BeLike '*Committed = base moves this plan already packages*'
+    }
+    It 'Sources the disclaimer from the payload and actually splices it into the mount (splice pins)' {
+        # 1. the aggregate subset really reaches the browser (no Users[] -- that is Task 27's,
+        #    after anonymization; the guarded strip test above pins the identity half)
+        $m = [regex]::Match($script:htmlTab, 'const REMPLAN\s*=\s*(\{.*\});')
+        $m.Success | Should -BeTrue
+        $tl = ($m.Groups[1].Value | ConvertFrom-Json).TargetLicense
+        $tl | Should -Not -BeNullOrEmpty
+        $tl.Disclaimer | Should -BeLike 'Base-license view only.*'
+        # 2. the renderer reads THAT field, escapes it, and mounts the result -- a static
+        #    literal in the file would satisfy the -BeLike assertions above on its own.
+        $script:rsFn | Should -BeLike '*TargetLicense*'
+        $script:rsFn | Should -BeLike '*escHtml(tl.Disclaimer)*'
+        $script:rsFn | Should -BeLike '*el.innerHTML = h;*'
+        # 3. the copy is NEVER re-declared here -- it is authored once in TargetLicense.psm1
+        $script:rsFn | Should -Not -BeLike '*Base-license view only*'
     }
 }
 
