@@ -261,3 +261,61 @@ Describe 'remediation-doc.js payload validation (TargetLicense required)' {
         $script:jsText | Should -Match ([regex]::Escape("['Phases', 'ComplianceLane', 'Unplanned', 'TargetLicense']"))
     }
 }
+
+Describe 'remediation-doc.js License Right-Sizing section' {
+    BeforeAll {
+        $script:jsAll   = Get-Content "$PSScriptRoot\..\remediation-doc.js"
+        $script:jsText  = ($script:jsAll -join "`n")
+        # Code lines only (top-of-file '// ...' comment carries the sole em-dash and
+        # is excluded), matching the file's existing customer-wording test idiom.
+        $script:codeText = (($script:jsAll | Where-Object { $_.TrimStart() -notlike '//*' }) -join "`n")
+    }
+
+    It 'Parses the TargetLicense aggregate from the payload' {
+        $script:jsText | Should -Match ([regex]::Escape('const targetLicense = plan.TargetLicense || {};'))
+    }
+
+    It 'Renders a License Right-Sizing heading' {
+        $script:jsText | Should -Match ([regex]::Escape("heading('License Right-Sizing')"))
+    }
+
+    It 'Guards the whole section on assessed-user count (conditional-section idiom)' {
+        $script:jsText | Should -Match ([regex]::Escape('num(targetLicense.AssessedCount) > 0'))
+    }
+
+    It 'Sources the cohort/mix rollup from MixRows (never per-user)' {
+        $script:jsText | Should -Match ([regex]::Escape('asArray(targetLicense.MixRows)'))
+    }
+
+    It 'Cohort table carries the target-base column headers' {
+        $script:jsText | Should -Match ([regex]::Escape("['Target base', 'Tier', 'Teams', 'Family', 'Users', 'Target EUR/yr']"))
+    }
+
+    It 'Renders the section-3.4 disclaimer from the payload (single source of truth)' {
+        $script:jsText | Should -Match ([regex]::Escape('targetLicense.Disclaimer'))
+    }
+
+    It 'Names the Blocked and DependencyHeld partition states (they cannot silently drop out)' {
+        # The engine's assessed population partitions FIVE ways -- movers (sum of
+        # MixRows[].MoverCount) + CorrectlySized + DependencyHeld + Blocked +
+        # OffsetByCompliance == AssessedCount (pinned in tests/TargetLicense.Tests.ps1,
+        # 'T3-26 ... five states partition AssessedCount exactly'). Blocked is the LARGEST
+        # cohort on the reference run, so a section reading only CorrectlySized /
+        # PriceGuarded / Excluded / NotAssessed would leave most assessed users
+        # unaccounted for on the page while the arithmetic silently failed to close.
+        $script:jsText | Should -Match ([regex]::Escape('targetLicense.DependencyHeldCount'))
+        $script:jsText | Should -Match ([regex]::Escape('targetLicense.BlockedCount'))
+    }
+
+    It 'Uses "target" terminology -- never "recommend" in any code string (Global Constraint 2)' {
+        # PS -Match is case-insensitive, so this also bans Recommend/Recommendation/
+        # recommended. Whole-file code-line scan (comments excluded); currently zero hits.
+        $script:codeText | Should -Not -Match 'recommend'
+    }
+
+    It 'New section strings are ASCII: no em-dash (U+2014) in any code line (Global Constraint 3)' {
+        # The only em-dash in the file is the top-of-file '//' comment (excluded here);
+        # every rendered dash in this section must be "--".
+        $script:codeText | Should -Not -Match ([char]0x2014)
+    }
+}
