@@ -1501,13 +1501,38 @@ function Get-TargetLicenseAggregate {
     # column totals to Y across all rows instead of telling a second story about the same money.
     # PriceUnconfirmed carries Global Constraint 4 onto the table: an unpriced target is SHOWN with a
     # footnote, never given an invented price and never dropped.
+    #
+    # MoverCount / DeltaAnnualEUR (T3 Task 25) exist because UserCount and TargetAnnualEUR answer a
+    # DIFFERENT question than the tab's cohort tiles ask. A rung can hold a user who is moving onto it
+    # and a user who is already sitting on it (an E3 holder targeted at E1 groups with an E1 holder the
+    # model validated), so "N users at this rung" is not "N candidates", and the rung's COST is not the
+    # saving of getting there. Both new fields are per-ROW reads, never rung arithmetic:
+    #   * MoverCount -- the target differs from what the user holds on ANY of the three axes the model
+    #     can move: partnumber, ladder tier, Teams position. All three are checked, not just the
+    #     partnumber: a no-Teams unbundle keeps the tier and a same-tier spelling change keeps the
+    #     partnumber comparison honest only if the others are tested too. Every clamped row (the
+    #     CorrectlySized/inversion arm included) reverted all three to current above, so it is NOT a
+    #     mover by construction -- exactly the intended answer. A PRICE-GUARDED row IS one: the model
+    #     deliberately keeps the identified move in the display fields, and the tab shows it under a
+    #     "price unconfirmed" marker with a 0 delta rather than inventing the unpriced rung's saving.
+    #   * DeltaAnnualEUR -- the sum of the rows' OWN DeltaBaseAnnualEUR (the clamped X_row - Y_row the
+    #     model already computed). NO NEW MONEY IS COMPUTED HERE; this only re-groups it, which is why
+    #     the column reconciles to OpportunityAnnualEUR to the cent for free (clamped, price-guarded
+    #     and blocked rows each carry 0 on both sides). Never re-derive it from TargetAnnualEUR or from
+    #     UserCount -- either would bill a validated user for a change they are not making.
     $mix = @($assessed | Group-Object -Property { "$($_.TargetTier)|$($_.TargetTeams)|$($_.Family)|$($_.TargetBaseSku)" } | ForEach-Object {
         $first = $_.Group[0]
         $grpMonthly = [decimal]0
+        $grpDelta   = [decimal]0
+        $movers     = 0
         $unconfirmed = $false
         foreach ($g in $_.Group) {
             $grpMonthly += [decimal]$g.TargetBaseMonthlyEUR
+            $grpDelta   += [decimal]$g.DeltaBaseAnnualEUR
             if ($g.PriceGuarded) { $unconfirmed = $true }
+            if (($g.TargetBaseSku -ne $g.CurrentBaseSku) -or
+                ($g.TargetTier    -ne $g.CurrentTier)    -or
+                ($g.TargetTeams   -ne $g.CurrentTeams)) { $movers++ }
         }
         [PSCustomObject]@{
             Tier              = $first.TargetTier
@@ -1516,7 +1541,9 @@ function Get-TargetLicenseAggregate {
             TargetSku         = $first.TargetBaseSku
             TargetSkuFriendly = (Resolve-SkuFriendlyName $first.TargetBaseSku)
             UserCount         = [int]$_.Count
+            MoverCount        = [int]$movers
             TargetAnnualEUR   = [decimal]($grpMonthly * 12)
+            DeltaAnnualEUR    = [decimal]$grpDelta
             PriceUnconfirmed  = [bool]$unconfirmed
         }
     } | Sort-Object -Stable -Property @(@{ Expression = 'UserCount'; Descending = $true }, @{ Expression = 'TargetSku'; Descending = $false }))

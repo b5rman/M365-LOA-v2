@@ -2395,6 +2395,63 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
         $a.MixRows[0].PriceUnconfirmed     | Should -BeTrue
         $a.MixRows[0].TargetAnnualEUR      | Should -Be ([decimal]104.40)
         $a.MixRows[0].TargetAnnualEUR      | Should -Be $a.TargetBaseAnnualEUR
+        # T3 Task 25 (fix wave 1): the rung still counts the MOVE -- the model keeps the identified
+        # target in the display fields, so this user IS a mover -- but its DELTA is 0, because the
+        # money reverted. That pairing is the whole point: the tile says "N candidates" and shows
+        # EUR 0 under a price-unconfirmed marker rather than inventing the unpriced rung's saving.
+        $a.MixRows[0].MoverCount           | Should -Be 1
+        $a.MixRows[0].DeltaAnnualEUR       | Should -Be ([decimal]0)
+    }
+    It 'T3-25 mix rows carry MoverCount + DeltaAnnualEUR: a mixed rung counts only the mover and books only the mover mixRow delta' {
+        # The rung that proves both fields have to be per-row, not per-rung-arithmetic: an E3 holder
+        # whose usage supports E1 and an E1 holder ALREADY there share the target rung
+        # (E1 | WithTeams | Enterprise | STANDARDPACK). UserCount is 2 -- correct, the rung really
+        # holds two users -- but only one of them is moving, and only one of them carries money.
+        # Deriving the delta from the rung instead (e.g. TargetAnnualEUR, or UserCount x anything)
+        # would bill the validated user for a change they are not making.
+        $mover = Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $stay  = Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='STANDARDPACK'; 'Mailbox Size (MB)'='5000'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        # fixture preconditions, so a model change cannot quietly turn this into a single-shape rung
+        $mover.TargetBaseSku  | Should -Be 'STANDARDPACK'
+        $mover.CurrentBaseSku | Should -Be 'SPE_E3'
+        $stay.CorrectlySized  | Should -BeTrue
+        $stay.TargetBaseSku   | Should -Be $stay.CurrentBaseSku
+        $a = Get-TargetLicenseAggregate -Rows @($mover, $stay)
+        @($a.MixRows).Count           | Should -Be 1     # one shared rung
+        $a.MixRows[0].TargetSku       | Should -Be 'STANDARDPACK'
+        $a.MixRows[0].UserCount       | Should -Be 2     # ... holding both users
+        $a.MixRows[0].MoverCount      | Should -Be 1     # ... but only one is moving
+        $a.MixRows[0].DeltaAnnualEUR  | Should -Be ([decimal]371.64)   # (39.67 - 8.70) x 12, the mover alone
+        $a.MixRows[0].TargetAnnualEUR | Should -Be ([decimal]208.80)   # 2 x 8.70 x 12 -- deliberately NOT the delta
+        $a.CorrectlySizedCount        | Should -Be 1
+    }
+    It 'T3-25 free invariant: the mix rows delta column totals to OpportunityAnnualEUR to the cent' {
+        # DeltaAnnualEUR only RE-GROUPS money the rows already carry (DeltaBaseAnnualEUR, the clamped
+        # X_row - Y_row), so the column has to reconcile with the headline by construction: every
+        # clamped / price-guarded / blocked row contributes exactly 0 on both sides. Anything else
+        # means a second, contradictory arithmetic for the same figure -- the money-truth class.
+        $rows = @(
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='STANDARDPACK'; 'All Tags'='FRONTLINE'; 'Estimated Annual Savings (EUR)'='32.40' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE'; RealizedSavingsEUR=[decimal]32.40 }),
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'; 'All Tags'='E3_TO_E1'; 'Estimated Annual Savings (EUR)'='371.64' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='E3_TO_E1'; RealizedSavingsEUR=[decimal]371.64 }),
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'; 'All Tags'='E3_TO_E1'; 'Estimated Annual Savings (EUR)'='0' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }),
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E5'; 'Uses Desktop Apps'='Yes'; 'No Desktop Apps'='No'; 'Teams: Team Chat'='200'; 'Teams Intensity'='High' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' })
+        ) | Where-Object { $_ }
+        $a = Get-TargetLicenseAggregate -Rows $rows
+        @($a.MixRows).Count | Should -BeGreaterThan 1 -Because 'a single-rung cohort would make the sum trivially equal'
+        $sumDelta = [decimal]0; foreach ($r in @($a.MixRows)) { $sumDelta += [decimal]$r.DeltaAnnualEUR }
+        $sumDelta | Should -Be $a.OpportunityAnnualEUR
+        $a.OpportunityAnnualEUR | Should -BeGreaterThan ([decimal]0)   # non-vacuity: 0 == 0 proves nothing
+        # ... and the mover column reconciles the same way against the assessed population: every
+        # assessed row is either a mover or held at current, never both and never neither.
+        $sumMovers = 0; foreach ($r in @($a.MixRows)) { $sumMovers += [int]$r.MoverCount }
+        $sumMovers | Should -BeLessOrEqual $a.AssessedCount
+        $sumMovers | Should -BeGreaterThan 0
+        # the E5 desktop-heavy row is the validated one -- its rung must contribute no delta
+        $e5 = @($a.MixRows | Where-Object { $_.TargetSku -eq 'SPE_E5' })
+        @($e5).Count            | Should -Be 1
+        $e5[0].MoverCount       | Should -Be 0
+        $e5[0].DeltaAnnualEUR   | Should -Be ([decimal]0)
+        $e5[0].TargetAnnualEUR  | Should -BeGreaterThan ([decimal]0)   # it still costs money -- just no delta
     }
     It 'assigned semantic 4: C and A are summed per SLICE, so a split row labelled Committed still discloses its Additional residual' {
         # The trap: this row's Realization reads 'Committed' while 0.95/mo of it is a candidate nobody
@@ -2474,12 +2531,20 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
         # resolves a family today (Enterprise or Business, never empty), so this degraded shape cannot
         # be produced through it -- but the guard exists precisely for an input that has lost the
         # field, and an unguarded join renders the bare fragment "Mixed tenant -- 1 , 1 Enterprise".
+        # KEEP IN LOCKSTEP with Build-TargetLicenseModel's row scaffold. This stub is a hand-written
+        # mirror of that shape, and the aggregate reads its row fields DIRECTLY (no PSObject guards --
+        # every row it sees comes from Build, which always sets them). Under StrictMode a field this
+        # stub forgets is a PropertyNotFoundException, not a silent 0 -- which is the posture we want
+        # for a real engine regression, and the reason this stub has to be kept current. The
+        # Current* / Delta* trio below was added with the T3-25 mix fields for exactly that reason.
         $blankFamily = [PSCustomObject]@{
             UPN='blank@x.com'; Population='Assessed'; ExclusionReason=''; NotAssessedReason=''
             Family=''; CurrentBaseSku='STANDARDPACK'; CurrentBaseMonthlyEUR=[decimal]8.70
+            CurrentTier='E1'; CurrentTeams='WithTeams'
             TargetBaseSku='STANDARDPACK'; TargetTier='E1'; TargetTeams='WithTeams'
             TargetBaseListMonthlyEUR=[decimal]8.70; ComplianceAddOnMonthlyEUR=[decimal]0
             TargetBaseMonthlyEUR=[decimal]8.70
+            DeltaBaseMonthlyEUR=[decimal]0; DeltaBaseAnnualEUR=[decimal]0
             Clamped=$false; ClampReason=''; CorrectlySized=$false; PriceGuarded=$false
             Blocked=$false; BlockCodes=[string[]]@(); Realization='None'; IsD2Consolidation=$false
             Slices=@()

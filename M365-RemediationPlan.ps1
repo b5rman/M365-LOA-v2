@@ -1238,52 +1238,62 @@ function renderRightsizing() {
     h += '</div>';
     h += '<div class="rs-flow">Base right-sizing opportunity: ' + fmtEur(X) + ' &#8364; <span class="rs-arrow">-&gt;</span> ' + fmtEur(Y) + ' &#8364;/yr = ' + fmtEur(opp) + ' &#8364;/yr (Committed ' + fmtEur(C) + ' &#8364; + Additional ' + fmtEur(A) + ' &#8364;)</div>';
 
-    // ---- Ideal target mix, as tiles ------------------------------------------------------
-    // One tile per target rung, in the Overview KPI shell. The euro figure is the rung's TARGET
-    // BASE COST -- MixRows.TargetAnnualEUR sums the same TargetBaseMonthlyEUR that feeds Y, so
-    // the tiles total to Y instead of telling a second story about the same money. It is NOT a
-    // saving and NOT a difference from today: the aggregate carries no per-rung current cost, so
-    // no per-rung difference can be computed, and labelling this figure as one would be false --
-    // measurably so on a rung holding a CorrectlySized user, whose target cost IS their current
-    // cost. The move that IS derivable is the tenant-level X -> Y above.
+    // ---- Ideal target mix ----------------------------------------------------------------
+    // TILES = candidate cohorts, MOVERS ONLY, in the Overview KPI shell. A rung routinely holds
+    // users who are ALREADY on it (an E3 holder targeted at E1 groups with an E1 holder the model
+    // validated), so a tile built from UserCount would present validated users as candidates for a
+    // change they are not making, and a tile built from TargetAnnualEUR would show the rung's COST
+    // where the reader expects the saving. MixRows.MoverCount and MixRows.DeltaAnnualEUR are the
+    // per-row answers to exactly those two questions -- never re-derive either from the other
+    // columns. DeltaAnnualEUR re-groups money the model already computed, so the tiles add up to
+    // the X -> Y headline above; both go through the SAME fmtEur so they still add up on screen.
     var mix = asArray(tl.MixRows);
     if (mix.length) {
       h += '<h2 style="margin-top:18px">Ideal target mix</h2>';
-      h += '<div class="section-desc">Each tile is a target rung, not a move list -- ' + cs + ' of the '
-         + assessed + ' assessed user(s) already sit at the rung their usage supports. Every rung is a '
-         + 'candidate target: verify the blockers in the per-user evidence before acting.</div>';
       var rsTileHtml = '';
+      var rsTileCount = 0;
       mix.forEach(function(r) {
+        var rsMovers = Number(r.MoverCount || 0);
+        if (rsMovers <= 0) { return; }   // a rung nobody is moving onto is not a candidate cohort
+        rsTileCount++;
         var rsName = String(r.TargetSkuFriendly || r.TargetSku || '');
         var rsTeams = rsTeamsProse(r.TeamsPosition);
-        // Global Constraint 4: an unpriced target is SHOWN, never given an invented price and
-        // never dropped -- and the aggregate reverts such a row's authoritative figure to the
-        // user's CURRENT base, so the euro beside it is not this rung's price. Without this
-        // marker the figure silently changes meaning row by row.
-        var rsMark = r.PriceUnconfirmed
-          ? ' <span class="text-muted">(price unconfirmed -- shows the retained current base cost)</span>'
-          : '';
-        var rsSub = fmtEur(r.TargetAnnualEUR) + ' &#8364;/yr base cost at this rung';
+        // Global Constraint 4: an unpriced target is SHOWN, never given an invented price and never
+        // dropped. Its delta is a real 0 (the model reverted the money to current), so the tile
+        // states the marker instead of a figure it cannot support.
+        var rsMark = r.PriceUnconfirmed ? ' <span class="text-muted">(price unconfirmed)</span>' : '';
+        var rsSub = fmtEur(r.DeltaAnnualEUR) + ' &#8364;/yr delta';
+        if (r.PriceUnconfirmed) { rsSub += ' -- target price unconfirmed, no saving booked'; }
         if (rsTeams) { rsSub += ' &middot; ' + rsTeams; }
         rsTileHtml += '<div class="kpi good">'
-          + '<div class="label">Ideal ' + escHtml(rsName) + rsMark + '</div>'
-          + '<div class="value">' + Number(r.UserCount || 0) + '</div>'
+          + '<div class="label">Ideal ' + escHtml(rsName) + ' candidates' + rsMark + '</div>'
+          + '<div class="value">' + rsMovers + '</div>'
           + '<div class="sub">' + rsSub + '</div></div>';
       });
-      h += '<div class="kpis">' + rsTileHtml + '</div>';
-      h += rsDisclaimer;
-      rsDiscPlaced = true;
+      if (rsTileCount > 0) {
+        h += '<div class="section-desc">Each tile is a candidate cohort -- the users whose measured '
+           + 'usage supports a different base rung, and the annual base-cost difference of moving '
+           + 'them. Verify the blockers in the per-user evidence before acting.</div>';
+        h += '<div class="kpis">' + rsTileHtml + '</div>';
+        h += rsDisclaimer;
+        rsDiscPlaced = true;
+      }
 
-      // Detail behind the tiles. The tier token is deliberately absent as a column: its customer
-      // label IS the friendly name already in the first column ('Microsoft 365 F3'), and printing
-      // the raw code beside it would put model vocabulary on the page for no reader benefit.
-      h += '<table class="modal-table"><thead><tr><th>Target base</th><th>Teams</th><th>Family</th><th class="num">Users</th><th class="num">Base cost &#8364;/yr</th></tr></thead><tbody>';
+      // Detail behind the tiles: EVERY rung, movers and stayers alike, because this table answers
+      // "where would the estate sit" rather than "who moves". Its euro column is therefore the
+      // rung's COST, which is also why a price-guarded row needs the fuller marker here -- that
+      // figure is the user's retained current base, not the unpriced target's price. The tier token
+      // is deliberately absent as a column: its customer label IS the friendly name in column one.
+      h += '<table class="modal-table"><thead><tr><th>Target base</th><th>Teams</th><th>Family</th><th class="num">Users</th><th class="num">Candidates</th><th class="num">Base cost &#8364;/yr</th></tr></thead><tbody>';
       mix.forEach(function(r) {
-        var rowMark = r.PriceUnconfirmed ? ' <span class="text-muted">(price unconfirmed)</span>' : '';
+        var rowMark = r.PriceUnconfirmed
+          ? ' <span class="text-muted">(price unconfirmed -- shows the retained current base cost)</span>'
+          : '';
         h += '<tr><td>' + escHtml(r.TargetSkuFriendly || r.TargetSku) + rowMark + '</td>'
           + '<td>' + rsTeamsProse(r.TeamsPosition) + '</td>'
           + '<td>' + escHtml(r.Family) + '</td>'
           + '<td class="num">' + Number(r.UserCount || 0) + '</td>'
+          + '<td class="num">' + Number(r.MoverCount || 0) + '</td>'
           + '<td class="num">' + fmtEur(r.TargetAnnualEUR) + ' &#8364;</td></tr>';
       });
       h += '</tbody></table>';

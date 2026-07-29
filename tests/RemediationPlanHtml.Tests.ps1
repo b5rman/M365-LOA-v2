@@ -1461,18 +1461,28 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab aggregate' {
         $script:rsFn | Should -BeLike '*PriceGuardedCount*'
     }
 
-    It 'Renders one tile per target rung -- count, rung cost, friendly name -- and SPLICES them' {
-        # Owner directive: the population buckets are Overview-grade tiles, one per target
-        # rung, reusing the existing .kpis/.kpi shell (no new CSS).
+    It 'Renders a candidate-cohort tile per MOVER rung -- MoverCount + delta + friendly name -- and SPLICES them' {
+        # Owner directive: the population buckets are Overview-grade tiles reusing the existing
+        # .kpis/.kpi shell (no new CSS), phrased as candidate cohorts:
+        #   "Ideal <friendly name> candidates: N -- EUR X/yr delta"
         $script:rsFn | Should -BeLike '*rsTileHtml*'
         $script:rsFn | Should -BeLike '*TargetSkuFriendly*'
-        $script:rsFn | Should -BeLike '*UserCount*'
-        $script:rsFn | Should -BeLike '*TargetAnnualEUR*'
+        $script:rsFn | Should -BeLike '*candidates*'
+        $script:rsFn | Should -Match '/yr delta'
+        # MOVERS ONLY: a rung nobody is moving onto is not a candidate cohort, and a rung can hold
+        # users already sitting on it (mixed rung -- see the engine test of the same name).
+        $script:rsFn | Should -Match 'r\.MoverCount'
+        $script:rsFn | Should -Match 'rsMovers <= 0'
         # SPLICE PIN (PR #134 class): a tile string that is computed but never concatenated
         # satisfies every static-literal assertion above while rendering nothing.
         $script:rsFn | Should -Match '\+\s*rsTileHtml\s*\+'
         # the tile shell is the existing Overview KPI shell, not a bespoke one
         $script:rsFn | Should -BeLike '*<div class="kpi good">*'
+        # non-vacuity: the payload really carries both new nested fields, populated
+        @($script:tlPlan.MixRows)[0].PSObject.Properties.Name | Should -Contain 'MoverCount'
+        @($script:tlPlan.MixRows)[0].PSObject.Properties.Name | Should -Contain 'DeltaAnnualEUR'
+        [int]@($script:tlPlan.MixRows)[0].MoverCount        | Should -BeGreaterThan 0
+        [double]@($script:tlPlan.MixRows)[0].DeltaAnnualEUR | Should -BeGreaterThan 0
     }
 
     It 'Keeps the base-license-only disclaimer adjacent to the tiles, not buried at the end' {
@@ -1506,16 +1516,29 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab aggregate' {
         $script:rsFn | Should -Not -Match '(?i)inversion'
     }
 
-    It 'Never labels a per-rung euro figure a delta -- the aggregate carries no per-rung delta' {
-        # MixRows.TargetAnnualEUR is the rung's TARGET COST (it sums the same
-        # TargetBaseMonthlyEUR that feeds Y). There is no per-rung CURRENT cost anywhere in
-        # the 19-field payload, so a per-rung delta cannot be computed and must not be
-        # claimed. Proof it would be a lie, from the cohort fixture: the bottom rung holds a
-        # CorrectlySized user whose target cost IS their current cost -- a real delta of 0.
+    It 'Sources the tile delta from DeltaAnnualEUR, never from the rung cost column' {
+        # The two columns answer different questions and are NOT interchangeable: TargetAnnualEUR
+        # is what the rung COSTS (it sums the same TargetBaseMonthlyEUR that feeds Y),
+        # DeltaAnnualEUR is what moving onto it saves. The cohort fixture proves substituting one
+        # for the other would lie: its bottom rung holds a CorrectlySized user whose target cost
+        # IS their current cost -- cost > 0, real delta 0, nobody moving.
         [int]$script:tlCohort.CorrectlySizedCount | Should -BeGreaterThan 0
-        $script:rsFn | Should -Not -Match '(?i)delta' -Because 'no per-rung delta exists in the payload; adding one means adding an aggregate field and revisiting the PII allow-list, not relabelling a cost column'
-        # the aggregate-level move IS derivable and IS rendered, from the payload terms
+        $csRung = @($script:tlCohort.MixRows | Where-Object { [int]$_.MoverCount -eq 0 })
+        @($csRung).Count                   | Should -BeGreaterThan 0
+        [double]$csRung[0].DeltaAnnualEUR  | Should -Be 0
+        [double]$csRung[0].TargetAnnualEUR | Should -BeGreaterThan 0
+        # the tile's euro is the delta; the mix TABLE's euro stays the rung cost
+        $script:rsFn | Should -Match 'fmtEur\(r\.DeltaAnnualEUR\)'
+        $script:rsFn | Should -Match 'fmtEur\(r\.TargetAnnualEUR\)'
+        # The headline goes through the SAME formatter, so the tiles still add up to the X -> Y
+        # figure ON SCREEN and not merely in the payload.
         $script:rsFn | Should -Match 'rs-arrow'
+        $script:rsFn | Should -Match 'fmtEur\(opp\)'
+        # ... and the per-rung deltas really do total that headline -- the engine's free invariant,
+        # observed here through the SHIPPED payload rather than trusted from the module's own tests.
+        $sum = 0.0
+        foreach ($r in @($script:tlPlan.MixRows)) { $sum += [double]$r.DeltaAnnualEUR }
+        [math]::Abs($sum - [double]$script:tlPlan.OpportunityAnnualEUR) | Should -BeLessThan 0.01
     }
 
     It 'Turns WithTeams / NoTeams and tier tokens into customer prose, never splicing the raw token' {
