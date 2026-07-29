@@ -901,3 +901,67 @@ Describe 'Get-TargetStackDisplay' {
         }
     }
 }
+
+Describe 'Get-TargetTenantContext' {
+    It 'classifies an Enterprise tenant and closes the Business gate above 250 arbitrage seats' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $rows = @(
+                [pscustomobject]@{ SkuPartNumber='SPE_E3'; ConsumedUnits='800' },
+                [pscustomobject]@{ SkuPartNumber='SPE_E5'; ConsumedUnits='50' }
+            )
+            $c = Get-TargetTenantContext -SkuRows $rows -SkuData $Sku
+            $c.Family | Should -Be 'Enterprise'
+            $c.CombinedArbitrageSeats | Should -BeGreaterThan 250
+            $c.BusinessTargetsFeasible | Should -BeFalse
+        }
+    }
+    It 'allows Business targets on a small tenant under the 250-seat gate' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $rows = @( [pscustomobject]@{ SkuPartNumber='O365_BUSINESS_PREMIUM'; ConsumedUnits='40' } )
+            $c = Get-TargetTenantContext -SkuRows $rows -SkuData $Sku
+            $c.CombinedArbitrageSeats  | Should -BeLessOrEqual 250
+            $c.BusinessTargetsFeasible | Should -BeTrue
+        }
+    }
+    It 'is empty-input safe (returns a shaped object, never throws)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $c = Get-TargetTenantContext -SkuRows @() -SkuData $Sku
+            $c | Should -Not -BeNullOrEmpty
+            $c.PSObject.Properties.Name | Should -Contain 'BusinessTargetsFeasible'
+            $c.PSObject.Properties.Name | Should -Contain 'Family'
+        }
+    }
+    It 'gates at exactly 250 seats -- 250 is eligible, 251 is not (250 gate, NOT the 300 hard cap)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            # The 850-seat and 40-seat cases above cannot tell '-le 250' apart from '-lt 250'
+            # or from '-le 300'. This pins the boundary itself: 300 is Microsoft's hard
+            # Business-family cap, 250 is the eligibility gate that keeps headroom under it
+            # (Global Constraint 9 / 190-Arbitrage's contract).
+            $at = Get-TargetTenantContext -SkuData $Sku -SkuRows @(
+                [pscustomobject]@{ SkuPartNumber='O365_BUSINESS_PREMIUM'; ConsumedUnits='250' })
+            $at.CombinedArbitrageSeats  | Should -Be 250
+            $at.BusinessTargetsFeasible | Should -BeTrue -Because '250 is inclusive -- the gate is -le 250'
+
+            $over = Get-TargetTenantContext -SkuData $Sku -SkuRows @(
+                [pscustomobject]@{ SkuPartNumber='O365_BUSINESS_PREMIUM'; ConsumedUnits='251' })
+            $over.CombinedArbitrageSeats  | Should -Be 251
+            $over.BusinessTargetsFeasible | Should -BeFalse -Because 'one seat over closes the gate; the 300 cap is NOT the gate'
+        }
+    }
+    It 'emits the exact types the T2b PlanContext consumes (string / int / real bool)' {
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $c = Get-TargetTenantContext -SkuData $Sku -SkuRows @(
+                [pscustomobject]@{ SkuPartNumber='O365_BUSINESS_PREMIUM'; ConsumedUnits='40' })
+            $c.Family                  | Should -BeOfType [string]
+            $c.CombinedArbitrageSeats  | Should -BeOfType [int]
+            # A real [bool], never a truthy string -- $PlanContext.BusinessTargetsFeasible is
+            # branched on directly in T2b.
+            $c.BusinessTargetsFeasible | Should -BeOfType [bool]
+        }
+    }
+}

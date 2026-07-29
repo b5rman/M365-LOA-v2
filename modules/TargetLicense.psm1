@@ -598,4 +598,41 @@ function Get-TargetStackDisplay {
     return ,[string[]]$stack.ToArray()
 }
 
+# Section 2.5 / 2.2.3 -- tenant-level family + Business-target feasibility for the target-license
+# model. Helpers' Get-TenantFamilyInfo is the SINGLE SOURCE OF TRUTH for both the family
+# classification and the arbitrage seat count (PR #49 extracted it precisely so consumers stop
+# re-deriving their own family regexes and silently disagreeing); this wrapper only projects the
+# SkuInventory CSV rows into the {SkuPartNumber; ConsumedUnits} shape that helper reads, calls it
+# ONCE per run, and derives the 250-seat eligibility gate from its answer.
+# 250 vs 300 (Global Constraint 9, 190-Arbitrage's contract): 300 is Microsoft's hard Business-family
+# seat cap; 250 is the ELIGIBILITY gate, deliberately lower so a tenant moving users onto Business
+# targets keeps headroom under the real cap. This function encodes the 250 gate only -- it never
+# re-states the 300 cap, which stays SummaryEngine's warning.
+# Both the tight ('SkuPartNumber') and spaced ('Sku Part Number') column spellings are read: the
+# shipped Export-SkuInventoryCsv writes the tight ones, the fallback covers a hand-built or
+# re-exported sheet.
+function Get-TargetTenantContext {
+    param([object[]]$SkuRows, $SkuData)
+    $subscribed = @()
+    foreach ($r in @($SkuRows)) {
+        if ($null -eq $r) { continue }
+        $part = Get-TlCell $r 'SkuPartNumber'
+        if (-not $part) { $part = Get-TlCell $r 'Sku Part Number' }
+        if (-not $part) { continue }
+        $consumedRaw = Get-TlCell $r 'ConsumedUnits'
+        if (-not $consumedRaw) { $consumedRaw = Get-TlCell $r 'Consumed Units' }
+        $consumed = [int](Get-TlNumber $consumedRaw)
+        $subscribed += [pscustomobject]@{ SkuPartNumber = $part; ConsumedUnits = $consumed }
+    }
+    $fam = Get-TenantFamilyInfo -SubscribedSkus $subscribed -SkuData $SkuData
+    $tenantFamily = [string]$fam.TenantFamily
+    $family = switch ($tenantFamily) { 'Enterprise' { 'Enterprise' } 'Business' { 'Business' } default { 'Mixed' } }
+    $seats = [int]$fam.CombinedArbitrageSeats
+    return [pscustomobject]@{
+        Family                  = $family
+        CombinedArbitrageSeats  = $seats
+        BusinessTargetsFeasible = ($seats -le 250)
+    }
+}
+
 Export-ModuleMember -Function @()
