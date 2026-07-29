@@ -2052,3 +2052,352 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
         $m.Realization | Should -Be 'Additional'
     }
 }
+
+Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
+    # HARNESS NOTE (7th sighting of the block-level InModuleScope breakage): a `BeforeAll` that wraps
+    # its body in `InModuleScope TargetLicense { ... }` resolves the module during Pester's DISCOVERY
+    # pass and dies. Every probe of a module-private constant below therefore uses the per-It
+    # InModuleScope idiom the rest of this file already uses. Get-TargetLicenseAggregate itself is
+    # exported, so the Its call it directly in TEST scope with no wrapper at all.
+    #
+    # FIXTURE NOTE. The brief's sketch re-ran Initialize-SkuData into a second `$script:sku` inside
+    # this Describe. PowerShell variable names are case-INSENSITIVE, so that is the very same
+    # `$script:Sku` the file-level BeforeAll already initialized -- a redundant re-init of the same
+    # variable, not a second fixture. Dropped; this block reuses `$script:Sku` exactly as the
+    # Build-TargetLicenseModel Describe above does.
+    #
+    # New-ARow is DELIBERATELY sparser than New-URow above: it omits 'Teams: Meetings Organized' and
+    # the OneDrive / SharePoint / Exchange counters, so Get-TlMeasuredSum reads those axes as
+    # UNMEASURED. That is a realistic shape (a trimmed CSV) and it exercises the aggregate against
+    # rows whose targets land on the conservative side. Consequences, measured against the shipped
+    # model rather than assumed, and relied on by the pins below:
+    #   * unmeasured Teams keeps the current base's WithTeams position (Task 13's R1 rule), so no
+    #     fixture here takes a no-Teams target;
+    #   * an unmeasured email/OneDrive/SharePoint trio makes B1's F1 gate unreachable, so a sub-2 GB
+    #     mailbox lands on F3 -- which is why every row that needs an E1 target below carries a
+    #     'Mailbox Size (MB)' at or above 2048.
+    BeforeAll {
+        function New-ARow {
+            param([hashtable]$Over = @{})
+            $base = @{
+                'User Principal Name'='u@x.com'; 'Display Name'='U'; 'Department'='D'
+                'Account Enabled'='True'; 'Mailbox Type'='UserMailbox'; 'Admin Roles'=''
+                'Assigned Licenses'='STANDARDPACK'; 'Annual License Cost (EUR)'='104.40'
+                'All Tags'=''; 'Missing Data Sources'=''
+                'CA Policy Scope'=''; 'DLP User Scope'=''; 'MDO Policy Coverage'=''
+                'Estimated Annual Savings (EUR)'='0'
+                'Uses Desktop Apps'='No'; 'No Desktop Apps'='Yes'; 'Mailbox Size (MB)'='1229'
+                'Teams: Team Chat'='0'; 'Teams: Private Chat'='0'; 'Teams: Calls'='0'
+                'Teams: Meetings'='0'; 'Teams Intensity'='None'; 'Exchange Intensity'='Low'
+            }
+            foreach ($k in $Over.Keys) { $base[$k] = $Over[$k] }
+            [PSCustomObject]$base
+        }
+    }
+
+    It 'empty input -> zeroed aggregate with the disclaimer present (fail-closed contract)' {
+        $a = Get-TargetLicenseAggregate -Rows @()
+        $a.AssessedCount        | Should -Be 0
+        $a.ExcludedCount        | Should -Be 0
+        $a.NotAssessedCount     | Should -Be 0
+        $a.CurrentBaseAnnualEUR | Should -Be ([decimal]0)
+        $a.TargetBaseAnnualEUR  | Should -Be ([decimal]0)
+        $a.OpportunityAnnualEUR | Should -Be ([decimal]0)
+        $a.CommittedAnnualEUR   | Should -Be ([decimal]0)
+        $a.AdditionalAnnualEUR  | Should -Be ([decimal]0)
+        $a.BlockedCount         | Should -Be 0
+        @($a.MixRows).Count     | Should -Be 0
+        $a.FamilyLine           | Should -Be ''
+        $a.ConsolidationLine    | Should -Be ''
+        $a.MoneyBasis           | Should -Be 'BaseLicenseOnly'
+        $a.Disclaimer           | Should -BeLike 'Base-license view only.*'
+        $a.Disclaimer           | Should -Not -Match '(?i)recommend'
+    }
+    It 'the default -Disclaimer is the section-3.4 constant VERBATIM, byte for byte' {
+        # -BeLike on a prefix would pass against a truncated or re-worded body, which is exactly the
+        # failure this locked-copy constant exists to prevent. Compare the whole string, case-exact,
+        # against the module's own single declaration -- and pin that this function does not carry a
+        # second copy of the text (the brief's one hard prohibition).
+        $expected = InModuleScope TargetLicense { $script:TargetLicenseDisclaimer }
+        (Get-TargetLicenseAggregate -Rows @()).Disclaimer | Should -BeExactly $expected
+        $src = Get-Content "$script:RepoRoot\modules\TargetLicense.psm1" -Raw
+        @([regex]::Matches($src, [regex]::Escape('$script:TargetLicenseDisclaimer ='))).Count | Should -Be 1
+    }
+    It 'X - Y == C + A to the cent, and every term >= 0, over a mixed cohort' {
+        $rows = @(
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='STANDARDPACK'; 'All Tags'='FRONTLINE'; 'Estimated Annual Savings (EUR)'='32.40' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE'; RealizedSavingsEUR=[decimal]32.40 }),
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'; 'All Tags'='E3_TO_E1'; 'Estimated Annual Savings (EUR)'='371.64' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='E3_TO_E1'; RealizedSavingsEUR=[decimal]371.64 }),
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'; 'All Tags'='E3_TO_E1'; 'Estimated Annual Savings (EUR)'='0' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }),   # unrealized -> Additional
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E5'; 'Uses Desktop Apps'='Yes'; 'No Desktop Apps'='No'; 'Teams: Team Chat'='200'; 'Teams Intensity'='High' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' })   # correctly-sized
+        ) | Where-Object { $_ }
+        $a = Get-TargetLicenseAggregate -Rows $rows
+        $a.OpportunityAnnualEUR | Should -Be ($a.CommittedAnnualEUR + $a.AdditionalAnnualEUR)   # cent-exact identity
+        $a.OpportunityAnnualEUR | Should -Be ($a.CurrentBaseAnnualEUR - $a.TargetBaseAnnualEUR)
+        $a.CurrentBaseAnnualEUR | Should -BeGreaterOrEqual ([decimal]0)
+        $a.TargetBaseAnnualEUR  | Should -BeGreaterOrEqual ([decimal]0)
+        $a.OpportunityAnnualEUR | Should -BeGreaterOrEqual ([decimal]0)
+        $a.CommittedAnnualEUR   | Should -BeGreaterOrEqual ([decimal]0)
+        $a.AdditionalAnnualEUR  | Should -BeGreaterOrEqual ([decimal]0)
+        $a.CommittedAnnualEUR   | Should -BeGreaterThan ([decimal]0)   # first two rows realized
+        $a.AdditionalAnnualEUR  | Should -BeGreaterThan ([decimal]0)   # third row unrealized
+        # Not merely self-consistent: the annual figures are the real monthly sums x 12, so a totalling
+        # bug that preserved the identity while scaling both sides would still fail here.
+        # X = 8.70 + 39.67 + 39.67 + 61.04 = 149.08/mo; Y = 3.68 + 9.09 + 9.09 + 61.04 = 82.90/mo.
+        $a.CurrentBaseAnnualEUR | Should -Be ([decimal]1788.96)
+        $a.TargetBaseAnnualEUR  | Should -Be ([decimal]994.80)
+        $a.OpportunityAnnualEUR | Should -Be ([decimal]794.16)
+        $a.Users.Count          | Should -Be 4
+    }
+    It 'counts + buckets: assessed/correctly-sized + excluded/not-assessed reconcile to the record count' {
+        $rows = @(
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E5'; 'Uses Desktop Apps'='Yes'; 'No Desktop Apps'='No'; 'Teams: Team Chat'='200'; 'Teams Intensity'='High' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }),   # correctly-sized
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Account Enabled'='False' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }),                                                                                     # excluded Disabled
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Missing Data Sources'='ActiveUserDetail' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' })                                                                     # not assessed (R3: real column vocabulary)
+        ) | Where-Object { $_ }
+        $a = Get-TargetLicenseAggregate -Rows $rows
+        ($a.AssessedCount + $a.ExcludedCount + $a.NotAssessedCount) | Should -Be $rows.Count
+        $a.AssessedCount       | Should -Be 1
+        $a.ExcludedCount       | Should -Be 1
+        $a.NotAssessedCount    | Should -Be 1
+        $a.CorrectlySizedCount | Should -Be 1
+        @($a.ExcludedBuckets | Where-Object { $_.Reason -eq 'Disabled' }).Count | Should -Be 1
+        @($a.NotAssessedBuckets).Count                                          | Should -BeGreaterOrEqual 1
+        # Every bucket carries a non-empty reason -- a blank row on the customer-facing tab reads as
+        # "we excluded someone and cannot say why".
+        foreach ($b in @($a.ExcludedBuckets) + @($a.NotAssessedBuckets)) { $b.Reason | Should -Not -BeNullOrEmpty }
+    }
+    It 'assigned semantic 1: a genuine no-change row is counted as CorrectlySized -- never as a "price inversion"' {
+        # The counter name is load-bearing. A row already at or below its target rung reaches the
+        # clamp with ClampReason 'inversion' BY CONSTRUCTION (raw delta 0, no add-back), so a counter
+        # labelled "price inversions" would report every validated no-change user as a pricing anomaly.
+        # Both halves asserted on one row so the trap stays visible.
+        $m = Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E5'; 'Uses Desktop Apps'='Yes'; 'No Desktop Apps'='No'; 'Teams: Team Chat'='200'; 'Teams Intensity'='High' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.ClampReason    | Should -Be 'inversion'
+        $m.CorrectlySized | Should -BeTrue
+        $a = Get-TargetLicenseAggregate -Rows @($m)
+        $a.CorrectlySizedCount     | Should -Be 1
+        $a.OffsetByComplianceCount | Should -Be 0      # 'inversion' is not the add-back bucket
+        $a.OpportunityAnnualEUR    | Should -Be ([decimal]0)
+    }
+    It 'mix table groups assessed users by (Tier,Teams,Family,TargetSku) with a friendly name' {
+        $rows = @(
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='STANDARDPACK'; 'All Tags'='FRONTLINE'; 'Estimated Annual Savings (EUR)'='32.40' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE'; RealizedSavingsEUR=[decimal]32.40 })
+        ) | Where-Object { $_ }
+        $a = Get-TargetLicenseAggregate -Rows $rows
+        @($a.MixRows).Count | Should -BeGreaterOrEqual 1
+        ($a.MixRows | Select-Object -First 1).TargetSkuFriendly | Should -Not -BeNullOrEmpty
+        ($a.MixRows | Select-Object -First 1).UserCount         | Should -BeGreaterOrEqual 1
+    }
+    It 'mix table: two users on the same rung collapse into ONE row, a third on another rung does not' {
+        # Grouping is the whole point of the table -- a per-user passthrough would satisfy a bare
+        # "Count >= 1" assertion, so the discriminating shape is asserted here instead.
+        $same1 = Build-TargetLicenseModel -UserRow (New-ARow @{ 'User Principal Name'='a@x.com'; 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $same2 = Build-TargetLicenseModel -UserRow (New-ARow @{ 'User Principal Name'='b@x.com'; 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $other = Build-TargetLicenseModel -UserRow (New-ARow @{ 'User Principal Name'='c@x.com'; 'Assigned Licenses'='STANDARDPACK' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $a = Get-TargetLicenseAggregate -Rows @($same1, $same2, $other)
+        @($a.MixRows).Count | Should -Be 2
+        $e1Row = @($a.MixRows | Where-Object { $_.TargetSku -eq 'STANDARDPACK' })
+        $e1Row.Count           | Should -Be 1
+        $e1Row[0].UserCount    | Should -Be 2
+        $e1Row[0].Tier         | Should -Be 'E1'
+        $e1Row[0].TeamsPosition| Should -Be 'WithTeams'
+        $e1Row[0].Family       | Should -Be 'Enterprise'
+        # 2 x STANDARDPACK at 8.70/mo = 208.80/yr of target spend on that rung.
+        $e1Row[0].TargetAnnualEUR | Should -Be ([decimal]208.80)
+        $e1Row[0].PriceUnconfirmed| Should -BeFalse
+    }
+    It 'ConsolidationLine fires when a D2 tag flags the row (IsD2Consolidation)' {
+        $rows = @(
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'; 'All Tags'='SUITE_INVERSION'; 'Estimated Annual Savings (EUR)'='120' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='SUITE_INVERSION'; RealizedSavingsEUR=[decimal]120 })
+        ) | Where-Object { $_ }
+        $a = Get-TargetLicenseAggregate -Rows $rows
+        $a.ConsolidationLine | Should -Not -Be ''
+        $a.ConsolidationLine | Should -Match '1 user'
+        # ... and stays silent when nothing is being consolidated (a line that always renders is not a
+        # signal). Same fixture minus the D2 tag.
+        $plain = Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        (Get-TargetLicenseAggregate -Rows @($plain)).ConsolidationLine | Should -Be ''
+    }
+    It 'P4: an addback-offset row increments OffsetByComplianceCount and does NOT count as correctly-sized' {
+        # addback is near-unreachable at real prices -- force the retained add-on above the tier saving.
+        Mock -ModuleName TargetLicense Get-ComplianceNettingAddon {
+            @{ MonthlyAddon = [decimal]999; DepParts = @('Conditional Access (Entra ID P1)') }
+        }
+        $rows = @(
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'; 'Mailbox Size (MB)'='5000'; 'CA Policy Scope'='Require MFA' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' })
+        ) | Where-Object { $_ }
+        $a = Get-TargetLicenseAggregate -Rows $rows
+        $a.OffsetByComplianceCount | Should -Be 1
+        $a.CorrectlySizedCount     | Should -Be 0
+        $a.OpportunityAnnualEUR    | Should -Be ([decimal]0)   # the revert keeps it out of the money
+    }
+    It 'assigned semantic 2: Y aggregates TargetBaseMonthlyEUR alone -- a price-guarded row contributes 0, not its unpriced components' {
+        # On a price-guarded row the components DO NOT sum to the authoritative figure: the model keeps
+        # the identified move in the display fields with TargetBaseListMonthlyEUR = 0 while reverting
+        # TargetBaseMonthlyEUR to current. Re-deriving Y as (list + add-on) would therefore read this
+        # user's target as EUR 0/mo and book their whole licence as opportunity. Forced by mocking the
+        # resolver AS SEEN INSIDE the module, filtered to this row's own target rung.
+        Mock -ModuleName TargetLicense Resolve-TargetBaseSku {
+            [pscustomobject]@{ TargetSku='DESKLESSPACK'; ListMonthlyEUR=[decimal]0; Priced=$false }
+        } -ParameterFilter { $Tier -eq 'F3' }
+        $m = Build-TargetLicenseModel -UserRow (New-ARow) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.PriceGuarded              | Should -BeTrue
+        $m.TargetBaseListMonthlyEUR  | Should -Be ([decimal]0)          # the component
+        $m.TargetBaseMonthlyEUR      | Should -Be ([decimal]8.70)       # the authoritative figure
+        $a = Get-TargetLicenseAggregate -Rows @($m)
+        $a.PriceGuardedCount    | Should -Be 1
+        $a.TargetBaseAnnualEUR  | Should -Be ([decimal]104.40)          # NOT 0 -- the component was not used
+        $a.OpportunityAnnualEUR | Should -Be ([decimal]0)
+        $a.OpportunityAnnualEUR | Should -Be ($a.CommittedAnnualEUR + $a.AdditionalAnnualEUR)
+        # Global Constraint 4: the move is still shown, under a "price unconfirmed" footnote -- a price
+        # is never invented. The mix row's own money comes from the SAME authoritative field as Y, so
+        # it reads 104.40 here and not the zeroed list component: a EUR 0.00 cell would be an invented
+        # figure that also contradicts the KPI printed beside it.
+        @($a.MixRows).Count                | Should -Be 1
+        $a.MixRows[0].PriceUnconfirmed     | Should -BeTrue
+        $a.MixRows[0].TargetAnnualEUR      | Should -Be ([decimal]104.40)
+        $a.MixRows[0].TargetAnnualEUR      | Should -Be $a.TargetBaseAnnualEUR
+    }
+    It 'assigned semantic 4: C and A are summed per SLICE, so a split row labelled Committed still discloses its Additional residual' {
+        # The trap: this row's Realization reads 'Committed' while 0.95/mo of it is a candidate nobody
+        # packaged (min-of-deltas caps the commit at the FRONTLINE_DOWNGRADE-implied F3 rung while the
+        # usage model targets F1). Summing C and A off the ROW's Realization would book the whole
+        # 5.97/mo as committed and silently overstate the sellable number.
+        $r = New-ARow @{
+            'Assigned Licenses'='STANDARDPACK'; 'Mailbox Size (MB)'='2'
+            'Exchange: Sent'='0'; 'Exchange: Received'='0'
+            'OneDrive: Files'='0'; 'OneDrive: Synced'='0'; 'OneDrive: Shared'='0'
+            'SharePoint: Files'='0'; 'SharePoint: Shared'='0'; 'SharePoint: Pages'='0'
+            'All Tags'='FRONTLINE_DOWNGRADE'; 'Estimated Annual Savings (EUR)'='43.32'
+        }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE_DOWNGRADE'; RealizedSavingsEUR=[decimal]43.32 }
+        $m.Realization     | Should -Be 'Committed'      # row level says Committed ...
+        @($m.Slices).Count | Should -Be 2                # ... but it split
+        $a = Get-TargetLicenseAggregate -Rows @($m)
+        $a.CommittedAnnualEUR   | Should -Be ([decimal]60.24)    # (8.70 - 3.68) x 12, the F3-implied cap
+        $a.AdditionalAnnualEUR  | Should -Be ([decimal]11.40)    # (3.68 - 2.73) x 12, the residual
+        $a.OpportunityAnnualEUR | Should -Be ([decimal]71.64)    # (8.70 - 2.73) x 12
+        $a.OpportunityAnnualEUR | Should -Be ($a.CommittedAnnualEUR + $a.AdditionalAnnualEUR)
+    }
+    It 'P7 compliance-lane disjointness: a 110 Compliance Cost + CA_COMPLIANCE tag never enters X-Y/C/A (spec 2.4)' {
+        # The model reads ONLY base monthly figures + slices; it never reads the 110-lane column
+        # 'Estimated Compliance Cost (EUR)'. So the base/add-back euros never double-book the 110
+        # Compliance Cost lane -- the real base right-size delta is booked alone.
+        # 'Mailbox Size (MB)'='5000' is load-bearing (see the fixture note): it is what puts this user
+        # on the E1 rung the E3_TO_E1 package implies, making the model figure and the packaged figure
+        # the SAME EUR 371.64 -- so a leak of the 500 EUR compliance lane could not hide in a rounding
+        # difference between two nearby rungs.
+        $rows = @(
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'; 'All Tags'='E3_TO_E1; CA_COMPLIANCE'; 'Estimated Annual Savings (EUR)'='371.64'; 'Estimated Compliance Cost (EUR)'='500' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='E3_TO_E1'; RealizedSavingsEUR=[decimal]371.64 })
+        ) | Where-Object { $_ }
+        $a = Get-TargetLicenseAggregate -Rows $rows
+        $a.OpportunityAnnualEUR | Should -Be ([decimal]371.64)                       # base delta only -- the 500 EUR 110 cost is excluded
+        $a.OpportunityAnnualEUR | Should -Be ($a.CommittedAnnualEUR + $a.AdditionalAnnualEUR)
+        $a.CommittedAnnualEUR   | Should -Be ([decimal]371.64)
+        $a.AdditionalAnnualEUR  | Should -Be ([decimal]0)
+    }
+    It 'accuracy fold: BlockedCount counts assessed rows a safety floor held at current, and they contribute 0 to X-Y' {
+        $rows = @(
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Litigation Hold'='Yes'; 'Missing Data Sources'='MailboxUsage' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' })
+        ) | Where-Object { $_ }
+        $a = Get-TargetLicenseAggregate -Rows $rows
+        $a.BlockedCount         | Should -Be 1
+        $a.AssessedCount        | Should -Be 1     # blocked is a HELD target, not a dropped user
+        $a.OpportunityAnnualEUR | Should -Be ([decimal]0)
+        $a.OpportunityAnnualEUR | Should -Be ($a.CommittedAnnualEUR + $a.AdditionalAnnualEUR)
+    }
+    It 'assigned semantic 6: BlockedCount reads Blocked, never BlockCodes -- a DISCLOSURE-only row is not blocked' {
+        # A3/A4 fire on a row that is NOT blocked (E5 -> E1 strips the Intune entitlement E5 provides),
+        # so BlockCodes is non-empty while the downgrade stands and books its full delta. Deriving
+        # "blocked" from a non-empty Codes array would report this user as held at current; deriving
+        # "no risks" from an EMPTY Codes array on a kept-current row is the same error mirrored.
+        $m = Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E5'; 'Mailbox Size (MB)'='40000'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        @($m.BlockCodes).Count | Should -BeGreaterThan 0
+        $m.Blocked             | Should -BeFalse
+        $a = Get-TargetLicenseAggregate -Rows @($m)
+        $a.BlockedCount         | Should -Be 0
+        $a.OpportunityAnnualEUR | Should -BeGreaterThan ([decimal]0)
+    }
+    It 'gap#3 FamilyLine (D4): a Business-base and an Enterprise-base user on a Mixed tenant derive per-user families and fire the line' {
+        $biz = Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPB' }) -SkuData $script:Sku -PlanContext @{ Family='Mixed'; BusinessTargetsFeasible=$true }
+        $ent = Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium' }) -SkuData $script:Sku -PlanContext @{ Family='Mixed' }
+        $biz.Family | Should -Be 'Business'
+        $ent.Family | Should -Be 'Enterprise'
+        $a = Get-TargetLicenseAggregate -Rows (@($biz, $ent) | Where-Object { $_ })
+        $a.FamilyLine | Should -Not -Be ''
+        $a.FamilyLine | Should -Match 'Business'
+        $a.FamilyLine | Should -Match 'Enterprise'
+        # ... and stays silent on a single-family cohort: "Mixed tenant" printed over one family would
+        # be a false statement about the customer's estate.
+        (Get-TargetLicenseAggregate -Rows @($ent)).FamilyLine | Should -Be ''
+    }
+    It 'multi-bucket cohort: reconciliation holds, buckets and mix rows are deterministically ordered, and the mix column totals to Y' {
+        # Every other It here leaves at most ONE entry per bucket, which never exercises the ordering
+        # or the multi-group sum at all. These rows are rendered on a customer tab by T3/T4, so an
+        # input-ordered table would reshuffle between two runs of the same tenant.
+        $rows = @(
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'User Principal Name'='d1@x.com'; 'Account Enabled'='False' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }),
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'User Principal Name'='d2@x.com'; 'Account Enabled'='False' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }),
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'User Principal Name'='s1@x.com'; 'Mailbox Type'='SharedMailbox' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }),
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'User Principal Name'='r1@x.com'; 'Mailbox Type'='RoomMailbox' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }),
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'User Principal Name'='n1@x.com'; 'Missing Data Sources'='ActiveUserDetail' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }),
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'User Principal Name'='n2@x.com'; 'Assigned Licenses'='VISIOCLIENT' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }),
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'User Principal Name'='a1@x.com'; 'Assigned Licenses'='SPB' }) -SkuData $script:Sku -PlanContext @{ Family='Mixed'; BusinessTargetsFeasible=$true }),
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'User Principal Name'='a2@x.com'; 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000' }) -SkuData $script:Sku -PlanContext @{ Family='Mixed' }),
+            (Build-TargetLicenseModel -UserRow (New-ARow @{ 'User Principal Name'='a3@x.com'; 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000' }) -SkuData $script:Sku -PlanContext @{ Family='Mixed' })
+        ) | Where-Object { $_ }
+        $a = Get-TargetLicenseAggregate -Rows $rows
+        # Users is what Task 23 attaches and both renderers iterate, so it must carry every record
+        # and nothing else -- the reconciliation below partitions exactly this collection.
+        @($a.Users).Count | Should -Be $rows.Count
+        ($a.AssessedCount + $a.ExcludedCount + $a.NotAssessedCount) | Should -Be $rows.Count
+        $a.AssessedCount | Should -Be 3
+        $a.ExcludedCount | Should -Be 4
+        # Ordering: biggest bucket first, reason as the tie-break -- a total order either way round.
+        @($a.ExcludedBuckets).Count      | Should -Be 3
+        $a.ExcludedBuckets[0].Reason     | Should -Be 'Disabled'          # count 2 outranks the two 1s
+        $a.ExcludedBuckets[0].Count      | Should -Be 2
+        $a.ExcludedBuckets[1].Reason     | Should -Be 'Room/equipment'    # 1 = 1, so alphabetical
+        $a.ExcludedBuckets[2].Reason     | Should -Be 'Shared mailbox'
+        @($a.NotAssessedBuckets).Count   | Should -Be 2
+        @($a.MixRows).Count              | Should -Be 2
+        $a.MixRows[0].UserCount          | Should -Be 2                   # 2-user rung ahead of the 1-user rung
+        $a.MixRows[1].UserCount          | Should -Be 1
+        # The mix column and Y are the SAME money seen two ways (both read TargetBaseMonthlyEUR), so
+        # they must agree to the cent -- otherwise the tab's table contradicts its own KPI.
+        $mixTotal = [decimal]0
+        foreach ($m in @($a.MixRows)) { $mixTotal += [decimal]$m.TargetAnnualEUR }
+        $mixTotal | Should -Be $a.TargetBaseAnnualEUR
+        $a.OpportunityAnnualEUR | Should -Be ($a.CommittedAnnualEUR + $a.AdditionalAnnualEUR)
+    }
+    It 'a $null element is rejected AT THE BINDER, so the caller must drop Build non-records first (Task 23 hand-off)' {
+        # MEASURED, not assumed, and it surprised this task's own first draft. PowerShell's
+        # [Parameter(Mandatory)] applies an implicit not-null check to a collection parameter's
+        # ELEMENTS as well as to the argument itself, so an [object[]] carrying a $null never reaches
+        # the function body -- the body's own null-drop is belt-and-braces behind this, not the
+        # primary guard. That matters downstream: Build-TargetLicenseModel returns $null for a truly
+        # unlicensed user, and `$rows = foreach ($u in $users) { Build-TargetLicenseModel ... }`
+        # collects those nulls, so the wiring MUST filter (`| Where-Object { $_ }`) before calling.
+        # Pinned so the constraint fails loudly here rather than mid-run on a real tenant.
+        $withNull = @((Build-TargetLicenseModel -UserRow (New-ARow) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' })) + @($null)
+        @($withNull).Count | Should -Be 2      # the array really does carry the $null
+        { Get-TargetLicenseAggregate -Rows $withNull } | Should -Throw -ExpectedMessage '*null*'
+        # ... and the filtered form the wiring is required to pass binds and answers normally.
+        { Get-TargetLicenseAggregate -Rows (@($withNull | Where-Object { $_ })) } | Should -Not -Throw
+    }
+    It 'every customer-facing string is ASCII, advisory, and free of "recommend"' {
+        # The mix labels and the two lines land on a customer tab, so they carry the repo's prose rules
+        # (no directive verb, no byte above 0x7F, '--' not an em-dash, 'EUR' not a currency glyph).
+        $biz = Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPB' }) -SkuData $script:Sku -PlanContext @{ Family='Mixed'; BusinessTargetsFeasible=$true }
+        $d2  = Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Teams: Team Chat'='40'; 'All Tags'='SUITE_INVERSION'; 'Estimated Annual Savings (EUR)'='120' }) -SkuData $script:Sku -PlanContext @{ Family='Mixed'; RealizedSavingsTag='SUITE_INVERSION'; RealizedSavingsEUR=[decimal]120 }
+        $a = Get-TargetLicenseAggregate -Rows @($biz, $d2)
+        $strings = @($a.Disclaimer, $a.FamilyLine, $a.ConsolidationLine, $a.MoneyBasis) +
+                   @($a.MixRows | ForEach-Object { $_.TargetSkuFriendly; $_.Tier; $_.TeamsPosition; $_.Family })
+        $a.FamilyLine        | Should -Not -Be ''    # the sweep must have real prose to sweep
+        $a.ConsolidationLine | Should -Not -Be ''
+        foreach ($s in $strings) {
+            $s | Should -Not -Match '(?i)recommend'
+            $s | Should -Not -Match '[^\x00-\x7F]' -Because "customer-facing string must be ASCII: $s"
+        }
+    }
+}

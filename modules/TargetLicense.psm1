@@ -1373,6 +1373,158 @@ function Build-TargetLicenseModel {
     return [PSCustomObject]$row
 }
 
+# Sections 2c / 3.0 / 3.5 -- THE tenant roll-up. Per-user records in, one aggregate out: the four
+# money terms (X current base, Y target base, C committed, A additional), the population buckets,
+# the ideal-mix table, the family + consolidation lines, and the locked section-3.4 disclaimer.
+#
+# THE IDENTITY IS INHERITED, NOT RE-ESTABLISHED. Build-TargetLicenseModel already guarantees
+# X - Y == C + A on EVERY row with every term >= 0 (the money-target revert is what makes a
+# non-move branch contribute 0 instead of a negative), so summing each term independently preserves
+# it exactly: sum(X) - sum(Y) = sum(X - Y) = sum(C_row + A_row) = C + A. This function therefore
+# never re-derives a row's money -- it only adds up what Build decided.
+#
+# EVERY MONEY ACCUMULATION IS AN EXPLICIT [decimal] LOOP, deliberately NOT Measure-Object -Sum:
+# that cmdlet's Sum is not contractually decimal, and a silent double round-trip is precisely the
+# sub-cent drift the ship gate forbids. The x12 happens ONCE, on the finished monthly sums, so no
+# per-row rounding can accumulate either.
+#
+# Does NOT redeclare $script:TargetLicenseDisclaimer (T2a Task 8) or $script:TL_D2Tags (Task 21).
+# Both are referenced -- the disclaimer as this function's -Disclaimer default, the D2 set only
+# indirectly, through the IsD2Consolidation flag Build stamps from it.
+function Get-TargetLicenseAggregate {
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Rows,
+        [Parameter()][string]$Disclaimer = $script:TargetLicenseDisclaimer
+    )
+    # A $null entry is Build's "not in the population at all" answer (a truly unlicensed user), never
+    # a record -- so it must never reach Users or any count. This filter is BELT-AND-BRACES, not the
+    # primary guard, and the distinction is measured rather than assumed: PowerShell's
+    # [Parameter(Mandatory)] applies its implicit not-null check to a collection's ELEMENTS too, so
+    # an [object[]] carrying a $null is rejected at binding and never reaches this line. The CALLER
+    # is therefore the one that has to filter -- `$rows = foreach (...) { Build-TargetLicenseModel }`
+    # collects Build's nulls verbatim -- and a test pins that binder behaviour so the wiring finds
+    # out here instead of mid-run.
+    $all      = @($Rows | Where-Object { $_ })
+    $assessed = @($all | Where-Object { $_.Population -eq 'Assessed' })
+
+    $x = [decimal]0; $y = [decimal]0; $c = [decimal]0; $a = [decimal]0
+    foreach ($r in $assessed) {
+        # Y IS TargetBaseMonthlyEUR -- never (TargetBaseListMonthlyEUR + ComplianceAddOnMonthlyEUR).
+        # On a price-guarded row those components DO NOT sum to it: the guard zeroes the list price
+        # while reverting the authoritative figure to current, so a re-derived Y would read that
+        # user's target as EUR 0/mo and book their entire licence as opportunity. The clamped
+        # branches revert the same way. The components exist for DISPLAY; this is the money.
+        $x += [decimal]$r.CurrentBaseMonthlyEUR
+        $y += [decimal]$r.TargetBaseMonthlyEUR
+        # C/A are SLICE-level, deliberately not row-level. A row whose Realization reads 'Committed'
+        # can still carry an Additional residual -- the divergence split books only the OVERLAP of the
+        # model delta and the package-implied delta, leaving the rest unpackaged on the same row -- so
+        # bucketing euros by the row's verdict would quietly move that residual into the sellable
+        # number. Realization is the right key for a row COUNT and the wrong one for money.
+        foreach ($sl in @($r.Slices)) {
+            if ($sl.Bucket -eq 'Committed') { $c += [decimal]$sl.MonthlyEUR } else { $a += [decimal]$sl.MonthlyEUR }
+        }
+    }
+    $X = [decimal]($x * 12); $Y = [decimal]($y * 12); $C = [decimal]($c * 12); $A = [decimal]($a * 12)
+    $Opp = [decimal]($X - $Y)
+
+    # The three population filters are explicit and mutually exclusive by Build's own contract
+    # (Population is only ever 'Assessed' / 'Excluded' / 'NotAssessed'). Deliberately NOT written as
+    # "everything that is not Assessed or Excluded is NotAssessed": that would absorb a future fourth
+    # value silently, where this shape lets the reconciliation pin fail loudly instead.
+    $excluded    = @($all | Where-Object { $_.Population -eq 'Excluded' })
+    $notAssessed = @($all | Where-Object { $_.Population -eq 'NotAssessed' })
+    # Bucket order is sorted (biggest first, name as tie-break) rather than left at Group-Object's
+    # input order: these rows are rendered on a customer tab by T3/T4, and an input-ordered table
+    # would reshuffle itself between two runs of the same tenant. Sort-Object is NOT stable without
+    # -Stable (PR #47's lesson), and the tie-break makes the order total either way.
+    $bucketSort = @(@{ Expression = 'Count'; Descending = $true }, @{ Expression = 'Reason'; Descending = $false })
+    $exBuckets = @($excluded | Group-Object ExclusionReason |
+        ForEach-Object { [PSCustomObject]@{ Reason = $_.Name; Count = [int]$_.Count } } |
+        Sort-Object -Stable -Property $bucketSort)
+    $naBuckets = @($notAssessed | Group-Object NotAssessedReason |
+        ForEach-Object { [PSCustomObject]@{ Reason = $_.Name; Count = [int]$_.Count } } |
+        Sort-Object -Stable -Property $bucketSort)
+
+    # Ideal-mix table over assessed users, grouped by (display tier, Teams position, family, target
+    # SKU). TargetAnnualEUR sums the SAME authoritative TargetBaseMonthlyEUR that feeds Y, so the mix
+    # column totals to Y across all rows instead of telling a second story about the same money.
+    # PriceUnconfirmed carries Global Constraint 4 onto the table: an unpriced target is SHOWN with a
+    # footnote, never given an invented price and never dropped.
+    $mix = @($assessed | Group-Object -Property { "$($_.TargetTier)|$($_.TargetTeams)|$($_.Family)|$($_.TargetBaseSku)" } | ForEach-Object {
+        $first = $_.Group[0]
+        $grpMonthly = [decimal]0
+        $unconfirmed = $false
+        foreach ($g in $_.Group) {
+            $grpMonthly += [decimal]$g.TargetBaseMonthlyEUR
+            if ($g.PriceGuarded) { $unconfirmed = $true }
+        }
+        [PSCustomObject]@{
+            Tier              = $first.TargetTier
+            TeamsPosition     = $first.TargetTeams
+            Family            = $first.Family
+            TargetSku         = $first.TargetBaseSku
+            TargetSkuFriendly = (Resolve-SkuFriendlyName $first.TargetBaseSku)
+            UserCount         = [int]$_.Count
+            TargetAnnualEUR   = [decimal]($grpMonthly * 12)
+            PriceUnconfirmed  = [bool]$unconfirmed
+        }
+    } | Sort-Object -Stable -Property @(@{ Expression = 'UserCount'; Descending = $true }, @{ Expression = 'TargetSku'; Descending = $false }))
+
+    # Family line (D4 Mixed): fires ONLY when the assessed users actually span more than one family.
+    # Build derives each user's family from their OWN base tier, so on a Mixed tenant a Business
+    # holder is answered on the Business ladder and an Enterprise holder on the Enterprise one --
+    # this line is what tells the reader that is what happened. Printing "Mixed tenant" over a
+    # single-family cohort would be a false statement about the customer's estate, so it stays empty.
+    $famGroups = @($assessed | Group-Object Family | Sort-Object -Stable -Property Name)
+    $familyLine = ''
+    if ($famGroups.Count -gt 1) {
+        $familyLine = 'Mixed tenant -- ' + (($famGroups | ForEach-Object { "$($_.Count) $($_.Name)" }) -join ', ') + ' users targeted on their own within-family ladder.'
+    }
+
+    # Consolidation line (D2): assessed users a package consolidates up or sideways while the usage
+    # model still identifies a base downgrade. Counted off the IsD2Consolidation flag Build stamps,
+    # never off a phantom realization -- a D2 tag is in no slice's RealizingTags, so those users'
+    # base candidates sit in Additional and this line is the only place they are named.
+    $d2count = @($assessed | Where-Object { $_.IsD2Consolidation }).Count
+    $consolidationLine = ''
+    if ($d2count -gt 0) {
+        $consolidationLine = "$d2count user(s) are packaged for a suite consolidation/upgrade -- their usage-based base downgrade candidates appear under Additional (review which applies)."
+    }
+
+    [PSCustomObject]@{
+        CurrentBaseAnnualEUR = $X
+        TargetBaseAnnualEUR  = $Y
+        OpportunityAnnualEUR = $Opp
+        CommittedAnnualEUR   = $C
+        AdditionalAnnualEUR  = $A
+        AssessedCount        = [int]$assessed.Count
+        # CorrectlySized, NOT "price inversions". A genuine no-change row reaches the clamp with
+        # ClampReason 'inversion' BY CONSTRUCTION (raw delta 0, no add-back), so counting the reason
+        # code would report every validated user as a pricing anomaly. CorrectlySized is the field
+        # that means what this counter claims.
+        CorrectlySizedCount  = [int](@($assessed | Where-Object { $_.CorrectlySized }).Count)
+        # The other clamp arm: the move exists but retaining the stripped compliance add-on eats it.
+        OffsetByComplianceCount = [int](@($assessed | Where-Object { $_.ClampReason -eq 'addback' }).Count)
+        PriceGuardedCount    = [int](@($assessed | Where-Object { $_.PriceGuarded }).Count)
+        # Accuracy fold: rows a Task 13b safety floor held at current. Read off Blocked -- never off
+        # BlockCodes being non-empty (a DISCLOSURE-only code fires on rows that are not blocked at
+        # all), and never treat an EMPTY BlockCodes on a kept-current row as "no risks found".
+        BlockedCount         = [int](@($assessed | Where-Object { $_.Blocked }).Count)
+        ExcludedCount        = [int]$excluded.Count
+        NotAssessedCount     = [int]$notAssessed.Count
+        ExcludedBuckets      = $exBuckets
+        NotAssessedBuckets   = $naBuckets
+        MixRows              = $mix
+        FamilyLine           = $familyLine
+        ConsolidationLine    = $consolidationLine
+        Disclaimer           = $Disclaimer
+        MoneyBasis           = 'BaseLicenseOnly'
+        Users                = $all
+    }
+}
+
 Export-ModuleMember -Function @(
-    'Build-TargetLicenseModel'
+    'Build-TargetLicenseModel',
+    'Get-TargetLicenseAggregate'
 )
