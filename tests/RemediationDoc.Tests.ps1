@@ -288,11 +288,85 @@ Describe 'remediation-doc.js License Right-Sizing section' {
     }
 
     It 'Cohort table carries the target-base column headers' {
-        $script:jsText | Should -Match ([regex]::Escape("['Target base', 'Tier', 'Teams', 'Family', 'Users', 'Target EUR/yr']"))
+        # Mirrors the SHIPPED HTML mix table (M365-RemediationPlan.ps1 :1465): a
+        # Candidates column beside Users, and NO raw ladder-tier column -- the
+        # 'BusinessStandard'/'ExoOnly' tokens are internal vocabulary and the friendly
+        # target name plus Family already carry the meaning for a reader.
+        $script:jsText | Should -Match ([regex]::Escape("['Target base', 'Teams', 'Family', 'Users', 'Candidates', 'Target EUR/yr']"))
+        # Discriminating: the retired 6th-column header must be gone, not merely joined.
+        $script:jsText | Should -Not -Match ([regex]::Escape("'Target base', 'Tier', 'Teams'"))
+    }
+
+    It 'Candidates cell is the row OWN MoverCount, never derived from UserCount' {
+        # The engine field is the only honest candidate count for a rung: UserCount
+        # counts everyone whose target is that rung, movers and stayers alike.
+        $script:jsText | Should -Match ([regex]::Escape('num(m.UserCount), num(m.MoverCount)'))
+    }
+
+    It 'Teams cell goes through a TOTAL prose mapper -- an unknown position renders empty, never the token' {
+        # KEEP IN SYNC with M365-RemediationPlan.ps1 rsTeamsProse (:1266).
+        $script:jsText | Should -Match ([regex]::Escape('function tlTeamsProse(t)'))
+        $script:jsText | Should -Match ([regex]::Escape("if (t === 'NoTeams') { return 'without Teams'; }"))
+        $script:jsText | Should -Match ([regex]::Escape("if (t === 'WithTeams') { return 'with Teams'; }"))
+        # The TOTAL fallback: anything else yields '' so no internal token can reach a cell.
+        $script:jsText | Should -Match "function tlTeamsProse\(t\)[\s\S]{0,400}?return '';"
+        $script:jsText | Should -Match ([regex]::Escape('tlTeamsProse(m.TeamsPosition)'))
+        # Discriminating: the raw-token cell form the mapper replaces must be gone.
+        $script:jsText | Should -Not -Match ([regex]::Escape("m.TeamsPosition || ''"))
+    }
+
+    It 'A rung nobody is moving onto is marked held at current (a held row must never read as validated)' {
+        # Mirrors M365-RemediationPlan.ps1 :1470. Without it, a held row is IDENTICAL in
+        # shape to a validated one (target == current, Candidates 0) under a heading that
+        # reads as a model-endorsed target.
+        $script:jsText | Should -Match ([regex]::Escape('(held at current)'))
+        $script:jsText | Should -Match ([regex]::Escape('num(m.MoverCount) === 0'))
+    }
+
+    It 'Bridge prose explains both column meanings -- it may not name validated as the only stayer' {
+        $script:jsText | Should -Match ([regex]::Escape('including users validated as correctly licensed there and users held at the base they hold today'))
+        $script:jsText | Should -Match ([regex]::Escape('while the Candidates column counts only proposed moves'))
+        # Discriminating: the retired sentence attributed EVERY non-mover rung occupant to
+        # the only category it named, when the held cohort is the majority of them.
+        $script:jsText | Should -Not -Match ([regex]::Escape('so a rung can also include users the model validated as already correctly licensed at it'))
+    }
+
+    It 'Blocked line ties the held cohort back to the table (mirrors the HTML)' {
+        # M365-RemediationPlan.ps1 :1556 -- the count alone leaves the reader unable to
+        # tell WHICH rows in the table above are the held ones.
+        $script:jsText | Should -Match ([regex]::Escape('They stay on their current license in the table above;'))
+    }
+
+    It 'DependencyHeld line carries the same evidence pointer as the Blocked line' {
+        $script:jsText | Should -Match "held by a licensing dependency[\s\S]{0,600}?per-user view carries the evidence"
+    }
+
+    It 'PriceGuarded prose uses the HTML two-sentence form' {
+        $script:jsText | Should -Match ([regex]::Escape('could not be confirmed. Their rung is marked price unconfirmed'))
     }
 
     It 'Renders the section-3.4 disclaimer from the payload (single source of truth)' {
         $script:jsText | Should -Match ([regex]::Escape('targetLicense.Disclaimer'))
+    }
+
+    It 'Disclaimer sits adjacent to the money it qualifies -- BEFORE the cohort table' {
+        # The HTML documents the rule at M365-RemediationPlan.ps1 :1352-1355: the sentence
+        # forbidding these euros from being added to Optimization Potential is worthless
+        # several tables below the euros it qualifies. Source-ORDER pin so it cannot drift
+        # back to closing the section.
+        $iDisc = $script:jsText.IndexOf('targetLicense.Disclaimer')
+        $iMix  = $script:jsText.IndexOf('asArray(targetLicense.MixRows)')
+        $iDisc | Should -BeGreaterThan 0
+        $iMix  | Should -BeGreaterThan 0
+        $iDisc | Should -BeLessThan $iMix
+    }
+
+    It 'Narrative lines follow the HTML order: consolidation before family' {
+        $iCons = $script:jsText.IndexOf('targetLicense.ConsolidationLine')
+        $iFam  = $script:jsText.IndexOf('targetLicense.FamilyLine')
+        $iCons | Should -BeGreaterThan 0
+        $iFam  | Should -BeGreaterThan 0
+        $iCons | Should -BeLessThan $iFam
     }
 
     It 'Names the Blocked and DependencyHeld partition states (they cannot silently drop out)' {
