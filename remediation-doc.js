@@ -406,6 +406,9 @@ function tlTeamsProse(t) {
 }
 
 // -- LICENSE RIGHT-SIZING (conditional) --------------------------------------
+// The plain-dash rule above is DELIBERATE, not an oversight: this section's separator
+// stays ASCII because matching the file's box-drawing separators would put non-ASCII
+// characters into a section whose strings are ASCII-guarded by test (Global Constraint 3).
 // Base-license-only view: current base-suite cost vs a usage-based target base,
 // as a cohort/mix rollup (never per-user). The per-user drill-down lives in the
 // interactive dashboard; the docx payload has TargetLicense.Users stripped, so
@@ -498,8 +501,11 @@ if (num(targetLicense.AssessedCount) > 0) {
     // add a cause list from a fixed vocabulary: that is precisely the defect the
     // dashboard's own comment records, where one named cause described 1 of 505 rows.
     // The table tie-back mirrors the dashboard (M365-RemediationPlan.ps1 :1556): without
-    // it the count stands alone and the reader cannot tell WHICH rows above are held.
-    children.push(para(tlBlocked + ' assessed user(s) were held at the base they hold today rather than moved to a lower rung. They stay on their current license in the table above; the interactive dashboard\'s per-user view carries the evidence for each one.', { color: GREY, size: 18, after: 120 }));
+    // it the count stands alone and the reader cannot tell WHICH rows are the held ones.
+    // Direction is "below" here and NOT "above" as in the dashboard: the docx renders the
+    // cohort lines BEFORE the mix table, the inverse of the HTML's order, so the sentence
+    // ported verbatim pointed a reader at a table that is not there yet.
+    children.push(para(tlBlocked + ' assessed user(s) were held at the base they hold today rather than moved to a lower rung. They stay on their current license in the table below; the interactive dashboard\'s per-user view carries the evidence for each one.', { color: GREY, size: 18, after: 120 }));
   }
   if (tlDepHeld > 0) {
     // The one held state whose cause IS the state, so it may be stated. Advisory,
@@ -550,14 +556,24 @@ if (num(targetLicense.AssessedCount) > 0) {
       tlMix.map(m => {
         if (m && m.PriceUnconfirmed) anyUnconfirmed = true;
         let friendly = m.TargetSkuFriendly || m.TargetSku || '';
+        // Per-row markers in the SHIPPED HTML's order (M365-RemediationPlan.ps1 :1467-1470):
+        // price-unconfirmed first, then held-at-current. The price marker states what the euro
+        // cell on THAT row actually is -- the user's RETAINED CURRENT base cost, never a price
+        // for the unpriced target -- so the row cannot be misread as a priced target move even
+        // if the explanatory line under the table goes unread. A bare footnote symbol on the
+        // euro cell did NOT carry that: it flagged the figure as provisional while leaving a
+        // reader to assume it was the target's price.
+        if (m && m.PriceUnconfirmed) { friendly += ' (price unconfirmed -- shows the retained current base cost)'; }
         if (num(m.MoverCount) === 0) { friendly += ' (held at current)'; }
-        const eur = fmtEur(num(m.TargetAnnualEUR)) + (m && m.PriceUnconfirmed ? ' *' : '');
+        const eur = fmtEur(num(m.TargetAnnualEUR));
         return [friendly, tlTeamsProse(m.TeamsPosition), m.Family || '', num(m.UserCount), num(m.MoverCount), eur];
       }),
       [3260, 1200, 1300, 900, 1100, 1500]
     ));
     if (anyUnconfirmed) {
-      children.push(para('* Target tier identified from usage; the list price for this SKU could not be confirmed this run, so its figure is shown for planning only and does not contribute to the opportunity above.', { color: GREY, size: 16, after: 120 }));
+      // Plain explanatory line, NOT a footnote: the marking now lives on the row itself,
+      // so there is no footnote symbol anywhere for a leading '*' to resolve to.
+      children.push(para('Price unconfirmed -- the target tier was identified from usage but its list price could not be confirmed this run, so the figure shown is the retained current base cost and no unpriced move is booked as an opportunity.', { color: GREY, size: 16, after: 120 }));
     }
     children.push(emptyPara());
   }

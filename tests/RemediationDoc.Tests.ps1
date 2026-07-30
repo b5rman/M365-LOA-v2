@@ -336,10 +336,15 @@ Describe 'remediation-doc.js License Right-Sizing section' {
         $script:jsText | Should -Not -Match ([regex]::Escape('so a rung can also include users the model validated as already correctly licensed at it'))
     }
 
-    It 'Blocked line ties the held cohort back to the table (mirrors the HTML)' {
+    It 'Blocked line ties the held cohort back to the table -- pointing BELOW, the docx order' {
         # M365-RemediationPlan.ps1 :1556 -- the count alone leaves the reader unable to
-        # tell WHICH rows in the table above are the held ones.
-        $script:jsText | Should -Match ([regex]::Escape('They stay on their current license in the table above;'))
+        # tell WHICH rows are the held ones. The direction is the part that does NOT port
+        # verbatim from the HTML: the docx pushes the cohort lines BEFORE the mix table
+        # (source order in remediation-doc.js), the inverse of the dashboard, so 'above'
+        # sent the reader to a table that has not been rendered yet.
+        $script:jsText | Should -Match ([regex]::Escape('They stay on their current license in the table below;'))
+        # Discriminating: the ported-verbatim direction must be gone, not merely joined.
+        $script:jsText | Should -Not -Match ([regex]::Escape('in the table above'))
     }
 
     It 'DependencyHeld line carries the same evidence pointer as the Blocked line' {
@@ -348,6 +353,28 @@ Describe 'remediation-doc.js License Right-Sizing section' {
 
     It 'PriceGuarded prose uses the HTML two-sentence form' {
         $script:jsText | Should -Match ([regex]::Escape('could not be confirmed. Their rung is marked price unconfirmed'))
+    }
+
+    It 'A price-unconfirmed row is marked ON THE ROW and names the euro cell as the RETAINED CURRENT cost' {
+        # Binding render contract: a PriceUnconfirmed mix row MUST show 'price unconfirmed',
+        # and its euro cell holds the user's RETAINED CURRENT base cost -- not a price for the
+        # unpriced target. Adopts the shipped HTML's per-row marker (M365-RemediationPlan.ps1
+        # :1468) so the row states its own meaning without depending on a footnote being read.
+        $script:jsText | Should -Match ([regex]::Escape('(price unconfirmed -- shows the retained current base cost)'))
+        # It must be attached to the row, not merely present as prose somewhere in the file.
+        $script:jsText | Should -Match ([regex]::Escape("friendly += ' (price unconfirmed -- shows the retained current base cost)'"))
+    }
+
+    It 'The unconfirmed line never calls the retained current cost a planning-only figure' {
+        # The euro cell is a REAL cost the customer is paying today, so 'shown for planning
+        # only' both understated it and implied it was the unpriced target's price. The
+        # replacement line states what the figure is; a leading footnote symbol would now
+        # dangle, since the marking moved onto the row.
+        $script:jsText | Should -Not -Match ([regex]::Escape('shown for planning only'))
+        $script:jsText | Should -Match ([regex]::Escape('so the figure shown is the retained current base cost and no unpriced move is booked as an opportunity'))
+        # Discriminating: the retired euro-cell footnote mark must be gone too, or the marks
+        # and the explanatory line would disagree about how a row is flagged.
+        $script:jsText | Should -Not -Match ([regex]::Escape("PriceUnconfirmed ? ' *' :"))
     }
 
     It 'Renders the section-3.4 disclaimer from the payload (single source of truth)' {
