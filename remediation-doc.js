@@ -78,13 +78,18 @@ if (data === null || typeof data !== 'object' || Array.isArray(data)) {
     // M365-RemediationDoc.ps1 always attaches it as the 5th plan key; Totals is
     // validated separately below. A missing or null value here is an upstream
     // contract break -- fail loud rather than silently emit a proposal without
-    // the License Right-Sizing section.
+    // the License Right-Sizing section. Unlike the three list keys, TargetLicense
+    // is a SINGLE aggregate object, never an array: an array would pass the shared
+    // array-or-object check, then read as AssessedCount undefined in the renderer
+    // and drop the whole section with exit 0 (cubic PR #139) -- reject it here.
     for (const key of ['Phases', 'ComplianceLane', 'Unplanned', 'TargetLicense']) {
       const val = plan[key];
       if (val === undefined) {
         shapeErrors.push(`"plan.${key}" is missing`);
       } else if (val === null || typeof val !== 'object') {
         shapeErrors.push(`"plan.${key}" must be an array or object, got ${val === null ? 'null' : typeof val} (${JSON.stringify(val)})`);
+      } else if (key === 'TargetLicense' && Array.isArray(val)) {
+        shapeErrors.push(`"plan.TargetLicense" must be a single object, got array (${val.length} element(s))`);
       }
     }
 

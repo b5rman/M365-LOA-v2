@@ -260,6 +260,14 @@ Describe 'remediation-doc.js payload validation (TargetLicense required)' {
         # producing a proposal missing the License Right-Sizing section.
         $script:jsText | Should -Match ([regex]::Escape("['Phases', 'ComplianceLane', 'Unplanned', 'TargetLicense']"))
     }
+
+    It 'Rejects an array-shaped plan.TargetLicense (cubic PR #139: an array passed the loop, then the renderer silently skipped the section)' {
+        # The shared loop accepts array-or-object because the three list keys
+        # legitimately collapse either way under ConvertTo-Json -- but TargetLicense
+        # is a single aggregate object, and an array would sail through validation
+        # only to read as AssessedCount undefined -> section absent with exit 0.
+        $script:jsText | Should -Match ([regex]::Escape("key === 'TargetLicense' && Array.isArray(val)"))
+    }
 }
 
 Describe 'remediation-doc.js License Right-Sizing section' {
