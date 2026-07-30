@@ -430,7 +430,7 @@ Describe 'remediation-doc.js License Right-Sizing section' {
         $script:jsText | Should -Match ([regex]::Escape('targetLicense.BlockedOnPremMailboxCount'))
         # KEEP IN SYNC with tests/RemediationPlanHtml.Tests.ps1's twin pin -- same sentence, both
         # surfaces, byte for byte.
-        $script:jsText | Should -Match ([regex]::Escape('of these account(s) hold their mailbox on-premises, where Microsoft 365 usage reports cannot see email activity -- a re-run will not change that.'))
+        $script:jsText | Should -Match ([regex]::Escape('of these user(s) hold their mailbox on-premises, where Microsoft 365 usage reports cannot see email activity -- a re-run will not change that.'))
         # GATED on the count, and ADDITIVE to the existing paragraph rather than replacing it.
         $script:jsText | Should -Match 'tlOnPrem > 0'
         $script:jsText | Should -Match ([regex]::Escape('were held at the base they hold today rather than moved to a lower rung'))

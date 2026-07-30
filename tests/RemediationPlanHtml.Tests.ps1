@@ -1054,11 +1054,10 @@ Describe 'M365-RemediationPlan.ps1 -- share-safe demo export (DR-012, decision D
         # anything now, so these sweeps ARE the guard: every emitted field must be a name someone
         # deliberately reviewed for identity. Keep in lockstep with Get-TargetLicenseAggregate.
         $tlAllowed = @(
-            'AdditionalAnnualEUR','AssessedCount','BlockedCount','CommittedAnnualEUR',
-            'BlockedOnPremMailboxCount',
-            'ConsolidationLine','CorrectlySizedCount','CurrentBaseAnnualEUR','DependencyHeldCount',
-            'Disclaimer','ExcludedBuckets','ExcludedCount','FamilyLine','MixRows','MoneyBasis',
-            'NotAssessedBuckets','NotAssessedCount','OffsetByComplianceCount',
+            'AdditionalAnnualEUR','AssessedCount','BlockedCount','BlockedOnPremMailboxCount',
+            'CommittedAnnualEUR','ConsolidationLine','CorrectlySizedCount','CurrentBaseAnnualEUR',
+            'DependencyHeldCount','Disclaimer','ExcludedBuckets','ExcludedCount','FamilyLine',
+            'MixRows','MoneyBasis','NotAssessedBuckets','NotAssessedCount','OffsetByComplianceCount',
             'OpportunityAnnualEUR','PriceGuardedCount','TargetBaseAnnualEUR','Users'
         )
         # NESTED allow-list #1 (T3 Task 25): MixRows, the per-rung table. Identity-free by design.
@@ -2012,7 +2011,7 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab aggregate' {
         $script:rsFn | Should -Match 'tl\.BlockedOnPremMailboxCount'
         $script:rsFn | Should -Not -Match 'MailboxOnPrem'   # never derived per-user in the browser
         # KEEP IN SYNC with tests/RemediationDoc.Tests.ps1's twin pin -- same sentence, both surfaces.
-        $script:rsFn | Should -Match ([regex]::Escape('of these account(s) hold their mailbox on-premises, where Microsoft 365 usage reports cannot see email activity -- a re-run will not change that.'))
+        $script:rsFn | Should -Match ([regex]::Escape('of these user(s) hold their mailbox on-premises, where Microsoft 365 usage reports cannot see email activity -- a re-run will not change that.'))
         # GATED: a cohort with no on-premises mailbox must not read a sentence about one.
         $script:rsFn | Should -Match 'rsOnPrem > 0'
         # SPLICE SITE. A literal-only assertion passes on a sentence that is built and then never

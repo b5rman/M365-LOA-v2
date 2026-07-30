@@ -521,7 +521,7 @@ if (num(targetLicense.AssessedCount) > 0) {
     // sentence, one unbroken literal on both sides so a grep can prove they still agree.
     let tlBlockedText = tlBlocked + ' assessed user(s) were held at the base they hold today rather than moved to a lower rung. They stay on their current license in the table below; the interactive dashboard\'s per-user view carries the evidence for each one.';
     if (tlOnPrem > 0) {
-      tlBlockedText += ' ' + tlOnPrem + ' of these account(s) hold their mailbox on-premises, where Microsoft 365 usage reports cannot see email activity -- a re-run will not change that.';
+      tlBlockedText += ' ' + tlOnPrem + ' of these user(s) hold their mailbox on-premises, where Microsoft 365 usage reports cannot see email activity -- a re-run will not change that.';
     }
     children.push(para(tlBlockedText, { color: GREY, size: 18, after: 120 }));
   }

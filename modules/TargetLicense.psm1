@@ -1130,7 +1130,7 @@ function Build-TargetLicenseModel {
     $tags     = @((Get-RowField $UserRow 'All Tags') -split '\s*;\s*' | Where-Object { $_ })
     # HYBRID QUALIFIER (engine-internal). CSV column 99 'Mailbox Location' (PR #126) is the only
     # place the model can learn that an account's mailbox lives on-premises -- where Graph's usage
-    # reports structurally cannot see email activity, so a UNMEASURED_SOURCE hold on such a row is
+    # reports structurally cannot see email activity, so an UNMEASURED_SOURCE hold on such a row is
     # PERMANENT rather than a collection failure a re-run would clear. Get-TargetLicenseAggregate
     # counts the blocked subset of these so both surfaces can say so, and then drops the flag from
     # the Users[] payload again (see its Users projection): the count is the only consumer.
@@ -1676,6 +1676,9 @@ function Get-TargetLicenseAggregate {
         # preserves property ORDER and value TYPES -- a hashtable rebuild would reorder and a JSON
         # round-trip would retype every decimal. The @() wrap keeps the empty-input contract: a real
         # empty array, never $null, because T3/T4 iterate this directly.
+        # The projection is SHALLOW by design: each emitted record is a new object, but its nested
+        # Slices are the SAME references the source record holds, so no consumer may mutate them in
+        # place -- that would reach back into the caller's own -Rows records.
         Users                = @($all | Select-Object -ExcludeProperty MailboxOnPrem)
     }
 }

@@ -1561,14 +1561,14 @@ function renderRightsizing() {
       // the docx, and a trimmed payload cannot make the two surfaces disagree. Deliberately NOT
       // phrased as the cause of any particular hold -- it says how many of these accounts are in
       // that position, which is exactly what the count knows.
-      var rsOnPrem = Number((tl && tl.BlockedOnPremMailboxCount) || 0);
+      var rsOnPrem = Number(tl.BlockedOnPremMailboxCount || 0);
       // KEEP IN SYNC with remediation-doc.js's Blocked cohort paragraph -- same sentence, byte for
       // byte, so a customer reading the docx and the dashboard reads one statement, not two.
       // The sentence is ONE unbroken literal on both surfaces on purpose: split across
       // concatenations it would still render identically but stop being greppable, and a
       // source-level grep is what keeps the two copies honest.
       var rsOnPremNote = (rsOnPrem > 0)
-        ? ' ' + rsOnPrem + ' of these account(s) hold their mailbox on-premises, where Microsoft 365 usage reports cannot see email activity -- a re-run will not change that.'
+        ? ' ' + rsOnPrem + ' of these user(s) hold their mailbox on-premises, where Microsoft 365 usage reports cannot see email activity -- a re-run will not change that.'
         : '';
       h += '<div class="section-desc">' + bl + ' assessed user(s) were held at the base they hold '
          + 'today rather than moved to a lower rung'
