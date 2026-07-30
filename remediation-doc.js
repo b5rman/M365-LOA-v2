@@ -524,25 +524,29 @@ if (num(targetLicense.AssessedCount) > 0) {
     children.push(para('Outside the assessed population: ' + tlOutside.join(', ') + '. These accounts contribute to none of the figures above and are not an estimate of recoverable spend.', { color: GREY, size: 18, after: 160 }));
   }
 
-  // Columns mirror the SHIPPED dashboard mix table (M365-RemediationPlan.ps1 :1465):
+  // Columns mirror the SHIPPED dashboard mix table (M365-RemediationPlan.ps1 :1465),
+  // labels included:
   //  - Users      = everyone whose target is this rung, movers and stayers alike, so the
   //                 table answers "where would the estate sit" rather than "who moves".
   //  - Candidates = the row's OWN MoverCount, the only honest per-rung candidate count.
   //  - Teams      = prose via tlTeamsProse, never the raw 'WithTeams'/'NoTeams' token.
   // The ladder-tier column is deliberately ABSENT: 'BusinessStandard'/'ExoOnly' are
-  // internal rung codes, and the friendly target name in column one plus Family already
+  // internal rung codes, and the friendly license name in column one plus Family already
   // carry that meaning for a reader.
   //
-  // A rung nobody is moving onto carries "(held at current)". A held row is otherwise
-  // IDENTICAL in shape to a validated one (target == current, Candidates 0), and the
-  // held cases are exactly where that matters most -- a hold, an active archive or a
-  // mailbox floor stopped a downgrade the usage would have supported, so under an
-  // unqualified target heading the row would read as a model-endorsed target. The mark
-  // says only that the user stays put; the cohort lines above say why.
+  // The first column is headed "Base license", NOT "Target base", and the euro column is
+  // the rung's "Base cost", and a rung nobody is moving onto carries "(held at current)".
+  // All three exist for one reason (M365-RemediationPlan.ps1 :1457-1464): a held row is
+  // IDENTICAL in shape to a validated one (target == current, Candidates 0), and the held
+  // cases are exactly where that matters most -- a hold, an active archive or a mailbox
+  // floor stopped a downgrade the usage WOULD have supported. Under a "Target base"
+  // heading that row reads as a model-endorsed target, i.e. as an endorsement of precisely
+  // the license the model was not allowed to move. The qualifier says only that the user
+  // stays put; the cohort lines above say why. Same honesty family as the bridge sentence.
   let anyUnconfirmed = false;
   if (tlMix.length > 0) {
     children.push(dataTable(
-      ['Target base', 'Teams', 'Family', 'Users', 'Candidates', 'Target EUR/yr'],
+      ['Base license', 'Teams', 'Family', 'Users', 'Candidates', 'Base cost EUR/yr'],
       tlMix.map(m => {
         if (m && m.PriceUnconfirmed) anyUnconfirmed = true;
         let friendly = m.TargetSkuFriendly || m.TargetSku || '';

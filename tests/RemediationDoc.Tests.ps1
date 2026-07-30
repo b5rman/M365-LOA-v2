@@ -287,14 +287,19 @@ Describe 'remediation-doc.js License Right-Sizing section' {
         $script:jsText | Should -Match ([regex]::Escape('asArray(targetLicense.MixRows)'))
     }
 
-    It 'Cohort table carries the target-base column headers' {
-        # Mirrors the SHIPPED HTML mix table (M365-RemediationPlan.ps1 :1465): a
-        # Candidates column beside Users, and NO raw ladder-tier column -- the
-        # 'BusinessStandard'/'ExoOnly' tokens are internal vocabulary and the friendly
-        # target name plus Family already carry the meaning for a reader.
-        $script:jsText | Should -Match ([regex]::Escape("['Target base', 'Teams', 'Family', 'Users', 'Candidates', 'Target EUR/yr']"))
-        # Discriminating: the retired 6th-column header must be gone, not merely joined.
+    It 'Cohort table carries the base-license column headers (full parity with the shipped HTML)' {
+        # Mirrors the SHIPPED HTML mix table (M365-RemediationPlan.ps1 :1465) LABELS INCLUDED:
+        # a Candidates column beside Users, NO raw ladder-tier column ('BusinessStandard'/
+        # 'ExoOnly' are internal vocabulary and the friendly name plus Family already carry
+        # the meaning), and 'Base license'/'Base cost EUR/yr' rather than 'Target ...'.
+        # The label choice is load-bearing per :1457-1464: a rung the model was BLOCKED from
+        # moving off is identical in shape to a validated one, so under a *target* heading it
+        # reads as a model-endorsed target -- an endorsement of exactly the license the model
+        # was not allowed to move. Same honesty family as the bridge sentence below.
+        $script:jsText | Should -Match ([regex]::Escape("['Base license', 'Teams', 'Family', 'Users', 'Candidates', 'Base cost EUR/yr']"))
+        # Discriminating: BOTH retired header forms must be gone, not merely joined.
         $script:jsText | Should -Not -Match ([regex]::Escape("'Target base', 'Tier', 'Teams'"))
+        $script:jsText | Should -Not -Match ([regex]::Escape("'Target base', 'Teams'"))
     }
 
     It 'Candidates cell is the row OWN MoverCount, never derived from UserCount' {
