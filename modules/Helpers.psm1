@@ -1602,6 +1602,31 @@ function Get-CpcFamilyFloorPrice {
     return $floor
 }
 
+function Test-CpcEnterpriseSku {
+    <#
+    .SYNOPSIS
+        PR #135 final review M-1/M-2: single source of truth for "is this partnumber a
+        Windows 365 ENTERPRISE Cloud PC?" -- shared by UserContext (HasCpcEnterprise),
+        080 GUARD 3's SKU naming, 150's prerequisite check, and TargetLicense's A5 floor.
+    .DESCRIPTION
+        Catalogue basis (Learn licensing-service-plan-reference, verified 2026-07-30):
+        Enterprise partnumbers are CPC_E_* plus the level-based CPC_LVL_1/2/3 spellings
+        ("Windows 365 Enterprise ... (Preview)"), which carry the same CPC_n Enterprise
+        service plans as their CPC_E_ size twins (CPC_LVL_2 additionally bundles Windows
+        10 ESU Commercial). Business is CPC_B_* / Windows_365_Business_*, and Shared Use
+        / Frontline is Windows_365_S_* -- none of them Enterprise. The four sites' old
+        inline pattern also carried a Windows_365_E_ alternation that matched nothing in
+        any catalogue edition (Enterprise never used that spelling, and Microsoft's NEW
+        Enterprise spellings went CPC_LVL_ instead) -- it was dropped, not migrated.
+        Zero-width characters are stripped before matching (same defence as
+        Get-CpcFamilyFloorPrice).
+    #>
+    param([string]$Sku)
+    if ([string]::IsNullOrEmpty($Sku)) { return $false }
+    $clean = $Sku -replace '[\u200B\uFEFF]', ''
+    return [bool]($clean -match '^(CPC_E_|CPC_LVL_)')
+}
+
 function Test-PbiPremiumCapacitySku {
     <#
     .SYNOPSIS
@@ -3185,6 +3210,7 @@ Export-ModuleMember -Function @(
     'Resolve-SkuFriendlyName',
     'Get-SkuMonthlyPrice',
     'Get-CpcFamilyFloorPrice',
+    'Test-CpcEnterpriseSku',
     'Get-StandaloneAppsSkus',
     'Get-WindowsStandaloneSkus',
     'Get-IntuneStandaloneSkus',

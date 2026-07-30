@@ -762,14 +762,23 @@ Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/
         It 'C2-3 (150:42-57 Windows 365 prerequisites): a Cloud PC holder never targets below the F3 floor' {
             # 150 requires Intune + Entra ID P1 + Windows Enterprise. E1 / Business Basic / F1 carry
             # none of them; F3 (SPE_F1) does, and Business Premium does on the Business ladder.
+            # The Business leg holds a CPC_LVL spelling on purpose (PR #135 M-1 lockstep): the
+            # original fixture's Windows_365_E_2C_8GB_128GB was a partnumber no catalogue edition
+            # ever shipped (M-2), so it pinned a dead alternation instead of the floor.
             $facts = @{ 'Assigned Licenses'='SPE_E3; CPC_E_2C_8GB_128GB'; 'Mailbox Size (MB)'='1'
                         'Exchange: Sent'='0'; 'Exchange: Received'='0' }
             $script:TlRank[(Get-BlkTier $facts).Tier] | Should -BeGreaterOrEqual $script:TlRank['F3']
 
-            $bizFacts = @{ 'Assigned Licenses'='SPB; Windows_365_E_2C_8GB_128GB'; 'Mailbox Size (MB)'='1'
+            $bizFacts = @{ 'Assigned Licenses'='SPB; CPC_LVL_2'; 'Mailbox Size (MB)'='1'
                            'Exchange: Sent'='0'; 'Exchange: Received'='0' }
             $script:TlRank[(Get-BlkTier $bizFacts -Cur 'BusinessPremium' -Base 'SPB').Tier] |
                 Should -BeGreaterOrEqual $script:TlRank['BusinessPremium']
+        }
+
+        It 'C2-3b (PR #135 M-1): the level-based CPC_LVL Enterprise (Preview) spelling raises VDI_OR_CLOUD_PC like its CPC_E_ twin' {
+            $u = Get-BlkTier @{ 'Assigned Licenses'='SPE_E3; CPC_LVL_2'; 'Mailbox Size (MB)'='1'
+                                'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+            $u.BlockCodes | Should -Contain 'VDI_OR_CLOUD_PC' -Because 'CPC_LVL_2 carries the same Enterprise service plan (CPC_2) as CPC_E_2C_8GB_128GB and has the same prerequisite floor'
         }
 
         It 'C2-4 (190 E3_TO_BP mailbox gate): a mailbox over the target rung quota x 0.9 never targets that rung' {
