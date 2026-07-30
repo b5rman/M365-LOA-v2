@@ -2617,6 +2617,83 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
         $a.OpportunityAnnualEUR | Should -Be ([decimal]0)
         $a.OpportunityAnnualEUR | Should -Be ($a.CommittedAnnualEUR + $a.AdditionalAnnualEUR)
     }
+    It 'hybrid qualifier: BlockedOnPremMailboxCount counts BLOCKED rows whose mailbox is on-premises, and nothing else' {
+        # WHY a qualifier and not a 6th partition state: on a hybrid tenant most held rows carry
+        # UNMEASURED_SOURCE because Graph's usage reports structurally cannot see an on-premises
+        # mailbox -- so the hold is permanent, not a collection hiccup a re-run would clear. The
+        # count exists to let both surfaces SAY that; it must never join the five-way partition
+        # (which is pinned above and stays untouched), because an on-prem row is already counted
+        # in BlockedCount.
+        #
+        # Three rows, one of which qualifies. The other two are the two ways a naive
+        # implementation over-counts: reading Mailbox Location without the Blocked gate, and
+        # treating 'Unknown' (the unmeasured value -- the recipient sweep failed or the column
+        # predates it) as a positive. Unknown must FAIL CLOSED: claiming a permanent cause from
+        # an unmeasured field is exactly the class of false certainty this project bans.
+        $blkOnPrem  = Build-TargetLicenseModel -UserRow (New-ARow @{ 'User Principal Name'='onprem@x.com'; 'Assigned Licenses'='SPE_E3'; 'Litigation Hold'='Yes'; 'Missing Data Sources'='MailboxUsage'; 'Mailbox Location'='OnPremises' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $blkUnknown = Build-TargetLicenseModel -UserRow (New-ARow @{ 'User Principal Name'='unknown@x.com'; 'Assigned Licenses'='SPE_E3'; 'Litigation Hold'='Yes'; 'Missing Data Sources'='MailboxUsage'; 'Mailbox Location'='Unknown' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $moverOnPrem = Build-TargetLicenseModel -UserRow (New-ARow @{ 'User Principal Name'='mover@x.com'; 'Assigned Licenses'='SPE_E3'; 'Mailbox Size (MB)'='5000'; 'Teams: Team Chat'='40'; 'Teams Intensity'='Medium'; 'Mailbox Location'='OnPremises' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+
+        # fixture preconditions -- without these the count below could pass on a cohort where
+        # nothing is blocked at all, or where nothing was read as on-premises
+        $blkOnPrem.Blocked     | Should -BeTrue
+        $blkUnknown.Blocked    | Should -BeTrue
+        $moverOnPrem.Blocked   | Should -BeFalse
+        $blkOnPrem.MailboxOnPrem   | Should -BeTrue
+        $blkUnknown.MailboxOnPrem  | Should -BeFalse -Because "'Unknown' is unmeasured, not a confirmed on-premises mailbox"
+        $moverOnPrem.MailboxOnPrem | Should -BeTrue -Because 'the flag reports the mailbox, not the hold -- the Blocked gate lives in the aggregate'
+
+        $a = Get-TargetLicenseAggregate -Rows @($blkOnPrem, $blkUnknown, $moverOnPrem)
+        $a.BlockedCount                | Should -Be 2
+        $a.BlockedOnPremMailboxCount   | Should -Be 1
+        # ... and the qualifier never inflates the partition it qualifies
+        $a.AssessedCount               | Should -Be 3
+    }
+    It "hybrid qualifier: 'Cloud', 'None' and a blank Mailbox Location all read false, so only a real on-premises mailbox is claimed" {
+        foreach ($loc in @('Cloud', 'None', '', '   ')) {
+            $m = Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Litigation Hold'='Yes'; 'Missing Data Sources'='MailboxUsage'; 'Mailbox Location'=$loc }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+            $m.MailboxOnPrem | Should -BeFalse -Because "Mailbox Location '$loc' is not an on-premises mailbox"
+            (Get-TargetLicenseAggregate -Rows @($m)).BlockedOnPremMailboxCount | Should -Be 0
+        }
+        # ... and the read is case-insensitive, because the column's producer is the only authority
+        # on its casing and this consumer must not depend on it
+        $lower = Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Litigation Hold'='Yes'; 'Missing Data Sources'='MailboxUsage'; 'Mailbox Location'='onpremises' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $lower.MailboxOnPrem | Should -BeTrue
+        (Get-TargetLicenseAggregate -Rows @($lower)).BlockedOnPremMailboxCount | Should -Be 1
+    }
+    It 'hybrid qualifier back-compat: a CSV predating the Mailbox Location column reads false and counts 0' {
+        # New-ARow carries no 'Mailbox Location' key at all -- the shape of every export made before
+        # PR #126 added CSV column 99. A property-guarded read is the difference between a
+        # back-compatible zero and a StrictMode throw that would take the whole tab down.
+        $r = New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Litigation Hold'='Yes'; 'Missing Data Sources'='MailboxUsage' }
+        $r.PSObject.Properties.Name | Should -Not -Contain 'Mailbox Location'
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.Blocked        | Should -BeTrue
+        $m.MailboxOnPrem  | Should -BeFalse
+        $a = Get-TargetLicenseAggregate -Rows @($m)
+        $a.BlockedCount              | Should -Be 1
+        $a.BlockedOnPremMailboxCount | Should -Be 0
+    }
+    It 'hybrid qualifier: the flag is engine-internal -- the aggregate consumes it and never re-emits it on Users[]' {
+        # The aggregate int is the ONLY consumer. Users[] is serialized into both the real and the
+        # share-safe demo dashboard, and every field name there is reviewed by an allow-list in
+        # tests/RemediationPlanHtml.Tests.ps1; a per-user flag nothing renders would have to be
+        # added to that list for no reader's benefit. So the record carries it, the aggregate reads
+        # it, and the payload projection drops it.
+        $m = Build-TargetLicenseModel -UserRow (New-ARow @{ 'Assigned Licenses'='SPE_E3'; 'Litigation Hold'='Yes'; 'Missing Data Sources'='MailboxUsage'; 'Mailbox Location'='OnPremises' }) -SkuData $script:Sku -PlanContext @{ Family='Enterprise' }
+        $m.PSObject.Properties.Name | Should -Contain 'MailboxOnPrem'
+        $a = Get-TargetLicenseAggregate -Rows @($m)
+        $a.BlockedOnPremMailboxCount | Should -Be 1 -Because 'non-vacuity: the flag really was read before it was dropped'
+        @($a.Users).Count | Should -Be 1
+        foreach ($u in @($a.Users)) {
+            $u.PSObject.Properties.Name | Should -Not -Contain 'MailboxOnPrem'
+        }
+        # ... and dropping it costs the payload nothing else: the fields the tab renders survive
+        $a.Users[0].PSObject.Properties.Name | Should -Contain 'Blocked'
+        $a.Users[0].PSObject.Properties.Name | Should -Contain 'Evidence'
+        $a.Users[0].PSObject.Properties.Name | Should -Contain 'BlockCodes'
+        $a.Users[0].Population | Should -Be 'Assessed'
+    }
     It 'assigned semantic 6: BlockedCount reads Blocked, never BlockCodes -- a DISCLOSURE-only row is not blocked' {
         # A3/A4 fire on a row that is NOT blocked (E5 -> E1 strips the Intune entitlement E5 provides),
         # so BlockCodes is non-empty while the downgrade stands and books its full delta. Deriving

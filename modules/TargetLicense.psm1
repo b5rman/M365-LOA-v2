@@ -1128,6 +1128,18 @@ function Build-TargetLicenseModel {
     $assigned = @((Get-RowField $UserRow 'Assigned Licenses') -split '\s*;\s*' |
                   Where-Object { $_ -and ($script:TL_UnlicensedSentinels -notcontains $_.Trim()) })
     $tags     = @((Get-RowField $UserRow 'All Tags') -split '\s*;\s*' | Where-Object { $_ })
+    # HYBRID QUALIFIER (engine-internal). CSV column 99 'Mailbox Location' (PR #126) is the only
+    # place the model can learn that an account's mailbox lives on-premises -- where Graph's usage
+    # reports structurally cannot see email activity, so an UNMEASURED_SOURCE hold on such a row is
+    # PERMANENT rather than a collection failure a re-run would clear. Get-TargetLicenseAggregate
+    # counts the blocked subset of these so both surfaces can say so, and then drops the flag from
+    # the Users[] payload again (see its Users projection): the count is the only consumer.
+    #
+    # FAIL CLOSED, and 'OnPremises' is the ONLY positive: 'Unknown' means the recipient sweep did
+    # not answer (or the column predates it), and an absent column means a pre-#126 export. Neither
+    # is evidence of anything, and inventing a permanent cause from an unmeasured field is the exact
+    # false-certainty class this module's readers are protected from everywhere else.
+    $mbxOnPrem = ((Get-RowField $UserRow 'Mailbox Location') -match '(?i)^\s*onpremises\s*$')
     # Booked savings: the plan's own per-user attribution when the caller has it, else the row's own
     # money cell. Read through Get-TlMoney, NOT Get-TlNumber -- see that function's note.
     $savTag = if ($PlanContext.ContainsKey('RealizedSavingsTag')) { [string]$PlanContext.RealizedSavingsTag } else { '' }
@@ -1169,6 +1181,7 @@ function Build-TargetLicenseModel {
         Clamped=$false; ClampReason=''; CorrectlySized=$false; PriceGuarded=$false
         DependencyHeld=$false                                   # T3-26: a stay the A2 force caused
         Blocked=$false; BlockCodes=[string[]]@(); FloorTier=''   # accuracy fold (E1-narrow + E2)
+        MailboxOnPrem=[bool]$mbxOnPrem                           # hybrid qualifier -- see its read above
         Realization='None'; Divergence=$false; DivergenceNote=''; IsD2Consolidation=$isD2
         Slices=@(); RetainedAddOns=[string[]]@(); TargetStack=[string[]]@()
         Evidence=''; Confidence='High'
@@ -1637,6 +1650,14 @@ function Get-TargetLicenseAggregate {
         # BlockCodes being non-empty (a DISCLOSURE-only code fires on rows that are not blocked at
         # all), and never treat an EMPTY BlockCodes on a kept-current row as "no risks found".
         BlockedCount         = [int](@($assessed | Where-Object { $_.Blocked }).Count)
+        # A QUALIFIER on BlockedCount, NOT a sixth partition state: every row counted here is
+        # already counted above, so the five-way partition (movers + CorrectlySized +
+        # DependencyHeld + Blocked + OffsetByCompliance == AssessedCount) is untouched. It exists
+        # because "the usage was not measured this run" reads as a hiccup a re-run would clear, and
+        # for an on-premises mailbox it is not one -- Graph's usage reports cannot see that mailbox
+        # at all. Gated on Blocked as well as the flag: a mover who happens to hold an on-premises
+        # mailbox is not part of the sentence this count feeds.
+        BlockedOnPremMailboxCount = [int](@($assessed | Where-Object { $_.Blocked -and $_.MailboxOnPrem }).Count)
         ExcludedCount        = [int]$excluded.Count
         NotAssessedCount     = [int]$notAssessed.Count
         ExcludedBuckets      = $exBuckets
@@ -1646,7 +1667,19 @@ function Get-TargetLicenseAggregate {
         ConsolidationLine    = $consolidationLine
         Disclaimer           = $Disclaimer
         MoneyBasis           = 'BaseLicenseOnly'
-        Users                = $all
+        # MailboxOnPrem is dropped HERE, the one place the cohort becomes payload. It is a
+        # Build-internal read that BlockedOnPremMailboxCount above has already consumed, and Users[]
+        # is serialized into both the real dashboard and the share-safe demo file -- where every
+        # field name is reviewed by an allow-list (tests/RemediationPlanHtml.Tests.ps1) precisely so
+        # a new per-user field cannot ship unnoticed. Nothing renders it, so nothing should carry it.
+        # Select-Object -ExcludeProperty (the same idiom M365-RemediationDoc.ps1 uses to drop Users)
+        # preserves property ORDER and value TYPES -- a hashtable rebuild would reorder and a JSON
+        # round-trip would retype every decimal. The @() wrap keeps the empty-input contract: a real
+        # empty array, never $null, because T3/T4 iterate this directly.
+        # The projection is SHALLOW by design: each emitted record is a new object, but its nested
+        # Slices are the SAME references the source record holds, so no consumer may mutate them in
+        # place -- that would reach back into the caller's own -Rows records.
+        Users                = @($all | Select-Object -ExcludeProperty MailboxOnPrem)
     }
 }
 

@@ -1550,11 +1550,31 @@ function renderRightsizing() {
       // print a breakdown that does not add up -- in both cases the honest output is the count and
       // the pointer to the evidence, with no causes claimed.
       var rsCauseTotal = rsUnOnly + rsFlOnly + rsBothCause + rsNoCause;
+      // HYBRID. ADDITIVE CONTEXT, appended after the cause breakdown and the evidence pointer, and
+      // it changes neither: the causes above are still derived per bucket from the cohort's own
+      // codes. The reason it is here at all is that "the usage data the lower base depends on was
+      // not measured this run" reads as a collection hiccup a re-run would clear -- and where the
+      // mailbox is on-premises it is nothing of the kind, because Microsoft 365's usage reports
+      // cannot see that mailbox at all. On the reference run that is most of the held cohort.
+      //
+      // Read off the AGGREGATE, not recounted from Users[] here: one source of truth, shared with
+      // the docx, and a trimmed payload cannot make the two surfaces disagree. Deliberately NOT
+      // phrased as the cause of any particular hold -- it says how many of these accounts are in
+      // that position, which is exactly what the count knows.
+      var rsOnPrem = Number(tl.BlockedOnPremMailboxCount || 0);
+      // KEEP IN SYNC with remediation-doc.js's Blocked cohort paragraph -- same sentence, byte for
+      // byte, so a customer reading the docx and the dashboard reads one statement, not two.
+      // The sentence is ONE unbroken literal on both surfaces on purpose: split across
+      // concatenations it would still render identically but stop being greppable, and a
+      // source-level grep is what keeps the two copies honest.
+      var rsOnPremNote = (rsOnPrem > 0)
+        ? ' ' + rsOnPrem + ' of these user(s) hold their mailbox on-premises, where Microsoft 365 usage reports cannot see email activity -- a re-run will not change that.'
+        : '';
       h += '<div class="section-desc">' + bl + ' assessed user(s) were held at the base they hold '
          + 'today rather than moved to a lower rung'
          + ((rsCauses.length && rsCauseTotal === bl) ? ': ' + rsCauses.join('; ') : '')
          + '. They stay on their current license in the table above; the per-user view carries '
-         + 'the evidence for each one.</div>';
+         + 'the evidence for each one.' + rsOnPremNote + '</div>';
     }
     if (dh > 0) {
       // NOT "correctly licensed", and deliberately not phrased as one: the usage supports less and a

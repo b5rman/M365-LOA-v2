@@ -1193,11 +1193,19 @@ Describe 'Build-RemediationPlan TargetLicense wiring (T2b)' {
         $plan.TargetLicense.AssessedCount | Should -Be 0
         $plan.TargetLicense.Disclaimer    | Should -BeLike 'Base-license view only.*'
         $plan.TargetLicense.MoneyBasis    | Should -Be 'BaseLicenseOnly'
-        # The empty aggregate is the FULL 21-field shape, not a stub -- T3/T4 read these fields
-        # unguarded, so a short empty object would surface as a renderer crash on a failed run.
         # 20 -> 21 at T3-26 (DependencyHeldCount, the fifth cohort counter).
-        @($plan.TargetLicense.PSObject.Properties).Count | Should -Be 21
+        # 21 -> 22 with BlockedOnPremMailboxCount, a QUALIFIER on BlockedCount (not a sixth cohort
+        # -- the five-way partition is unchanged): both surfaces read it to say that a held account
+        # whose mailbox is on-premises stays held no matter how often the audit is re-run.
+        # So the empty aggregate is the FULL 22-field shape, not a stub -- T3/T4 read these fields
+        # unguarded, so a short empty object would surface as a renderer crash on a failed run.
+        # Pinned by NAME, not by count: a count pin stays green through a rename, and through a
+        # drop-plus-add that leaves the renderers reading a field nobody emits any more.
+        (@($plan.TargetLicense.PSObject.Properties.Name) | Sort-Object) -join ',' | Should -Be 'AdditionalAnnualEUR,AssessedCount,BlockedCount,BlockedOnPremMailboxCount,CommittedAnnualEUR,ConsolidationLine,CorrectlySizedCount,CurrentBaseAnnualEUR,DependencyHeldCount,Disclaimer,ExcludedBuckets,ExcludedCount,FamilyLine,MixRows,MoneyBasis,NotAssessedBuckets,NotAssessedCount,OffsetByComplianceCount,OpportunityAnnualEUR,PriceGuardedCount,TargetBaseAnnualEUR,Users'
         $plan.TargetLicense.DependencyHeldCount | Should -Be 0
+        # Fail-closed on the no-SkuData path too: no cohort was read, so nothing may be claimed
+        # about anyone's mailbox location.
+        $plan.TargetLicense.BlockedOnPremMailboxCount | Should -Be 0
     }
 
     It 'passing -SkuData populates the aggregate (AssessedCount > 0, X-Y=C+A, real prices)' {
