@@ -1055,6 +1055,7 @@ Describe 'M365-RemediationPlan.ps1 -- share-safe demo export (DR-012, decision D
         # deliberately reviewed for identity. Keep in lockstep with Get-TargetLicenseAggregate.
         $tlAllowed = @(
             'AdditionalAnnualEUR','AssessedCount','BlockedCount','CommittedAnnualEUR',
+            'BlockedOnPremMailboxCount',
             'ConsolidationLine','CorrectlySizedCount','CurrentBaseAnnualEUR','DependencyHeldCount',
             'Disclaimer','ExcludedBuckets','ExcludedCount','FamilyLine','MixRows','MoneyBasis',
             'NotAssessedBuckets','NotAssessedCount','OffsetByComplianceCount',
@@ -1997,6 +1998,31 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab aggregate' {
     It 'Renders ASCII-only strings in the right-sizing renderer (contract 1.3)' {
         $script:rsFn | Should -Not -Match '[^\x00-\x7F]'
         $script:rsFn | Should -Not -Match '(?i)licence'
+    }
+
+    It 'Names the on-premises mailbox cause on the blocked line, from the aggregate count' {
+        # HYBRID. On the reference run 507 of 719 assessed users are held, and 778 of 1,057 licensed
+        # accounts hold their mailbox on-premises -- which Graph's usage reports structurally cannot
+        # see. The blocked line said only that the usage "was not measured this run", which reads as
+        # a collection hiccup a re-run would clear. It would not.
+        #
+        # Read from the AGGREGATE, never re-counted client-side off Users[]: the count has one
+        # source of truth, and a payload whose cohort was trimmed must not silently print a
+        # different number from the one the docx prints.
+        $script:rsFn | Should -Match 'tl\.BlockedOnPremMailboxCount'
+        $script:rsFn | Should -Not -Match 'MailboxOnPrem'   # never derived per-user in the browser
+        # KEEP IN SYNC with tests/RemediationDoc.Tests.ps1's twin pin -- same sentence, both surfaces.
+        $script:rsFn | Should -Match ([regex]::Escape('of these account(s) hold their mailbox on-premises, where Microsoft 365 usage reports cannot see email activity -- a re-run will not change that.'))
+        # GATED: a cohort with no on-premises mailbox must not read a sentence about one.
+        $script:rsFn | Should -Match 'rsOnPrem > 0'
+        # SPLICE SITE. A literal-only assertion passes on a sentence that is built and then never
+        # concatenated into the div -- the PR #116 blind spot. Pin the concatenation itself.
+        $script:rsFn | Should -Match ([regex]::Escape("+ rsOnPremNote + '</div>'"))
+        # ADDITIVE, never a replacement: the existing cause machinery and the evidence pointer stay.
+        $script:rsFn | Should -Match 'rsBlockCodeProse'
+        $script:rsFn | Should -Match 'the evidence for each one\.'
+        # non-vacuity from the payload: the aggregate really does emit the counter
+        $script:tlPlan.PSObject.Properties.Name | Should -Contain 'BlockedOnPremMailboxCount'
     }
 
     It 'Names the dependency-held cohort, and the five states still partition the assessed population' {

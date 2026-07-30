@@ -431,6 +431,8 @@ if (num(targetLicense.AssessedCount) > 0) {
   const tlCorrect    = num(targetLicense.CorrectlySizedCount);
   const tlDepHeld    = num(targetLicense.DependencyHeldCount);
   const tlBlocked    = num(targetLicense.BlockedCount);
+  // A QUALIFIER on tlBlocked, not a sixth state -- see the Blocked paragraph below.
+  const tlOnPrem     = num(targetLicense.BlockedOnPremMailboxCount);
   const tlOffset     = num(targetLicense.OffsetByComplianceCount);
   const tlGuarded    = num(targetLicense.PriceGuardedCount);
   const tlExcluded   = num(targetLicense.ExcludedCount);
@@ -510,7 +512,18 @@ if (num(targetLicense.AssessedCount) > 0) {
     // Direction is "below" here and NOT "above" as in the dashboard: the docx renders the
     // cohort lines BEFORE the mix table, the inverse of the HTML's order, so the sentence
     // ported verbatim pointed a reader at a table that is not there yet.
-    children.push(para(tlBlocked + ' assessed user(s) were held at the base they hold today rather than moved to a lower rung. They stay on their current license in the table below; the interactive dashboard\'s per-user view carries the evidence for each one.', { color: GREY, size: 18, after: 120 }));
+    // HYBRID, and the ONE thing this paragraph may say about WHY, because it arrives as an
+    // aggregate int rather than a per-cause breakdown of a cohort this payload does not carry.
+    // It matters most here: without it "held" invites the reader to expect a better re-run, and
+    // where the mailbox is on-premises Microsoft 365's usage reports can never see it. Additive
+    // context, deliberately not asserted as the cause of any individual hold.
+    // KEEP IN SYNC with M365-RemediationPlan.ps1's renderRightsizing blocked line -- same
+    // sentence, one unbroken literal on both sides so a grep can prove they still agree.
+    let tlBlockedText = tlBlocked + ' assessed user(s) were held at the base they hold today rather than moved to a lower rung. They stay on their current license in the table below; the interactive dashboard\'s per-user view carries the evidence for each one.';
+    if (tlOnPrem > 0) {
+      tlBlockedText += ' ' + tlOnPrem + ' of these account(s) hold their mailbox on-premises, where Microsoft 365 usage reports cannot see email activity -- a re-run will not change that.';
+    }
+    children.push(para(tlBlockedText, { color: GREY, size: 18, after: 120 }));
   }
   if (tlDepHeld > 0) {
     // The one held state whose cause IS the state, so it may be stated. Advisory,
