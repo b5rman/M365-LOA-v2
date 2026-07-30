@@ -617,7 +617,16 @@ App registration\
 
 ## Version
 
-Current: **v0.9.101**
+Current: **v0.9.102**
+
+### v0.9.102 -- Hybrid tenants: the right-sizing view says why held accounts stay held
+
+The License Right-Sizing view reports how many accounts were held at the licence they hold
+today because the usage a smaller licence depends on could not be measured. Where those
+accounts keep their mailbox on premises, that is permanent rather than a gap in this run's
+data collection: Microsoft 365's usage reports cannot see an on-premises mailbox at all. The
+dashboard and the proposal document now both say so, and both state plainly that re-running
+the assessment will not change it.
 
 ### v0.9.101 -- The License Right-Sizing section arrives in the remediation proposal document
 
