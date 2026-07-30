@@ -617,7 +617,29 @@ App registration\
 
 ## Version
 
-Current: **v0.9.100**
+Current: **v0.9.101**
+
+### v0.9.101 -- The License Right-Sizing section arrives in the remediation proposal document
+
+The Word proposal document now carries the base-licence view the dashboard's License
+Right-Sizing tab introduced: current base-licence spend against the smallest base each
+account's measured usage supports, the split between amounts the remediation plan already
+packages and amounts identified beyond it, and the ideal target mix as a cohort table (a
+target whose list price could not be confirmed is marked and never booked as an opportunity).
+The document accounts for every assessed user with honest counts -- candidates, validated as
+correctly licensed, held by a licensing dependency, held at their current base (the document
+states the count and points to the dashboard's per-user evidence rather than guessing at
+causes), and offset by compliance add-ons -- and renders the same base-licence-only
+disclaimer as the dashboard, from the same single source. The document never carries
+per-user identities for this view; the per-user drill-down lives in the interactive
+dashboard only. As everywhere in this series, these figures are candidate targets for
+verification at Review confidence -- they are never added to the report's Optimization
+Potential. Note for operators re-running older assessments: exports from before the
+right-sizing columns were added still render this section, but the Conditional Access and
+DLP add-back checks cannot be measured from them, so run a fresh assessment before acting
+on its figures. Also note that several licence prices that earlier releases carried as
+unpriced (zero) now have their real rates, so a re-run can legitimately show a higher
+current base spend than an older report did -- that is a correction, not new spend.
 
 ### v0.9.100 -- The License Right-Sizing tab arrives on the remediation dashboard
 

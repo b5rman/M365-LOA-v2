@@ -52,8 +52,9 @@ try {
 
 // ── Payload shape validation ────────────────────────────────────────────────
 // Structural checks only -- these assert the payload has the keys/types
-// M365-RemediationDoc.ps1 always emits (Phases/ComplianceLane/Unplanned/Totals,
-// see its $strippedPlan and $payload construction), NOT that any values are
+// M365-RemediationDoc.ps1 always emits (Phases/ComplianceLane/Unplanned/
+// TargetLicense/Totals, see its $strippedPlan and $payload construction plus the
+// TargetLicense attachment that follows it), NOT that any values are
 // non-zero. A real tenant with 0 recoverable spend and few users is a VALID
 // payload and must pass. A payload missing a required key, or with a key
 // present but of the wrong fundamental type (e.g. Phases as a string/number
@@ -73,12 +74,22 @@ if (data === null || typeof data !== 'object' || Array.isArray(data)) {
     // single-element array to a bare object, and an empty array to `[]` (still
     // an array) -- so the valid shapes here are "array" or "single object",
     // never a primitive (string/number/boolean).
-    for (const key of ['Phases', 'ComplianceLane', 'Unplanned']) {
+    // TargetLicense (base-license-only cohort rollup) is validated the same way:
+    // M365-RemediationDoc.ps1 always attaches it as the 5th plan key; Totals is
+    // validated separately below. A missing or null value here is an upstream
+    // contract break -- fail loud rather than silently emit a proposal without
+    // the License Right-Sizing section. Unlike the three list keys, TargetLicense
+    // is a SINGLE aggregate object, never an array: an array would pass the shared
+    // array-or-object check, then read as AssessedCount undefined in the renderer
+    // and drop the whole section with exit 0 (cubic PR #139) -- reject it here.
+    for (const key of ['Phases', 'ComplianceLane', 'Unplanned', 'TargetLicense']) {
       const val = plan[key];
       if (val === undefined) {
         shapeErrors.push(`"plan.${key}" is missing`);
       } else if (val === null || typeof val !== 'object') {
         shapeErrors.push(`"plan.${key}" must be an array or object, got ${val === null ? 'null' : typeof val} (${JSON.stringify(val)})`);
+      } else if (key === 'TargetLicense' && Array.isArray(val)) {
+        shapeErrors.push(`"plan.TargetLicense" must be a single object, got array (${val.length} element(s))`);
       }
     }
 
@@ -213,6 +224,7 @@ const totals = plan.Totals || {};
 const phases = asArray(plan.Phases);
 const complianceLane = asArray(plan.ComplianceLane);
 const unplanned = asArray(plan.Unplanned);
+const targetLicense = plan.TargetLicense || {};
 
 // Dashboard's exact phase titles -- KEEP IN SYNC with M365-RemediationPlan.ps1
 const PHASE_TITLES = {
@@ -384,6 +396,204 @@ for (const ph of phases) {
 
   children.push(emptyPara());
   children.push(...packageDetails(pkgs));
+}
+
+// Internal-vocabulary mapper for the Teams position. KEEP IN SYNC with the shipped
+// dashboard's rsTeamsProse (M365-RemediationPlan.ps1 :1266) -- the model speaks its own
+// tokens ('WithTeams', 'NoTeams') and none of that is customer prose. TOTAL by contract:
+// an unrecognised value returns an EMPTY string so the cell is simply blank, NEVER the
+// token itself. A future model value therefore degrades to an omitted qualifier instead
+// of leaking an internal name onto a customer document.
+function tlTeamsProse(t) {
+  if (t === 'NoTeams') { return 'without Teams'; }
+  if (t === 'WithTeams') { return 'with Teams'; }
+  return '';
+}
+
+// -- LICENSE RIGHT-SIZING (conditional) --------------------------------------
+// The plain-dash rule above is DELIBERATE, not an oversight: this section's separator
+// stays ASCII because matching the file's box-drawing separators would put non-ASCII
+// characters into a section whose strings are ASCII-guarded by test (Global Constraint 3).
+// Base-license-only view: current base-suite cost vs a usage-based target base,
+// as a cohort/mix rollup (never per-user). The per-user drill-down lives in the
+// interactive dashboard; the docx payload has TargetLicense.Users stripped, so
+// this section renders aggregate figures only -- no Name/UPN/Dept reaches it.
+if (num(targetLicense.AssessedCount) > 0) {
+  children.push(new Paragraph({ children: [new PageBreak()] }));
+  children.push(heading('License Right-Sizing'));
+
+  const tlX          = num(targetLicense.CurrentBaseAnnualEUR);
+  const tlY          = num(targetLicense.TargetBaseAnnualEUR);
+  const tlOpp        = num(targetLicense.OpportunityAnnualEUR);
+  const tlC          = num(targetLicense.CommittedAnnualEUR);
+  const tlA          = num(targetLicense.AdditionalAnnualEUR);
+  const tlAssessed   = num(targetLicense.AssessedCount);
+  const tlCorrect    = num(targetLicense.CorrectlySizedCount);
+  const tlDepHeld    = num(targetLicense.DependencyHeldCount);
+  const tlBlocked    = num(targetLicense.BlockedCount);
+  const tlOffset     = num(targetLicense.OffsetByComplianceCount);
+  const tlGuarded    = num(targetLicense.PriceGuardedCount);
+  const tlExcluded   = num(targetLicense.ExcludedCount);
+  const tlNotAssessd = num(targetLicense.NotAssessedCount);
+
+  children.push(para([
+    txt('This view compares the current cost of each assessed user\'s primary base license against a usage-based target base license -- base suites only, not the full license stack. Across ', { color: DARK, size: 22 }),
+    txt(String(tlAssessed) + ' assessed users', { bold: true, color: DARK, size: 22 }),
+    txt(', current base spend is ', { color: DARK, size: 22 }),
+    txt(fmtEur(tlX) + '/yr', { bold: true, color: PURPLE, size: 22 }),
+    txt(' and the target base spend is ', { color: DARK, size: 22 }),
+    txt(fmtEur(tlY) + '/yr', { bold: true, color: PURPLE, size: 22 }),
+    txt(' -- an opportunity of ', { color: DARK, size: 22 }),
+    txt(fmtEur(tlOpp) + '/yr', { bold: true, color: PURPLE, size: 22 }),
+    txt('.', { color: DARK, size: 22 })
+  ], { after: 160 }));
+
+  children.push(para([
+    txt('Of that opportunity, ', { color: DARK, size: 20 }),
+    txt(fmtEur(tlC) + '/yr', { bold: true, color: DARK, size: 20 }),
+    txt(' is already captured by packages in this plan (Committed) and ', { color: DARK, size: 20 }),
+    txt(fmtEur(tlA) + '/yr', { bold: true, color: DARK, size: 20 }),
+    txt(' is additional usage-based right-sizing not yet packaged (Additional -- review before acting).', { color: DARK, size: 20 })
+  ], { after: 160 }));
+
+  // Section 3.4 locked disclaimer -- rendered straight from the payload
+  // (single source of truth = TargetLicense.Disclaimer, PS $script:TargetLicenseDisclaimer).
+  //
+  // Placed HERE, immediately after the euro paragraphs it qualifies, for the reason the
+  // dashboard records at M365-RemediationPlan.ps1 :1352-1355: the sentence forbidding
+  // these figures from being added to the plan's Optimization Potential is worthless
+  // several tables further down the page. Do not move it back to the end of the section
+  // (a source-order pin in tests/RemediationDoc.Tests.ps1 holds it above the mix table).
+  children.push(para([
+    txt(capText(targetLicense.Disclaimer || ''), { color: GREY, size: 18, italics: true })
+  ], { after: 160 }));
+
+  // Ideal target mix -- cohort rollup grouped by Teams position / family / target SKU.
+  // Deliberately NOT a per-user table. Read before the population lines below because
+  // the mover total is summed from it.
+  const tlMix = asArray(targetLicense.MixRows);
+  // Candidates for a base change, summed from the rows' OWN MoverCount. NEVER
+  // derived from UserCount: a rung holds both users moving onto it and users the
+  // model validated as already sitting on it, so UserCount is not a candidate count.
+  const tlMovers = tlMix.reduce((a, m) => a + num(m && m.MoverCount), 0);
+
+  // Cohort accounting. Every assessed user sits in exactly ONE of FIVE states --
+  // movers + CorrectlySized + DependencyHeld + Blocked + OffsetByCompliance ==
+  // AssessedCount (pinned in tests/TargetLicense.Tests.ps1). Each non-zero state
+  // gets its own line; a state with nobody in it is never named, which cannot break
+  // the arithmetic because it contributes 0. PriceGuarded is NOT a sixth state --
+  // it qualifies a subset of the movers whose target list price is unconfirmed.
+  //
+  // Omitting any of these states would leave most of the population unaccounted
+  // for on the page: on the reference run the held cohort alone is the majority of
+  // assessed users, so a section naming only the validated and price-guarded counts
+  // reads as though everyone else had been moved.
+  if (tlMovers > 0) {
+    // The bridge sentence must describe BOTH columns and BOTH kinds of stayer. Naming
+    // only the validated cohort let a reader attribute every non-mover rung occupant to
+    // it, when on the reference run the HELD cohort is the clear majority of them -- and
+    // a held rung must never read as one the model validated.
+    children.push(para('Of ' + tlAssessed + ' assessed user(s), ' + tlMovers + ' are candidates for a base change. The table below groups every assessed user by target base: the Users column counts everyone whose target is that rung -- including users validated as correctly licensed there and users held at the base they hold today -- while the Candidates column counts only proposed moves.', { color: GREY, size: 18, after: 120 }));
+  }
+  if (tlCorrect > 0) {
+    children.push(para(tlCorrect + ' assessed user(s) validated correctly licensed (target equals current base, ' + fmtEur(0) + ' base opportunity).', { color: GREY, size: 18, after: 120 }));
+  }
+  if (tlBlocked > 0) {
+    // COUNT ONLY, NO CAUSES -- and worded so it can never be read as "correctly
+    // licensed". The interactive dashboard breaks these down per cause because it
+    // still has TargetLicense.Users; this payload does not (Task 28 strips it), so
+    // the honest output here is the count plus the pointer to the evidence. Do NOT
+    // add a cause list from a fixed vocabulary: that is precisely the defect the
+    // dashboard's own comment records, where one named cause described 1 of 505 rows.
+    // The table tie-back mirrors the dashboard (M365-RemediationPlan.ps1 :1556): without
+    // it the count stands alone and the reader cannot tell WHICH rows are the held ones.
+    // Direction is "below" here and NOT "above" as in the dashboard: the docx renders the
+    // cohort lines BEFORE the mix table, the inverse of the HTML's order, so the sentence
+    // ported verbatim pointed a reader at a table that is not there yet.
+    children.push(para(tlBlocked + ' assessed user(s) were held at the base they hold today rather than moved to a lower rung. They stay on their current license in the table below; the interactive dashboard\'s per-user view carries the evidence for each one.', { color: GREY, size: 18, after: 120 }));
+  }
+  if (tlDepHeld > 0) {
+    // The one held state whose cause IS the state, so it may be stated. Advisory,
+    // and pointed at the ADD-ON rather than the base -- the opposite of what a
+    // "validated" reading of the same stay would suggest.
+    children.push(para(tlDepHeld + ' assessed user(s) are held by a licensing dependency -- their measured usage would support a lower base, but a Teams-dependent add-on they hold requires the Teams entitlement the current base supplies. Review whether the add-on is still needed before revisiting the base; the interactive dashboard\'s per-user view carries the evidence.', { color: GREY, size: 18, after: 120 }));
+  }
+  if (tlOffset > 0) {
+    children.push(para(tlOffset + ' assessed user(s) have a lower rung identified, but the change is not cost-effective once the compliance add-ons they would have to retain are priced in -- review whether the lower base plus those add-ons is worth pursuing.', { color: GREY, size: 18, after: 120 }));
+  }
+  if (tlGuarded > 0) {
+    children.push(para(tlGuarded + ' user(s) have an identified tier move whose target price could not be confirmed. Their rung is marked price unconfirmed and shows the retained current base cost, so no unpriced move is booked as an opportunity.', { color: GREY, size: 18, after: 120 }));
+  }
+
+  // Cohorts that never entered the figures above -- counts only, never money. The
+  // excluded bucket is policy-driven and some of its accounts hold no license at
+  // all, so a euro column beside it would read as a second pot of recoverable spend.
+  const tlOutside = [];
+  if (tlExcluded > 0)   { tlOutside.push(tlExcluded + ' account(s) excluded by policy'); }
+  if (tlNotAssessd > 0) { tlOutside.push(tlNotAssessd + ' not assessed'); }
+  if (tlOutside.length > 0) {
+    children.push(para('Outside the assessed population: ' + tlOutside.join(', ') + '. These accounts contribute to none of the figures above and are not an estimate of recoverable spend.', { color: GREY, size: 18, after: 160 }));
+  }
+
+  // Columns mirror the SHIPPED dashboard mix table (M365-RemediationPlan.ps1 :1465),
+  // labels included:
+  //  - Users      = everyone whose target is this rung, movers and stayers alike, so the
+  //                 table answers "where would the estate sit" rather than "who moves".
+  //  - Candidates = the row's OWN MoverCount, the only honest per-rung candidate count.
+  //  - Teams      = prose via tlTeamsProse, never the raw 'WithTeams'/'NoTeams' token.
+  // The ladder-tier column is deliberately ABSENT: 'BusinessStandard'/'ExoOnly' are
+  // internal rung codes, and the friendly license name in column one plus Family already
+  // carry that meaning for a reader.
+  //
+  // The first column is headed "Base license", NOT "Target base", and the euro column is
+  // the rung's "Base cost", and a rung nobody is moving onto carries "(held at current)".
+  // All three exist for one reason (M365-RemediationPlan.ps1 :1457-1464): a held row is
+  // IDENTICAL in shape to a validated one (target == current, Candidates 0), and the held
+  // cases are exactly where that matters most -- a hold, an active archive or a mailbox
+  // floor stopped a downgrade the usage WOULD have supported. Under a "Target base"
+  // heading that row reads as a model-endorsed target, i.e. as an endorsement of precisely
+  // the license the model was not allowed to move. The qualifier says only that the user
+  // stays put; the cohort lines above say why. Same honesty family as the bridge sentence.
+  let anyUnconfirmed = false;
+  if (tlMix.length > 0) {
+    children.push(dataTable(
+      ['Base license', 'Teams', 'Family', 'Users', 'Candidates', 'Base cost EUR/yr'],
+      tlMix.map(m => {
+        if (m && m.PriceUnconfirmed) anyUnconfirmed = true;
+        let friendly = m.TargetSkuFriendly || m.TargetSku || '';
+        // Per-row markers in the SHIPPED HTML's order (M365-RemediationPlan.ps1 :1467-1470):
+        // price-unconfirmed first, then held-at-current. The price marker states what the euro
+        // cell on THAT row actually is -- the user's RETAINED CURRENT base cost, never a price
+        // for the unpriced target -- so the row cannot be misread as a priced target move even
+        // if the explanatory line under the table goes unread. A bare footnote symbol on the
+        // euro cell did NOT carry that: it flagged the figure as provisional while leaving a
+        // reader to assume it was the target's price.
+        if (m && m.PriceUnconfirmed) { friendly += ' (price unconfirmed -- shows the retained current base cost)'; }
+        if (num(m.MoverCount) === 0) { friendly += ' (held at current)'; }
+        const eur = fmtEur(num(m.TargetAnnualEUR));
+        return [friendly, tlTeamsProse(m.TeamsPosition), m.Family || '', num(m.UserCount), num(m.MoverCount), eur];
+      }),
+      [3260, 1200, 1300, 900, 1100, 1500]
+    ));
+    if (anyUnconfirmed) {
+      // Plain explanatory line, NOT a footnote: the marking now lives on the row itself,
+      // so there is no footnote symbol anywhere for a leading '*' to resolve to.
+      children.push(para('Price unconfirmed -- the target tier was identified from usage but its list price could not be confirmed this run, so the figure shown is the retained current base cost and no unpriced move is booked as an opportunity.', { color: GREY, size: 16, after: 120 }));
+    }
+    children.push(emptyPara());
+  }
+
+  // D2 consolidation note + mixed-tenant per-family summary (each '' when N/A). Order
+  // follows the shipped dashboard (M365-RemediationPlan.ps1 :1484-1485): consolidation
+  // first, family second.
+  const tlConsolidation = String(targetLicense.ConsolidationLine || '').trim();
+  if (tlConsolidation !== '') {
+    children.push(para(capText(tlConsolidation), { color: GREY, size: 18, after: 120 }));
+  }
+  const tlFamily = String(targetLicense.FamilyLine || '').trim();
+  if (tlFamily !== '') {
+    children.push(para(capText(tlFamily), { color: GREY, size: 18, after: 120 }));
+  }
 }
 
 // ── COMPLIANCE (conditional) ────────────────────────────────────────────────
