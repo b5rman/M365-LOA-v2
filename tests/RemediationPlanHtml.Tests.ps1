@@ -625,6 +625,96 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
     }
 }
 
+Describe 'M365-RemediationPlan.ps1 -- viewport-capped scrollable phase columns' {
+    # WHAT THIS GUARDS: the structural pieces of the cap, not its measurements. On the
+    # reference run Phase 1 and Phase 2 run ~2500px against a ~1270px viewport, so the
+    # bottom tiles -- including the License Right-Sizing tile in Phase 2 -- could only be
+    # reached by scrolling the whole page past the grid. The cap, the sticky column header
+    # and the narrow-screen escape hatch are each a single rule that a later refactor could
+    # silently drop; these tests pin their EXISTENCE and their WIRING.
+    # DELIBERATELY NOT PINNED: any pixel value (cap offset, floor, fade height). Those are
+    # taste, they will be tuned, and a test on them would only ever fail for the wrong reason.
+    BeforeAll {
+        $script:scrollHtml = Invoke-Renderer -Folder (New-FixtureRun -Folder (Join-Path $TestDrive 'phase-scroll'))
+        $script:scrollPhaseFn = [regex]::Match($script:scrollHtml, 'function renderPhases\(\)[\s\S]*?\n\}').Value
+    }
+
+    It 'Wraps every column -- savings phases AND the compliance lane -- in a capped scroll box' {
+        # The cap is viewport-relative with a floor, so it follows the window instead of a
+        # fixed guess, and a short window gets a usable column rather than a slit. The
+        # technique is pinned; the two numbers inside it are not.
+        # The cap sits on .phase-col (the lane), the scrolling on .phase-scroll (its
+        # contents) -- see the equal-height test below for why they cannot share an element.
+        $script:scrollHtml | Should -Match '\.phase-col\{[^}]*max-height:max\('
+        $script:scrollHtml | Should -Match '\.phase-col\{[^}]*calc\(100vh'
+        $script:scrollHtml | Should -Match '\.phase-scroll\{[^}]*overflow-y:auto'
+        # Both emitters open the box. The compliance lane behaving differently from its three
+        # neighbours in the same grid row is exactly the inconsistency this pins against.
+        ([regex]::Matches($script:scrollPhaseFn, 'class="phase-scroll"')).Count | Should -BeGreaterOrEqual 2
+        $script:scrollPhaseFn | Should -Match 'class="phase-col"><div class="phase-scroll"'
+        $script:scrollPhaseFn | Should -Match 'class="phase-col comp-col"><div class="phase-scroll"'
+    }
+
+    It 'Pins the phase title row inside the scroll box, opaque, above the tiles' {
+        # position:sticky resolves against the element's OWN scroll container, so a header left
+        # as a sibling of .phase-scroll would compile fine and simply never stick. The markup
+        # order below is the load-bearing part: .phase-head must open INSIDE .phase-scroll.
+        $script:scrollHtml | Should -Match '\.phase-head\{[^}]*position:sticky'
+        $script:scrollHtml | Should -Match '\.phase-head\{[^}]*top:0'
+        # Opaque, and the same surface token the column uses -- a transparent or mismatched
+        # header lets the tiles ghost through it as they pass under.
+        $script:scrollHtml | Should -Match '\.phase-head\{[^}]*background:var\(--navy-surface\)'
+        $script:scrollHtml | Should -Match '\.phase-head\{[^}]*z-index:'
+        $script:scrollPhaseFn | Should -Match 'class="phase-scroll"><div class="phase-head"'
+    }
+
+    It 'Shows the fade cue only where a column genuinely overflows, and clears it at the bottom' {
+        # The cue must be evidence-gated, not decorative: an unconditional `.phase-col::after`
+        # would put a "there is more below" fade on a three-tile Phase 3 that has nothing below.
+        $script:scrollHtml | Should -Match '\.phase-col\.is-overflowing::after\{'
+        $script:scrollHtml | Should -Match '\.phase-col\.is-overflowing\.is-at-end::after\{'
+        $script:scrollHtml | Should -Match '\.phase-col\.is-overflowing::after\{[^}]*pointer-events:none'
+        # ...and the class comes from measured geometry re-checked on resize, not from a
+        # render-time guess about how tall the tenant's phases happen to be.
+        $script:scrollHtml | Should -Match 'function syncPhaseScrollCues\(\)'
+        $script:scrollHtml | Should -Match "classList\.toggle\('is-overflowing'"
+        $script:scrollHtml | Should -Match 'scrollHeight - .*clientHeight'
+        $script:scrollHtml | Should -Match "addEventListener\('resize'"
+        # Re-wired by every renderPhases() (innerHTML replacement drops the old listeners),
+        # so the demo repaint and the progress repaints do not lose the cue.
+        $script:scrollPhaseFn | Should -Match 'wirePhaseScroll\(\)'
+    }
+
+    It 'Removes the cap entirely at the stacked single-column breakpoint' {
+        # Nested scroll surfaces on a narrow screen are hostile: the reader gets an inner
+        # scrollbar with no visible column edge to anchor it. Below the stacking breakpoint the
+        # columns flow again -- cap lifted, header unpinned, cue suppressed.
+        $script:scrollHtml | Should -Match '@media\(max-width:820px\)\{[\s\S]{0,400}?\.phase-col\{[^}]*max-height:none'
+        $script:scrollHtml | Should -Match '@media\(max-width:820px\)\{[\s\S]{0,400}?\.phase-scroll\{[^}]*overflow:visible'
+        $script:scrollHtml | Should -Match '@media\(max-width:820px\)\{[\s\S]{0,400}?\.phase-head\{position:static\}'
+    }
+
+    It 'Renders every lane in a grid row at the same height (kanban equal-height rule)' {
+        # Capping each column independently gave four ragged bottoms in one row -- Phase 1
+        # ending at its content, Phase 2 at its cap, Phase 3 and Compliance far short. The fix
+        # is pure CSS and it is a RULE PAIR, either half of which is silently droppable by a
+        # later refactor while the page still renders:
+        #   .phase-col   flex column, so the lane can hand its leftover space to one child;
+        #   .phase-scroll  flex:1 1 auto + min-height:0, so that child takes the leftover AND
+        #                  is allowed to shrink below its own content instead of forcing the
+        #                  lane taller (a flex item's automatic minimum size is its content).
+        # Drop min-height:0 and the columns silently go back to scrolling the whole page.
+        # The row height itself comes from the grid default align-items:stretch, so an
+        # explicit align-items:start on .phase-grid would undo the whole thing.
+        # NOT PINNED: any height, cap offset or floor -- those are taste and will be tuned.
+        $script:scrollHtml | Should -Match '\.phase-col\{[^}]*display:flex'
+        $script:scrollHtml | Should -Match '\.phase-col\{[^}]*flex-direction:column'
+        $script:scrollHtml | Should -Match '\.phase-scroll\{[^}]*flex:1 1 auto'
+        $script:scrollHtml | Should -Match '\.phase-scroll\{[^}]*min-height:0'
+        $script:scrollHtml | Should -Not -Match '\.phase-grid\{[^}]*align-items:start'
+    }
+}
+
 Describe 'M365-RemediationPlan.ps1 -- modal and anonymization' {
     BeforeAll {
         $script:html3 = Invoke-Renderer -Folder (New-FixtureRun -Folder (Join-Path $TestDrive 'modal'))
@@ -943,7 +1033,10 @@ Describe 'M365-RemediationPlan.ps1 -- select all (per-package)' {
         $anchor = "getElementById('modal-content').addEventListener('click', function(e) {"
         $start = $script:html9.IndexOf($anchor)
         $start | Should -BeGreaterThan -1
-        $handler = $script:html9.Substring($start, 700)
+        # Window widened when the right-sizing candidate rows joined this listener ahead of both
+        # branches (their own [data-rs-chk] attribute, since they have no _modalPkg behind them):
+        # it is the ORDER of these two that this test is about, not their distance from the top.
+        $handler = $script:html9.Substring($start, 1800)
         $allIdx = $handler.IndexOf('data-chk-all')
         $rowIdx = $handler.IndexOf("closest('[data-chk]')")
         $allIdx | Should -BeGreaterThan -1
@@ -1303,21 +1396,27 @@ Describe 'M365-RemediationPlan.ps1 -- share-safe demo export (DR-012, decision D
 #     share, so a real name left on the right-sizing tab is a live leak).
 # Both reuse the SAME name/dept maps as the package walk, so a user who appears in a
 # package AND in the cohort gets ONE fake identity rather than two.
-Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab share-safe demo (mandatory leak test)' {
+Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing card share-safe demo (mandatory leak test)' {
     It 'Wires TargetLicense.Users into BOTH demo paths (source pins)' {
         $folder = New-RightsizingFixtureRun -Folder (Join-Path $TestDrive 'rs-demowire')
         $r = Invoke-RendererDemo -Folder $folder
-        # JS client-side path walks TargetLicense.Users and re-renders the tab. On the SHIPPED boot
-        # order the re-render is parity and defence rather than a live-leak fix -- the demo branch
-        # runs before the first paint, so the tab has never displayed a real name by then -- but it
-        # is pinned for the same reason its four sibling renderers are: this function's contract is
-        # "the page now shows anonymized data", and any call that is not the boot one leaves stale
-        # real names over a rewritten payload. It also keeps the cohort walk VISIBLE (the PR #134
+        # JS client-side path walks TargetLicense.Users and re-renders. On the SHIPPED boot order
+        # the re-render is parity and defence rather than a live-leak fix -- the demo branch runs
+        # before the first paint, so nothing has displayed a real name by then -- but it is pinned
+        # for the same reason its sibling renderers are: this function's contract is "the page now
+        # shows anonymized data", and any call that is not the boot one leaves stale real names
+        # over a rewritten payload. It also keeps the cohort walk VISIBLE (the PR #134
         # computed-but-never-rendered class, inverted).
         $demoFn = [regex]::Match($r.Real, 'function DEMO_Anonymize\(\)[\s\S]*?\n\}').Value
         $demoFn | Should -Not -BeNullOrEmpty
         $demoFn | Should -BeLike '*TargetLicense*'
-        $demoFn | Should -BeLike '*renderRightsizing();*'
+        # Since the tile fold, renderPhases() is what repaints the right-sizing surface (the tile
+        # lives in the phase grid; its candidates table is a modal, and the line below closes any
+        # open one). The two together are the whole re-render contract for this cohort.
+        $demoFn | Should -BeLike '*renderPhases();*'
+        $demoFn | Should -Match "getElementById\('modal-root'\)\.classList\.remove\('open'\)"
+        # ... and the retired standalone mount must not linger as a dead call.
+        $demoFn | Should -Not -BeLike '*renderRightsizing();*'
         # PS-side -DemoOutput anonymizer walks TargetLicense.Users
         $src = Get-Content $script:scriptPath -Raw
         $psFn = [regex]::Match($src, 'function ConvertTo-DemoAnonymizedPlan[\s\S]*?\n\}').Value
@@ -1381,7 +1480,7 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab share-safe demo (
 
     It 'Never ships the identity of a cohort record nothing renders -- on EITHER file' {
         # The trim's own guard, and the reason the sweep above had to move to an assessed row.
-        # renderRightsizing filters on Population === 'Assessed' before it builds a row, and no
+        # rsModel filters on Population === 'Assessed' before it builds a row, and no
         # other surface reads the cohort, so the Excluded/NotAssessed records' Name/UPN/Dept have no
         # consumer anywhere. They are removed at the serialization choke point -- which makes the
         # REAL file's guarantee here STRONGER than the demo file's: the demo one rewrites identity,
@@ -1617,89 +1716,23 @@ Describe 'M365-RemediationPlan.ps1 -- self-hosted font embedding (task B5: mecha
     }
 }
 
-Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab scaffold' {
-    BeforeAll {
-        $script:htmlTab = Invoke-Renderer -Folder (New-FixtureRun -Folder (Join-Path $TestDrive 'rs-scaffold'))
-        # renderRightsizing's own source, isolated so the splice assertions below cannot be
-        # satisfied by an identical string appearing somewhere else in the page (the payload
-        # carries the disclaimer verbatim too, so a bare page-wide -BeLike proves nothing
-        # about the renderer -- PR #134's "computed but never concatenated" blind spot).
-        $script:rsFn = [regex]::Match($script:htmlTab, 'function renderRightsizing\(\)[\s\S]*?\n\}').Value
-    }
-    It 'Ships a two-tab bar (Remediation Plan default + License Right-Sizing)' {
-        $script:htmlTab | Should -BeLike '*id="tab-bar"*'
-        $script:htmlTab | Should -BeLike '*data-tab="panel-remediation"*'
-        $script:htmlTab | Should -BeLike '*data-tab="panel-rightsizing"*'
-        $script:htmlTab | Should -BeLike '*>Remediation Plan<*'
-        $script:htmlTab | Should -BeLike '*>License Right-Sizing<*'
-        # default tab is the remediation plan (active class on its button)
-        $script:htmlTab | Should -Match 'tab-btn active[^>]*data-tab="panel-remediation"'
-    }
-    It 'Wraps the existing Plan content in #panel-remediation without renaming its mounts' {
-        $script:htmlTab | Should -BeLike '*id="panel-remediation"*'
-        $script:htmlTab | Should -BeLike '*id="progresstoolbar"*'
-        $script:htmlTab | Should -BeLike '*id="phases"*'
-        $script:htmlTab | Should -BeLike '*id="unplanned"*'
-    }
-    It 'Adds a hidden #panel-rightsizing with a #rightsizing mount' {
-        $script:htmlTab | Should -Match 'id="panel-rightsizing"[^>]*hidden'
-        $script:htmlTab | Should -BeLike '*id="rightsizing"*'
-    }
-    It 'Ships showTab + tab-bar click delegation and renders the tab on init' {
-        $script:htmlTab | Should -BeLike '*function showTab*'
-        $script:htmlTab | Should -BeLike "*getElementById('tab-bar')*"
-        $script:htmlTab | Should -BeLike '*function renderRightsizing*'
-        $script:htmlTab | Should -BeLike '*renderRightsizing();*'
-    }
-    It 'Renders the section-3.4 base-license-only disclaimer from the aggregate' {
-        $script:htmlTab | Should -BeLike '*Base-license view only*'
-        $script:htmlTab | Should -BeLike '*Committed = base moves this plan already packages*'
-    }
-    It 'Sources the disclaimer from the payload and actually splices it into the mount (splice pins)' {
-        # 1. the aggregate really reaches the browser (the identity half -- Users[], wired
-        #    through both demo anonymizers at Task 27 -- is pinned by the share-safe Describes)
-        $m = [regex]::Match($script:htmlTab, 'const REMPLAN\s*=\s*(\{.*\});')
-        $m.Success | Should -BeTrue
-        $tl = ($m.Groups[1].Value | ConvertFrom-Json).TargetLicense
-        $tl | Should -Not -BeNullOrEmpty
-        $tl.Disclaimer | Should -BeLike 'Base-license view only.*'
-        # 2. the renderer reads THAT field, escapes it, and mounts the result -- a static
-        #    literal in the file would satisfy the -BeLike assertions above on its own.
-        $script:rsFn | Should -BeLike '*TargetLicense*'
-        $script:rsFn | Should -BeLike '*escHtml(tl.Disclaimer)*'
-        $script:rsFn | Should -BeLike '*el.innerHTML = h;*'
-        # 3. the copy is NEVER re-declared here -- it is authored once in TargetLicense.psm1
-        $script:rsFn | Should -Not -BeLike '*Base-license view only*'
-    }
-    It 'Never reports an unmeasured or unassessable cohort as an already-right-sized estate (RC2 class)' {
-        # "AssessedCount === 0" has three different causes and only ONE of them is the good news.
-        # A single cheerful empty state would print a clean bill for a view that was never computed
-        # (null aggregate) or a cohort where every account was Excluded/NotAssessed.
-        $script:rsFn | Should -BeLike '*was not computed for this run*'
-        $script:rsFn | Should -BeLike '*ExcludedCount*'
-        $script:rsFn | Should -BeLike '*NotAssessedCount*'
-        $script:rsFn | Should -BeLike '*not a finding that the estate is already right-sized*'
-        # the original claim, retired: true only of an assessed cohort that needed no move
-        $script:rsFn | Should -Not -BeLike '*every licensed account is already at or below*'
-        # customer-facing copy stays ASCII and never says "recommend" (contract 1.2 / 1.3)
-        $script:rsFn | Should -Not -Match '[^\x00-\x7F]'
-        $script:rsFn | Should -Not -Match '(?i)recommend'
-        # spelling matches the tab label and the disclaimer ("license", not "licence")
-        $script:rsFn | Should -Not -Match '(?i)licence'
-    }
-}
-
-Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab aggregate' {
+Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing card, aggregate wiring' {
     BeforeAll {
         $script:htmlRs = Invoke-Renderer -Folder (New-RightsizingFixtureRun -Folder (Join-Path $TestDrive 'rs-agg'))
         $m = [regex]::Match($script:htmlRs, 'const REMPLAN\s*=\s*(\{.*\});')
         $script:tlPlan = ($m.Groups[1].Value | ConvertFrom-Json).TargetLicense
-        # renderRightsizing's OWN source. Every "does the page say X" assertion below is a
-        # source assertion by necessity: the panel is built client-side into an empty
-        # <div id="rightsizing">, so the shipped file contains the renderer, never its output.
-        # Isolating the function is what stops those assertions passing on a literal that
-        # happens to sit elsewhere in the page (the payload carries the disclaimer verbatim).
-        $script:rsFn = [regex]::Match($script:htmlRs, 'function renderRightsizing\(\)[\s\S]*?\n\}').Value
+        # The right-sizing renderers' OWN source -- the shared model builder, the tile face and
+        # the modal that carries the candidates. Every "does the page say X" assertion below is a
+        # source assertion by necessity: both surfaces are built client-side (the tile into the
+        # phase grid, the table into the modal), so the shipped file contains the renderers and
+        # never their output. Isolating the functions is what stops those assertions passing on a
+        # literal that happens to sit elsewhere in the page (the payload carries the disclaimer
+        # verbatim).
+        $script:rsFn = @(
+            [regex]::Match($script:htmlRs, 'function rsModel\(\)[\s\S]*?\n\}').Value
+            [regex]::Match($script:htmlRs, 'function renderRightsizingModal\(\)[\s\S]*?\n\}').Value
+        ) -join "`n"
+        $script:rsTileFn = [regex]::Match($script:htmlRs, 'function rsTileHtml\([\s\S]*?\n\}').Value
         # Second fixture: supplies the excluded / not-assessed / correctly-sized cohorts the
         # pure-assessed one cannot, so the prose-mapping pins below are provably non-vacuous
         # (the internal tokens they must never render really are in the payload).
@@ -1728,327 +1761,107 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab aggregate' {
         [double]$script:tlPlan.AdditionalAnnualEUR | Should -BeGreaterThan 0
     }
 
-    It 'Renders the aggregate figures, ideal mix, and cohort counts' {
-        $script:rsFn | Should -BeLike '*Current base*'
-        $script:rsFn | Should -BeLike '*Target base*'
-        $script:rsFn | Should -BeLike '*Committed*'
-        $script:rsFn | Should -BeLike '*Additional*'
-        $script:rsFn | Should -BeLike '*Ideal target mix*'
-        $script:rsFn | Should -BeLike '*validated correctly licensed*'
-        $script:rsFn | Should -BeLike '*Outside the base view*'
-    }
-
-    It 'Consumes the aggregate cohort + mix fields from the payload (renderer wiring pins)' {
-        $script:rsFn | Should -BeLike '*CurrentBaseAnnualEUR*'
-        $script:rsFn | Should -BeLike '*TargetBaseAnnualEUR*'
+    It 'Reads every figure the tile and its modal state off the aggregate, never re-derived client-side' {
+        # The five numbers -- headline opportunity, already-packaged total, validated count, held
+        # count, and the tile face's Additional -- all come from the engine. Re-deriving any of
+        # them in the browser is how two surfaces of the same run start disagreeing (and Committed
+        # in particular is a SLICE-level total that a per-user sum would overstate).
         $script:rsFn | Should -BeLike '*OpportunityAnnualEUR*'
         $script:rsFn | Should -BeLike '*CommittedAnnualEUR*'
         $script:rsFn | Should -BeLike '*AdditionalAnnualEUR*'
-        $script:rsFn | Should -BeLike '*MixRows*'
-        $script:rsFn | Should -BeLike '*ExcludedBuckets*'
-        $script:rsFn | Should -BeLike '*NotAssessedBuckets*'
-        $script:rsFn | Should -BeLike '*ConsolidationLine*'
-        $script:rsFn | Should -BeLike '*FamilyLine*'
-        $script:rsFn | Should -BeLike '*PriceUnconfirmed*'
         $script:rsFn | Should -BeLike '*CorrectlySizedCount*'
-        $script:rsFn | Should -BeLike '*PriceGuardedCount*'
+        $script:rsFn | Should -BeLike '*BlockedCount*'
+        $script:rsFn | Should -BeLike '*DependencyHeldCount*'
+        $script:rsFn | Should -BeLike '*OffsetByComplianceCount*'
+        $script:rsFn | Should -BeLike '*MixRows*'
+        # ... and the withdrawn tab's aggregate machinery is gone with it: no X->Y KPI pair,
+        # no mix table, no per-cohort narrative fields.
+        $script:rsFn | Should -Not -BeLike '*CurrentBaseAnnualEUR*'
+        $script:rsFn | Should -Not -BeLike '*TargetBaseAnnualEUR*'
+        $script:rsFn | Should -Not -BeLike '*ExcludedBuckets*'
+        $script:rsFn | Should -Not -BeLike '*NotAssessedBuckets*'
+        $script:rsFn | Should -Not -BeLike '*PriceUnconfirmed*'
+        # The tile face reads ONE aggregate field and derives nothing: it takes the model's
+        # already-read `additional`, so it cannot start quoting a different total than the
+        # modal's footnote reconciles against.
+        $script:rsTileFn | Should -Match 'fmtEur\(m\.additional\)'
+        $script:rsTileFn | Should -Not -Match 'REMPLAN|tl\.'
     }
 
-    It 'Renders a candidate-cohort tile per MOVER rung -- MoverCount + delta + friendly name -- and SPLICES them' {
-        # Owner directive: the population buckets are Overview-grade tiles reusing the existing
-        # .kpis/.kpi shell (no new CSS), phrased as candidate cohorts:
-        #   "Ideal <friendly name> candidates: N -- EUR X/yr delta"
-        $script:rsFn | Should -BeLike '*rsTileHtml*'
-        $script:rsFn | Should -BeLike '*TargetSkuFriendly*'
-        $script:rsFn | Should -BeLike '*candidates*'
-        $script:rsFn | Should -Match '/yr delta'
-        # MOVERS ONLY: a rung nobody is moving onto is not a candidate cohort, and a rung can hold
-        # users already sitting on it (mixed rung -- see the engine test of the same name).
-        $script:rsFn | Should -Match 'r\.MoverCount'
-        $script:rsFn | Should -Match 'rsMovers <= 0'
-        # SPLICE PIN (PR #134 class): a tile string that is computed but never concatenated
-        # satisfies every static-literal assertion above while rendering nothing.
-        $script:rsFn | Should -Match '\+\s*rsTileHtml\s*\+'
-        # the tile shell is the existing Overview KPI shell, not a bespoke one
-        $script:rsFn | Should -BeLike '*<div class="kpi good">*'
-        # non-vacuity: the payload really carries both new nested fields, populated
-        @($script:tlPlan.MixRows)[0].PSObject.Properties.Name | Should -Contain 'MoverCount'
-        @($script:tlPlan.MixRows)[0].PSObject.Properties.Name | Should -Contain 'DeltaAnnualEUR'
-        [int]@($script:tlPlan.MixRows)[0].MoverCount        | Should -BeGreaterThan 0
-        [double]@($script:tlPlan.MixRows)[0].DeltaAnnualEUR | Should -BeGreaterThan 0
-    }
-
-    It 'Keeps the base-license-only disclaimer adjacent to the tiles, not buried at the end' {
-        # The tiles carry euro figures that must NEVER be added to Optimization Potential;
-        # the disclaimer saying so has to be next to them, not below the detail tables.
-        $script:rsFn | Should -BeLike '*escHtml(tl.Disclaimer)*'
-        $script:rsFn | Should -Match 'rsTileHtml[\s\S]{0,600}?rsDisclaimer'
-        # ... and rendered exactly once on the populated path. There are two splice sites (next
-        # to the tiles, and closing the empty-state paths) and the second MUST be guarded, or a
-        # populated report prints the whole paragraph twice.
-        ([regex]::Matches($script:rsFn, 'h \+= rsDisclaimer')).Count | Should -Be 2
-        $script:rsFn | Should -Match 'if \(!rsDiscPlaced\)'
-        $script:rsFn | Should -Match 'rsDiscPlaced = true'
-    }
-
-    It 'Marks a price-unconfirmed rung and states its euro figure is the retained current cost' {
-        # T2b contract: on a price-guarded row the aggregate reverts the authoritative figure
-        # to CURRENT, so the rung's euro cell is not the target price and the column header
-        # lies without the marker.
-        $script:rsFn | Should -BeLike '*price unconfirmed*'
-        $script:rsFn | Should -Match '(?i)current base cost'
-        $script:rsFn | Should -Match 'r\.PriceUnconfirmed'
-        $script:rsFn | Should -Match '\+\s*rsMark'
-    }
-
-    It 'Counts CorrectlySized and never calls that bucket a price inversion' {
-        # A genuine no-change row reaches the clamp with ClampReason 'inversion' BY
-        # CONSTRUCTION, so naming the bucket after the reason code would report every
-        # validated user as a pricing anomaly.
-        $script:rsFn | Should -BeLike '*tl.CorrectlySizedCount*'
-        $script:rsFn | Should -Not -Match '(?i)inversion'
-    }
-
-    It 'Sources the tile delta from DeltaAnnualEUR, never from the rung cost column' {
-        # The two columns answer different questions and are NOT interchangeable: TargetAnnualEUR
-        # is what the rung COSTS (it sums the same TargetBaseMonthlyEUR that feeds Y),
-        # DeltaAnnualEUR is what moving onto it saves. The cohort fixture proves substituting one
-        # for the other would lie: its bottom rung holds a CorrectlySized user whose target cost
-        # IS their current cost -- cost > 0, real delta 0, nobody moving.
-        [int]$script:tlCohort.CorrectlySizedCount | Should -BeGreaterThan 0
-        $csRung = @($script:tlCohort.MixRows | Where-Object { [int]$_.MoverCount -eq 0 })
-        @($csRung).Count                   | Should -BeGreaterThan 0
-        [double]$csRung[0].DeltaAnnualEUR  | Should -Be 0
-        [double]$csRung[0].TargetAnnualEUR | Should -BeGreaterThan 0
-        # the tile's euro is the delta; the mix TABLE's euro stays the rung cost
-        $script:rsFn | Should -Match 'fmtEur\(r\.DeltaAnnualEUR\)'
-        $script:rsFn | Should -Match 'fmtEur\(r\.TargetAnnualEUR\)'
-        # The headline goes through the SAME formatter, so the tiles still add up to the X -> Y
-        # figure ON SCREEN and not merely in the payload.
-        $script:rsFn | Should -Match 'rs-arrow'
-        $script:rsFn | Should -Match 'fmtEur\(opp\)'
-        # ... and the per-rung deltas really do total that headline -- the engine's free invariant,
-        # observed here through the SHIPPED payload rather than trusted from the module's own tests.
-        # Asserted against the MULTI-RUNG cohort fixture: the assessed-only fixture has a single mix
-        # rung, so its sum is one term and the assertion could not fail there.
-        @($script:tlCohort.MixRows).Count | Should -BeGreaterThan 1
-        $sum = 0.0
-        foreach ($r in @($script:tlCohort.MixRows)) { $sum += [double]$r.DeltaAnnualEUR }
-        [math]::Abs($sum - [double]$script:tlCohort.OpportunityAnnualEUR) | Should -BeLessThan 0.01
-        [double]$script:tlCohort.OpportunityAnnualEUR | Should -BeGreaterThan 0
-    }
-
-    It 'Names the blocked and compliance-offset cohorts, so the assessed population adds up' {
-        # THE DEFECT: assessed = candidates + correctly-sized + blocked + compliance-offset, and the
-        # tab named only the first two. On a hold-heavy tenant most of the assessed population would
-        # appear in no cohort at all -- while their rung sat in the mix table looking endorsed.
-        # Non-vacuity from the payload: the cohort fixture really carries a blocked user, and their
-        # rung really is indistinguishable from the validated one.
+    It 'Keeps the five-state partition true of the cohort the card summarises' {
+        # The card states two numbers -- validated, and held -- and "held" is the sum of the three
+        # non-validated stay states. That is only a complete account of the non-movers because the
+        # engine partitions the assessed population five ways. Asserted against the MULTI-COHORT
+        # fixture, through the SHIPPED payload rather than trusted from the module's own tests: if
+        # a sixth state ever appears, this card silently stops adding up and this pin says so.
         [int]$script:tlCohort.BlockedCount        | Should -BeGreaterThan 0
         [int]$script:tlCohort.CorrectlySizedCount | Should -BeGreaterThan 0
-        $held = @($script:tlCohort.MixRows | Where-Object { [int]$_.MoverCount -eq 0 })
-        @($held).Count | Should -BeGreaterThan 1 -Because 'the blocked rung and the validated rung are the same shape -- that is the defect'
-        # ... and the FIVE states really do partition the assessed population. DependencyHeldCount is
-        # 0 on this fixture, and it is summed anyway: a term left out of a partition check is only
-        # correct by accident, and this one was (the comment said "four states" while the renderer's
-        # own header said five). A price-guarded row is deliberately NOT a sixth term -- it is a
-        # CANDIDATE whose delta was reverted, so MixRows already counts it under $movers.
         $movers = 0; foreach ($r in @($script:tlCohort.MixRows)) { $movers += [int]$r.MoverCount }
         ($movers + [int]$script:tlCohort.CorrectlySizedCount + [int]$script:tlCohort.BlockedCount +
             [int]$script:tlCohort.DependencyHeldCount +
             [int]$script:tlCohort.OffsetByComplianceCount) | Should -Be ([int]$script:tlCohort.AssessedCount)
-        # RENDER: both cohort lines exist, read off the payload counts, and are SPLICED.
-        $script:rsFn | Should -Match 'tl\.BlockedCount'
-        $script:rsFn | Should -Match 'tl\.OffsetByComplianceCount'
-        $script:rsFn | Should -Match 'were held at the base they hold '
-        $script:rsFn | Should -Match 'not cost-effective once the compliance add-ons'
-        # The blocked line's causes are now COUNTED from the cohort, so the old fixed clause must be
-        # gone -- it named a safety floor as the reason for every held account, which on the
-        # reference run described 1 of 505 and misdescribed the other 504 (see the item-1 Describe).
-        $script:rsFn | Should -Not -Match 'withheld by a safety floor'
-        $script:rsFn | Should -Not -Match '(?i)usage-supported lower rung'
-        $script:rsFn | Should -Match "if \(bl > 0\)"
-        $script:rsFn | Should -Match "if \(ob > 0\)"
-        # the candidate total is on the page too, so a reader can add the four up
-        $script:rsFn | Should -Match '\+ rsMoverTotal \+'
-        $script:rsFn | Should -Match 'rsMoverTotal \+= rsMovers'
-        # the blocked line must never read as an endorsement of the held license
-        $script:rsFn | Should -Not -Match 'blocked user\(s\) (are|were) correctly'
     }
 
-    It 'Keeps Blocked rows out of the mover cohort entirely: no axis moves, no delta booked (item 5)' {
-        # THE UNSTATED ASSUMPTION the whole cohort arithmetic rests on. The tab presents "candidates"
-        # and "held" as disjoint populations that sum to AssessedCount, and it computes the mover
-        # side from the three target-vs-current axes while computing the held side from Blocked --
-        # two independent reads of the same rows. If a blocked row ever moved an axis it would be
-        # counted in BOTH, and if it carried a non-zero delta the MixRows delta column (which sums
-        # every row's own DeltaBaseAnnualEUR) would book a saving for a change the model refused to
-        # make. Build-TargetLicenseModel returns from its Blocked branch before touching any of the
-        # four fields, so this holds BY CONSTRUCTION today -- which is exactly why nothing was
-        # asserting it, and why a later edit to that branch could break the page's arithmetic
-        # silently. Verified against the reference run (505 blocked rows, 0 violations).
+    It 'Counts the movers the same way the engine does (per-user axes == MixRows MoverCount)' {
+        # THE ARITHMETIC THE CARD RESTS ON. Its shortlist is built per-user from the three target
+        # axes; its fallback count is the engine's own MoverCount sum. The two must agree, or the
+        # heading and the table disagree about how many candidates there are. Verified on the
+        # reference run (19 == 19) and pinned here through the shipped payload.
+        $rsMoved = @($script:tlCohort.Users | Where-Object {
+            $_.Population -eq 'Assessed' -and (
+                "$($_.TargetBaseSku)" -ne "$($_.CurrentBaseSku)" -or
+                "$($_.TargetTier)"    -ne "$($_.CurrentTier)"    -or
+                "$($_.TargetTeams)"   -ne "$($_.CurrentTeams)")
+        })
+        $mixMovers = 0; foreach ($r in @($script:tlCohort.MixRows)) { $mixMovers += [int]$r.MoverCount }
+        @($rsMoved).Count | Should -Be $mixMovers
+        $mixMovers | Should -BeGreaterThan 0 -Because 'a zero-mover fixture makes this pin vacuous'
+    }
+
+    It 'Never lets a blocked row into the shortlist: no axis moves, no delta booked' {
+        # THE UNSTATED ASSUMPTION behind the card's two-number summary. Movers and held are
+        # presented as disjoint populations, and they are read independently -- movers from the
+        # three axes, held from the Blocked/DependencyHeld/Offset flags. A blocked row that moved
+        # an axis would be counted in BOTH and would book a delta for a change the model refused
+        # to make. It holds BY CONSTRUCTION today (the Blocked branch returns before touching any
+        # of those fields), which is exactly why a later edit could break it silently.
         $blocked = @($script:tlCohort.Users | Where-Object { $_.Blocked })
         @($blocked).Count | Should -BeGreaterThan 0 -Because 'the cohort fixture carries a litigation-hold row -- without one this pin is vacuous'
         foreach ($u in $blocked) {
-            "$($u.TargetBaseSku)" | Should -Be "$($u.CurrentBaseSku)" -Because 'a held row that moved its partnumber would be counted as a candidate AND as held'
+            "$($u.TargetBaseSku)" | Should -Be "$($u.CurrentBaseSku)"
             "$($u.TargetTier)"    | Should -Be "$($u.CurrentTier)"
             "$($u.TargetTeams)"   | Should -Be "$($u.CurrentTeams)"
-            [double]$u.DeltaBaseAnnualEUR | Should -Be 0 -Because 'the delta column sums every row, so a held row with a delta books a saving for a change that was refused'
-        }
-        # ... and the mover count really is computed from those axes, not from a flag that could
-        # drift away from them.
-        $script:rsFn | Should -Match 'MixRows'
-        $script:rsFn | Should -Match 'r\.MoverCount'
-    }
-
-    It 'Never presents a held-at-current rung as a model-endorsed target' {
-        # A withheld downgrade and a validated one are the same shape in MixRows (target == current,
-        # MoverCount 0). Under a "Target base" heading the withheld row reads as an endorsement of
-        # exactly the license the model was NOT allowed to move away from.
-        $script:rsFn | Should -Match '<th>Base license</th>'
-        $script:rsFn | Should -Not -Match '<th>Target base</th>'
-        $script:rsFn | Should -Match 'held at current'
-        $script:rsFn | Should -Match 'Number\(r\.MoverCount \|\| 0\) === 0'
-        # the KPI keeps its own "Target base" label -- that one IS the aggregate target and is not
-        # a per-rung endorsement, so the ban above is scoped to the table heading.
-        $script:rsFn | Should -Match 'Target base</div>'
-    }
-
-    It 'Turns WithTeams / NoTeams and tier tokens into customer prose, never splicing the raw token' {
-        # Non-vacuity: the payload really does carry the internal spellings.
-        @($script:tlPlan.MixRows)[0].TeamsPosition | Should -Match '^(WithTeams|NoTeams)$'
-        @($script:tlPlan.MixRows)[0].Tier          | Should -Not -BeNullOrEmpty
-        # Task 26 moved the mapper to FILE scope: the per-user drill-down modal is built at
-        # click time, outside this closure, and a second copy of the vocabulary is exactly the
-        # drift a single mapper exists to prevent. Its output literals are therefore pinned at
-        # the declaration, and there must be exactly one declaration in the file.
-        $rsTeamsFn = [regex]::Match($script:htmlRs, 'function rsTeamsProse\([\s\S]*?\n\}').Value
-        $rsTeamsFn | Should -BeLike '*with Teams*'
-        $rsTeamsFn | Should -BeLike '*without Teams*'
-        ([regex]::Matches($script:htmlRs, 'function rsTeamsProse\(')).Count | Should -Be 1
-        # CALL-SITE pin: the tile call + the table call, inside this renderer. A name-only grep
-        # stays green when a call site is swapped back to the raw field (see the sibling
-        # NotAssessedReason test for the mutation that proved this class of blind spot).
-        ([regex]::Matches($script:rsFn, 'rsTeamsProse\(')).Count | Should -Be 2
-        # the raw fields are never spliced -- escaped OR bare. Teams always goes through the
-        # mapper, and the tier token is not rendered at all (its customer label is the
-        # friendly-name field, which the mix table's first column already carries).
-        $script:rsFn | Should -Not -Match 'escHtml\(\s*r\.TeamsPosition'
-        $script:rsFn | Should -Not -Match '\+\s*r\.TeamsPosition'
-        $script:rsFn | Should -Not -Match 'escHtml\(\s*r\.Tier'
-        $script:rsFn | Should -Not -Match '\+\s*r\.Tier'
-    }
-
-    It 'Turns NotAssessedReason internal report names into customer prose' {
-        # Non-vacuity: the reason really is a list of internal report names.
-        @($script:tlCohort.NotAssessedBuckets).Count | Should -BeGreaterThan 0
-        @($script:tlCohort.NotAssessedBuckets)[0].Reason | Should -BeLike 'insufficient data:*'
-        @($script:tlCohort.NotAssessedBuckets)[0].Reason | Should -BeLike '*ActiveUserDetail*'
-        $script:rsFn | Should -BeLike '*usage data incomplete*'
-        # CALL-SITE pins, not name pins. Mutation-verified: swapping the not-assessed loop back
-        # to escHtml(b.Reason) leaves the mapper DECLARED and every name/literal grep green while
-        # the internal report names render -- the exact defect this test exists to catch.
-        # Declaration + exactly one call:
-        ([regex]::Matches($script:rsFn, 'rsNotAssessedProse\(')).Count | Should -Be 2
-        # ... and the raw Reason is spliced exactly ONCE, by the EXCLUDED loop, whose values
-        # ('Disabled', 'Shared mailbox', 'Room/equipment', ...) are already customer prose. A
-        # second occurrence means a not-assessed token took the raw path.
-        ([regex]::Matches($script:rsFn, 'escHtml\(b\.Reason\)')).Count | Should -Be 1
-        $script:rsFn | Should -Not -Match 'ActiveUserDetail|M365AppPlatform'
-    }
-
-    It 'Never implies the excluded cohort is recoverable spend' {
-        # Non-vacuity: the excluded bucket is real, and it is the disabled-account family --
-        # rows whose license question is answered by the plan's own packages, and which can
-        # be unlicensed entirely.
-        @($script:tlCohort.ExcludedBuckets).Count | Should -BeGreaterThan 0
-        [int]$script:tlCohort.ExcludedCount | Should -BeGreaterThan 0
-        $script:rsFn | Should -BeLike '*excluded by policy*'
-        $script:rsFn | Should -Match '(?i)an estimate of recoverable spend'
-        $script:rsFn | Should -Match '(?i)contributes to any figure above'
-    }
-
-    It 'Describes Committed with the disclaimer vocabulary, never as all euros the plan realizes' {
-        $script:rsFn | Should -BeLike '*base moves this plan already packages*'
-        $script:rsFn | Should -Not -Match '(?i)all (of the )?(euros|savings) (the|this) plan'
-        $script:rsFn | Should -Not -Match '(?i)total savings for this user'
-    }
-
-    It 'Keeps ship-posture advisory language (Review confidence, never directive)' {
-        $script:rsFn | Should -Match '(?i)candidate'
-        $script:rsFn | Should -Match '(?i)verify'
-        $script:rsFn | Should -Not -Match '(?i)recommend'
-        # directive verb forms the assessment tone rule bans on customer copy
-        $script:rsFn | Should -Not -Match '(?i)\bdowngrade to\b'
-        $script:rsFn | Should -Not -Match '(?i)\byou should\b'
-    }
-
-    It 'Escapes every payload-derived string it splices (XSS contract)' {
-        foreach ($f in @('TargetSkuFriendly', 'Family', 'ConsolidationLine', 'FamilyLine', 'Disclaimer')) {
-            $script:rsFn | Should -Match "escHtml\([^)]*$f" -Because "$f is payload-derived text and must go through escHtml"
+            [double]$u.DeltaBaseAnnualEUR | Should -Be 0
         }
     }
 
-    It 'Uses target terminology only -- never "recommended" (source-invariant, contract 1.2)' {
-        $script:rsFn | Should -BeLike '*Target base*'
-        $script:rsFn | Should -Not -Match '(?i)recommend'
-    }
-
-    It 'Renders ASCII-only strings in the right-sizing renderer (contract 1.3)' {
-        $script:rsFn | Should -Not -Match '[^\x00-\x7F]'
-        $script:rsFn | Should -Not -Match '(?i)licence'
-    }
-
-    It 'Names the on-premises mailbox cause on the blocked line, from the aggregate count' {
-        # HYBRID. On the reference run 507 of 719 assessed users are held, and 778 of 1,057 licensed
-        # accounts hold their mailbox on-premises -- which Graph's usage reports structurally cannot
-        # see. The blocked line said only that the usage "was not measured this run", which reads as
-        # a collection hiccup a re-run would clear. It would not.
-        #
-        # Read from the AGGREGATE, never re-counted client-side off Users[]: the count has one
-        # source of truth, and a payload whose cohort was trimmed must not silently print a
-        # different number from the one the docx prints.
-        $script:rsFn | Should -Match 'tl\.BlockedOnPremMailboxCount'
-        $script:rsFn | Should -Not -Match 'MailboxOnPrem'   # never derived per-user in the browser
-        # KEEP IN SYNC with tests/RemediationDoc.Tests.ps1's twin pin -- same sentence, both surfaces.
-        $script:rsFn | Should -Match ([regex]::Escape('of these user(s) hold their mailbox on-premises, where Microsoft 365 usage reports cannot see email activity -- a re-run will not change that.'))
-        # GATED: a cohort with no on-premises mailbox must not read a sentence about one.
-        $script:rsFn | Should -Match 'rsOnPrem > 0'
-        # SPLICE SITE. A literal-only assertion passes on a sentence that is built and then never
-        # concatenated into the div -- the PR #116 blind spot. Pin the concatenation itself.
-        $script:rsFn | Should -Match ([regex]::Escape("+ rsOnPremNote + '</div>'"))
-        # ADDITIVE, never a replacement: the existing cause machinery and the evidence pointer stay.
-        $script:rsFn | Should -Match 'rsBlockCodeProse'
-        $script:rsFn | Should -Match 'the evidence for each one\.'
-        # non-vacuity from the payload: the aggregate really does emit the counter
-        $script:tlPlan.PSObject.Properties.Name | Should -Contain 'BlockedOnPremMailboxCount'
-    }
-
-    It 'Names the dependency-held cohort, and the five states still partition the assessed population' {
-        # T3-26: a stay the A2 Teams-dependency force caused used to be counted (and rendered) as
-        # validated. It is now its own cohort, so the tab has to name it -- otherwise the partition
-        # silently loses a term and a held account reads as one nobody looked at.
-        $script:rsFn | Should -Match 'tl\.DependencyHeldCount'
-        $script:rsFn | Should -Match 'held by a licensing dependency'
-        $script:rsFn | Should -Match 'if \(dh > 0\)'
-        # the line must not read as an endorsement of the licence the dependency pinned
-        $script:rsFn | Should -Not -Match '(?i)dependency[^.]{0,40}correctly licensed'
-        # non-vacuity from the payload: the counter really is emitted by the aggregate
-        $script:tlPlan.PSObject.Properties.Name | Should -Contain 'DependencyHeldCount'
+    It 'Keeps the friendly-name lookup honest: payload-sourced, total, never a second SKU table' {
+        # Non-vacuity: MixRows really is where the friendly names live, and the per-user records
+        # really do carry bare partnumbers -- which is why the card needs the lookup at all.
+        @($script:tlPlan.MixRows)[0].TargetSkuFriendly | Should -Not -BeNullOrEmpty
+        @($script:tlPlan.MixRows)[0].TargetSku         | Should -Not -BeNullOrEmpty
+        # The lookup itself is file-scope (the per-user modal renders the same two stacks and
+        # shares it); rsModel owns the BUILD, off MixRows and nothing else.
+        $script:rsFn   | Should -Match '_rsFriendly\[k\] = String\(r\.TargetSkuFriendly\)'
+        $script:rsFn   | Should -Match 'asArray\(tl\.MixRows\)'
+        $script:htmlRs | Should -Match 'hasOwnProperty\.call\(_rsFriendly, k\)'
+        # TOTAL: an unlisted rung returns its own partnumber -- vaguer, never wrong, and never
+        # the literal "undefined" in a customer cell.
+        $script:htmlRs | Should -Match '_rsFriendly\[k\] : k'
     }
 }
 
-# ---- T3 Task 26: per-user drill-down -------------------------------------------------
-# SOURCE-INVARIANT by necessity, exactly like the aggregate Describe above: the panel is
-# built client-side into an empty <div id="rightsizing">, so the shipped file carries the
-# renderer and never its output. The RUNTIME behaviour of the same code -- against a payload
-# that actually carries TargetLicense.Users -- is proved separately by the node harness
-# Describe below, over states a small fixture cannot produce. Since Task 27 the payload does
-# carry the cohort on both emitted files, so these pins describe live output.
-Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab drill-down' {
+# ---- The per-user EVIDENCE view (the one thing that survived the withdrawn tab) -------
+# SOURCE-INVARIANT by necessity, exactly like the Describe above: every right-sizing surface is
+# built client-side (the tile into the phase grid, the candidates table into the modal), so the
+# shipped file carries the renderers and never their output.
+# The RUNTIME behaviour of the same code -- against a payload that actually carries
+# TargetLicense.Users -- is proved separately by the node harness Describe below, over states a
+# small fixture cannot produce.
+Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing per-user evidence view' {
     BeforeAll {
         $script:htmlDd = Invoke-Renderer -Folder (New-RightsizingFixtureRun -Folder (Join-Path $TestDrive 'rs-drill'))
-        $script:rsFnDd    = [regex]::Match($script:htmlDd, 'function renderRightsizing\(\)[\s\S]*?\n\}').Value
+        $script:rsFnDd    = [regex]::Match($script:htmlDd, 'function renderRightsizingModal\(\)[\s\S]*?\n\}').Value
         $script:modalFnDd = [regex]::Match($script:htmlDd, 'function showRightsizingUserModal\([\s\S]*?\n\}').Value
         $script:chipFnDd  = [regex]::Match($script:htmlDd, 'function rsBucketChip\([\s\S]*?\n\}').Value
         $script:moveFnDd  = [regex]::Match($script:htmlDd, 'function rsIsTargetMove\([\s\S]*?\n\}').Value
@@ -2059,35 +1872,7 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab drill-down' {
         $script:tlDd = ($md.Groups[1].Value | ConvertFrom-Json).TargetLicense
     }
 
-    It 'Renders a per-user drill-down table over the assessed cohort only' {
-        $script:htmlDd | Should -BeLike '*Per-user targets*'
-        # rows are built with index-only data-tl attributes (no user data in handlers)
-        $script:rsFnDd | Should -Match 'data-tl="'
-        $script:rsFnDd | Should -BeLike '*data-tl="'' + i + ''"*'
-        $script:rsFnDd | Should -BeLike "*Population === 'Assessed'*"
-        $script:rsFnDd | Should -Match 'asArray\(tl\.Users\)'
-        # SPLICE PIN (PR #134 class): a table string computed but never concatenated
-        # satisfies every literal assertion while rendering nothing.
-        $script:rsFnDd | Should -Match "h \+= '</tbody></table>'"
-    }
-
-    It 'Heads the delta column as a delta and never presents a held row as an endorsed target' {
-        # Task 25's lesson, per-user: the euro column here is DeltaBaseAnnualEUR (what moving
-        # saves), not the rung cost, so the heading must not read as a cost. And a row the model
-        # held at current is identical in shape to a validated one -- under a "Target base"
-        # heading it reads as an endorsement of the license the model was not allowed to move.
-        # Pinned as the drill-down header ROW, not a bare cell: the mix table above legitimately
-        # heads its own euro column "Base cost" (that one IS a cost), so a loose ban would be
-        # either vacuous or wrong. This sequence exists only in the per-user table.
-        $script:rsFnDd | Should -BeLike '*<th class="num">Base delta &#8364;/yr</th><th>Status</th>*'
-        $script:rsFnDd | Should -Not -BeLike '*<th class="num">Base cost &#8364;/yr</th><th>Status</th>*'
-        $script:rsFnDd | Should -Match '<th>Base license</th>'
-        $script:rsFnDd | Should -Not -Match '<th>Target base</th>'
-        ([regex]::Matches($script:rsFnDd, 'held at current')).Count | Should -BeGreaterThan 1 -Because 'the mix table and the per-user table both carry the qualifier'
-        $script:rsFnDd | Should -Match 'rsIsTargetMove\(u\)'
-    }
-
-    It 'Ships the drill-down modal: current stack -> target stack -> delta -> evidence -> status chip' {
+    It 'Ships the evidence modal: current stack -> target stack -> delta -> evidence -> status chip' {
         $script:htmlDd | Should -BeLike '*function showRightsizingUserModal*'
         $script:htmlDd | Should -BeLike '*function rsBucketChip*'
         # current + target STACK (base + retained add-ons), never "recommended stack"
@@ -2106,14 +1891,30 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab drill-down' {
         }
     }
 
-    It 'Delegates row clicks on the stable #rightsizing parent by index only' {
-        # The listener is attached to the #rightsizing mount itself (via a null-guarded local,
-        # so a panel-less page cannot throw) -- pinned as the lookup reaching addEventListener,
-        # which a move onto document or onto a re-rendered child would break.
-        $script:htmlDd | Should -Match "getElementById\('rightsizing'\)[\s\S]{0,160}?addEventListener\('click'"
+    It 'Delegates candidate-row clicks on the stable #modal-content parent by index only' {
+        # Since the tile fold the candidates table lives INSIDE the modal, so its rows are routed
+        # by the existing #modal-content listener rather than by a mount of their own. Both tables
+        # in there mark their rows .u-row, so the discriminator is the index ATTRIBUTE -- and the
+        # right-sizing branch has to be reached BEFORE the package one, or a candidate row would
+        # fall through to showUserModal and open nothing.
+        $script:htmlDd | Should -Match "getElementById\('modal-content'\)\.addEventListener\('click'"
         $script:htmlDd | Should -BeLike '*_rsUsers*'
-        $script:htmlDd | Should -Match "closest\('\.u-row'\)"
-        $script:htmlDd | Should -Match "parseInt\(row\.getAttribute\('data-tl'\), 10\)"
+        $script:htmlDd | Should -Match "closest\('tr\[data-tl\]'\)"
+        $script:htmlDd | Should -Match "showRightsizingUserModal\(parseInt\(rsRow\.getAttribute\('data-tl'\), 10\)\)"
+        $script:htmlDd | Should -Match "closest\('tr\[data-tl\]'\)[\s\S]{0,260}?closest\('tr\.u-row'\)"
+        # The retired standalone mount and its listener are gone.
+        $script:htmlDd | Should -Not -Match "getElementById\('rightsizing'\)"
+        $script:htmlDd | Should -Not -Match 'id="rightsizing"'
+    }
+
+    It 'Gives the evidence view a way back to the candidates list' {
+        # It is reached from inside a modal now, not from a mounted card, so without a Back link
+        # the only exit was closing the dialog outright -- and the package user-detail view it
+        # sits beside has had one all along. Same [data-back] hook, routed by _rsModalActive.
+        $script:modalFnDd | Should -Match 'data-back="1"'
+        $script:modalFnDd | Should -Match 'Back to License Right-Sizing'
+        $script:htmlDd    | Should -Match '_rsModalActive && isModalOpen\(\)'
+        $script:htmlDd    | Should -Match '_rsModalActive[\s\S]{0,80}?renderRightsizingModal\(\)'
     }
 
     It 'Surfaces the accuracy-fold blocked state: chip + every firing code + the lowest supported target' {
@@ -2186,29 +1987,43 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab drill-down' {
         $script:modalFnDd | Should -Not -Match 'escHtml\(\s*u\.FloorTier'
     }
 
-    It 'Carries the per-user cohort in the payload, and keeps the honest branch for one that does not (T3 Task 27)' {
-        # This test's premise turned over at Task 27. The strip that kept Users[] out of both
-        # emitted files is gone (both demo paths now anonymize the cohort), so the shipped
-        # payload DOES carry per-user rows -- which is what makes every drill-down assertion in
-        # this Describe about live output rather than dormant code.
+    It 'Speaks the same friendly SKU names the card does, on BOTH stacks (never raw partnumbers)' {
+        # The card's table resolves rungs through rsSkuName; this modal opens FROM that table and
+        # used to print the partnumbers underneath -- "ENTERPRISEPACK -> Office_365_F3_EEA_(no_Teams)"
+        # against a row that had just said "Office 365 E3 -> Office 365 F3 EEA (no Teams)". Learn's
+        # friendly names are the only customer-visible SKU naming in this repo, and one surface
+        # keeping the internal spelling is the drift a single mapper exists to prevent.
+        $script:modalFnDd | Should -Match 'rsSkuName\(u\.CurrentBaseSku\)'
+        $script:modalFnDd | Should -Match 'asArray\(u\.TargetStack\)\.map\(rsSkuName\)'
+        $script:modalFnDd | Should -Match 'asArray\(u\.RetainedAddOns\)\.map\(rsSkuName\)'
+        # the raw-partnumber splices this replaced must not come back on either side
+        $script:modalFnDd | Should -Not -Match 'asArray\(u\.TargetStack\)\.map\(String\)'
+        $script:modalFnDd | Should -Not -Match 'asArray\(u\.RetainedAddOns\)\.map\(String\)'
+        $script:modalFnDd | Should -Not -Match ([regex]::Escape("String(u.CurrentBaseSku || '')"))
+        # ONE declaration in the whole file, shared by the table and this modal -- the same
+        # contract the three prose mappers above are held to.
+        ([regex]::Matches($script:htmlDd, 'function rsSkuName\(')).Count | Should -Be 1
+        # ... and it is still escaped here: friendly names come from the payload like any other field
+        $script:modalFnDd | Should -Match 'escHtml\('
+    }
+
+    It 'Carries the per-user cohort in the payload, and keeps the honest branch for one that does not' {
+        # The strip that kept Users[] out of both emitted files went at T3 Task 27 (both demo
+        # paths now anonymize the cohort), so the shipped payload DOES carry per-user rows --
+        # which is what makes every assertion in this Describe about live output rather than
+        # dormant code.
         $script:tlDd | Should -Not -BeNullOrEmpty
         [int]$script:tlDd.AssessedCount | Should -BeGreaterThan 0
         $script:tlDd.PSObject.Properties.Name | Should -Contain 'Users'
         @($script:tlDd.Users | Where-Object { $_.Population -eq 'Assessed' }).Count |
-            Should -BeGreaterThan 0 -Because 'the drill-down renders the assessed cohort, so an empty one would leave it dormant in practice'
+            Should -BeGreaterThan 0 -Because 'the card shortlists the assessed cohort, so an empty one would leave this view dormant in practice'
         # The renderer still refuses to fall silent on a payload that carries no cohort at all:
         # silence reads as "there is no detail behind these figures", a different claim.
         $script:rsFnDd | Should -Match 'not carried in the report payload'
-        $script:rsFnDd | Should -Match 'if \(!_rsUsers\.length\)'
     }
 
     It 'Describes Committed / Additional as package status, never as the user total' {
-        # table legend ...
-        $script:rsFnDd | Should -Match 'base move this plan already packages'
-        $script:rsFnDd | Should -Match 'identified beyond those packages'
-        $script:rsFnDd | Should -Not -Match '(?i)all (of the )?(euros|savings) (the|this) plan'
-        $script:rsFnDd | Should -Not -Match '(?i)total savings for this user'
-        # ... and the modal repeats it, because it is a standalone view where a bare "Committed"
+        # The modal states it in full, because it is a standalone view where a bare "Committed"
         # invites exactly the reading the contract forbids. Keyed off the CHIP so the note can
         # never describe a status another arm won.
         $script:modalFnDd | Should -Match 'base move this plan already packages'
@@ -2219,10 +2034,7 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab drill-down' {
         $script:modalFnDd | Should -Not -Match '(?i)total savings for this user'
     }
 
-    It 'Escapes every payload-derived string the drill-down splices (XSS contract)' {
-        foreach ($f in @('Name', 'CurrentBaseSku', 'TargetBaseSku')) {
-            $script:rsFnDd | Should -Match "escHtml\([^)]*u\.$f" -Because "$f is payload-derived text and must go through escHtml"
-        }
+    It 'Escapes every payload-derived string the evidence view splices (XSS contract)' {
         $script:modalFnDd | Should -Match 'escHtml\(u\.Evidence\)'
         # Confidence is normalised into `conf` first (the Review gate reads it), then escaped
         $script:modalFnDd | Should -Match 'conf = String\(u\.Confidence'
@@ -2232,10 +2044,11 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab drill-down' {
         $script:modalFnDd | Should -Match 'var tgt = escHtml\('
     }
 
-    It 'Uses target terminology only in the drill-down modal (source-invariant, contract 1.2)' {
+    It 'Uses target terminology only in the evidence modal (source-invariant, contract 1.2)' {
         $script:modalFnDd | Should -BeLike '*target stack*'
-        # ASCII + advisory sweep over EVERY function this tab added, the vocabulary mappers
-        # included -- they emit customer prose and were outside the earlier sweep entirely.
+        # ASCII + advisory sweep over EVERY function the right-sizing surface added, the
+        # vocabulary mappers included -- they emit customer prose and were outside the earlier
+        # sweep entirely.
         $script:teamsFnDd | Should -Not -BeNullOrEmpty
         $script:tierFnDd  | Should -Not -BeNullOrEmpty
         $script:codeFnDd  | Should -Not -BeNullOrEmpty
@@ -2249,9 +2062,8 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab drill-down' {
     }
 
     It 'Turns every accuracy-fold code into customer prose through ONE total mapper (item 8)' {
-        # Same contract as rsTeamsProse / rsTierProse, and it exists for the same reason: two
-        # surfaces state these causes now (the blocked-cohort summary and this fold), and a second
-        # copy of the vocabulary is the drift a shared mapper prevents.
+        # Same contract as rsTeamsProse / rsTierProse: a model-internal token is not a finding
+        # anyone can act on, and one mapper is what stops a second copy of the vocabulary drifting.
         ([regex]::Matches($script:htmlDd, 'function rsBlockCodeProse\(')).Count | Should -Be 1
         # TOTAL: an unrecognised code returns a generic CLAUSE, never the token. Pinned as the
         # fallback EXPRESSION -- a literal grep for the phrase would pass with no fallback wired.
@@ -2269,22 +2081,14 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab drill-down' {
         $script:codeFnDd | Should -Not -Match '(?i)\breturn c\b|return String\(c'
     }
 
-    It 'Guards missing fields the same way in the table as in the modal (no literal "undefined" on a card)' {
-        # The modal coerces every field it reads (String(x || ''), asArray, escHtml's null guard);
-        # the table's first draft did not, so a trimmed row rendered the string "undefined" into a
-        # customer cell. The same guard also keeps rsIsTargetMove from reading absent-vs-present as
-        # a move: String(undefined || '') === String('' ) on both sides is equality, not a change.
-        $script:rsFnDd   | Should -Match "escHtml\(u\.CurrentBaseSku \|\| ''\)"
-        $script:rsFnDd   | Should -Match "escHtml\(u\.TargetBaseSku \|\| ''\)"
+    It 'Guards missing fields so a trimmed row can never read as a move (no literal "undefined")' {
+        # The modal coerces every field it reads (String(x || ''), asArray, escHtml's null guard).
+        # The same guard keeps rsIsTargetMove from reading absent-vs-present as a move:
+        # String(undefined || '') === String('') on both sides is equality, not a change -- which
+        # matters more since the card fold, because that predicate now decides membership of the
+        # shortlist itself rather than just a "(held at current)" qualifier.
         $script:moveFnDd | Should -Match "String\(u\.TargetBaseSku \|\| ''\)"
         $script:moveFnDd | Should -Match "String\(u\.CurrentTeams \|\| ''\)"
-    }
-
-    It 'Pins the two drill-down row splices (computed-but-never-concatenated class)' {
-        # PR #134 lesson: a qualifier or a chip that is built and never concatenated satisfies every
-        # static-literal assertion in this file while rendering nothing at all.
-        $script:rsFnDd | Should -Match '\+ rsHeld \+'
-        $script:rsFnDd | Should -Match '\+ rsBucketChip\(u\) \+'
     }
 
     It 'Falls back to prose, never to a blank, when a blocked row FloorTier is unrecognised (m1)' {
@@ -2296,27 +2100,411 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tab drill-down' {
         $script:modalFnDd | Should -Match "rsTierProse\(u\.FloorTier\) \|\| 'the base it holds today'"
     }
 
-    It 'Branches the advisory line on whether Users is present at all (m5)' {
-        # Two different facts, and conflating them reports a measurement gap as a finding:
-        # the key ABSENT means the payload does not carry per-user rows; the key PRESENT with no
-        # assessed row means the cohort really is empty.
-        #
-        # The third assertion here used to be `'Users' in tl|tl\.Users`, which is not a pin at all:
-        # this renderer reads tl.Users unconditionally a few lines further down, so the alternation
-        # matched whether or not the branch existed. What actually carries the contract is the
-        # hasOwnProperty test (the ONLY way to tell an absent key from an empty array) and BOTH
-        # sentences being present with rsHasUsers selecting between them. Runtime proof that they
-        # really do differ is in the drill-down runtime Describe below.
-        $script:rsFnDd | Should -Match "rsHasUsers = !!\(tl && Object\.prototype\.hasOwnProperty\.call\(tl, 'Users'\)\)"
-        $script:rsFnDd | Should -Match '\(rsHasUsers\s*\r?\n?\s*\?'
-        $script:rsFnDd | Should -Match 'No assessed account reached the per-user view this run'
-        $script:rsFnDd | Should -Match 'not carried in the report payload'
+    It 'Resets _rsUsers at the top of the shared model builder (m6)' {
+        # Everything re-renders (the ?demo=1 switch repaints the grid); a stale array from a
+        # previous payload would leave data-tl indices addressing rows that are no longer on
+        # screen. The reset lives in rsModel because BOTH surfaces go through it -- the tile face
+        # and the modal -- so the indices the modal hands out can never predate the tile's count.
+        $modelFn = [regex]::Match($script:htmlDd, 'function rsModel\(\)[\s\S]*?\n\}').Value
+        $modelFn | Should -Match '_rsUsers = \[\];'
+        # ... and it is the FIRST thing it does, before the gate that can return null.
+        $modelFn | Should -Match '_rsUsers = \[\];[\s\S]{0,200}?if \(!tl \|\|'
+    }
+}
+
+# ---- The License Right-Sizing TILE (owner call, 2026-08-02) ---------------------------
+# Two reductions got here. The second tab shipped in T3/PR #137 was withdrawn first: on the
+# reference run it spent a page of cohort machinery (X->Y KPIs, candidate tiles, a ten-rung mix
+# table, five cohort paragraphs and a 720-row browse list) on 19 candidate changes worth
+# EUR 1,361/yr -- 1.3% of a EUR 108k report -- and the owner's verdict was that it "adds
+# complexity and confusion". The full-width card that replaced it inverted that ratio but kept
+# the wrong ADDRESS, below the phase grid, where it "sits all the way at the bottom, the customer
+# will never see it". So the card's content is now the click-modal of an ACTION TILE in the
+# Phase 2 column, built to be indistinguishable from the packages beside it.
+#
+# SOURCE-INVARIANT by necessity (both surfaces are built client-side -- the tile into the phase
+# grid, the candidates table into the modal -- so the shipped file carries the renderers and never
+# their output). Runtime proof over payload shapes a CSV fixture cannot produce lives in the node
+# harness Describe further down.
+Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tile' {
+    BeforeAll {
+        $script:htmlCard = Invoke-Renderer -Folder (New-RightsizingFixtureRun -Folder (Join-Path $TestDrive 'rs-card'))
+        # The model builder and the modal together carry everything the withdrawn card said; the
+        # tile face is its own function so the money assertions on it cannot be satisfied by a
+        # literal living in the modal.
+        $script:rsCardFn = @(
+            [regex]::Match($script:htmlCard, 'function rsModel\(\)[\s\S]*?\n\}').Value
+            [regex]::Match($script:htmlCard, 'function renderRightsizingModal\(\)[\s\S]*?\n\}').Value
+        ) -join "`n"
+        $script:rsTile    = [regex]::Match($script:htmlCard, 'function rsTileHtml\([\s\S]*?\n\}').Value
+        $script:rsPhaseFn = [regex]::Match($script:htmlCard, 'function renderPhases\(\)[\s\S]*?\n\}').Value
+        $mc = [regex]::Match($script:htmlCard, 'const REMPLAN\s*=\s*(\{.*\});')
+        $script:tlCard = ($mc.Groups[1].Value | ConvertFrom-Json).TargetLicense
     }
 
-    It 'Resets _rsUsers at the top of the renderer (m6)' {
-        # The panel re-renders; a stale array from a previous payload would leave data-tl indices
-        # addressing rows that are no longer on screen.
-        $script:rsFnDd | Should -Match '_rsUsers = \[\];'
+    It 'Drops the two-tab bar AND the standalone bottom section, and emits the tile into the grid' {
+        # The tab bar, its panels and the showTab machinery are GONE -- the plan view is one page.
+        $script:htmlCard | Should -Not -Match 'id="tab-bar"'
+        $script:htmlCard | Should -Not -Match 'data-tab='
+        $script:htmlCard | Should -Not -Match 'function showTab'
+        $script:htmlCard | Should -Not -Match 'id="panel-rightsizing"'
+        $script:htmlCard | Should -Not -Match 'class="tab-panel"'
+        # ... and so is the full-width mount under the grid, with its renderer and its listener:
+        # a surviving <div id="rightsizing"> would leave the customer the same unread section.
+        $script:htmlCard | Should -Not -Match 'id="rightsizing"'
+        $script:htmlCard | Should -Not -Match 'function renderRightsizing\(\)'
+        $script:htmlCard | Should -Not -Match '\.rs-card\{'
+        # The tile is emitted by renderPhases, into the phase grid the customer actually reads.
+        $script:rsPhaseFn | Should -Match 'rsTileHtml\(rsm\)'
+        $script:rsTile    | Should -Match 'class="pkg-card rs-tile" data-rs="1"'
+        # the plan view's own mounts are untouched
+        foreach ($id in @('id="progresstoolbar"', 'id="phases"', 'id="unplanned"')) {
+            $script:htmlCard | Should -BeLike "*$id*"
+        }
+    }
+
+    It 'Puts the tile in the PHASE 2 column, the verify-first one' {
+        # Right-sizing candidates are Review confidence by construction, which is exactly what
+        # Phase 2 is for ("confirm per user first" -- the guide's own words). Index 1, clamped so
+        # a payload with fewer phases than this script emits still has somewhere to put it.
+        $script:rsPhaseFn | Should -Match 'Math\.min\(1, phases\.length - 1\)'
+        $script:rsPhaseFn | Should -Match '\(pi === rsPhaseIdx\) \? rsTile'
+        # ... and an empty Phases array leaves it nowhere to attach rather than throwing.
+        $script:rsPhaseFn | Should -Match 'phases\.length \? rsModel\(\) : null'
+    }
+
+    It 'Keeps the tile out of every phase subtotal and every header KPI (money integrity)' {
+        # THE CONSTRAINT THE WHOLE TILE IS BUILT AROUND. The column subtotal is computed from
+        # `pkgs` alone, before the tile is emitted, and the tile is never pushed into that array.
+        # The header KPIs read the engine's own Totals, which the base-license view never enters.
+        $script:rsPhaseFn | Should -Match 'pkgs\.forEach\(function\(p\) \{\s*\n\s*sav \+= Number\(p\.SavingsEUR\)'
+        $script:rsPhaseFn | Should -Not -Match 'sav \+= [^;]*additional'
+        $script:rsPhaseFn | Should -Not -Match 'usr \+= [^;]*(rsm|movers)'
+        $script:rsPhaseFn | Should -Not -Match 'pkgs\.push|Packages\.push'
+        # the subtotal splice is emitted BEFORE the tile can be placed, which is what makes the
+        # exclusion structural rather than a matter of the tile happening to be added later
+        $script:rsPhaseFn | Should -Match 'class="phase-sub"[\s\S]{0,900}?rsPhaseIdx'
+        $kpiFn = [regex]::Match($script:htmlCard, 'function renderKpis\(\)[\s\S]*?\n\}').Value
+        $kpiFn | Should -Not -Match 'TargetLicense|rsModel|rsTile|rsProgKeys'
+        $kpiFn | Should -Match 'asArray\(ph\.Packages\)\.length'
+    }
+
+    It 'States AdditionalAnnualEUR on the face and never the whole opportunity' {
+        # MONEY INTEGRITY. Opportunity (EUR 1,361 on the reference run) minus Committed
+        # (EUR 824) is what no package in these same columns already books. Every neighbouring
+        # tile obeys the single-claimant rule, so a face stating the whole opportunity would sit
+        # in a grid a reader adds up -- and double-count the committed part of it. The full
+        # figure is still stated once, inside the modal, next to the footnote that explains it.
+        $script:rsTile | Should -Match 'fmtEur\(m\.additional\)'
+        $script:rsTile | Should -Match ([regex]::Escape('beyond the packaged actions'))
+        $script:rsTile | Should -Not -Match 'opp|Opportunity'
+        # and the model really does read Additional off the aggregate, not from a row sum
+        $script:rsCardFn | Should -Match 'additional: Number\(tl\.AdditionalAnnualEUR \|\| 0\)'
+        # non-vacuity: on this fixture the two figures genuinely differ, so a face that quoted
+        # the opportunity would be visibly wrong rather than accidentally equal
+        [double]$script:tlCard.AdditionalAnnualEUR | Should -BeLessThan ([double]$script:tlCard.OpportunityAnnualEUR)
+    }
+
+    It 'Wears the same face as its neighbours: title, amount, chips, progress bar' {
+        # Visually indistinguishable from a package card by construction -- SAME classes, SAME
+        # order, and the progress bar from the SAME shared builder rather than a look-alike copy.
+        foreach ($cls in @('pkg-title', 'pkg-amount', 'pkg-chips', 'chip chip-users')) {
+            $script:rsTile | Should -BeLike "*$cls*"
+        }
+        $script:rsTile | Should -Match ([regex]::Escape("m.count + ' candidate change(s)</span>'"))
+        # 'confidence: Review' is a constant, not a field read: every candidate here is Review by
+        # construction. Styled with the risk-chip class because it carries the same instruction.
+        $script:rsTile | Should -Match 'chip chip-risk-medium">confidence: Review'
+        $script:rsTile | Should -Match 'progressBarHtml\(progCount\(keys\), keys\.length\)'
+        ([regex]::Matches($script:htmlCard, 'function progressBarHtml\(')).Count | Should -Be 1
+        $script:htmlCard | Should -Match 'function pkgProgressHtml\(p, isComp\) \{\s*\n\s*var keys = pkgKeys\(p, isComp\);\s*\n\s*return progressBarHtml\('
+    }
+
+    It 'Tracks candidate rows in the shared PROGRESS store under their own RS key namespace' {
+        # Going through the shared store is what gives the tile the same "X / Y done" bar, and
+        # gets demo-mode disable, Export/Import and Reset applied to these rows for free.
+        # Collision-free: every package row key is 'P<phase>|<Action>||<upn>' or 'C|<Action>||<upn>',
+        # so nothing pkgKeyOf builds can start 'RS|'.
+        $script:htmlCard | Should -Match "function rsRowKey\(u\) \{ return 'RS\|' \+ userKeyOf\(u\); \}"
+        $script:htmlCard | Should -Match "function pkgKeyOf\(p, isComp\) \{ return \(isComp \? 'C' : 'P'"
+        $script:htmlCard | Should -Match 'function rsProgKeys\(\)'
+        # the rows really are tickable, under their own attribute (the package path needs a
+        # _modalPkg this view deliberately has none of)
+        $script:rsCardFn | Should -Match 'data-rs-chk="1"'
+        $script:rsCardFn | Should -Match 'progIsDone\(rsRowKey\(u\)\)'
+        $script:htmlCard | Should -Match "closest\('\[data-rs-chk\]'\)"
+        # ... and the header worklist counts them, so ticking a row moves the overall bar
+        $overall = [regex]::Match($script:htmlCard, 'function overallCounts\(\)[\s\S]*?\n\}').Value
+        $overall | Should -Match 'rsProgKeys\(\)'
+        # money is never touched here -- this is a ROW count
+        $overall | Should -Not -Match 'EUR|Savings'
+    }
+
+    It 'Routes the tile click before the package branch, and opens the modal' {
+        # The tile IS a .pkg-card, so the package branch would match it first and read its absent
+        # data-phase as NaN -- opening nothing at all, silently.
+        $script:htmlCard | Should -Match "closest\('\[data-rs\]'\)[\s\S]{0,200}?closest\('\.pkg-card'\)"
+        $script:htmlCard | Should -Match 'if \(rs\) \{ renderRightsizingModal\(\); return; \}'
+        $script:rsCardFn | Should -Match "getElementById\('modal-content'\)\.innerHTML = h"
+        $script:rsCardFn | Should -Match "getElementById\('modal-root'\)\.classList\.add\('open'\)"
+        # It is NOT a package view: Reset/Import must not try to re-render it as one, and the
+        # repaint helper has to answer both views or a bulk change leaves stale ticks on screen.
+        $script:rsCardFn | Should -Match '_modalPkg = null; _modalIsComp = false; _rsModalActive = true;'
+        $script:htmlCard | Should -Match 'function refreshOpenModal\(\)'
+        $script:htmlCard | Should -Match 'if \(_rsModalActive\) \{ renderRightsizingModal\(\); return; \}'
+    }
+
+    It 'Gates the whole surface on a present aggregate with AssessedCount > 0' {
+        # An old CSV pair produces no aggregate at all. Nothing must then render -- and, RC2
+        # class, it must never turn "nothing was assessed" into the cheerful claim that the
+        # estate is already right-sized. One gate, in the shared model, so the tile, its progress
+        # rows and its modal can never disagree about whether there is anything to say.
+        $script:rsCardFn | Should -Match 'Number\(tl\.AssessedCount \|\| 0\)'
+        $script:rsCardFn | Should -Match 'if \(!tl \|\| Number\(tl\.AssessedCount \|\| 0\) <= 0\) \{ return null; \}'
+        $script:rsTile   | Should -Match 'if \(!m\) return'
+        $script:rsCardFn | Should -Not -Match '(?i)already (at or below|right-sized)'
+        $script:rsCardFn | Should -Not -Match '(?i)estate is already'
+    }
+
+    It 'Draws NO tile at all when nobody is moving' {
+        # SHIP POSTURE CHANGE (owner call): the withdrawn card still rendered on a zero-mover run,
+        # stating its summary sentence. A tile saying "nothing to do" in a column of actions is
+        # noise, so there is no tile -- and the counts still reach the reader through the proposal
+        # document, which states them in prose. Gated on BOTH counters, so the mirror case (an
+        # aggregate reporting candidates the cohort was trimmed of) still draws one.
+        $script:rsCardFn | Should -Match 'if \(rsCount <= 0 && rsMovers\.length === 0\) \{ return null; \}'
+    }
+
+    It 'Builds the movers table from the three-axis predicate over the ASSESSED cohort only' {
+        # The mover population is the one MixRows' MoverCount sums to (19 on the reference run).
+        # It is derived here from the SAME three axes the engine moves independently -- partnumber,
+        # ladder tier, Teams position -- via the shared rsIsTargetMove, never from a single flag.
+        $script:rsCardFn | Should -Match 'rsIsTargetMove\(u\)'
+        $script:rsCardFn | Should -BeLike "*Population === 'Assessed'*"
+        $script:rsCardFn | Should -Match 'asArray\(tl\.Users\)'
+        ([regex]::Matches($script:htmlCard, 'function rsIsTargetMove\(')).Count | Should -Be 1
+        # sorted by delta DESCENDING -- biggest candidate first, the opposite of the withdrawn
+        # tab's A->Z browse list, because this table is a shortlist and not a directory
+        $script:rsCardFn | Should -Match 'DeltaBaseAnnualEUR \|\| 0\) - Number\(a\.DeltaBaseAnnualEUR'
+        # index-only row addressing (no user string in an attribute or a handler)
+        $script:rsCardFn | Should -BeLike '*data-tl="'' + i + ''"*'
+        $script:rsCardFn | Should -Match 'class="u-row'
+        # SPLICE PIN (PR #134 class): a table built and never concatenated satisfies every
+        # literal assertion above while rendering nothing at all.
+        $script:rsCardFn | Should -Match "h \+= '</tbody></table></div>'"
+    }
+
+    It 'Heads the movers table as candidate/delta, never as an endorsed target or a rung cost' {
+        $script:rsCardFn | Should -Match '<th>Current base</th>'
+        $script:rsCardFn | Should -Match '<th>Candidate base</th>'
+        $script:rsCardFn | Should -Match '<th class="num">Base delta &#8364;/yr</th>'
+        $script:rsCardFn | Should -Not -Match '<th>Target base</th>'
+        $script:rsCardFn | Should -Not -Match 'Base cost'
+        # the euro cell is the DELTA the move saves, never the rung's cost
+        $script:rsCardFn | Should -Match 'fmtEur\(u\.DeltaBaseAnnualEUR\)'
+        $script:rsCardFn | Should -Not -Match 'TargetAnnualEUR'
+    }
+
+    It 'Chips a row already packaged as "in plan", from Realization -- the field the old chips used' {
+        # Committed = a base move this plan already packages. The chip has to come off the SAME
+        # engine field the withdrawn tab's status chip read, or the card and the footnote below it
+        # would be telling different stories about which rows the plan already covers.
+        $script:rsCardFn | Should -Match "String\(u\.Realization \|\| ''\) === 'Committed'"
+        $script:rsCardFn | Should -Match 'chip-committed'
+        $script:rsCardFn | Should -Match 'in plan'
+        # SPLICE PIN: the chip is concatenated into the row, not merely computed.
+        $script:rsCardFn | Should -Match '\+ rsInPlan \+'
+        # ... and it is NEVER summed client-side into money: Committed is a SLICE-level total in
+        # the aggregate, so a per-user sum of the chipped rows is a different (wrong) number.
+        $script:rsCardFn | Should -Not -Match 'DeltaBaseAnnualEUR;|\+= Number\(u\.DeltaBaseAnnualEUR'
+    }
+
+    It 'Renders friendly license names through a payload-derived lookup, never a hardcoded map' {
+        # The per-user records carry partnumbers (O365_BUSINESS_PREMIUM); MixRows already carry the
+        # friendly name for every rung the aggregate priced. A rung held only by movers is not in
+        # MixRows, so the lookup is TOTAL and falls back to the partnumber -- vaguer, never wrong.
+        $script:rsCardFn | Should -Match 'TargetSkuFriendly'
+        $script:rsCardFn | Should -Match 'rsSkuName\(u\.CurrentBaseSku\)'
+        $script:rsCardFn | Should -Match 'rsSkuName\(u\.TargetBaseSku\)'
+        $script:rsCardFn | Should -Match 'escHtml\(rsSkuName\('
+        # non-vacuity: the payload really carries the friendly name on its mix rows
+        @($script:tlCard.MixRows)[0].PSObject.Properties.Name | Should -Contain 'TargetSkuFriendly'
+    }
+
+    It 'Marks a price-unconfirmed candidate and shows no euro figure for it' {
+        # A PriceGuarded mover is a real candidate whose TARGET rung carries no price row, so the
+        # engine books a delta of zero. Rendered as the bare "0 EUR" every other row uses, that
+        # reads as "this change saves nothing" -- a finding the audit never made. The row states
+        # the move (it is still worth acting on) and says plainly that the money is unknown.
+        # PriceGuardedCount is 0 on the reference run, so this pin -- and its runtime twin in the
+        # node harness -- are the only things standing between the marker and silent rot.
+        $script:rsCardFn | Should -Match 'u\.PriceGuarded'
+        $script:rsCardFn | Should -Match ([regex]::Escape('(price unconfirmed -- no saving booked)'))
+        $script:rsCardFn | Should -Match 'text-muted'
+        # SPLICE PINS (PR #134 class): both halves must be CONCATENATED into the row, not merely
+        # computed -- a marker built into a variable nothing appends renders nothing at all.
+        $script:rsCardFn | Should -Match '\+ rsUnpriced \+'
+        $script:rsCardFn | Should -Match '\+ rsDeltaCell \+'
+        # ... and the money it replaces is a DASH, never an invented figure of any kind
+        $script:rsCardFn | Should -Match ([regex]::Escape("'--'"))
+        $script:rsCardFn | Should -Not -Match '(?i)saves nothing|no saving available'
+    }
+
+    It 'Never calls the correctly-licensed cohort a price inversion' {
+        # A genuine no-change row reaches the clamp with ClampReason 'inversion' BY CONSTRUCTION,
+        # which is a modelling term and not a finding: telling a customer their correctly-licensed
+        # accounts are "price inversions" describes the engine, not their estate. Re-added here
+        # after the fold moved the rendered vocabulary from the tab into this card.
+        $script:rsCardFn | Should -Not -Match '(?i)inversion'
+    }
+
+    It 'States ONE sentence for everyone else, counts read off the aggregate' {
+        # Everything the withdrawn tab spent five paragraphs on -- validated, blocked, dependency-held,
+        # compliance-offset -- collapses into one line. "Held" sums the three non-validated stay
+        # states so the sentence stays true on a tenant where the rarer two are non-zero, and the
+        # states are deliberately NOT enumerated: naming a state with nobody in it is noise, and
+        # naming a held rung "validated" is the misread this wording exists to prevent.
+        $script:rsCardFn | Should -Match 'tl\.CorrectlySizedCount'
+        $script:rsCardFn | Should -Match 'tl\.BlockedCount'
+        $script:rsCardFn | Should -Match 'tl\.DependencyHeldCount'
+        $script:rsCardFn | Should -Match 'tl\.OffsetByComplianceCount'
+        # The DENOMINATOR leads the sentence: "193 validated and 507 held" reads as the whole
+        # picture until the reader notices it is 700 of 719. Naming the assessed population first
+        # makes the shortlist above it proportionate instead of alarming.
+        $script:rsCardFn | Should -Match 'tl\.AssessedCount'
+        $script:rsCardFn | Should -Match ([regex]::Escape("Of ' + rsAssessed + ' assessed user(s), '"))
+        $script:rsCardFn | Should -Match ([regex]::Escape("' are validated correctly licensed and '"))
+        $script:rsCardFn | Should -Match ([regex]::Escape("' were held at their current base'"))
+        # a held rung is never described as one the model validated
+        $script:rsCardFn | Should -Not -Match '(?i)held[^.]{0,40}validated correctly'
+        # SPLICE PIN on the sentence itself
+        $script:rsCardFn | Should -Match '\+ rsHeldNote \+'
+    }
+
+    It 'Keeps the on-premises mailbox clause byte-identical to the docx twin, gated on its count' {
+        # HYBRID. "Held" invites the reader to expect a better re-run; where the mailbox is
+        # on-premises Microsoft 365's usage reports can never see it. Read off the AGGREGATE, never
+        # recounted per-user in the browser, so the dashboard and the proposal print one number.
+        $script:rsCardFn | Should -Match 'tl\.BlockedOnPremMailboxCount'
+        $script:rsCardFn | Should -Not -Match 'MailboxOnPrem'
+        # KEEP IN SYNC with tests/RemediationDoc.Tests.ps1's twin pin -- ONE unbroken literal on
+        # both surfaces, which is what makes a source-level grep able to prove they still agree.
+        $script:rsCardFn | Should -Match ([regex]::Escape('of these user(s) hold their mailbox on-premises, where Microsoft 365 usage reports cannot see email activity -- a re-run will not change that.'))
+        $script:rsCardFn | Should -Match 'rsOnPrem > 0'
+        # non-vacuity from the payload
+        $script:tlCard.PSObject.Properties.Name | Should -Contain 'BlockedOnPremMailboxCount'
+    }
+
+    It 'Prints the do-not-double-count footnote only when the plan already packages some of it' {
+        # The card's headline figure is the WHOLE base opportunity, part of which the remediation
+        # packages above it already book. Without this line a reader adds the two together.
+        # fmtEur on the aggregate's own CommittedAnnualEUR -- never a client-side sum of the
+        # chipped rows, which is a slice-level figure and would disagree.
+        $script:rsCardFn | Should -Match 'tl\.CommittedAnnualEUR'
+        $script:rsCardFn | Should -Match 'fmtEur\(rsCommitted\)'
+        $script:rsCardFn | Should -Match 'if \(rsCommitted > 0\)'
+        $script:rsCardFn | Should -Match ([regex]::Escape('already captured by packages in this plan -- do not count it twice.'))
+        # It qualifies the HEADLINE opportunity, not the chip column. "of the changes above" put it
+        # next to a table whose "in plan" chips are slice-level membership: adding those rows up
+        # gives a different (larger) number than this aggregate figure, and both are correct. The
+        # wording must not invite that subtraction.
+        $script:rsCardFn | Should -Match ([regex]::Escape('of the opportunity above is already captured'))
+        $script:rsCardFn | Should -Not -Match ([regex]::Escape('of the changes above'))
+    }
+
+    It 'Carries the headline count and figure on the heading line' {
+        $script:rsCardFn | Should -Match ([regex]::Escape("' candidate change(s), '"))
+        $script:rsCardFn | Should -Match 'fmtEur\(rsOpp\)'
+        $script:rsCardFn | Should -Match 'tl\.OpportunityAnnualEUR'
+        $script:rsCardFn | Should -Match '(?i)identified'
+    }
+
+    It 'Renders the locked section-3.4 disclaimer verbatim from the payload, adjacent to the money' {
+        # The sentence forbidding these euros from being added to the plan's Optimization Potential
+        # is worthless anywhere but next to the euros. On a card there is nowhere else to put it,
+        # which is half the point of the fold -- but the pin stays, because "adjacent" is a contract.
+        $script:rsCardFn | Should -Match 'escHtml\(tl\.Disclaimer\)'
+        # The window is SOURCE text, so the engineering comments between the two splices count
+        # toward it -- widen it when a comment grows, never when a render block moves in between.
+        # What it is actually pinning is that nothing is EMITTED between the summary sentence, the
+        # footnote and the disclaimer; the two `h +=` sites below are what enforce the order.
+        $script:rsCardFn | Should -Match 'rsHeldNote[\s\S]{0,1400}?tl\.Disclaimer'
+        # authored ONCE, in TargetLicense.psm1 -- never re-declared here
+        $script:rsCardFn | Should -Not -BeLike '*Base-license view only*'
+        # ... and it really is in the payload, verbatim
+        $script:tlCard.Disclaimer | Should -BeLike 'Base-license view only*'
+        # exactly one splice site: a card that printed the paragraph twice reads as a template bug
+        ([regex]::Matches($script:rsCardFn, 'escHtml\(tl\.Disclaimer\)')).Count | Should -Be 1
+    }
+
+    It 'Says so plainly rather than heading an empty table, on the one shape that still opens' {
+        # The zero-mover run no longer draws a tile at all, so this lead is reached only by the
+        # mirror shape -- an aggregate reporting candidates over a cohort that carries none. The
+        # line stays because that shape can still open the modal, and an empty table under a
+        # candidates heading is exactly the confusion this wording exists to prevent.
+        $script:rsCardFn | Should -Match 'No base-license changes identified\.'
+        $script:rsCardFn | Should -Match 'rsMovers\.length'
+    }
+
+    It 'Never claims a per-user shortlist the payload does not carry' {
+        # RC2 class, and the one way this fold could invert a finding: with Users[] absent the
+        # mover ROWS cannot be built, but MixRows still reports candidates. Printing "no changes
+        # identified" there would report a payload gap as a clean bill.
+        $script:rsCardFn | Should -Match 'MoverCount'
+        $script:rsCardFn | Should -Match 'rsMixMovers'
+        $script:rsCardFn | Should -Match 'not carried in the report payload'
+    }
+
+    It 'Heads the modal with the ENGINE mover count whenever the per-user cohort disagrees with it' {
+        # The old line was `rsMovers.length ? rsMovers.length : rsMixMovers` -- a truthiness test,
+        # so ANY non-empty cohort won, including a partial one. Users[] is already trimmed by
+        # population at the payload choke point and could be trimmed further; MixRows' MoverCount
+        # sum is tenant-level and cannot be. Preferring the cohort's length therefore let a trimmed
+        # payload quietly UNDERSTATE the tenant's candidate count in the heading. The table still
+        # renders whatever rows it has -- it is a shortlist, not a directory.
+        $script:rsCardFn | Should -Match 'rsMovers\.length === rsMixMovers'
+        $script:rsCardFn | Should -Not -Match 'rsMovers\.length \? rsMovers\.length :'
+    }
+
+    It 'Leaves the withdrawn tab machinery behind (cohort tiles, mix table, cohort paragraphs, KPI split)' {
+        # Each of these was a distinct block on the old tab. A survivor would put the complexity
+        # the owner rejected straight back on the page. (The tab's per-cohort "candidate tiles"
+        # are not the Phase 2 action tile that replaced the card -- that one is rsTileHtml, and
+        # it is asserted above.)
+        $script:rsCardFn | Should -Not -Match 'Ideal target mix'
+        $script:rsCardFn | Should -Not -Match 'Outside the base view'
+        $script:rsCardFn | Should -Not -Match 'rs-flow'
+        $script:rsCardFn | Should -Not -Match 'class="kpi'
+        $script:rsCardFn | Should -Not -Match 'ExcludedBuckets|NotAssessedBuckets'
+        $script:rsCardFn | Should -Not -Match 'ConsolidationLine|FamilyLine'
+        $script:rsCardFn | Should -Not -Match 'rsBlockCodeProse'
+        $script:htmlCard | Should -Not -Match 'function rsNotAssessedProse'
+        # the per-user evidence view is the ONE thing that survives from the tab, so its mappers
+        # must still be there -- exactly one declaration each, still shared with nothing else
+        foreach ($fn in @('rsTeamsProse', 'rsTierProse', 'rsBlockCodeProse', 'rsBucketChip')) {
+            ([regex]::Matches($script:htmlCard, "function $fn\(")).Count | Should -Be 1 -Because "$fn is still consumed by the per-user evidence modal"
+        }
+    }
+
+    It 'Keeps ship-posture advisory language and stays ASCII (contracts 1.2 / 1.3)' {
+        $script:rsCardFn | Should -Match '(?i)candidate'
+        $script:rsCardFn | Should -Match '(?i)verify'
+        $script:rsCardFn | Should -Match '(?i)Review confidence'
+        $script:rsCardFn | Should -Not -Match '(?i)recommend'
+        $script:rsCardFn | Should -Not -Match '(?i)licence'
+        $script:rsCardFn | Should -Not -Match '(?i)\bdowngrade to\b'
+        $script:rsCardFn | Should -Not -Match '(?i)\byou should\b'
+        $script:rsCardFn | Should -Not -Match '[^\x00-\x7F]'
+    }
+
+    It 'Escapes every payload-derived string these surfaces splice (XSS contract)' {
+        $script:rsCardFn | Should -Match "escHtml\(u\.Name \|\| u\.UPN \|\| ''\)"
+        $script:rsCardFn | Should -Match 'escHtml\(tl\.Disclaimer\)'
+        $script:rsCardFn | Should -Match 'escHtml\(rsSkuName\('
+        # The tile face splices NUMBERS and literals only -- no payload string reaches it, which
+        # is why it carries no escHtml call. Pinned so a later "just add the top SKU name here"
+        # cannot land unescaped in a card that never needed the guard before.
+        $script:rsTile | Should -Not -Match 'Name|UPN|Sku|Disclaimer'
     }
 }
 
@@ -2354,9 +2542,19 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing drill-down runtime (n
             (Get-JsFn $html 'function rsTierProse\([\s\S]*?\n\}' 'rsTierProse'),
             (Get-JsFn $html 'function rsBlockCodeProse\([\s\S]*?\n\}' 'rsBlockCodeProse'),
             (Get-JsFn $html 'function rsIsTargetMove\([\s\S]*?\n\}' 'rsIsTargetMove'),
+            (Get-JsFn $html 'function rsSkuName\([\s\S]*?\n\}' 'rsSkuName'),
             (Get-JsFn $html 'function rsBucketChip\([\s\S]*?\n\}' 'rsBucketChip'),
             (Get-JsFn $html 'function showRightsizingUserModal\([\s\S]*?\n\}' 'showRightsizingUserModal'),
-            (Get-JsFn $html 'function renderRightsizing\(\)[\s\S]*?\n\}' 'renderRightsizing')
+            (Get-JsFn $html 'function progIsDone\([^\n]*' 'progIsDone'),
+            (Get-JsFn $html 'function userKeyOf\([^\n]*' 'userKeyOf'),
+            (Get-JsFn $html 'function rsRowKey\([^\n]*' 'rsRowKey'),
+            (Get-JsFn $html 'function rsProgKeys\(\)[\s\S]*?\n\}' 'rsProgKeys'),
+            (Get-JsFn $html 'function rsUpdateModalProgress\(\)[\s\S]*?\n\}' 'rsUpdateModalProgress'),
+            (Get-JsFn $html 'function rsModel\(\)[\s\S]*?\n\}' 'rsModel'),
+            (Get-JsFn $html 'function rsTileHtml\([\s\S]*?\n\}' 'rsTileHtml'),
+            (Get-JsFn $html 'function progressBarHtml\([\s\S]*?\n\}' 'progressBarHtml'),
+            (Get-JsFn $html 'function progCount\([^\n]*' 'progCount'),
+            (Get-JsFn $html 'function renderRightsizingModal\(\)[\s\S]*?\n\}' 'renderRightsizingModal')
         ) -join "`n`n"
 
         function script:New-TlUser {
@@ -2376,7 +2574,13 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing drill-down runtime (n
             return $u
         }
 
-        # Sorted A->Z by name at render time, so the data-tl indices are 0..4 in this order.
+        # Declaration order matters twice over. The CARD renders movers only, sorted by delta
+        # DESCENDING, so its data-tl indices are Aaa(290.4), Bbb(24), then the three zero-delta
+        # axis probes in declaration order. The MODAL harness below overrides _rsUsers with the
+        # whole assessed cohort in THIS order, so modal indices 0..4 are Aaa/Bbb/Ccc/Ddd/Eee --
+        # which is how the chip vocabulary stays proved over states the card itself never routes
+        # to (blocked, validated, dependency-held all stand still on all three axes by
+        # construction, so they are not candidates and do not appear in the shortlist).
         $script:tlUsers = @(
             (New-TlUser @{ Name = 'Aaa Committed'; UPN = 'aaa@contoso.com'
                            TargetBaseSku = 'STANDARDPACK'; TargetTier = 'E1'
@@ -2414,51 +2618,109 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing drill-down runtime (n
             (New-TlUser @{ Name = 'Zzz NotAssessed'; UPN = 'zzz@contoso.com'; Population = 'NotAssessed' })
         )
 
-        # $UsersOverride / $BlockedCountOverride drive the item-1 blocked-cause cohorts (a cohort
-        # whose only cause is a data gap must not be told it tripped a safety floor), and
-        # -EmptyUsers produces the shape the m5 branch distinguishes from an ABSENT key: Users
-        # present, cohort genuinely empty. Every one of those is a payload the aggregate fixtures
-        # cannot produce, which is why they are built here rather than from a CSV.
+        # PriceGuarded is the one non-moving-money state that IS a reachable mover: the target rung
+        # is real, its price row is not, so the engine books a delta of zero on a row that genuinely
+        # changes. It is added under its own switch rather than to the cohort above, because every
+        # count in the Describe's other tests is pinned against that cohort's exact shape.
+        $script:tlUserPriceGuarded = (New-TlUser @{
+            Name = 'Iii PriceGuarded'; UPN = 'iii@contoso.com'
+            TargetBaseSku = 'Office_365_E1_EEA_(no_Teams)'; TargetTier = 'E1'; TargetTeams = 'NoTeams'
+            TargetStack = @('Office_365_E1_EEA_(no_Teams)', 'VISIOCLIENT')
+            DeltaBaseAnnualEUR = 0; PriceGuarded = $true; Realization = 'Additional'; Confidence = 'Review'
+            Evidence = 'A lower base fits the measured usage -- the target rung carries no price row, so no saving is booked.' })
+
+        # -EmptyUsers produces the shape this surface must not misreport: Users PRESENT and empty
+        # while MixRows still says candidates exist. -NoAssessed drives the shared gate (an
+        # aggregate with nothing assessed draws nothing at all). -NoMovers drives the OTHER
+        # no-draw case, the one the tile fold introduced: a real assessed population in which
+        # nobody is a candidate. All three are payloads the CSV fixtures cannot produce, which is
+        # why they are built here.
         function script:New-TlPayload {
-            param([bool]$WithUsers, $UsersOverride, $BlockedCountOverride, [switch]$EmptyUsers)
+            param([bool]$WithUsers, [switch]$EmptyUsers, [switch]$NoAssessed, [switch]$NoOnPrem,
+                  [switch]$NoCommitted, [switch]$PriceGuardedMover, [switch]$PartialCohort, [switch]$NoMovers)
             $tl = [ordered]@{
-                MoneyBasis = 'BaseLicenseOnly'; AssessedCount = 5; ExcludedCount = 0; NotAssessedCount = 1
+                MoneyBasis = 'BaseLicenseOnly'; AssessedCount = 8; ExcludedCount = 0; NotAssessedCount = 1
                 CurrentBaseAnnualEUR = 1000; TargetBaseAnnualEUR = 686; OpportunityAnnualEUR = 314
                 CommittedAnnualEUR = 290; AdditionalAnnualEUR = 24
                 CorrectlySizedCount = 1; PriceGuardedCount = 0; BlockedCount = 1; OffsetByComplianceCount = 0
+                DependencyHeldCount = 1; BlockedOnPremMailboxCount = 1
                 MixRows = @(@{ TargetSku = 'STANDARDPACK'; TargetSkuFriendly = 'Office 365 E1'
                                TeamsPosition = 'WithTeams'; Tier = 'E1'; Family = 'Enterprise'
-                               UserCount = 1; MoverCount = 1; TargetAnnualEUR = 104; DeltaAnnualEUR = 314
+                               UserCount = 1; MoverCount = 5; TargetAnnualEUR = 104; DeltaAnnualEUR = 314
                                PriceUnconfirmed = $false })
                 ExcludedBuckets = @(); NotAssessedBuckets = @()
                 ConsolidationLine = ''; FamilyLine = ''; Disclaimer = 'Base license only.'
             }
-            if ($null -ne $BlockedCountOverride) { $tl['BlockedCount'] = [int]$BlockedCountOverride }
+            if ($NoAssessed)  { $tl['AssessedCount'] = 0 }
+            if ($NoOnPrem)    { $tl['BlockedOnPremMailboxCount'] = 0 }
+            if ($NoCommitted) { $tl['CommittedAnnualEUR'] = 0 }
+            # A SIXTH mover, so the engine's own MoverCount agrees with the cohort and the heading
+            # count is not what this shape is testing.
+            if ($PriceGuardedMover) {
+                $tl['AssessedCount'] = 9; $tl['PriceGuardedCount'] = 1
+                @($tl['MixRows'])[0]['MoverCount'] = 6
+            }
+            # The DISAGREEMENT shape: the aggregate reports nine candidates, the cohort carries the
+            # five it was trimmed to. Nothing else changes.
+            if ($PartialCohort) { @($tl['MixRows'])[0]['MoverCount'] = 9 }
+            # ZERO CANDIDATES on both counters -- a genuinely assessed population where the model
+            # moved nobody. Money and the validated/held counts stay real, so this is not the
+            # empty-aggregate gate wearing a different hat.
+            if ($NoMovers) { @($tl['MixRows'])[0]['MoverCount'] = 0 }
             if ($WithUsers) {
-                if ($EmptyUsers)                    { $tl['Users'] = @() }
-                elseif ($null -ne $UsersOverride)   { $tl['Users'] = @($UsersOverride) }
-                else                                { $tl['Users'] = $script:tlUsers }
+                if ($EmptyUsers) { $tl['Users'] = @() }
+                elseif ($PriceGuardedMover) { $tl['Users'] = @($script:tlUsers) + @($script:tlUserPriceGuarded) }
+                else { $tl['Users'] = $script:tlUsers }
             }
             return (ConvertTo-Json @{ TargetLicense = $tl } -Depth 8 -Compress)
         }
 
         # Runs the lifted functions in node with a stub DOM; returns the mounted innerHTML of
-        # the panel plus one modal per requested index, split on unmistakable markers.
+        # the card plus one modal per requested index, split on unmistakable markers.
+        #
+        # -ModalOverAllStates replaces _rsUsers with the WHOLE assessed cohort before opening the
+        # modals. That is deliberate and it is documented rather than hidden: since the card fold
+        # the shortlist carries movers only, so the blocked / validated / dependency-held arms of
+        # rsBucketChip are no longer reachable from a click. The blocked, validated, dependency-held
+        # AND 'not cost-effective' (compliance-offset) arms all describe rows that stand still on
+        # all three axes by construction, so none of them can be on a movers-only shortlist. They
+        # are still exercised here because the chip is TOTAL by contract, and a total function whose
+        # arms are never run is one that rots -- the price-unconfirmed arm IS reachable (its row
+        # moves; only its price is unknown), and the ordering guarantee (a refusal to advise must
+        # never surface as 'validated') has to keep working if the model ever routes one of the
+        # click-unreachable states into a candidate.
         function script:Invoke-RsHarness {
-            param([bool]$WithUsers, [int[]]$ModalIndexes = @(), $UsersOverride, $BlockedCountOverride, [switch]$EmptyUsers)
-            $payloadJson = New-TlPayload -WithUsers $WithUsers -UsersOverride $UsersOverride `
-                                         -BlockedCountOverride $BlockedCountOverride -EmptyUsers:$EmptyUsers
+            param([bool]$WithUsers, [int[]]$ModalIndexes = @(), [switch]$EmptyUsers,
+                  [switch]$NoAssessed, [switch]$NoOnPrem, [switch]$NoCommitted, [switch]$ModalOverAllStates,
+                  [switch]$PriceGuardedMover, [switch]$PartialCohort, [switch]$NoMovers)
+            $payloadJson = New-TlPayload -WithUsers $WithUsers -EmptyUsers:$EmptyUsers `
+                                         -NoAssessed:$NoAssessed -NoOnPrem:$NoOnPrem -NoCommitted:$NoCommitted `
+                                         -PriceGuardedMover:$PriceGuardedMover -PartialCohort:$PartialCohort `
+                                         -NoMovers:$NoMovers
+            # The 'PANEL' marker still names the candidates surface -- since the tile fold that
+            # surface is the modal the tile opens, so the harness renders it and reads
+            # #modal-content. The TILE face is captured alongside it under its own marker: it is
+            # the only place the money-integrity contract (Additional on the face, never the
+            # opportunity) can be checked against real numbers.
             $js = @"
 var __el = {};
-function __get(id) { if (!__el[id]) { __el[id] = { innerHTML: '', classList: { add: function(){}, remove: function(){} } }; } return __el[id]; }
+function __get(id) { if (!__el[id]) { __el[id] = { innerHTML: '', className: '', classList: { add: function(){}, remove: function(){} } }; } return __el[id]; }
 var document = { getElementById: __get };
 var _rsUsers = [];
+var _rsFriendly = {};
+var _rsModalActive = false, _modalPkg = null, _modalIsComp = false;
+var PROGRESS = {};
 $fns
 var REMPLAN = $payloadJson;
-renderRightsizing();
+console.log('%%TILE%%');
+console.log(rsTileHtml(rsModel()) || '');
+renderRightsizingModal();
 console.log('%%PANEL%%');
-console.log(__get('rightsizing').innerHTML);
+console.log(__get('modal-content').innerHTML);
 "@
+            if ($ModalOverAllStates) {
+                $js += "_rsUsers = REMPLAN.TargetLicense.Users.filter(function(u) { return u && u.Population === 'Assessed'; });`n"
+            }
             foreach ($i in $ModalIndexes) {
                 $js += "console.log('%%MODAL$i%%');`nshowRightsizingUserModal($i);`nconsole.log(__get('modal-content').innerHTML);`n"
             }
@@ -2471,91 +2733,168 @@ console.log(__get('rightsizing').innerHTML);
                 Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue
             }
             $out = @{}
-            $parts = [regex]::Split($raw, '%%(PANEL|MODAL\d+)%%')
+            $parts = [regex]::Split($raw, '%%(TILE|PANEL|MODAL\d+)%%')
             for ($i = 1; $i -lt $parts.Count; $i += 2) { $out[$parts[$i]] = $parts[$i + 1] }
             return $out
         }
 
-        $script:rsRt = Invoke-RsHarness -WithUsers $true -ModalIndexes @(0, 1, 2, 3, 4)
+        # The card as it ships: movers only, delta-descending, modals opened from its own rows.
+        $script:rsRt = Invoke-RsHarness -WithUsers $true -ModalIndexes @(0, 1, 2)
+        # Same payload, modals opened over EVERY assessed state (see the switch's comment).
+        $script:rsRtAll = Invoke-RsHarness -WithUsers $true -ModalIndexes @(0, 1, 2, 3, 4) -ModalOverAllStates
+        # Users ABSENT and Users PRESENT-but-empty: both leave the shortlist unbuildable while the
+        # aggregate still reports candidates, and the card must state the count either way rather
+        # than report a payload gap as "no changes identified".
         $script:rsRtEmpty = Invoke-RsHarness -WithUsers $false
-        # Users PRESENT, cohort genuinely EMPTY -- the other half of the m5 branch, which had no
-        # runtime coverage at all and whose source pin matched a substring the renderer contains
-        # for unrelated reasons.
         $script:rsRtEmptyCohort = Invoke-RsHarness -WithUsers $true -EmptyUsers
-
-        # ---- item-1 blocked-cause cohorts ------------------------------------------------------
-        # A cohort whose ONLY cause is the RC2 data gap. The pre-fix line told all of these
-        # accounts a safety floor had withheld a "usage-supported lower rung" -- two false claims
-        # in one sentence, since the usage the target depends on is exactly what was not measured.
-        $script:tlUnmeasuredOnly = @(
-            (New-TlUser @{ Name = 'Aaa Unmeasured'; UPN = 'aaa@contoso.com'; Blocked = $true
-                           BlockCodes = @('UNMEASURED_SOURCE'); FloorTier = 'E3'; Confidence = 'Review' })
-            (New-TlUser @{ Name = 'Bbb Unmeasured'; UPN = 'bbb@contoso.com'; Blocked = $true
-                           BlockCodes = @('UNMEASURED_SOURCE', 'TEAMS_DESKTOP_CLIENT'); FloorTier = 'E3'; Confidence = 'Review' })
-        )
-        # Both causes present, INCLUDING a row that carries both at once -- the bucket that must be
-        # stated exactly once rather than counted under each cause it satisfies.
-        $script:tlMixedCause = @(
-            (New-TlUser @{ Name = 'Aaa Unmeasured'; UPN = 'aaa@contoso.com'; Blocked = $true
-                           BlockCodes = @('UNMEASURED_SOURCE'); FloorTier = 'E3'; Confidence = 'Review' })
-            (New-TlUser @{ Name = 'Bbb Floor'; UPN = 'bbb@contoso.com'; Blocked = $true
-                           BlockCodes = @('HOLD_OR_ARCHIVE'); FloorTier = 'E3'; Confidence = 'Review' })
-            (New-TlUser @{ Name = 'Ccc Both'; UPN = 'ccc@contoso.com'; Blocked = $true
-                           BlockCodes = @('UNMEASURED_SOURCE', 'MAILBOX_QUOTA'); FloorTier = 'E3'; Confidence = 'Review' })
-        )
-        $script:rsRtUnmeasured = Invoke-RsHarness -WithUsers $true -UsersOverride $script:tlUnmeasuredOnly -BlockedCountOverride 2
-        $script:rsRtMixedCause = Invoke-RsHarness -WithUsers $true -UsersOverride $script:tlMixedCause -BlockedCountOverride 3
+        # The gate: nothing assessed -> nothing at all.
+        $script:rsRtNoAssessed = Invoke-RsHarness -WithUsers $true -NoAssessed
+        # An assessed population in which NOBODY moves -> no tile either (the fold's ship-posture
+        # change: a "nothing to do" tile in a column of actions is noise).
+        $script:rsRtNoMovers = Invoke-RsHarness -WithUsers $false -NoMovers
+        # The two gated clauses, switched off: no on-premises mailboxes, nothing already packaged.
+        $script:rsRtPlain = Invoke-RsHarness -WithUsers $true -NoOnPrem -NoCommitted
+        # A sixth mover whose TARGET rung has no price row: a real change, an unknown amount.
+        # PriceGuardedCount is 0 on the reference run, so this synthetic shape is the only place
+        # the marker is ever rendered -- and it opens its own modal, since the row is clickable.
+        $script:rsRtPriceGuarded = Invoke-RsHarness -WithUsers $true -PriceGuardedMover -ModalIndexes @(5)
+        # Cohort SMALLER than the aggregate's own candidate count: the heading must report the
+        # engine's figure, the table the rows it actually has.
+        $script:rsRtPartial = Invoke-RsHarness -WithUsers $true -PartialCohort
     }
 
-    It 'Renders one row per ASSESSED user, sorted, index-addressed, and drops every other population' {
+    It 'Shortlists the MOVERS only, biggest delta first, and drops every stayer and every other population' {
         $panel = $script:rsRt['PANEL']
-        $panel | Should -BeLike '*Per-user targets*'
-        ([regex]::Matches($panel, 'data-tl="')).Count | Should -Be 8
+        # Five movers of eight assessed rows: one per axis in isolation (Teams-only, tier-only,
+        # partnumber-only) plus the two multi-axis ones. A rsIsTargetMove() narrowed to any SUBSET
+        # of the three axes moves this count, which is the whole reason the axis probes exist.
+        ([regex]::Matches($panel, 'data-tl="')).Count | Should -Be 5
         $panel | Should -BeLike '*Aaa Committed*'
-        $panel | Should -BeLike '*Eee Disclosed*'
+        $panel | Should -BeLike '*Bbb Additional*'
+        $panel | Should -BeLike '*Fff TeamsAxis*'
+        $panel | Should -BeLike '*Ggg TierAxis*'
+        $panel | Should -BeLike '*Hhh SkuAxis*'
+        # The three stayers are NOT on the shortlist -- they are covered by the summary sentence.
+        # The withdrawn tab listed them under a "(held at current)" qualifier; a shortlist of
+        # candidate changes that includes rows making no change is exactly the confusion the fold
+        # was called for.
+        $panel | Should -Not -BeLike '*Ccc Held*'
+        $panel | Should -Not -BeLike '*Ddd Validated*'
+        $panel | Should -Not -BeLike '*Eee Disclosed*'
         $panel | Should -Not -BeLike '*Zzz NotAssessed*'
-        # A->Z, so data-tl indices line up with the modal lookups asserted below
-        $panel.IndexOf('Aaa Committed') | Should -BeLessThan $panel.IndexOf('Eee Disclosed')
+        $panel | Should -Not -BeLike '*held at current*'
+        # DELTA-DESCENDING: 290.4 then 24 then the zero-delta probes. Sorted ascending (or left
+        # in payload order) this assertion inverts.
         $panel | Should -Match 'data-tl="0"[\s\S]{0,400}Aaa Committed'
+        $panel.IndexOf('Aaa Committed') | Should -BeLessThan $panel.IndexOf('Bbb Additional')
+        $panel.IndexOf('Bbb Additional') | Should -BeLessThan $panel.IndexOf('Fff TeamsAxis')
     }
 
-    It 'Marks only the non-movers as held at current, and chips each state distinctly' {
+    It 'Chips only the already-packaged rows as in plan, and never sums their euros' {
         $panel = $script:rsRt['PANEL']
-        # Five movers carry no qualifier -- one per axis in isolation (Teams-only, tier-only,
-        # partnumber-only) plus the two multi-axis ones -- and exactly the three genuine non-movers
-        # do. A rsIsTargetMove() narrowed to any SUBSET of the three axes moves this count.
-        ([regex]::Matches($panel, 'held at current')).Count | Should -Be 3
-        $panel | Should -BeLike '*chip-committed*'
-        $panel | Should -BeLike '*chip-additional*'
-        $panel | Should -BeLike '*chip-validated*'
-        $panel | Should -BeLike '*chip-blocked*'
-        # the dependency-held row is its own chip, and is NOT the validated one
-        $panel | Should -BeLike '*held by dependency*'
-        $panel | Should -Match 'Eee Disclosed[\s\S]{0,400}?held by dependency'
-        $panel | Should -Not -Match 'Eee Disclosed[\s\S]{0,400}?>validated<'
+        # ONE Committed row in the fixture, so exactly one chip. Every other mover is Additional
+        # (or None) and carries a blank cell -- an "in plan" chip on an unpackaged candidate would
+        # tell a reader the plan already books euros it does not.
+        ([regex]::Matches($panel, 'chip-committed')).Count | Should -Be 1
+        $panel | Should -Match 'Aaa Committed[\s\S]{0,400}?in plan'
+        $panel | Should -Not -Match 'Bbb Additional[\s\S]{0,300}?in plan'
+        # The footnote's figure is the AGGREGATE's Committed total (290), not a sum over the
+        # chipped rows -- which on this fixture would also be 290, so the real discriminator is
+        # the reference-run case where the two genuinely differ (slice-level vs user-level).
+        $panel | Should -Match 'already captured by packages in this plan -- do not count it twice\.'
+        $panel | Should -Match '290[\s\S]{0,80}?already captured by packages'
+    }
+
+    It 'States the headline count and figure, and the one sentence for everyone else' {
+        $panel = $script:rsRt['PANEL']
+        $panel | Should -Match '5 candidate change\(s\), 314 &#8364;/yr identified'
+        $panel | Should -Match 'Base-license fit check -- candidate changes at Review confidence'
+        # validated = 1, held = Blocked 1 + DependencyHeld 1 + Offset 0 = 2. The three stay states
+        # are summed, never enumerated, and a held row is never called validated.
+        $panel | Should -Match 'Of 8 assessed user\(s\), 1 are validated correctly licensed and 2 were held at their current base'
+        # the on-premises clause, gated on its own aggregate count
+        $panel | Should -Match '1 of these user\(s\) hold their mailbox on-premises, where Microsoft 365 usage reports cannot see email activity -- a re-run will not change that\.'
+        # the locked disclaimer closes the card
+        $panel | Should -BeLike '*Base license only.*'
+        # ... and none of the withdrawn tab's machinery came back
+        $panel | Should -Not -BeLike '*Ideal target mix*'
+        $panel | Should -Not -BeLike '*Outside the base view*'
+        $panel | Should -Not -BeLike '*Per-user targets*'
+        $panel | Should -Not -BeLike '*Base cost*'
+    }
+
+    It 'Drops the on-premises clause and the footnote when their counts are zero' {
+        # Both are GATED, and a gate that never closes is not a gate. A cohort with no
+        # on-premises mailbox must not read a sentence about one, and a plan that packages none
+        # of these changes must not be told not to count them twice.
+        $plain = $script:rsRtPlain['PANEL']
+        $plain | Should -Match 'Of 8 assessed user\(s\), 1 are validated correctly licensed and 2 were held at their current base\.'
+        $plain | Should -Not -Match '(?i)on-premises'
+        $plain | Should -Not -Match '(?i)do not count it twice'
+        # positive control: the same renderer DID print both on the default payload
+        $script:rsRt['PANEL'] | Should -Match '(?i)on-premises'
+        $script:rsRt['PANEL'] | Should -Match '(?i)do not count it twice'
+    }
+
+    It 'Renders no tile and no modal at all when nothing was assessed' {
+        # The gate. An empty aggregate is a measurement fact, not a clean bill -- so nothing is
+        # said rather than something cheerful, and it must not throw on the way. Both surfaces
+        # are checked: the tile is what a reader would see, the modal what a stale click opens.
+        $script:rsRtNoAssessed['TILE'].Trim()  | Should -BeNullOrEmpty
+        $script:rsRtNoAssessed['PANEL'].Trim() | Should -BeNullOrEmpty
+    }
+
+    It 'Draws no tile when a real assessed population produces no candidate' {
+        # SHIP-POSTURE CHANGE the tile fold introduced, and the one state that separates it from
+        # the empty-aggregate gate: 8 assessed users, real money on the aggregate, and nobody
+        # moving. The withdrawn card still rendered here, stating "No base-license changes
+        # identified"; a tile saying that in a column of actions is noise, so there is none. The
+        # counts still reach the reader through the proposal document.
+        $script:rsRtNoMovers['TILE'].Trim()  | Should -BeNullOrEmpty
+        $script:rsRtNoMovers['PANEL'].Trim() | Should -BeNullOrEmpty
+    }
+
+    It 'States Additional on the tile face and never the whole opportunity (money integrity)' {
+        # THE CONTRACT THE TILE EXISTS UNDER, checked against real numbers rather than source.
+        # This payload's Opportunity is 314 and its Committed 290, so a face quoting the
+        # opportunity would show 314 where the honest figure is 24 -- and it would sit in a
+        # column whose packages already book the 290.
+        $tile = $script:rsRt['TILE']
+        $tile | Should -Match 'class="pkg-card rs-tile"'
+        $tile | Should -Match '<div class="pkg-amount">24 &#8364;/yr</div>'
+        $tile | Should -Match 'beyond the packaged actions'
+        $tile | Should -Not -Match '>314 |>290 '
+        # face chips + the shared progress bar, all from the same numbers the modal uses
+        $tile | Should -Match '5 candidate change\(s\)'
+        $tile | Should -Match 'confidence: Review'
+        $tile | Should -Match '0 / 5 done'
+        # ... and the modal is where the FULL opportunity is stated, beside its footnote
+        $script:rsRt['PANEL'] | Should -Match '314 &#8364;/yr identified'
     }
 
     It 'Opens a per-user modal with the current stack, target stack, delta and prose ladder move' {
         $m0 = $script:rsRt['MODAL0']
         $m0 | Should -BeLike '*Aaa Committed*'
         $m0 | Should -BeLike '*SPE_E3 + VISIOCLIENT*'
-        $m0 | Should -BeLike '*STANDARDPACK + VISIOCLIENT*'
+        # the target rung resolves to its friendly name (STANDARDPACK is in this fixture's MixRows);
+        # SPE_E3 and VISIOCLIENT are not, so the TOTAL lookup returns them unchanged
+        $m0 | Should -BeLike '*Office 365 E1 + VISIOCLIENT*'
         $m0 | Should -BeLike '*290*'
         $m0 | Should -BeLike '*E3 to E1*'
         $m0 | Should -BeLike '*confidence: Medium*'
         $m0 | Should -BeLike '*base move this plan already packages*'
-        # the held row states its own status and borrows neither money note
-        $script:rsRt['MODAL2'] | Should -Not -BeLike '*already packages*'
-        $script:rsRt['MODAL2'] | Should -Not -BeLike '*beyond the plan packages*'
         # raw ladder / Teams tokens never reach the page
         $m0 | Should -Not -Match 'WithTeams|NoTeams'
         # a Teams-axis move renders as prose on the row that has one
         $script:rsRt['MODAL1'] | Should -BeLike '*without Teams*'
         $script:rsRt['MODAL1'] | Should -Not -Match 'WithTeams|NoTeams'
+        # ... and the modal really is reachable from the CARD's own indices, not only from the
+        # all-states override below: index 2 here is the first zero-delta axis probe.
+        $script:rsRt['MODAL2'] | Should -BeLike '*Fff TeamsAxis*'
     }
 
     It 'Holds a blocked row visibly: chip, EVERY firing code as prose, and the lowest supported base' {
-        $m2 = $script:rsRt['MODAL2']
+        $m2 = $script:rsRtAll['MODAL2']
         $m2 | Should -BeLike '*held for review*'
         $m2 | Should -BeLike '*Held by*'
         # EVERY firing code, each rendered through rsBlockCodeProse. This row carries two, so the
@@ -2572,7 +2911,7 @@ console.log(__get('rightsizing').innerHTML);
     It 'Suppresses the Review marker where nothing moves, and never calls an empty code list a clean bill' {
         # THE T3-26 GATE. True A2 shape: DependencyHeld, Review = true, codes non-empty, target ==
         # current on all three axes. It must read as its own state -- not validated, not a to-do.
-        $m4 = $script:rsRt['MODAL4']
+        $m4 = $script:rsRtAll['MODAL4']
         $m4 | Should -BeLike '*held by dependency*'
         $m4 | Should -Not -BeLike '*validated*'
         $m4 | Should -Not -BeLike '*confidence: Review*'
@@ -2589,88 +2928,85 @@ console.log(__get('rightsizing').innerHTML);
         $m4 | Should -Not -BeLike '*already packages*'
         $m4 | Should -Not -BeLike '*beyond the plan packages*'
         # the validated row has NO codes: the section is absent, never "no risks"
-        $m3 = $script:rsRt['MODAL3']
+        $m3 = $script:rsRtAll['MODAL3']
         $m3 | Should -BeLike '*validated*'
         $m3 | Should -BeLike '*confidence: High*'
         $m3 | Should -Not -BeLike '*Held by*'
         $m3 | Should -Not -BeLike '*Noted*'
         $m3 | Should -Not -Match '(?i)no (known )?(risks|blockers|issues)'
         # ... and the blocked row's Review marker IS suppressed too (its chip already says held)
-        $script:rsRt['MODAL2'] | Should -Not -BeLike '*confidence: Review*'
+        $script:rsRtAll['MODAL2'] | Should -Not -BeLike '*confidence: Review*'
+        # the held row states its own status and borrows neither money note
+        $script:rsRtAll['MODAL2'] | Should -Not -BeLike '*already packages*'
+        $script:rsRtAll['MODAL2'] | Should -Not -BeLike '*beyond the plan packages*'
     }
 
-    It 'Falls back to an honest advisory line when the payload carries no Users' {
-        # A shape this script no longer emits (Task 27 wired the cohort into both files), kept
-        # because the renderer must answer a cohort-less payload with a statement rather than
-        # with silence -- and because the two facts it distinguishes (key absent vs cohort
-        # empty) are still two different facts.
-        $panel = $script:rsRtEmpty['PANEL']
-        $panel | Should -BeLike '*Per-user targets*'
-        $panel | Should -BeLike '*not carried in the report payload*'
-        $panel | Should -Not -BeLike '*data-tl=*'
-        # the aggregate above it still renders in full -- the table-less panel is not a dead one
-        $panel | Should -BeLike '*Ideal target mix*'
-        $panel | Should -BeLike '*Base license only.*'
+    It 'Never reports an unbuildable shortlist as "no changes identified" (RC2 inversion)' {
+        # THE ONE WAY THIS FOLD COULD INVERT A FINDING. With Users[] absent -- or present and
+        # empty -- the per-user rows cannot be built, but the aggregate's MixRows still reports
+        # five candidates. A card that fell through to its zero-mover lead would tell the customer
+        # their estate needs no base change, on the strength of a payload gap.
+        foreach ($panel in @($script:rsRtEmpty['PANEL'], $script:rsRtEmptyCohort['PANEL'])) {
+            $panel | Should -Match '5 candidate change\(s\), 314 &#8364;/yr identified'
+            $panel | Should -BeLike '*not carried in the report payload*'
+            $panel | Should -Not -BeLike '*No base-license changes identified*'
+            $panel | Should -Not -BeLike '*data-tl=*'
+            # the rest of the card still renders -- a table-less card is not a dead one
+            $panel | Should -Match 'Of 8 assessed user\(s\), 1 are validated correctly licensed and 2 were held at their current base'
+            $panel | Should -BeLike '*Base license only.*'
+        }
     }
 
-    It 'Tells a PRESENT-but-empty cohort apart from an ABSENT one at runtime (m5)' {
-        # The m5 branch's whole job is that these two payloads produce DIFFERENT sentences, and
-        # until now only one of them was ever executed -- the source pin for the other matched
-        # 'tl.Users', a substring the renderer contains for unrelated reasons, so a renderer that
-        # collapsed both facts into one sentence would still have passed.
-        $panel = $script:rsRtEmptyCohort['PANEL']
-        $panel | Should -BeLike '*Per-user targets*'
-        $panel | Should -BeLike '*No assessed account reached the per-user view this run*'
-        $panel | Should -Not -BeLike '*not carried in the report payload*' -Because 'the key IS present -- claiming otherwise reports a real empty cohort as a payload gap'
-        $panel | Should -Not -BeLike '*data-tl=*'
-        # ... and the ABSENT payload says the opposite thing, on the same renderer.
-        $script:rsRtEmpty['PANEL'] | Should -Not -BeLike '*No assessed account reached the per-user view this run*'
+    It 'Marks a price-unconfirmed mover and renders a dash where its euro figure would go' {
+        # THE LATENT ROW. The engine books DeltaBaseAnnualEUR = 0 when the target rung carries no
+        # price row -- the move is real, the amount is unknown. Rendered through the same fmtEur
+        # every other row uses, that arrives as "0 EUR": a confident statement that this change is
+        # worth nothing, which is the opposite of what the model recorded.
+        $panel = $script:rsRtPriceGuarded['PANEL']
+        # Bounded at BOTH ends. The price-guarded row is last in delta order, so a segment left
+        # open at the tail runs on into the summary sentence and the footnote -- whose "290
+        # &#8364;/yr" contains the very substring this test bans.
+        $row = @([regex]::Split($panel, '<tr ') |
+                 Where-Object { $_ -like '*Iii PriceGuarded*' } |
+                 ForEach-Object { ($_ -split '</tr>')[0] })
+        $row.Count | Should -Be 1 -Because 'the price-guarded candidate is on the shortlist like any other mover'
+        $row[0] | Should -Match ([regex]::Escape('(price unconfirmed -- no saving booked)'))
+        $row[0] | Should -Match '<td class="num">--</td>'
+        # the money claim this replaces, scoped to THIS row (the zero-delta axis probes legitimately
+        # print "0 &#8364;" -- their targets ARE priced, and zero is what the engine measured)
+        $row[0] | Should -Not -Match '0 &#8364;'
+        # positive control: an ordinary mover on the same render still carries its euro figure
+        $panel | Should -Match '290[\s\S]{0,40}?&#8364;'
+        ([regex]::Matches($panel, ([regex]::Escape('(price unconfirmed')))).Count | Should -Be 1
+        # ... and the drill-down agrees with the row: its chip is the price-unconfirmed one
+        $script:rsRtPriceGuarded['MODAL5'] | Should -BeLike '*Iii PriceGuarded*'
+        $script:rsRtPriceGuarded['MODAL5'] | Should -BeLike '*price unconfirmed*'
     }
 
-    It 'Names ONLY the causes the held cohort actually contains -- never a floor nobody tripped (item 1)' {
-        # THE DEFECT, measured on the reference run: BlockCodes split 504 UNMEASURED_SOURCE /
-        # 1 HOLD_OR_ARCHIVE / 0 MAILBOX_QUOTA, under a sentence that named "a litigation hold, an
-        # active archive or a mailbox-size floor" as the reason for all 505 -- and called the
-        # withheld rung "usage-supported" for the 504 whose usage is precisely what went unmeasured.
-        $panel = $script:rsRtUnmeasured['PANEL']
-        $panel | Should -Match '2 assessed user\(s\) were held at the base they hold today'
-        $panel | Should -Match '2 because the usage data the lower base depends on was not measured this run'
-        # The three floor causes have ZERO members in this cohort, so none of them may be named.
-        $panel | Should -Not -Match '(?i)litigation hold'
-        $panel | Should -Not -Match '(?i)active archive'
-        $panel | Should -Not -Match '(?i)larger than the lower base'
-        $panel | Should -Not -Match '(?i)safety floor'
-        # ... and the inverted claim is gone with it.
-        $panel | Should -Not -Match '(?i)usage-supported'
-        # Raw tokens never reach the page, here or anywhere.
-        $panel | Should -Not -Match 'UNMEASURED_SOURCE|HOLD_OR_ARCHIVE|MAILBOX_QUOTA|TEAMS_DESKTOP_CLIENT'
+    It 'Heads the card with the ENGINE count when the per-user cohort is only part of it' {
+        # Users[] is trimmed by population at the payload choke point, and could be trimmed further;
+        # MixRows is tenant-level and cannot be. The heading therefore reports the engine figure
+        # whenever the two disagree -- the old truthiness test took the cohort's length and quietly
+        # understated the count. The table is unchanged: a shortlist showing the five rows it has,
+        # under a heading that admits there are nine.
+        $panel = $script:rsRtPartial['PANEL']
+        $panel | Should -Match '9 candidate change\(s\), 314 &#8364;/yr identified'
+        ([regex]::Matches($panel, 'data-tl="')).Count | Should -Be 5
+        # positive control: with the two in agreement the heading still reports the real five
+        $script:rsRt['PANEL'] | Should -Match '5 candidate change\(s\)'
     }
 
-    It 'Splits the held cohort by real cause, counting a row that carries both exactly once' {
-        $panel = $script:rsRtMixedCause['PANEL']
-        $panel | Should -Match '3 assessed user\(s\) were held at the base they hold today'
-        # One per bucket -- 1 data gap, 1 floor, 1 both -- and the both-row states both clauses
-        # itself rather than saying "both", which would be undefined if it were the only bucket.
-        $panel | Should -Match '1 because the usage data the lower base depends on was not measured this run'
-        $panel | Should -Match '1 because a litigation hold or an active archive mailbox is present'
-        $panel | Should -Match '1 because the usage data the lower base depends on was not measured this run and the mailbox is larger than the lower base can hold'
-        # The bucket counts must add to the cohort: a row counted under each cause it satisfies
-        # would make the parts sum to 4 out of 3.
-        ([regex]::Matches($panel, '\d+ because ')).Count | Should -Be 3
-        # The floor clause names the floor THIS cohort tripped and not the other one: no row here
-        # carries HOLD_OR_ARCHIVE and MAILBOX_QUOTA together, so they never appear in one clause.
-        $panel | Should -Not -Match 'is present, or the mailbox is larger'
-        $panel | Should -Not -Match 'UNMEASURED_SOURCE|HOLD_OR_ARCHIVE|MAILBOX_QUOTA'
-    }
-
-    It 'States the held count without inventing causes when the payload carries no cohort to count' {
-        # Users absent -> every counter is 0 -> the breakdown is withheld rather than guessed.
-        # BlockedCount still comes off the aggregate, so the COUNT is still reported: the honest
-        # output is "N were held", not silence and not a cause the payload cannot support.
-        $panel = $script:rsRtEmpty['PANEL']
-        $panel | Should -Match '1 assessed user\(s\) were held at the base they hold today'
-        $panel | Should -Not -Match '(?i) because '
-        $panel | Should -Not -Match '(?i)litigation hold'
+    It 'Prints friendly license names in the drill-down, not the partnumbers behind them' {
+        # The card's table resolves rungs through rsSkuName; the modal it opens used to print the
+        # raw partnumber underneath. STANDARDPACK is in the fixture's MixRows (so it resolves);
+        # SPE_E3 and VISIOCLIENT are not (so they fall back unchanged) -- which is the TOTAL
+        # contract, and why the assertion is on the resolved one.
+        $m0 = $script:rsRt['MODAL0']
+        $m0 | Should -BeLike '*Office 365 E1*'
+        $m0 | Should -Not -Match 'STANDARDPACK'
+        # the card's own row for the same user says exactly the same thing
+        $script:rsRt['PANEL'] | Should -BeLike '*Office 365 E1*'
+        $script:rsRt['PANEL'] | Should -Not -Match 'STANDARDPACK'
     }
 }
 
@@ -2699,8 +3035,16 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing under the ?demo=1 cli
             (Get-DemoJsFn $htmlDemoRt 'function rsTierProse\([\s\S]*?\n\}' 'rsTierProse'),
             (Get-DemoJsFn $htmlDemoRt 'function rsBlockCodeProse\([\s\S]*?\n\}' 'rsBlockCodeProse'),
             (Get-DemoJsFn $htmlDemoRt 'function rsIsTargetMove\([\s\S]*?\n\}' 'rsIsTargetMove'),
+            (Get-DemoJsFn $htmlDemoRt 'function rsSkuName\([\s\S]*?\n\}' 'rsSkuName'),
             (Get-DemoJsFn $htmlDemoRt 'function rsBucketChip\([\s\S]*?\n\}' 'rsBucketChip'),
-            (Get-DemoJsFn $htmlDemoRt 'function renderRightsizing\(\)[\s\S]*?\n\}' 'renderRightsizing'),
+            (Get-DemoJsFn $htmlDemoRt 'function progIsDone\([^\n]*' 'progIsDone'),
+            (Get-DemoJsFn $htmlDemoRt 'function progCount\([^\n]*' 'progCount'),
+            (Get-DemoJsFn $htmlDemoRt 'function userKeyOf\([^\n]*' 'userKeyOf'),
+            (Get-DemoJsFn $htmlDemoRt 'function rsRowKey\([^\n]*' 'rsRowKey'),
+            (Get-DemoJsFn $htmlDemoRt 'function rsProgKeys\(\)[\s\S]*?\n\}' 'rsProgKeys'),
+            (Get-DemoJsFn $htmlDemoRt 'function rsUpdateModalProgress\(\)[\s\S]*?\n\}' 'rsUpdateModalProgress'),
+            (Get-DemoJsFn $htmlDemoRt 'function rsModel\(\)[\s\S]*?\n\}' 'rsModel'),
+            (Get-DemoJsFn $htmlDemoRt 'function renderRightsizingModal\(\)[\s\S]*?\n\}' 'renderRightsizingModal'),
             # the character/department POOLS are lifted too, so a pool edit is exercised here
             (Get-DemoJsFn $htmlDemoRt 'var DEMO_CHARACTER_NAMES = \[[^\n]*\];' 'DEMO_CHARACTER_NAMES'),
             (Get-DemoJsFn $htmlDemoRt 'var DEMO_DEPT_NAMES = \[[^\n]*\];' 'DEMO_DEPT_NAMES'),
@@ -2749,11 +3093,18 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing under the ?demo=1 cli
             }
         }
 
+        # Since the tile fold the candidates table is a MODAL, so BEFORE/AFTER open it rather than
+        # reading a mount. That is also the honest shape of the claim: DEMO_Anonymize closes any
+        # open modal and repaints the grid, so what has to be proved is that RE-OPENING the
+        # candidates after the switch shows fake names -- which is exactly what a consultant does
+        # mid-screen-share.
         $js = @"
 var __el = {};
-function __get(id) { if (!__el[id]) { __el[id] = { innerHTML: '', classList: { add: function(){}, remove: function(){} } }; } return __el[id]; }
+function __get(id) { if (!__el[id]) { __el[id] = { innerHTML: '', className: '', classList: { add: function(){}, remove: function(){} } }; } return __el[id]; }
 var document = { getElementById: __get };
 var _rsUsers = [];
+var _rsFriendly = {};
+var _rsModalActive = false, _modalPkg = null, _modalIsComp = false;
 var DEMO_nameMap = {}, DEMO_nameIndex = 0, DEMO_deptMap = {}, DEMO_deptIndex = 0, DEMO_applied = false;
 var PROGRESS = {}, USER_OCCUR = null;
 var PROGRESS_KEY = 'loa-remplan::Real Tenant Name::20990101_000000';
@@ -2765,12 +3116,13 @@ function renderProgressToolbar() {}
 function renderDemoBanner() {}
 $demoFns
 var REMPLAN = $payload;
-renderRightsizing();
+renderRightsizingModal();
 console.log('%%BEFORE%%');
-console.log(__get('rightsizing').innerHTML);
+console.log(__get('modal-content').innerHTML);
 DEMO_Anonymize();
+renderRightsizingModal();
 console.log('%%AFTER%%');
-console.log(__get('rightsizing').innerHTML);
+console.log(__get('modal-content').innerHTML);
 console.log('%%STATE%%');
 console.log(JSON.stringify({ pkg: REMPLAN.Phases[0].Packages[0].Users[0], tl: REMPLAN.TargetLicense.Users, key: ACTIVE_PROGRESS_KEY }));
 "@
@@ -2788,18 +3140,20 @@ console.log(JSON.stringify({ pkg: REMPLAN.Phases[0].Packages[0].Users[0], tl: RE
         $script:demoState = $script:demoRt['STATE'] | ConvertFrom-Json
     }
 
-    It 'Repaints the right-sizing tab so no real name survives the ?demo=1 switch' {
-        # Positive control FIRST: the panel really did display the real names before the switch.
-        # Without it, a renderer that produced an empty panel would pass the negative below.
+    It 'Repaints the right-sizing card so no real name survives the ?demo=1 switch' {
+        # Positive control FIRST: the card really did display the real names before the switch.
+        # Without it, a renderer that produced an empty card would pass the negative below.
         $script:demoRt['BEFORE'] | Should -BeLike '*Bothways Sentinelov*'
         $script:demoRt['BEFORE'] | Should -BeLike '*Cohortonly Sentinelov*'
-        # ... and after it, neither name is on screen anywhere in the panel.
+        # ... and after it, neither name is on screen anywhere in the card.
         $script:demoRt['AFTER'] | Should -Not -BeLike '*Bothways Sentinelov*'
         $script:demoRt['AFTER'] | Should -Not -BeLike '*Cohortonly Sentinelov*'
         $script:demoRt['AFTER'] | Should -Not -BeLike '*planted-rt-example.test*'
-        # The table is still THERE -- two rows, repainted under fake names, not blanked out.
+        # The candidates table is still THERE -- two rows, repainted under fake names, not
+        # blanked out. Both fixture users move SPE_E3 -> STANDARDPACK, so both are candidates.
         ([regex]::Matches($script:demoRt['AFTER'], 'data-tl="')).Count | Should -Be 2
-        $script:demoRt['AFTER'] | Should -BeLike '*Per-user targets*'
+        $script:demoRt['AFTER'] | Should -BeLike '*License Right-Sizing*'
+        $script:demoRt['AFTER'] | Should -BeLike '*candidate change(s)*'
     }
 
     It 'Rewrites every cohort identity in the in-memory payload, keeping one identity per person' {

@@ -97,7 +97,11 @@ $script:TL_ContradictionTags = @('SECURITY_GAP','SHARED_MBX_CANDIDATE')
 
 # Section-3.4 locked copy (ASCII: '--' for dashes, 'EUR' currency word, no smart quotes).
 # Defined ONCE here; Get-TargetLicenseAggregate (T2b) references this constant, never redeclares it.
-$script:TargetLicenseDisclaimer = 'Base-license view only. Figures on this tab are the cost of each user''s primary base suite (or base Exchange), not the full license stack. Do not add these totals to the plan''s Optimization Potential -- that total already includes add-on reclaims, account removals, pool waste, and many of the same base moves under Committed. Committed = base moves this plan already packages; Additional = usage-based base candidates not yet in a package (review before acting).'
+# "in this view", not "on this tab": the right-sizing tab was folded into a card inside the plan
+# view (and one paragraph in the docx), so the copy named a control that no longer exists on
+# either surface. Surface-neutral wording is what keeps this single constant renderable verbatim
+# by every consumer -- which is the whole reason it is a constant. Nothing else in it changed.
+$script:TargetLicenseDisclaimer = 'Base-license view only. Figures in this view are the cost of each user''s primary base suite (or base Exchange), not the full license stack. Do not add these totals to the plan''s Optimization Potential -- that total already includes add-on reclaims, account removals, pool waste, and many of the same base moves under Committed. Committed = base moves this plan already packages; Additional = usage-based base candidates not yet in a package (review before acting).'
 
 # Ladder tier map: canonical (alias-resolved) partnumber -> tier label. Add-ons/identity suites
 # are deliberately absent -> classified NOT base (never chosen as current_base). O365_BUSINESS_PREMIUM
