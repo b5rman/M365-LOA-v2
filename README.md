@@ -619,17 +619,23 @@ App registration\
 
 Current: **v0.9.103**
 
-### v0.9.103 -- License Right-Sizing is now one clear card inside the remediation plan
+### v0.9.103 -- License Right-Sizing is now an action tile among the plan's phases
 
-The separate License Right-Sizing tab has been folded into a single card on the remediation
-plan itself, because a whole second page of cohort tables and population breakdowns was
-adding more complexity than it was worth. The card leads with what can actually be acted on:
-each account whose measured usage supports a different base licence, biggest annual
-difference first, with the licence it holds today, the candidate to consider, the yearly
-difference, and a marker where the remediation plan already covers it -- and one honest
-sentence for everyone else, saying how many accounts were validated as correctly licensed
-and how many stay on their current licence. Clicking a row still opens the same per-account
-evidence. The proposal document carries the same finding as a short paragraph.
+The separate License Right-Sizing tab has been folded into the remediation plan itself,
+because a whole second page of cohort tables and population breakdowns was adding more
+complexity than it was worth. It now appears where the rest of the work does: as one more
+action tile in Phase 2, the phase for changes to confirm per user first, sitting alongside
+the other packages and opening the same way. The tile states the annual difference that no
+other package in the plan already covers, how many accounts are candidates, and how many of
+them you have worked through.
+
+Opening it shows the full detail: each account whose measured usage supports a different
+base licence, biggest annual difference first, with the licence it holds today, the candidate
+to consider, the yearly difference, and a marker where the remediation plan already covers
+it -- plus one honest sentence for everyone else, saying how many accounts were validated as
+correctly licensed and how many stay on their current licence. Clicking a row still opens the
+same per-account evidence, and each row can be ticked off like any other item on the plan.
+The proposal document carries the same finding as a short paragraph.
 
 ### v0.9.102 -- Hybrid tenants: the right-sizing view says why held accounts stay held
 

@@ -573,10 +573,13 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 .demo-banner{margin-top:14px;padding:10px 16px;border-radius:10px;font-size:12px;font-weight:600;line-height:1.5;position:relative}
 .demo-banner-unsafe{background:var(--pink-dim);border:1px solid var(--p-pink);color:var(--p-pink)}
 .demo-banner-safe{background:var(--teal-dim);border:1px solid var(--teal-glow);color:var(--p-teal)}
-/* License Right-Sizing card -- one section inside the plan view (the second tab it
-   replaces was withdrawn 2026-08-02). Reuses the phase-column surface treatment so it
-   reads as part of the plan rather than as a parallel report. */
-.rs-card{background:var(--navy-surface);border:1px solid var(--navy-border);border-radius:14px;padding:18px;margin:0 0 28px}
+/* License Right-Sizing -- an action TILE in the Phase 2 column, whose click-modal carries
+   what the full-width card below the grid used to (owner call, 2026-08-02: down there it
+   "sits all the way at the bottom, the customer will never see it"). The tile is a plain
+   .pkg-card and deliberately takes NO styling of its own -- it has to read as one of the
+   phase's actions, not as a parallel report parked in the same column. The one addition is
+   the note line under the amount, which qualifies WHICH euros the face is stating. */
+.pkg-amount-note{font-size:11px;color:var(--text-dim);margin-top:2px;line-height:1.4}
 .rs-headline{font-family:'JetBrains Mono',monospace;font-size:12px;font-weight:500;color:var(--text-secondary);margin-left:8px}
 .rs-flow{font-family:'JetBrains Mono',monospace;font-size:13px;color:var(--text-secondary);margin:6px 0;line-height:1.7}
 .rs-arrow{color:var(--p-teal);padding:0 6px}
@@ -632,7 +635,6 @@ $htmlTail = @"
 <main>
   <div id="progresstoolbar"></div>
   <div id="phases"></div>
-  <div id="rightsizing"></div>
   $unplannedMarker
   <div id="unplanned"></div>
 </main>
@@ -672,7 +674,7 @@ function Get-PlanMemberName {
 # below so BOTH emitted files get it from one place.
 #
 # TargetLicense.Users carries a record per licensed account, but only the ASSESSED cohort is ever
-# RENDERED per-user: renderRightsizing filters on Population === 'Assessed' before it builds a row
+# RENDERED per-user: rsModel filters on Population === 'Assessed' before it builds a row
 # (and, since the card fold, narrows further to the candidates whose target actually differs), and
 # no other surface in this dashboard reads the cohort at all. The Excluded and NotAssessed
 # records are there so the counts and the reason buckets add up -- and those are AGGREGATE fields,
@@ -904,19 +906,41 @@ function crossTileHint(u, currentKey) {
   }
   return out;
 }
-function pkgProgressHtml(p, isComp) {
-  var total = asArray(p.Users).length;
+// The "X / Y done" bar, shared by every tile face and every modal that has rows to
+// track -- packages, the compliance lane, and the right-sizing tile. Extracted from
+// pkgProgressHtml (whose output is unchanged) so the synthetic tile gets the bar its
+// neighbours have from the SAME code rather than from a look-alike copy.
+function progressBarHtml(done, total) {
   if (total === 0) return '';
-  var done = progCount(pkgKeys(p, isComp));
   var pct = Math.round(done / total * 100);
   return '<div class="pkg-progress' + (done === total ? ' complete' : '') + '">'
     + '<div class="pp-bar"><div class="pp-fill" style="width:' + pct + '%"></div></div>'
     + '<span class="pp-txt">' + done + ' / ' + total + ' done</span></div>';
 }
+function pkgProgressHtml(p, isComp) {
+  var keys = pkgKeys(p, isComp);
+  return progressBarHtml(progCount(keys), keys.length);
+}
+// Right-sizing candidates track in the SAME PROGRESS store as every package row, under
+// their own key namespace. Collision-free against pkgKeyOf by construction: every package
+// row key is 'P<phase>|<Action>||<upn>' or 'C|<Action>||<upn>', so no package key can ever
+// start 'RS|'. Going through the shared store (rather than a second one) is also what
+// makes the demo-mode disable, Export/Import and Reset apply to these rows for free.
+function rsRowKey(u) { return 'RS|' + userKeyOf(u); }
+function rsProgKeys() {
+  var m = rsModel();
+  return m ? m.movers.map(rsRowKey) : [];
+}
 function overallCounts() {
   var total = 0, done = 0;
   asArray(REMPLAN.Phases).forEach(function(ph) { asArray(ph.Packages).forEach(function(p) { var k = pkgKeys(p, false); total += k.length; done += progCount(k); }); });
   asArray(REMPLAN.ComplianceLane).forEach(function(p) { var k = pkgKeys(p, true); total += k.length; done += progCount(k); });
+  // The right-sizing candidates are tickable rows on this dashboard, so they belong in the
+  // header's worklist count -- a checklist whose overall bar does not move when a row is
+  // ticked is worse than no bar. It is a ROW count and never money: nothing here reaches
+  // the four header KPIs, which read the engine's own Totals.
+  var rk = rsProgKeys();
+  total += rk.length; done += progCount(rk);
   return { total: total, done: done };
 }
 function renderProgressToolbar() {
@@ -968,7 +992,7 @@ function progImportFile(file) {
       Object.keys(done).forEach(function(k) { if (done[k]) PROGRESS[k] = true; });
       progSave();
       renderPhases(); renderProgressToolbar();
-      if (_modalPkg && isModalOpen()) renderPackageModal(_modalPkg, _modalIsComp);
+      refreshOpenModal();
     } catch (e) { window.alert('That file is not a valid progress export.'); }
   };
   reader.readAsText(file);
@@ -977,7 +1001,15 @@ function progReset() {
   if (!window.confirm('Clear all "addressed" marks for this report? This cannot be undone.')) return;
   PROGRESS = {}; progSave();
   renderPhases(); renderProgressToolbar();
-  if (_modalPkg && isModalOpen()) renderPackageModal(_modalPkg, _modalIsComp);
+  refreshOpenModal();
+}
+// Repaint whichever modal is on screen after a bulk progress change (Reset / Import). Both
+// views have to be answered here: the right-sizing one keeps _modalPkg null on purpose, so
+// the old `if (_modalPkg && ...)` line would have left its ticked rows showing stale state.
+function refreshOpenModal() {
+  if (!isModalOpen()) return;
+  if (_rsModalActive) { renderRightsizingModal(); return; }
+  if (_modalPkg) { renderPackageModal(_modalPkg, _modalIsComp); }
 }
 function updateModalProgress() {
   var el = document.getElementById('modal-progress');
@@ -1157,6 +1189,14 @@ function pkgCard(p, phaseIdx, pkgIdx) {
 // a parallel track (compliance items are all Phase-3 structural work anyway).
 function renderPhases() {
   var phases = asArray(REMPLAN.Phases);
+  // The right-sizing tile lands in PHASE 2 -- the verify-first column, which is what
+  // right-sizing at Review confidence is. Built once here, outside the loop, so the model is
+  // derived a single time per render. Its column falls back to the last one that exists on a
+  // payload with fewer than two phases (this script emits three); an empty Phases array leaves
+  // it nowhere to attach and it is not drawn.
+  var rsm = phases.length ? rsModel() : null;
+  var rsTile = rsm ? rsTileHtml(rsm) : '';
+  var rsPhaseIdx = Math.min(1, phases.length - 1);
   var h = '<div class="phase-grid">';
   phases.forEach(function(ph, pi) {
     var pkgs = asArray(ph.Packages);
@@ -1168,11 +1208,26 @@ function renderPhases() {
       if (asArray(p.Tags).indexOf('UNASSIGNED_POOL') < 0) { usr += Number(p.UserCount) || 0; }
     });
     h += '<div class="phase-col"><h2>' + escHtml(PHASE_TITLES[pi] || ('Phase ' + (pi + 1))) + '</h2>';
+    // THE SUBTOTAL ABOVE IS COMPUTED FROM `pkgs` ALONE, and the tile below is never in it.
+    // That is the point: the tile's euros are a base-license view that the engine's package
+    // totals -- and therefore this column's subtotal, the header KPIs and the proposal
+    // document -- deliberately do not contain. Adding it here would put right-sizing money
+    // into a savings figure the single-claimant rule guarantees is free of it.
     h += '<div class="phase-sub">' + fmtEur(sav) + ' &#8364;/yr &middot; ' + usr + ' user(s)</div>';
+    // Placed in the column's own descending-savings order (the engine sorts each phase's
+    // packages that way -- RemediationEngine.psm1) ranked on the figure its face states, so it
+    // reads as one of the column's actions rather than as an afterthought pinned to the end.
+    var rsHere = (pi === rsPhaseIdx) ? rsTile : '';
+    var rsPlaced = !rsHere;
     if (pkgs.length === 0) {
-      h += '<div class="pkg-empty">Nothing found -- this area is already optimized.</div>';
+      if (rsHere) { h += rsHere; rsPlaced = true; }
+      else { h += '<div class="pkg-empty">Nothing found -- this area is already optimized.</div>'; }
     } else {
-      pkgs.forEach(function(p, ki) { h += pkgCard(p, pi, ki); });
+      pkgs.forEach(function(p, ki) {
+        if (!rsPlaced && (Number(p.SavingsEUR) || 0) < Number(rsm.additional)) { h += rsHere; rsPlaced = true; }
+        h += pkgCard(p, pi, ki);
+      });
+      if (!rsPlaced) { h += rsHere; }
     }
     h += '</div>';
   });
@@ -1221,20 +1276,25 @@ function renderUnplanned() {
   el.innerHTML = h;
 }
 
-// ==== License Right-Sizing card ================================================
-// ONE card inside the plan view, painting REMPLAN.TargetLicense (built by
-// modules/TargetLicense.psm1 via the engine). It replaces the second tab shipped in
-// PR #137, withdrawn 2026-08-02: on the reference run that tab spent a page of cohort
-// machinery -- X->Y KPIs, candidate tiles, a ten-rung mix table, five cohort paragraphs
-// and a 720-row browse list -- on 19 candidate changes worth EUR 1,361/yr, which is 1.3%
-// of a EUR 108k report. The card inverts that ratio: the actionable candidates first, one
-// honest sentence for everyone else, and nothing a reader has to assemble themselves.
+// ==== License Right-Sizing tile ================================================
+// ONE ACTION TILE in the Phase 2 column, painting REMPLAN.TargetLicense (built by
+// modules/TargetLicense.psm1 via the engine), with everything else behind its click-modal.
 //
-// All money here is BASE-LICENSE-ONLY (see the section-3.4 disclaimer the card renders).
-// The per-user evidence view survives unchanged and is reachable ONLY from a row of the
-// candidates table below.
+// Two reductions got it here. The second tab shipped in PR #137 was withdrawn 2026-08-02:
+// on the reference run it spent a page of cohort machinery -- X->Y KPIs, candidate tiles, a
+// ten-rung mix table, five cohort paragraphs and a 720-row browse list -- on 19 candidate
+// changes worth EUR 1,361/yr, which is 1.3% of a EUR 108k report. The full-width card that
+// replaced it inverted that ratio but kept the wrong ADDRESS: below the phase grid, where
+// the owner's verdict was that it "sits all the way at the bottom, the customer will never
+// see it". So it is now shaped like what it is -- one more action to work through, in the
+// column of actions that need verifying first, opening the same way every neighbour does.
 //
-// Internal-vocabulary mappers, shared by the card and the per-user
+// All money here is BASE-LICENSE-ONLY (see the section-3.4 disclaimer the modal renders),
+// and the tile FACE states only the part of it no package in these columns already books
+// (rsTileHtml documents why that distinction is load-bearing). The per-user evidence view
+// survives unchanged and is reachable ONLY from a row of the candidates table.
+//
+// Internal-vocabulary mappers, shared by the candidates table and the per-user
 // drill-down modal below it. The model speaks its own tokens -- 'WithTeams', ladder tier
 // codes ('F3', 'BusinessPremium', 'ExoOnly') -- and none of that is customer prose, so none
 // of it may reach the page. Both are TOTAL: an unrecognised value returns a generic phrase
@@ -1243,7 +1303,7 @@ function renderUnplanned() {
 // deliverable. Every return is a LITERAL (no payload text passes through), which is why
 // their output is spliced unescaped -- if you ever return part of the input, escHtml it at
 // the same time. File-scope rather than nested: the per-user evidence modal they serve is
-// built at click time, outside renderRightsizing's closure, and a second copy of this
+// built at click time, outside the candidates table's own closure, and a second copy of this
 // vocabulary is exactly the drift a single mapper exists to prevent.
 function rsTeamsProse(t) {
   if (t === 'NoTeams') { return 'without Teams'; }
@@ -1288,14 +1348,20 @@ function rsBlockCodeProse(c) {
 }
 
 // The candidate rows behind the per-user evidence view, in rendered order so a row's
-// data-tl index is its index here. Populated by renderRightsizing(), read by the modal.
+// data-tl index is its index here. Populated by rsModel(), read by the modal.
 var _rsUsers = [];
+// True while the right-sizing modal (or its per-user evidence view) is the modal on screen.
+// It is what routes the evidence view's Back link home, and it is deliberately a THIRD state
+// alongside _modalPkg/_modalIsComp rather than a fourth package-shaped fake: this view has no
+// package behind it, and pretending otherwise is how Reset/Import would try to re-render it
+// as one.
+var _rsModalActive = false;
 
-// Partnumber -> the name a customer would recognise, built by renderRightsizing() from the
+// Partnumber -> the name a customer would recognise, built by rsModel() from the
 // payload's own MixRows (see there for why the payload rather than a second SKU table). File
 // scope for the same reason the three prose mappers below are: the per-user evidence modal is
-// built at click time, outside renderRightsizing's closure, and it renders the SAME two stacks
-// the card's table does. A second copy of this lookup is exactly the drift that let the table
+// built at click time, outside the candidates table's own closure, and it renders the SAME two
+// stacks that table does. A second copy of this lookup is exactly the drift that let the table
 // say "Office 365 E3 -> Office 365 F3 EEA (no Teams)" while the modal it opened said
 // "ENTERPRISEPACK -> Office_365_F3_EEA_(no_Teams)" underneath. TOTAL: a rung MixRows never
 // priced returns its partnumber unchanged -- vaguer than the friendly name, never wrong, and
@@ -1320,26 +1386,32 @@ function rsIsTargetMove(u) {
       || String(u.TargetTeams || '')   !== String(u.CurrentTeams || '');
 }
 
-function renderRightsizing() {
-  var el = document.getElementById('rightsizing');
-  if (!el) return;
-  // Cleared on EVERY render, not only on the populated path: the card re-renders (the ?demo=1
-  // switch repaints it), and a stale array left by a previous payload would leave data-tl
-  // indices addressing rows that are no longer on screen.
+// EVERYTHING THE TILE AND ITS MODAL BOTH NEED, derived once. Returns null when there is no
+// tile to draw, which is also the signal every caller uses to stand down -- rsProgKeys, the
+// phase-column emitter and the modal all gate on it, so the tile, its progress rows and its
+// modal can never disagree about whether right-sizing has anything to say on this run.
+//
+// THREE null cases, all deliberate:
+//   * no aggregate at all -- an older CSV pair carries none;
+//   * AssessedCount <= 0 -- nothing could be assessed;
+//   * no candidate on either counter -- nobody is moving.
+// The first two are RC2 class: "nobody needs a base change" is a FINDING and it is false of a
+// view that was never computed, so absence claims less, which here is the honest amount. The
+// third is the owner's call of 2026-08-02 -- a "nothing to do" tile in a column of actions is
+// noise, and the counts still reach the reader through the proposal document.
+function rsModel() {
+  // Cleared on EVERY call, not only on the populated path: this runs again on each render (the
+  // ?demo=1 switch repaints the grid), and a stale array left by a previous payload would leave
+  // data-tl indices addressing rows that are no longer on screen.
   _rsUsers = [];
   var tl = REMPLAN.TargetLicense;
-  // GATE. An older CSV pair carries no aggregate at all, and a run where nothing could be
-  // assessed carries an empty one. In both cases the card renders NOTHING -- deliberately, and
-  // deliberately not a cheerful sentence: "nobody needs a base change" is a FINDING, and it is
-  // false of a view that was never computed. Absence claims less, which here is the honest
-  // amount (RC2 class -- unmeasured must never be asserted as favourable).
-  if (!tl || Number(tl.AssessedCount || 0) <= 0) { el.innerHTML = ''; return; }
+  if (!tl || Number(tl.AssessedCount || 0) <= 0) { return null; }
 
   // Partnumber -> the name a customer would recognise. MixRows already carries the friendly
-  // name for every rung the aggregate priced, so the card reads the payload rather than
-  // shipping a second SKU table that could drift from M365SkuData.json. Rebuilt on EVERY render
-  // (the ?demo=1 switch repaints the card) and read by the file-scope rsSkuName above, which the
-  // per-user modal shares -- one lookup, two surfaces, no drift.
+  // name for every rung the aggregate priced, so this reads the payload rather than shipping a
+  // second SKU table that could drift from M365SkuData.json. Rebuilt on EVERY call and read by
+  // the file-scope rsSkuName above, which the per-user modal shares -- one lookup, two
+  // surfaces, no drift.
   _rsFriendly = {};
   asArray(tl.MixRows).forEach(function(r) {
     var k = String((r && r.TargetSku) || '');
@@ -1354,7 +1426,7 @@ function renderRightsizing() {
   _rsUsers = asArray(tl.Users).filter(function(u) {
     return u && u.Population === 'Assessed' && rsIsTargetMove(u);
   });
-  // Biggest delta first: this is a shortlist to act on, not the A->Z directory it replaces.
+  // Biggest delta first: this is a shortlist to act on, not an A->Z directory.
   _rsUsers.sort(function(a, b) {
     return Number(b.DeltaBaseAnnualEUR || 0) - Number(a.DeltaBaseAnnualEUR || 0);
   });
@@ -1362,39 +1434,89 @@ function renderRightsizing() {
 
   // The engine's own candidate total, summed from the rows' OWN MoverCount (never from
   // UserCount, which counts everyone whose target is that rung -- movers and stayers alike).
-  // It is the honest count when the payload carries no per-user cohort to shortlist: a card
+  // It is the honest count when the payload carries no per-user cohort to shortlist: a tile
   // that said "no changes identified" there would report a payload gap as a clean bill.
   var rsMixMovers = 0;
   asArray(tl.MixRows).forEach(function(r) { rsMixMovers += Number((r && r.MoverCount) || 0); });
-  // The heading reports the ENGINE's figure whenever the two disagree. This line used to be a
+  // The headline reports the ENGINE's figure whenever the two disagree. This line used to be a
   // truthiness test that took the cohort's own length whenever it had one, so ANY non-empty
   // cohort won -- including a partial one. Users[] is already trimmed by population at the payload
   // choke point and could be trimmed further; MixRows' MoverCount sum is tenant-level and cannot
-  // be, which makes it the safer of the two to headline. The table below is unaffected: it
-  // renders whatever rows exist, because it is a shortlist to act on rather than a directory,
-  // and five real rows under a heading that admits to nine is the honest shape of a trimmed
-  // payload. On every payload this script emits the two agree exactly.
+  // be, which makes it the safer of the two to headline. The table is unaffected: it renders
+  // whatever rows exist, because it is a shortlist to act on rather than a directory, and five
+  // real rows under a heading that admits to nine is the honest shape of a trimmed payload. On
+  // every payload this script emits the two agree exactly.
   var rsCount = (rsMovers.length === rsMixMovers) ? rsMovers.length : rsMixMovers;
+  if (rsCount <= 0 && rsMovers.length === 0) { return null; }
 
-  var rsAssessed  = Number(tl.AssessedCount || 0);
-  var rsOpp       = Number(tl.OpportunityAnnualEUR || 0);
-  var rsCommitted = Number(tl.CommittedAnnualEUR || 0);
-  var rsValidated = Number(tl.CorrectlySizedCount || 0);
-  // ONE "held" number, not three. Blocked, dependency-held and compliance-offset are three
-  // different reasons for the same outcome -- the account stays on the base it holds -- and the
-  // rarer two are zero on most tenants. Enumerating states nobody is in was a good part of what
-  // made the withdrawn tab read as machinery. None of the three is "validated": that word
-  // belongs to CorrectlySized alone, and the sentence keeps them either side of its "and".
-  var rsHeld = Number(tl.BlockedCount || 0)
-             + Number(tl.DependencyHeldCount || 0)
-             + Number(tl.OffsetByComplianceCount || 0);
-  var rsOnPrem = Number(tl.BlockedOnPremMailboxCount || 0);
+  return {
+    tl: tl,
+    movers: rsMovers,
+    count: rsCount,
+    assessed: Number(tl.AssessedCount || 0),
+    opp: Number(tl.OpportunityAnnualEUR || 0),
+    committed: Number(tl.CommittedAnnualEUR || 0),
+    // THE FACE FIGURE, and the one number on this tile that may sit beside the packaged
+    // actions in the same column. See rsTileHtml for why it can never be the opportunity.
+    additional: Number(tl.AdditionalAnnualEUR || 0),
+    validated: Number(tl.CorrectlySizedCount || 0),
+    // ONE "held" number, not three. Blocked, dependency-held and compliance-offset are three
+    // different reasons for the same outcome -- the account stays on the base it holds -- and
+    // the rarer two are zero on most tenants. Enumerating states nobody is in was a good part
+    // of what made the withdrawn tab read as machinery. None of the three is "validated": that
+    // word belongs to CorrectlySized alone, and the sentence keeps them either side of its "and".
+    held: Number(tl.BlockedCount || 0)
+        + Number(tl.DependencyHeldCount || 0)
+        + Number(tl.OffsetByComplianceCount || 0),
+    onPrem: Number(tl.BlockedOnPremMailboxCount || 0)
+  };
+}
 
-  var h = '<div class="rs-card"><h2>License Right-Sizing'
+// THE TILE FACE, built to be indistinguishable from the packages beside it: same .pkg-card
+// shell, same title/amount/chips/progress order, same click-to-modal behaviour.
+//
+// MONEY INTEGRITY -- the constraint this whole tile is built around. The face states
+// AdditionalAnnualEUR (EUR 537 on the reference run), NEVER OpportunityAnnualEUR (EUR 1,361).
+// The difference between them, CommittedAnnualEUR, is base-move money that the packages in
+// THESE SAME COLUMNS already book, and every neighbouring tile obeys the single-claimant rule
+// -- so a face stating the whole opportunity would sit in a grid where a reader adds the tiles
+// up and double-counts EUR 824 of it. The full opportunity is still stated, once, inside the
+// modal, where the do-not-double-count footnote is next to it to explain the relationship.
+function rsTileHtml(m) {
+  if (!m) return '';
+  var keys = m.movers.map(rsRowKey);
+  var chips = '<span class="chip chip-users">' + m.count + ' candidate change(s)</span>'
+            // Styled as a risk chip (the steel of chip-risk-medium) because it carries the same
+            // instruction those chips do -- confirm before acting. Every candidate here is
+            // Review confidence by construction, so the chip is a constant, not a field read.
+            + '<span class="chip chip-risk-medium">confidence: Review</span>';
+  return '<div class="pkg-card rs-tile" data-rs="1">'
+    + '<div class="pkg-title">License Right-Sizing</div>'
+    + '<div class="pkg-amount">' + fmtEur(m.additional) + ' &#8364;/yr</div>'
+    + '<div class="pkg-amount-note">beyond the packaged actions</div>'
+    + '<div class="pkg-chips">' + chips + '</div>'
+    + progressBarHtml(progCount(keys), keys.length)
+    + '</div>';
+}
+
+// The tile's click-modal: everything the withdrawn full-width card carried, unchanged in
+// substance. The candidates table first, one honest sentence for everyone else, the
+// do-not-double-count footnote, and the locked disclaimer adjacent to the money it qualifies.
+function renderRightsizingModal() {
+  var m = rsModel();
+  if (!m) return;
+  var tl = m.tl, rsMovers = m.movers, rsCount = m.count;
+  var rsAssessed = m.assessed, rsOpp = m.opp, rsCommitted = m.committed;
+  var rsValidated = m.validated, rsHeld = m.held, rsOnPrem = m.onPrem;
+  // Not a package view: Reset/Import must not try to re-render this as one (showHowItWorks
+  // clears the same two). _rsModalActive is what routes the evidence view's Back link home.
+  _modalPkg = null; _modalIsComp = false; _rsModalActive = true;
+
+  var h = '<h3>License Right-Sizing'
         + (rsCount > 0
             ? ' <span class="rs-headline">' + rsCount + ' candidate change(s), ' + fmtEur(rsOpp) + ' &#8364;/yr identified</span>'
             : '')
-        + '</h2>';
+        + '</h3>';
   // The zero-mover lead is gated on the ROWS as well as the count, so the mirror image of the
   // trimmed-payload case above (an aggregate reporting nothing while the cohort carries movers)
   // can never print "No base-license changes identified" over a populated table.
@@ -1403,10 +1525,15 @@ function renderRightsizing() {
       : 'No base-license changes identified.') + '</div>';
 
   if (rsMovers.length) {
+    // Same affordance line the package modals carry, so the two behave alike to a reader who
+    // has just come from one: the row opens the evidence, the box records that it was handled.
+    h += '<div class="modal-section"><div class="m-label">Candidate changes (' + rsMovers.length + ')'
+       + ' -- click a row for the evidence, tick the box when addressed</div>';
+    h += '<div id="modal-progress" class="pkg-progress"></div>';
     // Column three is headed "Candidate base", never "Target base": every row here is a
     // proposal at Review confidence, and a "target" heading reads as a decision already taken.
     // The euro column is the DELTA a move saves, never the rung's cost.
-    h += '<table class="modal-table"><thead><tr><th>User</th><th>Current base</th><th>Candidate base</th>'
+    h += '<table class="modal-table"><thead><tr><th class="chk-cell"></th><th>User</th><th>Current base</th><th>Candidate base</th>'
        + '<th class="num">Base delta &#8364;/yr</th><th>In plan</th></tr></thead><tbody>';
     rsMovers.forEach(function(u, i) {
       // Realization is the SAME engine field the withdrawn tab's status chip read. Committed
@@ -1425,13 +1552,20 @@ function renderRightsizing() {
       // here invents an amount, and the marker is a LITERAL so it needs no escaping.
       var rsUnpriced  = u.PriceGuarded ? ' <span class="text-muted">(price unconfirmed -- no saving booked)</span>' : '';
       var rsDeltaCell = u.PriceGuarded ? '--' : (fmtEur(u.DeltaBaseAnnualEUR) + ' &#8364;');
-      h += '<tr class="u-row" data-tl="' + i + '"><td>' + escHtml(u.Name || u.UPN || '') + '</td>'
+      // Tickable exactly like a package row, in the shared PROGRESS store under the RS
+      // namespace. Its own data- attribute (never [data-chk]) so the delegated handler can
+      // route it without the package path's _modalPkg/_modalUsers, which this view has none
+      // of -- and index-only, so no user string lands in an attribute.
+      var rsDone = progIsDone(rsRowKey(u));
+      h += '<tr class="u-row' + (rsDone ? ' done' : '') + '" data-tl="' + i + '">'
+         + '<td class="chk-cell"><span class="row-chk' + (rsDone ? ' done' : '') + '" data-rs-chk="1" data-u="' + i + '" role="checkbox" aria-checked="' + (rsDone ? 'true' : 'false') + '" title="Mark addressed"></span></td>'
+         + '<td>' + escHtml(u.Name || u.UPN || '') + '</td>'
          + '<td>' + escHtml(rsSkuName(u.CurrentBaseSku)) + '</td>'
          + '<td>' + escHtml(rsSkuName(u.TargetBaseSku)) + rsUnpriced + '</td>'
          + '<td class="num">' + rsDeltaCell + '</td>'
          + '<td>' + rsInPlan + '</td></tr>';
     });
-    h += '</tbody></table>';
+    h += '</tbody></table></div>';
   } else if (rsCount > 0) {
     // Candidates exist per the aggregate, but this payload carries no cohort to shortlist -- a
     // shape this script no longer emits, answered anyway because the alternative is a card that
@@ -1467,11 +1601,26 @@ function renderRightsizing() {
   }
 
   // Section-3.4 locked disclaimer, authored ASCII in TargetLicense.psm1 and rendered verbatim,
-  // adjacent to the money it qualifies. On a card there is nowhere else it could go, which is
-  // half the point of the fold -- but adjacency is a contract, so it stays pinned.
+  // adjacent to the money it qualifies. In one modal there is nowhere else it could go, which
+  // is half the point of the fold -- but adjacency is a contract, so it stays pinned.
   if (tl.Disclaimer) { h += '<div class="methodology">' + escHtml(tl.Disclaimer) + '</div>'; }
-  h += '</div>';
-  el.innerHTML = h;
+  document.getElementById('modal-content').innerHTML = h;
+  document.getElementById('modal-root').classList.add('open');
+  rsUpdateModalProgress();
+}
+
+// The RS modal's own progress bar refresher. Deliberately separate from updateModalProgress:
+// that one reads _modalPkg, which this view sets to null precisely so Reset/Import cannot
+// mistake it for a package -- so it early-returns here and would silently leave the bar empty.
+function rsUpdateModalProgress() {
+  var el = document.getElementById('modal-progress');
+  if (!el || !_rsModalActive) return;
+  var keys = rsProgKeys();
+  var total = keys.length, done = progCount(keys);
+  var pct = total ? Math.round(done / total * 100) : 0;
+  el.className = 'pkg-progress' + (total && done === total ? ' complete' : '');
+  el.innerHTML = '<div class="pp-bar"><div class="pp-fill" style="width:' + pct + '%"></div></div>'
+    + '<span class="pp-txt">' + done + ' / ' + total + ' done</span>';
 }
 
 // One chip per candidate, used by the per-user evidence view below. It draws on the same
@@ -1603,24 +1752,13 @@ function showRightsizingUserModal(i) {
   // sentences, so both available splitters would cut mid-thought (the heatmap's sentence
   // splitter as readily as a ' -- ' split).
   h += '<div class="modal-section"><div class="m-label">Evidence</div><p>' + escHtml(u.Evidence) + '</p></div>';
+  // Back to the candidates list, exactly as the package user-detail view returns to its
+  // package. Since the fold this view is reached from INSIDE a modal rather than from a
+  // mounted card, so without it the only way out was closing the modal entirely.
+  h += '<div class="modal-section"><a href="#" class="back-link" data-back="1">&#8592; Back to License Right-Sizing</a></div>';
   document.getElementById('modal-content').innerHTML = h;
   document.getElementById('modal-root').classList.add('open');
 }
-
-// ONE delegated listener on the stable #rightsizing parent (survives every re-render); the row
-// index travels via data-tl so no user string ever lands in an inline handler. Scoped to the
-// card's mount deliberately -- the package modal has its own '.u-row' listener on
-// #modal-content, and the two must not cross-fire.
-(function() {
-  var mount = document.getElementById('rightsizing');
-  if (!mount) return;
-  mount.addEventListener('click', function(e) {
-    var row = e.target.closest ? e.target.closest('.u-row') : null;
-    if (row && row.getAttribute('data-tl') !== null) {
-      showRightsizingUserModal(parseInt(row.getAttribute('data-tl'), 10));
-    }
-  });
-})();
 
 // ---- Package detail modal ------------------------------------------------------
 // Shared renderer: works for phase packages (savings) and compliance-lane
@@ -1633,7 +1771,7 @@ var _modalPkg = null, _modalIsComp = false, _modalUsers = [];
 
 function renderPackageModal(p, isCompliance) {
   if (!p) return;
-  _modalPkg = p; _modalIsComp = !!isCompliance;
+  _modalPkg = p; _modalIsComp = !!isCompliance; _rsModalActive = false;
   var save = Number(p.SavingsEUR) || 0;
   var isPool = asArray(p.Tags).indexOf('UNASSIGNED_POOL') >= 0;
   var h = '<h3>' + escHtml(p.Action) + '</h3>';
@@ -1931,6 +2069,25 @@ function showUserModal(ui) { renderUserModal(_modalUsers[ui]); }
 // Delegated clicks INSIDE the modal: user-row drill-down + back navigation.
 // Indices only in data- attributes (heatmap XSS posture).
 document.getElementById('modal-content').addEventListener('click', function(e) {
+  // Right-sizing row checkmark. Its own attribute, and checked first: this view has no
+  // _modalPkg/_modalUsers behind it (deliberately -- see renderRightsizingModal), so it
+  // cannot go through the package path below.
+  var rsChk = e.target.closest('[data-rs-chk]');
+  if (rsChk) {
+    var ru = _rsUsers[parseInt(rsChk.getAttribute('data-u'), 10)];
+    if (ru) {
+      var rk = rsRowKey(ru);
+      progToggle(rk);
+      var rdone = progIsDone(rk);
+      rsChk.classList.toggle('done', rdone);
+      rsChk.setAttribute('aria-checked', rdone ? 'true' : 'false');
+      var rtr = rsChk.closest('tr'); if (rtr) rtr.classList.toggle('done', rdone);
+      rsUpdateModalProgress();
+      renderPhases();
+      renderProgressToolbar();
+    }
+    return;
+  }
   // Select-all header checkbox -- checked before the per-row [data-chk] check
   // since it also matches the generic '.row-chk' shape.
   var chkAll = e.target.closest('[data-chk-all]');
@@ -1957,7 +2114,19 @@ document.getElementById('modal-content').addEventListener('click', function(e) {
   var csv = e.target.closest('[data-csv]');
   if (csv) { pkgCsvExport(); return; }
   var back = e.target.closest('[data-back]');
-  if (back) { e.preventDefault(); if (_modalPkg && isModalOpen()) renderPackageModal(_modalPkg, _modalIsComp); return; }
+  if (back) {
+    e.preventDefault();
+    // Two homes, one link: the right-sizing evidence view returns to the candidates list,
+    // a package user-detail view to its package.
+    if (_rsModalActive && isModalOpen()) { renderRightsizingModal(); return; }
+    if (_modalPkg && isModalOpen()) renderPackageModal(_modalPkg, _modalIsComp);
+    return;
+  }
+  // Right-sizing candidate row -> the per-user evidence view. Checked BEFORE the package
+  // drill-down: since the fold both tables live inside #modal-content and both mark their
+  // rows .u-row, so the discriminator is which index attribute the row carries.
+  var rsRow = e.target.closest('tr[data-tl]');
+  if (rsRow) { showRightsizingUserModal(parseInt(rsRow.getAttribute('data-tl'), 10)); return; }
   var row = e.target.closest('tr.u-row');
   if (row) { showUserModal(parseInt(row.getAttribute('data-u'), 10)); }
 });
@@ -1979,6 +2148,11 @@ function showComplianceModal(compIdx) {
 document.getElementById('phases').addEventListener('click', function(e) {
   var comp = e.target.closest('.comp-card');
   if (comp) { showComplianceModal(parseInt(comp.getAttribute('data-comp'), 10)); return; }
+  // The right-sizing tile IS a .pkg-card (that is the point of it), so it has to be routed
+  // before the package branch below -- which would otherwise read its absent data-phase as
+  // NaN and open nothing at all, silently.
+  var rs = e.target.closest('[data-rs]');
+  if (rs) { renderRightsizingModal(); return; }
   var card = e.target.closest('.pkg-card');
   if (!card) return;
   showPackageModal(parseInt(card.getAttribute('data-phase'), 10), parseInt(card.getAttribute('data-pkg'), 10));
@@ -2112,21 +2286,22 @@ function DEMO_Anonymize() {
   // Demo is throwaway: never show or persist real progress under fake names.
   PROGRESS = {};
   USER_OCCUR = null;   // UPNs were rewritten -- rebuild the cross-tile index on next render
-  // Re-render after anonymization, in step with the four renderers above it. On the SHIPPED boot
-  // order this is PARITY AND DEFENCE, not a fix for a live leak: the demo branch runs before the
-  // first paint (see the demo-trigger block at the bottom of this script), so the card has never
-  // displayed a real name by the time this line executes. It belongs here anyway, for the same
-  // reason its four siblings do -- this function's contract is "the page now shows anonymized
-  // data", and any call that is NOT the boot one (a re-ordered boot, a later invocation) leaves
-  // real names on a painted table under a rewritten payload. Omitting it also makes the cohort
-  // walk above invisible to the reader, which is how a silent regression of the card hides.
+  // Re-render after anonymization. renderPhases() is what repaints the right-sizing tile (and
+  // rebuilds _rsUsers from the rewritten payload) since the fold moved it into the phase grid;
+  // the candidates table itself lives in a modal, and the line below closes any open one rather
+  // than repainting it. On the SHIPPED boot order this is PARITY AND DEFENCE, not a fix for a
+  // live leak: the demo branch runs before the first paint (see the demo-trigger block at the
+  // bottom of this script), so nothing has displayed a real name by the time this executes. It
+  // belongs here anyway -- this function's contract is "the page now shows anonymized data", and
+  // any call that is NOT the boot one (a re-ordered boot, a later invocation) leaves real names
+  // on a painted grid under a rewritten payload.
+  _rsModalActive = false;
   document.getElementById('modal-root').classList.remove('open');
   renderKpis();
   renderPhases();
   renderUnplanned();
   renderProgressToolbar();
   renderDemoBanner();
-  renderRightsizing();
 }
 
 // ---- Per-package filter (inside each modal, not on the main page) ---------------
@@ -2197,7 +2372,7 @@ document.getElementById('modal-content').addEventListener('input', function(e) {
 
 // ---- "How it works" guide (orientation; opens in the shared modal) -------------
 function showHowItWorks() {
-  _modalPkg = null; _modalIsComp = false;   // not a package view -- keeps Reset/Import from refreshing it
+  _modalPkg = null; _modalIsComp = false; _rsModalActive = false;   // not a package view -- keeps Reset/Import from refreshing it
   var h = '<h3>How this remediation plan works</h3>'
     + '<p class="guide-lead">Every package (a card grouping users or SKUs behind one action) is <strong>advisory</strong> -- it presents options from observed usage; each decision stays with your organization.</p>'
     + '<div class="guide-modal">'
@@ -2259,7 +2434,6 @@ renderPhases();
 renderUnplanned();
 renderProgressToolbar();
 renderDemoBanner();
-renderRightsizing();
 
 // Auto-open the guide on first visit (once per browser; skipped in demo mode so it
 // never lands in a presentation screenshot). Mirrors the heatmap welcome behaviour:
