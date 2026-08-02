@@ -383,7 +383,9 @@ Describe 'remediation-doc.js License Right-Sizing section' {
         $iDisc  = $section.IndexOf('targetLicense.Disclaimer')
         $iMoney | Should -BeGreaterThan 0
         $iDisc  | Should -BeGreaterThan $iMoney
-        # exactly one children.push after the disclaimer's own -- i.e. it is last in the section
+        # NO children.push after the disclaimer's own -- i.e. it is last in the section. The
+        # substring starts AT 'targetLicense.Disclaimer', which sits INSIDE the disclaimer's own
+        # push call and AFTER its 'children.push(' literal, so that push is not in the count.
         ([regex]::Matches($section.Substring($iDisc), 'children\.push\(')).Count | Should -Be 0
     }
 
