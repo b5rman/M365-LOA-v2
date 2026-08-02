@@ -486,26 +486,47 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 .kpi.good .value{color:var(--p-teal)}
 .kpi.comp .value{color:var(--p-peach)}
 /* Phase columns */
-.phase-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;align-items:start;margin-bottom:28px}
+/* No align-items here on purpose: the grid default is stretch, and stretch is what gives
+   the row its equal-height lanes (see the .phase-col note below). An align-items:start
+   would silently shrink every column back to its own content and bring the ragged
+   bottoms back. */
+.phase-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;margin-bottom:28px}
 @media(max-width:1500px){.phase-grid{grid-template-columns:repeat(2,1fr)}}
-.phase-col{background:var(--navy-surface);border:1px solid var(--navy-border);border-radius:14px;padding:18px;position:relative}
+.phase-col{background:var(--navy-surface);border:1px solid var(--navy-border);border-radius:14px;padding:18px;position:relative;display:flex;flex-direction:column;max-height:max(320px,calc(100vh - 96px))}
 .phase-col h2{font-size:14px;margin-bottom:2px}
 .phase-col.comp-col{border-color:rgba(255,159,128,.30)}
 .phase-col.comp-col h2{color:var(--p-peach)}
 .phase-sub{font-size:11px;color:var(--text-dim);font-family:'JetBrains Mono',monospace;margin-bottom:0}
-/* Viewport-capped scrollable phase columns (2026-08-02, owner ask). On the reference
+/* Viewport-capped, equal-height phase columns (2026-08-02, owner ask). On the reference
    run Phase 1 carries 24 tiles and Phase 2 carries 16, so the columns ran ~2500px
    against a ~1270px viewport and the reader had to scroll the whole page past the
-   grid to reach the bottom of a single column. The cap lives on the inner
-   .phase-scroll box rather than on .phase-col, so the column's own padding, border
-   and radius stay OUTSIDE the scroll area. Nothing on this page is fixed or sticky
-   chrome (the header scrolls away with the document), so the subtracted offset is
-   breathing room -- main's padding plus a gap below the fold -- not a chrome
-   measurement. max() gives a hard floor instead of crushing columns into slits on a
-   short window, and it is a floor on the CAP: a column with two tiles still renders
-   two tiles tall, it is not stretched. The small negative margin/padding pair buys
-   the cards' hover shadow room to paint instead of being clipped at the scroll edge. */
-.phase-scroll{max-height:max(320px,calc(100vh - 96px));overflow-y:auto;overflow-x:hidden;padding:0 6px;margin:0 -6px}
+   grid to reach the bottom of a single column. Two rules do the work together:
+
+   1. The CAP. max-height on .phase-col, viewport-relative. Nothing on this page is
+      fixed or sticky chrome (the header scrolls away with the document), so the
+      subtracted offset is breathing room -- main's padding plus a gap below the fold
+      -- not a chrome measurement. max() gives a hard floor instead of crushing
+      columns into slits on a short window.
+
+   2. The KANBAN EQUAL-HEIGHT RULE. Capping each column independently left four ragged
+      bottoms in the same grid row (a short Phase 3 ending mid-air beside a Phase 2
+      running to its cap). The grid's default align-items:stretch sizes every column to
+      the ROW's height instead, and an auto-sized grid row takes the tallest item's
+      contribution CLAMPED BY that item's max-height -- so the row lands on
+      min(cap, tallest natural content) with no JS and no measured heights. A lane with
+      three tiles keeps its tiles at the top and simply runs its background and border
+      down to the shared bottom edge.
+
+   The column is therefore the capped box and .phase-scroll is the flexible remainder
+   inside it, which is why the cap moved off .phase-scroll: a max-height on both would
+   fight, and the scroll box has to be free to take whatever height the row hands the
+   column. The small negative margin/padding pair buys the cards' hover shadow room to
+   paint instead of being clipped at the scroll edge. */
+/* min-height:0 is LOAD-BEARING, not tidying: a flex item's automatic minimum size is
+   its content size, so without this override the scroll box refuses to shrink below its
+   own tile stack, blows straight through the column's max-height and scrolls the page
+   again instead of itself. */
+.phase-scroll{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;padding:0 6px;margin:0 -6px}
 /* Title + subtotal ride at the top of the scroll box, so the column never loses its
    own label while its tiles move. Opaque background matching the column surface --
    the tiles pass UNDER it, not through it. */
@@ -518,9 +539,13 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 .phase-col.is-overflowing.is-at-end::after{opacity:0}
 /* Stacked single-column layout: an inner scrollbar per column is hostile on a narrow
    screen (two nested scroll surfaces, no visible column edge to anchor them), so the
-   cap, the sticky header and the fade are all dropped and the columns flow again. */
+   cap, the sticky header and the fade are all dropped and the columns flow again.
+   Lifting the cap also lifts the equal-height rule as a side effect: one column per
+   grid row means each row already sizes to its own single item, so stretch has nothing
+   left to equalise and every stacked lane returns to its natural height. */
 @media(max-width:820px){.phase-grid{grid-template-columns:1fr}
-.phase-scroll{max-height:none;overflow:visible;padding:0;margin:0}
+.phase-col{max-height:none}
+.phase-scroll{overflow:visible;padding:0;margin:0}
 .phase-head{position:static}
 .phase-col.is-overflowing::after{display:none}}
 /* Package cards -- visual family of .tile-card/.dash-tile in M365-Heatmap.ps1 */
@@ -1291,11 +1316,12 @@ function renderPhases() {
 }
 
 // ---- Viewport-capped column plumbing -----------------------------------------
-// Two states, both purely presentational: .is-overflowing says the column is taller
-// than its cap (so the fade cue is honest -- a short Phase 3 or Compliance lane never
-// wears one), .is-at-end says the reader has already reached the bottom (so the cue
-// clears instead of permanently tinting the last tile). Nothing here reads or writes
-// plan data, progress state or sort order.
+// Two states, both purely presentational: .is-overflowing says the column's tile stack
+// is taller than the lane the row gave it (so the fade cue is honest -- a short Phase 3
+// or Compliance lane stretched to the shared bottom edge has nothing below its last
+// tile and never wears one), .is-at-end says the reader has already reached the bottom
+// (so the cue clears instead of permanently tinting the last tile). Nothing here reads
+// or writes plan data, progress state or sort order.
 function syncPhaseScrollCues() {
   var cols = document.querySelectorAll('#phases .phase-col');
   for (var i = 0; i < cols.length; i++) {

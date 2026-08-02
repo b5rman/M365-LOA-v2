@@ -643,8 +643,10 @@ Describe 'M365-RemediationPlan.ps1 -- viewport-capped scrollable phase columns' 
         # The cap is viewport-relative with a floor, so it follows the window instead of a
         # fixed guess, and a short window gets a usable column rather than a slit. The
         # technique is pinned; the two numbers inside it are not.
-        $script:scrollHtml | Should -Match '\.phase-scroll\{[^}]*max-height:max\('
-        $script:scrollHtml | Should -Match '\.phase-scroll\{[^}]*calc\(100vh'
+        # The cap sits on .phase-col (the lane), the scrolling on .phase-scroll (its
+        # contents) -- see the equal-height test below for why they cannot share an element.
+        $script:scrollHtml | Should -Match '\.phase-col\{[^}]*max-height:max\('
+        $script:scrollHtml | Should -Match '\.phase-col\{[^}]*calc\(100vh'
         $script:scrollHtml | Should -Match '\.phase-scroll\{[^}]*overflow-y:auto'
         # Both emitters open the box. The compliance lane behaving differently from its three
         # neighbours in the same grid row is exactly the inconsistency this pins against.
@@ -687,9 +689,29 @@ Describe 'M365-RemediationPlan.ps1 -- viewport-capped scrollable phase columns' 
         # Nested scroll surfaces on a narrow screen are hostile: the reader gets an inner
         # scrollbar with no visible column edge to anchor it. Below the stacking breakpoint the
         # columns flow again -- cap lifted, header unpinned, cue suppressed.
-        $script:scrollHtml | Should -Match '@media\(max-width:820px\)\{[\s\S]{0,400}?\.phase-scroll\{[^}]*max-height:none'
+        $script:scrollHtml | Should -Match '@media\(max-width:820px\)\{[\s\S]{0,400}?\.phase-col\{[^}]*max-height:none'
         $script:scrollHtml | Should -Match '@media\(max-width:820px\)\{[\s\S]{0,400}?\.phase-scroll\{[^}]*overflow:visible'
         $script:scrollHtml | Should -Match '@media\(max-width:820px\)\{[\s\S]{0,400}?\.phase-head\{position:static\}'
+    }
+
+    It 'Renders every lane in a grid row at the same height (kanban equal-height rule)' {
+        # Capping each column independently gave four ragged bottoms in one row -- Phase 1
+        # ending at its content, Phase 2 at its cap, Phase 3 and Compliance far short. The fix
+        # is pure CSS and it is a RULE PAIR, either half of which is silently droppable by a
+        # later refactor while the page still renders:
+        #   .phase-col   flex column, so the lane can hand its leftover space to one child;
+        #   .phase-scroll  flex:1 1 auto + min-height:0, so that child takes the leftover AND
+        #                  is allowed to shrink below its own content instead of forcing the
+        #                  lane taller (a flex item's automatic minimum size is its content).
+        # Drop min-height:0 and the columns silently go back to scrolling the whole page.
+        # The row height itself comes from the grid default align-items:stretch, so an
+        # explicit align-items:start on .phase-grid would undo the whole thing.
+        # NOT PINNED: any height, cap offset or floor -- those are taste and will be tuned.
+        $script:scrollHtml | Should -Match '\.phase-col\{[^}]*display:flex'
+        $script:scrollHtml | Should -Match '\.phase-col\{[^}]*flex-direction:column'
+        $script:scrollHtml | Should -Match '\.phase-scroll\{[^}]*flex:1 1 auto'
+        $script:scrollHtml | Should -Match '\.phase-scroll\{[^}]*min-height:0'
+        $script:scrollHtml | Should -Not -Match '\.phase-grid\{[^}]*align-items:start'
     }
 }
 
