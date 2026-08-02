@@ -635,7 +635,9 @@ to consider, the yearly difference, and a marker where the remediation plan alre
 it -- plus one honest sentence for everyone else, saying how many accounts were validated as
 correctly licensed and how many stay on their current licence. Clicking a row still opens the
 same per-account evidence, and each row can be ticked off like any other item on the plan.
-The proposal document carries the same finding as a short paragraph.
+The proposal document carries the same finding as a short paragraph. A long phase column now
+scrolls within the screen instead of running off the bottom of the page, with the phase
+heading pinned in place while its actions scroll past.
 
 ### v0.9.102 -- Hybrid tenants: the right-sizing view says why held accounts stay held
 

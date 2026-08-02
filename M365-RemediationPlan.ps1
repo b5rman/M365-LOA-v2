@@ -488,12 +488,41 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 /* Phase columns */
 .phase-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;align-items:start;margin-bottom:28px}
 @media(max-width:1500px){.phase-grid{grid-template-columns:repeat(2,1fr)}}
-@media(max-width:820px){.phase-grid{grid-template-columns:1fr}}
-.phase-col{background:var(--navy-surface);border:1px solid var(--navy-border);border-radius:14px;padding:18px}
+.phase-col{background:var(--navy-surface);border:1px solid var(--navy-border);border-radius:14px;padding:18px;position:relative}
 .phase-col h2{font-size:14px;margin-bottom:2px}
 .phase-col.comp-col{border-color:rgba(255,159,128,.30)}
 .phase-col.comp-col h2{color:var(--p-peach)}
-.phase-sub{font-size:11px;color:var(--text-dim);font-family:'JetBrains Mono',monospace;margin-bottom:14px}
+.phase-sub{font-size:11px;color:var(--text-dim);font-family:'JetBrains Mono',monospace;margin-bottom:0}
+/* Viewport-capped scrollable phase columns (2026-08-02, owner ask). On the reference
+   run Phase 1 carries 24 tiles and Phase 2 carries 16, so the columns ran ~2500px
+   against a ~1270px viewport and the reader had to scroll the whole page past the
+   grid to reach the bottom of a single column. The cap lives on the inner
+   .phase-scroll box rather than on .phase-col, so the column's own padding, border
+   and radius stay OUTSIDE the scroll area. Nothing on this page is fixed or sticky
+   chrome (the header scrolls away with the document), so the subtracted offset is
+   breathing room -- main's padding plus a gap below the fold -- not a chrome
+   measurement. max() gives a hard floor instead of crushing columns into slits on a
+   short window, and it is a floor on the CAP: a column with two tiles still renders
+   two tiles tall, it is not stretched. The small negative margin/padding pair buys
+   the cards' hover shadow room to paint instead of being clipped at the scroll edge. */
+.phase-scroll{max-height:max(320px,calc(100vh - 96px));overflow-y:auto;overflow-x:hidden;padding:0 6px;margin:0 -6px}
+/* Title + subtotal ride at the top of the scroll box, so the column never loses its
+   own label while its tiles move. Opaque background matching the column surface --
+   the tiles pass UNDER it, not through it. */
+.phase-head{position:sticky;top:0;z-index:2;background:var(--navy-surface);padding-bottom:14px}
+/* Scroll cue: a soft fade at the cut-off edge, so a capped column reads as
+   deliberately clipped rather than accidentally truncated. Applied only to columns
+   that genuinely overflow (.is-overflowing) and cleared once the reader reaches the
+   bottom (.is-at-end) -- both toggled by syncPhaseScrollCues() below. */
+.phase-col.is-overflowing::after{content:'';position:absolute;left:1px;right:1px;bottom:1px;height:46px;border-radius:0 0 13px 13px;background:linear-gradient(to bottom,transparent,var(--navy-surface));pointer-events:none;opacity:1;transition:opacity .18s ease}
+.phase-col.is-overflowing.is-at-end::after{opacity:0}
+/* Stacked single-column layout: an inner scrollbar per column is hostile on a narrow
+   screen (two nested scroll surfaces, no visible column edge to anchor them), so the
+   cap, the sticky header and the fade are all dropped and the columns flow again. */
+@media(max-width:820px){.phase-grid{grid-template-columns:1fr}
+.phase-scroll{max-height:none;overflow:visible;padding:0;margin:0}
+.phase-head{position:static}
+.phase-col.is-overflowing::after{display:none}}
 /* Package cards -- visual family of .tile-card/.dash-tile in M365-Heatmap.ps1 */
 .pkg-card{background:var(--navy-card);border:1px solid var(--navy-border);border-radius:10px;padding:14px 16px;cursor:pointer;transition:all .18s;border-left:4px solid var(--p-purple);box-shadow:0 2px 8px var(--shadow-sm);margin-bottom:12px}
 .pkg-card:hover{transform:translateY(-2px);box-shadow:0 6px 20px var(--shadow-md);border-color:var(--overlay-12)}
@@ -1207,13 +1236,16 @@ function renderPhases() {
       // phase's "N user(s)" subtotal (its own card already labels them "SKU(s)").
       if (asArray(p.Tags).indexOf('UNASSIGNED_POOL') < 0) { usr += Number(p.UserCount) || 0; }
     });
-    h += '<div class="phase-col"><h2>' + escHtml(PHASE_TITLES[pi] || ('Phase ' + (pi + 1))) + '</h2>';
+    // .phase-scroll is the viewport-capped scroll box and .phase-head is the sticky
+    // title row INSIDE it -- sticky only works against the element's own scroll
+    // container, so the header cannot stay a sibling of the scroll box.
+    h += '<div class="phase-col"><div class="phase-scroll"><div class="phase-head"><h2>' + escHtml(PHASE_TITLES[pi] || ('Phase ' + (pi + 1))) + '</h2>';
     // THE SUBTOTAL ABOVE IS COMPUTED FROM `pkgs` ALONE, and the tile below is never in it.
     // That is the point: the tile's euros are a base-license view that the engine's package
     // totals -- and therefore this column's subtotal, the header KPIs and the proposal
     // document -- deliberately do not contain. Adding it here would put right-sizing money
     // into a savings figure the single-claimant rule guarantees is free of it.
-    h += '<div class="phase-sub">' + fmtEur(sav) + ' &#8364;/yr &middot; ' + usr + ' user(s)</div>';
+    h += '<div class="phase-sub">' + fmtEur(sav) + ' &#8364;/yr &middot; ' + usr + ' user(s)</div></div>';
     // Placed in the column's own descending-savings order (the engine sorts each phase's
     // packages that way -- RemediationEngine.psm1) ranked on the figure its face states, so it
     // reads as one of the column's actions rather than as an afterthought pinned to the end.
@@ -1229,14 +1261,16 @@ function renderPhases() {
       });
       if (!rsPlaced) { h += rsHere; }
     }
-    h += '</div>';
+    h += '</div></div>';
   });
 
   // 4th column -- Compliance (de-risk, not savings)
   var lane = asArray(REMPLAN.ComplianceLane);
   var comp = Number((REMPLAN.Totals || {}).ComplianceCostEUR) || 0;
-  h += '<div class="phase-col comp-col"><h2>Compliance</h2>';
-  h += '<div class="phase-sub">' + fmtEur(comp) + ' &#8364;/yr &middot; de-risk, not savings</div>';
+  // Same scroll box + sticky head as the savings columns -- consistent behaviour across
+  // the whole grid, even though this lane is usually short enough never to overflow.
+  h += '<div class="phase-col comp-col"><div class="phase-scroll"><div class="phase-head"><h2>Compliance</h2>';
+  h += '<div class="phase-sub">' + fmtEur(comp) + ' &#8364;/yr &middot; de-risk, not savings</div></div>';
   if (lane.length === 0) {
     h += '<div class="pkg-empty">Nothing found -- no compliance licensing gaps were detected.</div>';
   } else {
@@ -1249,11 +1283,56 @@ function renderPhases() {
         + '</div>';
     });
   }
-  h += '</div>';
+  h += '</div></div>';
 
   h += '</div>';
   document.getElementById('phases').innerHTML = h;
+  wirePhaseScroll();
 }
+
+// ---- Viewport-capped column plumbing -----------------------------------------
+// Two states, both purely presentational: .is-overflowing says the column is taller
+// than its cap (so the fade cue is honest -- a short Phase 3 or Compliance lane never
+// wears one), .is-at-end says the reader has already reached the bottom (so the cue
+// clears instead of permanently tinting the last tile). Nothing here reads or writes
+// plan data, progress state or sort order.
+function syncPhaseScrollCues() {
+  var cols = document.querySelectorAll('#phases .phase-col');
+  for (var i = 0; i < cols.length; i++) {
+    var box = cols[i].querySelector('.phase-scroll');
+    if (!box) { continue; }
+    // Below the stacking breakpoint the cap is lifted in CSS, which leaves
+    // scrollHeight == clientHeight, so this reports "not overflowing" on its own.
+    var over = (box.scrollHeight - box.clientHeight) > 2;
+    cols[i].classList.toggle('is-overflowing', over);
+    cols[i].classList.toggle('is-at-end', !over || (box.scrollTop + box.clientHeight) >= (box.scrollHeight - 2));
+  }
+}
+// Passive, and it touches classList only when the boolean actually flips -- no layout
+// work per scroll event beyond the three geometry reads.
+function onPhaseScroll(e) {
+  var box = e.currentTarget;
+  var col = box.parentNode;
+  if (!col || !col.classList) { return; }
+  var atEnd = (box.scrollTop + box.clientHeight) >= (box.scrollHeight - 2);
+  if (col.classList.contains('is-at-end') !== atEnd) { col.classList.toggle('is-at-end', atEnd); }
+}
+// Re-run after every renderPhases(): innerHTML replacement drops the old nodes and
+// their listeners with them, so these are re-attached rather than accumulated.
+function wirePhaseScroll() {
+  var boxes = document.querySelectorAll('#phases .phase-scroll');
+  for (var i = 0; i < boxes.length; i++) {
+    boxes[i].addEventListener('scroll', onPhaseScroll, { passive: true });
+  }
+  syncPhaseScrollCues();
+}
+// One rAF-coalesced resize handler for the whole grid: the cap is viewport-relative,
+// so which columns overflow changes as the window changes.
+var PHASE_CUE_RAF = 0;
+window.addEventListener('resize', function() {
+  if (PHASE_CUE_RAF) { return; }
+  PHASE_CUE_RAF = requestAnimationFrame(function() { PHASE_CUE_RAF = 0; syncPhaseScrollCues(); });
+}, { passive: true });
 
 // ---- Unplanned appendix (loud-lockstep: money figures never vanish silently) --
 // When empty the PS layer already emitted a static <!-- unplanned: none --> marker.

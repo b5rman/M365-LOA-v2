@@ -625,6 +625,74 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
     }
 }
 
+Describe 'M365-RemediationPlan.ps1 -- viewport-capped scrollable phase columns' {
+    # WHAT THIS GUARDS: the structural pieces of the cap, not its measurements. On the
+    # reference run Phase 1 and Phase 2 run ~2500px against a ~1270px viewport, so the
+    # bottom tiles -- including the License Right-Sizing tile in Phase 2 -- could only be
+    # reached by scrolling the whole page past the grid. The cap, the sticky column header
+    # and the narrow-screen escape hatch are each a single rule that a later refactor could
+    # silently drop; these tests pin their EXISTENCE and their WIRING.
+    # DELIBERATELY NOT PINNED: any pixel value (cap offset, floor, fade height). Those are
+    # taste, they will be tuned, and a test on them would only ever fail for the wrong reason.
+    BeforeAll {
+        $script:scrollHtml = Invoke-Renderer -Folder (New-FixtureRun -Folder (Join-Path $TestDrive 'phase-scroll'))
+        $script:scrollPhaseFn = [regex]::Match($script:scrollHtml, 'function renderPhases\(\)[\s\S]*?\n\}').Value
+    }
+
+    It 'Wraps every column -- savings phases AND the compliance lane -- in a capped scroll box' {
+        # The cap is viewport-relative with a floor, so it follows the window instead of a
+        # fixed guess, and a short window gets a usable column rather than a slit. The
+        # technique is pinned; the two numbers inside it are not.
+        $script:scrollHtml | Should -Match '\.phase-scroll\{[^}]*max-height:max\('
+        $script:scrollHtml | Should -Match '\.phase-scroll\{[^}]*calc\(100vh'
+        $script:scrollHtml | Should -Match '\.phase-scroll\{[^}]*overflow-y:auto'
+        # Both emitters open the box. The compliance lane behaving differently from its three
+        # neighbours in the same grid row is exactly the inconsistency this pins against.
+        ([regex]::Matches($script:scrollPhaseFn, 'class="phase-scroll"')).Count | Should -BeGreaterOrEqual 2
+        $script:scrollPhaseFn | Should -Match 'class="phase-col"><div class="phase-scroll"'
+        $script:scrollPhaseFn | Should -Match 'class="phase-col comp-col"><div class="phase-scroll"'
+    }
+
+    It 'Pins the phase title row inside the scroll box, opaque, above the tiles' {
+        # position:sticky resolves against the element's OWN scroll container, so a header left
+        # as a sibling of .phase-scroll would compile fine and simply never stick. The markup
+        # order below is the load-bearing part: .phase-head must open INSIDE .phase-scroll.
+        $script:scrollHtml | Should -Match '\.phase-head\{[^}]*position:sticky'
+        $script:scrollHtml | Should -Match '\.phase-head\{[^}]*top:0'
+        # Opaque, and the same surface token the column uses -- a transparent or mismatched
+        # header lets the tiles ghost through it as they pass under.
+        $script:scrollHtml | Should -Match '\.phase-head\{[^}]*background:var\(--navy-surface\)'
+        $script:scrollHtml | Should -Match '\.phase-head\{[^}]*z-index:'
+        $script:scrollPhaseFn | Should -Match 'class="phase-scroll"><div class="phase-head"'
+    }
+
+    It 'Shows the fade cue only where a column genuinely overflows, and clears it at the bottom' {
+        # The cue must be evidence-gated, not decorative: an unconditional `.phase-col::after`
+        # would put a "there is more below" fade on a three-tile Phase 3 that has nothing below.
+        $script:scrollHtml | Should -Match '\.phase-col\.is-overflowing::after\{'
+        $script:scrollHtml | Should -Match '\.phase-col\.is-overflowing\.is-at-end::after\{'
+        $script:scrollHtml | Should -Match '\.phase-col\.is-overflowing::after\{[^}]*pointer-events:none'
+        # ...and the class comes from measured geometry re-checked on resize, not from a
+        # render-time guess about how tall the tenant's phases happen to be.
+        $script:scrollHtml | Should -Match 'function syncPhaseScrollCues\(\)'
+        $script:scrollHtml | Should -Match "classList\.toggle\('is-overflowing'"
+        $script:scrollHtml | Should -Match 'scrollHeight - .*clientHeight'
+        $script:scrollHtml | Should -Match "addEventListener\('resize'"
+        # Re-wired by every renderPhases() (innerHTML replacement drops the old listeners),
+        # so the demo repaint and the progress repaints do not lose the cue.
+        $script:scrollPhaseFn | Should -Match 'wirePhaseScroll\(\)'
+    }
+
+    It 'Removes the cap entirely at the stacked single-column breakpoint' {
+        # Nested scroll surfaces on a narrow screen are hostile: the reader gets an inner
+        # scrollbar with no visible column edge to anchor it. Below the stacking breakpoint the
+        # columns flow again -- cap lifted, header unpinned, cue suppressed.
+        $script:scrollHtml | Should -Match '@media\(max-width:820px\)\{[\s\S]{0,400}?\.phase-scroll\{[^}]*max-height:none'
+        $script:scrollHtml | Should -Match '@media\(max-width:820px\)\{[\s\S]{0,400}?\.phase-scroll\{[^}]*overflow:visible'
+        $script:scrollHtml | Should -Match '@media\(max-width:820px\)\{[\s\S]{0,400}?\.phase-head\{position:static\}'
+    }
+}
+
 Describe 'M365-RemediationPlan.ps1 -- modal and anonymization' {
     BeforeAll {
         $script:html3 = Invoke-Renderer -Folder (New-FixtureRun -Folder (Join-Path $TestDrive 'modal'))
