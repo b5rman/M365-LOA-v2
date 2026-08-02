@@ -206,7 +206,7 @@ Describe 'M365-RemediationDoc.ps1 -- payload generation' {
         # T2a's $script:TargetLicenseDisclaimer). Pinning it end-to-end here locks the
         # locked copy across both PRs. ASCII only: "--" for dashes, plain apostrophes.
         $p = (Get-Content $script:payloadPath -Raw) | ConvertFrom-Json
-        $expected = "Base-license view only. Figures on this tab are the cost of each user's primary base suite (or base Exchange), not the full license stack. Do not add these totals to the plan's Optimization Potential -- that total already includes add-on reclaims, account removals, pool waste, and many of the same base moves under Committed. Committed = base moves this plan already packages; Additional = usage-based base candidates not yet in a package (review before acting)."
+        $expected = "Base-license view only. Figures in this view are the cost of each user's primary base suite (or base Exchange), not the full license stack. Do not add these totals to the plan's Optimization Potential -- that total already includes add-on reclaims, account removals, pool waste, and many of the same base moves under Committed. Committed = base moves this plan already packages; Additional = usage-based base candidates not yet in a package (review before acting)."
         $p.plan.TargetLicense.Disclaimer | Should -Be $expected
     }
 

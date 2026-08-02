@@ -1291,13 +1291,28 @@ function rsBlockCodeProse(c) {
 // data-tl index is its index here. Populated by renderRightsizing(), read by the modal.
 var _rsUsers = [];
 
+// Partnumber -> the name a customer would recognise, built by renderRightsizing() from the
+// payload's own MixRows (see there for why the payload rather than a second SKU table). File
+// scope for the same reason the three prose mappers below are: the per-user evidence modal is
+// built at click time, outside renderRightsizing's closure, and it renders the SAME two stacks
+// the card's table does. A second copy of this lookup is exactly the drift that let the table
+// say "Office 365 E3 -> Office 365 F3 EEA (no Teams)" while the modal it opened said
+// "ENTERPRISEPACK -> Office_365_F3_EEA_(no_Teams)" underneath. TOTAL: a rung MixRows never
+// priced returns its partnumber unchanged -- vaguer than the friendly name, never wrong, and
+// never the literal "undefined".
+var _rsFriendly = {};
+function rsSkuName(s) {
+  var k = String(s || '');
+  return Object.prototype.hasOwnProperty.call(_rsFriendly, k) ? _rsFriendly[k] : k;
+}
+
 // Does the model's target actually MOVE this user? Three axes, because the model can move any
 // one of them independently: the partnumber (a spelling/edition change), the ladder tier, or
 // the Teams position (an EEA unbundle keeps the tier). T2b hard contract -- the Review
-// confidence marker and the "held at current" qualifier both key off this, because a same-tier
-// entitlement disclosure (A2 class, the 105-TeamsPhone population) sets Review = true BY
-// DESIGN on a row that is not moving at all, and printing "Review" there asks the reader to
-// review a change nobody proposed.
+// confidence marker keys off this, and since the fold so does the shortlist's own membership
+// test, because a same-tier entitlement disclosure (A2 class, the 105-TeamsPhone population)
+// sets Review = true BY DESIGN on a row that is not moving at all, and printing "Review" there
+// asks the reader to review a change nobody proposed.
 function rsIsTargetMove(u) {
   if (!u) { return false; }
   return String(u.TargetBaseSku || '') !== String(u.CurrentBaseSku || '')
@@ -1322,18 +1337,14 @@ function renderRightsizing() {
 
   // Partnumber -> the name a customer would recognise. MixRows already carries the friendly
   // name for every rung the aggregate priced, so the card reads the payload rather than
-  // shipping a second SKU table that could drift from M365SkuData.json. TOTAL: a rung held
-  // only by movers never appears in MixRows, and its partnumber is returned unchanged --
-  // vaguer than the friendly name, never wrong, and never the literal "undefined".
-  var rsFriendly = {};
+  // shipping a second SKU table that could drift from M365SkuData.json. Rebuilt on EVERY render
+  // (the ?demo=1 switch repaints the card) and read by the file-scope rsSkuName above, which the
+  // per-user modal shares -- one lookup, two surfaces, no drift.
+  _rsFriendly = {};
   asArray(tl.MixRows).forEach(function(r) {
     var k = String((r && r.TargetSku) || '');
-    if (k && r.TargetSkuFriendly) { rsFriendly[k] = String(r.TargetSkuFriendly); }
+    if (k && r.TargetSkuFriendly) { _rsFriendly[k] = String(r.TargetSkuFriendly); }
   });
-  function rsSkuName(s) {
-    var k = String(s || '');
-    return Object.prototype.hasOwnProperty.call(rsFriendly, k) ? rsFriendly[k] : k;
-  }
 
   // THE CANDIDATES. The same population MixRows' MoverCount sums to, derived from the SAME
   // three axes the model moves independently (partnumber, ladder tier, Teams position) via the
@@ -1355,8 +1366,17 @@ function renderRightsizing() {
   // that said "no changes identified" there would report a payload gap as a clean bill.
   var rsMixMovers = 0;
   asArray(tl.MixRows).forEach(function(r) { rsMixMovers += Number((r && r.MoverCount) || 0); });
-  var rsCount = rsMovers.length ? rsMovers.length : rsMixMovers;
+  // The heading reports the ENGINE's figure whenever the two disagree. This line used to be a
+  // truthiness test that took the cohort's own length whenever it had one, so ANY non-empty
+  // cohort won -- including a partial one. Users[] is already trimmed by population at the payload
+  // choke point and could be trimmed further; MixRows' MoverCount sum is tenant-level and cannot
+  // be, which makes it the safer of the two to headline. The table below is unaffected: it
+  // renders whatever rows exist, because it is a shortlist to act on rather than a directory,
+  // and five real rows under a heading that admits to nine is the honest shape of a trimmed
+  // payload. On every payload this script emits the two agree exactly.
+  var rsCount = (rsMovers.length === rsMixMovers) ? rsMovers.length : rsMixMovers;
 
+  var rsAssessed  = Number(tl.AssessedCount || 0);
   var rsOpp       = Number(tl.OpportunityAnnualEUR || 0);
   var rsCommitted = Number(tl.CommittedAnnualEUR || 0);
   var rsValidated = Number(tl.CorrectlySizedCount || 0);
@@ -1375,7 +1395,10 @@ function renderRightsizing() {
             ? ' <span class="rs-headline">' + rsCount + ' candidate change(s), ' + fmtEur(rsOpp) + ' &#8364;/yr identified</span>'
             : '')
         + '</h2>';
-  h += '<div class="section-desc">' + (rsCount > 0
+  // The zero-mover lead is gated on the ROWS as well as the count, so the mirror image of the
+  // trimmed-payload case above (an aggregate reporting nothing while the cohort carries movers)
+  // can never print "No base-license changes identified" over a populated table.
+  h += '<div class="section-desc">' + ((rsCount > 0 || rsMovers.length)
       ? 'Base-license fit check -- candidate changes at Review confidence, verify the evidence before acting.'
       : 'No base-license changes identified.') + '</div>';
 
@@ -1393,10 +1416,19 @@ function renderRightsizing() {
       // sum over the chipped rows is a different (larger) number.
       var rsInPlan = String(u.Realization || '') === 'Committed'
         ? '<span class="chip chip-committed">in plan</span>' : '';
+      // PRICE-GUARDED CANDIDATE. The move is real; the target rung carries no price row, so the
+      // engine books a delta of zero rather than inventing one. Rendered through fmtEur like
+      // every other row that arrives as a flat "0 EUR" -- a confident claim that this change is
+      // worth nothing, which is not what was measured. The row keeps its place on the shortlist
+      // (it is still a candidate worth acting on), states the unknown next to the target it
+      // applies to, and shows a dash where the money would be. The booked value stays 0; nothing
+      // here invents an amount, and the marker is a LITERAL so it needs no escaping.
+      var rsUnpriced  = u.PriceGuarded ? ' <span class="text-muted">(price unconfirmed -- no saving booked)</span>' : '';
+      var rsDeltaCell = u.PriceGuarded ? '--' : (fmtEur(u.DeltaBaseAnnualEUR) + ' &#8364;');
       h += '<tr class="u-row" data-tl="' + i + '"><td>' + escHtml(u.Name || u.UPN || '') + '</td>'
          + '<td>' + escHtml(rsSkuName(u.CurrentBaseSku)) + '</td>'
-         + '<td>' + escHtml(rsSkuName(u.TargetBaseSku)) + '</td>'
-         + '<td class="num">' + fmtEur(u.DeltaBaseAnnualEUR) + ' &#8364;</td>'
+         + '<td>' + escHtml(rsSkuName(u.TargetBaseSku)) + rsUnpriced + '</td>'
+         + '<td class="num">' + rsDeltaCell + '</td>'
          + '<td>' + rsInPlan + '</td></tr>';
     });
     h += '</tbody></table>';
@@ -1416,15 +1448,22 @@ function renderRightsizing() {
   var rsHeldNote = (rsOnPrem > 0)
     ? ' -- ' + rsOnPrem + ' of these user(s) hold their mailbox on-premises, where Microsoft 365 usage reports cannot see email activity -- a re-run will not change that.'
     : '.';
-  h += '<div class="section-desc" style="margin-top:14px">' + rsValidated
-     + ' user(s) are validated correctly licensed and ' + rsHeld
+  // The DENOMINATOR leads: "193 validated and 507 held" reads as the whole tenant until the
+  // reader works out it is 700 of 719 assessed accounts. Naming the assessed population first
+  // makes the shortlist above proportionate rather than alarming, and costs one clause.
+  h += '<div class="section-desc" style="margin-top:14px">Of ' + rsAssessed + ' assessed user(s), '
+     + rsValidated + ' are validated correctly licensed and ' + rsHeld
      + ' were held at their current base' + rsHeldNote + '</div>';
 
   // Do-not-double-count. The headline figure is the WHOLE base opportunity, part of which the
   // packages above already book; without this line a reader adds the two together. fmtEur over
   // the aggregate's own Committed total -- see the chip comment for why it is never re-summed.
+  // It qualifies the OPPORTUNITY, deliberately, not "the changes above": the table's "in plan"
+  // chips are slice-level membership, so adding up the chipped rows gives a larger figure than
+  // this one (EUR 856.08 against EUR 823.68 on the reference run). Both numbers are right, and
+  // wording that invites the reader to reconcile them invites a discrepancy that is not there.
   if (rsCommitted > 0) {
-    h += '<div class="section-desc text-muted">' + fmtEur(rsCommitted) + ' &#8364;/yr of the changes above is already captured by packages in this plan -- do not count it twice.</div>';
+    h += '<div class="section-desc text-muted">' + fmtEur(rsCommitted) + ' &#8364;/yr of the opportunity above is already captured by packages in this plan -- do not count it twice.</div>';
   }
 
   // Section-3.4 locked disclaimer, authored ASCII in TargetLicense.psm1 and rendered verbatim,
@@ -1473,9 +1512,16 @@ function showRightsizingUserModal(i) {
   var u = _rsUsers[i];
   if (!u) return;
   var isMove = rsIsTargetMove(u);
-  var curAdds = asArray(u.RetainedAddOns).map(String);
-  var cur = escHtml(String(u.CurrentBaseSku || '') + (curAdds.length ? ' + ' + curAdds.join(' + ') : ''));
-  var tgt = escHtml(asArray(u.TargetStack).map(String).join(' + '));
+  // Through rsSkuName on BOTH sides, the same lookup the card's table uses. This modal opens
+  // FROM that table, and it used to print the partnumbers underneath a row that had just named
+  // the licenses in full -- "ENTERPRISEPACK -> Office_365_F3_EEA_(no_Teams)" against
+  // "Office 365 E3 -> Office 365 F3 EEA (no Teams)". Microsoft Learn's friendly names are the
+  // only customer-visible SKU naming in this deliverable. The lookup is TOTAL, so a retained
+  // add-on (never a base rung, so never in MixRows) passes through unchanged rather than
+  // vanishing. Still escHtml'd: these are payload strings like any other.
+  var curAdds = asArray(u.RetainedAddOns).map(rsSkuName);
+  var cur = escHtml(rsSkuName(u.CurrentBaseSku) + (curAdds.length ? ' + ' + curAdds.join(' + ') : ''));
+  var tgt = escHtml(asArray(u.TargetStack).map(rsSkuName).join(' + '));
   var h = '<h3>' + escHtml(u.Name || u.UPN || 'User') + ' -- target base</h3>';
   h += '<div class="modal-section"><div class="m-label">Current stack &#8594; target stack</div>'
      + '<div class="rs-flow">' + cur + ' <span class="rs-arrow">-&gt;</span> ' + tgt + '</div>'
