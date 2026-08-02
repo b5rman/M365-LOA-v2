@@ -617,7 +617,19 @@ App registration\
 
 ## Version
 
-Current: **v0.9.102**
+Current: **v0.9.103**
+
+### v0.9.103 -- License Right-Sizing is now one clear card inside the remediation plan
+
+The separate License Right-Sizing tab has been folded into a single card on the remediation
+plan itself, because a whole second page of cohort tables and population breakdowns was
+adding more complexity than it was worth. The card leads with what can actually be acted on:
+each account whose measured usage supports a different base licence, biggest annual
+difference first, with the licence it holds today, the candidate to consider, the yearly
+difference, and a marker where the remediation plan already covers it -- and one honest
+sentence for everyone else, saying how many accounts were validated as correctly licensed
+and how many stay on their current licence. Clicking a row still opens the same per-account
+evidence. The proposal document carries the same finding as a short paragraph.
 
 ### v0.9.102 -- Hybrid tenants: the right-sizing view says why held accounts stay held
 
