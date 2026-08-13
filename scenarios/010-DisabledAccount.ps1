@@ -182,6 +182,60 @@
         # the entitlement exactly as it would on an active shared mailbox.
         $mbSizeMB = $ctx.MailboxSizeMB
         $mbDisplay = if ($null -ne $mbSizeMB) { "${mbSizeMB} MB" } else { "unknown" }
+
+        # BF-027 (code-review follow-up, cubic): 020-SharedMailbox checks null-size
+        # BEFORE its own over-50GB/MDO/archive branches (:63, right after the hold
+        # guard) precisely because those later branches don't verify size themselves --
+        # the archive-active branch below offers "Plan 1 + Archiving" regardless of
+        # actual size (adequate only under 50 GB), and the MDO branch's "swap to
+        # standalone MDO P1" implicitly assumes no paid Exchange plan is needed at all.
+        # This guard originally sat AFTER those two branches, so a null-size mailbox
+        # matching either one was never intercepted here and got an unverified-size
+        # recommendation from them instead. Moved to match 020's order.
+        if ($ctx.IsSharedMailbox -and $null -eq $mbSizeMB) {
+            # Code-review follow-up (cubic): this branch now runs BEFORE the archive/MDO
+            # checks below (see the comment above), which is correct for the SAVINGS
+            # decision (a null size must never fall into their unverified-size-assuming
+            # text) -- but it must not silently drop those two blockers from the REVIEW
+            # wording just because it intercepts first. A reader told only "check size and
+            # hold" would miss that this mailbox ALSO has an active archive or MDO coverage
+            # that needs its own accommodation once size is confirmed under 50 GB.
+            $blockers010 = [System.Collections.Generic.List[string]]::new()
+            if ($ctx.ArchiveStatus -eq 'Active') {
+                [void]$blockers010.Add("this mailbox also has an active in-place archive -- if size is confirmed under 50 GB, an Exchange Online Plan 2 or Plan 1 + Archiving add-on is still needed to keep the archive")
+            }
+            # Archive-precedence exclusion (independent review follow-up, cubic round 3):
+            # once size is confirmed, the real MDO branch below is never reached on an
+            # active-archive account (the archive branch returns first) -- without this
+            # exclusion, an account with BOTH blockers would be told here to expect an MDO
+            # P1 add-on, but the real card it eventually gets only ever mentions the
+            # archive.
+            #
+            # cubic round 4 (2x): this disclosure's job is "is this mailbox in real MDO
+            # policy scope", not "would the swap-to-standalone-MDO-P1 REC TEXT specifically
+            # apply" -- so the real MDO branch's own `-not Capabilities.DefenderForO365`
+            # clause (an implementation detail of THAT recommendation's wording, gating
+            # whether the current suite already bundles MDO) does not belong here: a suite
+            # that bundles MDO natively is an EVEN MORE certain case of losing coverage on
+            # removal, not a reason to go silent. Dropped. Also: MdoPolicyCoverage can list
+            # 'BuiltInProtection' (Microsoft's free preset, no licensing dependency)
+            # alongside a real policy -- counted here as if it were licensable, matching
+            # this file's own "Standard disabled account" branch's correct exclusion below.
+            if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoSharedDomainOk -and $ctx.ArchiveStatus -ne 'Active') {
+                $mdoCount010 = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
+                [void]$blockers010.Add("this mailbox is also covered by $mdoCount010 Defender for Office 365 $(if ($mdoCount010 -eq 1) { 'policy' } else { 'policies' }) -- if size is confirmed under 50 GB, a standalone Defender for Office 365 P1 add-on is still needed to keep that protection")
+            }
+            $blockerNote010 = if ($blockers010.Count -gt 0) { " Note: $($blockers010 -join '; ')." } else { "" }
+            $rec = [Recommendation]::new()
+            $rec.Tag        = 'DISABLED_SHARED_MAILBOX'
+            $rec.Text       = "Account is disabled and converted to a shared mailbox; size unknown (usage report missing). Review whether the mailbox is under 50 GB and not on hold before removing the license.$blockerNote010"
+            $rec.Savings    = 0
+            $rec.Confidence = 'Review'
+            $rec.Tier       = 2
+            $results.Add($rec)
+            return $results.ToArray()
+        }
+
         if ($ctx.IsSharedMailbox -and $null -ne $mbSizeMB -and $mbSizeMB -ge 51200) {
             # RC7 ordinal 11 twin (this file mirrors 020-SharedMailbox.ps1 -- see its own
             # RC7 comment for the full Learn citations): the Business Basic/Standard/Premium

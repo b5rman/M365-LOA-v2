@@ -61,9 +61,32 @@
         # claimant race just because it fires first (Priority 20). SHARED_MAILBOX_RETAIN is a
         # dedicated Hygiene:true tag (remediation/RemediationActions.json) for exactly this.
         if ($null -eq $mbSizeMB) {
+            # Twin fix (cubic review follow-up on 010-DisabledAccount.ps1's identical
+            # branch): this guard runs before the archive/MDO checks below, which is
+            # correct for the SAVINGS decision, but must not silently drop those two
+            # blockers from the REVIEW wording just because it intercepts first.
+            $blockers020 = [System.Collections.Generic.List[string]]::new()
+            if ($ctx.ArchiveStatus -eq 'Active') {
+                [void]$blockers020.Add("this mailbox also has an active in-place archive -- if size is confirmed under 50 GB, an Exchange Online Plan 2 or Plan 1 + Archiving add-on is still needed to keep the archive")
+            }
+            # Archive-precedence exclusion (independent review follow-up, cubic round 3):
+            # once size is confirmed, the real MDO branch below is never reached on an
+            # active-archive account (its own -ne 'Active' gate) -- without this exclusion
+            # here, an account with BOTH blockers would be told to expect an MDO P1 add-on
+            # in this preview, but the real card it eventually gets only ever mentions the
+            # archive.
+            if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoSharedDomainOk -and $ctx.ArchiveStatus -ne 'Active') {
+                # cubic round 4: MdoPolicyCoverage can list 'BuiltInProtection' (Microsoft's
+                # free preset, no licensing dependency) alongside a real policy -- exclude it
+                # so the count reflects only the licensable dependency, matching the
+                # tenant-wide convention (110-ComplianceGaps and 010's own compliance note).
+                $mdoCount020 = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
+                [void]$blockers020.Add("this mailbox is also covered by $mdoCount020 Defender for Office 365 $(if ($mdoCount020 -eq 1) { 'policy' } else { 'policies' }) -- if size is confirmed under 50 GB, a standalone Defender for Office 365 P1 add-on is still needed to keep that protection")
+            }
+            $blockerNote020 = if ($blockers020.Count -gt 0) { " Note: $($blockers020 -join '; ')." } else { "" }
             $rec = [Recommendation]::new()
             $rec.Tag        = 'SHARED_MAILBOX_RETAIN'
-            $rec.Text       = "Shared mailbox size unknown (usage report missing). Review whether the mailbox is under 50 GB and not on hold before removing the license."
+            $rec.Text       = "Shared mailbox size unknown (usage report missing). Review whether the mailbox is under 50 GB and not on hold before removing the license.$blockerNote020"
             $rec.Confidence = 'Review'
             $rec.Tier       = 2
             $results.Add($rec)

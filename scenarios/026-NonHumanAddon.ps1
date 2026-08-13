@@ -45,14 +45,22 @@
             $retainOnlyPrior = $true
         }
         # Defer when 025-NonHumanPremium (Priority 25, runs first) already recommended
-        # downgrading this account to Exchange Online Plan 2. That reclaim = (whole-account
-        # cost - EXO P2) and so already absorbs the add-on's cost; a separate claim here would
-        # double-book it regardless of that reclaim's own size, so this stays BLANKET (unlike
-        # the 020-family tags above -- 025 has no Savings=0 "retain-only" variant of its own).
-        # Rooms/equipment are NOT covered by the SHARED_MAILBOX defer above (020 is shared-
-        # mailbox-only), so this is the guard that closes the room/equipment double-claim. 025
-        # emits no Metadata.FlaggedSkus, so this must be a plain ContainsKey.
-        if ($priorResults.ContainsKey('NON_HUMAN_PREMIUM')) { return $null }
+        # downgrading this account to Exchange Online Plan 2 WITH a real saving. That
+        # reclaim = (whole-account cost - EXO P2) and so already absorbs the add-on's cost
+        # regardless of that reclaim's own size. Rooms/equipment are NOT covered by the
+        # SHARED_MAILBOX defer above (020 is shared-mailbox-only), so this is the guard
+        # that closes the room/equipment double-claim. 025 emits no Metadata.FlaggedSkus,
+        # so this must be a plain ContainsKey.
+        #
+        # SAVINGS-AWARE (code-review follow-up, cubic): this was blanket on the stated
+        # premise that "025 has no Savings=0 variant of its own" -- BF-014's follow-up fix
+        # gave 025 exactly such a variant (a held room/equipment account now gets a
+        # visible Review/Savings=0 card instead of returning $null), which invalidated
+        # that premise. A Savings=0 025 result claims nothing about this account's
+        # add-ons and must not suppress this scenario's independent reclaim -- same idiom
+        # as the SHARED_MAILBOX/SHARED_MAILBOX_HOLD/SHARED_MAILBOX_RETAIN check above.
+        if ($priorResults.ContainsKey('NON_HUMAN_PREMIUM') -and
+            (@($priorResults['NON_HUMAN_PREMIUM'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
 
         # User-interactive add-ons a shared/room/equipment account can never launch. Copilot
         # SKUs come from the tenant.SkuData maps (single source of truth, mirrors 100); the
