@@ -35,8 +35,33 @@
         # the real service-plan ID for the archiving capability bundled inside suites (see
         # M365SkuData.json SuiteIncludes expansions) and must not be confused with the
         # standalone add-on partnumbers matched here.
-        $hasEoaStandalone = @($ctx.SkuList | Where-Object { $_ -in @("EXCHANGEARCHIVE_ADDON","EXCHANGEARCHIVE") }).Count -gt 0
-        if (-not $hasEoaStandalone) { return $null }
+        # Capture the HELD partnumber rather than assuming EXCHANGEARCHIVE_ADDON: this
+        # scenario matches either spelling, but previously priced and (once FlaggedSkus was
+        # added below) would have claimed only the modern one. Both are priced 2.60 in
+        # M365SkuPricing.csv today so no figure moves, but the single-claimant mechanism
+        # needs the SKU actually on the account to be meaningful.
+        $eoaSku = @($ctx.SkuList | Where-Object { $_ -in @("EXCHANGEARCHIVE_ADDON","EXCHANGEARCHIVE") }) | Select-Object -First 1
+        if (-not $eoaSku) { return $null }
+
+        # BF-008 single-claimant rule: 070-DuplicateDetection (Priority 70, runs first)
+        # already claims this add-on's euros when a held suite covers it -- EXCHANGEARCHIVE_ADDON
+        # resolves through skuCoverageAliases to EXCHANGE_ARCHIVE, which 27 suites carry in
+        # suiteIncludes, and the add-on is priced so it clears 070's own price guard. Both
+        # scenarios are Tier 2, so OutputWriter SUMMED them.
+        #
+        # Only the _ADDON spelling is a live overlap today: the legacy EXCHANGEARCHIVE has no
+        # skuCoverageAliases entry and appears as a component in zero suites, so 070 has no
+        # path to flag it (verified against M365SkuData.json). Passing $eoaSku rather than a
+        # literal keeps the guard correct if that ever changes, but do not read the legacy
+        # half as evidence of a second real overlap.
+        #
+        # Deliberately placed ahead of BOTH branches, not just the Plan-2 one: a Business
+        # Premium holder is covered by 070 (SPB carries EXCHANGE_ARCHIVE) yet fails the
+        # hasExoPlan2 test below (SPB does NOT carry EXCHANGEENTERPRISE), so it lands on
+        # OVER_LICENSED_ARCHIVE -- which had the identical double-claim. SPB and
+        # EXCHANGEENTERPRISE are the only two of those 27 suites without EXCHANGEENTERPRISE,
+        # which is what makes that second path reachable at all.
+        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE','DUPLICATE_REVIEW') -Sku $eoaSku) { return $null }
 
         # Redundant archive when Plan 2 entitlement is present. Check EffectiveSkuSet
         # (service-plan expansion) as well as SkuList: an E3/E5 mailbox carries
@@ -45,10 +70,11 @@
         $hasExoPlan2 = ($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains("EXCHANGEENTERPRISE")) -or
             @($ctx.SkuList | Where-Object { $_ -eq "EXCHANGEENTERPRISE" }).Count -gt 0
         if ($hasExoPlan2) {
-            $eoaCost = Get-SkuMonthlyPrice "EXCHANGEARCHIVE_ADDON"
+            $eoaCost = Get-SkuMonthlyPrice $eoaSku
             $eoaAnnual = [math]::Round($eoaCost * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'REDUNDANT_ARCHIVE'
+            $rec.Metadata = @{ FlaggedSkus = [string[]]@($eoaSku) }
             if ($ctx.IsSharedMailbox) {
                 $rec.Text = "Shared mailbox has Exchange Plan 2 AND standalone Archiving ($([char]0x20AC)$($eoaCost.ToString('N2'))/mo). Plan 2 natively includes auto-expanding archives -- the add-on may be removable. Potential annual savings: $([char]0x20AC)$($eoaAnnual.ToString('N2'))"
             } else {
@@ -62,7 +88,7 @@
         # Over-licensed archive (small mailbox, no archive provisioned)
         if ($ctx.HasExchangeEntitlement -and -not $ctx.EffectiveSkuSet.Contains("EXCHANGEENTERPRISE")) {
             if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 25600 -and $ctx.MailboxHasArchive -notin @('True','Yes')) {
-                $eoaCost = [math]::Round((Get-SkuMonthlyPrice "EXCHANGEARCHIVE_ADDON") * 12, 2)
+                $eoaCost = [math]::Round((Get-SkuMonthlyPrice $eoaSku) * 12, 2)
                 # Ceiling text: this branch's EXCHANGESTANDARD-tier population covers both
                 # standalone EXO Plan 1/O365 E1 (50 GB) and Business Basic/Standard/Premium
                 # (100 GB since Microsoft's summer 2026 packaging update) -- Get-MailboxQuotaGB
@@ -71,6 +97,7 @@
                 $quotaGB = Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus $ctx.SkuList
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'OVER_LICENSED_ARCHIVE'
+                $rec.Metadata = @{ FlaggedSkus = [string[]]@($eoaSku) }
                 # Task B3 parity review (2026-07-20): confirmed NOT consolidated onto the
                 # shared Get-HoldDisclosure helper, by design (per the PR #93 contract this
                 # task was scoped against) -- this branch ZEROES Savings on BOTH the

@@ -49,14 +49,9 @@
         # deference check) -- prevents the same SKU being double-counted as both DUPLICATE
         # (partial overlap savings) and EXO_SHELFWARE (full-cost removal) with contradictory
         # guidance ("suite already covers this" vs "unused license, remove it").
-        if ($priorResults.ContainsKey('DUPLICATE') -or $priorResults.ContainsKey('DUPLICATE_REVIEW')) {
-            $dupRecs = @()
-            foreach ($dk in @('DUPLICATE', 'DUPLICATE_REVIEW')) {
-                if ($priorResults.ContainsKey($dk)) { $dupRecs += @($priorResults[$dk]) }
-            }
-            $flaggedSkus = @($dupRecs | Where-Object { $_.Metadata -and $_.Metadata.FlaggedSkus } | ForEach-Object { $_.Metadata.FlaggedSkus }) | Select-Object -Unique
-            if ($flaggedSkus -contains $userExo) { return $null }
-        }
+        # BF-041: consolidated onto Test-SkuClaimedByPrior (was a verbatim re-implementation
+        # of that helper's body -- same two tags, same SKU-precise match).
+        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE','DUPLICATE_REVIEW') -Sku $userExo) { return $null }
 
         # Policy dependency note
         $policyNotes = @()

@@ -92,7 +92,15 @@
             $rec.Text = "Has standalone Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo). $($confirmedNote)$($failedChecks -join ' and ') could not be verified this run (Graph fetch failed) -- confirm before downgrading. If clear, Entra ID P1 ($([char]0x20AC)$($p1Price.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
             $rec.Confidence = 'Review'
         }
+        # BF-016 single-claimant plumbing: name the standalone P2 this rec's euros are
+        # booked against, so 232-EntraSuiteOverlap (Priority 232, runs after) can tell that
+        # its own Entra Suite consolidation would be an ALTERNATIVE treatment of the very
+        # same license rather than an independent saving. Both scenarios are Tier 2, so
+        # without this OutputWriter summed the P2->P1 delta and the Suite delta on one row.
+        # Reached only past the `if ($savings -le 0) { return $null }` guard above, so the
+        # claim always corresponds to real booked savings and can never be vacuous.
         $rec.Savings = $annSavings; $rec.Tier = 2
+        $rec.Metadata = @{ FlaggedSkus = [string[]]@('AAD_PREMIUM_P2') }
         return $rec
     }
 }

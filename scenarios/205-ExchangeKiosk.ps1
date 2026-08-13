@@ -31,17 +31,11 @@
 
         $hasStandaloneExoPlan1 = @($ctx.SkuList | Where-Object { $_ -eq "EXCHANGESTANDARD" }).Count -gt 0
         if (-not $hasStandaloneExoPlan1) { return $null }
-        # Skip if EXCHANGESTANDARD specifically was flagged as duplicate (not blanket tag check)
-        if ($priorResults.ContainsKey('DUPLICATE') -or $priorResults.ContainsKey('DUPLICATE_REVIEW')) {
-            # Union FlaggedSkus from BOTH keys -- when both fired, checking only DUPLICATE
-            # would miss an EXCHANGESTANDARD flagged under DUPLICATE_REVIEW.
-            $dupRecs = @()
-            foreach ($dk in @('DUPLICATE','DUPLICATE_REVIEW')) {
-                if ($priorResults.ContainsKey($dk)) { $dupRecs += @($priorResults[$dk]) }
-            }
-            $flaggedSkus = @($dupRecs | Where-Object { $_.Metadata -and $_.Metadata.FlaggedSkus } | ForEach-Object { $_.Metadata.FlaggedSkus }) | Select-Object -Unique
-            if ($flaggedSkus -contains 'EXCHANGESTANDARD') { return $null }
-        }
+        # Skip if EXCHANGESTANDARD specifically was flagged as duplicate (not blanket tag
+        # check). BF-041: was a verbatim re-implementation of Test-SkuClaimedByPrior's body;
+        # the helper checks both 070 tags the same way, so this is a behaviour-preserving
+        # consolidation onto the single source of truth.
+        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE','DUPLICATE_REVIEW') -Sku 'EXCHANGESTANDARD') { return $null }
 
         if ($ctx.UsesOutlookDesktop) { return $null }
         $usesEmailMobile = ($ctx.EmailClientsStr -match 'Outlook Mobile|Other Mobile')

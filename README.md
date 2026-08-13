@@ -617,7 +617,57 @@ App registration\
 
 ## Version
 
-Current: **v0.9.104**
+Current: **v0.9.106**
+
+### v0.9.106 -- One licence, one saving: three more places where the same SKU was counted twice
+
+v0.9.104 fixed assessments that proposed two different swaps for the same *seat*. This release
+fixes the closely related case where two assessments book savings against the same individual
+*licence*, because the second one never checked whether an earlier assessment had already
+claimed it:
+
+- **Archive add-on already flagged as duplicate (070/210).** Since Microsoft's packaging update
+  put archiving into the E3/E5 suites, Duplicate Detection (070) correctly flags a standalone
+  Exchange Online Archiving add-on as redundant. Archive Waste (210) then flagged the very same
+  add-on again, so a EUR 31.20 licence was counted as EUR 62.40 of savings. 210 now steps aside
+  when 070 has already claimed that add-on. This applies to both of 210's assessments -- the
+  Business Premium case reaches the second one, which the original bug report had missed.
+- **Entra ID P2: downgrade or consolidate, not both (200/232).** An account holding Entra ID P2
+  alongside Entra ID Governance got a P2-to-P1 downgrade from one assessment and an Entra Suite
+  consolidation from another. They are alternative treatments of one licence, but both figures
+  were counted. The Entra Suite consolidation now stays on the card as an option to compare --
+  it simply no longer adds its own savings on top, and is marked for review so the two routes
+  are weighed against each other rather than summed.
+
+Three further assessments (Exchange Kiosk, Exchange Shelfware and Standalone Apps Review) each
+carried their own hand-written copy of this same "has another assessment already claimed this
+licence?" check. All three now share one implementation. Behaviour is unchanged -- this removes
+the copy-paste drift that allowed the archive gap above to exist in the first place.
+
+- **Test coverage**: 3,647 → 3,667 Pester tests.
+
+### v0.9.105 -- Unmeasured data is no longer read as a clean bill of health
+
+Several assessments treated a signal that was never collected as though it had been checked and
+come back clear. Where that signal was a litigation hold, the result was a confident removal or
+downgrade recommendation for an account whose hold status had never actually been verified:
+
+- **Frontline Pipeline (080)** gained the litigation-hold gate, Exchange-Online-unverified hedge,
+  and unmeasured-mailbox-size hedge that its sibling assessment already had. A blocked case now
+  says which blocker applies instead of proceeding.
+- **E3 to E1 (255).** A genuinely unmeasured mailbox size no longer books the full downgrade
+  saving just because Exchange Online itself connected successfully.
+- **No Activity (050).** The abandoned-device assessment now carries the same hold disclosure the
+  file's other removal assessments use.
+- **Non-Human Premium (025).** Room and equipment mailboxes on litigation hold were reachable
+  only through a path that could not see their hold state; they now get a hold-aware card of
+  their own rather than a downgrade recommendation.
+- **Disabled Account (010).** An unmeasured mailbox size no longer renders as "(under 50 GB)"
+  with the full licence cost booked as savings.
+- **Business Premium Security Waste (260).** The "no Conditional Access policy scoped to this
+  user" statement is now made only when the Conditional Access data actually loaded.
+
+- **Test coverage**: 3,614 → 3,647 Pester tests.
 
 ### v0.9.104 -- The same-seat double-count guard now covers the rest of the catalog
 

@@ -117,6 +117,33 @@
             }
         }
 
+        # BF-016: 200-EntraP2Downgrade (Priority 200, runs first) may already have claimed
+        # this same standalone AAD_PREMIUM_P2 for a P2->P1 downgrade. That is an ALTERNATIVE
+        # treatment of the one license, not an independent saving -- both scenarios are
+        # Tier 2, so OutputWriter summed the two deltas onto a single row (a real stack of
+        # AAD_PREMIUM_P2 + ENTRA_ID_GOVERNANCE + SPE_E3 booked 32.76 + 58.08 against a
+        # 182.88 Entra spend).
+        #
+        # Deliberately NOT the full suppression used for the DEFENDER_OVERLAP claim above:
+        # that case is void by construction (230 removes the P2 outright, leaving nothing to
+        # consolidate), whereas a P2->P1 DOWNGRADE leaves the Governance + P1 stack intact,
+        # so Suite consolidation remains a genuine option the reader should still see. Same
+        # shape as 145 <-> 195's BIZ_PREMIUM_INVERSION (PR #128): opposite-direction
+        # alternatives on one seat, where the card stays visible and only the arithmetic and
+        # confidence change. Consequence, accepted: the smaller of the two savings is the one
+        # booked, consistent with the single-claimant convention's under-commit direction.
+        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('ENTRA_P2_DOWNGRADE') -Sku 'AAD_PREMIUM_P2') {
+            foreach ($entraRec in $results) {
+                # Check 2 is the only producer of ENTRA_BUNDLE, and it cannot co-fire with
+                # Check 1 (that needs $hasEntraSuite, this needs -not $hasEntraSuite), so the
+                # tag identifies exactly the recs whose euros overlap 200's claim.
+                if ($entraRec.Tag -ne 'ENTRA_BUNDLE') { continue }
+                $entraRec.Savings = 0
+                $entraRec.Confidence = 'Review'
+                $entraRec.Text += " A separate assessment already covers this Entra ID P2 license as a downgrade to Entra ID P1. The two are alternative treatments of the same license, so no savings are counted here -- review both before deciding which route fits."
+            }
+        }
+
         # Check 3: Intune Suite add-on overlap, split by base suite (packaging 2026).
         # Microsoft's summer 2026 update folds Intune Plan 2 + Remote Help + Advanced
         # Analytics into M365 E3/E5 and EMS E3/E5, and additionally EPM + Cloud PKI +
