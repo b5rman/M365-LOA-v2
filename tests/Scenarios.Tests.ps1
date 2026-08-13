@@ -28861,6 +28861,24 @@ Describe 'Single-claimant SKU double-claim -- BF-016: 232 Check 2 does not re-bo
             $c.PimEligibleRoles = ''; $c.PimActiveRoles = ''; $c.RiskPolicies = ''
             return $c
         }
+
+        # Synthetic 200-shaped prior, so the SKU it claims can be varied independently of
+        # what the real scenario hardcodes.
+        function script:New-B3P2Stub {
+            param([string[]]$FlaggedSkus)
+            @{
+                Tag = 'ENTRA_P2_DOWNGRADE'; Category = 'Prior Stub'; Tier = 2; Confidence = 'Medium'; Priority = 200
+                DependsOn = @()
+                Evaluate = {
+                    param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+                    $r = [Recommendation]::new()
+                    $r.Tag = 'ENTRA_P2_DOWNGRADE'; $r.Text = 'prior 200 stub'; $r.Savings = 32.76
+                    $r.Tier = 2; $r.Confidence = 'Medium'; $r.Priority = 200
+                    $r.Metadata = @{ FlaggedSkus = [string[]]$FlaggedSkus }
+                    return $r
+                }.GetNewClosure()
+            }
+        }
     }
 
     It 'Regression: with 232 alone, the Entra Suite consolidation still books 58.08 at High' {
@@ -28904,6 +28922,19 @@ Describe 'Single-claimant SKU double-claim -- BF-016: 232 Check 2 does not re-bo
         # Bullet-splitter contract: the appended sentence must start with a capital so the
         # dashboards' (?<=[.!?])\s+(?=[A-Z0-9]) split does not glue it onto the previous one.
         $bundle.Text | Should -Match '(?<=[.!?])\s+[A-Z][^.!?]*alternative'
+    }
+
+    It 'The guard is SKU-precise: a prior 200-tagged claim on a DIFFERENT SKU does not zero it' {
+        # Both sides currently hardcode 'AAD_PREMIUM_P2', so no production path exercises a
+        # mismatch -- without this test nothing distinguishes a SKU-precise guard from one
+        # that merely keys on the presence of the ENTRA_P2_DOWNGRADE tag.
+        $stub = New-B3P2Stub -FlaggedSkus @('AAD_PREMIUM')
+        $bundle = Invoke-Scenarios -Scenarios @($stub, $script:b3s232) -Context (New-B3P2GovCtx) -TenantContext $script:b3eTenant |
+            Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' } | Select-Object -First 1
+        $bundle | Should -Not -BeNullOrEmpty
+        $bundle.Savings | Should -Be 58.08 -Because 'a claim on a different license says nothing about this one'
+        $bundle.Confidence | Should -Be 'High'
+        $bundle.Text | Should -Not -Match 'alternative treatments'
     }
 }
 
@@ -29005,6 +29036,44 @@ Describe 'Single-claimant SKU double-claim -- BF-041: 205 / 275 / 279 deference 
         $other = New-B3ClaimStub -FlaggedSkus @('O365_BUSINESS')
         (Invoke-Scenarios -Scenarios @($other, $script:b3s279) -Context (New-B3AppsCtx) -TenantContext $script:b3cTenant |
             Where-Object { $_.Tag -eq 'STANDALONE_APPS' }) | Should -Not -BeNullOrEmpty
+    }
+
+    It '275 and 279 honour DUPLICATE_REVIEW too, not just DUPLICATE' {
+        # The shared contract is BOTH 070 tags. 205 had its own DUPLICATE_REVIEW test; 275
+        # and 279 did not, so nothing would have caught a future edit narrowing either
+        # scenario's -Tags to @('DUPLICATE') -- which would silently reopen this PR's own
+        # bug class for every user 070 flags under the lower-confidence tag.
+        $exo = New-B3ClaimStub -FlaggedSkus @('EXCHANGESTANDARD') -Tag 'DUPLICATE_REVIEW'
+        (Invoke-Scenarios -Scenarios @($exo, $script:b3s275) -Context (New-B3ShelfwareCtx) -TenantContext $script:b3cTenant |
+            Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }) | Should -BeNullOrEmpty
+
+        $apps = New-B3ClaimStub -FlaggedSkus @('OFFICESUBSCRIPTION') -Tag 'DUPLICATE_REVIEW'
+        (Invoke-Scenarios -Scenarios @($apps, $script:b3s279) -Context (New-B3AppsCtx) -TenantContext $script:b3cTenant |
+            Where-Object { $_.Tag -eq 'STANDALONE_APPS' }) | Should -BeNullOrEmpty
+    }
+
+    It 'With BOTH 070 tags present, a claim under either one is honoured (union semantics)' {
+        # The replaced inline code unioned FlaggedSkus across both keys before matching; the
+        # shared helper loops the tags instead. Nothing proved the two agree when both keys
+        # carry entries and only the SECOND names the held SKU.
+        $decoy   = New-B3ClaimStub -FlaggedSkus @('AAD_PREMIUM')      -Tag 'DUPLICATE'
+        $claimer = New-B3ClaimStub -FlaggedSkus @('EXCHANGESTANDARD') -Tag 'DUPLICATE_REVIEW'
+        (Invoke-Scenarios -Scenarios @($decoy, $claimer, $script:b3s205) -Context (New-B3KioskCtx) -TenantContext $script:b3cTenant |
+            Where-Object { $_.Tag -eq 'EXO_KIOSK' }) | Should -BeNullOrEmpty
+
+        # ...and both tags present but NEITHER naming the held SKU must still leave it live.
+        $decoy2 = New-B3ClaimStub -FlaggedSkus @('EMS') -Tag 'DUPLICATE_REVIEW'
+        (Invoke-Scenarios -Scenarios @($decoy, $decoy2, $script:b3s205) -Context (New-B3KioskCtx) -TenantContext $script:b3cTenant |
+            Where-Object { $_.Tag -eq 'EXO_KIOSK' }) | Should -Not -BeNullOrEmpty
+    }
+
+    It 'SKU matching stays case-insensitive (guards against a future -ccontains "hardening")' {
+        # Currently safe only by PowerShell's default -contains semantics, not by anything
+        # this PR wrote. Now that one helper backs every call site, a case-sensitivity
+        # regression there would reopen the double-claim across all of them at once.
+        $lower = New-B3ClaimStub -FlaggedSkus @('exchangestandard')
+        (Invoke-Scenarios -Scenarios @($lower, $script:b3s275) -Context (New-B3ShelfwareCtx) -TenantContext $script:b3cTenant |
+            Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }) | Should -BeNullOrEmpty
     }
 
     It 'A prior rec carrying NO FlaggedSkus at all never suppresses any of the three' {

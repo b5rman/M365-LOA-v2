@@ -49,6 +49,12 @@
         # suiteIncludes, and the add-on is priced so it clears 070's own price guard. Both
         # scenarios are Tier 2, so OutputWriter SUMMED them.
         #
+        # Only the _ADDON spelling is a live overlap today: the legacy EXCHANGEARCHIVE has no
+        # skuCoverageAliases entry and appears as a component in zero suites, so 070 has no
+        # path to flag it (verified against M365SkuData.json). Passing $eoaSku rather than a
+        # literal keeps the guard correct if that ever changes, but do not read the legacy
+        # half as evidence of a second real overlap.
+        #
         # Deliberately placed ahead of BOTH branches, not just the Plan-2 one: a Business
         # Premium holder is covered by 070 (SPB carries EXCHANGE_ARCHIVE) yet fails the
         # hasExoPlan2 test below (SPB does NOT carry EXCHANGEENTERPRISE), so it lands on

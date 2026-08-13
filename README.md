@@ -644,7 +644,7 @@ carried their own hand-written copy of this same "has another assessment already
 licence?" check. All three now share one implementation. Behaviour is unchanged -- this removes
 the copy-paste drift that allowed the archive gap above to exist in the first place.
 
-- **Test coverage**: 3,647 → 3,663 Pester tests.
+- **Test coverage**: 3,647 → 3,667 Pester tests.
 
 ### v0.9.105 -- Unmeasured data is no longer read as a clean bill of health
 
