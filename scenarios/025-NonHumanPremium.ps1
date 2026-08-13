@@ -13,6 +13,13 @@
         if (-not $ctx.IsAccountEnabled) { return $null }
         if ($ctx.AnnualCost -le 0) { return $null }
 
+        # BF-014: 020-SharedMailbox only ever evaluates IsSharedMailbox accounts, never
+        # rooms/equipment -- so a held room/equipment mailbox has no upstream
+        # SHARED_MAILBOX_HOLD tag to defer to via the priorResults check below, and would
+        # otherwise reach the EXO Plan 2 downgrade recommendation with no hold check of its
+        # own. Shared-mailbox behavior is unchanged (already covered by that defer).
+        if ($ctx.IsLitigationHold) { return $null }
+
         # Skip if shared mailbox was already handled by 020-SharedMailbox / 010-DisabledAccount:
         # full removal recommended (SHARED_MAILBOX / DISABLED_SHARED_MAILBOX), the license must
         # be RETAINED for a litigation hold (SHARED_MAILBOX_HOLD), or retained for another
@@ -87,6 +94,14 @@
                 $rec.Savings = 0
             }
             $rec.Confidence = 'High'
+        }
+        # BF-014: same fail-closed shape as 081/255/190/050/010's hold hedge -- an
+        # unverified EXO connection means the hold question is genuinely unknown, not
+        # confirmed clear, for the room/equipment population the guard above can't reach
+        # via a prior SHARED_MAILBOX_HOLD tag.
+        if ($rec.Confidence -eq 'High' -and -not ((Test-ExoDataVerified -Tenant $tenant -Ctx $ctx) -or (Test-HoldQuestionAnswered -Ctx $ctx))) {
+            $rec.Text += " Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading."
+            $rec.Confidence = 'Review'
         }
         $rec.Tier = 2
         return $rec

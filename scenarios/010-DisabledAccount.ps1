@@ -239,6 +239,24 @@
             return $results.ToArray()
         }
 
+        # BF-027: mirrors 020-SharedMailbox.ps1's own null-size branch (:63-71) -- an
+        # unmeasured mailbox size must not read as "(under 50 GB)" and book full savings
+        # in the fallback branch below; it must say the size is unknown and stay
+        # Review/no-savings-booked instead. Narrows that fallback to only fire once size
+        # is genuinely known (every branch it could still fall through from -- the >=51200
+        # check above and the archive/MDO checks -- either requires a non-null size or is
+        # size-independent, so this is the sole remaining null-size population).
+        if ($ctx.IsSharedMailbox -and $null -eq $mbSizeMB) {
+            $rec = [Recommendation]::new()
+            $rec.Tag        = 'DISABLED_SHARED_MAILBOX'
+            $rec.Text       = "Account is disabled and converted to a shared mailbox; size unknown (usage report missing). Review whether the mailbox is under 50 GB and not on hold before removing the license."
+            $rec.Savings    = 0
+            $rec.Confidence = 'Review'
+            $rec.Tier       = 2
+            $results.Add($rec)
+            return $results.ToArray()
+        }
+
         # Disabled shared mailbox without MDO concern
         if ($ctx.IsSharedMailbox -and ($userAnnualCost -gt 0 -or $ctx.HasUnknownSku)) {
             $rec = [Recommendation]::new()

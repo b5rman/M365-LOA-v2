@@ -8403,12 +8403,16 @@ Describe 'Scenario evaluation -- 255-E3ToE1Downgrade compliance netting' {
             $rec.Text | Should -Not -Match 'mailbox is'
         }
 
-        It 'Keeps the netted savings figure even though mailbox size is unknown (not a Savings=0 case)' {
+        It 'Zeroes the savings figure when mailbox size is genuinely unmeasured (BF-037: previously kept the full delta on a false premise)' {
+            # BF-037 fix: the Confidence demotion above was already correct, but Savings still
+            # booked the full delta -- the 50 GB E1 quota question was left genuinely open for
+            # this account (unlike a determined no-cloud-mailbox account, which Option A books
+            # in full -- see the "no Exchange Online mailbox" Describe block below).
             $ctx = New-E3E1Ctx
             $ctx.MailboxSizeMB = $null
             $results = Invoke-Scenarios -Scenarios @($script:scenario255) -Context $ctx -TenantContext $script:tenant
             $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
-            $rec.Savings | Should -BeGreaterThan 0
+            $rec.Savings | Should -Be 0
         }
 
         It 'Stays Medium with the mailbox clause when size is known (unchanged behavior)' {
@@ -28179,5 +28183,274 @@ Describe 'Same-seat fix -- 278-BundleOpportunity defers to 190-Arbitrage APPS_AR
         }
         $results = Invoke-Scenarios -Scenarios @($stubArb2, $script:ssf278f) -Context $ctx -TenantContext (New-Ssf278Tenant)
         @($results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }).Count | Should -Be 1 -Because 'the guard is scoped to OFFICESUBSCRIPTION only'
+    }
+}
+
+# ==============================================================================
+# Bugfix-tracker batch 2: hold / EXO-unverified / unmeasured-as-zero (BF-004,
+# BF-006, BF-014, BF-027, BF-037, BF-038). Same-seat sum was batch 1 (PR #142);
+# this batch ports the existing Test-HoldQuestionAnswered / Test-ExoDataVerified /
+# Get-HoldDisclosure / CaDataLoaded patterns (081/255/200 already use them
+# correctly) into the six places that still lacked them.
+# ==============================================================================
+
+Describe 'Data fix -- 080-FrontlinePipeline hold/EXO/size hedges (BF-004)' {
+    BeforeAll {
+        $script:b2s080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+    }
+
+    function script:New-B2Sc080Ctx {
+        $ctx = New-BaseUserContext
+        $ctx.HasAnyActivity = $true
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        return $ctx
+    }
+
+    It 'Blocks with Review/Savings=0 instead of a confident FRONTLINE recommendation when the account is on litigation hold' {
+        $ctx = New-B2Sc080Ctx
+        $ctx.IsLitigationHold = $true
+        $tenant = New-TestTenantContext
+        $rec = Invoke-Scenarios -Scenarios @($script:b2s080) -Context $ctx -TenantContext $tenant | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -BeLike '*hold*'
+    }
+
+    It 'Hedges the FRONTLINE_RESCUE branch to Review/Savings=0 when EXO data is not verified for this user' {
+        $ctx = New-B2Sc080Ctx
+        $ctx.HasArchiveMailbox = $true
+        $ctx.MailboxSizeMB = 1000
+        $ctx.MailboxLocation = 'Cloud'
+        $ctx.MailboxType = ''
+        [void]$ctx.EffectiveSkuSet.Add('EXCHANGEENTERPRISE')
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $false
+        $rec = Invoke-Scenarios -Scenarios @($script:b2s080) -Context $ctx -TenantContext $tenant | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+    }
+
+    It 'Hedges the FRONTLINE_RESCUE branch to Review/Savings=0 when mailbox size is unmeasured (real MailboxUsage-missing shape)' {
+        $ctx = New-B2Sc080Ctx
+        $ctx.HasArchiveMailbox = $true
+        $ctx.MailboxSizeMB = $null
+        $ctx.MissingDataSources = @('MailboxUsage')
+        $ctx.MailboxLocation = 'Cloud'
+        $ctx.MailboxType = 'UserMailbox'
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true; $tenant.ExoDataPopulated = $true
+        $rec = Invoke-Scenarios -Scenarios @($script:b2s080) -Context $ctx -TenantContext $tenant | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+    }
+
+    It 'Regression: still books FRONTLINE_RESCUE savings when the mailbox is genuinely measured and small, EXO verified' {
+        $ctx = New-B2Sc080Ctx
+        $ctx.HasArchiveMailbox = $true
+        $ctx.MailboxSizeMB = 1000
+        $ctx.MailboxLocation = 'Cloud'
+        $ctx.MailboxType = 'UserMailbox'
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true; $tenant.ExoDataPopulated = $true
+        $rec = Invoke-Scenarios -Scenarios @($script:b2s080) -Context $ctx -TenantContext $tenant | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Confidence | Should -Be 'Medium'
+    }
+}
+
+Describe 'Data fix -- 255-E3ToE1Downgrade size-unmeasured (not determined-absent) zeroes savings (BF-037)' {
+    BeforeAll {
+        $script:b2s255 = $script:allScenarios | Where-Object { $_.Tag -eq 'E3_TO_E1' }
+    }
+
+    function script:New-B2Sc255Ctx {
+        param($MailboxSizeMB)
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPACK')
+        $ctx.UsesDesktop = $false
+        $ctx.MailboxSizeMB = $MailboxSizeMB
+        $ctx.MailboxLocation = 'Cloud'
+        $ctx.MailboxType = 'UserMailbox'
+        [void]$ctx.EffectiveSkuSet.Add('EXCHANGEENTERPRISE')
+        return $ctx
+    }
+
+    It 'Books Savings=0/Review when mailbox size is genuinely unmeasured on a verified-EXO cloud mailbox' {
+        $ctx = New-B2Sc255Ctx -MailboxSizeMB $null
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true; $tenant.ExoDataPopulated = $true
+        $rec = @(Invoke-Scenarios -Scenarios @($script:b2s255) -Context $ctx -TenantContext $tenant | Where-Object { $_.Tag -eq 'E3_TO_E1' })
+        $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must reach the E3_TO_E1 branch'
+        $rec[0].Savings | Should -Be 0 -Because 'a genuinely unmeasured size must not book the full delta just because EXO itself was verified'
+        $rec[0].Confidence | Should -Be 'Review'
+    }
+
+    It 'Regression: still books the full delta when mailbox size is genuinely known and small' {
+        $ctx = New-B2Sc255Ctx -MailboxSizeMB 1024
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true; $tenant.ExoDataPopulated = $true
+        $rec = @(Invoke-Scenarios -Scenarios @($script:b2s255) -Context $ctx -TenantContext $tenant | Where-Object { $_.Tag -eq 'E3_TO_E1' })
+        $rec.Count | Should -BeGreaterThan 0
+        $rec[0].Savings | Should -BeGreaterThan 0
+    }
+}
+
+Describe 'Data fix -- 050-NoActivity BACKGROUND_SYNC hold disclosure (BF-006)' {
+    BeforeAll {
+        $script:b2s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $script:b2tenant050 = New-TestTenantContext
+    }
+
+    function script:New-B2BgSyncCtx {
+        $ctx = New-BaseUserContext
+        $ctx.HasAnyActivity = $true
+        $ctx.ODSynced = 5; $ctx.ODViewed = 0; $ctx.ODShared = 0
+        $ctx.EmailTotal = 0; $ctx.TeamsTotal = 0; $ctx.SPViewed = 0
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        return $ctx
+    }
+
+    It 'Appends the hold disclosure and demotes Confidence to Review when on litigation hold, Savings unchanged' {
+        $ctx = New-B2BgSyncCtx
+        $ctx.IsLitigationHold = $true
+        $rec = Invoke-Scenarios -Scenarios @($script:b2s050) -Context $ctx -TenantContext $script:b2tenant050 | Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -BeLike '*litigation hold*'
+        $rec.Savings | Should -Be $ctx.AnnualCost
+    }
+
+    It 'Regression: stays Medium confidence with no hold text when NOT on litigation hold' {
+        $ctx = New-B2BgSyncCtx
+        $ctx.IsLitigationHold = $false
+        $rec = Invoke-Scenarios -Scenarios @($script:b2s050) -Context $ctx -TenantContext $script:b2tenant050 | Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Text | Should -Not -BeLike '*litigation hold*'
+        $rec.Savings | Should -Be $ctx.AnnualCost
+    }
+}
+
+Describe 'Data fix -- 025-NonHumanPremium direct hold guard for rooms/equipment (BF-014)' {
+    BeforeAll {
+        $script:b2s025 = $script:allScenarios | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+        $script:b2tenant025 = New-TestTenantContext
+    }
+
+    It 'Returns null for a held room/equipment account (020 never evaluates rooms, so no upstream defer tag exists)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $false
+        $ctx.IsRoomOrEquipment = $true
+        $ctx.IsLitigationHold = $true
+        $rec = Invoke-Scenarios -Scenarios @($script:b2s025) -Context $ctx -TenantContext $script:b2tenant025 | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+        $rec | Should -BeNullOrEmpty
+    }
+
+    It 'Regression: still fires for a non-held room/equipment account' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $false
+        $ctx.IsRoomOrEquipment = $true
+        $ctx.IsLitigationHold = $false
+        $rec = Invoke-Scenarios -Scenarios @($script:b2s025) -Context $ctx -TenantContext $script:b2tenant025 | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+        $rec | Should -Not -BeNullOrEmpty
+    }
+}
+
+Describe 'Data fix -- 010-DisabledAccount null mailbox size (BF-027)' {
+    BeforeAll {
+        $script:b2s010 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+    }
+
+    function script:New-B2DisabledSharedCtx {
+        param($MailboxSizeMB)
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $false
+        $ctx.IsRoomOrEquipment = $false
+        $ctx.IsSharedMailbox = $true
+        $ctx.IsLitigationHold = $false
+        $ctx.MailboxType = 'SharedMailbox'
+        $ctx.MailboxLocation = 'Cloud'
+        $ctx.ArchiveStatus = ''
+        $ctx.MdoCoverageNonBuiltIn = $false
+        $ctx.MailboxSizeMB = $MailboxSizeMB
+        return $ctx
+    }
+
+    It 'Books Review/no-savings with size-unknown wording (matching 020''s own phrasing) instead of a confident full-cost claim when size is null' {
+        $ctx = New-B2DisabledSharedCtx -MailboxSizeMB $null
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true; $tenant.ExoDataPopulated = $true
+        $rec = Invoke-Scenarios -Scenarios @($script:b2s010) -Context $ctx -TenantContext $tenant | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -BeLike '*size unknown*'
+        # The old bug wasn't that "under 50 GB" appeared -- 020's own reference wording (ported
+        # verbatim) legitimately asks the reader to "review whether ... under 50 GB". The bug was
+        # asserting it as a settled fact ("(under 50 GB)") while booking full Savings on it.
+        $rec.Text | Should -Not -BeLike '*(under 50 GB)*'
+    }
+
+    It 'Regression: still books full savings with the settled "(under 50 GB)" wording when size is genuinely known and small' {
+        $ctx = New-B2DisabledSharedCtx -MailboxSizeMB 500
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true; $tenant.ExoDataPopulated = $true
+        $rec = Invoke-Scenarios -Scenarios @($script:b2s010) -Context $ctx -TenantContext $tenant | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Text | Should -BeLike '*(under 50 GB)*'
+    }
+}
+
+Describe 'Data fix -- 260-BizPremiumSecurityWaste CaDataLoaded gate (BF-038)' {
+    BeforeAll {
+        $script:b2s260 = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }
+    }
+
+    function script:New-B2BizPremCtx {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPB')
+        $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+        $ctx.ManagedDeviceCount = 0
+        $ctx.MatchedScopedCaPolicy = $false
+        $ctx.CaPolicies = ''
+        $ctx.MdoCoverageNonBuiltIn = $false
+        return $ctx
+    }
+
+    It 'States CA could not be collected (not "no CA scoped") when CaDataLoaded is false' {
+        $ctx = New-B2BizPremCtx
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $tenant.CaDataLoaded = $false
+        $rec = Invoke-Scenarios -Scenarios @($script:b2s260) -Context $ctx -TenantContext $tenant | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -BeLike '*could not be collected this run*'
+        $rec.Text | Should -Not -BeLike '*No Conditional Access policy scoped*'
+    }
+
+    It 'Regression: states "no CA scoped" when CaDataLoaded is true' {
+        $ctx = New-B2BizPremCtx
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $tenant.CaDataLoaded = $true
+        $rec = Invoke-Scenarios -Scenarios @($script:b2s260) -Context $ctx -TenantContext $tenant | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -BeLike '*No Conditional Access policy scoped*'
+    }
+
+    It 'Regression: states "no CA scoped" when CaDataLoaded key is absent (back-compat default true)' {
+        $ctx = New-B2BizPremCtx
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $rec = Invoke-Scenarios -Scenarios @($script:b2s260) -Context $ctx -TenantContext $tenant | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -BeLike '*No Conditional Access policy scoped*'
     }
 }

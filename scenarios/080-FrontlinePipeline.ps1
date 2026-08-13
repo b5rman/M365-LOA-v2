@@ -71,6 +71,27 @@
         $standaloneAppSkus = Get-StandaloneAppsSkus
         $coHeldAppsSku = $ctx.SkuList | Where-Object { $_ -in $standaloneAppSkus } | Select-Object -First 1
 
+        # -- Hold / EXO-verification signals (BF-004): computed once, consumed by every
+        # branch below that books positive Savings for FRONTLINE or FRONTLINE_RESCUE.
+        # Test-HoldQuestionAnswered / Test-ExoDataVerified are the same shared helpers
+        # 081-BusinessToFrontline already uses for the identical F-series-target problem --
+        # this scenario never picked them up.
+        $holdAnswered080 = Test-HoldQuestionAnswered -Ctx $ctx
+        $exoDataVerified080 = Test-ExoDataVerified -Tenant $tenant -Ctx $ctx
+        $sizeUnmeasured080 = ($null -eq $ctx.MailboxSizeMB) -and (@($ctx.MissingDataSources) -contains 'MailboxUsage') -and -not $holdAnswered080
+
+        # -- GUARD 0: Litigation hold -> Frontline plans (F1/F3) provide no hold rights at
+        # all. Block unconditionally (independent of the archive check below) rather than
+        # silently proceeding into a confident RESCUE/standard recommendation.
+        if ($ctx.IsLitigationHold) {
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
+            $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) and only uses web/mobile apps, which would otherwise suit a Frontline plan -- but this account has a litigation hold, and Frontline plans (F1/F3) provide no hold rights. A Frontline downgrade is not a safe target here; review whether the hold is still required before considering any change."
+            $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+            $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
+            return $rec
+        }
+
         # -- GUARD 1: Archive mailbox -> F3 Kiosk has zero archive rights --
         if ($ctx.HasArchiveMailbox) {
             $mbDisp = if ($null -ne $ctx.MailboxSizeMB) { "$($ctx.MailboxSizeMB) MB primary" } else { "unknown primary size" }
@@ -81,6 +102,14 @@
             # conservative 50 GB-derived value for both targets; relaxing the Business
             # path to <92160 MB is a tracked follow-up (the archive-size caveat would
             # need re-examination first).
+            if ($sizeUnmeasured080) {
+                $rec = [Recommendation]::new()
+                $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
+                $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) and only uses web/mobile apps. User has an active archive mailbox, but the primary mailbox size could not be measured this run -- whether a rescue target (E1/Business Basic) fits under its quota cannot be verified. Confirm the mailbox size before considering any change."
+                $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
+                return $rec
+            }
             if ($null -eq $ctx.MailboxSizeMB -or $ctx.MailboxSizeMB -lt 45000) {
                 $tenantFamily = if ($tenant.ContainsKey('TenantFamily')) { $tenant.TenantFamily } else { 'Enterprise' }
                 # 250-seat safety buffer (300-seat hard limit minus headroom) -- mirrors
@@ -131,6 +160,10 @@
                     $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
                     $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable, but $rescueTarget ($([char]0x20AC)$($rescuePrice.ToString('N2'))/mo) supports ${rescueQuotaGB} GB mailbox + 50 GB archive. A downgrade may be worth considering.$complianceNote Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $rescuePrice - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr). Note: verify current archive size is under 50 GB before downgrading -- archive size isn't available in the collected usage reports."
                     $rec.Savings = $netSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
+                    if (-not ($exoDataVerified080 -or $holdAnswered080)) {
+                        $rec.Text += " Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading."
+                        $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
+                    }
                     return $rec
                 } else {
                     # Savings negated - emit review instead of blocked. When $compAddon is 0,
@@ -208,6 +241,10 @@
                 # established earlier in this same card.
                 $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User also has a Cloud PC Enterprise license ($cpcSkuName) -- $f3FriendlyName technically meets Windows 365's licensing prerequisites (Windows Enterprise, Intune, and Entra ID P1 are included), but M365 E3 avoids F3's 2 GB storage caps and frontline-eligibility terms that a Cloud PC user would likely exceed. M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) may be a better fit. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $e3Price, 2).ToString('N2'))/mo ($([char]0x20AC)$($e3Save.ToString('N2'))/yr)."
                 $rec.Savings = $e3Save; $rec.Confidence = 'Medium'; $rec.Tier = 2
+                if (-not ($exoDataVerified080 -or $holdAnswered080)) {
+                    $rec.Text += " Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading."
+                    $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
+                }
                 return $rec
             }
             return $null
@@ -217,6 +254,19 @@
         if (($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 2048) -or
             ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 2048)) {
             return $null  # Storage too large for F3 Kiosk limits
+        }
+
+        # -- Mailbox-size-unmeasured hedge (BF-004): GUARD 4 above only blocks when the size
+        # IS known and over the 2 GB kiosk ceiling -- a genuinely unmeasured size silently
+        # passes it and would otherwise book a confident standard-branch recommendation
+        # without the 2 GB ceiling ever having been checked.
+        if ($sizeUnmeasured080) {
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
+            $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) and only uses web/mobile apps, but the primary mailbox size could not be measured this run -- the 2 GB Frontline kiosk ceiling cannot be verified. Confirm the mailbox size before considering any change."
+            $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+            $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
+            return $rec
         }
 
         # -- Standard F3/F1 recommendation --
@@ -322,6 +372,10 @@
             $rec.Savings = if ($confidence -eq 'Review') { 0 } else { $savings }
         }
         $rec.Confidence = $confidence; $rec.Tier = 2
+        if ($rec.Savings -gt 0 -and -not ($exoDataVerified080 -or $holdAnswered080)) {
+            $rec.Text += " Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading."
+            $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
+        }
         return $rec
     }
 }

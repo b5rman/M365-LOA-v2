@@ -128,8 +128,16 @@
         # (include-all) CA policy can still apply -- and when it does ($addCa) the netting note
         # below says the user depends on Conditional Access. Keep the static CA sentence honest
         # so the rec does not contradict itself (CodeRabbit RC5 fix).
+        # BF-038: mirrors 255-E3ToE1Downgrade.ps1's identical CaDataLoaded gate -- a failed
+        # CA fetch empties ctx.CaPolicies for EVERY user, indistinguishable from
+        # genuinely-unscoped (200-EntraP2Downgrade hedges on the same flag, same reason).
+        # This scenario already gates its Intune claim on ManagedDevicesLoaded above; the
+        # CA claim had no equivalent.
+        $caLoaded260 = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
         $caStatusNote = if ($addCa) {
             " A tenant-wide Conditional Access policy applies to this user, though none is individually scoped."
+        } elseif (-not $caLoaded260) {
+            " Conditional Access policies could not be collected this run, so CA dependency could not be checked."
         } else {
             " No Conditional Access policy scoped to this user was detected."
         }

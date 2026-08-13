@@ -245,7 +245,11 @@
         $copilotNote255 = Get-CopilotCoHeldNote -SkuList $ctx.SkuList -TargetSku 'STANDARDPACK' -TargetName $e1Name -TargetKeepsTeams $e1KeepsTeams -SkuData $tenant.SkuData
 
         $rec = [Recommendation]::new()
-        if ($exoDataVerified255 -or $holdAnswered255) {
+        # BF-037: a genuinely unmeasured mailbox size ($mailboxSizeUnknown -- excludes the
+        # determined-no-mailbox state by its own definition, see above) must not book the
+        # full delta just because EXO itself was verified -- the 50 GB E1 quota question is
+        # still open for this specific account. Falls to the else/hedge branch below instead.
+        if (($exoDataVerified255 -or $holdAnswered255) -and -not $mailboxSizeUnknown) {
             $holdNote255 = if ($holdAnswered255) { Get-NoCloudMailboxHoldNote } else { ", and no archive is in use" }
             # Two shapes on purpose: the verified path folds its clause into the opening
             # sentence, the determined path appends a full sentence of its own.
