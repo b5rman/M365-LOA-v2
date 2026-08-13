@@ -377,6 +377,22 @@ Describe 'Scenario evaluation -- 020-SharedMailbox' {
             $rec.Text | Should -Not -BeLike '*Defender for Office 365*'
         }
 
+        It 'cubic round 4: BuiltInProtection is excluded from the disclosed policy count' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'shared@contoso.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxSizeMB = $null
+            $ctx.MailboxType = 'SharedMailbox'
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoSharedDomainOk = $true
+            $ctx.MdoPolicyCoverage = 'BuiltInProtection;RealPolicy1'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario020) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -BeLike '*covered by 1 Defender for Office 365 policy *'
+            $rec.Text | Should -Not -BeLike '*2 Defender for Office 365 policies*'
+        }
+
         It 'Over-50GB branch emits SHARED_MAILBOX_RETAIN, not SHARED_MAILBOX' {
             $ctx = New-BaseUserContext
             $ctx.UPN = 'shared@contoso.com'
@@ -28636,6 +28652,33 @@ Describe 'Data fix -- 010-DisabledAccount null mailbox size (BF-027)' {
         $rec.Savings | Should -Be 0
         $rec.Text | Should -BeLike '*active in-place archive*'
         $rec.Text | Should -Not -BeLike '*Defender for Office 365*'
+    }
+
+    It 'cubic round 4: still discloses MDO coverage even when the CURRENT suite bundles Defender for O365 natively -- that is a MORE certain loss on removal, not a reason to go silent' {
+        $ctx = New-B2DisabledSharedCtx -MailboxSizeMB $null
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoSharedDomainOk = $true
+        $ctx.Capabilities = @{ DefenderForO365 = $true }
+        $ctx.MdoPolicyCoverage = 'Policy1'
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true; $tenant.ExoDataPopulated = $true
+        $rec = Invoke-Scenarios -Scenarios @($script:b2s010) -Context $ctx -TenantContext $tenant | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -BeLike '*Defender for Office 365*'
+    }
+
+    It 'cubic round 4: BuiltInProtection is excluded from the disclosed policy count' {
+        $ctx = New-B2DisabledSharedCtx -MailboxSizeMB $null
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoSharedDomainOk = $true
+        $ctx.Capabilities = @{ DefenderForO365 = $false }
+        $ctx.MdoPolicyCoverage = 'BuiltInProtection;RealPolicy1'
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true; $tenant.ExoDataPopulated = $true
+        $rec = Invoke-Scenarios -Scenarios @($script:b2s010) -Context $ctx -TenantContext $tenant | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -BeLike '*covered by 1 Defender for Office 365 policy *'
+        $rec.Text | Should -Not -BeLike '*2 Defender for Office 365 policies*'
     }
 }
 

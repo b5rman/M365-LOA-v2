@@ -76,7 +76,11 @@
             # in this preview, but the real card it eventually gets only ever mentions the
             # archive.
             if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoSharedDomainOk -and $ctx.ArchiveStatus -ne 'Active') {
-                $mdoCount020 = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ }).Count
+                # cubic round 4: MdoPolicyCoverage can list 'BuiltInProtection' (Microsoft's
+                # free preset, no licensing dependency) alongside a real policy -- exclude it
+                # so the count reflects only the licensable dependency, matching the
+                # tenant-wide convention (110-ComplianceGaps and 010's own compliance note).
+                $mdoCount020 = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
                 [void]$blockers020.Add("this mailbox is also covered by $mdoCount020 Defender for Office 365 $(if ($mdoCount020 -eq 1) { 'policy' } else { 'policies' }) -- if size is confirmed under 50 GB, a standalone Defender for Office 365 P1 add-on is still needed to keep that protection")
             }
             $blockerNote020 = if ($blockers020.Count -gt 0) { " Note: $($blockers020 -join '; ')." } else { "" }

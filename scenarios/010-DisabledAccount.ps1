@@ -209,11 +209,20 @@
             # active-archive account (the archive branch returns first) -- without this
             # exclusion, an account with BOTH blockers would be told here to expect an MDO
             # P1 add-on, but the real card it eventually gets only ever mentions the
-            # archive. Keeping this condition's OUTCOME in lockstep with what the real
-            # branches will actually do is the point; not merely mirroring their literal
-            # flags.
-            if ($ctx.MdoCoverageNonBuiltIn -and -not $ctx.Capabilities.DefenderForO365 -and $ctx.MdoSharedDomainOk -and $ctx.ArchiveStatus -ne 'Active') {
-                $mdoCount010 = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ }).Count
+            # archive.
+            #
+            # cubic round 4 (2x): this disclosure's job is "is this mailbox in real MDO
+            # policy scope", not "would the swap-to-standalone-MDO-P1 REC TEXT specifically
+            # apply" -- so the real MDO branch's own `-not Capabilities.DefenderForO365`
+            # clause (an implementation detail of THAT recommendation's wording, gating
+            # whether the current suite already bundles MDO) does not belong here: a suite
+            # that bundles MDO natively is an EVEN MORE certain case of losing coverage on
+            # removal, not a reason to go silent. Dropped. Also: MdoPolicyCoverage can list
+            # 'BuiltInProtection' (Microsoft's free preset, no licensing dependency)
+            # alongside a real policy -- counted here as if it were licensable, matching
+            # this file's own "Standard disabled account" branch's correct exclusion below.
+            if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoSharedDomainOk -and $ctx.ArchiveStatus -ne 'Active') {
+                $mdoCount010 = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
                 [void]$blockers010.Add("this mailbox is also covered by $mdoCount010 Defender for Office 365 $(if ($mdoCount010 -eq 1) { 'policy' } else { 'policies' }) -- if size is confirmed under 50 GB, a standalone Defender for Office 365 P1 add-on is still needed to keep that protection")
             }
             $blockerNote010 = if ($blockers010.Count -gt 0) { " Note: $($blockers010 -join '; ')." } else { "" }
