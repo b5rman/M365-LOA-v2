@@ -28233,7 +28233,7 @@ Describe 'Data fix -- 080-FrontlinePipeline hold/EXO/size hedges (BF-004)' {
         $rec.Confidence | Should -Be 'Review'
     }
 
-    It 'Hedges the FRONTLINE_RESCUE branch to Review/Savings=0 when mailbox size is unmeasured (real MailboxUsage-missing shape)' {
+    It 'Hedges to Review/Savings=0 via the GUARD1 size-unmeasured intercept when the archive mailbox size is unmeasured (real MailboxUsage-missing shape; intercepts BEFORE the RESCUE branch''s own netSave calc ever runs, so this is FRONTLINE_BLOCKED, not FRONTLINE_RESCUE -- code-review follow-up)' {
         $ctx = New-B2Sc080Ctx
         $ctx.HasArchiveMailbox = $true
         $ctx.MailboxSizeMB = $null
@@ -28244,6 +28244,7 @@ Describe 'Data fix -- 080-FrontlinePipeline hold/EXO/size hedges (BF-004)' {
         $tenant.ExoConnected = $true; $tenant.ExoDataPopulated = $true
         $rec = Invoke-Scenarios -Scenarios @($script:b2s080) -Context $ctx -TenantContext $tenant | Select-Object -First 1
         $rec | Should -Not -BeNullOrEmpty
+        $rec.Tag | Should -Be 'FRONTLINE_BLOCKED'
         $rec.Savings | Should -Be 0
         $rec.Confidence | Should -Be 'Review'
     }
@@ -28343,10 +28344,22 @@ Describe 'Data fix -- 025-NonHumanPremium direct hold guard for rooms/equipment 
         $script:b2tenant025 = New-TestTenantContext
     }
 
-    It 'Returns null for a held room/equipment account (020 never evaluates rooms, so no upstream defer tag exists)' {
+    It 'Stays visible with Review/Savings=0 for a held room/equipment account instead of silently dropping the finding (code-review follow-up: 020 never evaluates rooms, so no upstream defer card exists)' {
         $ctx = New-BaseUserContext
         $ctx.IsSharedMailbox = $false
         $ctx.IsRoomOrEquipment = $true
+        $ctx.IsLitigationHold = $true
+        $rec = Invoke-Scenarios -Scenarios @($script:b2s025) -Context $ctx -TenantContext $script:b2tenant025 | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -BeLike '*litigation hold*'
+    }
+
+    It 'Regression: a held SHARED mailbox still returns null here (020-SharedMailbox owns that population''s hold card, a second one would be redundant)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.IsRoomOrEquipment = $false
         $ctx.IsLitigationHold = $true
         $rec = Invoke-Scenarios -Scenarios @($script:b2s025) -Context $ctx -TenantContext $script:b2tenant025 | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
         $rec | Should -BeNullOrEmpty
@@ -28359,6 +28372,24 @@ Describe 'Data fix -- 025-NonHumanPremium direct hold guard for rooms/equipment 
         $ctx.IsLitigationHold = $false
         $rec = Invoke-Scenarios -Scenarios @($script:b2s025) -Context $ctx -TenantContext $script:b2tenant025 | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
         $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeGreaterThan 0
+    }
+
+    It 'Demotes to Review but keeps Savings when EXO data is not verified (code-review follow-up: money-preserving, mirrors Get-HoldDisclosure''s contract -- EXO Plan 2 is itself hold-capable, unlike 081/255/190''s F1/F3/E1 targets)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $false
+        $ctx.IsRoomOrEquipment = $true
+        $ctx.IsLitigationHold = $false
+        $ctx.MailboxLocation = 'Cloud'
+        $ctx.MailboxType = ''
+        [void]$ctx.EffectiveSkuSet.Add('EXCHANGEENTERPRISE')
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $false
+        $rec = Invoke-Scenarios -Scenarios @($script:b2s025) -Context $ctx -TenantContext $tenant | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -BeLike '*could not be verified*'
+        $rec.Savings | Should -BeGreaterThan 0
     }
 }
 

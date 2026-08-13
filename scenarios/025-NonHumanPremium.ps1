@@ -13,13 +13,6 @@
         if (-not $ctx.IsAccountEnabled) { return $null }
         if ($ctx.AnnualCost -le 0) { return $null }
 
-        # BF-014: 020-SharedMailbox only ever evaluates IsSharedMailbox accounts, never
-        # rooms/equipment -- so a held room/equipment mailbox has no upstream
-        # SHARED_MAILBOX_HOLD tag to defer to via the priorResults check below, and would
-        # otherwise reach the EXO Plan 2 downgrade recommendation with no hold check of its
-        # own. Shared-mailbox behavior is unchanged (already covered by that defer).
-        if ($ctx.IsLitigationHold) { return $null }
-
         # Skip if shared mailbox was already handled by 020-SharedMailbox / 010-DisabledAccount:
         # full removal recommended (SHARED_MAILBOX / DISABLED_SHARED_MAILBOX), the license must
         # be RETAINED for a litigation hold (SHARED_MAILBOX_HOLD), or retained for another
@@ -64,6 +57,27 @@
         $nhType = if ($ctx.IsSharedMailbox) { "Shared Mailbox" } else { $ctx.MailboxType }
         $exo2Price = Get-SkuMonthlyPrice "EXCHANGEENTERPRISE"
 
+        # BF-014 (code-review follow-up): 020-SharedMailbox only ever evaluates
+        # IsSharedMailbox accounts, never rooms/equipment -- so a held room/equipment
+        # mailbox has no upstream SHARED_MAILBOX_HOLD card to defer to via the
+        # priorResults check above, and would otherwise reach the EXO Plan 2 downgrade
+        # recommendation with no hold check of its own. Stays VISIBLE for that population
+        # (Review/Savings=0, naming the hold) -- matching the "blocked cases stay
+        # visible" convention 080/081/255 use elsewhere in this same fix batch, rather
+        # than silently dropping the finding. A held SHARED mailbox still returns $null
+        # here: 020 already renders its own SHARED_MAILBOX_HOLD card for that population
+        # (via the priorResults defer above), so a second card here would be redundant,
+        # not additive.
+        if ($ctx.IsLitigationHold) {
+            if (-not $ctx.IsRoomOrEquipment) { return $null }
+            $rec = [Recommendation]::new()
+            $rec.Text = "$nhType is holding a premium user suite ($premiumNames) and is on litigation hold. A downgrade to Exchange Online Plan 2 is not being recommended while the hold is active -- confirm the hold still applies, and that switching license SKUs mid-hold is safe for this mailbox, before considering any change."
+            $rec.Savings = 0
+            $rec.Confidence = 'Review'
+            $rec.Tier = 2
+            return $rec
+        }
+
         # RC6 ord 12: MonthlyCost/AnnualCost are WHOLE-ACCOUNT aggregates (every held SKU),
         # so the savings figure below assumes ALL priced SKUs are replaced by the single EXO
         # P2 license -- not just the matched premium suite named in the sentence. This
@@ -95,10 +109,15 @@
             }
             $rec.Confidence = 'High'
         }
-        # BF-014: same fail-closed shape as 081/255/190/050/010's hold hedge -- an
-        # unverified EXO connection means the hold question is genuinely unknown, not
-        # confirmed clear, for the room/equipment population the guard above can't reach
-        # via a prior SHARED_MAILBOX_HOLD tag.
+        # BF-014 (code-review follow-up: the comment previously here overclaimed parity
+        # with 081/255/190's hedge, which ZEROES Savings -- that shape fits an F1/F3/E1
+        # target with no hold rights at all. This scenario's target, Exchange Online
+        # Plan 2, is itself the SKU 010/020 name as hold-preserving -- an unverified hold
+        # does not threaten THIS downgrade's premise the way it threatens theirs. Money-
+        # preserving demotion-only, matching Get-HoldDisclosure's contract (050/010)
+        # instead: the hold question is genuinely unknown for the room/equipment
+        # population the guard above can't reach via a prior SHARED_MAILBOX_HOLD tag, so
+        # Confidence demotes to Review, but Savings stays.
         if ($rec.Confidence -eq 'High' -and -not ((Test-ExoDataVerified -Tenant $tenant -Ctx $ctx) -or (Test-HoldQuestionAnswered -Ctx $ctx))) {
             $rec.Text += " Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading."
             $rec.Confidence = 'Review'
