@@ -553,11 +553,11 @@ modules/
   TagDisplay.psm1                        # Shared tag label/colour maps (heatmap + remediation dashboard)
   RemediationEngine.psm1                 # Phased remediation-plan engine (pure CSV transform, no Graph)
   TargetLicense.psm1                     # Base-licence right-sizing model (pure CSV transform, no Graph)
-scenarios/                               # 65 per-scenario .ps1 files, each returns a hashtable
+scenarios/                               # 66 per-scenario .ps1 files, each returns a hashtable
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 27 Pester test files, 3,452 tests
+tests/                                   # 27 Pester test files, 3,614 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -617,7 +617,49 @@ App registration\
 
 ## Version
 
-Current: **v0.9.103**
+Current: **v0.9.104**
+
+### v0.9.104 -- The same-seat double-count guard now covers the rest of the catalog
+
+v0.9.91 fixed two cases where two alternative ways to right-size one licence were both counted
+as savings, because OutputWriter sums every Tier 2 assessment on a user -- two mutually
+exclusive proposals for the same seat get added together instead of only one being counted. The
+same root cause was still open in eight more places across the catalog:
+
+- **Frontline vs. no-Teams suite (080/090).** Frontline Pipeline (080) and Teams Unbundling
+  (090) can each independently propose a different swap for the same premium-suite,
+  web/mobile-only, zero-Teams seat. 090 now steps aside once 080 has already booked a saving on
+  that licence.
+- **No-Teams suite vs. Business/E3 downgrade (090/145/190/255).** Business Downgrade (145),
+  all three of Arbitrage's downgrade routes (190), and E3-to-E1 (255) each propose a different
+  swap from the one Teams Unbundling (090) already booked -- Business Basic vs. Business
+  Standard no-Teams, E1 vs. E3 no-Teams, and so on. All four now defer to a savings-bearing 090
+  result.
+- **Teams Phone rightsizing vs. shared-mailbox removal (020/025/105).** A shared mailbox already
+  claimed by Shared Mailbox (020) or Non-Human Premium (025) no longer also gets a Teams Phone
+  calling-plan downgrade (105) added on top.
+- **Windows waste vs. bundle consolidation (185/215).** Bundle Consolidation (185) folds a
+  standalone Windows licence into a suite and keeps it; Windows License Waste (215) proposed
+  removing that same licence on top. 215 now steps aside once 185 has booked the consolidation.
+- **Business Premium security waste vs. Frontline/no-Teams (080/090/260).** Business Premium
+  Security Waste (260) gained the same Frontline defer 145 already had, plus a Teams Unbundling
+  defer of its own.
+- **Bundle opportunity vs. Apps arbitrage, and a duplicate-SKU guard (070/190/278).** Bundle
+  Opportunity (278) now defers to a savings-bearing Apps Arbitrage (190) result on the same Apps
+  licence, and separately stops double-claiming a standalone Apps SKU already flagged by
+  Duplicate Detection (070).
+
+Every guard only steps aside for a route that is genuinely booking a saving -- a blocked or
+hedged assessment still leaves the alternative live, exactly as v0.9.91 already did.
+
+One refinement beyond v0.9.91's shape: Frontline Pipeline (080) and Teams Unbundling (090) each
+only ever propose a change for the *first* qualifying licence a given user holds, so a user
+holding two different qualifying suites could have had an unrelated seat's finding wrongly
+suppressed by a same-seat guard keyed on the assessment tag alone. Both scenarios now tag which
+licence they actually priced, and every consumer checks that tag instead of just the
+assessment's presence -- so a genuinely separate seat is never silently dropped.
+
+- **Test coverage**: 3,577 → 3,614 Pester tests.
 
 ### v0.9.103 -- License Right-Sizing is now an action tile among the plan's phases
 
