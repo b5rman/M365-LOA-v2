@@ -2734,9 +2734,19 @@ function Resolve-SkuCanonicalBase {
         System.String -- the canonical base, or the held partnumber when no alias applies.
     #>
     param(
-        [Parameter(Mandatory)] [string]$Sku,
+        # NOT Mandatory, and empty explicitly allowed: a Mandatory [string] REJECTS '' and
+        # $null at bind time with a terminating error. Every caller pipes raw SkuList entries
+        # in (`... | Where-Object { (Resolve-SkuCanonicalBase -Sku $_ ...) -match ... }`), and
+        # ScenarioEngine SWALLOWS an exception thrown inside Evaluate -- so one blank entry
+        # would silently delete the whole assessment for that user rather than failing loudly.
+        # That is a worse outcome than the miss this helper exists to fix. Build-UserContext
+        # (UserContext.psm1:471) does filter blanks today, but [UserContext] is a public class
+        # any caller can populate directly, and the operators this replaced (`-in`, `-match`)
+        # were both total functions over empty input.
+        [AllowEmptyString()] [AllowNull()] [string]$Sku,
         $SkuData
     )
+    if ([string]::IsNullOrWhiteSpace($Sku)) { return $Sku }
     if ($null -ne $SkuData -and $SkuData.ContainsKey('PlanCapabilityAliases') -and
         $null -ne $SkuData.PlanCapabilityAliases -and
         $SkuData.PlanCapabilityAliases.ContainsKey($Sku)) {

@@ -4256,3 +4256,37 @@ Describe 'Resolve-SkuCanonicalBase (BF-011/013 shared alias hop)' {
         @($aliases.Keys | Where-Object { $aliases[$_] -eq $_ }).Count | Should -Be 0
     }
 }
+
+Describe 'Resolve-SkuCanonicalBase tolerates blank SkuList entries (self-review finding)' {
+    BeforeAll {
+        Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
+        $script:rs2SkuData = & (Get-Module Helpers) { $script:SkuData }
+    }
+
+    It 'Does not throw on an empty or null SKU, and returns it unchanged' {
+        # A Mandatory [string] param rejects '' and $null at BIND time with a terminating
+        # error. ScenarioEngine swallows exceptions thrown inside an Evaluate block, so that
+        # would have silently deleted the entire assessment for the user instead of failing
+        # loudly -- strictly worse than the miss this helper fixes.
+        { Resolve-SkuCanonicalBase -Sku '' -SkuData $script:rs2SkuData } | Should -Not -Throw
+        { Resolve-SkuCanonicalBase -Sku $null -SkuData $script:rs2SkuData } | Should -Not -Throw
+        Resolve-SkuCanonicalBase -Sku '' -SkuData $script:rs2SkuData | Should -Be ''
+        Resolve-SkuCanonicalBase -Sku '   ' -SkuData $script:rs2SkuData | Should -Be '   '
+    }
+
+    It 'Survives the exact Where-Object shape the scenarios use over a dirty SkuList' {
+        # This is the real call shape in 020-SharedMailbox and 082-FrontlineComplianceBreach.
+        $dirty = @('SPE_E3', '', $null, 'Microsoft_365_E3_(no_Teams)')
+        # Assigned OUTSIDE a Should -Not -Throw scriptblock on purpose: that scriptblock has
+        # its own scope, so an assignment inside it never reaches the enclosing $matched and
+        # the count assertion below would silently read $null (it did, on the first draft).
+        # A throw here fails the test just as loudly.
+        $matched = @($dirty | Where-Object {
+            (Resolve-SkuCanonicalBase -Sku $_ -SkuData $script:rs2SkuData) -match '^(SPE_E)'
+        })
+        # Both the canonical and the variant spelling still resolve; the blanks drop out.
+        $matched.Count | Should -Be 2
+        $matched | Should -Contain 'SPE_E3'
+        $matched | Should -Contain 'Microsoft_365_E3_(no_Teams)'
+    }
+}
