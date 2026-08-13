@@ -182,6 +182,27 @@
         # the entitlement exactly as it would on an active shared mailbox.
         $mbSizeMB = $ctx.MailboxSizeMB
         $mbDisplay = if ($null -ne $mbSizeMB) { "${mbSizeMB} MB" } else { "unknown" }
+
+        # BF-027 (code-review follow-up, cubic): 020-SharedMailbox checks null-size
+        # BEFORE its own over-50GB/MDO/archive branches (:63, right after the hold
+        # guard) precisely because those later branches don't verify size themselves --
+        # the archive-active branch below offers "Plan 1 + Archiving" regardless of
+        # actual size (adequate only under 50 GB), and the MDO branch's "swap to
+        # standalone MDO P1" implicitly assumes no paid Exchange plan is needed at all.
+        # This guard originally sat AFTER those two branches, so a null-size mailbox
+        # matching either one was never intercepted here and got an unverified-size
+        # recommendation from them instead. Moved to match 020's order.
+        if ($ctx.IsSharedMailbox -and $null -eq $mbSizeMB) {
+            $rec = [Recommendation]::new()
+            $rec.Tag        = 'DISABLED_SHARED_MAILBOX'
+            $rec.Text       = "Account is disabled and converted to a shared mailbox; size unknown (usage report missing). Review whether the mailbox is under 50 GB and not on hold before removing the license."
+            $rec.Savings    = 0
+            $rec.Confidence = 'Review'
+            $rec.Tier       = 2
+            $results.Add($rec)
+            return $results.ToArray()
+        }
+
         if ($ctx.IsSharedMailbox -and $null -ne $mbSizeMB -and $mbSizeMB -ge 51200) {
             # RC7 ordinal 11 twin (this file mirrors 020-SharedMailbox.ps1 -- see its own
             # RC7 comment for the full Learn citations): the Business Basic/Standard/Premium
@@ -234,24 +255,6 @@
             # exactly 0 (exact-0 reads as unset there) and would supersede co-fired Tier-2
             # deltas, contradicting the branch's own figure
             # (same reclassification RC5/PR #37 applied to 020's byte-analogous MDO-retain branch).
-            $rec.Tier       = 2
-            $results.Add($rec)
-            return $results.ToArray()
-        }
-
-        # BF-027: mirrors 020-SharedMailbox.ps1's own null-size branch (:63-71) -- an
-        # unmeasured mailbox size must not read as "(under 50 GB)" and book full savings
-        # in the fallback branch below; it must say the size is unknown and stay
-        # Review/no-savings-booked instead. Narrows that fallback to only fire once size
-        # is genuinely known (every branch it could still fall through from -- the >=51200
-        # check above and the archive/MDO checks -- either requires a non-null size or is
-        # size-independent, so this is the sole remaining null-size population).
-        if ($ctx.IsSharedMailbox -and $null -eq $mbSizeMB) {
-            $rec = [Recommendation]::new()
-            $rec.Tag        = 'DISABLED_SHARED_MAILBOX'
-            $rec.Text       = "Account is disabled and converted to a shared mailbox; size unknown (usage report missing). Review whether the mailbox is under 50 GB and not on hold before removing the license."
-            $rec.Savings    = 0
-            $rec.Confidence = 'Review'
             $rec.Tier       = 2
             $results.Add($rec)
             return $results.ToArray()

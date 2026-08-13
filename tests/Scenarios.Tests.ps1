@@ -20742,6 +20742,7 @@ Describe 'Scenario evaluation -- 026-NonHumanAddon (interactive add-ons on non-h
         $script:s175nha = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_REVIEW' }
         $script:s220nha = $script:allScenarios | Where-Object { $_.Tag -eq 'VISIO_SEEDED' }
         $script:s240nha = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }
+        $script:s025nha = $script:allScenarios | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
         $script:nhaTenant = New-TestTenantContext
 
         # New-StubScenario is defined in an earlier Describe's BeforeAll and leaks via
@@ -20904,6 +20905,39 @@ Describe 'Scenario evaluation -- 026-NonHumanAddon (interactive add-ons on non-h
         $addonRec | Should -Not -BeNullOrEmpty
         $addonRec.Metadata.FlaggedSkus | Should -Contain 'Microsoft_365_Copilot'
         $addonRec.Text | Should -Match "mailbox's own license must be retained per its separate assessment"
+    }
+
+    It 'Code-review follow-up (cubic): a held room/equipment account still gets its NON_HUMAN_ADDON reclaim -- 025''s new Savings=0 hold card must not suppress it' {
+        # Uses the REAL 025-NonHumanPremium scenario so this test also proves 025 genuinely
+        # reaches its Savings=0 litigation-hold card on this fixture (BF-014 follow-up),
+        # not just that 026 reacts correctly to an assumed prior shape.
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $false
+        $ctx.IsRoomOrEquipment = $true
+        $ctx.MailboxType = 'RoomMailbox'
+        $ctx.IsLitigationHold = $true
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+        $chained = Invoke-Scenarios -Scenarios @($script:s025nha, $script:s026) -Context $ctx -TenantContext $script:nhaTenant
+        $premiumRec = $chained | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+        $premiumRec | Should -Not -BeNullOrEmpty -Because '025 must genuinely reach its held-room visible-card branch for this chain test to mean anything'
+        $premiumRec.Savings | Should -Be 0
+        $addonRec = $chained | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }
+        $addonRec | Should -Not -BeNullOrEmpty -Because 'a Savings=0 025 result claims nothing and must not suppress the independent add-on reclaim'
+        $addonRec.Metadata.FlaggedSkus | Should -Contain 'Microsoft_365_Copilot'
+    }
+
+    It 'Regression: 026 still defers when 025 books a REAL downgrade saving on the same room/equipment account, chained' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $false
+        $ctx.IsRoomOrEquipment = $true
+        $ctx.MailboxType = 'RoomMailbox'
+        $ctx.IsLitigationHold = $false
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+        $chained = Invoke-Scenarios -Scenarios @($script:s025nha, $script:s026) -Context $ctx -TenantContext $script:nhaTenant
+        $premiumRec = $chained | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+        $premiumRec | Should -Not -BeNullOrEmpty -Because '025 must genuinely book a saving for this chain test to mean anything'
+        $premiumRec.Savings | Should -BeGreaterThan 0
+        @($chained | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }) | Should -BeNullOrEmpty
     }
 
     It '100-CopilotAdoption defers its Copilot reclaim to NON_HUMAN_ADDON on a shared mailbox (single-claimant), chained' {
@@ -21223,6 +21257,10 @@ Describe 'RC1 -- 010-DisabledAccount money-column consistency' {
         $ctx = New-BaseUserContext
         $ctx.IsAccountEnabled = $false
         $ctx.IsSharedMailbox = $true
+        # Code-review follow-up (cubic, BF-027): the null-size guard now runs BEFORE this
+        # branch (matching 020's order), so a known size is required to actually reach the
+        # MDO-swap branch this test exercises -- a null size correctly routes elsewhere now.
+        $ctx.MailboxSizeMB = 500
         $ctx.MdoCoverageNonBuiltIn = $true
         $ctx.MdoSharedDomainOk = $true
         $ctx.MdoPolicyCoverage = 'AntiPhish-Default;SafeLinks-1'
@@ -28207,6 +28245,23 @@ Describe 'Data fix -- 080-FrontlinePipeline hold/EXO/size hedges (BF-004)' {
         return $ctx
     }
 
+    It 'Code-review follow-up (cubic): hedges to Review/Savings=0 when OneDrive size is unmeasured, even though mailbox size is known and small (GUARD 4 checks both)' {
+        $ctx = New-B2Sc080Ctx
+        $ctx.MailboxSizeMB = 500
+        $ctx.ODStorageMB = $null
+        $ctx.MissingDataSources = @('OneDriveUsage')
+        $ctx.MailboxLocation = 'Cloud'
+        $ctx.MailboxType = 'UserMailbox'
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true; $tenant.ExoDataPopulated = $true
+        $rec = Invoke-Scenarios -Scenarios @($script:b2s080) -Context $ctx -TenantContext $tenant | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tag | Should -Be 'FRONTLINE_BLOCKED'
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -BeLike '*OneDrive size*'
+    }
+
     It 'Blocks with Review/Savings=0 instead of a confident FRONTLINE recommendation when the account is on litigation hold' {
         $ctx = New-B2Sc080Ctx
         $ctx.IsLitigationHold = $true
@@ -28298,6 +28353,28 @@ Describe 'Data fix -- 255-E3ToE1Downgrade size-unmeasured (not determined-absent
         $rec = @(Invoke-Scenarios -Scenarios @($script:b2s255) -Context $ctx -TenantContext $tenant | Where-Object { $_.Tag -eq 'E3_TO_E1' })
         $rec.Count | Should -BeGreaterThan 0
         $rec[0].Savings | Should -BeGreaterThan 0
+    }
+
+    It 'Code-review follow-up (cubic): size-unmeasured-but-EXO-verified text names the real gap (mailbox size) instead of falsely claiming Exchange Online data is unavailable' {
+        $ctx = New-B2Sc255Ctx -MailboxSizeMB $null
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true; $tenant.ExoDataPopulated = $true
+        $rec = @(Invoke-Scenarios -Scenarios @($script:b2s255) -Context $ctx -TenantContext $tenant | Where-Object { $_.Tag -eq 'E3_TO_E1' })
+        $rec.Count | Should -BeGreaterThan 0
+        $rec[0].Text | Should -Not -BeLike '*Exchange Online mailbox data is not available*'
+        $rec[0].Text | Should -BeLike '*mailbox size could not be measured*'
+    }
+
+    It 'Regression: a genuinely EXO-unverified account still gets the original "data is not available" wording' {
+        $ctx = New-B2Sc255Ctx -MailboxSizeMB $null
+        $ctx.MailboxLocation = 'Unknown'
+        $ctx.MailboxType = ''
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $false
+        $rec = @(Invoke-Scenarios -Scenarios @($script:b2s255) -Context $ctx -TenantContext $tenant | Where-Object { $_.Tag -eq 'E3_TO_E1' })
+        $rec.Count | Should -BeGreaterThan 0
+        $rec[0].Text | Should -BeLike '*Exchange Online mailbox data is not available*'
+        $rec[0].Savings | Should -Be 0
     }
 }
 
@@ -28436,6 +28513,35 @@ Describe 'Data fix -- 010-DisabledAccount null mailbox size (BF-027)' {
         $rec | Should -Not -BeNullOrEmpty
         $rec.Savings | Should -BeGreaterThan 0
         $rec.Text | Should -BeLike '*(under 50 GB)*'
+    }
+
+    It 'Code-review follow-up (cubic): null size with an active archive still books Review/no-savings, not the archive branch''s unconditional Plan 1 + Archiving offer' {
+        $ctx = New-B2DisabledSharedCtx -MailboxSizeMB $null
+        $ctx.ArchiveStatus = 'Active'
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true; $tenant.ExoDataPopulated = $true
+        $rec = Invoke-Scenarios -Scenarios @($script:b2s010) -Context $ctx -TenantContext $tenant | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -BeLike '*size unknown*'
+        $rec.Text | Should -Not -BeLike '*Plan 1 + Archiving*'
+    }
+
+    It 'Code-review follow-up (cubic): null size with MDO coverage still books Review/no-savings, not the MDO branch''s standalone-MDO-P1 swap' {
+        $ctx = New-B2DisabledSharedCtx -MailboxSizeMB $null
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoSharedDomainOk = $true
+        $ctx.Capabilities = @{ DefenderForO365 = $false }
+        $ctx.MdoPolicyCoverage = 'Policy1'
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true; $tenant.ExoDataPopulated = $true
+        $rec = Invoke-Scenarios -Scenarios @($script:b2s010) -Context $ctx -TenantContext $tenant | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -BeLike '*size unknown*'
+        $rec.Text | Should -Not -BeLike '*standalone Defender*'
     }
 }
 

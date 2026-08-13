@@ -260,6 +260,21 @@
             }
             $rec.Text = "$lead$e1ActNote Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Desktop app access and Plan 2 features may not be needed for this user.$complianceNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2')).$copilotNote255"
             $rec.Savings = $netAnnualSave
+        } elseif ($exoDataVerified255 -or $holdAnswered255) {
+            # Code-review follow-up (cubic): reached only when EXO IS verified (mailbox
+            # data is real, so this branch cannot ALSO be the determined-no-mailbox case --
+            # $mailboxSizeUnknown's own -not $holdAnswered255 clause means holdAnswered255
+            # must be false to get here, so exoDataVerified255 is what's true) -- hold and
+            # archive were already checked against REAL data at the guards above and came
+            # back clear; only the mailbox SIZE measurement itself is missing. The old text
+            # here asserted "Exchange Online mailbox data is not available", which is false
+            # on this specific path and contradicted $mbxNote two clauses earlier naming the
+            # real, narrower gap. Deliberately checked AFTER (not merged into) the broader
+            # EXO-unverified branch below -- $mailboxSizeUnknown is ALSO true whenever EXO
+            # itself is unverified (a null size with no verified data at all), and that
+            # broader, genuinely-unmeasured case must keep the original wording.
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$e1ActNote If mailbox size is confirmed under Office 365 E1's 50 GB quota, E1 provides web/mobile access, Exchange Plan 1, and SharePoint Plan 1 at a lower cost, freeing approximately $([char]0x20AC)$($netAnnualSave.ToString('N2'))/yr.$complianceNote"
+            $rec.Savings = 0
         } else {
             $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$e1ActNote Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading. If clear, Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost, freeing approximately $([char]0x20AC)$($netAnnualSave.ToString('N2'))/yr.$complianceNote"
             $rec.Savings = 0

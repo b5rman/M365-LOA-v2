@@ -79,6 +79,16 @@
         $holdAnswered080 = Test-HoldQuestionAnswered -Ctx $ctx
         $exoDataVerified080 = Test-ExoDataVerified -Tenant $tenant -Ctx $ctx
         $sizeUnmeasured080 = ($null -eq $ctx.MailboxSizeMB) -and (@($ctx.MissingDataSources) -contains 'MailboxUsage') -and -not $holdAnswered080
+        # Code-review follow-up (cubic): GUARD 4's storage gate below checks BOTH
+        # MailboxSizeMB and ODStorageMB against the 2 GB kiosk ceiling, but the hedge
+        # that follows it only ever checked mailbox size -- an unmeasured OneDrive size
+        # (ODStorageMB null, 'OneDriveUsage' in MissingDataSources) silently passed
+        # GUARD4 as "not over 2 GB" and could reach the standard branch's confident
+        # savings with the OneDrive half of the ceiling never actually verified. Kept
+        # SEPARATE from $sizeUnmeasured080 (not folded into GUARD 1's archive-eligibility
+        # check, which is mailbox-size-only by design -- archive capacity has nothing to
+        # do with OneDrive) and combined only at GUARD 4's own hedge below.
+        $odUnmeasured080 = ($null -eq $ctx.ODStorageMB) -and (@($ctx.MissingDataSources) -contains 'OneDriveUsage')
 
         # -- GUARD 0: Litigation hold -> Frontline plans (F1/F3) provide no hold rights at
         # all. Block unconditionally (independent of the archive check below) rather than
@@ -256,14 +266,18 @@
             return $null  # Storage too large for F3 Kiosk limits
         }
 
-        # -- Mailbox-size-unmeasured hedge (BF-004): GUARD 4 above only blocks when the size
-        # IS known and over the 2 GB kiosk ceiling -- a genuinely unmeasured size silently
-        # passes it and would otherwise book a confident standard-branch recommendation
-        # without the 2 GB ceiling ever having been checked.
-        if ($sizeUnmeasured080) {
+        # -- Storage-unmeasured hedge (BF-004; OneDrive half added per cubic review): GUARD 4
+        # above only blocks when a size IS known and over the 2 GB kiosk ceiling -- a
+        # genuinely unmeasured mailbox OR OneDrive size silently passes it and would
+        # otherwise book a confident standard-branch recommendation without the 2 GB
+        # ceiling ever having been fully checked.
+        if ($sizeUnmeasured080 -or $odUnmeasured080) {
+            $unmeasuredParts = [System.Collections.Generic.List[string]]::new()
+            if ($sizeUnmeasured080) { [void]$unmeasuredParts.Add('primary mailbox size') }
+            if ($odUnmeasured080) { [void]$unmeasuredParts.Add('OneDrive size') }
             $rec = [Recommendation]::new()
             $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
-            $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) and only uses web/mobile apps, but the primary mailbox size could not be measured this run -- the 2 GB Frontline kiosk ceiling cannot be verified. Confirm the mailbox size before considering any change."
+            $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) and only uses web/mobile apps, but $($unmeasuredParts -join ' and ') could not be measured this run -- the 2 GB Frontline kiosk ceiling cannot be verified. Confirm before considering any change."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
             return $rec
