@@ -27677,6 +27677,41 @@ Describe 'Same-seat fix -- 145-BusinessDowngrade defers to 090-TeamsUnbundling' 
         $bd = @($results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' })
         $bd.Count | Should -Be 1 -Because 'a positive TEAMS_UNBUNDLING about STANDARDPACK must not suppress BIZ_DOWNGRADE about the different co-held M365_BUSINESS_STANDARD seat'
     }
+
+    It 'Does NOT suppress the Savings=0 BIZ_BASIC_REVIEW (missing app data) card even when 090 claimed the SAME SKU (code-review follow-up)' {
+        # cubic PR #142: the SKU-precise guard must gate only the real, priced
+        # BIZ_DOWNGRADE branch -- not the earlier Review-only branches, which carry no
+        # savings and don't conflict with 090's claim at all.
+        $ctx = New-Ssf145Ctx -Skus @('M365_BUSINESS_STANDARD')
+        $ctx.M365App = $null   # missing app-platform data -> BIZ_BASIC_REVIEW branch
+        $results = Invoke-Scenarios -Scenarios @($script:ssf090b, $script:ssf145) -Context $ctx -TenantContext $script:ssfTenant145
+        $tu = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $tu | Should -Not -BeNullOrEmpty -Because 'TEAMS_UNBUNDLING must fire (about the SAME M365_BUSINESS_STANDARD SKU) for this test to prove anything'
+        $tu.Savings | Should -BeGreaterThan 0
+        $review = @($results | Where-Object { $_.Tag -eq 'BIZ_BASIC_REVIEW' })
+        $review.Count | Should -Be 1 -Because 'a Savings=0 review card carries no double-count risk and must not be suppressed'
+        $review[0].Savings | Should -Be 0
+    }
+
+    It 'Does NOT suppress the Savings=0 BIZ_BASIC_REVIEW (unpriced target) card even when 090 claimed the SAME SKU (code-review follow-up)' {
+        # M365_BUSINESS_STANDARD is in 090's teamsBundledSkus (fires TEAMS_UNBUNDLING with
+        # real savings off its own no-Teams target) AND is this scenario's own source SKU
+        # -- zero out ITS with-Teams Basic target price to force 145's price-guard branch.
+        $ctx = New-Ssf145Ctx -Skus @('M365_BUSINESS_STANDARD')
+        $originalBasicPrice = $script:minimalSkuData.MonthlyPrices['O365_BUSINESS_ESSENTIALS']
+        try {
+            $script:minimalSkuData.MonthlyPrices['O365_BUSINESS_ESSENTIALS'] = 0
+            $results = Invoke-Scenarios -Scenarios @($script:ssf090b, $script:ssf145) -Context $ctx -TenantContext $script:ssfTenant145
+            $tu = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+            $tu | Should -Not -BeNullOrEmpty -Because 'TEAMS_UNBUNDLING must fire (about the SAME M365_BUSINESS_STANDARD SKU) for this test to prove anything'
+            $tu.Savings | Should -BeGreaterThan 0
+            $review = @($results | Where-Object { $_.Tag -eq 'BIZ_BASIC_REVIEW' })
+            $review.Count | Should -Be 1 -Because 'a Savings=0 unpriced-target review card carries no double-count risk and must not be suppressed'
+            $review[0].Savings | Should -Be 0
+        } finally {
+            $script:minimalSkuData.MonthlyPrices['O365_BUSINESS_ESSENTIALS'] = $originalBasicPrice
+        }
+    }
 }
 
 Describe 'Same-seat fix -- 190-Arbitrage defers to 090-TeamsUnbundling (both branches)' {
