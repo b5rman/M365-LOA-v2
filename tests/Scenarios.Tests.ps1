@@ -27608,6 +27608,23 @@ Describe 'Same-seat fix -- 090-TeamsUnbundling defers to 080-FrontlinePipeline (
         $results = Invoke-Scenarios -Scenarios @($stubRescue, $script:ssf090) -Context $ctx -TenantContext $script:ssfTenant080
         @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }).Count | Should -Be 1
     }
+
+    It 'Does NOT defer when FRONTLINE fired about a DIFFERENT co-held suite (cross-SKU, code-review follow-up)' {
+        # DESKLESSPACK (Office 365 F3) is in 090's teamsBundledSkus but is NOT a premium
+        # suite 080 would ever hold a user AT (080 downgrades E3/E5/SPB INTO F-series, F3
+        # itself is never the "current premium suite"). SPE_E3 is in both trigger sets.
+        # 090 first-matches DESKLESSPACK; 080 skips it (not premium) and matches SPE_E3 --
+        # two different seats, so 080's positive claim about SPE_E3 must not suppress 090's
+        # finding about DESKLESSPACK.
+        $ctx = New-Ssf090Vs080Ctx
+        $ctx.SkuList = @('DESKLESSPACK', 'SPE_E3')
+        $results = Invoke-Scenarios -Scenarios @($script:ssf080, $script:ssf090) -Context $ctx -TenantContext $script:ssfTenant080
+        $fl = $results | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $fl | Should -Not -BeNullOrEmpty -Because 'FRONTLINE must fire (about SPE_E3) for this test to prove anything'
+        $fl.Savings | Should -BeGreaterThan 0
+        $fl.Metadata.FlaggedSkus | Should -Contain 'SPE_E3' -Because 'sanity-check the producer Metadata stamp'
+        @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }).Count | Should -Be 1 -Because 'a positive FRONTLINE about SPE_E3 must not suppress a TEAMS_UNBUNDLING finding about the different co-held DESKLESSPACK seat'
+    }
 }
 
 Describe 'Same-seat fix -- 145-BusinessDowngrade defers to 090-TeamsUnbundling' {
@@ -27646,6 +27663,20 @@ Describe 'Same-seat fix -- 145-BusinessDowngrade defers to 090-TeamsUnbundling' 
         $tu | Should -Not -BeNullOrEmpty; $tu.Savings | Should -BeGreaterThan 0
         @($results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }).Count | Should -Be 0
     }
+
+    It 'Does NOT defer when 090 fired about a DIFFERENT co-held suite (cross-SKU, code-review follow-up)' {
+        # STANDARDPACK (Office 365 E1) is in 090's teamsBundledSkus but is NOT a Business
+        # Standard SKU. 090 first-matches STANDARDPACK; 145 matches the separate
+        # M365_BUSINESS_STANDARD -- two different seats.
+        $ctx = New-Ssf145Ctx -Skus @('STANDARDPACK', 'M365_BUSINESS_STANDARD')
+        $results = Invoke-Scenarios -Scenarios @($script:ssf090b, $script:ssf145) -Context $ctx -TenantContext $script:ssfTenant145
+        $tu = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $tu | Should -Not -BeNullOrEmpty -Because 'TEAMS_UNBUNDLING must fire (about STANDARDPACK) for this test to prove anything'
+        $tu.Savings | Should -BeGreaterThan 0
+        $tu.Metadata.FlaggedSkus | Should -Contain 'STANDARDPACK'
+        $bd = @($results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' })
+        $bd.Count | Should -Be 1 -Because 'a positive TEAMS_UNBUNDLING about STANDARDPACK must not suppress BIZ_DOWNGRADE about the different co-held M365_BUSINESS_STANDARD seat'
+    }
 }
 
 Describe 'Same-seat fix -- 190-Arbitrage defers to 090-TeamsUnbundling (both branches)' {
@@ -27683,6 +27714,24 @@ Describe 'Same-seat fix -- 190-Arbitrage defers to 090-TeamsUnbundling (both bra
             $tu | Should -Not -BeNullOrEmpty; $tu.Savings | Should -BeGreaterThan 0
             @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' }).Count | Should -Be 0
         }
+
+        It 'Does NOT defer when 090 fired about a DIFFERENT co-held suite (cross-SKU, code-review follow-up)' {
+            # SPB is in 090's teamsBundledSkus; 090 first-matches it, leaving the separate
+            # STANDARDPACK for this branch -- two different seats.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPB', 'STANDARDPACK')
+            $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+            $ctx.IsAdmin = $false; $ctx.IsLowPrivAdmin = $false
+            $ctx.ActiveUser = 'row'
+            $tenant = New-TestTenantContext
+            $tenant.TenantFamily = 'Business'; $tenant.E1ToBasicEligible = $true
+            $results = Invoke-Scenarios -Scenarios @($script:ssf090c, $script:ssf190c) -Context $ctx -TenantContext $tenant
+            $tu = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+            $tu | Should -Not -BeNullOrEmpty -Because 'TEAMS_UNBUNDLING must fire (about SPB) for this test to prove anything'
+            $tu.Metadata.FlaggedSkus | Should -Contain 'SPB'
+            $e1 = @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' })
+            $e1.Count | Should -Be 1 -Because 'a positive TEAMS_UNBUNDLING about SPB must not suppress E1_TO_BASIC about the different co-held STANDARDPACK seat'
+        }
     }
 
     Context 'O365 E3 -> E1 branch' {
@@ -27713,6 +27762,24 @@ Describe 'Same-seat fix -- 190-Arbitrage defers to 090-TeamsUnbundling (both bra
             $tu = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
             $tu | Should -Not -BeNullOrEmpty; $tu.Savings | Should -BeGreaterThan 0
             @($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }).Count | Should -Be 0
+        }
+
+        It 'Does NOT defer when 090 fired about a DIFFERENT co-held suite (cross-SKU, code-review follow-up)' {
+            # SPB is in 090's teamsBundledSkus; 090 first-matches it, leaving the separate
+            # ENTERPRISEPACK for this branch -- two different seats.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPB', 'ENTERPRISEPACK')
+            $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+            $ctx.ActiveUser = 'row'
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.MailboxSizeMB = 5000; $ctx.IsAdmin = $false
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:ssf090c, $script:ssf190c) -Context $ctx -TenantContext (New-TestTenantContext)
+            $tu = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+            $tu | Should -Not -BeNullOrEmpty -Because 'TEAMS_UNBUNDLING must fire (about SPB) for this test to prove anything'
+            $tu.Metadata.FlaggedSkus | Should -Contain 'SPB'
+            $e3e1 = @($results | Where-Object { $_.Tag -eq 'E3_TO_E1' })
+            $e3e1.Count | Should -Be 1 -Because 'a positive TEAMS_UNBUNDLING about SPB must not suppress E3_TO_E1 about the different co-held ENTERPRISEPACK seat'
         }
     }
 }
@@ -27751,6 +27818,16 @@ Describe 'Same-seat fix -- 255-E3ToE1Downgrade defers to 090-TeamsUnbundling' {
         $tu = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
         $tu | Should -Not -BeNullOrEmpty; $tu.Savings | Should -BeGreaterThan 0
         @($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }).Count | Should -Be 0
+    }
+
+    It 'Does NOT defer when 090 fired about a DIFFERENT co-held suite (cross-SKU, code-review follow-up)' {
+        $ctx = New-Ssf255Ctx -Skus @('SPB', 'SPE_E3')
+        $results = Invoke-Scenarios -Scenarios @($script:ssf090d, $script:ssf255d) -Context $ctx -TenantContext $script:ssfTenant255
+        $tu = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $tu | Should -Not -BeNullOrEmpty -Because 'TEAMS_UNBUNDLING must fire (about SPB) for this test to prove anything'
+        $tu.Metadata.FlaggedSkus | Should -Contain 'SPB'
+        $e = @($results | Where-Object { $_.Tag -eq 'E3_TO_E1' })
+        $e.Count | Should -Be 1 -Because 'a positive TEAMS_UNBUNDLING about SPB must not suppress E3_TO_E1 about the different co-held SPE_E3 seat'
     }
 }
 
@@ -27893,6 +27970,21 @@ Describe 'Same-seat fix -- 260-BizPremiumSecurityWaste defers to 080-FrontlinePi
         $fl | Should -Not -BeNullOrEmpty; $fl.Savings | Should -BeGreaterThan 0
         @($results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }).Count | Should -Be 0
     }
+
+    It 'Does NOT defer when FRONTLINE fired about a DIFFERENT co-held suite (cross-SKU, code-review follow-up)' {
+        # SPE_E3 is a premium suite 080 matches first (before SPB); 260 targets the
+        # separate SPB via BusinessPremiumSkus -- two different seats.
+        $ctx = New-Ssf260Ctx
+        $ctx.SkuList = @('SPE_E3', 'SPB')
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:ssf080e, $script:ssf260e) -Context $ctx -TenantContext $tenant
+        $fl = $results | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $fl | Should -Not -BeNullOrEmpty -Because 'FRONTLINE must fire (about SPE_E3) for this test to prove anything'
+        $fl.Metadata.FlaggedSkus | Should -Contain 'SPE_E3'
+        $bpw = @($results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' })
+        $bpw.Count | Should -Be 1 -Because 'a positive FRONTLINE about SPE_E3 must not suppress BIZ_PREMIUM_WASTE about the different co-held SPB seat'
+    }
 }
 
 Describe 'Same-seat fix -- 260-BizPremiumSecurityWaste defers to 090-TeamsUnbundling (code-review follow-up)' {
@@ -27934,6 +28026,18 @@ Describe 'Same-seat fix -- 260-BizPremiumSecurityWaste defers to 090-TeamsUnbund
         $tu = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
         $tu | Should -Not -BeNullOrEmpty; $tu.Savings | Should -BeGreaterThan 0
         @($results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }).Count | Should -Be 0
+    }
+
+    It 'Does NOT defer when 090 fired about a DIFFERENT co-held suite (cross-SKU, code-review follow-up)' {
+        $ctx = New-Ssf260TuCtx -Skus @('DESKLESSPACK', 'SPB')
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:ssf090g, $script:ssf260g) -Context $ctx -TenantContext $tenant
+        $tu = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $tu | Should -Not -BeNullOrEmpty -Because 'TEAMS_UNBUNDLING must fire (about DESKLESSPACK) for this test to prove anything'
+        $tu.Metadata.FlaggedSkus | Should -Contain 'DESKLESSPACK'
+        $bpw = @($results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' })
+        $bpw.Count | Should -Be 1 -Because 'a positive TEAMS_UNBUNDLING about DESKLESSPACK must not suppress BIZ_PREMIUM_WASTE about the different co-held SPB seat'
     }
 }
 
@@ -27979,6 +28083,16 @@ Describe 'Same-seat fix -- 190-Arbitrage E3_TO_BP branch defers to 090-TeamsUnbu
         $tu = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
         $tu | Should -Not -BeNullOrEmpty; $tu.Savings | Should -BeGreaterThan 0
         @($results | Where-Object { $_.Tag -eq 'E3_TO_BP' }).Count | Should -Be 0
+    }
+
+    It 'Does NOT defer when 090 fired about a DIFFERENT co-held suite (cross-SKU, code-review follow-up)' {
+        $ctx = New-Ssf190E3bpCtx -Skus @('DESKLESSPACK', 'SPE_E3')
+        $results = Invoke-Scenarios -Scenarios @($script:ssf090h, $script:ssf190h) -Context $ctx -TenantContext (New-Ssf190E3bpTenant)
+        $tu = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $tu | Should -Not -BeNullOrEmpty -Because 'TEAMS_UNBUNDLING must fire (about DESKLESSPACK) for this test to prove anything'
+        $tu.Metadata.FlaggedSkus | Should -Contain 'DESKLESSPACK'
+        $e3bp = @($results | Where-Object { $_.Tag -eq 'E3_TO_BP' })
+        $e3bp.Count | Should -Be 1 -Because 'a positive TEAMS_UNBUNDLING about DESKLESSPACK must not suppress E3_TO_BP about the different co-held SPE_E3 seat'
     }
 }
 

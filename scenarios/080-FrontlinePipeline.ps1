@@ -124,6 +124,11 @@
                 if ($netSave -gt 0) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
+                    # Code-review follow-up (cubic, PR #142): downstream same-seat defers
+                    # (090/260) need to know WHICH suite this rec is about, not just that
+                    # the tag fired -- a user holding two different premium suites could
+                    # otherwise have an unrelated seat's savings wrongly suppress this one.
+                    $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
                     $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable, but $rescueTarget ($([char]0x20AC)$($rescuePrice.ToString('N2'))/mo) supports ${rescueQuotaGB} GB mailbox + 50 GB archive. A downgrade may be worth considering.$complianceNote Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $rescuePrice - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr). Note: verify current archive size is under 50 GB before downgrading -- archive size isn't available in the collected usage reports."
                     $rec.Savings = $netSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
                     return $rec
@@ -186,6 +191,8 @@
                 $cpcSkuName = ($ctx.SkuList | Where-Object { Test-CpcEnterpriseSku $_ } | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'FRONTLINE'; $rec.Category = 'Frontline Right-Sizing'
+                # Code-review follow-up (cubic, PR #142): see FRONTLINE_RESCUE's identical note above.
+                $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
                 # Task C9 fix wave 1 (FIX 1 re-sweep): "but E3 avoids..." was a bare
                 # abbreviation with no full-name antecedent -- $currentSuiteName above names
                 # the CURRENT suite (which this scenario also pipelines as E5/SPB, not
@@ -300,6 +307,8 @@
 
         $rec = [Recommendation]::new()
         $rec.Tag = 'FRONTLINE'; $rec.Category = 'Frontline Right-Sizing'
+        # Code-review follow-up (cubic, PR #142): see FRONTLINE_RESCUE's identical note above.
+        $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
         if ($winActTotal -gt 0) {
             # A co-held standalone Apps SKU (issue #45) means this downgrade would NOT
             # deactivate Office -- drop the unconditional claim in that case; the notes

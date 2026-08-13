@@ -41,22 +41,6 @@
             (@($priorResults['FRONTLINE_DOWNGRADE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
         if ($frontlineDowngradeClaimed) { return $null }
 
-        # 080-FrontlinePipeline (Priority 80, runs first) proposes a DIFFERENT mutually
-        # exclusive swap (F3/F1 standard target, or an E1/Business-Basic FRONTLINE_RESCUE)
-        # for the SAME premium-suite/web-mobile-only/zero-Teams seat this scenario would
-        # swap to a no-Teams variant -- both Tier 2, so OutputWriter SUMS them.
-        # FRONTLINE_BLOCKED is deliberately excluded: it is always Savings=0 (080 could
-        # not find a viable F3/rescue target for this seat), so a blocked F3 candidate can
-        # still take this no-Teams swap. SAVINGS-AWARE, mirroring the FRONTLINE_DOWNGRADE
-        # guard above. ContainsKey has to be tested first (indexer throws on a missing key).
-        $frontlineClaimed = (
-            ($priorResults.ContainsKey('FRONTLINE') -and
-                (@($priorResults['FRONTLINE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) -or
-            ($priorResults.ContainsKey('FRONTLINE_RESCUE') -and
-                (@($priorResults['FRONTLINE_RESCUE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0))
-        )
-        if ($frontlineClaimed) { return $null }
-
         # MICROSOFT365_E5 added 2026-07-12 (external-review money batch): the modern E5
         # partnumber was the ONE E5 spelling missing here while 250-AudioConfShelfware and
         # 256-ExoOnlyDowngrade both recognize it -- so this scenario (the interceptor whose
@@ -129,6 +113,29 @@
         $tuSku = $ctx.SkuList | Where-Object { $_ -in $teamsBundledSkus } | Select-Object -First 1
         if (-not $tuSku) { return $null }
 
+        # 080-FrontlinePipeline (Priority 80, runs first) proposes a DIFFERENT mutually
+        # exclusive swap (F3/F1 standard target, or an E1/Business-Basic FRONTLINE_RESCUE)
+        # for the SAME premium-suite/web-mobile-only/zero-Teams seat this scenario would
+        # swap to a no-Teams variant -- both Tier 2, so OutputWriter SUMS them.
+        # FRONTLINE_BLOCKED is deliberately excluded: it is always Savings=0 (080 could
+        # not find a viable F3/rescue target for this seat), so a blocked F3 candidate can
+        # still take this no-Teams swap. SAVINGS-AWARE, mirroring the FRONTLINE_DOWNGRADE
+        # guard above. ContainsKey has to be tested first (indexer throws on a missing key).
+        # SKU-PRECISE (code-review follow-up, cubic PR #142): a user can hold TWO different
+        # premium suites (e.g. SPB + SPE_E3) -- 080 emits at most one rec, about ITS OWN
+        # matched suite, which may not be $tuSku (090 also emits at most one rec, about the
+        # FIRST Teams-bundled SKU in SkuList order -- the two scans can pick different
+        # SKUs). A positive 080 claim about a DIFFERENT seat must not suppress this one, so
+        # match against 080's own Metadata.FlaggedSkus rather than trusting the tag alone.
+        $frontlineClaimedSkus = @()
+        foreach ($frontKey in @('FRONTLINE', 'FRONTLINE_RESCUE')) {
+            if ($priorResults.ContainsKey($frontKey)) {
+                $frontlineClaimedSkus += @($priorResults[$frontKey] | Where-Object { $_.Savings -gt 0 } |
+                    ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+            }
+        }
+        if ($frontlineClaimedSkus -contains $tuSku) { return $null }
+
         # RC6 ord 30: TeamsTotal (chat + private chat + 1:1 VoIP/video calls + meetings)
         # structurally excludes PSTN calling, so on Teams-Phone-bearing suites a user whose
         # only Teams usage is PSTN telephony read a false "0 Teams activity" statement and
@@ -176,6 +183,11 @@
         $tuAnnualSave = [math]::Round($tuDelta * 12, 2)
 
         $rec = [Recommendation]::new()
+        # Code-review follow-up (cubic, PR #142): downstream same-seat defers (145/190/255)
+        # need to know WHICH held suite this rec is about, not just that TEAMS_UNBUNDLING
+        # fired -- a user holding two different Teams-bundled suites could otherwise have
+        # an unrelated seat's savings wrongly suppress a different scenario's finding.
+        $rec.Metadata.FlaggedSkus = [string[]]@($tuSku)
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
 
         # Activity contrast: what the user IS doing (validates the "0 Teams" finding)
