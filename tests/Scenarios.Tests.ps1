@@ -28728,3 +28728,303 @@ Describe 'Data fix -- 260-BizPremiumSecurityWaste CaDataLoaded gate (BF-038)' {
         $rec.Text | Should -BeLike '*No Conditional Access policy scoped*'
     }
 }
+
+# ============================================================
+# Single-claimant SKU double-claim (BUGS/DEEP-REVIEW.md BF-008/016/041)
+#
+# Class: two scenarios book savings on the SAME SKU because the later one never
+# checks Metadata.FlaggedSkus. OutputWriter sums every fired Tier<=2 rec, so both
+# figures land on one row.
+#
+# (Named for the class, not "Batch 3" -- Describe blocks by that name already exist
+# above for an unrelated earlier batch.)
+# ============================================================
+Describe 'Single-claimant SKU double-claim -- BF-008: 210-ArchiveWaste defers to a prior 070 claim on the archive add-on' {
+    BeforeAll {
+        $script:b3s210 = $script:allScenarios | Where-Object { $_.Tag -eq 'ARCHIVE_WASTE' }
+        $script:b3Tenant = New-TestTenantContext
+
+        # Priors are produced BY the engine, so seed one with a stub scenario at a lower
+        # Priority than the scenario under test (New-PriorStub idiom, :4791).
+        function script:New-B3DupStub {
+            param([string[]]$FlaggedSkus, [string]$Tag = 'DUPLICATE')
+            @{
+                Tag = $Tag; Category = 'Prior Stub'; Tier = 2; Confidence = 'High'; Priority = 70
+                DependsOn = @()
+                Evaluate = {
+                    param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+                    $r = [Recommendation]::new()
+                    $r.Tag = $Tag; $r.Text = 'prior 070 stub'; $r.Savings = 31.20
+                    $r.Tier = 2; $r.Confidence = 'High'; $r.Priority = 70
+                    $r.Metadata = @{ FlaggedSkus = [string[]]$FlaggedSkus }
+                    return $r
+                }.GetNewClosure()
+            }
+        }
+
+        # Plan-2 population -> REDUNDANT_ARCHIVE branch (the branch BF-008 names).
+        function script:New-B3Plan2Ctx {
+            param([string]$EoaSku = 'EXCHANGEARCHIVE_ADDON')
+            $c = New-BaseUserContext
+            $c.SkuList = @('SPE_E3', $EoaSku)
+            [void]$c.EffectiveSkuSet.Add('EXCHANGEENTERPRISE')
+            return $c
+        }
+
+        # Business Premium holds EXCHANGE_ARCHIVE in suiteIncludes (so 070 flags the
+        # standalone add-on) but NOT EXCHANGEENTERPRISE -- so 210 fails its hasExoPlan2
+        # test and lands on the OVER_LICENSED_ARCHIVE branch instead. Of the 27 suites
+        # carrying EXCHANGE_ARCHIVE, SPB and EXCHANGEENTERPRISE are the only two without
+        # EXCHANGEENTERPRISE, which is why this second branch is reachable at all.
+        function script:New-B3OverLicensedCtx {
+            param([string]$EoaSku = 'EXCHANGEARCHIVE_ADDON')
+            $c = New-BaseUserContext
+            $c.SkuList = @('SPB', $EoaSku)
+            $c.HasExchangeEntitlement = $true
+            $c.MailboxSizeMB = 500
+            $c.MailboxHasArchive = 'False'
+            return $c
+        }
+    }
+
+    It 'REDUNDANT_ARCHIVE is suppressed when 070 already claimed the add-on' {
+        $stub = New-B3DupStub -FlaggedSkus @('EXCHANGEARCHIVE_ADDON')
+        $results = Invoke-Scenarios -Scenarios @($stub, $script:b3s210) -Context (New-B3Plan2Ctx) -TenantContext $script:b3Tenant
+        @($results | Where-Object { $_.Tag -eq 'REDUNDANT_ARCHIVE' }).Count |
+            Should -Be 0 -Because '070 already booked this exact SKU via Metadata.FlaggedSkus'
+    }
+
+    It 'OVER_LICENSED_ARCHIVE is suppressed when 070 already claimed the add-on (SPB branch)' {
+        $stub = New-B3DupStub -FlaggedSkus @('EXCHANGEARCHIVE_ADDON')
+        $results = Invoke-Scenarios -Scenarios @($stub, $script:b3s210) -Context (New-B3OverLicensedCtx) -TenantContext $script:b3Tenant
+        @($results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }).Count |
+            Should -Be 0 -Because 'a Business Premium holder reaches the second branch, which has the identical double-claim'
+    }
+
+    It 'A DUPLICATE_REVIEW claim suppresses it too (both 070 tags are checked)' {
+        $stub = New-B3DupStub -FlaggedSkus @('EXCHANGEARCHIVE_ADDON') -Tag 'DUPLICATE_REVIEW'
+        $results = Invoke-Scenarios -Scenarios @($stub, $script:b3s210) -Context (New-B3Plan2Ctx) -TenantContext $script:b3Tenant
+        @($results | Where-Object { $_.Tag -eq 'REDUNDANT_ARCHIVE' }).Count | Should -Be 0
+    }
+
+    It 'A 070 claim on a DIFFERENT SKU does NOT suppress the archive finding' {
+        $stub = New-B3DupStub -FlaggedSkus @('AAD_PREMIUM')
+        $results = Invoke-Scenarios -Scenarios @($stub, $script:b3s210) -Context (New-B3Plan2Ctx) -TenantContext $script:b3Tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'REDUNDANT_ARCHIVE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty -Because 'the guard must be SKU-precise, not blanket tag presence'
+        $rec.Savings | Should -Be 31.20
+    }
+
+    It 'The legacy EXCHANGEARCHIVE partnumber is claimed under its OWN name, not the ADDON spelling' {
+        # 210 matches either partnumber but historically priced/claimed only
+        # EXCHANGEARCHIVE_ADDON -- so a 070 claim on the legacy spelling has to suppress.
+        $stub = New-B3DupStub -FlaggedSkus @('EXCHANGEARCHIVE')
+        $results = Invoke-Scenarios -Scenarios @($stub, $script:b3s210) -Context (New-B3Plan2Ctx -EoaSku 'EXCHANGEARCHIVE') -TenantContext $script:b3Tenant
+        @($results | Where-Object { $_.Tag -eq 'REDUNDANT_ARCHIVE' }).Count | Should -Be 0
+    }
+
+    It 'Both 210 branches stamp Metadata.FlaggedSkus naming the HELD add-on partnumber' {
+        $redundant = Invoke-Scenarios -Scenarios @($script:b3s210) -Context (New-B3Plan2Ctx) -TenantContext $script:b3Tenant |
+            Where-Object { $_.Tag -eq 'REDUNDANT_ARCHIVE' } | Select-Object -First 1
+        ([string[]]$redundant.Metadata['FlaggedSkus']) | Should -Contain 'EXCHANGEARCHIVE_ADDON'
+
+        $overLicensed = Invoke-Scenarios -Scenarios @($script:b3s210) -Context (New-B3OverLicensedCtx -EoaSku 'EXCHANGEARCHIVE') -TenantContext $script:b3Tenant |
+            Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' } | Select-Object -First 1
+        ([string[]]$overLicensed.Metadata['FlaggedSkus']) | Should -Contain 'EXCHANGEARCHIVE'
+    }
+
+    It 'Regression: with no prior claim at all, both branches book 31.20 as before' {
+        $redundant = Invoke-Scenarios -Scenarios @($script:b3s210) -Context (New-B3Plan2Ctx) -TenantContext $script:b3Tenant |
+            Where-Object { $_.Tag -eq 'REDUNDANT_ARCHIVE' } | Select-Object -First 1
+        $redundant.Savings | Should -Be 31.20
+
+        $overLicensed = Invoke-Scenarios -Scenarios @($script:b3s210) -Context (New-B3OverLicensedCtx) -TenantContext $script:b3Tenant |
+            Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' } | Select-Object -First 1
+        $overLicensed.Savings | Should -Be 31.20
+    }
+}
+
+Describe 'Single-claimant SKU double-claim -- BF-016: 232 Check 2 does not re-book the Entra P2 that 200 already claimed' {
+    BeforeAll {
+        $script:b3s200 = $script:allScenarios | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }
+        $script:b3s232 = $script:allScenarios | Where-Object { $_.Tag -eq 'ENTRA_SUITE_OVERLAP' }
+        $script:b3eTenant = New-TestTenantContext
+
+        # The real double-claim stack. SPE_E3 supplies Entra P1 (planCapabilities
+        # EntraIdTier=P1), which is what makes 232's $hasOtherP1Source true AND keeps
+        # Test-SkuBundlesEntraP2 false so 200 still fires. Standalone Governance is
+        # deliberately the P1-tier spelling: 200 skips only on ENTRA_ID_GOVERNANCE_P2.
+        function script:New-B3P2GovCtx {
+            $c = New-BaseUserContext
+            $c.SkuList = @('AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE', 'SPE_E3')
+            $c.IsAdmin = $false
+            $c.PimEligibleRoles = ''; $c.PimActiveRoles = ''; $c.RiskPolicies = ''
+            return $c
+        }
+    }
+
+    It 'Regression: with 232 alone, the Entra Suite consolidation still books 58.08 at High' {
+        $rec = Invoke-Scenarios -Scenarios @($script:b3s232) -Context (New-B3P2GovCtx) -TenantContext $script:b3eTenant |
+            Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 58.08
+        $rec.Confidence | Should -Be 'High'
+    }
+
+    It '200 stamps Metadata.FlaggedSkus naming the standalone P2 it claims' {
+        $rec = Invoke-Scenarios -Scenarios @($script:b3s200) -Context (New-B3P2GovCtx) -TenantContext $script:b3eTenant |
+            Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeGreaterThan 0
+        ([string[]]$rec.Metadata['FlaggedSkus']) | Should -Contain 'AAD_PREMIUM_P2'
+    }
+
+    It 'Running both, 232 books no savings and demotes to Review (one license, two alternatives)' {
+        $results = Invoke-Scenarios -Scenarios @($script:b3s200, $script:b3s232) -Context (New-B3P2GovCtx) -TenantContext $script:b3eTenant
+
+        # Vacuity guard: this test is meaningless unless 200 actually fired and claimed.
+        $p2 = $results | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' } | Select-Object -First 1
+        $p2 | Should -Not -BeNullOrEmpty -Because 'the double-claim only exists when 200 fires'
+        $p2.Savings | Should -Be 32.76
+
+        $bundle = $results | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' } | Select-Object -First 1
+        $bundle | Should -Not -BeNullOrEmpty -Because 'the alternative stays visible (195/145 precedent), it just books nothing'
+        $bundle.Savings | Should -Be 0 -Because 'one P2 license cannot fund both a P1 downgrade and a Suite consolidation'
+        $bundle.Confidence | Should -Be 'Review'
+
+        # And the combined booking is now just 200's figure, not 32.76 + 58.08.
+        (@($results | Where-Object { $_.Tier -le 2 } | Measure-Object -Property Savings -Sum).Sum) |
+            Should -Be 32.76
+    }
+
+    It 'The 232 card names the alternative rather than silently dropping the finding' {
+        $bundle = Invoke-Scenarios -Scenarios @($script:b3s200, $script:b3s232) -Context (New-B3P2GovCtx) -TenantContext $script:b3eTenant |
+            Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' } | Select-Object -First 1
+        $bundle.Text | Should -Match 'Entra ID P1'
+        # Bullet-splitter contract: the appended sentence must start with a capital so the
+        # dashboards' (?<=[.!?])\s+(?=[A-Z0-9]) split does not glue it onto the previous one.
+        $bundle.Text | Should -Match '(?<=[.!?])\s+[A-Z][^.!?]*alternative'
+    }
+}
+
+Describe 'Single-claimant SKU double-claim -- BF-041: 205 / 275 / 279 deference (characterization)' {
+    # These are CHARACTERIZATION tests, not RED-first ones: BF-041 replaces three verbatim
+    # re-implementations of Test-SkuClaimedByPrior's body with the shared helper, an
+    # intended no-op. They are written to pass BEFORE and AFTER the refactor so they prove
+    # equivalence rather than a bug -- the drift risk this removes is exactly what produced
+    # BF-008, where the re-inlined pattern was simply never copied into 210 at all.
+    BeforeAll {
+        $script:b3s205 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_KIOSK' }
+        $script:b3s275 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+        $script:b3s279 = $script:allScenarios | Where-Object { $_.Tag -eq 'STANDALONE_APPS' }
+        $script:b3cTenant = New-TestTenantContext
+
+        function script:New-B3ClaimStub {
+            param([string[]]$FlaggedSkus, [string]$Tag = 'DUPLICATE')
+            @{
+                Tag = $Tag; Category = 'Prior Stub'; Tier = 2; Confidence = 'High'; Priority = 70
+                DependsOn = @()
+                Evaluate = {
+                    param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+                    $r = [Recommendation]::new()
+                    $r.Tag = $Tag; $r.Text = 'prior 070 stub'; $r.Savings = 50
+                    $r.Tier = 2; $r.Confidence = 'High'; $r.Priority = 70
+                    $r.Metadata = @{ FlaggedSkus = [string[]]$FlaggedSkus }
+                    return $r
+                }.GetNewClosure()
+            }
+        }
+
+        function script:New-B3KioskCtx {
+            $c = New-BaseUserContext
+            $c.SkuList = @('EXCHANGESTANDARD')
+            $c.IsDormant = $false; $c.IsAdmin = $false
+            $c.IsSharedMailbox = $false; $c.IsRoomOrEquipment = $false
+            $c.HasArchiveMailbox = $false; $c.ArchiveStatus = 'None'
+            $c.IsLitigationHold = $false
+            $c.UsesOutlookDesktop = $false; $c.EmailClientsStr = 'OWA'
+            $c.MailboxSizeMB = 500; $c.EmailApp = $null
+            return $c
+        }
+        function script:New-B3ShelfwareCtx {
+            $c = New-BaseUserContext
+            $c.SkuList = @('EXCHANGESTANDARD')
+            $c.EmailTotal = 0; $c.EmailRead = 0
+            $c.IsSharedMailbox = $false; $c.IsRoomOrEquipment = $false; $c.IsLitigationHold = $false
+            return $c
+        }
+        function script:New-B3AppsCtx {
+            $c = New-BaseUserContext
+            $c.SkuList = @('OFFICESUBSCRIPTION')
+            $c.UsesDesktop = $false; $c.UsesWeb = $true; $c.UsesMobile = $false
+            $c.M365App = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            return $c
+        }
+    }
+
+    It '205-ExchangeKiosk: a 070 claim on EXCHANGESTANDARD suppresses, a different SKU does not' {
+        (Invoke-Scenarios -Scenarios @($script:b3s205) -Context (New-B3KioskCtx) -TenantContext $script:b3cTenant |
+            Where-Object { $_.Tag -eq 'EXO_KIOSK' }) | Should -Not -BeNullOrEmpty -Because 'control: it fires unclaimed'
+
+        $claimed = New-B3ClaimStub -FlaggedSkus @('EXCHANGESTANDARD')
+        (Invoke-Scenarios -Scenarios @($claimed, $script:b3s205) -Context (New-B3KioskCtx) -TenantContext $script:b3cTenant |
+            Where-Object { $_.Tag -eq 'EXO_KIOSK' }) | Should -BeNullOrEmpty
+
+        $other = New-B3ClaimStub -FlaggedSkus @('AAD_PREMIUM')
+        (Invoke-Scenarios -Scenarios @($other, $script:b3s205) -Context (New-B3KioskCtx) -TenantContext $script:b3cTenant |
+            Where-Object { $_.Tag -eq 'EXO_KIOSK' }) | Should -Not -BeNullOrEmpty
+    }
+
+    It '205-ExchangeKiosk: the claim is honoured under DUPLICATE_REVIEW as well as DUPLICATE' {
+        $claimed = New-B3ClaimStub -FlaggedSkus @('EXCHANGESTANDARD') -Tag 'DUPLICATE_REVIEW'
+        (Invoke-Scenarios -Scenarios @($claimed, $script:b3s205) -Context (New-B3KioskCtx) -TenantContext $script:b3cTenant |
+            Where-Object { $_.Tag -eq 'EXO_KIOSK' }) | Should -BeNullOrEmpty
+    }
+
+    It '275-StandaloneExoShelfware: a 070 claim on the held EXO SKU suppresses, a different SKU does not' {
+        (Invoke-Scenarios -Scenarios @($script:b3s275) -Context (New-B3ShelfwareCtx) -TenantContext $script:b3cTenant |
+            Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }) | Should -Not -BeNullOrEmpty -Because 'control: it fires unclaimed'
+
+        $claimed = New-B3ClaimStub -FlaggedSkus @('EXCHANGESTANDARD')
+        (Invoke-Scenarios -Scenarios @($claimed, $script:b3s275) -Context (New-B3ShelfwareCtx) -TenantContext $script:b3cTenant |
+            Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }) | Should -BeNullOrEmpty
+
+        $other = New-B3ClaimStub -FlaggedSkus @('EXCHANGEENTERPRISE')
+        (Invoke-Scenarios -Scenarios @($other, $script:b3s275) -Context (New-B3ShelfwareCtx) -TenantContext $script:b3cTenant |
+            Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }) | Should -Not -BeNullOrEmpty -Because 'the user holds Plan 1, so a Plan 2 claim is a different SKU'
+    }
+
+    It '279-StandaloneAppsReview: a 070 claim on the held Apps SKU suppresses, a different SKU does not' {
+        (Invoke-Scenarios -Scenarios @($script:b3s279) -Context (New-B3AppsCtx) -TenantContext $script:b3cTenant |
+            Where-Object { $_.Tag -eq 'STANDALONE_APPS' }) | Should -Not -BeNullOrEmpty -Because 'control: it fires unclaimed'
+
+        $claimed = New-B3ClaimStub -FlaggedSkus @('OFFICESUBSCRIPTION')
+        (Invoke-Scenarios -Scenarios @($claimed, $script:b3s279) -Context (New-B3AppsCtx) -TenantContext $script:b3cTenant |
+            Where-Object { $_.Tag -eq 'STANDALONE_APPS' }) | Should -BeNullOrEmpty
+
+        $other = New-B3ClaimStub -FlaggedSkus @('O365_BUSINESS')
+        (Invoke-Scenarios -Scenarios @($other, $script:b3s279) -Context (New-B3AppsCtx) -TenantContext $script:b3cTenant |
+            Where-Object { $_.Tag -eq 'STANDALONE_APPS' }) | Should -Not -BeNullOrEmpty
+    }
+
+    It 'A prior rec carrying NO FlaggedSkus at all never suppresses any of the three' {
+        # The inlined loops filtered on a truthy .Metadata.FlaggedSkus; the shared helper
+        # uses .Metadata.ContainsKey(). Both must ignore a metadata-less prior.
+        $bare = @{
+            Tag = 'DUPLICATE'; Category = 'Prior Stub'; Tier = 2; Confidence = 'High'; Priority = 70
+            DependsOn = @()
+            Evaluate = {
+                param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+                $r = [Recommendation]::new()
+                $r.Tag = 'DUPLICATE'; $r.Text = 'no metadata'; $r.Savings = 50; $r.Tier = 2
+                return $r
+            }
+        }
+        (Invoke-Scenarios -Scenarios @($bare, $script:b3s205) -Context (New-B3KioskCtx) -TenantContext $script:b3cTenant |
+            Where-Object { $_.Tag -eq 'EXO_KIOSK' }) | Should -Not -BeNullOrEmpty
+        (Invoke-Scenarios -Scenarios @($bare, $script:b3s275) -Context (New-B3ShelfwareCtx) -TenantContext $script:b3cTenant |
+            Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }) | Should -Not -BeNullOrEmpty
+        (Invoke-Scenarios -Scenarios @($bare, $script:b3s279) -Context (New-B3AppsCtx) -TenantContext $script:b3cTenant |
+            Where-Object { $_.Tag -eq 'STANDALONE_APPS' }) | Should -Not -BeNullOrEmpty
+    }
+}
