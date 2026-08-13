@@ -331,6 +331,52 @@ Describe 'Scenario evaluation -- 020-SharedMailbox' {
             ($results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }) | Should -BeNullOrEmpty
         }
 
+        It 'Code-review follow-up (cubic): mailbox-size-unknown branch discloses a co-existing active archive instead of hiding it' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'shared@contoso.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxSizeMB = $null
+            $ctx.MailboxType = 'SharedMailbox'
+            $ctx.ArchiveStatus = 'Active'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario020) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -BeLike '*active in-place archive*'
+        }
+
+        It 'Code-review follow-up (cubic): mailbox-size-unknown branch discloses co-existing MDO coverage instead of hiding it' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'shared@contoso.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxSizeMB = $null
+            $ctx.MailboxType = 'SharedMailbox'
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoSharedDomainOk = $true
+            $ctx.MdoPolicyCoverage = 'Policy1'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario020) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -BeLike '*Defender for Office 365*'
+        }
+
+        It 'Independent-review follow-up: when BOTH an active archive and MDO coverage co-exist, discloses only the archive blocker -- matching what the real size-known card would show (archive branch wins precedence)' {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'shared@contoso.com'
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxSizeMB = $null
+            $ctx.MailboxType = 'SharedMailbox'
+            $ctx.ArchiveStatus = 'Active'
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoSharedDomainOk = $true
+            $ctx.MdoPolicyCoverage = 'Policy1'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario020) -Context $ctx -TenantContext $script:tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_RETAIN' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Text | Should -BeLike '*active in-place archive*'
+            $rec.Text | Should -Not -BeLike '*Defender for Office 365*'
+        }
+
         It 'Over-50GB branch emits SHARED_MAILBOX_RETAIN, not SHARED_MAILBOX' {
             $ctx = New-BaseUserContext
             $ctx.UPN = 'shared@contoso.com'
@@ -28525,7 +28571,12 @@ Describe 'Data fix -- 010-DisabledAccount null mailbox size (BF-027)' {
         $rec.Savings | Should -Be 0
         $rec.Confidence | Should -Be 'Review'
         $rec.Text | Should -BeLike '*size unknown*'
-        $rec.Text | Should -Not -BeLike '*Plan 1 + Archiving*'
+        # Superseded by the second-round disclosure fix below: the null-size branch now
+        # legitimately mentions "Plan 1 + Archiving" as part of its OWN disclosure sentence
+        # (not the archive branch's). What must still never appear is the ARCHIVE BRANCH's
+        # distinguishing framing -- a confident "will disable the archive" statement
+        # unqualified by "if size is confirmed", and its specific priced Plan 2 clause.
+        $rec.Text | Should -Not -BeLike '*Removing the license will disable the archive*'
     }
 
     It 'Code-review follow-up (cubic): null size with MDO coverage still books Review/no-savings, not the MDO branch''s standalone-MDO-P1 swap' {
@@ -28541,7 +28592,50 @@ Describe 'Data fix -- 010-DisabledAccount null mailbox size (BF-027)' {
         $rec.Savings | Should -Be 0
         $rec.Confidence | Should -Be 'Review'
         $rec.Text | Should -BeLike '*size unknown*'
-        $rec.Text | Should -Not -BeLike '*standalone Defender*'
+        # Superseded by the second-round disclosure fix below: the null-size branch now
+        # legitimately mentions "standalone Defender" as part of its OWN disclosure
+        # sentence. What must still never appear is the MDO BRANCH's distinguishing
+        # framing -- its specific priced replacement clause and MdoUpnNote interpolation.
+        $rec.Text | Should -Not -BeLike '*A license is needed to maintain this protection*'
+    }
+
+    It 'Code-review follow-up (cubic, second round): the null-size Review card now DISCLOSES a co-existing active archive instead of only naming size/hold' {
+        $ctx = New-B2DisabledSharedCtx -MailboxSizeMB $null
+        $ctx.ArchiveStatus = 'Active'
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true; $tenant.ExoDataPopulated = $true
+        $rec = Invoke-Scenarios -Scenarios @($script:b2s010) -Context $ctx -TenantContext $tenant | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -BeLike '*active in-place archive*'
+    }
+
+    It 'Code-review follow-up (cubic, second round): the null-size Review card now DISCLOSES co-existing MDO coverage instead of only naming size/hold' {
+        $ctx = New-B2DisabledSharedCtx -MailboxSizeMB $null
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoSharedDomainOk = $true
+        $ctx.Capabilities = @{ DefenderForO365 = $false }
+        $ctx.MdoPolicyCoverage = 'Policy1'
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true; $tenant.ExoDataPopulated = $true
+        $rec = Invoke-Scenarios -Scenarios @($script:b2s010) -Context $ctx -TenantContext $tenant | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -BeLike '*Defender for Office 365*'
+    }
+
+    It 'Independent-review follow-up: when BOTH an active archive and MDO coverage co-exist, discloses only the archive blocker -- matching what the real size-known card would show (archive branch wins precedence)' {
+        $ctx = New-B2DisabledSharedCtx -MailboxSizeMB $null
+        $ctx.ArchiveStatus = 'Active'
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoSharedDomainOk = $true
+        $ctx.Capabilities = @{ DefenderForO365 = $false }
+        $ctx.MdoPolicyCoverage = 'Policy1'
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true; $tenant.ExoDataPopulated = $true
+        $rec = Invoke-Scenarios -Scenarios @($script:b2s010) -Context $ctx -TenantContext $tenant | Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Text | Should -BeLike '*active in-place archive*'
+        $rec.Text | Should -Not -BeLike '*Defender for Office 365*'
     }
 }
 
