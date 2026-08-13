@@ -4212,3 +4212,47 @@ Describe 'Get-NoCloudMailboxHoldNote' {
         Get-NoCloudMailboxHoldNote | Should -Not -BeLike '*on-premises*'
     }
 }
+
+Describe 'Resolve-SkuCanonicalBase (BF-011/013 shared alias hop)' {
+    BeforeAll {
+        Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
+        $script:rsSkuData = & (Get-Module Helpers) { $script:SkuData }
+    }
+
+    It 'Resolves a variant spelling to its canonical base' {
+        Resolve-SkuCanonicalBase -Sku 'Microsoft_365_E3_(no_Teams)' -SkuData $script:rsSkuData | Should -Be 'SPE_E3'
+        Resolve-SkuCanonicalBase -Sku 'Office_365_F3_EEA_(no_Teams)' -SkuData $script:rsSkuData | Should -Be 'DESKLESSPACK'
+        Resolve-SkuCanonicalBase -Sku 'M365_F1_COMM' -SkuData $script:rsSkuData | Should -Be 'M365_F1'
+    }
+
+    It 'Returns the held partnumber unchanged when no alias applies' {
+        Resolve-SkuCanonicalBase -Sku 'SPE_E3' -SkuData $script:rsSkuData | Should -Be 'SPE_E3'
+        Resolve-SkuCanonicalBase -Sku 'NOT_A_REAL_SKU' -SkuData $script:rsSkuData | Should -Be 'NOT_A_REAL_SKU'
+    }
+
+    It 'Is null-safe: absent SkuData, absent alias map, and a null map all return the held SKU' {
+        Resolve-SkuCanonicalBase -Sku 'Microsoft_365_E3_(no_Teams)' -SkuData $null |
+            Should -Be 'Microsoft_365_E3_(no_Teams)'
+        Resolve-SkuCanonicalBase -Sku 'Microsoft_365_E3_(no_Teams)' -SkuData @{} |
+            Should -Be 'Microsoft_365_E3_(no_Teams)'
+        Resolve-SkuCanonicalBase -Sku 'Microsoft_365_E3_(no_Teams)' -SkuData @{ PlanCapabilityAliases = $null } |
+            Should -Be 'Microsoft_365_E3_(no_Teams)'
+    }
+
+    It 'DRIFT GUARD: planCapabilityAliases is FLAT -- no alias value is itself an alias key' {
+        # The helper deliberately does ONE hop because the map is flat today. If a future
+        # M365SkuData.json edit introduces a chain (A -> B, B -> C), a single hop would
+        # silently resolve to an intermediate spelling and every consumer's membership test
+        # would quietly go wrong again -- the exact BF-011/013 failure mode. Fail loudly here
+        # instead, so whoever adds the chain has to make the loop a deliberate decision.
+        $aliases = $script:rsSkuData.PlanCapabilityAliases
+        $aliases | Should -Not -BeNullOrEmpty -Because 'a vacuous pass would hide the drift this guards'
+        $chained = @($aliases.Keys | Where-Object { $aliases.ContainsKey($aliases[$_]) })
+        $chained.Count | Should -Be 0 -Because "these alias values are themselves alias keys: $($chained -join ', ')"
+    }
+
+    It 'DRIFT GUARD: no alias maps a SKU to itself (would make the hop a silent no-op)' {
+        $aliases = $script:rsSkuData.PlanCapabilityAliases
+        @($aliases.Keys | Where-Object { $aliases[$_] -eq $_ }).Count | Should -Be 0
+    }
+}

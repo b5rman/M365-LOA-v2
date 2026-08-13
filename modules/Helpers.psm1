@@ -2697,6 +2697,54 @@ function Test-SkuBundlesEntraP2 {
     return [bool]($caps -and $caps.EntraIdTier -eq 'P2')
 }
 
+function Resolve-SkuCanonicalBase {
+    <#
+    .SYNOPSIS
+        Resolves a HELD partnumber to its canonical base via SkuData.PlanCapabilityAliases
+        (e.g. Microsoft_365_E3_(no_Teams) -> SPE_E3, Office_365_F3_EEA_(no_Teams) ->
+        DESKLESSPACK), so every EEA / no-Teams / HUB / COMM / unattended spelling collapses
+        onto the base a membership test or regex already reasons about.
+    .DESCRIPTION
+        Single source of truth for the alias hop, extracted in the BF-011/013 batch. Applying
+        a literal list or a `^(...)` regex to the RAW held partnumber is the defect class this
+        exists to prevent: 082-FrontlineComplianceBreach's 3-literal F-series trigger missed
+        4 real spellings, and 020-SharedMailbox's Exchange-bearing regex missed 20 suites
+        (17 of them alias-recoverable) -- in both cases the check already INTENDED to cover
+        that family, the spelling just never matched. Same generic-over-literal-list reasoning
+        as Get-TenantFamilyInfo (PR #49), whose own self-review found that hardcoding ~10 more
+        literals still missed the HUB variants the alias map resolves for free.
+
+        ONE hop, deliberately: verified against M365SkuData.json that no alias VALUE is itself
+        an alias KEY, so the map is flat and a loop would be dead code. (Contrast
+        070-DuplicateDetection's skuCoverageAliases chain, which is a DIFFERENT map and does
+        need two hops.)
+
+        Callers that display the SKU must keep the HELD spelling -- resolution is for the
+        membership test only; the customer holds the variant, not the canonical base.
+
+        Null-safe by the same defensive idiom as Get-TenantFamilyInfo: an absent $SkuData or
+        alias map returns the held partnumber unchanged rather than throwing.
+
+        NOTE: three pre-existing private copies of this hop remain (Get-TenantFamilyInfo,
+        Test-IsPremiumSuite, TargetLicense.psm1's Resolve-SkuCanonical). They are deliberately
+        NOT collapsed onto this helper in the BF-011/013 batch -- each is covered by pinned
+        drift-guard tests and TargetLicense's is a documented module-local copy -- but new
+        call sites must use THIS one rather than re-inlining a fourth.
+    .OUTPUTS
+        System.String -- the canonical base, or the held partnumber when no alias applies.
+    #>
+    param(
+        [Parameter(Mandatory)] [string]$Sku,
+        $SkuData
+    )
+    if ($null -ne $SkuData -and $SkuData.ContainsKey('PlanCapabilityAliases') -and
+        $null -ne $SkuData.PlanCapabilityAliases -and
+        $SkuData.PlanCapabilityAliases.ContainsKey($Sku)) {
+        return [string]$SkuData.PlanCapabilityAliases[$Sku]
+    }
+    return $Sku
+}
+
 function Get-DuplicateNameLookup {
     <#
     .SYNOPSIS
@@ -3227,6 +3275,7 @@ Export-ModuleMember -Function @(
     'Test-IdentityOnlyLicenseStack',
     'Get-CopilotActiveApps',
     'Get-TenantFamilyInfo',
+    'Resolve-SkuCanonicalBase',
     'Get-CombinedArbitrageSeats',
     'Get-PremiumSuiteSet',
     'Test-IsPremiumSuite',

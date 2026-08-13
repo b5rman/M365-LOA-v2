@@ -29097,3 +29097,155 @@ Describe 'Single-claimant SKU double-claim -- BF-041: 205 / 275 / 279 deference 
             Where-Object { $_.Tag -eq 'STANDALONE_APPS' }) | Should -Not -BeNullOrEmpty
     }
 }
+
+# ============================================================
+# SKU-alias resolution (BUGS/DEEP-REVIEW.md BF-011/013)
+#
+# Class: a membership test / regex is applied to the RAW held partnumber, so every
+# EEA / no-Teams / HUB / COMM variant spelling of a SKU the check already intends to
+# cover falls straight through. M365SkuData.json's planCapabilityAliases maps each
+# variant to its canonical base; resolving before the test closes the whole family
+# generically (the Get-TenantFamilyInfo precedent, PR #49) instead of growing a literal
+# list forever.
+# ============================================================
+Describe 'SKU-alias resolution -- BF-011: 082 F-series trigger and desktop-entitlement check' {
+    BeforeAll {
+        $script:b4s082 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE_COMPLIANCE' }
+
+        function script:New-B4FCtx {
+            param([string[]]$Skus)
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus
+            return $c
+        }
+        function script:New-B4FTenant {
+            param([string]$Upn)
+            $t = New-TestTenantContext
+            $t.Lookups.Activations = @{
+                $Upn = @( [PSCustomObject]@{ 'Product Type' = 'Microsoft 365 Apps'; 'Windows' = '2'; 'Mac' = '0' } )
+            }
+            return $t
+        }
+    }
+
+    It 'Fires for every EEA / no-Teams / COMM F-series spelling, not just the three canonical literals' {
+        # planCapabilityAliases maps Microsoft_365_F3_EEA_(no_Teams) to SPE_F1,
+        # Office_365_F3_EEA_(no_Teams) to DESKLESSPACK, and both M365_F1_COMM and
+        # Microsoft_365_F1_EEA_(no_Teams) to M365_F1. Desktop Office on any of these is the
+        # same licensing breach as on the canonical spelling.
+        foreach ($variant in @('Microsoft_365_F3_EEA_(no_Teams)', 'Office_365_F3_EEA_(no_Teams)',
+                               'M365_F1_COMM', 'Microsoft_365_F1_EEA_(no_Teams)')) {
+            $ctx = New-B4FCtx -Skus @($variant)
+            $results = Invoke-Scenarios -Scenarios @($script:b4s082) -Context $ctx -TenantContext (New-B4FTenant -Upn $ctx.UPN)
+            @($results | Where-Object { $_.Tag -eq 'FRONTLINE_COMPLIANCE' }).Count |
+                Should -Be 1 -Because "$variant is an F-series licence and must be assessed like its canonical base"
+        }
+    }
+
+    It 'Names the HELD spelling in the card, not the canonical base it resolved to' {
+        $ctx = New-B4FCtx -Skus @('Microsoft_365_F3_EEA_(no_Teams)')
+        $rec = Invoke-Scenarios -Scenarios @($script:b4s082) -Context $ctx -TenantContext (New-B4FTenant -Upn $ctx.UPN) |
+            Where-Object { $_.Tag -eq 'FRONTLINE_COMPLIANCE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $expected = Resolve-SkuFriendlyName 'Microsoft_365_F3_EEA_(no_Teams)'
+        $rec.Text | Should -BeLike "$expected*" -Because 'resolution is for the membership test only -- the customer holds the variant'
+    }
+
+    It 'Does NOT accuse a user who holds desktop rights through a variant-spelled suite' {
+        # The dangerous direction: the desktop-entitlement escape hatch is also a raw
+        # membership test, so a co-held no-Teams/HUB E5 was invisible to it and the user
+        # was reported for a licensing violation they do not have.
+        foreach ($desktopVariant in @('Microsoft_365_E5_without_Audio_Conferencing',
+                                      'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing_(500_seats_min)_HUB',
+                                      'O365_w/o_Teams_Bundle_M5_(500_seats_min)_HUB',
+                                      'Office_365_E5_EEA_(no_Teams)_without_Audio_Conferencing')) {
+            $ctx = New-B4FCtx -Skus @('SPE_F1', $desktopVariant)
+            $results = Invoke-Scenarios -Scenarios @($script:b4s082) -Context $ctx -TenantContext (New-B4FTenant -Upn $ctx.UPN)
+            @($results | Where-Object { $_.Tag -eq 'FRONTLINE_COMPLIANCE' }).Count |
+                Should -Be 0 -Because "$desktopVariant legitimately entitles desktop Office"
+        }
+    }
+
+    It 'Regression: canonical spellings behave exactly as before' {
+        foreach ($canonical in @('SPE_F1', 'M365_F1', 'DESKLESSPACK')) {
+            $ctx = New-B4FCtx -Skus @($canonical)
+            @(Invoke-Scenarios -Scenarios @($script:b4s082) -Context $ctx -TenantContext (New-B4FTenant -Upn $ctx.UPN) |
+                Where-Object { $_.Tag -eq 'FRONTLINE_COMPLIANCE' }).Count | Should -Be 1
+        }
+        # a co-held canonical E3 still suppresses
+        $ctx2 = New-B4FCtx -Skus @('SPE_F1', 'SPE_E3')
+        @(Invoke-Scenarios -Scenarios @($script:b4s082) -Context $ctx2 -TenantContext (New-B4FTenant -Upn $ctx2.UPN) |
+            Where-Object { $_.Tag -eq 'FRONTLINE_COMPLIANCE' }).Count | Should -Be 0
+        # a non-F-series holder is still out of scope
+        $ctx3 = New-B4FCtx -Skus @('STANDARDPACK')
+        @(Invoke-Scenarios -Scenarios @($script:b4s082) -Context $ctx3 -TenantContext (New-B4FTenant -Upn $ctx3.UPN) |
+            Where-Object { $_.Tag -eq 'FRONTLINE_COMPLIANCE' }).Count | Should -Be 0
+    }
+}
+
+Describe 'SKU-alias resolution -- BF-013: 020 Exchange-bearing gate' {
+    BeforeAll {
+        $script:b4s020 = $script:allScenarios | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        $script:b4Tenant020 = New-TestTenantContext
+
+        function script:New-B4SharedCtx {
+            param([string[]]$Skus)
+            $c = New-BaseUserContext
+            $c.IsSharedMailbox = $true
+            $c.SkuList = $Skus
+            $c.AnnualCost = 300
+            $c.MailboxSizeMB = 500
+            $c.IsLitigationHold = $false
+            $c.HasArchiveMailbox = $false; $c.ArchiveStatus = 'None'
+            return $c
+        }
+    }
+
+    It 'Assesses a shared mailbox licensed with any no-Teams / EEA / HUB Exchange-bearing suite' {
+        # All of these carry EXCHANGESTANDARD/EXCHANGEENTERPRISE in suiteIncludes and alias
+        # to a base the regex already covers -- the raw spelling simply never matched, so
+        # 020 returned null and the account fell through to 025's EXO P2 downgrade instead.
+        foreach ($variant in @('Microsoft_365_E3_(no_Teams)', 'Microsoft_365_E5_(no_Teams)',
+                               'O365_w/o_Teams_Bundle_E3', 'O365_w/o_Teams_Bundle_M5',
+                               'Office_365_E3_(no_Teams)', 'Microsoft_365_Business_Premium_(no_Teams)',
+                               'Microsoft_365_Business_Basic_EEA_(no_Teams)',
+                               'Microsoft_365_Business_Standard_EEA_(no_Teams)',
+                               'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS',
+                               'Office_365_w/o_Teams_Bundle_E5')) {
+            $ctx = New-B4SharedCtx -Skus @($variant)
+            $results = Invoke-Scenarios -Scenarios @($script:b4s020) -Context $ctx -TenantContext $script:b4Tenant020
+            @($results).Count | Should -BeGreaterThan 0 -Because "$variant bundles Exchange Online, so the shared mailbox is in scope"
+        }
+    }
+
+    It 'Regression: canonical Exchange-bearing spellings still fire' {
+        foreach ($canonical in @('SPE_E3', 'ENTERPRISEPACK', 'EXCHANGESTANDARD', 'SPB', 'STANDARDPACK')) {
+            $ctx = New-B4SharedCtx -Skus @($canonical)
+            @(Invoke-Scenarios -Scenarios @($script:b4s020) -Context $ctx -TenantContext $script:b4Tenant020).Count |
+                Should -BeGreaterThan 0
+        }
+    }
+
+    It 'Regression: the bail-out still holds for a non-mailbox-bearing SKU list' {
+        # The gate exists so that an account carrying only non-mailbox add-ons does not get
+        # "swap to an MDO P1 add-on" advice, which is nonsensical without a mailbox.
+        foreach ($nonMailbox in @('MDATP_XPLAT', 'INTUNE_A_D', 'AAD_PREMIUM_P2')) {
+            $ctx = New-B4SharedCtx -Skus @($nonMailbox)
+            @(Invoke-Scenarios -Scenarios @($script:b4s020) -Context $ctx -TenantContext $script:b4Tenant020).Count |
+                Should -Be 0 -Because "$nonMailbox carries no Exchange entitlement"
+        }
+    }
+
+    It 'Teams Rooms SKUs stay out of scope even though they bundle Exchange (deliberate)' {
+        # MEETING_ROOM / MTR_PREM / Microsoft_Teams_Rooms_Pro carry EXCHANGE* plans in
+        # suiteIncludes but have no alias entry, so they remain outside this gate BY DESIGN:
+        # a room device account is 160-RoomEquipment / 025-NonHumanPremium territory, and
+        # "convert to a free shared mailbox" would be wrong advice for a meeting-room
+        # resource. Pinned so any future widening is a deliberate decision, not an accident.
+        foreach ($room in @('MEETING_ROOM', 'Microsoft_Teams_Rooms_Pro')) {
+            $ctx = New-B4SharedCtx -Skus @($room)
+            @(Invoke-Scenarios -Scenarios @($script:b4s020) -Context $ctx -TenantContext $script:b4Tenant020).Count |
+                Should -Be 0 -Because "$room is a room-resource licence, not a shared-mailbox one"
+        }
+    }
+}
