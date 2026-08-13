@@ -21,7 +21,22 @@
 
         # Teams Phone on non-human accounts
         $hasStandaloneMcoev = @($ctx.SkuList | Where-Object { $_ -eq "MCOEV" }).Count -gt 0
-        if ($hasStandaloneMcoev -and $ctx.IsSharedMailbox) {
+        # 020-SharedMailbox (Priority 20) and 025-NonHumanPremium (Priority 25) both run
+        # before this scenario and can independently propose a different, mutually
+        # exclusive right-size for the SAME shared-mailbox seat's whole-account cost --
+        # 020's netted MDO-in-scope swap (Savings = AnnualCost - MDO P1) and 025's
+        # premium-suite-to-EXO-P2 swap both already claim the account's annual cost the
+        # same way this MCOEV->MCOCAP swap would; stacking this on top double-claims part
+        # of the same euros. SAVINGS-AWARE: 020's SHARED_MAILBOX_HOLD/SHARED_MAILBOX_RETAIN
+        # are separate tag keys (always Savings=0) and are deliberately NOT checked here --
+        # that exclusion falls out naturally from keying on 'SHARED_MAILBOX' specifically,
+        # not from any special-case logic. ContainsKey before the indexer (throws on a
+        # missing key).
+        $sharedMailboxClaimed = $priorResults.ContainsKey('SHARED_MAILBOX') -and
+            (@($priorResults['SHARED_MAILBOX'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+        $nonHumanPremiumClaimed = $priorResults.ContainsKey('NON_HUMAN_PREMIUM') -and
+            (@($priorResults['NON_HUMAN_PREMIUM'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+        if ($hasStandaloneMcoev -and $ctx.IsSharedMailbox -and -not $sharedMailboxClaimed -and -not $nonHumanPremiumClaimed) {
             $mcoevPrice  = Get-SkuMonthlyPrice "MCOEV"
             $sharedPrice = Get-SkuMonthlyPrice "MCOCAP"
             $phoneSaving = [math]::Round($mcoevPrice - $sharedPrice, 2)

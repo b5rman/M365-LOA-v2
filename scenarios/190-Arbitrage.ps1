@@ -56,10 +56,20 @@
         $frontlineDowngradeClaimed = $priorResults.ContainsKey('FRONTLINE_DOWNGRADE') -and
             (@($priorResults['FRONTLINE_DOWNGRADE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
 
+        # 090-TeamsUnbundling (Priority 90, runs first) may already have proposed a
+        # no-Teams swap for the SAME seat -- both mutually exclusive Tier-2 downgrades
+        # would otherwise be summed. Computed ONCE here (not per-branch): 090 evaluates
+        # only the first matched SKU in ctx.SkuList and returns AT MOST ONE rec per user,
+        # so "did 090 already claim this seat" is a single user-level question that both
+        # the E1->Basic branch below and the O365 E3->E1 branch further down can share.
+        # SAVINGS-AWARE, same idiom as $frontlineDowngradeClaimed above.
+        $teamsUnbundlingClaimed = $priorResults.ContainsKey('TEAMS_UNBUNDLING') -and
+            (@($priorResults['TEAMS_UNBUNDLING'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+
         # -- E1 -> Business Basic --
         $hasE1 = @($ctx.SkuList | Where-Object { $_ -eq "STANDARDPACK" }).Count -gt 0 -and
                  -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags $dupTags -Sku 'STANDARDPACK')
-        if ($hasE1 -and -not $frontlineDowngradeClaimed -and $e1ToBasicEligible -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin) -and $tenantFamily -ne 'Enterprise') {
+        if ($hasE1 -and -not $frontlineDowngradeClaimed -and -not $teamsUnbundlingClaimed -and $e1ToBasicEligible -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin) -and $tenantFamily -ne 'Enterprise') {
             $enterpriseAddOns = @($ctx.SkuList | Where-Object { $_ -in $e5AddOns })
             if ($enterpriseAddOns.Count -eq 0) {
                 $e1Price = Get-SkuMonthlyPrice "STANDARDPACK"
@@ -97,7 +107,7 @@
         # RC3: E1 (STANDARDPACK) carries no EXCHANGEENTERPRISE/EXCHANGE_ARCHIVE entitlement,
         # which is what authorizes Litigation/In-Place Hold -- downgrading a hold-bound
         # mailbox to E1 would break the hold. Mirrors the ArchiveStatus guard just above.
-        if ($hasO365E3 -and -not $frontlineClaimed -and -not ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active') -and -not $ctx.IsLitigationHold -and -not $ctx.UsesDesktop -and ($ctx.UsesWeb -or $ctx.UsesMobile) -and $ctx.M365App -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin)) {
+        if ($hasO365E3 -and -not $frontlineClaimed -and -not $teamsUnbundlingClaimed -and -not ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active') -and -not $ctx.IsLitigationHold -and -not $ctx.UsesDesktop -and ($ctx.UsesWeb -or $ctx.UsesMobile) -and $ctx.M365App -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin)) {
             if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 45000) {
                 $o365E3Price = Get-SkuMonthlyPrice "ENTERPRISEPACK"
                 $o365E1Price = Get-SkuMonthlyPrice "STANDARDPACK"
@@ -184,7 +194,12 @@
         # -- M365 E3 -> Business Premium (under 300-seat cap) --
         $hasM365E3 = @($ctx.SkuList | Where-Object { $_ -eq "SPE_E3" }).Count -gt 0 -and
                      -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags $dupTags -Sku 'SPE_E3')
-        if ($hasM365E3 -and $e3ToBpEligible -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin) -and ($ctx.UsesDesktop -or $ctx.TeamsUsesDesktop) -and $tenantFamily -ne 'Enterprise') {
+        # Code-review follow-up: 090-TeamsUnbundling's own trigger list includes bare SPE_E3
+        # -- the same SKU this branch targets. 090 requires zero Teams activity; this branch
+        # requires desktop-app usage -- independent, commonly co-occurring conditions (a
+        # heavy Outlook/Word user who never touches Teams). Reuses $teamsUnbundlingClaimed,
+        # already hoisted above for the sibling E1->Basic/O365 E3->E1 branches.
+        if ($hasM365E3 -and -not $teamsUnbundlingClaimed -and $e3ToBpEligible -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin) -and ($ctx.UsesDesktop -or $ctx.TeamsUsesDesktop) -and $tenantFamily -ne 'Enterprise') {
             $enterpriseAddOnsE3 = @($ctx.SkuList | Where-Object { $_ -in $e5AddOns })
             # Threshold derived from Business Premium's real mailbox quota (90% margin,
             # matching 170-StorageWarnings' convention) rather than a hardcoded 45000 MB

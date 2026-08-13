@@ -29,6 +29,17 @@
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
 
+        # 090-TeamsUnbundling (Priority 90, runs first) may already have proposed a
+        # no-Teams suite swap for the SAME Business Standard seat (090's trigger list
+        # includes M365_BUSINESS_STANDARD/O365_BUSINESS_PREMIUM/SMB_BUSINESS_PREMIUM -- the
+        # same partnumbers this scenario's own BusinessStandardSkus set targets) -- both
+        # mutually exclusive Tier-2 downgrades, summed by OutputWriter without this guard.
+        # SAVINGS-AWARE, mirroring the FRONTLINE/FRONTLINE_RESCUE/FRONTLINE_BLOCKED blanket
+        # defer just above. ContainsKey before the indexer (throws on a missing key).
+        $teamsUnbundlingClaimed = $priorResults.ContainsKey('TEAMS_UNBUNDLING') -and
+            (@($priorResults['TEAMS_UNBUNDLING'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+        if ($teamsUnbundlingClaimed) { return $null }
+
         # 2026-07-16: savings-vs-compliance fork labeling. BIZ_DOWNGRADE (this scenario) and
         # SECURITY_GAP (140, runs first at Priority 140) can both fire on the same Business
         # Standard user -- the downgrade is the cost-reduction route, the security upgrade is

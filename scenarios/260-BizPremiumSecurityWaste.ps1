@@ -42,12 +42,35 @@
         # claimed by 256 (SPB -> Exchange Plan 1) and then again by this scenario (SPB ->
         # Business Standard) -- two contradictory downgrade targets double-booking the same
         # SPB euros.
+        # 080-FrontlinePipeline (Priority 80, runs first) also treats Business Premium
+        # (SPB) as a premium-suite trigger via Get-PremiumSuiteSet -IncludeBusinessFamily --
+        # the same web/mobile-only Business Premium seat this scenario targets can
+        # independently receive 080's F3/F1 (or rescue) downgrade, a different mutually
+        # exclusive swap. Its sibling 145-BusinessDowngrade already defers to this trio
+        # blanket-style for the identical reason; this scenario never gained the
+        # equivalent guard. FRONTLINE_BLOCKED excluded on purpose (always Savings=0 -- a
+        # blocked F3 candidate can still take this Standard downgrade). SAVINGS-AWARE,
+        # mirroring 090/190/255's own guards. ContainsKey before the indexer.
+        $frontlineClaimed = (
+            ($priorResults.ContainsKey('FRONTLINE') -and
+                (@($priorResults['FRONTLINE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) -or
+            ($priorResults.ContainsKey('FRONTLINE_RESCUE') -and
+                (@($priorResults['FRONTLINE_RESCUE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0))
+        )
+        # Code-review follow-up: 090-TeamsUnbundling's own trigger list also includes bare
+        # SPB (-> Microsoft_365_Business_Premium_(no_Teams)) -- the exact SKU this scenario
+        # targets via BusinessPremiumSkus. A zero-Teams, zero-managed-device,
+        # no-scoped-CA Business Premium seat satisfies both scenarios' gates at once.
+        # SAVINGS-AWARE, same idiom as $frontlineClaimed above.
+        $teamsUnbundlingClaimed260 = $priorResults.ContainsKey('TEAMS_UNBUNDLING') -and
+            (@($priorResults['TEAMS_UNBUNDLING'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or
             $priorResults.ContainsKey('BIZ_DOWNGRADE') -or
-            $priorResults.ContainsKey('EXO_ONLY_DOWNGRADE')) { return $null }
+            $priorResults.ContainsKey('EXO_ONLY_DOWNGRADE') -or
+            $frontlineClaimed -or $teamsUnbundlingClaimed260) { return $null }
 
         $premPrice = Get-SkuMonthlyPrice $userBizPrem
         $stdPrice  = Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM'  # Business Standard

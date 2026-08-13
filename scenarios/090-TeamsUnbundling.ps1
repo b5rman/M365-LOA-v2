@@ -41,6 +41,22 @@
             (@($priorResults['FRONTLINE_DOWNGRADE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
         if ($frontlineDowngradeClaimed) { return $null }
 
+        # 080-FrontlinePipeline (Priority 80, runs first) proposes a DIFFERENT mutually
+        # exclusive swap (F3/F1 standard target, or an E1/Business-Basic FRONTLINE_RESCUE)
+        # for the SAME premium-suite/web-mobile-only/zero-Teams seat this scenario would
+        # swap to a no-Teams variant -- both Tier 2, so OutputWriter SUMS them.
+        # FRONTLINE_BLOCKED is deliberately excluded: it is always Savings=0 (080 could
+        # not find a viable F3/rescue target for this seat), so a blocked F3 candidate can
+        # still take this no-Teams swap. SAVINGS-AWARE, mirroring the FRONTLINE_DOWNGRADE
+        # guard above. ContainsKey has to be tested first (indexer throws on a missing key).
+        $frontlineClaimed = (
+            ($priorResults.ContainsKey('FRONTLINE') -and
+                (@($priorResults['FRONTLINE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) -or
+            ($priorResults.ContainsKey('FRONTLINE_RESCUE') -and
+                (@($priorResults['FRONTLINE_RESCUE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0))
+        )
+        if ($frontlineClaimed) { return $null }
+
         # MICROSOFT365_E5 added 2026-07-12 (external-review money batch): the modern E5
         # partnumber was the ONE E5 spelling missing here while 250-AudioConfShelfware and
         # 256-ExoOnlyDowngrade both recognize it -- so this scenario (the interceptor whose

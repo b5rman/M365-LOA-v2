@@ -27529,3 +27529,506 @@ Describe '050-NoActivity: no-cloud-mailbox determination' {
         $rec[0].Confidence | Should -Be 'Review'
     }
 }
+
+# ============================================================
+# Same-seat Tier-2 sum fixes (bugfix tracker BUGS/DEEP-REVIEW.md, "first PR" batch:
+# BF-001, BF-002, BF-007, BF-010, BF-017, BF-018). OutputWriter sums every fired
+# Tier<=2 rec's Savings for a user; when two scenarios propose mutually exclusive
+# license changes for the SAME seat and both are Tier 2, their savings get wrongly
+# added together. Each pair below proves the new defer is SAVINGS-AWARE: a
+# Savings=0 (Review/hedge) prior must NOT suppress the still-valid later finding,
+# but a real Savings>0 prior MUST. TDD shape mirrors the existing 090-vs-256 pin
+# (this file, ~line 18565): chain both scenarios in one Invoke-Scenarios call.
+# ============================================================
+
+Describe 'Same-seat fix -- 090-TeamsUnbundling defers to 080-FrontlinePipeline (FRONTLINE/FRONTLINE_RESCUE)' {
+    BeforeAll {
+        $script:ssf090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $script:ssf080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $script:ssfTenant080 = New-TestTenantContext
+
+        function script:New-Ssf090Vs080Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.HasTeamsEntitlement = $true
+            $ctx.TeamsTotal = 0
+            $ctx.HasAnyActivity = $true
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 200
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            return $ctx
+        }
+    }
+
+    It 'Does NOT defer to FRONTLINE when it fired with Savings=0 (activations report unavailable)' {
+        $ctx = New-Ssf090Vs080Ctx
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData')  # ActivationsData absent
+        $results = Invoke-Scenarios -Scenarios @($script:ssf080, $script:ssf090) -Context $ctx -TenantContext $tenant
+        $fl = $results | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $fl | Should -Not -BeNullOrEmpty -Because 'FRONTLINE must actually fire for this test to prove anything'
+        $fl.Savings | Should -Be 0 -Because 'this test specifically exercises the ambiguous-activations Review branch'
+        $tu = @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+        $tu.Count | Should -Be 1 -Because 'a savings-0 FRONTLINE must not suppress a still-valid no-Teams swap'
+        $tu[0].Savings | Should -BeGreaterThan 0
+    }
+
+    It 'Defers to FRONTLINE when it fired WITH real savings, chained in one Invoke-Scenarios call' {
+        $ctx = New-Ssf090Vs080Ctx
+        $results = Invoke-Scenarios -Scenarios @($script:ssf080, $script:ssf090) -Context $ctx -TenantContext $script:ssfTenant080
+        $fl = $results | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $fl | Should -Not -BeNullOrEmpty
+        $fl.Savings | Should -BeGreaterThan 0
+        @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }).Count | Should -Be 0
+    }
+
+    It 'Defers to FRONTLINE_RESCUE when it fired WITH real savings, chained in one Invoke-Scenarios call' {
+        $ctx = New-Ssf090Vs080Ctx
+        $ctx.HasArchiveMailbox = $true; $ctx.MailboxSizeMB = 5000   # <45000 MB -> rescue path
+        $results = Invoke-Scenarios -Scenarios @($script:ssf080, $script:ssf090) -Context $ctx -TenantContext $script:ssfTenant080
+        $rescue = $results | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' }
+        $rescue | Should -Not -BeNullOrEmpty -Because 'FRONTLINE_RESCUE must actually fire for this test to prove anything'
+        $rescue.Savings | Should -BeGreaterThan 0
+        @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }).Count | Should -Be 0
+    }
+
+    It 'DEFENSIVE: a stubbed Savings=0 FRONTLINE_RESCUE does not suppress TEAMS_UNBUNDLING (080 never emits this shape in production -- see BF-001 note)' {
+        # 080's archive-mailbox branch never returns FRONTLINE_RESCUE at Savings=0: when the
+        # net saving is not positive it emits FRONTLINE_BLOCKED instead (a different tag this
+        # guard deliberately does not check). This test locks in the Where-Object filter's
+        # behavior in isolation via a stub.
+        $stubRescue = @{
+            Tag = 'FRONTLINE_RESCUE'; Category = 'Stub'; Tier = 2; Confidence = 'Review'; Priority = 80; DependsOn = @()
+            Evaluate = { param($ctx, $pr, $tenant) $r = [Recommendation]::new(); $r.Tag = 'FRONTLINE_RESCUE'; $r.Savings = 0; $r.Tier = 2; $r.Confidence = 'Review'; return $r }
+        }
+        $ctx = New-Ssf090Vs080Ctx
+        $results = Invoke-Scenarios -Scenarios @($stubRescue, $script:ssf090) -Context $ctx -TenantContext $script:ssfTenant080
+        @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }).Count | Should -Be 1
+    }
+}
+
+Describe 'Same-seat fix -- 145-BusinessDowngrade defers to 090-TeamsUnbundling' {
+    BeforeAll {
+        $script:ssf090b = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $script:ssf145 = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+        $script:ssfTenant145 = New-TestTenantContext
+
+        function script:New-Ssf145Ctx {
+            param([string[]]$Skus)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $Skus
+            $ctx.HasTeamsEntitlement = $true
+            $ctx.TeamsTotal = 0
+            $ctx.ActiveUser = 'row'
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            return $ctx
+        }
+    }
+
+    It 'Does NOT defer when 090 fired with Savings=0 (no no-Teams map entry for the first-matched SKU)' {
+        $ctx = New-Ssf145Ctx -Skus @('SPE_E5_CALLINGMINUTES', 'M365_BUSINESS_STANDARD')
+        $results = Invoke-Scenarios -Scenarios @($script:ssf090b, $script:ssf145) -Context $ctx -TenantContext $script:ssfTenant145
+        $tu = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $tu | Should -Not -BeNullOrEmpty; $tu.Savings | Should -Be 0
+        $bd = @($results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' })
+        $bd.Count | Should -Be 1 -Because 'a savings-0 TEAMS_UNBUNDLING must not suppress BIZ_DOWNGRADE'
+        $bd[0].Savings | Should -BeGreaterThan 0
+    }
+
+    It 'Defers to TEAMS_UNBUNDLING when it fired WITH real savings off the SAME single SKU' {
+        $ctx = New-Ssf145Ctx -Skus @('M365_BUSINESS_STANDARD')
+        $results = Invoke-Scenarios -Scenarios @($script:ssf090b, $script:ssf145) -Context $ctx -TenantContext $script:ssfTenant145
+        $tu = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $tu | Should -Not -BeNullOrEmpty; $tu.Savings | Should -BeGreaterThan 0
+        @($results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }).Count | Should -Be 0
+    }
+}
+
+Describe 'Same-seat fix -- 190-Arbitrage defers to 090-TeamsUnbundling (both branches)' {
+    BeforeAll {
+        $script:ssf090c = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $script:ssf190c = $script:allScenarios | Where-Object { $_.Tag -eq 'ARBITRAGE' }
+    }
+
+    Context 'E1 -> Business Basic branch' {
+        It 'Does NOT defer when 090 fired with Savings=0' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5_CALLINGMINUTES', 'STANDARDPACK')
+            $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+            $ctx.IsAdmin = $false; $ctx.IsLowPrivAdmin = $false
+            $ctx.ActiveUser = 'row'
+            $tenant = New-TestTenantContext
+            $tenant.TenantFamily = 'Business'; $tenant.E1ToBasicEligible = $true
+            $results = Invoke-Scenarios -Scenarios @($script:ssf090c, $script:ssf190c) -Context $ctx -TenantContext $tenant
+            $tu = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+            $tu | Should -Not -BeNullOrEmpty; $tu.Savings | Should -Be 0
+            $e1 = @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' })
+            $e1.Count | Should -Be 1; $e1[0].Savings | Should -BeGreaterThan 0
+        }
+
+        It 'Defers when 090 fired WITH real savings off the SAME single SKU (STANDARDPACK)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK')
+            $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+            $ctx.IsAdmin = $false; $ctx.IsLowPrivAdmin = $false
+            $ctx.ActiveUser = 'row'
+            $tenant = New-TestTenantContext
+            $tenant.TenantFamily = 'Business'; $tenant.E1ToBasicEligible = $true
+            $results = Invoke-Scenarios -Scenarios @($script:ssf090c, $script:ssf190c) -Context $ctx -TenantContext $tenant
+            $tu = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+            $tu | Should -Not -BeNullOrEmpty; $tu.Savings | Should -BeGreaterThan 0
+            @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' }).Count | Should -Be 0
+        }
+    }
+
+    Context 'O365 E3 -> E1 branch' {
+        It 'Does NOT defer when 090 fired with Savings=0' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5_CALLINGMINUTES', 'ENTERPRISEPACK')
+            $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+            $ctx.ActiveUser = 'row'
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.MailboxSizeMB = 5000; $ctx.IsAdmin = $false
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:ssf090c, $script:ssf190c) -Context $ctx -TenantContext (New-TestTenantContext)
+            $tu = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+            $tu | Should -Not -BeNullOrEmpty; $tu.Savings | Should -Be 0
+            $e3e1 = @($results | Where-Object { $_.Tag -eq 'E3_TO_E1' })
+            $e3e1.Count | Should -Be 1; $e3e1[0].Savings | Should -BeGreaterThan 0
+        }
+
+        It 'Defers when 090 fired WITH real savings off the SAME single SKU (ENTERPRISEPACK)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('ENTERPRISEPACK')
+            $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+            $ctx.ActiveUser = 'row'
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.MailboxSizeMB = 5000; $ctx.IsAdmin = $false
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:ssf090c, $script:ssf190c) -Context $ctx -TenantContext (New-TestTenantContext)
+            $tu = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+            $tu | Should -Not -BeNullOrEmpty; $tu.Savings | Should -BeGreaterThan 0
+            @($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }).Count | Should -Be 0
+        }
+    }
+}
+
+Describe 'Same-seat fix -- 255-E3ToE1Downgrade defers to 090-TeamsUnbundling' {
+    BeforeAll {
+        $script:ssf090d = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $script:ssf255d = $script:allScenarios | Where-Object { $_.Tag -eq 'E3_TO_E1' }
+        $script:ssfTenant255 = New-TestTenantContext
+
+        function script:New-Ssf255Ctx {
+            param([string[]]$Skus)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $Skus
+            $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+            $ctx.ActiveUser = 'row'
+            $ctx.UsesDesktop = $false
+            $ctx.MailboxSizeMB = 1000; $ctx.ArchiveStatus = 'None'
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false; $ctx.IsAdmin = $false
+            return $ctx
+        }
+    }
+
+    It 'Does NOT defer when 090 fired with Savings=0' {
+        $ctx = New-Ssf255Ctx -Skus @('SPE_E5_CALLINGMINUTES', 'SPE_E3')
+        $results = Invoke-Scenarios -Scenarios @($script:ssf090d, $script:ssf255d) -Context $ctx -TenantContext $script:ssfTenant255
+        $tu = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $tu | Should -Not -BeNullOrEmpty; $tu.Savings | Should -Be 0
+        $e = @($results | Where-Object { $_.Tag -eq 'E3_TO_E1' })
+        $e.Count | Should -Be 1; $e[0].Savings | Should -BeGreaterThan 0
+    }
+
+    It 'Defers when 090 fired WITH real savings off the SAME single SKU (SPE_E3)' {
+        $ctx = New-Ssf255Ctx -Skus @('SPE_E3')
+        $results = Invoke-Scenarios -Scenarios @($script:ssf090d, $script:ssf255d) -Context $ctx -TenantContext $script:ssfTenant255
+        $tu = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $tu | Should -Not -BeNullOrEmpty; $tu.Savings | Should -BeGreaterThan 0
+        @($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }).Count | Should -Be 0
+    }
+}
+
+Describe 'Same-seat fix -- 105-TeamsPhone TEAMS_PHONE_RIGHTSIZE defers to 020-SharedMailbox / 025-NonHumanPremium' {
+    BeforeAll {
+        $script:ssf105 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
+        $script:ssf020 = $script:allScenarios | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        $script:ssf025 = $script:allScenarios | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+        $script:ssfTenant105 = New-TestTenantContext
+
+        function script:New-Ssf105Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'MCOEV')
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxType = 'SharedMailbox'
+            $ctx.MailboxSizeMB = 2000
+            $ctx.ArchiveStatus = 'None'
+            return $ctx
+        }
+    }
+
+    Context 'vs SHARED_MAILBOX' {
+        It 'Does NOT defer when SHARED_MAILBOX fired with Savings=0 (MDO add-on cost >= account cost)' {
+            $ctx = New-Ssf105Ctx
+            $ctx.AnnualCost = 0
+            $ctx.MdoCoverageNonBuiltIn = $true; $ctx.MdoSharedDomainOk = $true
+            $results = Invoke-Scenarios -Scenarios @($script:ssf020, $script:ssf105) -Context $ctx -TenantContext $script:ssfTenant105
+            $sm = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+            $sm | Should -Not -BeNullOrEmpty; $sm.Savings | Should -Be 0
+            $tp = @($results | Where-Object { $_.Tag -eq 'TEAMS_PHONE_RIGHTSIZE' })
+            $tp.Count | Should -Be 1; $tp[0].Savings | Should -BeGreaterThan 0
+        }
+
+        It 'Defers when SHARED_MAILBOX fired WITH real savings (MDO-netted branch)' {
+            $ctx = New-Ssf105Ctx
+            $ctx.MdoCoverageNonBuiltIn = $true; $ctx.MdoSharedDomainOk = $true
+            $results = Invoke-Scenarios -Scenarios @($script:ssf020, $script:ssf105) -Context $ctx -TenantContext $script:ssfTenant105
+            $sm = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+            $sm | Should -Not -BeNullOrEmpty; $sm.Savings | Should -BeGreaterThan 0
+            @($results | Where-Object { $_.Tag -eq 'TEAMS_PHONE_RIGHTSIZE' }).Count | Should -Be 0
+        }
+    }
+
+    Context 'vs NON_HUMAN_PREMIUM' {
+        It 'Does NOT defer when NON_HUMAN_PREMIUM fired with Savings=0 (MonthlyCost below EXO P2 price)' {
+            $ctx = New-Ssf105Ctx
+            $ctx.MonthlyCost = 5
+            $results = Invoke-Scenarios -Scenarios @($script:ssf025, $script:ssf105) -Context $ctx -TenantContext $script:ssfTenant105
+            $nh = $results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+            $nh | Should -Not -BeNullOrEmpty; $nh.Savings | Should -Be 0
+            $tp = @($results | Where-Object { $_.Tag -eq 'TEAMS_PHONE_RIGHTSIZE' })
+            $tp.Count | Should -Be 1; $tp[0].Savings | Should -BeGreaterThan 0
+        }
+
+        It 'Defers when NON_HUMAN_PREMIUM fired WITH real savings off the whole account' {
+            $ctx = New-Ssf105Ctx
+            $results = Invoke-Scenarios -Scenarios @($script:ssf025, $script:ssf105) -Context $ctx -TenantContext $script:ssfTenant105
+            $nh = $results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+            $nh | Should -Not -BeNullOrEmpty; $nh.Savings | Should -BeGreaterThan 0
+            @($results | Where-Object { $_.Tag -eq 'TEAMS_PHONE_RIGHTSIZE' }).Count | Should -Be 0
+        }
+    }
+}
+
+Describe 'Same-seat fix -- 215-WindowsLicenseWaste defers to 185-BundleConsolidation' {
+    BeforeAll {
+        $script:ssf185 = $script:allScenarios | Where-Object { $_.Tag -eq 'BUNDLE' }
+        $script:ssf215 = $script:allScenarios | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
+
+        function script:New-Ssf215Fixture {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB')
+            $tenant = New-TestTenantContext
+            $tenant.Lookups = @{
+                Activations = @{
+                    ($ctx.UPN) = @([PSCustomObject]@{ 'Windows' = 0; 'Mac' = 1; 'iOS' = 0; 'Android' = 0 })
+                }
+            }
+            return @{ Ctx = $ctx; Tenant = $tenant }
+        }
+    }
+
+    It 'Defers when BUNDLE fired WITH real savings off the SAME 3-SKU a-la-carte stack' {
+        $f = New-Ssf215Fixture
+        $results = Invoke-Scenarios -Scenarios @($script:ssf185, $script:ssf215) -Context $f.Ctx -TenantContext $f.Tenant
+        $bundle = $results | Where-Object { $_.Tag -eq 'BUNDLE' }
+        $bundle | Should -Not -BeNullOrEmpty; $bundle.Savings | Should -BeGreaterThan 0
+        @($results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }).Count | Should -Be 0
+    }
+
+    It 'DEFENSIVE: a stubbed Savings=0 BUNDLE does not suppress WINDOWS_WASTE (185 never emits this shape in production -- see BF-010 note)' {
+        $f = New-Ssf215Fixture
+        $stubBundle = @{
+            Tag = 'BUNDLE'; Category = 'Stub'; Tier = 2; Confidence = 'High'; Priority = 185; DependsOn = @()
+            Evaluate = { param($ctx, $pr, $tenant) $r = [Recommendation]::new(); $r.Tag = 'BUNDLE'; $r.Savings = 0; $r.Tier = 2; $r.Confidence = 'High'; return $r }
+        }
+        $results = Invoke-Scenarios -Scenarios @($stubBundle, $script:ssf215) -Context $f.Ctx -TenantContext $f.Tenant
+        @($results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }).Count | Should -Be 1
+    }
+}
+
+Describe 'Same-seat fix -- 260-BizPremiumSecurityWaste defers to 080-FrontlinePipeline' {
+    BeforeAll {
+        $script:ssf080e = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $script:ssf260e = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }
+
+        function script:New-Ssf260Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPB')
+            $ctx.HasAnyActivity = $true
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+            $ctx.HasArchiveMailbox = $false
+            $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 200
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.ManagedDeviceCount = 0; $ctx.MatchedScopedCaPolicy = $false
+            return $ctx
+        }
+    }
+
+    It 'Does NOT defer when FRONTLINE fired with Savings=0 (activations report unavailable)' {
+        $ctx = New-Ssf260Ctx
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $tenant.AvailableData = @('SignInData', 'ActivityData')  # ActivationsData absent
+        $results = Invoke-Scenarios -Scenarios @($script:ssf080e, $script:ssf260e) -Context $ctx -TenantContext $tenant
+        $fl = $results | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $fl | Should -Not -BeNullOrEmpty; $fl.Savings | Should -Be 0
+        $bpw = @($results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' })
+        $bpw.Count | Should -Be 1; $bpw[0].Savings | Should -BeGreaterThan 0
+    }
+
+    It 'Defers when FRONTLINE fired WITH real savings off the SAME SPB seat' {
+        $ctx = New-Ssf260Ctx
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:ssf080e, $script:ssf260e) -Context $ctx -TenantContext $tenant
+        $fl = $results | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $fl | Should -Not -BeNullOrEmpty; $fl.Savings | Should -BeGreaterThan 0
+        @($results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }).Count | Should -Be 0
+    }
+}
+
+Describe 'Same-seat fix -- 260-BizPremiumSecurityWaste defers to 090-TeamsUnbundling (code-review follow-up)' {
+    # Code review of the FRONTLINE guard above found a sibling gap: 090's own trigger
+    # list includes bare SPB (-> Microsoft_365_Business_Premium_(no_Teams)), the exact
+    # same SKU 260's BusinessPremiumSkus targets. A zero-Teams, zero-managed-device,
+    # no-scoped-CA Business Premium seat satisfies both scenarios' gates simultaneously.
+    BeforeAll {
+        $script:ssf090g = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $script:ssf260g = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }
+
+        function script:New-Ssf260TuCtx {
+            param([string[]]$Skus)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $Skus
+            $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+            $ctx.ActiveUser = 'row'
+            $ctx.ManagedDeviceCount = 0; $ctx.MatchedScopedCaPolicy = $false
+            return $ctx
+        }
+    }
+
+    It 'Does NOT defer when 090 fired with Savings=0' {
+        $ctx = New-Ssf260TuCtx -Skus @('SPE_E5_CALLINGMINUTES', 'SPB')
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:ssf090g, $script:ssf260g) -Context $ctx -TenantContext $tenant
+        $tu = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $tu | Should -Not -BeNullOrEmpty; $tu.Savings | Should -Be 0
+        $bpw = @($results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' })
+        $bpw.Count | Should -Be 1; $bpw[0].Savings | Should -BeGreaterThan 0
+    }
+
+    It 'Defers when 090 fired WITH real savings off the SAME single SKU (SPB)' {
+        $ctx = New-Ssf260TuCtx -Skus @('SPB')
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:ssf090g, $script:ssf260g) -Context $ctx -TenantContext $tenant
+        $tu = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $tu | Should -Not -BeNullOrEmpty; $tu.Savings | Should -BeGreaterThan 0
+        @($results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }).Count | Should -Be 0
+    }
+}
+
+Describe 'Same-seat fix -- 190-Arbitrage E3_TO_BP branch defers to 090-TeamsUnbundling (code-review follow-up)' {
+    # Code review found this third branch (M365 E3 -> Business Premium) never gained the
+    # $teamsUnbundlingClaimed check its two siblings in this same file got, even though
+    # its trigger SKU (bare SPE_E3) is in 090's own trigger list. E3_TO_BP requires
+    # desktop-app usage; 090 requires zero Teams activity -- independent, co-occurring
+    # conditions (a heavy Outlook/Word user who never touches Teams).
+    BeforeAll {
+        $script:ssf090h = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $script:ssf190h = $script:allScenarios | Where-Object { $_.Tag -eq 'ARBITRAGE' }
+
+        function script:New-Ssf190E3bpCtx {
+            param([string[]]$Skus)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $Skus
+            $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+            $ctx.ActiveUser = 'row'
+            $ctx.UsesDesktop = $true; $ctx.TeamsUsesDesktop = $false
+            $ctx.MailboxSizeMB = 5000; $ctx.IsAdmin = $false
+            return $ctx
+        }
+        function script:New-Ssf190E3bpTenant {
+            $tenant = New-TestTenantContext
+            $tenant.TenantFamily = 'Business'; $tenant.E3ToBpEligible = $true
+            return $tenant
+        }
+    }
+
+    It 'Does NOT defer when 090 fired with Savings=0' {
+        $ctx = New-Ssf190E3bpCtx -Skus @('SPE_E5_CALLINGMINUTES', 'SPE_E3')
+        $results = Invoke-Scenarios -Scenarios @($script:ssf090h, $script:ssf190h) -Context $ctx -TenantContext (New-Ssf190E3bpTenant)
+        $tu = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $tu | Should -Not -BeNullOrEmpty; $tu.Savings | Should -Be 0
+        $e3bp = @($results | Where-Object { $_.Tag -eq 'E3_TO_BP' })
+        $e3bp.Count | Should -Be 1; $e3bp[0].Savings | Should -BeGreaterThan 0
+    }
+
+    It 'Defers when 090 fired WITH real savings off the SAME single SKU (SPE_E3)' {
+        $ctx = New-Ssf190E3bpCtx -Skus @('SPE_E3')
+        $results = Invoke-Scenarios -Scenarios @($script:ssf090h, $script:ssf190h) -Context $ctx -TenantContext (New-Ssf190E3bpTenant)
+        $tu = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $tu | Should -Not -BeNullOrEmpty; $tu.Savings | Should -BeGreaterThan 0
+        @($results | Where-Object { $_.Tag -eq 'E3_TO_BP' }).Count | Should -Be 0
+    }
+}
+
+Describe 'Same-seat fix -- 278-BundleOpportunity defers to 190-Arbitrage APPS_ARBITRAGE' {
+    BeforeAll {
+        $script:ssf190f = $script:allScenarios | Where-Object { $_.Tag -eq 'ARBITRAGE' }
+        $script:ssf278f = $script:allScenarios | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }
+
+        function script:New-Ssf278Tenant {
+            $tenant = New-TestTenantContext
+            $tenant.TenantFamily = 'Business'; $tenant.BusinessFamilyConsumed = 10
+            $tenant.AppsEntToBizEligible = $true
+            return $tenant
+        }
+    }
+
+    It 'Defers when APPS_ARBITRAGE fired WITH real savings off the SAME Apps-for-Enterprise SKU' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.SkuList = @('OFFICESUBSCRIPTION', 'EXCHANGESTANDARD')
+        $ctx.IsAdmin = $false
+        $results = Invoke-Scenarios -Scenarios @($script:ssf190f, $script:ssf278f) -Context $ctx -TenantContext (New-Ssf278Tenant)
+        $aa = $results | Where-Object { $_.Tag -eq 'APPS_ARBITRAGE' }
+        $aa | Should -Not -BeNullOrEmpty; $aa.Savings | Should -BeGreaterThan 0
+        @($results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }).Count | Should -Be 0
+    }
+
+    It 'DEFENSIVE: a stubbed Savings=0 APPS_ARBITRAGE does not suppress BUNDLE_OPPORTUNITY (190 never emits this shape in production -- see BF-018 note)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.SkuList = @('OFFICESUBSCRIPTION', 'EXCHANGESTANDARD')
+        $ctx.IsAdmin = $false
+        $stubArb = @{
+            Tag = 'APPS_ARBITRAGE'; Category = 'Stub'; Tier = 2; Confidence = 'Medium'; Priority = 190; DependsOn = @()
+            Evaluate = { param($ctx, $pr, $tenant) $r = [Recommendation]::new(); $r.Tag = 'APPS_ARBITRAGE'; $r.Savings = 0; $r.Tier = 2; $r.Confidence = 'Medium'; return $r }
+        }
+        $results = Invoke-Scenarios -Scenarios @($stubArb, $script:ssf278f) -Context $ctx -TenantContext (New-Ssf278Tenant)
+        @($results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }).Count | Should -Be 1
+    }
+
+    It 'Still fires BUNDLE_OPPORTUNITY when appSku is O365_BUSINESS (APPS_ARBITRAGE never targets it -- guard must not over-suppress)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.SkuList = @('O365_BUSINESS', 'EXCHANGESTANDARD')
+        $ctx.IsAdmin = $false
+        $stubArb2 = @{
+            Tag = 'APPS_ARBITRAGE'; Category = 'Stub'; Tier = 2; Confidence = 'Medium'; Priority = 190; DependsOn = @()
+            Evaluate = { param($ctx, $pr, $tenant) $r = [Recommendation]::new(); $r.Tag = 'APPS_ARBITRAGE'; $r.Savings = 500; $r.Tier = 2; $r.Confidence = 'Medium'; return $r }
+        }
+        $results = Invoke-Scenarios -Scenarios @($stubArb2, $script:ssf278f) -Context $ctx -TenantContext (New-Ssf278Tenant)
+        @($results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }).Count | Should -Be 1 -Because 'the guard is scoped to OFFICESUBSCRIPTION only'
+    }
+}
