@@ -16,6 +16,17 @@
         if (Test-DisabledForRemoval $priorResults) { return $null }
         if (Test-FullCostRemovalClaimed $priorResults) { return $null }
 
+        # 185-BundleConsolidation (Priority 185, runs first) may already have proposed
+        # folding this SAME standalone WIN10_PRO_ENT_SUB/WIN10_VDA_E5 SKU into a unified
+        # M365 E3/E5 bundle (its a-la-carte O365+EMS+Windows -> M365 consolidation KEEPS
+        # the Windows entitlement); this scenario instead proposes REMOVING that same SKU
+        # outright -- mutually exclusive, both Tier 2, summed by OutputWriter without this
+        # guard. SAVINGS-AWARE, mirroring the established idiom. ContainsKey before the
+        # indexer (throws on a missing key).
+        $bundleClaimed = $priorResults.ContainsKey('BUNDLE') -and
+            (@($priorResults['BUNDLE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+        if ($bundleClaimed) { return $null }
+
         # Task D3: centralized in Helpers.psm1's Get-WindowsStandaloneSkus (was this file's
         # own inline literal; also gained the Learn-verified WIN_ENT_E5 addition there).
         $windowsStandaloneSkus = Get-WindowsStandaloneSkus

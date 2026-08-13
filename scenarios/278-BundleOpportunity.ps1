@@ -33,9 +33,31 @@
         if ($bizFamilyConsumed -ge 250) { return $null }
 
         # Check for standalone app SKUs
-        $standaloneAppSkus = @("OFFICESUBSCRIPTION","O365_BUSINESS","SMB_BUSINESS")
+        $standaloneAppSkus = Get-StandaloneAppsSkus
         $appSku = $ctx.SkuList | Where-Object { $_ -in $standaloneAppSkus } | Select-Object -First 1
         if (-not $appSku) { return $null }
+
+        # Single-claimant vs 070-DuplicateDetection (Priority 70, runs first): mirrors
+        # 190-Arbitrage's identical SKU-precise defer on this same SKU set (its own
+        # dupTags checks) -- a co-held suite may already cover $appSku via SuiteIncludes,
+        # in which case 070 claims it at full cost and this consolidation's delta would
+        # double-book the same euros.
+        $dupTags278 = @('DUPLICATE', 'DUPLICATE_REVIEW')
+        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags $dupTags278 -Sku $appSku) { return $null }
+
+        # 190-Arbitrage's APPS_ARBITRAGE (Priority 190, runs first) fires on
+        # OFFICESUBSCRIPTION alone, with NO Exchange-SKU requirement -- the conflict with
+        # both of this file's paths below is about the Apps SKU itself being
+        # double-priced, not about which Exchange tier accompanies it, so ONE guard here
+        # (computed once, right after $appSku is resolved) protects Path 1 (Kiosk+Apps)
+        # AND Path 2 (Exchange Plan 1+Apps) instead of duplicating the check per path.
+        # Scoped to OFFICESUBSCRIPTION specifically: APPS_ARBITRAGE never targets
+        # O365_BUSINESS/SMB_BUSINESS (already Apps-for-Business), so guarding those too
+        # would over-suppress an unrelated finding. SAVINGS-AWARE, mirroring
+        # 090/145/190/255/260's own guards. ContainsKey before the indexer.
+        $appsArbitrageClaimed = $priorResults.ContainsKey('APPS_ARBITRAGE') -and
+            (@($priorResults['APPS_ARBITRAGE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+        if ($appsArbitrageClaimed -and $appSku -eq 'OFFICESUBSCRIPTION') { return $null }
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 

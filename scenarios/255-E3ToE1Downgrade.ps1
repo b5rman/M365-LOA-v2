@@ -55,6 +55,18 @@
             $priorResults.ContainsKey('E3_TO_BP') -or
             $priorResults.ContainsKey('E3_TO_E1')) { return $null }
 
+        # 090-TeamsUnbundling (Priority 90, runs first) may already have proposed a
+        # no-Teams swap for the SAME E3 seat (SPE_E3/MICROSOFT365_E3/ENTERPRISEPACK are all
+        # in 090's trigger list -- the same three SKUs $e3Suites above matches) -- both
+        # mutually exclusive Tier-2 downgrades would otherwise be summed. SAVINGS-AWARE,
+        # same idiom as 090/190's own guards for this exact tag. SKU-PRECISE (code-review
+        # follow-up, cubic PR #142): a user could hold a SECOND, different suite that 090
+        # claimed instead of $userE3 -- match against 090's own Metadata.FlaggedSkus.
+        $teamsUnbundlingClaimed = $priorResults.ContainsKey('TEAMS_UNBUNDLING') -and
+            ((@($priorResults['TEAMS_UNBUNDLING'] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })) -contains $userE3)
+        if ($teamsUnbundlingClaimed) { return $null }
+
         $e3Price = Get-SkuMonthlyPrice $userE3
         $e1Price = Get-SkuMonthlyPrice 'STANDARDPACK'
         $delta = $e3Price - $e1Price

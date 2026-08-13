@@ -125,6 +125,25 @@
             }
             $savings = [math]::Round($stdPrice - $basicPrice, 2)
             if ($savings -le 0) { return $null }
+
+            # 090-TeamsUnbundling (Priority 90, runs first) may already have proposed a
+            # no-Teams suite swap for the SAME Business Standard seat (090's trigger list
+            # includes M365_BUSINESS_STANDARD/O365_BUSINESS_PREMIUM/SMB_BUSINESS_PREMIUM --
+            # the same partnumbers this scenario's own BusinessStandardSkus set targets) --
+            # both mutually exclusive Tier-2 downgrades, summed by OutputWriter without
+            # this guard. SAVINGS-AWARE + SKU-PRECISE (matches 090's own Metadata.FlaggedSkus
+            # against $stdSku, not just the tag -- a user could hold a second, different
+            # Teams-bundled suite that 090 claimed instead). Placed HERE, not earlier
+            # (cubic PR #142 follow-up): the two Review-only branches above (missing
+            # M365App data, unpriced target) carry no savings and don't conflict with
+            # 090's claim at all -- gating them too silently dropped a legitimate
+            # informational card for no reason. Only the real, priced BIZ_DOWNGRADE below
+            # can double-book euros with 090, so only it needs to defer.
+            $teamsUnbundlingClaimed = $priorResults.ContainsKey('TEAMS_UNBUNDLING') -and
+                (@($priorResults['TEAMS_UNBUNDLING'] | Where-Object { $_.Savings -gt 0 } |
+                    ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } }) -contains $stdSku)
+            if ($teamsUnbundlingClaimed) { return $null }
+
             $annSavings = [math]::Round($savings * 12, 2)
 
             # Whole-branch review fix: Savings books the conservative delta; the full
