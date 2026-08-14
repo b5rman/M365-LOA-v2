@@ -39,7 +39,7 @@ if (-not (Get-Command ConvertTo-XlsxSafeRows -ErrorAction SilentlyContinue)) {
 # log path / VerboseLog, the reason that guard stays non-forced), and (c) -Force is already
 # the established idiom for this module in M365-Heatmap.ps1 and M365-RemediationPlan.ps1.
 if (-not (Get-Command Get-LoaPrimaryTag -ErrorAction SilentlyContinue)) {
-    Import-Module "$PSScriptRoot\TagDisplay.psm1" -Force
+    Import-Module "$PSScriptRoot\TagDisplay.psm1" -Force -DisableNameChecking
 }
 
 # ── Private helper: locale-robust decimal parse ─────────────────────────────────

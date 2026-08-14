@@ -113,8 +113,12 @@ if (-not $CustomerName) {
 }
 
 # ── Load RemediationEngine and build plan ─────────────────────────────────────
-Import-Module "$PSScriptRoot\modules\Helpers.psm1" -Force
-Import-Module "$PSScriptRoot\modules\RemediationEngine.psm1" -Force
+# -DisableNameChecking: Helpers exports Download-GraphReport(NoPeriod), and "Download" is
+# not an approved PowerShell verb -- without the switch this prints an "unapproved verbs"
+# warning mid-run. See M365-RemediationPlan.ps1's fuller note; the flag is on every
+# repo-module import so the rule needs no per-module list.
+Import-Module "$PSScriptRoot\modules\Helpers.psm1" -Force -DisableNameChecking
+Import-Module "$PSScriptRoot\modules\RemediationEngine.psm1" -Force -DisableNameChecking
 
 $actionsPath = Join-Path $PSScriptRoot 'remediation\RemediationActions.json'
 $actionData  = Import-RemediationActions -Path $actionsPath

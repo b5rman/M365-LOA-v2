@@ -633,7 +633,11 @@ deliberately kept, because those are the two stages that can run for several min
 other sign of life. They remain the only things drawing a progress bar, so what you see during
 a run is now the audit's own reporting rather than the SDK's.
 
-- **Test coverage**: 3,714 -> 3,719 Pester tests.
+Also silenced: a five-line "unapproved verbs" warning that appeared mid-run. Two of the
+report generators loaded a shared module without the switch that suppresses it, which every
+other load in the tool already passed.
+
+- **Test coverage**: 3,714 -> 3,721 Pester tests.
 
 ### v0.9.108 -- Five places where a saving was claimed on evidence that did not support it
 

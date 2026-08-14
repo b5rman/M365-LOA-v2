@@ -4366,4 +4366,46 @@ Describe 'Console progress policy -- the Graph SDK must not pin a banner to the 
             }
         }
     }
+
+Context 'Console noise: module imports must not print an "unapproved verbs" warning' {
+    # Helpers exports Download-GraphReport / Download-GraphReportNoPeriod, and "Download" is
+    # not one of PowerShell's approved verbs. Importing without -DisableNameChecking prints a
+    # five-line warning. The orchestrator always passed the switch; two Stage-6
+    # post-processors did not, so a real run showed the warning after the audit's own output.
+
+    It 'Every repo-module import in shipping code carries -DisableNameChecking' {
+        # Blanket rule rather than "only the modules that currently have an unapproved verb":
+        # the offending export can be added to ANY module later, and a per-module list is one
+        # more thing to keep current. The switch is inert where it is not needed.
+        $root = Split-Path $PSCommandPath -Parent | Split-Path -Parent
+        $files = @(Get-ChildItem $root -Filter 'M365-*.ps1' -File) +
+                 @(Get-ChildItem (Join-Path $root 'modules') -Filter '*.psm1' -File)
+        $files.Count | Should -BeGreaterThan 10 -Because 'a vacuous pass would hide the drift this guards'
+
+        $offenders = @()
+        foreach ($f in $files) {
+            $lines = Get-Content $f.FullName
+            for ($i = 0; $i -lt $lines.Count; $i++) {
+                $l = $lines[$i]
+                # Only real import STATEMENTS of a repo module -- skip prose in comments.
+                if ($l -match '^\s*Import-Module\s+"\$PSScriptRoot[^"]*\.psm1"' -and
+                    $l -notmatch '-DisableNameChecking') {
+                    $offenders += "$($f.Name):$($i + 1)"
+                }
+            }
+        }
+        $offenders | Should -BeNullOrEmpty -Because "these imports print an unapproved-verbs warning during a run: $($offenders -join ', ')"
+    }
+
+    It 'The unapproved-verb exports this guards are still the known ones' {
+        # If this fails, a module gained (or lost) an unapproved verb. Not a defect by itself
+        # -- but the rule above exists because of these two, so a change here is worth a look.
+        # Deliberately not a hard ban: renaming an exported function is a breaking change
+        # across every call site, and -DisableNameChecking is PowerShell's intended remedy.
+        $ok  = (Get-Verb).Verb
+        $bad = @(Get-Command -Module Helpers | Where-Object { $_.Verb -and $_.Verb -notin $ok } |
+                 ForEach-Object { $_.Name } | Sort-Object)
+        $bad | Should -Be @('Download-GraphReport', 'Download-GraphReportNoPeriod')
+    }
+}
 }
