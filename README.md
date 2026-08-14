@@ -617,7 +617,46 @@ App registration\
 
 ## Version
 
-Current: **v0.9.107**
+Current: **v0.9.108**
+
+### v0.9.108 -- Five places where a saving was claimed on evidence that did not support it
+
+Every item here books, or misplaces, money. Four are corrections to what a figure claims; the
+fifth puts a population back on the remediation plan.
+
+- **Disabled shared mailboxes protected by Defender (010).** When Microsoft repackaged the
+  suites in July 2026, Defender for Office 365 P1 became part of E3 and E5. This assessment
+  only offered the "replace with a standalone Defender add-on" option when Defender came from
+  a *separate* add-on, so a mailbox that got the same protection from its suite fell through
+  to a plain "shared mailboxes typically do not require a licence" card -- full savings, no
+  mention of the Defender coverage that removal would end. Where the protection comes from
+  does not change the finding, so the netted option now applies to both.
+- **Dormant accounts that still organise Teams meetings (040).** Organising a meeting is
+  direct evidence a person is using the account. That signal was already respected earlier in
+  the assessment, but three later branches -- two automation-account variants and the dormant
+  admin card -- tested a narrower activity measure that does not count organised meetings.
+  A real employee whose sign-in pattern happens to resemble automation, which is what a phone
+  or personal laptop produces, could therefore be reported as a service account at the full
+  annual cost of their licence, and it would be the only card they got.
+- **New starters inside the onboarding window (100, 150).** Accounts between 30 and 59 days old
+  already carry an explicit note that zero usage at that age is expected provisioning lag. The
+  Copilot and Cloud PC assessments did not read it and reclaimed the add-on anyway, on exactly
+  the evidence the onboarding note had ruled inconclusive. Those cards now stay on the report --
+  the licence and its cost are still named, so nothing disappears from view -- but they claim no
+  saving and say why, and invite a re-check once the account passes 60 days.
+- **Large dormant mailboxes and OneDrive stores (050).** This card deliberately claims no
+  savings of its own -- the money belongs to the zero-activity card beside it. Because of how
+  the report reconciles full-removal findings, a card marked "no savings" at that level could
+  be read as unpriced and silently fall back to the whole licence cost. Reclassified so it
+  cannot, in the dashboard tile as well as the underlying finding -- the tile's grouping also
+  drives which heading the assessment guide files it under.
+- **Onboarding-window accounts now appear in the remediation plan.** They previously had no
+  action mapped, and because they carry no savings and no compliance cost they dropped out of
+  the plan entirely rather than showing up anywhere. On a 3,396-user reference audit this moves
+  the plan from 347 to 365 users covered, with the recoverable total unchanged to the cent --
+  they are a follow-up to re-check after 60 days, not a saving.
+
+- **Test coverage**: 3,683 → 3,706 Pester tests.
 
 ### v0.9.107 -- Assessments recognise the EEA and no-Teams spellings of a licence
 

@@ -355,10 +355,31 @@
         # at the top of Evaluate suppresses the dormant flow when 028 already fired.
         $hasSubTag = $false
 
+        # BF-005 (2026-08-14): this reset -- and every sub-tag branch below it -- sits
+        # OUTSIDE the if/else on $hasInteractiveActivity above, so it runs for interactive
+        # and truly-dormant accounts alike. All three branches gate on `-not
+        # $ctx.HasAnyActivity`, and HasAnyActivity (UserContext.psm1:613) sums
+        # Email/Teams/OneDrive/SharePoint totals plus the device-usage flags -- it never
+        # references TeamsMeetingsOrganized. PR #92 folded that signal into
+        # $hasInteractiveActivity (via Test-HasHumanTeamsSignal) but not into
+        # HasAnyActivity, so an account whose ONLY workload signal is an organized Teams
+        # meeting still reached these branches and collected a Tier-1 reclaim at its FULL
+        # annual licence cost -- on exactly the human-interaction evidence the guard above
+        # exists to respect. Worse, PR #111's Option A suppresses the STALE_SIGNIN hygiene
+        # card for that same "clearly active" account, so the full-cost automation card was
+        # the ONLY card it got.
+        #
+        # $hasInteractiveActivity is the right predicate (not HasAnyActivity): it is the
+        # union of the workload counters AND the human-Teams signal, so it closes the gap
+        # without weakening any existing gate. The SHARED_MBX_CANDIDATE branch further down
+        # already carries this same term in $sharedMbxShape -- these three were the omission.
+        $noHumanInteraction = (-not $ctx.HasAnyActivity) -and (-not $hasInteractiveActivity)
+
         # Workload-history evidence for the three sub-tag branches below (AUTOMATION_ACCOUNT
         # non-admin/pattern variants, DORMANT_ADMIN) -- all three fire only when
-        # -not HasAnyActivity (zero measured Email/Teams/OneDrive/SharePoint/app-usage in the
-        # report window), which is real evidence but invisible on the card: the reviewer has
+        # $noHumanInteraction (BF-005: zero measured Email/Teams/OneDrive/SharePoint/app-usage
+        # in the report window AND no organized-meeting/call/private-chat human signal),
+        # which is real evidence but invisible on the card: the reviewer has
         # no way to tell "this account has never once shown a human workload signal" (a
         # genuine automation/service account fingerprint) apart from "this is a real user who
         # went dormant N months ago" (e.g. an offboarded employee whose phone still silently
@@ -373,7 +394,7 @@
         # STALE_SIGNIN/this branch already guesses at from indirect signals, so let it fall
         # through to the base DORMANT rec below (dormancy is still real; the automation
         # label would be wrong) rather than firing this sub-tag.
-        if (-not $hasSubTag -and $ctx.HasRecentNonInteractive -and -not $ctx.HasAnyActivity -and -not $ctx.IsGuest -and $ctx.NiSignatureVerdict -ne 'UserDevice') {
+        if (-not $hasSubTag -and $ctx.HasRecentNonInteractive -and $noHumanInteraction -and -not $ctx.IsGuest -and $ctx.NiSignatureVerdict -ne 'UserDevice') {
             $hasSubTag = $true
             $daysNI = $ctx.DaysSinceNonInteractive
             $lastNI = $ctx.LastNonInteractiveSignIn
@@ -403,7 +424,7 @@
                 $rec2.Tier       = 1
             }
             $results.Add($rec2)
-        } elseif (-not $hasSubTag -and $isServiceAccountByPattern -and -not $ctx.HasAnyActivity -and $ctx.NiSignatureVerdict -ne 'UserDevice') {
+        } elseif (-not $hasSubTag -and $isServiceAccountByPattern -and $noHumanInteraction -and $ctx.NiSignatureVerdict -ne 'UserDevice') {
             $hasSubTag = $true
             $patternSignal = if ($ctx.AdminRoles -match 'Directory Synchronization Accounts') { "Directory Synchronization Accounts role" } else { "service account UPN pattern" }
             $rec2 = [Recommendation]::new()
@@ -415,7 +436,7 @@
             $rec2.Tier       = 1
             $rec2.Priority   = 38
             $results.Add($rec2)
-        } elseif (-not $hasSubTag -and $ctx.IsAdmin -and -not $ctx.HasAnyActivity -and -not $ctx.HasRecentNonInteractive) {
+        } elseif (-not $hasSubTag -and $ctx.IsAdmin -and $noHumanInteraction -and -not $ctx.HasRecentNonInteractive) {
             $hasSubTag = $true
             $adminDisplay = if ($ctx.AdminRolesDisplay) { " ($($ctx.AdminRolesDisplay))" } else { "" }
             # RC6 ord 19: DaysSinceSignIn is INTERACTIVE-only, and HasRecentNonInteractive is

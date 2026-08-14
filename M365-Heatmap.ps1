@@ -452,7 +452,12 @@ $tileDefs = @(
     [PSCustomObject]@{ Label='Unused Add-Ons';           Desc='No activation detected';          CatKey='^shelfware$';                     TagKey=@('INACTIVE_ADDON');         Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Copilot Reclaim';        Desc='Zero usage & zero readiness';      CatKey='^copilot.reclaim$';               TagKey=@('COPILOT_RECLAIM');        Color='#3ddad7'; Tier=1 }
     # COLD_STORAGE/BACKGROUND_SYNC keep 050's default category 'No Activity' -- tag-driven.
-    [PSCustomObject]@{ Label='Expensive Cold Storage'; Desc='Inactive account, data-heavy';            CatKey='';                          TagKey=@('COLD_STORAGE');           Color='#3ddad7'; Tier=1 }
+    # BF-033 (2026-08-14): Tier 2, in lockstep with 050-NoActivity's COLD_STORAGE rec. The
+    # tile's Tier drives both the scissors glyph in renderDashboard and which heading the
+    # Assessment Guide files it under -- and the Tier-1 heading reads "findings where the
+    # full license cost may be reclaimable", which is precisely what this savings-0 advisory
+    # card does NOT claim. Its money belongs to the sibling No Activity card.
+    [PSCustomObject]@{ Label='Expensive Cold Storage'; Desc='Inactive account, data-heavy';            CatKey='';                          TagKey=@('COLD_STORAGE');           Color='#3ddad7'; Tier=2 }
     [PSCustomObject]@{ Label='Background Sync Only';   Desc='Sync traffic, no user interaction';        CatKey='';                         TagKey=@('BACKGROUND_SYNC');        Color='#3ddad7'; Tier=1 }
 
     # ── Tier 2: Right-sizing (partial savings via downgrade/swap) ────────────

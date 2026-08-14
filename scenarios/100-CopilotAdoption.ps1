@@ -29,6 +29,24 @@
         # right-size alike), matching the flat idiom the majority of right-sizers already carry.
         $deferMoneyToRemoval = (Test-FullCostRemovalClaimed $priorResults) -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC')
+        # BF-012 (2026-08-14): ONBOARDING_WATCH (030, PR #80) is the 30-59-day provisioning
+        # -lag band -- an explicit statement that this account's zero usage is EXPECTED and
+        # inconclusive, not evidence of shelfware. A 31-day hire was getting their Copilot
+        # add-on reclaimed at full annual cost on the very evidence 030 had just ruled out.
+        #
+        # It is a SEPARATE flag from $deferMoneyToRemoval on purpose (review follow-up).
+        # Every term in that flag names a claimant that ABSORBS the euros -- a Tier-1
+        # DORMANT/NO_ACTIVITY rec books the whole AnnualCost -- so suppressing the card
+        # entirely is right: the money is still in the report under another card.
+        # ONBOARDING_WATCH books Savings=0 and its text names no SKU, so folding it in
+        # deleted the finding outright and the at-risk add-on spend appeared nowhere at all.
+        # This is the repo's standard unconfirmed-premise shape instead (RC1/RC2, e.g. 215's
+        # Cloud-PC-dependency hedges and 095's activations-unavailable demote): keep the
+        # card, zero the Savings, demote to Review, and say why. Presence-based by
+        # necessity -- the watch card is always Savings=0, so a savings-aware term would be
+        # a permanent no-op.
+        $onboardingWatch = $priorResults.ContainsKey('ONBOARDING_WATCH')
+        $onboardingWatchNote = " This account is still inside its onboarding window, so the absence of activity is expected provisioning lag rather than evidence of an unused license -- no saving is claimed here. Re-check once the account passes 60 days."
         if (-not $tenant -or -not $tenant.SkuData) { return $null }
 
         $copilotProductivitySkus = $tenant.SkuData.CopilotProductivitySkus
@@ -178,7 +196,17 @@
                     if (-not $deferMoneyToRemoval) {
                         $rec = [Recommendation]::new()
                         $rec.Tag = 'COPILOT_RECLAIM'; $rec.Category = 'Copilot Reclaim'
-                        if ($copilotMeasured) {
+                        if ($onboardingWatch) {
+                            # BF-012: the finding stays VISIBLE (the add-on and its cost are
+                            # still named, so the at-risk spend is not lost from the
+                            # assessment) but claims nothing, because the zero-usage premise
+                            # is exactly what the onboarding-watch card already ruled
+                            # inconclusive. Covers the unmeasured leg too -- that one books
+                            # no money either way, so suppressing it would have removed a
+                            # card for no money reason at all.
+                            $rec.Text = "$copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo, $([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr) is assigned and no Copilot or M365 workload activity has been recorded yet.$onboardingWatchNote"
+                            $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                        } elseif ($copilotMeasured) {
                             $rec.Text = "$copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo) assigned but zero Copilot activity AND zero M365 workload activity. User shows no readiness for AI-assisted productivity. Reallocating to a more active user may be worth considering. Savings: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr)."
                             $rec.Savings = $copilotAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
                         } else {

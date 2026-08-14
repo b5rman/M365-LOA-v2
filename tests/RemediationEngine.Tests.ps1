@@ -710,7 +710,22 @@ Describe 'RemediationActions coverage lockstep' {
             # ROOM_EQUIPMENT (160, mixed room+non-room SKU) and BACKGROUND_SYNC (050, abandoned device).
             'ROOM_EQUIPMENT','BACKGROUND_SYNC',
             'COMPLIANCE_GAP','PIM_COMPLIANCE','CA_COMPLIANCE','MDO_COMPLIANCE','CA_MDO_COMBINED',
-            'RISK_CA_COMPLIANCE','INTUNE_ENROLLMENT_GAP','FRONTLINE_COMPLIANCE'
+            'RISK_CA_COMPLIANCE','INTUNE_ENROLLMENT_GAP','FRONTLINE_COMPLIANCE',
+            # BF-031 (2026-08-14): ONBOARDING_WATCH existed in TagDisplay.psm1 but had no
+            # action entry. Because it carries neither savings nor compliance cost, such a
+            # user did not even reach the Unplanned appendix -- they dropped out of the plan
+            # entirely. Verified on the 2026-07-30 reference run: Totals.UserCount 347 -> 365
+            # with the recoverable total unchanged to the cent. "Hygiene": true so it can
+            # never absorb the euros a co-fired paying action earned.
+            #
+            # COLD_STORAGE is deliberately NOT mapped (review finding, empirically verified):
+            # 050 always emits its NO_ACTIVITY rec before the COLD_STORAGE one, so 'All Tags'
+            # is always 'NO_ACTIVITY;COLD_STORAGE', and the single-claimant rule awards the
+            # row to the first mapped tag -- NO_ACTIVITY -- at every savings level. An entry
+            # here could never accumulate a user; it would be dead config carrying a
+            # permanent lockstep obligation. Surfacing the archive/migration work as its own
+            # item needs a separate lane, which is a design decision, not a bug fix.
+            'ONBOARDING_WATCH'
         )
         foreach ($t in $required) {
             $data.Actions.ContainsKey($t) | Should -BeTrue -Because "spec phase rules list $t"

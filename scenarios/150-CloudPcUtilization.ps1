@@ -29,6 +29,16 @@
         # idiom the majority of right-sizers already carry.
         $deferMoneyToRemoval = (Test-FullCostRemovalClaimed $priorResults) -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC')
+        # BF-012 (2026-08-14): twin of 100-CopilotAdoption's own flag -- see its comment for
+        # the full rationale. ONBOARDING_WATCH marks a 30-59-day-old account whose zero usage
+        # is expected provisioning lag; without this, a new hire whose Cloud PC has simply not
+        # been connected to yet was booked as a full-cost reclaim. Deliberately a SEPARATE
+        # flag: the $deferMoneyToRemoval terms all name a claimant that absorbs the euros, so
+        # suppressing the card is right there; the watch card absorbs nothing, so suppressing
+        # here would delete the finding and the at-risk spend would appear nowhere. Hedge
+        # instead (RC1/RC2 shape). Presence-based -- the watch card is always Savings=0.
+        $onboardingWatch = $priorResults.ContainsKey('ONBOARDING_WATCH')
+        $onboardingWatchNote = " This account is still inside its onboarding window, so the absence of Cloud PC connections is expected provisioning lag rather than evidence of an unused license -- no saving is claimed here. Re-check once the account passes 60 days."
 
         # Detect ALL Cloud PC SKUs (not just Enterprise)
         $userCpcSkus = @($ctx.SkuList | ForEach-Object { $_ -replace '[\u200B\uFEFF]', '' } | Where-Object { $_ -match '^(CPC_|Windows_365_)' })
@@ -90,6 +100,13 @@
         # when a full-cost removal already claimed this account (see $deferMoneyToRemoval
         # above); CPC_PREREQUISITE and DATA_GAP above are NOT gated on this flag.
         if ($cloudPcUsageLoaded -and -not $cpcRecentConnection -and -not $deferMoneyToRemoval) {
+            # BF-012: mark where this block's recs start so the onboarding-watch hedge below
+            # can neutralise ALL of them uniformly. Done as a post-pass over the block's own
+            # output rather than a fourth copy of the hedge inside each branch: the block has
+            # three money-bearing emission points today (the low-usage downsize, the
+            # zero-hours arm, and the no-usage-row arm), and a per-branch edit would leave any
+            # future fourth branch silently un-hedged.
+            $cpcRecStartIndex = $results.Count
             [decimal]$cpcMonthlyCost = 0
             foreach ($csku in $userCpcSkus) { $cpcMonthlyCost += Get-SkuMonthlyPrice $csku }
             $cpcAnnualCost = [math]::Round($cpcMonthlyCost * 12, 2)
@@ -202,6 +219,18 @@
                     $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) is provisioned but no connection data was returned for this user, and $cpcActivityClaim.$cpcActivityStr Consider whether the Cloud PC assignment is still needed. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))."
                 }
                 $results.Add($rec)
+            }
+
+            # BF-012: the account is still inside its onboarding window, so every figure this
+            # block just produced rests on a premise 030 already ruled inconclusive. Keep the
+            # cards -- the Cloud PC and its cost stay named, so the at-risk spend remains
+            # visible in the assessment -- but claim nothing and say why.
+            if ($onboardingWatch) {
+                for ($i = $cpcRecStartIndex; $i -lt $results.Count; $i++) {
+                    $results[$i].Savings    = 0
+                    $results[$i].Confidence = 'Review'
+                    $results[$i].Text      += $onboardingWatchNote
+                }
             }
         }
 
