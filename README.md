@@ -643,7 +643,7 @@ Teams Rooms licences deliberately stay outside the shared-mailbox assessment: th
 Exchange, but a meeting-room device is covered by the room and resource assessment, where
 "convert to a free shared mailbox" is not the right advice.
 
-- **Test coverage**: 3,667 → 3,682 Pester tests.
+- **Test coverage**: 3,667 → 3,683 Pester tests.
 
 ### v0.9.106 -- One licence, one saving: three more places where the same SKU was counted twice
 

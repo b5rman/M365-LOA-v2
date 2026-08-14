@@ -29249,3 +29249,47 @@ Describe 'SKU-alias resolution -- BF-013: 020 Exchange-bearing gate' {
         }
     }
 }
+
+Describe 'SKU-alias resolution -- BF-013: F1 variants track their canonical base (cubic r1, declined)' {
+    BeforeAll {
+        $script:b4f1s020 = $script:allScenarios | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+        $script:b4f1Tenant = New-TestTenantContext
+        function script:New-B4F1Ctx {
+            param([string[]]$Skus)
+            $c = New-BaseUserContext
+            $c.IsSharedMailbox = $true
+            $c.SkuList = $Skus
+            $c.AnnualCost = 32.76
+            $c.MailboxSizeMB = 500
+            $c.IsLitigationHold = $false
+            $c.HasArchiveMailbox = $false; $c.ArchiveStatus = 'None'
+            return $c
+        }
+    }
+
+    It 'Treats Microsoft_365_F1_EEA_(no_Teams) exactly like the canonical M365_F1' {
+        # cubic (PR #146, confidence 9) asked for M365_F1 to be EXCLUDED from this gate on
+        # the grounds that it carries no Exchange entitlement. Declined after checking the
+        # data, and pinned here so the decision is explicit rather than incidental:
+        #
+        #  1. The premise is contradicted by the repo's own data -- M365_F1's suiteIncludes
+        #     DOES contain EXCHANGEDESKLESS. (Its planCapabilities ExchangeTier says
+        #     CalendarOnly, which disagrees with that; the inconsistency is real and is
+        #     tracked separately, but it is a DATA question, not an alias-resolution one.)
+        #  2. The canonical M365_F1 ALREADY matched this regex before BF-013 -- the pattern
+        #     has always contained the 'M365_F' alternative. Excluding it now would change
+        #     long-standing behaviour well outside this batch's scope.
+        #  3. Both spellings are priced (2.73 and 2.27), so the gate opening is what lets 020
+        #     book a real reclaim. The advice is sound either way: a shared mailbox under
+        #     50 GB needs no licence at all, so an F1 on one is recoverable spend regardless
+        #     of whether F1 grants a mailbox. Excluding it would SUPPRESS a correct finding.
+        #  4. Making the EEA variant behave differently from the base it aliases to is the
+        #     precise inconsistency this whole batch exists to remove.
+        $canonical = @(Invoke-Scenarios -Scenarios @($script:b4f1s020) -Context (New-B4F1Ctx -Skus @('M365_F1')) -TenantContext $script:b4f1Tenant)
+        $variant   = @(Invoke-Scenarios -Scenarios @($script:b4f1s020) -Context (New-B4F1Ctx -Skus @('Microsoft_365_F1_EEA_(no_Teams)')) -TenantContext $script:b4f1Tenant)
+
+        $canonical.Count | Should -BeGreaterThan 0 -Because 'pre-existing behaviour: M365_F1 has always matched the M365_F alternative'
+        $variant.Count | Should -Be $canonical.Count -Because 'an alias variant must not be assessed differently from the base it resolves to'
+        $variant[0].Tag | Should -Be $canonical[0].Tag
+    }
+}
