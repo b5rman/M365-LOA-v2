@@ -447,7 +447,18 @@
                 $rec2.Text = "0 activity but significant data ($($coldDetails -join '; ')). Consider converting the mailbox to Shared or Inactive, migrating OneDrive content to a SharePoint Archive site, and removing the license.$coldNoteSuffix"
                 $rec2.Confidence = if ($coldNoteEligible) { 'Review' } else { 'High' }
             }
-            $rec2.Savings = 0; $rec2.Tier = 1
+            # BF-033 (2026-08-14): Tier 2, not Tier 1. This card deliberately books nothing
+            # (its money belongs to the sibling NO_ACTIVITY rec), but OutputWriter's D5 rule
+            # reads an exact-zero Tier-1 Savings as UNSET and falls back to the full
+            # AnnualCost -- then takes the MAX across Tier-1 recs and REPLACES the summed
+            # Tier<=2 total with it. So an advisory card could silently claim the whole
+            # licence AND wipe out a co-fired right-size figure while doing it. Today a
+            # sibling full-removal NO_ACTIVITY usually masks that (same figure either way),
+            # but the CPC/E3 right-size and hedged Review branches do not.
+            # Same reclassification RC1 ord 8 applied to 010's MDO-swap, RC5/PR #37 to 020's
+            # MDO-retain, PR #48 to 030's non-interactive branch and PR #80 to 040's
+            # MDO-covered leg. The finding itself is unchanged.
+            $rec2.Savings = 0; $rec2.Tier = 2
             $results.Add($rec2)
         }
 

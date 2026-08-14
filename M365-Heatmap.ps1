@@ -452,10 +452,19 @@ $tileDefs = @(
     [PSCustomObject]@{ Label='Unused Add-Ons';           Desc='No activation detected';          CatKey='^shelfware$';                     TagKey=@('INACTIVE_ADDON');         Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Copilot Reclaim';        Desc='Zero usage & zero readiness';      CatKey='^copilot.reclaim$';               TagKey=@('COPILOT_RECLAIM');        Color='#3ddad7'; Tier=1 }
     # COLD_STORAGE/BACKGROUND_SYNC keep 050's default category 'No Activity' -- tag-driven.
-    [PSCustomObject]@{ Label='Expensive Cold Storage'; Desc='Inactive account, data-heavy';            CatKey='';                          TagKey=@('COLD_STORAGE');           Color='#3ddad7'; Tier=1 }
+    # (COLD_STORAGE now lives in the Tier-2 section below -- see its own note there.)
     [PSCustomObject]@{ Label='Background Sync Only';   Desc='Sync traffic, no user interaction';        CatKey='';                         TagKey=@('BACKGROUND_SYNC');        Color='#3ddad7'; Tier=1 }
 
     # ── Tier 2: Right-sizing (partial savings via downgrade/swap) ────────────
+    # BF-033 (2026-08-14): moved here from the Tier-1 section, Tier 1 -> 2 in lockstep with
+    # 050-NoActivity's COLD_STORAGE rec, and recoloured to the Tier-2 gold. Tier drives the
+    # scissors glyph in renderDashboard and which heading the Assessment Guide files the
+    # category under; Color is what the tile card actually renders with, so leaving the
+    # Tier-1 teal would have shown a Tier-1 card declaring Tier 2 (cubic review). The Tier-1
+    # heading reads "findings where the full license cost may be reclaimable", which is
+    # precisely what this savings-0 advisory card does NOT claim -- its money belongs to the
+    # sibling No Activity card.
+    [PSCustomObject]@{ Label='Expensive Cold Storage'; Desc='Inactive account, data-heavy';            CatKey='';                          TagKey=@('COLD_STORAGE');           Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Duplicate Coverage';     Desc='Standalone covered by suite';      CatKey='^duplicate.coverage$';             TagKey=@('DUPLICATE');              Color='#ffd166'; Tier=2 }
     # DUPLICATE_REVIEW keeps 070's default category 'Duplicate Coverage' -- tag-driven.
     [PSCustomObject]@{ Label='Duplicate Review';       Desc='Possible duplicate, needs review'; CatKey='';                                 TagKey=@('DUPLICATE_REVIEW','DUPLICATE_NOTE'); Color='#ffd166'; Tier=2 }

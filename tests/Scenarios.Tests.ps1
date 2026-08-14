@@ -5912,7 +5912,11 @@ Describe 'Scenario evaluation -- 050-NoActivity extended' {
         $cold = $results | Where-Object { $_.Tag -eq 'COLD_STORAGE' }
         $cold | Should -Not -BeNullOrEmpty
         $cold.Savings | Should -Be 0
-        $cold.Tier | Should -Be 1
+        # BF-033 (2026-08-14): 1 -> 2. An exact-zero Savings on a Tier-1 rec reads as UNSET
+        # to OutputWriter's D5 rule, which then falls back to the full AnnualCost and lets
+        # the MAX-over-Tier-1 replace the summed Tier<=2 total -- so this deliberately
+        # money-free card could claim the whole licence. Tier 2 keeps it out of that path.
+        $cold.Tier | Should -Be 2
     }
 
     # RC3 (litigation-hold guard, self-review correction): an earlier version of this fix
@@ -26327,7 +26331,11 @@ Describe 'Task C4 Part 2 -- "Current annual cost:" whole-account sites dropped; 
             $rec.Text | Should -Match '\(Mailbox: [\d.]+ GB\)\. This mailbox is on litigation hold'
             $rec.Text | Should -Not -Match '\.\.'
             $rec.Savings | Should -Be 0
-            $rec.Tier | Should -Be 1
+            # BF-033 (2026-08-14): 1 -> 2. This assertion is incidental to the text-trim
+            # this test guards -- it pins that the trim moved no money or tier. Tier 1 was
+            # itself the defect (an exact-zero Tier-1 Savings reads as UNSET to
+            # OutputWriter's D5 rule and falls back to the full AnnualCost).
+            $rec.Tier | Should -Be 2
             $rec.Confidence | Should -Be 'Review'
         }
 
@@ -26346,7 +26354,8 @@ Describe 'Task C4 Part 2 -- "Current annual cost:" whole-account sites dropped; 
             $rec.Text | Should -Match '\(Mailbox: [\d.]+ GB\)\. Consider converting the mailbox to Shared or Inactive'
             $rec.Text | Should -Not -Match '\.\.'
             $rec.Savings | Should -Be 0
-            $rec.Tier | Should -Be 1
+            # BF-033 (2026-08-14): 1 -> 2, see the litigation-hold twin above.
+            $rec.Tier | Should -Be 2
             $rec.Confidence | Should -Be 'High'
         }
     }
@@ -29302,5 +29311,752 @@ Describe 'SKU-alias resolution -- BF-013: F1 variants track their canonical base
         # future change makes 020 name the licence, this line is the one that will fail --
         # that is a deliberate wording decision to make, not a reason to weaken the pin above.
         @($variant | ForEach-Object { $_.Text }) | Should -Be @($canonical | ForEach-Object { $_.Text }) -Because '020 wording is SKU-agnostic today'
+    }
+}
+
+Describe 'Overstated money on live populations -- BF-003: 010 suite-bundled MDO skips the netted swap' {
+    BeforeAll {
+        $script:b5s010 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $script:b5Tenant010 = New-TestTenantContext
+        $script:b5Tenant010.ExoConnected = $true
+        $script:b5Tenant010.ExoDataPopulated = $true
+
+        # A disabled, converted shared mailbox in real (non-BuiltInProtection) MDO policy
+        # scope, comfortably under 50 GB and with no archive -- so the size and archive
+        # branches above the MDO branch never claim it. The ONLY variable across the tests
+        # below is whether the account's own suite already bundles MDO.
+        function script:New-B5MdoSharedCtx {
+            param([bool]$SuiteBundlesMdo)
+            $c = New-BaseUserContext
+            $c.IsAccountEnabled = $false
+            $c.IsSharedMailbox = $true
+            # MailboxType must be set: PR #123 made Test-ExoDataVerified per-user aware, so
+            # an account with mailbox evidence but no swept mailbox record reads as
+            # EXO-unverified and is claimed by the DISABLED_ACCOUNT_REVIEW branch long
+            # before the shared-mailbox chain. A real disabled shared mailbox always
+            # carries a type from the recipient sweep.
+            $c.MailboxType = 'SharedMailbox'
+            $c.AnnualCost = 400
+            $c.MailboxSizeMB = 5000
+            $c.ArchiveStatus = 'None'
+            $c.HasArchiveMailbox = $false
+            $c.IsLitigationHold = $false
+            $c.MdoCoverageNonBuiltIn = $true
+            $c.MdoSharedDomainOk = $true
+            $c.MdoPolicyCoverage = 'AntiPhish-1;SafeLinks-1'
+            $c.Capabilities = @{ DefenderForO365 = $SuiteBundlesMdo }
+            return $c
+        }
+    }
+
+    It 'A suite that already bundles MDO takes the netted Tier-2 swap, not the silent Tier-1 full-cost removal' {
+        # THE BUG (BF-003): the branch was gated on `-not $ctx.Capabilities.DefenderForO365`.
+        # Since the July 2026 packaging change put ATP_ENTERPRISE in every E3/E5 suiteIncludes,
+        # DefenderForO365 is true for most real disabled shared mailboxes -- so they FAILED
+        # this gate and fell through to the unconditional "shared mailboxes typically do not
+        # require a user license" branch: Tier 1, full AnnualCost, and no MDO caveat at all.
+        # The customer is told a mailbox in active Defender policy scope is free to unlicense.
+        #
+        # This is the same defect RC5/PR #37 removed from 020-SharedMailbox.ps1's
+        # byte-analogous MDO-retain branch. Whether MDO arrives via the suite or a standalone
+        # add-on changes nothing about the finding: removing the licence removes the coverage
+        # either way, so a replacement still has to be priced. If anything the suite-bundled
+        # case is MORE certain, which is exactly what this file's own null-size disclosure
+        # comment (010:214-220) already argues for the identical clause.
+        $ctx = New-B5MdoSharedCtx -SuiteBundlesMdo $true
+        $rec = Invoke-Scenarios -Scenarios @($script:b5s010) -Context $ctx -TenantContext $script:b5Tenant010 |
+            Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' } | Select-Object -First 1
+
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tier | Should -Be 2 -Because 'the card tells the customer to BUY a standalone MDO P1 replacement, so it must stay out of OutputWriter''s Tier-1 full-cost override'
+        # 400 - (1.73 * 12 = 20.76) = 379.24
+        $rec.Savings | Should -Be ([decimal]379.24) -Because 'the MDO P1 replacement is netted out of the reclaim'
+        $rec.Text | Should -BeLike '*A license is needed to maintain this protection*'
+        $rec.Text | Should -Not -BeLike '*typically do not require a user license*' `
+            -Because 'the plain safe-removal wording contradicts the account''s live MDO coverage'
+    }
+
+    It 'Regression: a standalone-MDO holder (suite does not bundle it) keeps its existing netted swap byte-for-byte' {
+        $ctx = New-B5MdoSharedCtx -SuiteBundlesMdo $false
+        $rec = Invoke-Scenarios -Scenarios @($script:b5s010) -Context $ctx -TenantContext $script:b5Tenant010 |
+            Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' } | Select-Object -First 1
+
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tier | Should -Be 2
+        $rec.Savings | Should -Be ([decimal]379.24)
+        $rec.Text | Should -BeLike '*A license is needed to maintain this protection*'
+    }
+
+    It 'Regression: an account genuinely OUT of MDO scope still gets the plain Tier-1 safe-removal card' {
+        # The guard being removed is about WHERE MDO comes from, never about WHETHER the
+        # mailbox is covered -- an uncovered mailbox must keep its full-cost reclaim.
+        $ctx = New-B5MdoSharedCtx -SuiteBundlesMdo $true
+        $ctx.MdoCoverageNonBuiltIn = $false
+        $ctx.MdoPolicyCoverage = ''
+        $rec = Invoke-Scenarios -Scenarios @($script:b5s010) -Context $ctx -TenantContext $script:b5Tenant010 |
+            Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' } | Select-Object -First 1
+
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tier | Should -Be 1
+        $rec.Savings | Should -Be 400
+        $rec.Text | Should -BeLike '*typically do not require a user license*'
+    }
+
+    It 'Regression: MdoSharedDomainOk still gates the swap independently of the suite' {
+        # MdoSharedDomainOk false means the policy scope could not be attributed to this
+        # mailbox's domain -- the swap would be priced on an unproven premise.
+        $ctx = New-B5MdoSharedCtx -SuiteBundlesMdo $true
+        $ctx.MdoSharedDomainOk = $false
+        $rec = Invoke-Scenarios -Scenarios @($script:b5s010) -Context $ctx -TenantContext $script:b5Tenant010 |
+            Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' } | Select-Object -First 1
+
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -BeLike '*A license is needed to maintain this protection*'
+    }
+}
+
+Describe 'Overstated money on live populations -- BF-005: 040 sub-tags fire after the $hasSubTag reset' {
+    BeforeAll {
+        $script:b5s040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:b5Tenant040 = New-TestTenantContext
+
+        # An account whose ONLY workload signal is an organized Teams meeting. This is the
+        # exact shape PR #92/#111 built Test-HasHumanTeamsSignal for: TeamsMeetingsOrganized
+        # is NOT one of TeamsTotal's summands, and HasAnyActivity (UserContext.psm1:613)
+        # does not reference it either -- so $hasInteractiveActivity is TRUE (a human
+        # organized a meeting) while HasAnyActivity is FALSE.
+        function script:New-B5MeetingOnlyCtx {
+            $c = New-BaseUserContext
+            $c.IsDormant = $true
+            $c.DaysSinceSignIn = 62
+            $c.AnnualCost = 100.00
+            $c.TeamsTotal = 0
+            $c.TeamsMeetingsOrganized = 2
+            $c.HasAnyActivity = $false
+            $c.NiSignatureVerdict = 'Automation'
+            $c.NiEvidence = ' Non-interactive sign-in log evidence.'
+            return $c
+        }
+    }
+
+    It 'NI-recency AUTOMATION_ACCOUNT does not fire on an account that organized a Teams meeting' {
+        # THE BUG (BF-005): $hasSubTag is reset to $false at 040:356, AFTER the
+        # interactive-activity branch closes -- so the three sub-tag branches below it run
+        # for interactive AND dormant users alike. All three key on `-not HasAnyActivity`,
+        # which never sees TeamsMeetingsOrganized. A real employee who organizes meetings
+        # but whose sign-in log looks like automation (BYOD / unregistered device -- the
+        # precise false positive Test-HasHumanTeamsSignal was written to stop) therefore
+        # still collected a Tier-1 AUTOMATION_ACCOUNT at their FULL annual licence cost.
+        #
+        # Worse, PR #111's Option A suppresses the STALE_SIGNIN hygiene card for exactly
+        # this "clearly active" account -- so the full-cost automation card was not merely
+        # co-fired alongside a correct one, it was the ONLY card the user got.
+        $ctx = New-B5MeetingOnlyCtx
+        $ctx.HasRecentNonInteractive = $true
+
+        $results = Invoke-Scenarios -Scenarios @($script:b5s040) -Context $ctx -TenantContext $script:b5Tenant040
+        @($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 0 `
+            -Because 'an organized meeting is direct evidence of live human interaction'
+        @($results | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0 `
+            -Because 'no branch may book a reclaim against a human-signal account'
+    }
+
+    It 'Pattern-matched AUTOMATION_ACCOUNT does not fire on an account that organized a Teams meeting' {
+        # Branch 2 (040:406) keys on a service-account UPN pattern. A shared team address
+        # that a person genuinely uses to organize meetings matches the pattern and, before
+        # the fix, was reclaimed at full cost on that name alone.
+        $ctx = New-B5MeetingOnlyCtx
+        $ctx.UPN = 'svc_reporting@contoso.com'
+
+        $results = Invoke-Scenarios -Scenarios @($script:b5s040) -Context $ctx -TenantContext $script:b5Tenant040
+        @($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count | Should -Be 0
+        @($results | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
+    }
+
+    It 'DORMANT_ADMIN does not fire on an admin account that organized a Teams meeting' {
+        # Branch 3 (040:418) books Tier-1 full AnnualCost for an admin with no activity and
+        # no recent NI sign-in. An admin who organizes meetings is not silent.
+        $ctx = New-B5MeetingOnlyCtx
+        $ctx.IsAdmin = $true
+        $ctx.AdminRoles = 'Global Reader'
+        $ctx.AdminRolesDisplay = 'Global Reader'
+        $ctx.HasRecentNonInteractive = $false
+
+        $results = Invoke-Scenarios -Scenarios @($script:b5s040) -Context $ctx -TenantContext $script:b5Tenant040
+        @($results | Where-Object { $_.Tag -eq 'DORMANT_ADMIN' }).Count | Should -Be 0
+        @($results | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
+    }
+
+    It 'Regression: a genuinely silent account still gets its full-cost AUTOMATION_ACCOUNT reclaim' {
+        # The guard must key on the human signal, not merely on being dormant -- otherwise
+        # it would delete the real automation-account finding this scenario exists for.
+        $ctx = New-B5MeetingOnlyCtx
+        $ctx.TeamsMeetingsOrganized = 0
+        $ctx.HasRecentNonInteractive = $true
+
+        $results = Invoke-Scenarios -Scenarios @($script:b5s040) -Context $ctx -TenantContext $script:b5Tenant040
+        $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tier | Should -Be 1
+        $rec.Savings | Should -Be 100.00
+    }
+
+    It 'Regression: a silent ADMIN account still gets its full-cost DORMANT_ADMIN reclaim' {
+        $ctx = New-B5MeetingOnlyCtx
+        $ctx.TeamsMeetingsOrganized = 0
+        $ctx.IsAdmin = $true
+        $ctx.AdminRoles = 'Global Reader'
+        $ctx.AdminRolesDisplay = 'Global Reader'
+        $ctx.HasRecentNonInteractive = $false
+
+        $rec = Invoke-Scenarios -Scenarios @($script:b5s040) -Context $ctx -TenantContext $script:b5Tenant040 |
+            Where-Object { $_.Tag -eq 'DORMANT_ADMIN' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tier | Should -Be 1
+        $rec.Savings | Should -Be 100.00
+    }
+}
+
+Describe 'Overstated money on live populations -- BF-012: 100/150 money branches ignore ONBOARDING_WATCH' {
+    BeforeAll {
+        $script:b5s100 = $script:allScenarios | Where-Object { $_.Tag -eq 'COPILOT' }
+        $script:b5s150 = $script:allScenarios | Where-Object { $_.Tag -eq 'CLOUD_PC' }
+
+        # ONBOARDING_WATCH (030, PR #80) is ALWAYS Savings=0 by construction -- it is the
+        # 30-59-day provisioning-lag band, deliberately parked at Priority 9999 so it can
+        # never win the primary slot. That is precisely why the savings-aware
+        # Test-FullCostRemovalClaimed never counts it, and why the guard added here has to
+        # be PRESENCE-based: a savings-aware defer would be a permanent no-op for this tag.
+        # The stub therefore books zero, matching the real card.
+        function script:New-B5WatchStub {
+            $sb = {
+                param($ctx, $pr, $tenant)
+                $r = [Recommendation]::new()
+                $r.Tag = 'ONBOARDING_WATCH'; $r.Category = 'Onboarding Watch'
+                $r.Savings = 0; $r.Tier = 2; $r.Confidence = 'Review'; $r.Priority = 9999
+                return $r
+            }
+            return @{ Tag = 'ONBOARDING_WATCH'; Category = 'Onboarding Watch'; Tier = 2
+                      Confidence = 'Review'; Priority = 1; DependsOn = @(); Evaluate = $sb }
+        }
+
+        function script:New-B5Copilot100Ctx {
+            $c = New-BaseUserContext
+            $c.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+            $c.HasAnyActivity = $false
+            $c.CopilotUsage = $null
+            return $c
+        }
+
+        function script:New-B5Cpc150Fixture {
+            $c = New-BaseUserContext
+            $c.SkuList = @('SPE_E3', 'CPC_E_2C8GB128GB')
+            [void]$c.EffectiveSkuSet.Add('INTUNE_A')
+            [void]$c.EffectiveSkuSet.Add('AAD_PREMIUM')
+            $c.IsDormant = $true; $c.LastSignIn = ''; $c.DaysSinceSignIn = 60
+            $t = New-TestTenantContext
+            $t.CloudPcUsageLoaded = $true
+            $t.LkpCloudPcUsageHours = @{ ($c.UPN) = [decimal]0 }
+            $t.LkpCloudPcDaysSinceSignIn = @{ ($c.UPN) = 60 }
+            return @{ Ctx = $c; Tenant = $t }
+        }
+    }
+
+    It 'Control: 100 fires a money-bearing COPILOT_RECLAIM with no prior results' {
+        $fires = Invoke-Scenarios -Scenarios @($script:b5s100) -Context (New-B5Copilot100Ctx) -TenantContext (New-TestTenantContext)
+        $rec = $fires | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty -Because 'the deference test is only meaningful if 100 would otherwise book money'
+        $rec.Savings | Should -BeGreaterThan 0
+    }
+
+    It '100 books no COPILOT_RECLAIM money for an account still inside the onboarding watch band' {
+        # THE BUG (BF-012): a 31-day-old hire whose account is still provisioning gets
+        # ONBOARDING_WATCH from 030 -- an explicit statement that the zero usage is expected
+        # and inconclusive. 100 then read that same zero usage as proven shelfware and
+        # reclaimed the Copilot add-on at full annual cost, on evidence 030 had just ruled out.
+        # The card itself SURVIVES (review follow-up -- suppressing it entirely made the
+        # at-risk spend disappear from the assessment, since the watch tag absorbs no euros);
+        # what must be zero is the money. See the dedicated hedge tests further down.
+        $supp = Invoke-Scenarios -Scenarios @((New-B5WatchStub), $script:b5s100) `
+            -Context (New-B5Copilot100Ctx) -TenantContext (New-TestTenantContext)
+        @($supp | Where-Object { $_.Tag -ne 'ONBOARDING_WATCH' -and $_.Savings -gt 0 }).Count | Should -Be 0
+    }
+
+    It 'Control: 150 fires a money-bearing Cloud PC assessment with no prior results' {
+        $f = New-B5Cpc150Fixture
+        $fires = Invoke-Scenarios -Scenarios @($script:b5s150) -Context $f.Ctx -TenantContext $f.Tenant
+        @($fires | Where-Object { $_.Tag -in @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN', 'CPC_LOW_USAGE') }).Count |
+            Should -BeGreaterThan 0
+    }
+
+    It '150 books no Cloud PC money for an account still inside the onboarding watch band' {
+        # As with 100 above: the Cloud PC card survives so the at-risk spend stays visible,
+        # but it must claim nothing. The hedge's shape is pinned in its own test further down.
+        $f = New-B5Cpc150Fixture
+        $supp = Invoke-Scenarios -Scenarios @((New-B5WatchStub), $script:b5s150) -Context $f.Ctx -TenantContext $f.Tenant
+        @($supp | Where-Object { $_.Tag -ne 'ONBOARDING_WATCH' -and $_.Savings -gt 0 }).Count | Should -Be 0
+    }
+
+    It 'The watch-band guard does not suppress 100''s informational Copilot findings' {
+        # $deferMoneyToRemoval is applied ONLY at the money-bearing branches -- the same
+        # contract the NO_ACTIVITY/BACKGROUND_SYNC terms already carry. A prerequisite gap
+        # or an active-usage observation stays reachable, because neither claims a euro.
+        $ctx = New-B5Copilot100Ctx
+        $ctx.SkuList = @('Microsoft_365_Copilot')   # Copilot with no qualifying paid base
+        $ctx.AnnualCost = 360
+        $supp = Invoke-Scenarios -Scenarios @((New-B5WatchStub), $script:b5s100) -Context $ctx -TenantContext (New-TestTenantContext)
+        @($supp | Where-Object { $_.Tag -eq 'COPILOT_PREREQUISITE' }).Count | Should -Be 1 `
+            -Because 'a licensing-prerequisite gap is independent of onboarding age and books no savings'
+    }
+}
+
+Describe 'Overstated money on live populations -- BF-033: COLD_STORAGE Tier-1/Savings-0 landmine' {
+    BeforeAll {
+        $script:b5s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+    }
+
+    It 'COLD_STORAGE is Tier 2 so OutputWriter''s Tier-1 fallback cannot book the full licence cost' {
+        # THE BUG (BF-033): the rec sets Savings = 0 and Tier = 1. OutputWriter's D5 rule
+        # treats an exact-zero Tier-1 figure as UNSET and falls back to the full AnnualCost,
+        # then takes the MAX across Tier-1 recs and REPLACES the summed Tier<=2 total with it.
+        # So a card that deliberately books nothing could silently claim the entire licence
+        # -- and, being a MAX-replace, wipe out a co-fired right-size figure while doing it.
+        #
+        # Tier 2 is the established fix for exactly this shape: RC1 ord 8 applied it to
+        # 010's MDO-swap, RC5/PR #37 to 020's MDO-retain, PR #48 to 030's non-interactive
+        # branch, and PR #80 to 040's MDO-covered leg. The finding itself is unchanged --
+        # it is advisory, and its money belongs to the sibling NO_ACTIVITY rec.
+        $ctx = New-BaseUserContext
+        $ctx.HasAnyActivity = $false
+        $ctx.MailboxSizeMB = 20480          # 20 GB -- over the 10 GB cold-storage bar
+        $ctx.IsLitigationHold = $false
+        # ActiveUser is load-bearing for 050 (see CLAUDE.md's scenario-preview-fixture note):
+        # Invoke-Scenarios swallows an Evaluate exception, so omitting it renders as
+        # "the scenario did not fire" rather than an error.
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true; $tenant.ExoDataPopulated = $true
+
+        $rec = Invoke-Scenarios -Scenarios @($script:b5s050) -Context $ctx -TenantContext $tenant |
+            Where-Object { $_.Tag -eq 'COLD_STORAGE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0 -Because 'the finding is advisory -- the money belongs to the sibling NO_ACTIVITY rec'
+        $rec.Tier | Should -Be 2
+    }
+
+    It 'COLD_STORAGE stays Tier 2 on the litigation-hold branch too' {
+        $ctx = New-BaseUserContext
+        $ctx.HasAnyActivity = $false
+        $ctx.MailboxSizeMB = 20480
+        $ctx.IsLitigationHold = $true
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $tenant = New-TestTenantContext
+        $tenant.ExoConnected = $true; $tenant.ExoDataPopulated = $true
+
+        $rec = Invoke-Scenarios -Scenarios @($script:b5s050) -Context $ctx -TenantContext $tenant |
+            Where-Object { $_.Tag -eq 'COLD_STORAGE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Tier | Should -Be 2
+    }
+}
+
+Describe 'Batch-5 review follow-ups -- findings raised by the pre-PR adversarial review' {
+    BeforeAll {
+        $script:b5rs010 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $script:b5rs040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:b5rs100 = $script:allScenarios | Where-Object { $_.Tag -eq 'COPILOT' }
+        $script:b5rs150 = $script:allScenarios | Where-Object { $_.Tag -eq 'CLOUD_PC' }
+
+        function script:New-B5RWatchStub {
+            $sb = {
+                param($ctx, $pr, $tenant)
+                $r = [Recommendation]::new()
+                $r.Tag = 'ONBOARDING_WATCH'; $r.Category = 'Onboarding Watch'
+                $r.Savings = 0; $r.Tier = 2; $r.Confidence = 'Review'; $r.Priority = 9999
+                return $r
+            }
+            return @{ Tag = 'ONBOARDING_WATCH'; Category = 'Onboarding Watch'; Tier = 2
+                      Confidence = 'Review'; Priority = 1; DependsOn = @(); Evaluate = $sb }
+        }
+
+        # Local copy: the shared New-StubScenario lives in another Describe's BeforeAll and
+        # is not in scope here. Full-cost Tier-1 shape, matching a real DORMANT reclaim.
+        function script:New-B5RRemovalStub {
+            param([string]$Tag)
+            $sb = {
+                param($ctx, $pr, $tenant)
+                $r = [Recommendation]::new()
+                $r.Tag = $Tag; $r.Savings = 100; $r.Tier = 1; $r.Confidence = 'High'
+                return $r
+            }.GetNewClosure()
+            return @{ Tag = $Tag; Category = "Stub $Tag"; Tier = 1; Confidence = 'High'
+                      Priority = 1; DependsOn = @(); Evaluate = $sb }
+        }
+    }
+
+    Context 'BF-003: the re-routed population keeps the data-loss warning' {
+        It 'The MDO-swap card carries the data-backup note when the account still holds data' {
+            # Review finding (raised independently by two reviewers, with before/after
+            # evidence): dropping the DefenderForO365 clause moved "most real disabled shared
+            # mailboxes" from the fall-through branch -- which appends $dataBackupNote -- onto
+            # the MDO branch, which did not. That note is a Bruno requirement and carries the
+            # unlicensed-OneDrive retention fact (read-only at 60 days, archived at 93).
+            # The MDO branch IS removal advice (drop the licence, buy standalone MDO P1), so
+            # it starts exactly that clock. Without this the fix would have traded an
+            # overstated figure for a missing data-loss warning.
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxType = 'SharedMailbox'
+            $ctx.AnnualCost = 400
+            $ctx.MailboxSizeMB = 5000
+            $ctx.ODStorageMB = 12288
+            $ctx.ArchiveStatus = 'None'
+            $ctx.IsLitigationHold = $false
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoSharedDomainOk = $true
+            $ctx.MdoPolicyCoverage = 'AntiPhish-1'
+            $ctx.Capabilities = @{ DefenderForO365 = $true }
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $true; $tenant.ExoDataPopulated = $true
+
+            $rec = Invoke-Scenarios -Scenarios @($script:b5rs010) -Context $ctx -TenantContext $tenant |
+                Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -BeLike '*A license is needed to maintain this protection*' -Because 'this is still the MDO branch'
+            $rec.Text | Should -Match 'back(ing)? up' -Because 'replacing the licence with an add-on strips the OneDrive entitlement'
+            $rec.Text | Should -Match 'OneDrive data \(12 GB\)'
+            $rec.Text | Should -Match 'read-only'
+            # The MAILBOX half deliberately stays out: a shared mailbox under 50 GB keeps
+            # working with no licence at all, so warning about it here would be noise. This
+            # file's pre-existing "retain-only variants never get the note" tests pin that,
+            # and they still pass -- the fix is scoped to the genuinely at-risk store.
+            $rec.Text | Should -Not -Match 'mailbox: \d'
+        }
+
+        It 'The MDO-swap card stays note-free when there is no OneDrive data at risk' {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxType = 'SharedMailbox'
+            $ctx.AnnualCost = 400
+            $ctx.MailboxSizeMB = 5000
+            $ctx.ArchiveStatus = 'None'
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoSharedDomainOk = $true
+            $ctx.MdoPolicyCoverage = 'AntiPhish-1'
+            $ctx.Capabilities = @{ DefenderForO365 = $true }
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $true; $tenant.ExoDataPopulated = $true
+
+            $rec = Invoke-Scenarios -Scenarios @($script:b5rs010) -Context $ctx -TenantContext $tenant |
+                Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' } | Select-Object -First 1
+            $rec.Text | Should -Not -Match 'IMPORTANT'
+        }
+
+        It 'The MDO policy count excludes BuiltInProtection' {
+            # Microsoft's free preset creates no licensing dependency, so counting it inflates
+            # the number of policies the priced replacement is being sold to preserve. Every
+            # other consumer of MdoPolicyCoverage already filters it; this line was near-dormant
+            # until BF-003 made it the routine wording.
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxType = 'SharedMailbox'
+            $ctx.AnnualCost = 400
+            $ctx.MailboxSizeMB = 5000
+            $ctx.ArchiveStatus = 'None'
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoSharedDomainOk = $true
+            $ctx.MdoPolicyCoverage = 'BuiltInProtection;AntiPhish-1'
+            $ctx.Capabilities = @{ DefenderForO365 = $true }
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $true; $tenant.ExoDataPopulated = $true
+
+            $rec = Invoke-Scenarios -Scenarios @($script:b5rs010) -Context $ctx -TenantContext $tenant |
+                Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' } | Select-Object -First 1
+            $rec.Text | Should -BeLike '*protected by 1 Defender for Office 365 policy*'
+            $rec.Text | Should -Not -BeLike '*protected by 2 Defender*'
+        }
+    }
+
+    Context 'BF-005: the empty 040 result is intended, not accidental' {
+        It 'A meeting-organiser with recent non-interactive sign-in gets NO 040 card at all' {
+            # Review finding: the three BF-005 tests assert only that a tag is absent, which
+            # would pass vacuously on an empty result set. That IS the intended outcome here
+            # -- PR #111's Option A deliberately suppresses the STALE_SIGNIN hygiene card for
+            # a clearly-active account, and the pre-existing meetings-only test (no recent NI)
+            # already pins the same emptiness -- but it must be asserted explicitly so a
+            # future reader can tell design from accident.
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 62
+            $ctx.AnnualCost = 100.00
+            $ctx.TeamsTotal = 0
+            $ctx.TeamsMeetingsOrganized = 2
+            $ctx.HasAnyActivity = $false
+            $ctx.NiSignatureVerdict = 'Automation'
+            $ctx.NiEvidence = ' Non-interactive sign-in log evidence.'
+            $ctx.HasRecentNonInteractive = $true
+
+            $results = @(Invoke-Scenarios -Scenarios @($script:b5rs040) -Context $ctx -TenantContext (New-TestTenantContext))
+            $results.Count | Should -Be 0 -Because '040 has nothing to say about a clearly-active account: the dormancy reclaim is wrong, and Option A already suppresses the hygiene card'
+        }
+    }
+
+    Context 'BF-012: the onboarding-watch guard hedges the card instead of deleting it' {
+        It '100 keeps a COPILOT_RECLAIM card naming the add-on, at Savings 0 / Review' {
+            # Review finding: every other term in $deferMoneyToRemoval names a claimant that
+            # ABSORBS the euros (a Tier-1 DORMANT/NO_ACTIVITY books the whole AnnualCost), so
+            # suppressing the card there is right -- the money is still in the report under
+            # another card. ONBOARDING_WATCH books nothing and names no SKU, so folding it in
+            # deleted the finding outright and the at-risk add-on spend appeared NOWHERE.
+            # The repo's own unconfirmed-premise shape (RC1/RC2) is: keep the card, zero the
+            # savings, demote to Review, say why.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+            $ctx.HasAnyActivity = $false
+            $ctx.CopilotUsage = $null
+
+            $supp = Invoke-Scenarios -Scenarios @((New-B5RWatchStub), $script:b5rs100) -Context $ctx -TenantContext (New-TestTenantContext)
+            $rec = $supp | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty -Because 'the at-risk spend must stay visible in the assessment'
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Tier | Should -Be 2
+            $rec.Text | Should -BeLike '*Copilot*' -Because 'the card has to name the add-on it is about'
+            $rec.Text | Should -BeLike '*onboarding window*'
+            $rec.Text | Should -Not -BeLike '*no readiness for AI-assisted productivity*' -Because 'that verdict rests on the premise the onboarding card ruled inconclusive'
+        }
+
+        It '150 keeps its Cloud PC card naming the licence, at Savings 0 / Review' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C8GB128GB')
+            [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
+            [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
+            $ctx.IsDormant = $true; $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = 60
+            $tenant = New-TestTenantContext
+            $tenant.CloudPcUsageLoaded = $true
+            $tenant.LkpCloudPcUsageHours = @{ ($ctx.UPN) = [decimal]0 }
+            $tenant.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 60 }
+
+            $supp = Invoke-Scenarios -Scenarios @((New-B5RWatchStub), $script:b5rs150) -Context $ctx -TenantContext $tenant
+            $cpc = @($supp | Where-Object { $_.Tag -in @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN', 'CPC_LOW_USAGE') })
+            $cpc.Count | Should -BeGreaterThan 0 -Because 'the at-risk Cloud PC spend must stay visible'
+            foreach ($r in $cpc) {
+                $r.Savings | Should -Be 0
+                $r.Confidence | Should -Be 'Review'
+                $r.Text | Should -BeLike '*onboarding window*'
+            }
+        }
+
+        It 'A full-cost removal claimant still SUPPRESSES the card outright (the money moved, so the card would double-count)' {
+            # The two situations must stay distinguishable: a Tier-1 DORMANT absorbs the whole
+            # AnnualCost, so leaving a Copilot card behind would double-book. Only the
+            # watch band gets the hedge treatment.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+            $ctx.HasAnyActivity = $false
+            $ctx.CopilotUsage = $null
+
+            $supp = Invoke-Scenarios -Scenarios @((New-B5RRemovalStub 'DORMANT'), $script:b5rs100) -Context $ctx -TenantContext (New-TestTenantContext)
+            @($supp | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' }).Count | Should -Be 0
+        }
+    }
+}
+
+Describe 'PR #147 cubic round 1 -- four confirmed findings' {
+    BeforeAll {
+        $script:c1s010 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $script:c1s100 = $script:allScenarios | Where-Object { $_.Tag -eq 'COPILOT' }
+        $script:c1s150 = $script:allScenarios | Where-Object { $_.Tag -eq 'CLOUD_PC' }
+
+        function script:New-C1WatchStub {
+            $sb = {
+                param($ctx, $pr, $tenant)
+                $r = [Recommendation]::new()
+                $r.Tag = 'ONBOARDING_WATCH'; $r.Category = 'Onboarding Watch'
+                $r.Savings = 0; $r.Tier = 2; $r.Confidence = 'Review'; $r.Priority = 9999
+                return $r
+            }
+            return @{ Tag = 'ONBOARDING_WATCH'; Category = 'Onboarding Watch'; Tier = 2
+                      Confidence = 'Review'; Priority = 1; DependsOn = @(); Evaluate = $sb }
+        }
+    }
+
+    Context 'Finding 1: MDO coverage is joined with "; " so a bare -split on ";" leaves a leading space' {
+        It 'Excludes BuiltInProtection even when a real policy precedes it (production string shape)' {
+            # M365-LOA-v08.ps1 builds Coverage as `$srcs -join "; "` -- semicolon AND SPACE.
+            # `-split ';'` therefore yields ' BuiltInProtection' for any non-first token, and
+            # `-ne 'BuiltInProtection'` never matches it. The exclusion only ever worked when
+            # the preset happened to sort first, which is exactly what the original fixture
+            # for this used -- an unrealistic string that hid the bug.
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxType = 'SharedMailbox'
+            $ctx.AnnualCost = 400
+            $ctx.MailboxSizeMB = 5000
+            $ctx.ArchiveStatus = 'None'
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoSharedDomainOk = $true
+            $ctx.MdoPolicyCoverage = 'SafeLinks:Default; BuiltInProtection; AntiPhish:P1'
+            $ctx.Capabilities = @{ DefenderForO365 = $true }
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $true; $tenant.ExoDataPopulated = $true
+
+            $rec = Invoke-Scenarios -Scenarios @($script:c1s010) -Context $ctx -TenantContext $tenant |
+                Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' } | Select-Object -First 1
+            $rec.Text | Should -BeLike '*protected by 2 Defender for Office 365 policies*' `
+                -Because 'only SafeLinks and AntiPhish create a licensing dependency; the free preset does not'
+            $rec.Text | Should -Not -BeLike '*protected by 3 Defender*'
+        }
+
+        It 'DRIFT GUARD: no scenario filters BuiltInProtection off a bare -split on ";"' {
+            # The correct idiom (already used by 110-ComplianceGaps and Helpers) splits on
+            # ';\s*' AND trims. Ten sites carried the broken bare form; this guard stops an
+            # eleventh appearing. Deliberately a source scan: the bug is invisible to any
+            # test whose fixture puts BuiltInProtection first.
+            $files = @(Get-ChildItem $script:scenarioDir -Filter '*.ps1')
+            # Non-vacuity: $PSScriptRoot does NOT resolve inside a Pester It block, so an
+            # earlier draft of this guard scanned an empty directory and passed even with the
+            # bug deliberately reintroduced. Mutation-verified after adding this line.
+            $files.Count | Should -BeGreaterThan 50 -Because 'the guard must actually scan the scenario files'
+
+            $offenders = @()
+            foreach ($f in $files) {
+                $lines = Get-Content $f.FullName
+                for ($i = 0; $i -lt $lines.Count; $i++) {
+                    $l = $lines[$i]
+                    if ($l -match 'BuiltInProtection' -and $l -match "-split\s+';'" -and $l -notmatch '\.Trim\(\)') {
+                        $offenders += "$($f.Name):$($i + 1)"
+                    }
+                }
+            }
+            $offenders | Should -BeNullOrEmpty -Because "these sites only exclude BuiltInProtection when it sorts first: $($offenders -join ', ')"
+        }
+    }
+
+    Context 'Finding 2: AI_ADDON_OVERLAP also books money on the onboarding-window premise' {
+        function script:New-C1TpCtx {
+            $c = New-BaseUserContext
+            $c.SkuList = @('SPE_E3', 'Microsoft_365_Copilot', 'Microsoft_Teams_Premium')
+            $c.HasAnyActivity = $true          # workload-ready, so the reclaim branch is not the one under test
+            $c.EmailTotal = 40
+            $c.TeamsMeetingsOrganized = 0
+            $c.CopilotUsage = $null
+            return $c
+        }
+
+        It 'Control: AI_ADDON_OVERLAP books the full Teams Premium cost with no prior results' {
+            # No `if ($rec)` wrapper (cubic round 2): a conditional here would let the whole
+            # control pass vacuously the moment the branch stopped firing, which is exactly
+            # the premise the hedge test below depends on. Verified reachable --
+            # Microsoft_Teams_Premium is in SkuData.TeamsPremiumSkus and prices at 8.70/mo.
+            $rec = Invoke-Scenarios -Scenarios @($script:c1s100) -Context (New-C1TpCtx) -TenantContext (New-TestTenantContext) |
+                Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty -Because 'the hedge test below is only meaningful if this branch fires and books money'
+            $rec.Savings | Should -Be ([decimal]104.40) -Because '8.70/mo * 12'
+            $rec.Confidence | Should -Be 'High'
+        }
+
+        It 'Books no Teams Premium savings for an account still inside the onboarding window' {
+            # "Organized 0 meetings" is this branch's whole premise -- and for a 30-59-day
+            # account that is the same provisioning-lag signal 030 already ruled inconclusive.
+            # The BF-012 hedge covered COPILOT_RECLAIM but not this sibling money branch.
+            $supp = Invoke-Scenarios -Scenarios @((New-C1WatchStub), $script:c1s100) -Context (New-C1TpCtx) -TenantContext (New-TestTenantContext)
+            $rec = $supp | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' } | Select-Object -First 1
+            # Asserted, not conditional (cubic round 2): wrapping these in `if ($rec)` let the
+            # whole hedge -- Savings, Confidence and the wording -- silently no-op if the card
+            # ever stopped being emitted, which is precisely the failure the aggregate
+            # money-safety line below CANNOT distinguish from a correct hedge. Keeping the
+            # card is half the fix here, so its presence has to be asserted.
+            $rec | Should -Not -BeNullOrEmpty -Because 'the at-risk Teams Premium spend must stay visible, not be suppressed'
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -BeLike '*Teams Premium*' -Because 'the card has to name the add-on it is about'
+            $rec.Text | Should -BeLike '*onboarding window*'
+            $rec.Text | Should -Not -BeLike '*may be redundant*' -Because 'that verdict rests on the premise the onboarding card ruled inconclusive'
+            @($supp | Where-Object { $_.Tag -ne 'ONBOARDING_WATCH' -and $_.Savings -gt 0 }).Count | Should -Be 0
+        }
+    }
+
+    Context 'Finding 3: the Cloud PC hedge must not zero a MEASURED-usage downsize' {
+        function script:New-C1CpcCtx {
+            param([decimal]$Hours)
+            $c = New-BaseUserContext
+            $c.SkuList = @('SPE_E3', 'CPC_E_2C8GB128GB')
+            [void]$c.EffectiveSkuSet.Add('INTUNE_A')
+            [void]$c.EffectiveSkuSet.Add('AAD_PREMIUM')
+            $c.IsDormant = $false; $c.LastSignIn = '2025-01-01'; $c.DaysSinceSignIn = 5
+            $t = New-TestTenantContext
+            $t.CloudPcUsageLoaded = $true
+            $t.LkpCloudPcUsageHours = @{ ($c.UPN) = $Hours }
+            # 60, not a few days: a RECENT Cloud PC connection sets $cpcRecentConnection and
+            # skips the whole utilization block, so the branch under test never runs.
+            $t.LkpCloudPcDaysSinceSignIn = @{ ($c.UPN) = 60 }
+            return @{ Ctx = $c; Tenant = $t }
+        }
+
+        It 'A downsize resting on 5 measured connected hours keeps its saving inside the onboarding window' {
+            # The provisioning-lag premise simply does not apply here: the user demonstrably
+            # used the machine. Right-sizing it to a smaller configuration stays valid advice
+            # however new the account is, so zeroing it on onboarding grounds would be
+            # incoherent rather than conservative.
+            $f = New-C1CpcCtx -Hours ([decimal]5)
+            $solo = Invoke-Scenarios -Scenarios @($script:c1s150) -Context $f.Ctx -TenantContext $f.Tenant |
+                Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' } | Select-Object -First 1
+            $solo | Should -Not -BeNullOrEmpty -Because 'the test is only meaningful if the downsize branch fires'
+
+            $f2 = New-C1CpcCtx -Hours ([decimal]5)
+            $withWatch = Invoke-Scenarios -Scenarios @((New-C1WatchStub), $script:c1s150) -Context $f2.Ctx -TenantContext $f2.Tenant |
+                Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' } | Select-Object -First 1
+            $withWatch | Should -Not -BeNullOrEmpty
+            $withWatch.Savings | Should -Be $solo.Savings -Because 'measured usage is not provisioning lag'
+            $withWatch.Text | Should -Not -BeLike '*onboarding window*'
+        }
+
+        It 'A finding resting on ZERO measured hours is still hedged inside the onboarding window' {
+            $f = New-C1CpcCtx -Hours ([decimal]0)
+            $withWatch = Invoke-Scenarios -Scenarios @((New-C1WatchStub), $script:c1s150) -Context $f.Ctx -TenantContext $f.Tenant |
+                Where-Object { $_.Tag -in @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN', 'CPC_LOW_USAGE') }
+            @($withWatch).Count | Should -BeGreaterThan 0
+            foreach ($r in @($withWatch)) {
+                $r.Savings | Should -Be 0
+                $r.Text | Should -BeLike '*onboarding window*'
+            }
+        }
+    }
+
+    Context 'Finding 4: the Cold Storage tile renders with its declared tier' {
+        It 'Every Tier-2 tile uses the Tier-2 colour, and every Tier-1 tile the Tier-1 colour' {
+            # $def.Color is what the tile card actually renders with, so a Tier-2 tile left on
+            # the Tier-1 teal shows a Tier-1 card while declaring Tier 2 -- undercutting the
+            # exact distinction BF-033 exists to draw. #5b89b6 is the documented steel-blue
+            # exception for usage-observation/review tiles (see CLAUDE.md).
+            $src = Get-Content "$PSScriptRoot\..\M365-Heatmap.ps1"
+            $tileLines = $src | Where-Object { $_ -match "\[PSCustomObject\]@\{\s*Label=" -and $_ -match "Tier=\d" }
+            $tileLines.Count | Should -BeGreaterThan 20 -Because 'a vacuous pass would hide the drift this guards'
+
+            foreach ($l in $tileLines) {
+                $tier  = [regex]::Match($l, 'Tier=(\d)').Groups[1].Value
+                $color = [regex]::Match($l, "Color='(#[0-9a-f]{6})'").Groups[1].Value
+                $label = [regex]::Match($l, "Label='([^']+)'").Groups[1].Value
+                if ($tier -eq '1') {
+                    $color | Should -Be '#3ddad7' -Because "Tier-1 tile '$label' must use the Tier-1 colour"
+                } elseif ($tier -eq '2') {
+                    $color | Should -BeIn @('#ffd166', '#5b89b6') -Because "Tier-2 tile '$label' must use the Tier-2 colour (or the documented review steel-blue)"
+                }
+            }
+        }
+
+        It 'The Cold Storage tile is Tier 2 with the Tier-2 colour' {
+            $src = Get-Content "$PSScriptRoot\..\M365-Heatmap.ps1"
+            $line = $src | Where-Object { $_ -match "Label='Expensive Cold Storage'" } | Select-Object -First 1
+            $line | Should -Not -BeNullOrEmpty
+            $line | Should -Match 'Tier=2'
+            $line | Should -Match "Color='#ffd166'"
+        }
     }
 }

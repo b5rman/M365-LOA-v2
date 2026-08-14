@@ -46,6 +46,16 @@
                 $dataBackupNote = " IMPORTANT: this account has data ($($backupParts -join ', ')) -- back up or migrate this content before removing the license$odSuffix"
             }
         }
+        # BF-003 review follow-up: a licence-REPLACEMENT branch (swap the current suite for a
+        # standalone MDO P1 add-on) still strips the OneDrive entitlement, which starts
+        # Microsoft's unlicensed-OneDrive clock -- but it does NOT endanger a sub-50 GB shared
+        # mailbox, which keeps working with no licence at all. So that branch takes this
+        # OneDrive-only variant rather than $dataBackupNote: warning about a mailbox that is
+        # not at risk would be noise, and this file's "retain-only variants never get the
+        # note" tests deliberately pin its absence there.
+        $odOnlyBackupNote = if ($hasOdBackupData) {
+            " IMPORTANT: this account has OneDrive data ($([math]::Round($ctx.ODStorageMB / 1024, 1)) GB) -- back up or migrate this content before removing the license; $(Get-UnlicensedOneDriveRetentionFact)."
+        } else { "" }
         # INACTIVE_HOLD below deletes the account while a litigation hold is active --
         # the hold (155-UnlicensedData.ps1:83) protects the mailbox but NOT OneDrive, so
         # that branch gets this OneDrive-only variant instead of $dataBackupNote (which
@@ -222,7 +232,7 @@
             # alongside a real policy -- counted here as if it were licensable, matching
             # this file's own "Standard disabled account" branch's correct exclusion below.
             if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoSharedDomainOk -and $ctx.ArchiveStatus -ne 'Active') {
-                $mdoCount010 = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
+                $mdoCount010 = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_.Trim() -and $_.Trim() -ne 'BuiltInProtection' }).Count
                 [void]$blockers010.Add("this mailbox is also covered by $mdoCount010 Defender for Office 365 $(if ($mdoCount010 -eq 1) { 'policy' } else { 'policies' }) -- if size is confirmed under 50 GB, a standalone Defender for Office 365 P1 add-on is still needed to keep that protection")
             }
             $blockerNote010 = if ($blockers010.Count -gt 0) { " Note: $($blockers010 -join '; ')." } else { "" }
@@ -271,13 +281,48 @@
         }
 
         # Disabled shared mailbox with MDO coverage
-        if ($ctx.IsSharedMailbox -and $ctx.MdoCoverageNonBuiltIn -and -not $ctx.Capabilities.DefenderForO365 -and $ctx.MdoSharedDomainOk) {
+        #
+        # BF-003 (2026-08-14): the gate used to also require `-not
+        # $ctx.Capabilities.DefenderForO365`, i.e. it only fired when MDO came from a
+        # STANDALONE add-on. Since the July 2026 packaging change put ATP_ENTERPRISE in
+        # every E3/E5 suiteIncludes, DefenderForO365 is true for most real disabled shared
+        # mailboxes -- so they failed this gate and fell straight through to the
+        # unconditional "shared mailboxes typically do not require a user license" branch
+        # below: Tier 1, FULL AnnualCost, and no MDO caveat anywhere on the card. The
+        # customer was told a mailbox in active Defender policy scope was free to unlicense.
+        #
+        # Where the coverage comes from does not change the finding: removing the licence
+        # removes the protection either way, so the replacement still has to be priced. If
+        # anything the suite-bundled case is MORE certain, which is exactly the argument
+        # this file's own null-size disclosure comment above (see the cubic round-4 note)
+        # already makes about this identical clause. RC5/PR #37 removed the same clause
+        # from 020-SharedMailbox.ps1's byte-analogous MDO-retain branch; this is its twin.
+        if ($ctx.IsSharedMailbox -and $ctx.MdoCoverageNonBuiltIn -and $ctx.MdoSharedDomainOk) {
             $mdoP1Cost = Get-SkuMonthlyPrice "ATP_ENTERPRISE"
             $mdoP1Annual = [math]::Round($mdoP1Cost * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_SHARED_MAILBOX'
-            $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ }).Count
-            $rec.Text       = "Account is disabled and converted to a shared mailbox, protected by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }). A license is needed to maintain this protection. Consider replacing with a standalone Defender for Office 365 P1 add-on ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr).$($ctx.MdoUpnNote)"
+            # BF-003 review follow-up: exclude BuiltInProtection from the customer-visible
+            # count, matching every other consumer of this field (this file's own null-size
+            # branch and standard disabled-account branch, Helpers' Get-MdoDependencyFinding,
+            # and 110-ComplianceGaps per RC6 ord 40). Microsoft's free preset creates no
+            # licensing dependency, so counting it inflates the number of policies the priced
+            # replacement is being sold to preserve. The MdoCoverageNonBuiltIn gate only
+            # guarantees at least ONE real policy exists, not that every entry is real. This
+            # line was near-dormant before BF-003 -- the removed DefenderForO365 clause kept
+            # suite holders out of this branch -- so the fix makes it the routine wording.
+            $mdoCount = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_.Trim() -and $_.Trim() -ne 'BuiltInProtection' }).Count
+            # BF-003 review follow-up: $dataBackupNote is REQUIRED on removal advice for a
+            # disabled account (see this file's own note near the top -- it carries
+            # Get-UnlicensedOneDriveRetentionFact: unlicensed OneDrive goes read-only at 60
+            # days and is archived at 93). This branch IS removal advice -- it tells the
+            # customer to drop the current licence and buy a standalone MDO P1 -- which starts
+            # exactly that clock. Before BF-003 this population landed on the fall-through
+            # branch below, which appends the note; without this the fix would have silently
+            # traded an overstated figure for a missing data-loss warning. OneDrive-only
+            # variant here -- see $odOnlyBackupNote's own comment for why the mailbox half
+            # does not apply to a licence-replacement on a sub-50 GB shared mailbox.
+            $rec.Text       = "Account is disabled and converted to a shared mailbox, protected by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }). A license is needed to maintain this protection. Consider replacing with a standalone Defender for Office 365 P1 add-on ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr).$($ctx.MdoUpnNote)$odOnlyBackupNote"
             # NOTE: zero MUST be [decimal] -- a bare int 0 lets the .NET binder pick
             # Math.Max(int, int) and silently truncate the decimal result to a whole euro.
             $rec.Savings    = [math]::Max([decimal]0, $userAnnualCost - $mdoP1Annual)
@@ -317,7 +362,7 @@
                 [void]$compParts.Add("targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) (not enforced while sign-in is blocked -- review CA scope)")
             }
             if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage -and $ctx.MailboxType) {
-                $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
+                $mdoCount = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_.Trim() -and $_.Trim() -ne 'BuiltInProtection' }).Count
                 if ($mdoCount -gt 0) {
                     [void]$compParts.Add("mailbox covered by $mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) (active MDO protection -- inbound email flows regardless of sign-in state)")
                 }
