@@ -29290,6 +29290,17 @@ Describe 'SKU-alias resolution -- BF-013: F1 variants track their canonical base
 
         $canonical.Count | Should -BeGreaterThan 0 -Because 'pre-existing behaviour: M365_F1 has always matched the M365_F alternative'
         $variant.Count | Should -Be $canonical.Count -Because 'an alias variant must not be assessed differently from the base it resolves to'
-        $variant[0].Tag | Should -Be $canonical[0].Tag
+
+        # Compare the FULL result sets, not just the count and the first tag (cubic r2): the
+        # claim this test makes is equivalence, so a divergence in a later rec's tag, tier,
+        # confidence or savings has to fail it rather than slip through.
+        $shapeOf = { param($recs) @($recs | ForEach-Object { '{0}|{1}|{2}|{3}' -f $_.Tag, $_.Tier, $_.Confidence, $_.Savings }) }
+        (& $shapeOf $variant) | Should -Be (& $shapeOf $canonical)
+
+        # Text is asserted separately: 020's wording is driven entirely by mailbox size and
+        # cost and never names the held SKU today, so it is currently identical too. If a
+        # future change makes 020 name the licence, this line is the one that will fail --
+        # that is a deliberate wording decision to make, not a reason to weaken the pin above.
+        @($variant | ForEach-Object { $_.Text }) | Should -Be @($canonical | ForEach-Object { $_.Text }) -Because '020 wording is SKU-agnostic today'
     }
 }
