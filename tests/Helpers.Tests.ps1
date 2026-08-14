@@ -4388,6 +4388,36 @@ Describe 'Console progress policy -- the Graph SDK must not pin a banner to the 
     }
 
 Context 'Console noise: module imports must not print an "unapproved verbs" warning' {
+    BeforeAll {
+        # SINGLE definition of the matcher, used by BOTH the file scan below and the
+        # form-coverage test. The coverage test previously carried its own copy, which would
+        # have let the real guard drift while the copy kept passing -- a coverage claim has to
+        # be tied to the code that actually runs.
+        # Returns $true when $Cmd is a repo-module import MISSING -DisableNameChecking.
+        $script:importNeedsSwitch = {
+            param($Cmd, $FileAst)
+            $isRepo = $Cmd.Extent.Text -match '\.psm1'
+            $hasSwitch = @($Cmd.CommandElements | Where-Object {
+                $_ -is [System.Management.Automation.Language.CommandParameterAst] -and
+                $_.ParameterName -eq 'DisableNameChecking'
+            }).Count -gt 0
+            # Splat: the extent is only `Import-Module @vars`, so both the path and the switch
+            # live in the hashtable assignment. Resolve it back by variable name.
+            foreach ($sp in @($Cmd.CommandElements | Where-Object {
+                    $_ -is [System.Management.Automation.Language.VariableExpressionAst] -and $_.Splatted })) {
+                $nm = $sp.VariablePath.UserPath
+                foreach ($a in $FileAst.FindAll({ param($n)
+                        $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+                        $n.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+                        $n.Left.VariablePath.UserPath -eq $nm }, $true)) {
+                    if ($a.Extent.Text -match '\.psm1') { $isRepo = $true }
+                    if ($a.Extent.Text -match 'DisableNameChecking') { $hasSwitch = $true }
+                }
+            }
+            return ($isRepo -and -not $hasSwitch)
+        }
+    }
+
     # Helpers exports Download-GraphReport / Download-GraphReportNoPeriod, and "Download" is
     # not one of PowerShell's approved verbs. Importing without -DisableNameChecking prints a
     # five-line warning. The orchestrator always passed the switch; two Stage-6
@@ -4410,16 +4440,22 @@ Context 'Console noise: module imports must not print an "unapproved verbs" warn
         # The AST sees one CommandAst per statement regardless of how it is laid out, and
         # exposes the parameter names directly, so none of those forms can hide.
         #
-        # Known limit, stated rather than papered over: an import whose path is only known at
-        # runtime (`Import-Module $mod`) cannot be classified statically, so it is NOT flagged.
-        # A first draft did flag those on the reasoning that a repo import was likelier than a
-        # third-party one here -- running it disproved that immediately: both dynamic imports
-        # in the repo are third-party (Connection.psm1's required-module loop, and its
-        # ExchangeOnlineManagement version pin), whose verbs we do not own. Flagging them would
-        # have forced -DisableNameChecking onto third-party imports to satisfy this test.
-        # Everything statically identifiable -- literal path, Join-Path, line continuation,
-        # splat with a literal -- is covered, because all of those keep '.psm1' in the
-        # statement's own extent.
+        # COVERED: literal path, Join-Path, line continuation (all keep '.psm1' in the
+        # command's own extent), and splatting -- `Import-Module @args` has only
+        # `Import-Module @args` in its extent, so the splatted hashtable is resolved back to
+        # its assignment and inspected there, including for a DisableNameChecking key.
+        #
+        # NOT COVERED, stated rather than papered over: an import whose path is only known at
+        # runtime (`Import-Module $mod`). A first draft flagged those on the reasoning that a
+        # repo import was likelier than a third-party one here -- running it disproved that
+        # immediately: both dynamic imports in the repo are third-party (Connection.psm1's
+        # required-module loop and its ExchangeOnlineManagement version pin), whose verbs we
+        # do not own, so flagging them would force the switch onto third-party imports purely
+        # to satisfy this test.
+        #
+        # An earlier revision of this comment claimed splat coverage it did not have (cubic).
+        # If a form is listed above, there is a case for it in the sibling
+        # "recognises every import form" test -- do not add a claim here without one.
         $offenders = @()
         foreach ($f in $files) {
             $parseErrors = $null
@@ -4433,19 +4469,53 @@ Context 'Console noise: module imports must not print an "unapproved verbs" warn
             }, $true)
 
             foreach ($cmd in $imports) {
-                # A repo-module import always names a .psm1 somewhere in its own extent,
-                # whatever the layout. Third-party imports (by module name or dynamic path)
-                # never do, so this single test both selects and excludes correctly.
-                if ($cmd.Extent.Text -notmatch '\.psm1') { continue }
-
-                $hasSwitch = @($cmd.CommandElements | Where-Object {
-                    $_ -is [System.Management.Automation.Language.CommandParameterAst] -and
-                    $_.ParameterName -eq 'DisableNameChecking'
-                }).Count -gt 0
-                if (-not $hasSwitch) { $offenders += "$($f.Name):$($cmd.Extent.StartLineNumber)" }
+                if (& $script:importNeedsSwitch $cmd $ast) {
+                    $offenders += "$($f.Name):$($cmd.Extent.StartLineNumber)"
+                }
             }
         }
         $offenders | Should -BeNullOrEmpty -Because "these imports print an unapproved-verbs warning during a run: $($offenders -join ', ')"
+    }
+
+    It 'The import-form matcher recognises every form the guard above claims to cover' {
+        # The guard above scans real files, so it can only ever prove that TODAY's imports are
+        # compliant -- it cannot show which forms it would CATCH. That gap is how an earlier
+        # revision came to claim splat coverage it did not have: a probe used a spaced literal
+        # and was labelled "splat-ish". These are synthetic sources exercising the matcher
+        # directly, one per claimed form, so the claim and the capability stay tied together.
+        $classify = {
+            param([string]$Source)
+            $errs = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseInput($Source, [ref]$null, [ref]$errs)
+            @($errs).Count | Should -Be 0 -Because 'the fixture itself must parse'
+            foreach ($cmd in $ast.FindAll({ param($n)
+                    $n -is [System.Management.Automation.Language.CommandAst] -and
+                    $n.GetCommandName() -eq 'Import-Module' }, $true)) {
+                if (& $script:importNeedsSwitch $cmd $ast) { return $true }
+            }
+            return $false
+        }
+
+        # Every form the comment claims -- each MUST be flagged when the switch is absent.
+        (& $classify 'Import-Module "$PSScriptRoot\modules\Helpers.psm1" -Force') |
+            Should -BeTrue -Because 'single-line literal'
+        (& $classify "Import-Module ``
+    `"`$PSScriptRoot\modules\Helpers.psm1`" -Force") |
+            Should -BeTrue -Because 'line continuation'
+        (& $classify "Import-Module (Join-Path `$PSScriptRoot 'modules\Helpers.psm1') -Force") |
+            Should -BeTrue -Because 'Join-Path'
+        (& $classify "`$a = @{ Name = `"`$PSScriptRoot\modules\Helpers.psm1`"; Force = `$true }`nImport-Module @a") |
+            Should -BeTrue -Because 'SPLAT -- the form the comment previously claimed without covering'
+
+        # Compliant and out-of-scope forms must NOT be flagged.
+        (& $classify 'Import-Module "$PSScriptRoot\modules\Helpers.psm1" -Force -DisableNameChecking') |
+            Should -BeFalse -Because 'the switch is present'
+        (& $classify "`$a = @{ Name = `"`$PSScriptRoot\modules\Helpers.psm1`"; DisableNameChecking = `$true }`nImport-Module @a") |
+            Should -BeFalse -Because 'splatted hashtable carries the switch'
+        (& $classify 'Import-Module ExchangeOnlineManagement -ErrorAction SilentlyContinue') |
+            Should -BeFalse -Because 'third-party by name'
+        (& $classify 'Import-Module $mod -ErrorAction Stop') |
+            Should -BeFalse -Because 'dynamic path -- documented as out of scope'
     }
 
     It 'The unapproved-verb exports this guards are still the known ones' {
