@@ -4350,9 +4350,16 @@ Describe 'Console progress policy -- the Graph SDK must not pin a banner to the 
                 -Because 'every exit path must restore, including a throw before the stage wrap'
 
             # ...and the try must open BEFORE the module imports, or the window reopens.
-            $tryIdx    = $src.IndexOf("`ntry {")
+            # Multiline ^ with \s* rather than IndexOf("`ntry {"): cubic raised this as a CRLF
+            # problem, which it is NOT -- the LF survives inside CRLF, so the substring still
+            # matches (verified against the real file converted to CRLF: index 8650, not -1).
+            # The real fragility the check surfaced is whitespace: `try  {` or `try{` both
+            # return -1 from the IndexOf form and would fail this assertion spuriously while
+            # the try/finally was perfectly correct. The regex is tolerant of both, and of
+            # either line ending.
+            $tryIdx    = [regex]::Match($src, '(?m)^try\s*\{').Index
             $importIdx = $src.IndexOf('Import-Module "$PSScriptRoot\modules\ScenarioEngine.psm1"')
-            $tryIdx    | Should -BeGreaterThan -1
+            [regex]::IsMatch($src, '(?m)^try\s*\{') | Should -BeTrue -Because 'the run must be wrapped'
             $importIdx | Should -BeGreaterThan $tryIdx -Because 'module imports must be inside the protected region'
         }
 
