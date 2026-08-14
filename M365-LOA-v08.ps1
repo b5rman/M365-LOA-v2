@@ -120,6 +120,24 @@ param(
 $script:_priorProgressPreference = if (Test-Path Variable:\global:ProgressPreference) { $global:ProgressPreference } else { $null }
 $global:ProgressPreference = 'SilentlyContinue'
 
+# Invoked from BOTH exit paths (cubic review): the very end of the script on success, and the
+# Stage 3-6 catch before its rethrow on failure -- so a terminating error cannot leave a
+# dot-sourcing session with progress switched off. It must run AFTER the last Graph call:
+# Restore-LOAPrivacySetting issues a PATCH during completion, and restoring the caller's
+# 'Continue' before it would let the SDK pin its banner one final time.
+# Best-effort by design -- a cosmetic console setting must never mask the run's outcome.
+# Restoring $null means the variable was never set, so remove it rather than writing a
+# literal $null back.
+$script:_restoreProgressPreference = {
+    try {
+        if ($null -eq $script:_priorProgressPreference) {
+            Remove-Variable -Name ProgressPreference -Scope Global -ErrorAction SilentlyContinue
+        } else {
+            $global:ProgressPreference = $script:_priorProgressPreference
+        }
+    } catch { }
+}
+
 # ==============================================================================
 # MODULE IMPORTS
 # ==============================================================================
@@ -876,25 +894,17 @@ if (Test-Path $remediationDocScript) {
         }
         $ConnectionState.PrivacyChanged = $false
     }
+    # Failure exit path for the progress preference (cubic review): the success restore at the
+    # very end of this file is unreachable once this rethrow unwinds the script, so without
+    # this a crash would leave a dot-sourcing session with progress switched off. Placed after
+    # the privacy restore above so it still follows the last Graph call on this path too.
+    & $script:_restoreProgressPreference
     throw
 }
 
 # ==============================================================================
 # COMPLETION
 # ==============================================================================
-# Restore the caller's progress preference. Only matters when this script was dot-sourced or
-# run inside an existing session -- under `pwsh -File` the process exits anyway. Best-effort
-# by design: a failure here must never mask the run's own outcome, and the console-progress
-# policy is cosmetic. Restoring $null means the variable was never set, so remove it rather
-# than writing a literal $null back.
-try {
-    if ($null -eq $script:_priorProgressPreference) {
-        Remove-Variable -Name ProgressPreference -Scope Global -ErrorAction SilentlyContinue
-    } else {
-        $global:ProgressPreference = $script:_priorProgressPreference
-    }
-} catch { }
-
 # Restore the tenant report privacy setting ONLY when -RestorePrivacySetting was
 # passed (the engagement's final run). Default is to LEAVE it lowered: engagements
 # run the LOA multiple times, and displayConcealedNames changes take time to
@@ -946,3 +956,10 @@ Write-Host "===========================================" -ForegroundColor DarkGr
 Write-Log "==========================================="
 Write-Log "Run complete: $($userRows.Count) users, $licensedCount licensed, savings=$([char]0x20AC)$([math]::Round($totalSavings, 2).ToString('N2'))"
 Write-Log "==========================================="
+
+# Success exit path for the progress preference (cubic review). Deliberately the LAST
+# statement in the file: it must follow every Graph call, including the completion-time
+# Restore-LOAPrivacySetting PATCH above, or the SDK gets one more chance to pin its banner.
+# The failure path is covered by the Stage 3-6 catch, which invokes this same block before
+# rethrowing.
+& $script:_restoreProgressPreference
