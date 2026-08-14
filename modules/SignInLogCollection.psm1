@@ -284,6 +284,13 @@ function Get-SignInGraphToken {
         more than one candidate to profile.
     #>
     param([Parameter(Mandatory)][string]$Uri)
+    # This is the ONE Graph call in this module that does not go through
+    # Invoke-GraphWithRetry, so it does not inherit that function's progress suppression --
+    # and its caller (Get-SignInLogData) deliberately sets 'Continue' for its own pacing bar,
+    # which this function would otherwise inherit and hand to the SDK. Without this line the
+    # SDK's never-completed banner pins to the console on every run with more than one
+    # candidate, i.e. the common path (cubic review of PR #148).
+    $ProgressPreference = 'SilentlyContinue'
     $resp = $null
     try {
         $resp = Invoke-MgGraphRequest -Method GET -Uri $Uri -OutputType HttpResponseMessage

@@ -4328,10 +4328,30 @@ Describe 'Console progress policy -- the Graph SDK must not pin a banner to the 
             $script:ppRoot = Split-Path $PSCommandPath -Parent | Split-Path -Parent
         }
 
-        It 'The orchestrator turns progress off at script scope' {
+        It 'The orchestrator turns progress off at GLOBAL scope, and restores it' {
+            # GLOBAL, not script: a module function resolves an unscoped preference variable
+            # through its module scope then the GLOBAL scope, never the caller's script scope.
+            # Script scope only appeared to work because for a `pwsh -File` entry script the
+            # script scope IS the global scope -- true of that invocation, not of script
+            # scope, so dot-sourcing would have silently brought the banner back.
             $src = Get-Content (Join-Path $script:ppRoot 'M365-LOA-v08.ps1') -Raw
-            $src | Should -Match "(?m)^\s*\`$ProgressPreference\s*=\s*'SilentlyContinue'" `
-                -Because 'without this the SDK banner is pinned for the whole run'
+            $src | Should -Match "\`$global:ProgressPreference\s*=\s*'SilentlyContinue'" `
+                -Because 'module functions read the global scope, not the caller''s'
+            $src | Should -Match '_priorProgressPreference' `
+                -Because 'a global assignment must not leak into a session that dot-sources this script'
+            $src | Should -Match 'Remove-Variable -Name ProgressPreference -Scope Global' `
+                -Because 'restoring a never-set variable means removing it, not writing $null back'
+        }
+
+        It 'The one Graph call that bypasses Invoke-GraphWithRetry suppresses progress itself' {
+            # Get-SignInGraphToken calls Invoke-MgGraphRequest directly, and its caller sets
+            # 'Continue' for the pacing bar -- so without its own assignment it hands the SDK
+            # a rendering preference on every run with more than one candidate.
+            $src = Get-Content (Join-Path $script:ppRoot 'modules/SignInLogCollection.psm1') -Raw
+            $fn = [regex]::Match($src, '(?s)function Get-SignInGraphToken\s*\{.*?\n\}')
+            $fn.Success | Should -BeTrue -Because 'the function must exist to be guarded'
+            $fn.Value | Should -Match "\`$ProgressPreference\s*=\s*'SilentlyContinue'"
+            $fn.Value | Should -Match 'Invoke-MgGraphRequest' -Because 'this guard is only needed because it calls Graph directly'
         }
 
         It 'Invoke-GraphWithRetry re-suppresses in its own function scope' {

@@ -93,13 +93,32 @@ param(
 # PowerShell's scoping makes that compose: an inner assignment shadows without disturbing the
 # caller (verified, not assumed).
 #
-# SCRIPT scope, deliberately not $global: -- verified that a script-scope preference IS
-# resolved by functions inside the imported .psm1 modules under this tool's documented
-# invocation (`pwsh -File M365-LOA-v08.ps1`), which is the case that matters. $global: would
-# work too but leaks the setting into an interactive session that dot-sources or invokes this
-# script. Invoke-GraphWithRetry additionally sets it in its OWN function scope, so the ~40
-# call sites that route through it stay silenced regardless of how this script was entered.
-$ProgressPreference = 'SilentlyContinue'
+# GLOBAL scope, with the previous value restored at COMPLETION.
+#
+# An earlier revision used script scope, on the strength of a probe showing module functions
+# picking it up. That probe was right about the OUTCOME and wrong about the MECHANISM (cubic
+# review): a module function resolves an unscoped preference variable through its own module
+# scope and then the GLOBAL scope -- never the caller's script scope. It appeared to work only
+# because, for a `pwsh -File` entry script, the script scope IS the global scope (verified:
+# `$script:ProgressPreference -eq $global:ProgressPreference` is $true there). That is a
+# property of the invocation, not of script scope, so dot-sourcing this file or running it
+# from an existing session would silently bring the banner back.
+#
+# The distinction matters because layer 3 (Invoke-GraphWithRetry) covers only the ~40 call
+# sites routed through it -- SkuInventory, EntraCollection, ComplianceCollection, Connection
+# and GraphCollection all call Graph cmdlets directly -- so this assignment does most of the
+# work and cannot be the fragile one.
+#
+# $global: does leak into a session that dot-sources this script, hence the restore at the
+# end of this file. $null is a meaningful prior value (never set), so it is captured as-is
+# and removed rather than written back on restore.
+#
+# NOTE for future editors: OrchestratorGuards.Tests.ps1 locates the final section of this
+# file with a plain IndexOf on its banner text, so a comment line up here that begins with
+# that banner silently re-points four source-shape assertions at the wrong region. Drafting
+# this note is exactly how that happened. Keep such references mid-sentence, as above.
+$script:_priorProgressPreference = if (Test-Path Variable:\global:ProgressPreference) { $global:ProgressPreference } else { $null }
+$global:ProgressPreference = 'SilentlyContinue'
 
 # ==============================================================================
 # MODULE IMPORTS
@@ -863,6 +882,19 @@ if (Test-Path $remediationDocScript) {
 # ==============================================================================
 # COMPLETION
 # ==============================================================================
+# Restore the caller's progress preference. Only matters when this script was dot-sourced or
+# run inside an existing session -- under `pwsh -File` the process exits anyway. Best-effort
+# by design: a failure here must never mask the run's own outcome, and the console-progress
+# policy is cosmetic. Restoring $null means the variable was never set, so remove it rather
+# than writing a literal $null back.
+try {
+    if ($null -eq $script:_priorProgressPreference) {
+        Remove-Variable -Name ProgressPreference -Scope Global -ErrorAction SilentlyContinue
+    } else {
+        $global:ProgressPreference = $script:_priorProgressPreference
+    }
+} catch { }
+
 # Restore the tenant report privacy setting ONLY when -RestorePrivacySetting was
 # passed (the engagement's final run). Default is to LEAVE it lowered: engagements
 # run the LOA multiple times, and displayConcealedNames changes take time to
