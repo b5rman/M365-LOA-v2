@@ -85,7 +85,7 @@
         # as a remedy for a protection surface this account structurally can't use
         # (mirrors 010-DisabledAccount.ps1's identical mailbox-presence gate; issue #44).
         $mdoCount = if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage -and $ctx.MailboxType) {
-            @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
+            @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_.Trim() -and $_.Trim() -ne 'BuiltInProtection' }).Count
         } else { 0 }
         $scopeFragment = ''
         $pathFragment  = ''

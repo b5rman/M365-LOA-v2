@@ -232,7 +232,7 @@
             # alongside a real policy -- counted here as if it were licensable, matching
             # this file's own "Standard disabled account" branch's correct exclusion below.
             if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoSharedDomainOk -and $ctx.ArchiveStatus -ne 'Active') {
-                $mdoCount010 = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
+                $mdoCount010 = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_.Trim() -and $_.Trim() -ne 'BuiltInProtection' }).Count
                 [void]$blockers010.Add("this mailbox is also covered by $mdoCount010 Defender for Office 365 $(if ($mdoCount010 -eq 1) { 'policy' } else { 'policies' }) -- if size is confirmed under 50 GB, a standalone Defender for Office 365 P1 add-on is still needed to keep that protection")
             }
             $blockerNote010 = if ($blockers010.Count -gt 0) { " Note: $($blockers010 -join '; ')." } else { "" }
@@ -311,7 +311,7 @@
             # guarantees at least ONE real policy exists, not that every entry is real. This
             # line was near-dormant before BF-003 -- the removed DefenderForO365 clause kept
             # suite holders out of this branch -- so the fix makes it the routine wording.
-            $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
+            $mdoCount = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_.Trim() -and $_.Trim() -ne 'BuiltInProtection' }).Count
             # BF-003 review follow-up: $dataBackupNote is REQUIRED on removal advice for a
             # disabled account (see this file's own note near the top -- it carries
             # Get-UnlicensedOneDriveRetentionFact: unlicensed OneDrive goes read-only at 60
@@ -362,7 +362,7 @@
                 [void]$compParts.Add("targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) (not enforced while sign-in is blocked -- review CA scope)")
             }
             if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage -and $ctx.MailboxType) {
-                $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
+                $mdoCount = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_.Trim() -and $_.Trim() -ne 'BuiltInProtection' }).Count
                 if ($mdoCount -gt 0) {
                     [void]$compParts.Add("mailbox covered by $mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) (active MDO protection -- inbound email flows regardless of sign-in state)")
                 }

@@ -29865,3 +29865,186 @@ Describe 'Batch-5 review follow-ups -- findings raised by the pre-PR adversarial
         }
     }
 }
+
+Describe 'PR #147 cubic round 1 -- four confirmed findings' {
+    BeforeAll {
+        $script:c1s010 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $script:c1s100 = $script:allScenarios | Where-Object { $_.Tag -eq 'COPILOT' }
+        $script:c1s150 = $script:allScenarios | Where-Object { $_.Tag -eq 'CLOUD_PC' }
+
+        function script:New-C1WatchStub {
+            $sb = {
+                param($ctx, $pr, $tenant)
+                $r = [Recommendation]::new()
+                $r.Tag = 'ONBOARDING_WATCH'; $r.Category = 'Onboarding Watch'
+                $r.Savings = 0; $r.Tier = 2; $r.Confidence = 'Review'; $r.Priority = 9999
+                return $r
+            }
+            return @{ Tag = 'ONBOARDING_WATCH'; Category = 'Onboarding Watch'; Tier = 2
+                      Confidence = 'Review'; Priority = 1; DependsOn = @(); Evaluate = $sb }
+        }
+    }
+
+    Context 'Finding 1: MDO coverage is joined with "; " so a bare -split on ";" leaves a leading space' {
+        It 'Excludes BuiltInProtection even when a real policy precedes it (production string shape)' {
+            # M365-LOA-v08.ps1 builds Coverage as `$srcs -join "; "` -- semicolon AND SPACE.
+            # `-split ';'` therefore yields ' BuiltInProtection' for any non-first token, and
+            # `-ne 'BuiltInProtection'` never matches it. The exclusion only ever worked when
+            # the preset happened to sort first, which is exactly what the original fixture
+            # for this used -- an unrealistic string that hid the bug.
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxType = 'SharedMailbox'
+            $ctx.AnnualCost = 400
+            $ctx.MailboxSizeMB = 5000
+            $ctx.ArchiveStatus = 'None'
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoSharedDomainOk = $true
+            $ctx.MdoPolicyCoverage = 'SafeLinks:Default; BuiltInProtection; AntiPhish:P1'
+            $ctx.Capabilities = @{ DefenderForO365 = $true }
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $true; $tenant.ExoDataPopulated = $true
+
+            $rec = Invoke-Scenarios -Scenarios @($script:c1s010) -Context $ctx -TenantContext $tenant |
+                Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' } | Select-Object -First 1
+            $rec.Text | Should -BeLike '*protected by 2 Defender for Office 365 policies*' `
+                -Because 'only SafeLinks and AntiPhish create a licensing dependency; the free preset does not'
+            $rec.Text | Should -Not -BeLike '*protected by 3 Defender*'
+        }
+
+        It 'DRIFT GUARD: no scenario filters BuiltInProtection off a bare -split on ";"' {
+            # The correct idiom (already used by 110-ComplianceGaps and Helpers) splits on
+            # ';\s*' AND trims. Ten sites carried the broken bare form; this guard stops an
+            # eleventh appearing. Deliberately a source scan: the bug is invisible to any
+            # test whose fixture puts BuiltInProtection first.
+            $files = @(Get-ChildItem $script:scenarioDir -Filter '*.ps1')
+            # Non-vacuity: $PSScriptRoot does NOT resolve inside a Pester It block, so an
+            # earlier draft of this guard scanned an empty directory and passed even with the
+            # bug deliberately reintroduced. Mutation-verified after adding this line.
+            $files.Count | Should -BeGreaterThan 50 -Because 'the guard must actually scan the scenario files'
+
+            $offenders = @()
+            foreach ($f in $files) {
+                $lines = Get-Content $f.FullName
+                for ($i = 0; $i -lt $lines.Count; $i++) {
+                    $l = $lines[$i]
+                    if ($l -match 'BuiltInProtection' -and $l -match "-split\s+';'" -and $l -notmatch '\.Trim\(\)') {
+                        $offenders += "$($f.Name):$($i + 1)"
+                    }
+                }
+            }
+            $offenders | Should -BeNullOrEmpty -Because "these sites only exclude BuiltInProtection when it sorts first: $($offenders -join ', ')"
+        }
+    }
+
+    Context 'Finding 2: AI_ADDON_OVERLAP also books money on the onboarding-window premise' {
+        function script:New-C1TpCtx {
+            $c = New-BaseUserContext
+            $c.SkuList = @('SPE_E3', 'Microsoft_365_Copilot', 'Microsoft_Teams_Premium')
+            $c.HasAnyActivity = $true          # workload-ready, so the reclaim branch is not the one under test
+            $c.EmailTotal = 40
+            $c.TeamsMeetingsOrganized = 0
+            $c.CopilotUsage = $null
+            return $c
+        }
+
+        It 'Control: AI_ADDON_OVERLAP books the full Teams Premium cost with no prior results' {
+            $rec = Invoke-Scenarios -Scenarios @($script:c1s100) -Context (New-C1TpCtx) -TenantContext (New-TestTenantContext) |
+                Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' } | Select-Object -First 1
+            if ($rec) { $rec.Savings | Should -BeGreaterThan 0 -Because 'the hedge test below is only meaningful if this branch books money' }
+        }
+
+        It 'Books no Teams Premium savings for an account still inside the onboarding window' {
+            # "Organized 0 meetings" is this branch's whole premise -- and for a 30-59-day
+            # account that is the same provisioning-lag signal 030 already ruled inconclusive.
+            # The BF-012 hedge covered COPILOT_RECLAIM but not this sibling money branch.
+            $supp = Invoke-Scenarios -Scenarios @((New-C1WatchStub), $script:c1s100) -Context (New-C1TpCtx) -TenantContext (New-TestTenantContext)
+            $rec = $supp | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' } | Select-Object -First 1
+            if ($rec) {
+                $rec.Savings | Should -Be 0
+                $rec.Confidence | Should -Be 'Review'
+                $rec.Text | Should -BeLike '*onboarding window*'
+            }
+            @($supp | Where-Object { $_.Tag -ne 'ONBOARDING_WATCH' -and $_.Savings -gt 0 }).Count | Should -Be 0
+        }
+    }
+
+    Context 'Finding 3: the Cloud PC hedge must not zero a MEASURED-usage downsize' {
+        function script:New-C1CpcCtx {
+            param([decimal]$Hours)
+            $c = New-BaseUserContext
+            $c.SkuList = @('SPE_E3', 'CPC_E_2C8GB128GB')
+            [void]$c.EffectiveSkuSet.Add('INTUNE_A')
+            [void]$c.EffectiveSkuSet.Add('AAD_PREMIUM')
+            $c.IsDormant = $false; $c.LastSignIn = '2025-01-01'; $c.DaysSinceSignIn = 5
+            $t = New-TestTenantContext
+            $t.CloudPcUsageLoaded = $true
+            $t.LkpCloudPcUsageHours = @{ ($c.UPN) = $Hours }
+            # 60, not a few days: a RECENT Cloud PC connection sets $cpcRecentConnection and
+            # skips the whole utilization block, so the branch under test never runs.
+            $t.LkpCloudPcDaysSinceSignIn = @{ ($c.UPN) = 60 }
+            return @{ Ctx = $c; Tenant = $t }
+        }
+
+        It 'A downsize resting on 5 measured connected hours keeps its saving inside the onboarding window' {
+            # The provisioning-lag premise simply does not apply here: the user demonstrably
+            # used the machine. Right-sizing it to a smaller configuration stays valid advice
+            # however new the account is, so zeroing it on onboarding grounds would be
+            # incoherent rather than conservative.
+            $f = New-C1CpcCtx -Hours ([decimal]5)
+            $solo = Invoke-Scenarios -Scenarios @($script:c1s150) -Context $f.Ctx -TenantContext $f.Tenant |
+                Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' } | Select-Object -First 1
+            $solo | Should -Not -BeNullOrEmpty -Because 'the test is only meaningful if the downsize branch fires'
+
+            $f2 = New-C1CpcCtx -Hours ([decimal]5)
+            $withWatch = Invoke-Scenarios -Scenarios @((New-C1WatchStub), $script:c1s150) -Context $f2.Ctx -TenantContext $f2.Tenant |
+                Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' } | Select-Object -First 1
+            $withWatch | Should -Not -BeNullOrEmpty
+            $withWatch.Savings | Should -Be $solo.Savings -Because 'measured usage is not provisioning lag'
+            $withWatch.Text | Should -Not -BeLike '*onboarding window*'
+        }
+
+        It 'A finding resting on ZERO measured hours is still hedged inside the onboarding window' {
+            $f = New-C1CpcCtx -Hours ([decimal]0)
+            $withWatch = Invoke-Scenarios -Scenarios @((New-C1WatchStub), $script:c1s150) -Context $f.Ctx -TenantContext $f.Tenant |
+                Where-Object { $_.Tag -in @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN', 'CPC_LOW_USAGE') }
+            @($withWatch).Count | Should -BeGreaterThan 0
+            foreach ($r in @($withWatch)) {
+                $r.Savings | Should -Be 0
+                $r.Text | Should -BeLike '*onboarding window*'
+            }
+        }
+    }
+
+    Context 'Finding 4: the Cold Storage tile renders with its declared tier' {
+        It 'Every Tier-2 tile uses the Tier-2 colour, and every Tier-1 tile the Tier-1 colour' {
+            # $def.Color is what the tile card actually renders with, so a Tier-2 tile left on
+            # the Tier-1 teal shows a Tier-1 card while declaring Tier 2 -- undercutting the
+            # exact distinction BF-033 exists to draw. #5b89b6 is the documented steel-blue
+            # exception for usage-observation/review tiles (see CLAUDE.md).
+            $src = Get-Content "$PSScriptRoot\..\M365-Heatmap.ps1"
+            $tileLines = $src | Where-Object { $_ -match "\[PSCustomObject\]@\{\s*Label=" -and $_ -match "Tier=\d" }
+            $tileLines.Count | Should -BeGreaterThan 20 -Because 'a vacuous pass would hide the drift this guards'
+
+            foreach ($l in $tileLines) {
+                $tier  = [regex]::Match($l, 'Tier=(\d)').Groups[1].Value
+                $color = [regex]::Match($l, "Color='(#[0-9a-f]{6})'").Groups[1].Value
+                $label = [regex]::Match($l, "Label='([^']+)'").Groups[1].Value
+                if ($tier -eq '1') {
+                    $color | Should -Be '#3ddad7' -Because "Tier-1 tile '$label' must use the Tier-1 colour"
+                } elseif ($tier -eq '2') {
+                    $color | Should -BeIn @('#ffd166', '#5b89b6') -Because "Tier-2 tile '$label' must use the Tier-2 colour (or the documented review steel-blue)"
+                }
+            }
+        }
+
+        It 'The Cold Storage tile is Tier 2 with the Tier-2 colour' {
+            $src = Get-Content "$PSScriptRoot\..\M365-Heatmap.ps1"
+            $line = $src | Where-Object { $_ -match "Label='Expensive Cold Storage'" } | Select-Object -First 1
+            $line | Should -Not -BeNullOrEmpty
+            $line | Should -Match 'Tier=2'
+            $line | Should -Match "Color='#ffd166'"
+        }
+    }
+}

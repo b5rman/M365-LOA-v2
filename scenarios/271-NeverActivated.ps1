@@ -77,7 +77,7 @@
             [void]$tradeoffs.Add("$caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) require Entra ID P1 (add via EMS or scope-exclude)")
         }
         if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
-            $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
+            $mdoCount = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_.Trim() -and $_.Trim() -ne 'BuiltInProtection' }).Count
             if ($mdoCount -gt 0) { [void]$tradeoffs.Add("$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) require MDO P1 (add standalone or scope-exclude)") }
         }
 

@@ -650,13 +650,19 @@ fifth puts a population back on the remediation plan.
   be read as unpriced and silently fall back to the whole licence cost. Reclassified so it
   cannot, in the dashboard tile as well as the underlying finding -- the tile's grouping also
   drives which heading the assessment guide files it under.
+- **Defender policy counts no longer include Microsoft's free preset.** Ten assessments
+  counted the built-in protection preset alongside real policies when telling you how many
+  Defender policies a licence change would affect. Built-in protection costs nothing and
+  needs no licence, so including it overstated what was at stake by one on every affected
+  card. (Found by review of the first fix above, which made one of those counts customer-
+  facing far more often than before.)
 - **Onboarding-window accounts now appear in the remediation plan.** They previously had no
   action mapped, and because they carry no savings and no compliance cost they dropped out of
   the plan entirely rather than showing up anywhere. On a 3,396-user reference audit this moves
   the plan from 347 to 365 users covered, with the recoverable total unchanged to the cent --
   they are a follow-up to re-check after 60 days, not a saving.
 
-- **Test coverage**: 3,683 → 3,706 Pester tests.
+- **Test coverage**: 3,683 → 3,714 Pester tests.
 
 ### v0.9.107 -- Assessments recognise the EEA and no-Teams spellings of a licence
 

@@ -221,11 +221,19 @@
                 $results.Add($rec)
             }
 
-            # BF-012: the account is still inside its onboarding window, so every figure this
-            # block just produced rests on a premise 030 already ruled inconclusive. Keep the
-            # cards -- the Cloud PC and its cost stay named, so the at-risk spend remains
-            # visible in the assessment -- but claim nothing and say why.
-            if ($onboardingWatch) {
+            # BF-012: the account is still inside its onboarding window, so a figure that
+            # rests on the ABSENCE of Cloud PC usage rests on a premise 030 already ruled
+            # inconclusive. Keep those cards -- the Cloud PC and its cost stay named, so the
+            # at-risk spend remains visible in the assessment -- but claim nothing and say why.
+            #
+            # Scoped to the absence-based findings only (cubic review): the CPC_LOW_USAGE
+            # DOWNSIZE delta rests on MEASURED usage ("N connected hours"), so the
+            # provisioning-lag premise simply does not apply to it -- the user demonstrably
+            # used the machine, and right-sizing it to a smaller configuration stays valid
+            # advice however new the account is. Zeroing that on onboarding grounds would be
+            # incoherent reasoning, not conservatism.
+            $cpcUsageIsAbsentOrUnmeasured = -not ($lkpCpcHours -and $lkpCpcHours.ContainsKey($upn) -and $lkpCpcHours[$upn] -gt 0)
+            if ($onboardingWatch -and $cpcUsageIsAbsentOrUnmeasured) {
                 for ($i = $cpcRecStartIndex; $i -lt $results.Count; $i++) {
                     $results[$i].Savings    = 0
                     $results[$i].Confidence = 'Review'

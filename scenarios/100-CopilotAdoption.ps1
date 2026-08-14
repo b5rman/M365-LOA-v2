@@ -270,8 +270,19 @@
                     if (-not $_tpClaimedByShelfware -and -not $deferMoneyToRemoval) {
                         $rec = [Recommendation]::new()
                         $rec.Tag = 'AI_ADDON_OVERLAP'; $rec.Category = 'Copilot Adoption'
-                        $rec.Text = "Has both Teams Premium ($([char]0x20AC)$($tpCost.ToString('N2'))/mo) and Microsoft 365 Copilot. Copilot natively includes Teams Intelligent Recap, and this user organized 0 meetings (no Premium webinar/branding features used). Teams Premium may be redundant. Annual savings: $([char]0x20AC)$($tpAnnual.ToString('N2'))"
-                        $rec.Savings = $tpAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
+                        if ($onboardingWatch) {
+                            # BF-012 (cubic review): this branch's whole premise is "organized
+                            # 0 meetings", which for a 30-59-day account is the same
+                            # provisioning-lag signal 030 already ruled inconclusive -- the
+                            # user has not had time to organize one. Same hedge as
+                            # COPILOT_RECLAIM above: keep the card so the Teams Premium spend
+                            # stays visible, but claim nothing.
+                            $rec.Text = "Has both Teams Premium ($([char]0x20AC)$($tpCost.ToString('N2'))/mo, $([char]0x20AC)$($tpAnnual.ToString('N2'))/yr) and Microsoft 365 Copilot, which natively includes Teams Intelligent Recap. No meetings have been organized yet.$onboardingWatchNote"
+                            $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                        } else {
+                            $rec.Text = "Has both Teams Premium ($([char]0x20AC)$($tpCost.ToString('N2'))/mo) and Microsoft 365 Copilot. Copilot natively includes Teams Intelligent Recap, and this user organized 0 meetings (no Premium webinar/branding features used). Teams Premium may be redundant. Annual savings: $([char]0x20AC)$($tpAnnual.ToString('N2'))"
+                            $rec.Savings = $tpAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
+                        }
                         $results.Add($rec)
                     }
                 } else {
