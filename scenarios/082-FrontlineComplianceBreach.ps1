@@ -11,8 +11,18 @@
         if (-not $ctx.IsLicensed) { return $null }
         if (-not $ctx.IsAccountEnabled) { return $null }
 
+        # BF-011: the membership test runs on the ALIAS-RESOLVED base, not the raw held
+        # partnumber -- Microsoft_365_F3_EEA_(no_Teams) -> SPE_F1, Office_365_F3_EEA_(no_Teams)
+        # -> DESKLESSPACK, M365_F1_COMM / Microsoft_365_F1_EEA_(no_Teams) -> M365_F1. Desktop
+        # Office on any of those is the identical licensing breach, but the 3-literal list
+        # never matched them so the finding could not fire at all. $userFSku deliberately
+        # keeps the HELD spelling: resolution is for the test only, the customer holds the
+        # variant and Resolve-SkuFriendlyName must name what is actually assigned.
         $fSeriesSkus = @("SPE_F1","M365_F1","DESKLESSPACK")
-        $userFSku = $ctx.SkuList | Where-Object { $_ -in $fSeriesSkus } | Select-Object -First 1
+        $_skuData082 = if ($tenant) { $tenant.SkuData } else { $null }
+        $userFSku = $ctx.SkuList | Where-Object {
+            (Resolve-SkuCanonicalBase -Sku $_ -SkuData $_skuData082) -in $fSeriesSkus
+        } | Select-Object -First 1
         if (-not $userFSku) { return $null }
 
         # Skip if user also has a desktop-entitling SKU (legitimate co-assignment).
@@ -38,7 +48,16 @@
         # (single source of truth shared with 080-FrontlinePipeline.ps1/279-
         # StandaloneAppsReview.ps1 -- CodeRabbit DRY finding on PR #46).
         $desktopEntitlingSkus += Get-StandaloneAppsSkus
-        $hasDesktopEntitlement = @($ctx.SkuList | Where-Object { $_ -in $desktopEntitlingSkus }).Count -gt 0
+        # BF-011 (second instance, same root cause): this escape hatch was ALSO a raw
+        # membership test, and it is the dangerous direction -- a user legitimately holding
+        # desktop rights through a variant-spelled suite (e.g.
+        # Microsoft_365_E5_without_Audio_Conferencing, the HUB/EEA no-Teams E5 spellings)
+        # was invisible to it and got reported for a licensing violation they do not have.
+        # A false accusation on a Tier-3 compliance card is worse than a missed finding, so
+        # resolve here too.
+        $hasDesktopEntitlement = @($ctx.SkuList | Where-Object {
+            (Resolve-SkuCanonicalBase -Sku $_ -SkuData $_skuData082) -in $desktopEntitlingSkus
+        }).Count -gt 0
         if ($hasDesktopEntitlement) { return $null }
 
         # Check for desktop Office activations (Windows/Mac)

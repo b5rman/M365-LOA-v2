@@ -4212,3 +4212,81 @@ Describe 'Get-NoCloudMailboxHoldNote' {
         Get-NoCloudMailboxHoldNote | Should -Not -BeLike '*on-premises*'
     }
 }
+
+Describe 'Resolve-SkuCanonicalBase (BF-011/013 shared alias hop)' {
+    BeforeAll {
+        Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
+        $script:rsSkuData = & (Get-Module Helpers) { $script:SkuData }
+    }
+
+    It 'Resolves a variant spelling to its canonical base' {
+        Resolve-SkuCanonicalBase -Sku 'Microsoft_365_E3_(no_Teams)' -SkuData $script:rsSkuData | Should -Be 'SPE_E3'
+        Resolve-SkuCanonicalBase -Sku 'Office_365_F3_EEA_(no_Teams)' -SkuData $script:rsSkuData | Should -Be 'DESKLESSPACK'
+        Resolve-SkuCanonicalBase -Sku 'M365_F1_COMM' -SkuData $script:rsSkuData | Should -Be 'M365_F1'
+    }
+
+    It 'Returns the held partnumber unchanged when no alias applies' {
+        Resolve-SkuCanonicalBase -Sku 'SPE_E3' -SkuData $script:rsSkuData | Should -Be 'SPE_E3'
+        Resolve-SkuCanonicalBase -Sku 'NOT_A_REAL_SKU' -SkuData $script:rsSkuData | Should -Be 'NOT_A_REAL_SKU'
+    }
+
+    It 'Is null-safe: absent SkuData, absent alias map, and a null map all return the held SKU' {
+        Resolve-SkuCanonicalBase -Sku 'Microsoft_365_E3_(no_Teams)' -SkuData $null |
+            Should -Be 'Microsoft_365_E3_(no_Teams)'
+        Resolve-SkuCanonicalBase -Sku 'Microsoft_365_E3_(no_Teams)' -SkuData @{} |
+            Should -Be 'Microsoft_365_E3_(no_Teams)'
+        Resolve-SkuCanonicalBase -Sku 'Microsoft_365_E3_(no_Teams)' -SkuData @{ PlanCapabilityAliases = $null } |
+            Should -Be 'Microsoft_365_E3_(no_Teams)'
+    }
+
+    It 'DRIFT GUARD: planCapabilityAliases is FLAT -- no alias value is itself an alias key' {
+        # The helper deliberately does ONE hop because the map is flat today. If a future
+        # M365SkuData.json edit introduces a chain (A -> B, B -> C), a single hop would
+        # silently resolve to an intermediate spelling and every consumer's membership test
+        # would quietly go wrong again -- the exact BF-011/013 failure mode. Fail loudly here
+        # instead, so whoever adds the chain has to make the loop a deliberate decision.
+        $aliases = $script:rsSkuData.PlanCapabilityAliases
+        $aliases | Should -Not -BeNullOrEmpty -Because 'a vacuous pass would hide the drift this guards'
+        $chained = @($aliases.Keys | Where-Object { $aliases.ContainsKey($aliases[$_]) })
+        $chained.Count | Should -Be 0 -Because "these alias values are themselves alias keys: $($chained -join ', ')"
+    }
+
+    It 'DRIFT GUARD: no alias maps a SKU to itself (would make the hop a silent no-op)' {
+        $aliases = $script:rsSkuData.PlanCapabilityAliases
+        @($aliases.Keys | Where-Object { $aliases[$_] -eq $_ }).Count | Should -Be 0
+    }
+}
+
+Describe 'Resolve-SkuCanonicalBase tolerates blank SkuList entries (self-review finding)' {
+    BeforeAll {
+        Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
+        $script:rs2SkuData = & (Get-Module Helpers) { $script:SkuData }
+    }
+
+    It 'Does not throw on an empty or null SKU, and returns it unchanged' {
+        # A Mandatory [string] param rejects '' and $null at BIND time with a terminating
+        # error. ScenarioEngine swallows exceptions thrown inside an Evaluate block, so that
+        # would have silently deleted the entire assessment for the user instead of failing
+        # loudly -- strictly worse than the miss this helper fixes.
+        { Resolve-SkuCanonicalBase -Sku '' -SkuData $script:rs2SkuData } | Should -Not -Throw
+        { Resolve-SkuCanonicalBase -Sku $null -SkuData $script:rs2SkuData } | Should -Not -Throw
+        Resolve-SkuCanonicalBase -Sku '' -SkuData $script:rs2SkuData | Should -Be ''
+        Resolve-SkuCanonicalBase -Sku '   ' -SkuData $script:rs2SkuData | Should -Be '   '
+    }
+
+    It 'Survives the exact Where-Object shape the scenarios use over a dirty SkuList' {
+        # This is the real call shape in 020-SharedMailbox and 082-FrontlineComplianceBreach.
+        $dirty = @('SPE_E3', '', $null, 'Microsoft_365_E3_(no_Teams)')
+        # Assigned OUTSIDE a Should -Not -Throw scriptblock on purpose: that scriptblock has
+        # its own scope, so an assignment inside it never reaches the enclosing $matched and
+        # the count assertion below would silently read $null (it did, on the first draft).
+        # A throw here fails the test just as loudly.
+        $matched = @($dirty | Where-Object {
+            (Resolve-SkuCanonicalBase -Sku $_ -SkuData $script:rs2SkuData) -match '^(SPE_E)'
+        })
+        # Both the canonical and the variant spelling still resolve; the blanks drop out.
+        $matched.Count | Should -Be 2
+        $matched | Should -Contain 'SPE_E3'
+        $matched | Should -Contain 'Microsoft_365_E3_(no_Teams)'
+    }
+}

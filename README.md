@@ -617,7 +617,33 @@ App registration\
 
 ## Version
 
-Current: **v0.9.106**
+Current: **v0.9.107**
+
+### v0.9.107 -- Assessments recognise the EEA and no-Teams spellings of a licence
+
+Microsoft sells the same product under several partnumbers -- the EEA "no Teams" editions, the
+500-seat HUB editions, the "COMM" and unattended variants. Two assessments matched the plain
+spelling only, so a tenant on any of those editions was silently skipped:
+
+- **Frontline licensing compliance (082).** The check that finds desktop Office installed on a
+  Frontline licence knew three spellings. A tenant licensed with the EEA or no-Teams edition of
+  F1/F3 was never assessed at all. The same gap ran in the opposite direction on the same card:
+  the exemption for users who legitimately hold desktop rights through another licence also
+  matched plain spellings only, so someone holding, for example, Microsoft 365 E5 without Audio
+  Conferencing alongside a Frontline licence could be reported for a licensing breach they do
+  not have. Both directions now resolve the licence to its base edition first, and the card
+  still names the edition actually assigned rather than the base it resolved to.
+- **Shared mailboxes (020).** The check for "does this mailbox carry an Exchange licence at all"
+  missed twenty editions, including the no-Teams and HUB editions of E3, E5, Business Basic,
+  Business Standard and Business Premium. A shared mailbox on any of them was skipped here and
+  picked up instead by the assessment that proposes an Exchange Plan 2 downgrade -- the wrong
+  card for a shared mailbox.
+
+Teams Rooms licences deliberately stay outside the shared-mailbox assessment: they do carry
+Exchange, but a meeting-room device is covered by the room and resource assessment, where
+"convert to a free shared mailbox" is not the right advice.
+
+- **Test coverage**: 3,667 → 3,683 Pester tests.
 
 ### v0.9.106 -- One licence, one saving: three more places where the same SKU was counted twice
 

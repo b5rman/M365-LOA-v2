@@ -28,8 +28,25 @@
         # add-ons (e.g. only MDATP_XPLAT or INTUNE_A_D), the "swap to MDO P1 add-on" math is
         # nonsensical -- the productive guidance there is "remove the non-mailbox SKU", which
         # is not in scope of this scenario. Bail.
+        # BF-013: the pattern is applied to the ALIAS-RESOLVED base, not the raw held
+        # partnumber. 20 Exchange-bearing suites failed this regex outright -- every
+        # no-Teams / EEA / HUB spelling of E3, E5, Business Basic/Standard/Premium and
+        # Office 365 E3/E5 -- so a shared mailbox licensed with one of them returned $null
+        # here and fell through to 025-NonHumanPremium's EXO Plan 2 downgrade instead of
+        # being assessed as the shared mailbox it is. 17 of the 20 alias to a base this
+        # pattern already covers, so resolving closes the family generically rather than
+        # growing the alternation forever (Get-TenantFamilyInfo precedent, PR #49).
+        #
+        # The remaining 3 (MEETING_ROOM, MTR_PREM, Microsoft_Teams_Rooms_Pro) bundle
+        # Exchange but have no alias entry and stay OUT of scope BY DESIGN: a Teams Room
+        # resource belongs to 160-RoomEquipment / 025-NonHumanPremium, and this scenario's
+        # "convert to a free shared mailbox" advice would be wrong for a room device. A test
+        # pins that exclusion so widening it later is a deliberate call, not an accident.
         $exchangeBearingPattern = '^(EXCHANGE|O365_BUSINESS|SMB_BUSINESS|SPB|SPE_E|SPE_F|M365_F|M365_BUSINESS|STANDARDPACK|DESKLESSPACK|ENTERPRISEPACK|ENTERPRISEPREMIUM|MICROSOFT365_E|DEVELOPERPACK_E|M365EDU)'
-        $hasExchangeBearingSku = @($ctx.SkuList | Where-Object { $_ -match $exchangeBearingPattern }).Count -gt 0
+        $_skuData020 = if ($tenant) { $tenant.SkuData } else { $null }
+        $hasExchangeBearingSku = @($ctx.SkuList | Where-Object {
+            (Resolve-SkuCanonicalBase -Sku $_ -SkuData $_skuData020) -match $exchangeBearingPattern
+        }).Count -gt 0
         if (-not $hasExchangeBearingSku) { return $null }
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
