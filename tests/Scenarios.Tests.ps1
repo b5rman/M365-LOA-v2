@@ -29950,9 +29950,15 @@ Describe 'PR #147 cubic round 1 -- four confirmed findings' {
         }
 
         It 'Control: AI_ADDON_OVERLAP books the full Teams Premium cost with no prior results' {
+            # No `if ($rec)` wrapper (cubic round 2): a conditional here would let the whole
+            # control pass vacuously the moment the branch stopped firing, which is exactly
+            # the premise the hedge test below depends on. Verified reachable --
+            # Microsoft_Teams_Premium is in SkuData.TeamsPremiumSkus and prices at 8.70/mo.
             $rec = Invoke-Scenarios -Scenarios @($script:c1s100) -Context (New-C1TpCtx) -TenantContext (New-TestTenantContext) |
                 Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' } | Select-Object -First 1
-            if ($rec) { $rec.Savings | Should -BeGreaterThan 0 -Because 'the hedge test below is only meaningful if this branch books money' }
+            $rec | Should -Not -BeNullOrEmpty -Because 'the hedge test below is only meaningful if this branch fires and books money'
+            $rec.Savings | Should -Be ([decimal]104.40) -Because '8.70/mo * 12'
+            $rec.Confidence | Should -Be 'High'
         }
 
         It 'Books no Teams Premium savings for an account still inside the onboarding window' {
@@ -29961,11 +29967,17 @@ Describe 'PR #147 cubic round 1 -- four confirmed findings' {
             # The BF-012 hedge covered COPILOT_RECLAIM but not this sibling money branch.
             $supp = Invoke-Scenarios -Scenarios @((New-C1WatchStub), $script:c1s100) -Context (New-C1TpCtx) -TenantContext (New-TestTenantContext)
             $rec = $supp | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' } | Select-Object -First 1
-            if ($rec) {
-                $rec.Savings | Should -Be 0
-                $rec.Confidence | Should -Be 'Review'
-                $rec.Text | Should -BeLike '*onboarding window*'
-            }
+            # Asserted, not conditional (cubic round 2): wrapping these in `if ($rec)` let the
+            # whole hedge -- Savings, Confidence and the wording -- silently no-op if the card
+            # ever stopped being emitted, which is precisely the failure the aggregate
+            # money-safety line below CANNOT distinguish from a correct hedge. Keeping the
+            # card is half the fix here, so its presence has to be asserted.
+            $rec | Should -Not -BeNullOrEmpty -Because 'the at-risk Teams Premium spend must stay visible, not be suppressed'
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -BeLike '*Teams Premium*' -Because 'the card has to name the add-on it is about'
+            $rec.Text | Should -BeLike '*onboarding window*'
+            $rec.Text | Should -Not -BeLike '*may be redundant*' -Because 'that verdict rests on the premise the onboarding card ruled inconclusive'
             @($supp | Where-Object { $_.Tag -ne 'ONBOARDING_WATCH' -and $_.Savings -gt 0 }).Count | Should -Be 0
         }
     }
