@@ -4402,16 +4402,47 @@ Context 'Console noise: module imports must not print an "unapproved verbs" warn
                  @(Get-ChildItem (Join-Path $root 'modules') -Filter '*.psm1' -File)
         $files.Count | Should -BeGreaterThan 10 -Because 'a vacuous pass would hide the drift this guards'
 
+        # Matched via the PowerShell PARSER, not a source regex (cubic review). A regex over
+        # raw lines only recognises the one spelling the repo happens to use today --
+        # `Import-Module "$PSScriptRoot\...psm1"` on a single line -- so the very regression
+        # this guard exists to catch could be written as a line continuation, a
+        # `Join-Path $PSScriptRoot 'modules\X.psm1'`, or a splat and sail past a green test.
+        # The AST sees one CommandAst per statement regardless of how it is laid out, and
+        # exposes the parameter names directly, so none of those forms can hide.
+        #
+        # Known limit, stated rather than papered over: an import whose path is only known at
+        # runtime (`Import-Module $mod`) cannot be classified statically, so it is NOT flagged.
+        # A first draft did flag those on the reasoning that a repo import was likelier than a
+        # third-party one here -- running it disproved that immediately: both dynamic imports
+        # in the repo are third-party (Connection.psm1's required-module loop, and its
+        # ExchangeOnlineManagement version pin), whose verbs we do not own. Flagging them would
+        # have forced -DisableNameChecking onto third-party imports to satisfy this test.
+        # Everything statically identifiable -- literal path, Join-Path, line continuation,
+        # splat with a literal -- is covered, because all of those keep '.psm1' in the
+        # statement's own extent.
         $offenders = @()
         foreach ($f in $files) {
-            $lines = Get-Content $f.FullName
-            for ($i = 0; $i -lt $lines.Count; $i++) {
-                $l = $lines[$i]
-                # Only real import STATEMENTS of a repo module -- skip prose in comments.
-                if ($l -match '^\s*Import-Module\s+"\$PSScriptRoot[^"]*\.psm1"' -and
-                    $l -notmatch '-DisableNameChecking') {
-                    $offenders += "$($f.Name):$($i + 1)"
-                }
+            $parseErrors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$parseErrors)
+            @($parseErrors).Count | Should -Be 0 -Because "$($f.Name) must parse for this guard to mean anything"
+
+            $imports = $ast.FindAll({
+                param($n)
+                $n -is [System.Management.Automation.Language.CommandAst] -and
+                $n.GetCommandName() -eq 'Import-Module'
+            }, $true)
+
+            foreach ($cmd in $imports) {
+                # A repo-module import always names a .psm1 somewhere in its own extent,
+                # whatever the layout. Third-party imports (by module name or dynamic path)
+                # never do, so this single test both selects and excludes correctly.
+                if ($cmd.Extent.Text -notmatch '\.psm1') { continue }
+
+                $hasSwitch = @($cmd.CommandElements | Where-Object {
+                    $_ -is [System.Management.Automation.Language.CommandParameterAst] -and
+                    $_.ParameterName -eq 'DisableNameChecking'
+                }).Count -gt 0
+                if (-not $hasSwitch) { $offenders += "$($f.Name):$($cmd.Extent.StartLineNumber)" }
             }
         }
         $offenders | Should -BeNullOrEmpty -Because "these imports print an unapproved-verbs warning during a run: $($offenders -join ', ')"
