@@ -4341,6 +4341,19 @@ Describe 'Console progress policy -- the Graph SDK must not pin a banner to the 
                 -Because 'a global assignment must not leak into a session that dot-sources this script'
             $src | Should -Match 'Remove-Variable -Name ProgressPreference -Scope Global' `
                 -Because 'restoring a never-set variable means removing it, not writing $null back'
+
+            # The restore must be in a finally, not just at the end and in one catch: an
+            # earlier revision left ~70 statements before the Stage 3-6 wrap unprotected --
+            # all 12 module imports and Connect-LOA, the likeliest thing in the script to
+            # throw -- so a dot-sourcing session kept progress switched off after a failure.
+            $src | Should -Match '(?s)\}\s*finally\s*\{[^}]*&\s*\$script:_restoreProgressPreference' `
+                -Because 'every exit path must restore, including a throw before the stage wrap'
+
+            # ...and the try must open BEFORE the module imports, or the window reopens.
+            $tryIdx    = $src.IndexOf("`ntry {")
+            $importIdx = $src.IndexOf('Import-Module "$PSScriptRoot\modules\ScenarioEngine.psm1"')
+            $tryIdx    | Should -BeGreaterThan -1
+            $importIdx | Should -BeGreaterThan $tryIdx -Because 'module imports must be inside the protected region'
         }
 
         It 'The one Graph call that bypasses Invoke-GraphWithRetry suppresses progress itself' {

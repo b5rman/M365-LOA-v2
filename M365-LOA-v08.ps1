@@ -138,6 +138,18 @@ $script:_restoreProgressPreference = {
     } catch { }
 }
 
+# Everything from here to the end runs inside a try/finally so the caller's progress
+# preference is restored on EVERY exit -- success, a handled failure, or a terminating error
+# anywhere in module import, Connect-LOA, or any stage (cubic, confidence 10). An earlier
+# revision invoked the restore from the end of the file plus the Stage 3-6 catch, which left
+# ~70 statements before that wrap unprotected, including all 12 module imports and the auth
+# call. The finally also guarantees the restore is the LAST thing to run, after the
+# completion-time Restore-LOAPrivacySetting PATCH, so the SDK cannot pin its banner one more
+# time on a -RestorePrivacySetting run.
+# Body is deliberately NOT re-indented: it would bury a 2-line change in an 800-line diff and
+# break the column-0 anchors OrchestratorGuards.Tests.ps1 matches on.
+try {
+
 # ==============================================================================
 # MODULE IMPORTS
 # ==============================================================================
@@ -894,11 +906,6 @@ if (Test-Path $remediationDocScript) {
         }
         $ConnectionState.PrivacyChanged = $false
     }
-    # Failure exit path for the progress preference (cubic review): the success restore at the
-    # very end of this file is unreachable once this rethrow unwinds the script, so without
-    # this a crash would leave a dot-sourcing session with progress switched off. Placed after
-    # the privacy restore above so it still follows the last Graph call on this path too.
-    & $script:_restoreProgressPreference
     throw
 }
 
@@ -957,9 +964,7 @@ Write-Log "==========================================="
 Write-Log "Run complete: $($userRows.Count) users, $licensedCount licensed, savings=$([char]0x20AC)$([math]::Round($totalSavings, 2).ToString('N2'))"
 Write-Log "==========================================="
 
-# Success exit path for the progress preference (cubic review). Deliberately the LAST
-# statement in the file: it must follow every Graph call, including the completion-time
-# Restore-LOAPrivacySetting PATCH above, or the SDK gets one more chance to pin its banner.
-# The failure path is covered by the Stage 3-6 catch, which invokes this same block before
-# rethrowing.
-& $script:_restoreProgressPreference
+} finally {
+    # Single restore point for every exit path -- see the try's own note above.
+    & $script:_restoreProgressPreference
+}
