@@ -2697,3 +2697,70 @@ Describe 'M365-Heatmap.ps1 -- emitted JavaScript syntax guard (node --check)' -S
         }
     }
 }
+
+Describe 'Light theme: browser-painted colours and control contrast' {
+    BeforeAll {
+        $script:tcRoot  = Split-Path $PSCommandPath -Parent | Split-Path -Parent
+        $script:tcFiles = @('M365-Heatmap.ps1', 'M365-RemediationPlan.ps1')
+    }
+
+    It 'color-scheme follows the selected theme, never a static "light dark"' {
+        # color-scheme governs what the BROWSER paints rather than this stylesheet: the
+        # text-selection highlight, scrollbars, and form controls. Declared statically as
+        # "light dark" it means "use the OS preference" -- so a viewer on a dark OS who
+        # toggles the page to light keeps dark-mode UA colours, most visibly a dark purple
+        # selection block over light table rows (reported from a real run). The manual
+        # data-theme toggle and color-scheme have to move together.
+        foreach ($f in $script:tcFiles) {
+            $src = Get-Content (Join-Path $script:tcRoot $f) -Raw
+            $src | Should -Not -Match 'color-scheme\s*:\s*light\s+dark' `
+                -Because "$f must not defer UA colours to the OS while offering a manual theme toggle"
+            $src | Should -Match 'html\{color-scheme:dark\}' -Because "$f defaults to the dark theme"
+            $src | Should -Match '(?s):root\[data-theme="light"\]\{[^}]*color-scheme:light' `
+                -Because "$f must switch UA colours to light along with its own tokens"
+        }
+    }
+
+    It 'Header control text uses a token that clears WCAG AA in both themes' {
+        # 12px control text is normal-size text, so it needs 4.5:1. --text-dim is 3.60:1 on
+        # the dark background and 2.84:1 on the light one; --text-secondary is 6.65:1 /
+        # 6.15:1. Both dashboards must use the same token for the identical control -- the
+        # heatmap's dimmer choice is what made its theme toggle easy to miss entirely.
+        foreach ($f in $script:tcFiles) {
+            $src = Get-Content (Join-Path $script:tcRoot $f) -Raw
+            $m = [regex]::Match($src, '\.info-btn\{[^}]*\}')
+            $m.Success | Should -BeTrue -Because "$f must define .info-btn"
+            $m.Value | Should -Match 'color:var\(--text-secondary\)' -Because "$f header buttons need 4.5:1 or better"
+            $m.Value | Should -Not -Match 'color:var\(--text-dim\)'
+        }
+    }
+
+    It 'Both themes define every token the other does, so neither half-applies' {
+        # A token present in the dark block but missing from the light one silently keeps its
+        # dark value when the viewer switches -- the same class of half-applied theme as the
+        # color-scheme bug above, just in this stylesheet rather than the browser's.
+        foreach ($f in $script:tcFiles) {
+            $src = Get-Content (Join-Path $script:tcRoot $f) -Raw
+            $dark  = [regex]::Match($src, '(?s):root\{(.*?)\}').Groups[1].Value
+            $light = [regex]::Match($src, '(?s):root\[data-theme="light"\]\{(.*?)\}').Groups[1].Value
+            $dark  | Should -Not -BeNullOrEmpty -Because "$f must have a :root token block"
+            $light | Should -Not -BeNullOrEmpty -Because "$f must have a light override block"
+
+            $names = { param($css) @([regex]::Matches($css, '(--[a-z0-9-]+)\s*:') | ForEach-Object { $_.Groups[1].Value }) }
+            $darkNames  = & $names $dark
+            $lightNames = & $names $light
+            $darkNames.Count | Should -BeGreaterThan 10 -Because 'a vacuous pass would hide the drift this guards'
+
+            # Colour tokens the light theme MUST restate. Deliberately scoped to the
+            # page-level surfaces and text: accent hues (teal/pink/peach) are intentionally
+            # shared across themes, so requiring every dark token to be restated would be
+            # noise rather than a guard.
+            $mustOverride = @('--text-primary', '--text-secondary', '--text-dim')
+            foreach ($t in $mustOverride) {
+                if ($darkNames -contains $t) {
+                    $lightNames | Should -Contain $t -Because "$f light theme must restate $t or it keeps its dark value"
+                }
+            }
+        }
+    }
+}

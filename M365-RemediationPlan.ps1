@@ -409,6 +409,7 @@ $_fontBlock
 }
 /* Light theme: viewer toggles data-theme on <html>; overrides the dark tokens above */
 :root[data-theme="light"]{
+  color-scheme:light;
   --p-dark-navy:#eef0f7;--navy-surface:#ffffff;--navy-card:#ffffff;--navy-border:#e1e4ef;
   --text-primary:#1b1d2b;--text-secondary:#54586e;--text-dim:#8a8ea6;
   --p-teal:#0e9c99;--purple-glow:rgba(72,52,154,.12);--teal-dim:rgba(14,156,153,.10);
@@ -417,7 +418,13 @@ $_fontBlock
   --overlay-12:rgba(20,22,45,.12);--logo-filter:none;
   --shadow-sm:rgba(30,35,80,.08);--shadow-md:rgba(30,35,80,.12);
 }
-html{color-scheme:light dark}
+/* color-scheme must FOLLOW the chosen theme, not the OS. It governs everything the
+   BROWSER paints rather than this stylesheet: the text-selection highlight, scrollbars,
+   and form controls. Declared statically as "light dark" it meant "use the OS
+   preference" -- so a viewer on a dark OS who toggled this page to light kept getting
+   dark-mode UA colours, most visibly a dark purple selection block over light rows.
+   The light override lives in the :root[data-theme="light"] block below. */
+html{color-scheme:dark}
 *{box-sizing:border-box;margin:0;padding:0}
 *::-webkit-scrollbar{width:8px;height:8px}
 *::-webkit-scrollbar-track{background:var(--overlay-hover);border-radius:4px}
