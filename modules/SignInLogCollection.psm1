@@ -433,6 +433,13 @@ function Get-SignInLogData {
         [ValidateRange(1, [int]::MaxValue)]
         [int]$MaxRequestAttempts = 3
     )
+    # This stage owns a real progress bar (the pacing/ETA line below) and is the one stage
+    # that most needs it -- it is rate-limited by Graph itself and runs for minutes with no
+    # other output. The orchestrator turns progress OFF at script scope to stop the Graph
+    # SDK pinning its never-completed banner to the console, so opt back in here. Function-
+    # scoped, so it does not leak to callers; and Invoke-GraphWithRetry re-suppresses inside
+    # its own scope, so the SDK's per-request spam stays silenced during this stage.
+    $ProgressPreference = 'Continue'
     $result = @{ UserNiAssessment = @{}; UserNiProfile = @{}; SignInLogLoaded = $false; CandidateCount = @($CandidateUpns).Count; QueriedCount = 0 }
     if (@($CandidateUpns).Count -eq 0) { $result.SignInLogLoaded = $true; return $result }
     # De-duplicate before capping. Get-NiCandidateUpns enumerates a hashtable so it cannot

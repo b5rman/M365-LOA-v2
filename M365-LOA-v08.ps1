@@ -76,6 +76,32 @@ param(
 )
 
 # ==============================================================================
+# CONSOLE PROGRESS POLICY
+# ==============================================================================
+# The Microsoft Graph PowerShell SDK emits a Write-Progress record ("Graph Request
+# completed. (Number of bytes processed: N)", activity WriteRequestProgressActivity) for
+# EVERY request, and never sends the matching -Completed record. PowerShell therefore keeps
+# the banner reserved at the bottom of the console for the entire run: it permanently steals
+# console rows, repaints on every request, and makes the stage output appear to scroll in
+# jerks rather than flowing past.
+#
+# Silencing it here is the DEFAULT, not a blanket ban -- this tool has two progress bars of
+# its own that are genuinely wanted (SignInLogCollection's pacing/ETA bar from PR #90, which
+# exists precisely because that stage can run for minutes with no other feedback, and
+# PstnCollection's paging bar). Both re-enable it for their own scope; Invoke-GraphWithRetry
+# then re-suppresses inside them, so the SDK stays quiet even during those stages.
+# PowerShell's scoping makes that compose: an inner assignment shadows without disturbing the
+# caller (verified, not assumed).
+#
+# SCRIPT scope, deliberately not $global: -- verified that a script-scope preference IS
+# resolved by functions inside the imported .psm1 modules under this tool's documented
+# invocation (`pwsh -File M365-LOA-v08.ps1`), which is the case that matters. $global: would
+# work too but leaks the setting into an interactive session that dot-sources or invokes this
+# script. Invoke-GraphWithRetry additionally sets it in its OWN function scope, so the ~40
+# call sites that route through it stay silenced regardless of how this script was entered.
+$ProgressPreference = 'SilentlyContinue'
+
+# ==============================================================================
 # MODULE IMPORTS
 # ==============================================================================
 # using module .\modules\Classes.psm1 - moved to line 1 (PS requires it before all other statements)

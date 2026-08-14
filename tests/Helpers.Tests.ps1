@@ -4290,3 +4290,80 @@ Describe 'Resolve-SkuCanonicalBase tolerates blank SkuList entries (self-review 
         $matched | Should -Contain 'Microsoft_365_E3_(no_Teams)'
     }
 }
+
+Describe 'Console progress policy -- the Graph SDK must not pin a banner to the console' {
+    # The Graph SDK emits a Write-Progress record per request (activity
+    # WriteRequestProgressActivity, "Graph Request completed. (Number of bytes processed: N)")
+    # and never sends the matching -Completed record, so PowerShell reserves console rows for
+    # the whole run: the banner repaints constantly and the stage output appears to scroll in
+    # jerks. Suppressed by default, with the two collectors that own a REAL progress bar
+    # opting back in for their own scope.
+
+    Context 'Behaviour: the scoping the policy depends on' {
+        # NOTE: Invoke-GraphWithRetry itself is not exercised here. It issues a real Graph
+        # request and throws "Authentication needed" without a live connection, and this
+        # suite never connects to a tenant. Its assignment is pinned by the source invariant
+        # below instead; the language behaviour that assignment relies on is pinned here.
+        It 'An inner function-scoped assignment shadows an outer one without disturbing it' {
+            # The language behaviour the whole three-layer policy rests on: script scope off,
+            # collector on, Graph wrapper off again. Pinned so a future PowerShell change
+            # (or a reader who assumes preference variables are global) is caught here rather
+            # than by the SDK banner reappearing on a customer run.
+            function script:PPInner { $ProgressPreference = 'SilentlyContinue'; return $ProgressPreference }
+            function script:PPOuter {
+                $ProgressPreference = 'Continue'
+                $inner = PPInner
+                return @{ Inner = $inner; OuterAfter = $ProgressPreference }
+            }
+            $ProgressPreference = 'SilentlyContinue'
+            $r = PPOuter
+            $r.Inner      | Should -Be 'SilentlyContinue' -Because 'the Graph wrapper re-suppresses inside a collector that opted in'
+            $r.OuterAfter | Should -Be 'Continue'         -Because 'the collector keeps its own bar after the call returns'
+            $ProgressPreference | Should -Be 'SilentlyContinue' -Because 'and the script-scope default is untouched'
+        }
+    }
+
+    Context 'Source invariants: the four sites that make the policy work' {
+        BeforeAll {
+            $script:ppRoot = Split-Path $PSCommandPath -Parent | Split-Path -Parent
+        }
+
+        It 'The orchestrator turns progress off at script scope' {
+            $src = Get-Content (Join-Path $script:ppRoot 'M365-LOA-v08.ps1') -Raw
+            $src | Should -Match "(?m)^\s*\`$ProgressPreference\s*=\s*'SilentlyContinue'" `
+                -Because 'without this the SDK banner is pinned for the whole run'
+        }
+
+        It 'Invoke-GraphWithRetry re-suppresses in its own function scope' {
+            # Belt-and-braces: this is what keeps the SDK quiet inside the two collectors
+            # that re-enable progress, and it holds regardless of how the script was entered.
+            $src = Get-Content (Join-Path $script:ppRoot 'modules/Helpers.psm1') -Raw
+            $src | Should -Match "(?s)function Invoke-GraphWithRetry.*?\`$ProgressPreference\s*=\s*'SilentlyContinue'"
+        }
+
+        It 'Both collectors that own a real progress bar opt back in' {
+            # Guards the opposite regression: a future blanket suppression that silently
+            # removes the sign-in pacing/ETA bar (PR #90) or the PSTN paging bar. Each of
+            # those stages can run for minutes with no other feedback.
+            foreach ($m in @('modules/SignInLogCollection.psm1', 'modules/PstnCollection.psm1')) {
+                $src = Get-Content (Join-Path $script:ppRoot $m) -Raw
+                $src | Should -Match "\`$ProgressPreference\s*=\s*'Continue'" -Because "$m owns a progress bar the run needs"
+                $src | Should -Match 'Write-Progress' -Because "$m is only expected to opt in because it has its own bar"
+            }
+        }
+
+        It 'Every module that writes progress also completes it' {
+            # An uncompleted bar is the exact defect this whole policy exists to work around,
+            # so the tool must not commit it either.
+            $modDir = Join-Path $script:ppRoot 'modules'
+            $writers = @(Get-ChildItem $modDir -Filter '*.psm1' |
+                Where-Object { (Get-Content $_.FullName -Raw) -match '(?m)^\s*Write-Progress\s+-Activity' })
+            $writers.Count | Should -BeGreaterThan 0 -Because 'a vacuous pass would hide the drift this guards'
+
+            foreach ($w in $writers) {
+                $src = Get-Content $w.FullName -Raw
+                $src | Should -Match 'Write-Progress[^\r\n]*-Completed' -Because "$($w.Name) must clear its own progress bar"
+            }
+        }
+    }
+}
