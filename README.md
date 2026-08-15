@@ -647,15 +647,19 @@ that same account has to agree. Four did not.
   on a mailbox retained for a hold, where nothing is being reclaimed, the redundant add-on is
   still independently recoverable and is still reported.
 - **Storage warnings stop appearing on accounts being deleted.** "Consider archiving to stay
-  under the quota" is advice for a mailbox somebody is keeping. It is still shown on an account
-  being moved to a cheaper plan, where the mailbox size is exactly what decides whether the
-  cheaper plan fits.
+  under the quota, or upgrade to a bigger plan" is advice for a mailbox somebody is keeping.
+  It no longer appears alongside a recommendation to remove that mailbox's licence -- including
+  the narrow case of a shared mailbox sitting between 45 and 50 GB, which was close enough to
+  the ceiling to trigger the warning but not large enough for the mailbox assessment to stop
+  recommending removal. It is still shown wherever the licence is genuinely being kept: on a
+  mailbox retained for a hold, and on an account being moved to a cheaper plan, where the
+  mailbox size is exactly what decides whether the cheaper plan fits.
 
 No savings figure changes anywhere in this release. The reference tenant's compliance
 investment total moves from EUR 5,122.20 to EUR 5,012.52; the optimisation figure is
 unchanged at EUR 38,559.
 
-- **Test coverage**: 3,726 -> 3,750 Pester tests.
+- **Test coverage**: 3,726 -> 3,752 Pester tests.
 
 ### v0.9.110 -- The light theme now applies to the whole page
 

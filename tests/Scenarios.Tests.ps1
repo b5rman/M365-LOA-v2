@@ -30225,5 +30225,20 @@ Describe 'Removal-claimed contradictions' {
             $res = Invoke-Scenarios -Scenarios @((New-ClaimStub 'NO_ACTIVITY' -RightSize), $script:rcS170) -Context (New-RcStorageCtx) -TenantContext $script:rcTenant
             @($res | Where-Object { $_.Tag -in $script:rcStorageTags }).Count | Should -BeGreaterThan 0
         }
+        # cubic PR #151: the 46080-51199 MB band is above this scenario's 90%-of-50-GB
+        # threshold but BELOW 020-SharedMailbox's own `-ge 51200` retain gate (020:114), so an
+        # enabled shared mailbox there takes 020's Tier-1 safe-removal branch (020:217-221,
+        # full AnnualCost) while this scenario prints "upgrading to Plan 2 may be worth
+        # considering" (170:66) -- remove the licence vs buy a bigger plan, on one seat.
+        It 'Does NOT fire when 020 booked a savings-bearing SHARED_MAILBOX removal (the 46-50 GB band)' {
+            $res = Invoke-Scenarios -Scenarios @((New-ClaimStub 'SHARED_MAILBOX' -Tier 1), $script:rcS170) -Context (New-RcStorageCtx) -TenantContext $script:rcTenant
+            @($res | Where-Object { $_.Tag -in $script:rcStorageTags }).Count | Should -Be 0
+        }
+        It 'STILL fires on a RETAINED shared mailbox (Savings=0 hold / oversize / archive) -- the licence is kept, so Plan 2 is a live option' {
+            foreach ($t in 'SHARED_MAILBOX', 'SHARED_MAILBOX_HOLD', 'SHARED_MAILBOX_RETAIN') {
+                $res = Invoke-Scenarios -Scenarios @((New-ClaimStub $t -Tier 2 -Savings 0), $script:rcS170) -Context (New-RcStorageCtx) -TenantContext $script:rcTenant
+                @($res | Where-Object { $_.Tag -in $script:rcStorageTags }).Count | Should -BeGreaterThan 0 -Because "a Savings=0 $t retains the licence, so the quota warning is still actionable"
+            }
+        }
     }
 }
