@@ -4250,7 +4250,14 @@ Describe 'Scenario evaluation -- 145-BusinessDowngrade' {
             $script:scenario080for145 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
         }
 
-        It 'Does not double-claim the same O365_BUSINESS_PREMIUM seat: 080 fires FRONTLINE first, 145 defers (chained Invoke-Scenarios call)' {
+        # REBASELINED (BF-026, Bruno's call 2026-08-15): the direction of this deference is
+        # now INVERTED. 080 hands Business Standard to THIS scenario instead of steering it to
+        # a Frontline SKU, because the Business ladder's next rung down is Business Basic --
+        # cheaper for the customer than M365 F3 (priced off SPE_F1), a LARGER booked saving,
+        # and it keeps the 100 GB mailbox and 1 TB OneDrive that F3 would cut to 2 GB each.
+        # 145's own FRONTLINE deference stays in place and still matters for the Business
+        # PREMIUM (SPB) seats 080 legitimately keeps.
+        It 'Owns the O365_BUSINESS_PREMIUM seat: 080 hands it over, 145 fires (chained Invoke-Scenarios call)' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('O365_BUSINESS_PREMIUM')
             $ctx.HasAnyActivity = $true
@@ -4261,10 +4268,12 @@ Describe 'Scenario evaluation -- 145-BusinessDowngrade' {
             $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
             $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
             $results = Invoke-Scenarios -Scenarios @($script:scenario080for145, $script:scenario145) -Context $ctx -TenantContext $script:tenant
-            $front = $results | Where-Object { $_.Tag -eq 'FRONTLINE' }
-            $front | Should -Not -BeNullOrEmpty -Because 'FRONTLINE must actually fire for the deference test below to prove anything'
-            $front.Savings | Should -BeGreaterThan 0
-            ($results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }) | Should -BeNullOrEmpty
+            @($results | Where-Object { $_.Tag -in @('FRONTLINE', 'FRONTLINE_RESCUE', 'FRONTLINE_BLOCKED') }).Count |
+                Should -Be 0 -Because 'a Frontline tag here would silence 145 and strand the seat'
+            $biz = @($results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' })
+            $biz.Count | Should -Be 1
+            $biz[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM') * 12 - (Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS') * 12, 2))
+            $biz[0].Savings | Should -BeGreaterThan ([math]::Round(((Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM') - (Get-SkuMonthlyPrice 'SPE_F1')) * 12, 2)) -Because 'the Business ladder books more than the Frontline route it replaced'
         }
 
         It 'Still fires standalone when FRONTLINE did not fire (regression -- deference is not a blanket suppression)' {
@@ -6669,7 +6678,23 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline extended' {
     # FRONTLINE_RESCUE/FRONTLINE_BLOCKED (see its own Describe block) so the two scenarios
     # cannot both independently propose a downgrade off the same Business Standard seat.
 
-    It 'DR-020e: O365_BUSINESS_PREMIUM (Business Standard) archive-path RESCUE does not falsely net CA/MDO (its SuiteIncludes bundles neither)' {
+    It 'BF-026: an archive-bearing O365_BUSINESS_PREMIUM (Business Standard) seat is handed to 145, which reaches the SAME Business Basic target without falsely netting CA/MDO' {
+        # REBASELINED (BF-026, 2026-08-15). This used to assert 080's own FRONTLINE_RESCUE
+        # branch produced the Business Basic figure. 080 now hands the whole Business Standard
+        # population to 145 before GUARD 1, so the assertion moves to the chained result --
+        # the TARGET and the MONEY are unchanged (RESCUE already routed Business-family
+        # holders to O365_BUSINESS_ESSENTIALS), and the fact this test exists to protect,
+        # that Business Standard's SuiteIncludes carries neither AAD_PREMIUM nor
+        # ATP_ENTERPRISE so no compliance add-on may be netted, is asserted on the surviving
+        # card. The RC4 netting MECHANISM keeps its own coverage from the SPE_E3 and
+        # ENTERPRISEPACK RESCUE tests either side of this one.
+        # Both scenarios resolved LOCALLY: $script:scenario080 is set in a different
+        # Describe's BeforeAll and only reaches here by leaking across blocks, so this test
+        # passed in a full-suite run but died under -FullNameFilter. Self-sufficient now.
+        $s080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $s145 = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+        $s080 | Should -Not -BeNullOrEmpty
+        $s145 | Should -Not -BeNullOrEmpty
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('O365_BUSINESS_PREMIUM')
         $ctx.HasAnyActivity = $true
@@ -6681,9 +6706,10 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline extended' {
         $ctx.CaPolicies = 'Require MFA'; $ctx.MdoCoverageNonBuiltIn = $true
         [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM'); [void]$ctx.EffectiveSkuSet.Add('ATP_ENTERPRISE')
         $bizTenant = New-TestTenantContext; $bizTenant.TenantFamily = 'Business'; $bizTenant.CombinedArbitrageSeats = 50
-        $results = Invoke-Scenarios -Scenarios @($script:scenario080) -Context $ctx -TenantContext $bizTenant
-        $rec = $results | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' }
-        $rec | Should -Not -BeNullOrEmpty
+        $results = Invoke-Scenarios -Scenarios @($s080, $s145) -Context $ctx -TenantContext $bizTenant
+        @($results | Where-Object { $_.Tag -in @('FRONTLINE', 'FRONTLINE_RESCUE', 'FRONTLINE_BLOCKED') }).Count | Should -Be 0
+        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+        $rec | Should -Not -BeNullOrEmpty -Because 'the seat must land somewhere -- a silent 080 with a silent 145 would strand it'
         $cur = Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM'; $rescue = Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS'
         $rec.Savings | Should -Be ([math]::Round(($cur - $rescue) * 12, 2))
         $rec.Text | Should -Not -Match 'compliance add-ons'
@@ -30239,6 +30265,108 @@ Describe 'Removal-claimed contradictions' {
                 $res = Invoke-Scenarios -Scenarios @((New-ClaimStub $t -Tier 2 -Savings 0), $script:rcS170) -Context (New-RcStorageCtx) -TenantContext $script:rcTenant
                 @($res | Where-Object { $_.Tag -in $script:rcStorageTags }).Count | Should -BeGreaterThan 0 -Because "a Savings=0 $t retains the licence, so the quota warning is still actionable"
             }
+        }
+    }
+}
+
+# ============================================================
+# BF-026 -- Business Standard belongs on the Business ladder, not the Frontline one
+# 080 must hand a web/mobile-only Business Standard holder to 145-BusinessDowngrade
+# (Business Basic) instead of steering it to a Frontline SKU.
+# ============================================================
+Describe 'BF-026 -- 080 hands Business Standard to 145 instead of Frontline' {
+    BeforeAll {
+        $script:bfTenant = New-TestTenantContext
+        $script:bf080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $script:bf145 = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+        $script:bfFrontlineTags = @('FRONTLINE', 'FRONTLINE_RESCUE', 'FRONTLINE_BLOCKED')
+        # Web/mobile-only worker: no desktop Office, no Teams desktop, small footprint so
+        # 080's GUARD4 2 GB gate does not skip the user before the hand-off can be observed.
+        function script:New-BfCtx {
+            param([string]$Sku)
+            $c = New-BaseUserContext
+            $c.SkuList = @($Sku)
+            $c.UsesDesktop = $false; $c.TeamsUsesDesktop = $false
+            $c.UsesWeb = $true; $c.M365App = $true
+            $c.MailboxSizeMB = 500; $c.ODStorageMB = 500
+            $c.EmailTotal = 40; $c.EmailSend = 20; $c.EmailReceive = 20
+            $c.HasExchangeEntitlement = $true
+            return $c
+        }
+    }
+
+    It 'REGRESSION: an Enterprise E3 web/mobile-only user still gets the Frontline assessment' {
+        $res = Invoke-Scenarios -Scenarios @($script:bf080) -Context (New-BfCtx 'SPE_E3') -TenantContext $script:bfTenant
+        @($res | Where-Object { $_.Tag -in $script:bfFrontlineTags }).Count | Should -BeGreaterThan 0 -Because 'the Enterprise ladder is unchanged -- F3 is the right target there'
+    }
+
+    It 'Emits NO Frontline assessment for a Business Standard holder (all spellings)' {
+        foreach ($sku in $script:bfTenant.SkuData.BusinessStandardSkus) {
+            $res = Invoke-Scenarios -Scenarios @($script:bf080) -Context (New-BfCtx $sku) -TenantContext $script:bfTenant
+            @($res | Where-Object { $_.Tag -in $script:bfFrontlineTags }).Count | Should -Be 0 -Because "$sku is on the Business ladder -- 145 owns its downgrade"
+        }
+    }
+
+    It 'Business PREMIUM (SPB) is NOT handed off -- 145 triggers only on BusinessStandardSkus, so SPB would land nowhere' {
+        $res = Invoke-Scenarios -Scenarios @($script:bf080) -Context (New-BfCtx 'SPB') -TenantContext $script:bfTenant
+        @($res | Where-Object { $_.Tag -in $script:bfFrontlineTags }).Count | Should -BeGreaterThan 0
+    }
+
+    It 'Chained 080 + 145: the seat now gets BIZ_DOWNGRADE to Business Basic, and a BIGGER saving than the Frontline route booked' {
+        $ctx = New-BfCtx 'O365_BUSINESS_PREMIUM'
+        $res = Invoke-Scenarios -Scenarios @($script:bf080, $script:bf145) -Context $ctx -TenantContext $script:bfTenant
+        $biz = @($res | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' })
+        $biz.Count | Should -Be 1 -Because '145 no longer defers to a Frontline tag that should not have fired'
+        @($res | Where-Object { $_.Tag -in $script:bfFrontlineTags }).Count | Should -Be 0
+        # Business Standard 12.74 -> Business Basic 6.37 beats -> M365 F3 (priced off SPE_F1) 9.09
+        $stdPrice   = Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM'
+        $basicPrice = Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS'
+        $f3Price    = Get-SkuMonthlyPrice 'SPE_F1'
+        $f3Price | Should -BeGreaterThan $basicPrice -Because 'the premise of this fix: the Frontline target costs MORE than Business Basic'
+        $biz[0].Savings | Should -Be ([math]::Round(($stdPrice - $basicPrice) * 12, 2))
+        $biz[0].Savings | Should -BeGreaterThan ([math]::Round(($stdPrice - $f3Price) * 12, 2)) -Because 'the Business ladder books the larger saving as well as keeping the 100 GB mailbox'
+    }
+
+    It 'DRIFT GUARD: Business Standard and Business Basic must carry IDENTICAL Exchange entitlements -- the fact that makes the hold hand-off safe' {
+        # cubic PR #152 raised a P1 that Business Basic "cannot preserve Litigation Hold".
+        # True, but not a defect here: Business STANDARD cannot either. Both bundle
+        # EXCHANGESTANDARD alone at ExchangeTier Plan1 with NO EXCHANGE_ARCHIVE, and Plan 1
+        # has no native Litigation Hold without the separate Exchange Online Archiving add-on
+        # (the same fact 050:237-243 and 255:47-52 already reason from). So the downgrade
+        # cannot break a hold the SOURCE licence never supported, and any hold that IS active
+        # on such a mailbox comes from something the base-suite swap does not touch -- a
+        # co-held archiving add-on or another co-held Plan 2 suite.
+        #
+        # That safety argument rests on catalogue DATA, not on code, so it is pinned here:
+        # if Microsoft (or an M365SkuData.json edit) ever gives Business Standard an archive
+        # entitlement Business Basic lacks, this fails and the hand-off needs a hold guard.
+        # Business PREMIUM (SPB) genuinely DOES bundle EXCHANGE_ARCHIVE -- which is precisely
+        # why it is excluded from the hand-off.
+        $si = $script:bfTenant.SkuData.SuiteIncludes
+        $exchangeOf = { param($sku) @($si[$sku] | Where-Object { $_ -match 'EXCHANGE' }) | Sort-Object }
+        $stdSkus   = @($script:bfTenant.SkuData.BusinessStandardSkus | Where-Object { $si.ContainsKey($_) })
+        $stdSkus.Count | Should -BeGreaterThan 0 -Because 'a vacuous drift guard proves nothing'
+        $basicExchange = & $exchangeOf 'O365_BUSINESS_ESSENTIALS'
+        $basicExchange | Should -Not -Contain 'EXCHANGE_ARCHIVE'
+        foreach ($std in $stdSkus) {
+            $stdExchange = & $exchangeOf $std
+            $stdExchange | Should -Not -Contain 'EXCHANGE_ARCHIVE' -Because "$std must not carry an archive entitlement Business Basic lacks"
+            ($stdExchange -join ',') | Should -Be ($basicExchange -join ',') -Because "$std and Business Basic must have identical Exchange entitlements for the hand-off to be hold-safe"
+        }
+        # Positive control: the SKU that DOES bundle the archive is the one we refuse to hand off.
+        (& $exchangeOf 'SPB') | Should -Contain 'EXCHANGE_ARCHIVE' -Because 'Business Premium is the real archive-bearing SKU, and is deliberately kept by 080'
+    }
+
+    It 'The hand-off runs BEFORE GUARD 0, so a hold-bound Business Standard holder is not stranded under FRONTLINE_BLOCKED' {
+        # 145 defers on FRONTLINE_BLOCKED and FRONTLINE_RESCUE too (145:24-25), so emitting
+        # either would leave this seat with no assessment at all.
+        foreach ($shape in @(@{ Hold = $true; Archive = $false }, @{ Hold = $false; Archive = $true })) {
+            $ctx = New-BfCtx 'O365_BUSINESS_PREMIUM'
+            $ctx.IsLitigationHold = $shape.Hold
+            $ctx.HasArchiveMailbox = $shape.Archive
+            $res = Invoke-Scenarios -Scenarios @($script:bf080, $script:bf145) -Context $ctx -TenantContext $script:bfTenant
+            @($res | Where-Object { $_.Tag -in $script:bfFrontlineTags }).Count | Should -Be 0 -Because 'a Frontline block tag would silence 145 and strand the seat'
+            @($res | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }).Count | Should -Be 1 -Because 'Business Standard -> Basic keeps the same Exchange Plan 1 tier and 100 GB quota, so hold/archive are not blockers for THIS target'
         }
     }
 }

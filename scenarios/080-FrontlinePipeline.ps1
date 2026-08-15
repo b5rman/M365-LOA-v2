@@ -41,6 +41,40 @@
         $userPremiumSku = $ctx.SkuList | Where-Object { Test-IsPremiumSuite -Sku $_ -Set $premiumSet -SkuData $tenant.SkuData } | Select-Object -First 1
         if (-not $userPremiumSku) { return $null }
 
+        # BF-026 (Bruno's call, 2026-08-15): Business STANDARD is on the BUSINESS ladder, and
+        # its natural downgrade is Microsoft 365 Business Basic -- 145-BusinessDowngrade's
+        # whole job. It only reaches this scenario because Get-PremiumSuiteSet
+        # -IncludeBusinessFamily adds O365_BUSINESS_PREMIUM (the historically misnamed String
+        # ID for Business STANDARD) to the premium set, after which 145 deferred on the
+        # FRONTLINE tag and stayed silent.
+        #
+        # A Frontline SKU is the worse destination on EVERY axis. M365 F3 is priced off
+        # SPE_F1, which costs MORE than Business Basic, so it books a SMALLER saving off
+        # Business Standard; and it drops the mailbox from 100 GB to a 2 GB Kiosk mailbox and
+        # OneDrive from 1 TB to 2 GB. Business Basic keeps both (same mailboxQuotaOverrideGB
+        # 100 GB entry, same Exchange Plan 1 tier) and gives up only the desktop Office apps
+        # this user is already not using -- which is the entire finding.
+        #
+        # THREE things about this guard are load-bearing:
+        # 1. It must run BEFORE GUARD 0. 145 defers on FRONTLINE_BLOCKED and FRONTLINE_RESCUE
+        #    as well as FRONTLINE (145:24-25), so emitting ANY of them hands the seat back to
+        #    a scenario that will refuse it -- leaving no assessment at all. Hold/archive are
+        #    not blockers for the Business Basic target anyway (same Exchange tier, same
+        #    quota), unlike the Frontline target this scenario would otherwise propose.
+        # 2. It keys on SkuData.BusinessStandardSkus with a RAW `-in`, byte-identical to the
+        #    predicate 145 ACCEPTS on (145:43-45). Alias-resolving here while 145 does not
+        #    would hand off a spelling 145 rejects and silently delete the finding -- the
+        #    hand-off predicate must never be wider than the receiver's.
+        # 3. Business PREMIUM (SPB) is deliberately NOT handed off: 145 triggers only on
+        #    BusinessStandardSkus, so SPB has nowhere to land and stays this scenario's.
+        #
+        # The F1 leg goes with it (a zero-mailbox Standard holder would have scored a larger
+        # delta against M365 F1). Deliberate: F1 is equally off the Business ladder and
+        # equally strips the mailbox, so keeping it would contradict the principle this guard
+        # establishes.
+        $bizStandardSkus = $tenant.SkuData.BusinessStandardSkus
+        if ($bizStandardSkus -and ($userPremiumSku -in $bizStandardSkus)) { return $null }
+
         # Core check: no desktop app usage (web/mobile only) - must have SOME activity
         if ($ctx.UsesDesktop) { return $null }
         if ($ctx.TeamsUsesDesktop) { return $null }  # Teams desktop also disqualifies

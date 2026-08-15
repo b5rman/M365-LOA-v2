@@ -617,7 +617,27 @@ App registration\
 
 ## Version
 
-Current: **v0.9.111**
+Current: **v0.9.112**
+
+### v0.9.112 -- Business Standard is now offered Business Basic, not a Frontline licence
+
+A Microsoft 365 Business Standard user who only works in the browser and on mobile was being
+offered Microsoft 365 F3 -- a Frontline licence built for deskless staff. The natural step down
+from Business Standard is Business Basic, and it is better on every measure that matters:
+
+- **It costs the customer less.** F3 is EUR 9.09 a month against Business Basic's EUR 6.37, so
+  the Frontline route was also the smaller saving -- EUR 43.80 a year instead of EUR 76.44.
+- **It keeps the mailbox and the files.** Business Basic keeps the 100 GB mailbox and 1 TB of
+  OneDrive. F3 would have cut both to 2 GB.
+- **It gives up only what the user is not using.** The whole finding is that this person never
+  opens the desktop Office apps; Business Basic is Business Standard without them.
+
+Business Premium is unaffected and still assessed for the Frontline route where that fits, and
+nothing changes for Enterprise licences, where F3 remains the right target. Because this only
+applies to Business-family tenants, it will not alter the figures on an Enterprise report.
+
+- **Test coverage**: 3,752 -> 3,758 Pester tests.
+
 
 ### v0.9.111 -- Four places where an assessment contradicted itself about the same account
 
