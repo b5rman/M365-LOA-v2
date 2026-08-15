@@ -24,6 +24,19 @@
         # STALE_SIGNIN is deliberately excluded from this check -- see
         # Test-FullCostRemovalClaimed's docstring.
         if (Test-FullCostRemovalClaimed $priorResults) { return $null }
+        # BF-015: 020-SharedMailbox (its Tier-2 netted / oversize / archive branches) and
+        # 025-NonHumanPremium (MonthlyCost minus Exchange Online Plan 2) both price the WHOLE
+        # account, which already absorbs the cost of any standalone SKU this scenario would
+        # flag separately -- 025 even names those other SKUs in its own disclosure sentence.
+        # Both are Tier 2, and OutputWriter SUMS every fired Tier<=2 rec, so a DUPLICATE rec on
+        # the same row is a same-seat double-claim (capped at AnnualCost, still overstated).
+        # SAVINGS-AWARE by design: 020's hold/retain branches and 025's blocked branches book
+        # 0, which is a retain rather than a claim -- there the redundant standalone SKU is
+        # still independently reclaimable and this scenario must stay live.
+        foreach ($claimTag in 'SHARED_MAILBOX', 'SHARED_MAILBOX_HOLD', 'SHARED_MAILBOX_RETAIN', 'NON_HUMAN_PREMIUM') {
+            if (-not $priorResults.ContainsKey($claimTag)) { continue }
+            if (@($priorResults[$claimTag] | Where-Object { $_.Savings -gt 0 }).Count -gt 0) { return $null }
+        }
         if ($ctx.SkuList.Count -lt 2) { return $null }
         if (-not $tenant -or -not $tenant.SkuData) { return $null }
 

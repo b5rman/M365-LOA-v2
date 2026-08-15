@@ -6,6 +6,33 @@
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
+        # BF-042: a storage-ceiling card on an account another scenario has already claimed for
+        # full license removal is noise -- "consider archiving to stay under the quota" is
+        # advice for a mailbox that is being KEPT. Every branch below books Savings = 0, so
+        # this changes what is printed, never a euro figure.
+        # A RIGHT-SIZE NO_ACTIVITY deliberately does NOT suppress this: Test-AnyFullRemovalClaimed
+        # discriminates on Metadata.NoActRightsizeSave, and on that path the mailbox is being
+        # kept on a cheaper plan -- its size is exactly the fact that decides whether the
+        # cheaper plan fits (050's own E1 gate blocks the downgrade on the same quota).
+        if (Test-DisabledForRemoval $priorResults) { return $null }
+        if (Test-AnyFullRemovalClaimed $priorResults) { return $null }
+        # cubic (PR #151): 020-SharedMailbox is the remaining full-removal claimant, and it is
+        # NOT one of Test-AnyFullRemovalClaimed's dormancy tags. The reachable window is
+        # narrow but real: 46080-51199 MB sits above this scenario's 90%-of-50-GB threshold
+        # yet below 020's own `-ge 51200` retain gate (020:114), so an enabled shared mailbox
+        # there takes 020's Tier-1 safe-removal branch (020:217-221, full AnnualCost) while
+        # this scenario prints "upgrading to Plan 2 may be worth considering" (170:66).
+        # SAVINGS-AWARE, and that is the whole point here rather than a stylistic choice: 020's
+        # hold / oversize / active-archive branches all book 0 and RETAIN the license, and on a
+        # retained mailbox the quota warning is genuinely actionable -- Plan 2 is a live option.
+        # Only a claim that actually takes the license away may suppress it.
+        # Deliberately NOT folded into Test-AnyFullRemovalClaimed: that helper answers "did a
+        # dormancy/no-activity scenario claim this seat", and adding the shared-mailbox tags
+        # would silently change 210-ArchiveWaste on its core population.
+        foreach ($claimTag in 'SHARED_MAILBOX', 'SHARED_MAILBOX_HOLD', 'SHARED_MAILBOX_RETAIN') {
+            if (-not $priorResults.ContainsKey($claimTag)) { continue }
+            if (@($priorResults[$claimTag] | Where-Object { $_.Savings -gt 0 }).Count -gt 0) { return $null }
+        }
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         $mbSizeMB = $ctx.MailboxSizeMB

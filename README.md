@@ -617,7 +617,49 @@ App registration\
 
 ## Version
 
-Current: **v0.9.110**
+Current: **v0.9.111**
+
+### v0.9.111 -- Four places where an assessment contradicted itself about the same account
+
+When one assessment says an account's licence should be reclaimed, every other assessment on
+that same account has to agree. Four did not.
+
+- **You are no longer asked to buy a licence for an account the same report says to remove.**
+  A dormant account that sits in the scope of a Conditional Access, Defender for Office, or
+  PIM policy was showing both findings side by side: reclaim the seat, *and* budget for the
+  Entra ID or Defender add-on the policy requires. On the reference tenant one account was
+  quoted EUR 109.68 a year of Entra ID P2 against EUR 76.92 of reclaim -- spending more than
+  the saving, on a seat marked for removal. The gap is real and the finding stays visible,
+  because the customer may well decide to keep the account; only the cost figure is dropped,
+  with a line explaining that removing the account from the policy or role assignment is the
+  more realistic route once the licence is gone. An account being *right-sized* to a cheaper
+  licence is deliberately unaffected -- it keeps a licence, so it keeps the obligation.
+- **A disabled admin account no longer gets advice about its day-to-day working habits.**
+  The admin review card suggests running daily productivity work from a separate non-admin
+  account. On an account already flagged as disabled and due for reclaim, that is advice for
+  a person who is not there. A shared mailbox retained for a litigation hold still gets the
+  card, because its licence is genuinely being kept.
+- **A redundant licence is no longer counted twice on a shared mailbox or resource account.**
+  Where an assessment already prices the *whole* account -- a shared mailbox being reclaimed,
+  or a room account being moved down to Exchange Online Plan 2 -- that figure already includes
+  any duplicate add-on sitting alongside it. The duplicate-coverage finding was adding the
+  same money on top. It now steps aside, but only when the whole-account figure is a real one:
+  on a mailbox retained for a hold, where nothing is being reclaimed, the redundant add-on is
+  still independently recoverable and is still reported.
+- **Storage warnings stop appearing on accounts being deleted.** "Consider archiving to stay
+  under the quota, or upgrade to a bigger plan" is advice for a mailbox somebody is keeping.
+  It no longer appears alongside a recommendation to remove that mailbox's licence -- including
+  the narrow case of a shared mailbox sitting between 45 and 50 GB, which was close enough to
+  the ceiling to trigger the warning but not large enough for the mailbox assessment to stop
+  recommending removal. It is still shown wherever the licence is genuinely being kept: on a
+  mailbox retained for a hold, and on an account being moved to a cheaper plan, where the
+  mailbox size is exactly what decides whether the cheaper plan fits.
+
+No savings figure changes anywhere in this release. The reference tenant's compliance
+investment total moves from EUR 5,122.20 to EUR 5,012.52; the optimisation figure is
+unchanged at EUR 38,559.
+
+- **Test coverage**: 3,726 -> 3,752 Pester tests.
 
 ### v0.9.110 -- The light theme now applies to the whole page
 

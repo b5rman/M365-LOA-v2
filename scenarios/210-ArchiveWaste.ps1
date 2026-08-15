@@ -14,18 +14,21 @@
         # over-licensed / unprovisioned archive add-on is independent of a base-suite
         # right-size (e.g. E5->E3) and stays reclaimable after it, so a RIGHT-SIZE
         # NO_ACTIVITY (which carries Metadata['NoActRightsizeSave']) must NOT suppress this.
-        # BACKGROUND_SYNC is always a full-removal signal. (adversarial-review B1)
-        $noActFullRemoval = $false
-        if ($priorResults.ContainsKey('NO_ACTIVITY')) {
-            foreach ($r in $priorResults['NO_ACTIVITY']) {
-                if (-not ($r.Metadata -and $r.Metadata.ContainsKey('NoActRightsizeSave'))) { $noActFullRemoval = $true }
-            }
-        }
-        if ($noActFullRemoval -or $priorResults.ContainsKey('BACKGROUND_SYNC')) { return $null }
-        # Task D2 (2026-07-20 deep review Slice 2): a full-cost Tier-1 removal (030/040)
-        # already claims the user's entire AnnualCost, so a partial archive-removal rec on
-        # the same row would be contradictory.
-        if (Test-FullCostRemovalClaimed $priorResults) { return $null }
+        # (adversarial-review B1.) Also covers Task D2 (2026-07-20 deep review Slice 2): a
+        # full-cost Tier-1 removal (030/040) already claims the user's entire AnnualCost, so
+        # a partial archive-removal rec on the same row would be contradictory.
+        #
+        # BF-030 batch: this pair of checks WAS an inline copy of the NoActRightsizeSave
+        # discriminator plus a Test-FullCostRemovalClaimed call. Consolidated onto the shared
+        # Test-AnyFullRemovalClaimed, which is exactly that combination -- leaving a private
+        # copy is the drift that hid BF-008 (see PR #145's 205/275/279 consolidation).
+        # One deliberate behaviour delta: the helper is SAVINGS-AWARE on NO_ACTIVITY /
+        # BACKGROUND_SYNC where this copy was presence-based. 050's flat-removal and
+        # BACKGROUND_SYNC branches both book the full AnnualCost, so they diverge only on an
+        # account whose entire license stack prices to zero -- and there the archive add-on is
+        # unpriced too, so the card this now lets through books EUR 0 either way. No money
+        # moves in the one case the two forms disagree.
+        if (Test-AnyFullRemovalClaimed $priorResults) { return $null }
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         # Real Graph skuPartNumber IDs for the standalone Exchange Online Archiving add-on

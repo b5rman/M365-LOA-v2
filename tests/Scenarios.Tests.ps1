@@ -30060,3 +30060,185 @@ Describe 'PR #147 cubic round 1 -- four confirmed findings' {
         }
     }
 }
+
+# ============================================================
+# Removal-claimed contradictions (BF-030 / BF-044 / BF-015 / BF-042)
+# A scenario must not print a card that contradicts a claim an earlier
+# scenario already made about the same seat.
+# ============================================================
+Describe 'Removal-claimed contradictions' {
+    BeforeAll {
+        $script:rcTenant = New-TestTenantContext
+        # Self-contained stub (deliberately NOT reusing Batch B's New-StubScenario, which
+        # leaks across Describes and always books Savings=100) -- these tests need the
+        # savings-aware and right-size-metadata axes controlled independently.
+        function script:New-ClaimStub {
+            param([string]$Tag, [int]$Priority = 1, [decimal]$Savings = 100, [int]$Tier = 1, [switch]$RightSize)
+            $rs = [bool]$RightSize; $sv = $Savings; $tr = $Tier
+            $sb = {
+                param($ctx, $pr, $tenant)
+                $r = [Recommendation]::new(); $r.Tag = $Tag; $r.Savings = $sv; $r.Tier = $tr; $r.Confidence = 'High'
+                if ($rs) { $r.Metadata['NoActRightsizeSave'] = [decimal]50 }
+                return $r
+            }.GetNewClosure()
+            return @{ Tag = $Tag; Category = "Stub $Tag"; Tier = $tr; Confidence = 'High'; Priority = $Priority; DependsOn = @(); Evaluate = $sb }
+        }
+    }
+
+    Context 'BF-030 -- 110-ComplianceGaps does not price an entitlement for a seat already claimed for removal' {
+        BeforeAll {
+            $script:rcS110 = $script:allScenarios | Where-Object { $_.Tag -eq 'COMPLIANCE_GAP' }
+            function script:New-RcCaCtx {
+                $c = New-BaseUserContext
+                $c.CaPolicies = 'Require MFA for all users'
+                $c.MatchedScopedCaPolicy = $true
+                return $c
+            }
+        }
+        It 'Books the compliance cost normally when nothing claimed the seat (baseline)' {
+            $res = Invoke-Scenarios -Scenarios @($script:rcS110) -Context (New-RcCaCtx) -TenantContext $script:rcTenant
+            $ca = @($res | Where-Object { $_.Tag -eq 'CA_COMPLIANCE' })
+            $ca.Count | Should -Be 1
+            $ca[0].ComplianceCost | Should -BeGreaterThan 0
+            $ca[0].Text | Should -Not -Match 'also flagged for license removal'
+        }
+        It 'Zeroes the compliance cost and discloses why when a full-cost DORMANT removal already claimed the license' {
+            $res = Invoke-Scenarios -Scenarios @((New-ClaimStub 'DORMANT'), $script:rcS110) -Context (New-RcCaCtx) -TenantContext $script:rcTenant
+            $ca = @($res | Where-Object { $_.Tag -eq 'CA_COMPLIANCE' })
+            $ca.Count | Should -Be 1 -Because 'the scope gap is a real fact today -- the CARD stays, only the euro figure goes'
+            $ca[0].ComplianceCost | Should -Be 0
+            $ca[0].Text | Should -Match 'also flagged for license removal'
+        }
+        It 'Zeroes the compliance cost for 050 FLAT-removal NO_ACTIVITY' {
+            $res = Invoke-Scenarios -Scenarios @((New-ClaimStub 'NO_ACTIVITY'), $script:rcS110) -Context (New-RcCaCtx) -TenantContext $script:rcTenant
+            $ca = @($res | Where-Object { $_.Tag -eq 'CA_COMPLIANCE' })
+            $ca.Count | Should -Be 1
+            $ca[0].ComplianceCost | Should -Be 0
+        }
+        It 'KEEPS the compliance cost for 050 RIGHT-SIZE NO_ACTIVITY -- the account keeps a cheaper license that still needs Entra ID P1' {
+            $res = Invoke-Scenarios -Scenarios @((New-ClaimStub 'NO_ACTIVITY' -RightSize), $script:rcS110) -Context (New-RcCaCtx) -TenantContext $script:rcTenant
+            $ca = @($res | Where-Object { $_.Tag -eq 'CA_COMPLIANCE' })
+            $ca.Count | Should -Be 1
+            $ca[0].ComplianceCost | Should -BeGreaterThan 0
+            $ca[0].Text | Should -Not -Match 'also flagged for license removal'
+        }
+        It 'KEEPS the compliance cost when the prior removal card booked Savings=0 (a review is not a claim)' {
+            $res = Invoke-Scenarios -Scenarios @((New-ClaimStub 'DORMANT' -Savings 0), $script:rcS110) -Context (New-RcCaCtx) -TenantContext $script:rcTenant
+            $ca = @($res | Where-Object { $_.Tag -eq 'CA_COMPLIANCE' })
+            $ca.Count | Should -Be 1
+            $ca[0].ComplianceCost | Should -BeGreaterThan 0
+        }
+        It 'APPENDS to PIM_COMPLIANCE text rather than rewriting it (B1 malformed-sentence lesson)' {
+            $ctx = New-BaseUserContext
+            $ctx.PimEligibleRoles = 'Global Administrator'
+            $res = Invoke-Scenarios -Scenarios @((New-ClaimStub 'DORMANT'), $script:rcS110) -Context $ctx -TenantContext $script:rcTenant
+            $pim = @($res | Where-Object { $_.Tag -eq 'PIM_COMPLIANCE' })
+            $pim.Count | Should -Be 1
+            $pim[0].ComplianceCost | Should -Be 0
+            $pim[0].Text | Should -Match 'PIM role assignments detected' -Because 'the original PIM detail must survive'
+            $pim[0].Text | Should -Match 'Global Administrator'
+            $pim[0].Text | Should -Match 'also flagged for license removal'
+        }
+    }
+
+    Context 'BF-044 -- 060-AdminReview defers to 010 license-removal claim' {
+        BeforeAll {
+            $script:rcS060 = $script:allScenarios | Where-Object { $_.Tag -eq 'ADMIN_REVIEW' }
+            function script:New-RcAdminCtx {
+                $c = New-BaseUserContext
+                $c.IsAdmin = $true
+                $c.AdminRolesDisplay = 'Global Administrator'
+                return $c
+            }
+        }
+        It 'Fires on an admin nothing has claimed (baseline)' {
+            $res = Invoke-Scenarios -Scenarios @($script:rcS060) -Context (New-RcAdminCtx) -TenantContext $script:rcTenant
+            @($res | Where-Object { $_.Tag -eq 'ADMIN_REVIEW' }).Count | Should -Be 1
+        }
+        It 'Does NOT fire once 010 claimed the disabled account for removal' {
+            foreach ($t in 'DISABLED_ACCOUNT', 'DISABLED_ACCOUNT_REVIEW', 'INACTIVE_HOLD') {
+                $res = Invoke-Scenarios -Scenarios @((New-ClaimStub $t), $script:rcS060) -Context (New-RcAdminCtx) -TenantContext $script:rcTenant
+                @($res | Where-Object { $_.Tag -eq 'ADMIN_REVIEW' }).Count | Should -Be 0 -Because "$t means the license is going away -- a separate-non-admin-account card contradicts that"
+            }
+        }
+        It 'STILL fires on SHARED_MAILBOX_HOLD (deliberately excluded from Test-DisabledForRemoval -- the license is retained)' {
+            $res = Invoke-Scenarios -Scenarios @((New-ClaimStub 'SHARED_MAILBOX_HOLD'), $script:rcS060) -Context (New-RcAdminCtx) -TenantContext $script:rcTenant
+            @($res | Where-Object { $_.Tag -eq 'ADMIN_REVIEW' }).Count | Should -Be 1
+        }
+    }
+
+    Context 'BF-015 -- 070-DuplicateDetection defers to a whole-account Tier-2 claim' {
+        BeforeAll {
+            $script:rcS070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+            function script:New-RcDupCtx {
+                $c = New-BaseUserContext
+                $c.SkuList = @('SPE_E3', 'EXCHANGEENTERPRISE')
+                return $c
+            }
+        }
+        It 'Fires when nothing claimed the account (baseline)' {
+            $res = Invoke-Scenarios -Scenarios @($script:rcS070) -Context (New-RcDupCtx) -TenantContext $script:rcTenant
+            @($res | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }).Count | Should -BeGreaterThan 0
+        }
+        It 'Defers to a savings-bearing NON_HUMAN_PREMIUM / SHARED_MAILBOX whole-account claim (both Tier 2 -- OutputWriter SUMS them)' {
+            foreach ($t in 'NON_HUMAN_PREMIUM', 'SHARED_MAILBOX') {
+                $res = Invoke-Scenarios -Scenarios @((New-ClaimStub $t -Tier 2), $script:rcS070) -Context (New-RcDupCtx) -TenantContext $script:rcTenant
+                @($res | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }).Count | Should -Be 0 -Because "$t already priced the whole account, standalone SKU included"
+            }
+        }
+        It 'STILL fires when the whole-account claim booked Savings=0 (retain-only -- its redundant standalone SKU is independently reclaimable)' {
+            foreach ($t in 'SHARED_MAILBOX_HOLD', 'SHARED_MAILBOX_RETAIN', 'NON_HUMAN_PREMIUM') {
+                $res = Invoke-Scenarios -Scenarios @((New-ClaimStub $t -Tier 2 -Savings 0), $script:rcS070) -Context (New-RcDupCtx) -TenantContext $script:rcTenant
+                @($res | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }).Count | Should -BeGreaterThan 0 -Because "a Savings=0 $t is a retain, not a claim"
+            }
+        }
+    }
+
+    Context 'BF-042 -- 170-StorageWarnings defers to a full-removal claim' {
+        BeforeAll {
+            $script:rcS170 = $script:allScenarios | Where-Object { $_.Tag -eq 'STORAGE_WARNING' }
+            # 170's own tags -- the stub emits its OWN rec into the same result set, so a bare
+            # $res.Count could never reach 0 and the suppression assertion would be vacuous.
+            # Assigned in BeforeAll, NOT the Context body: a $script: variable set during
+            # Pester's Discovery phase reads back as $null inside an It at Run time, which
+            # silently turns every `-in $script:rcStorageTags` filter into a match-nothing.
+            $script:rcStorageTags = @('STORAGE_WARNING', 'MAILBOX_STORAGE', 'ONEDRIVE_STORAGE')
+            function script:New-RcStorageCtx {
+                $c = New-BaseUserContext
+                [void]$c.EffectiveSkuSet.Add('EXCHANGESTANDARD')
+                $c.HasExchangeEntitlement = $true
+                $c.MailboxSizeMB = 48000
+                return $c
+            }
+        }
+        It 'Fires on a near-quota mailbox nothing has claimed (baseline)' {
+            $res = Invoke-Scenarios -Scenarios @($script:rcS170) -Context (New-RcStorageCtx) -TenantContext $script:rcTenant
+            @($res | Where-Object { $_.Tag -in $script:rcStorageTags }).Count | Should -BeGreaterThan 0
+        }
+        It 'Does NOT fire once the account is claimed for full removal (disabled, dormant, or flat NO_ACTIVITY)' {
+            foreach ($t in 'DISABLED_ACCOUNT', 'DORMANT', 'NO_ACTIVITY', 'BACKGROUND_SYNC') {
+                $res = Invoke-Scenarios -Scenarios @((New-ClaimStub $t), $script:rcS170) -Context (New-RcStorageCtx) -TenantContext $script:rcTenant
+                @($res | Where-Object { $_.Tag -in $script:rcStorageTags }).Count | Should -Be 0 -Because "an archive-your-mailbox card on an account being reclaimed under $t is noise"
+            }
+        }
+        It 'STILL fires on a RIGHT-SIZE NO_ACTIVITY -- the quota is exactly what blocks that downgrade' {
+            $res = Invoke-Scenarios -Scenarios @((New-ClaimStub 'NO_ACTIVITY' -RightSize), $script:rcS170) -Context (New-RcStorageCtx) -TenantContext $script:rcTenant
+            @($res | Where-Object { $_.Tag -in $script:rcStorageTags }).Count | Should -BeGreaterThan 0
+        }
+        # cubic PR #151: the 46080-51199 MB band is above this scenario's 90%-of-50-GB
+        # threshold but BELOW 020-SharedMailbox's own `-ge 51200` retain gate (020:114), so an
+        # enabled shared mailbox there takes 020's Tier-1 safe-removal branch (020:217-221,
+        # full AnnualCost) while this scenario prints "upgrading to Plan 2 may be worth
+        # considering" (170:66) -- remove the licence vs buy a bigger plan, on one seat.
+        It 'Does NOT fire when 020 booked a savings-bearing SHARED_MAILBOX removal (the 46-50 GB band)' {
+            $res = Invoke-Scenarios -Scenarios @((New-ClaimStub 'SHARED_MAILBOX' -Tier 1), $script:rcS170) -Context (New-RcStorageCtx) -TenantContext $script:rcTenant
+            @($res | Where-Object { $_.Tag -in $script:rcStorageTags }).Count | Should -Be 0
+        }
+        It 'STILL fires on a RETAINED shared mailbox (Savings=0 hold / oversize / archive) -- the licence is kept, so Plan 2 is a live option' {
+            foreach ($t in 'SHARED_MAILBOX', 'SHARED_MAILBOX_HOLD', 'SHARED_MAILBOX_RETAIN') {
+                $res = Invoke-Scenarios -Scenarios @((New-ClaimStub $t -Tier 2 -Savings 0), $script:rcS170) -Context (New-RcStorageCtx) -TenantContext $script:rcTenant
+                @($res | Where-Object { $_.Tag -in $script:rcStorageTags }).Count | Should -BeGreaterThan 0 -Because "a Savings=0 $t retains the licence, so the quota warning is still actionable"
+            }
+        }
+    }
+}
