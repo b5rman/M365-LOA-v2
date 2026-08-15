@@ -271,7 +271,7 @@ function Get-EstimatedComplianceCost([string]$recommendation) {
 Write-Host "  Processing users..." -ForegroundColor Gray
 # ── Tag → display name mapping (for secondary tag bubbles) ───────────────────
 # Maps rec.Tag values from the 'All Tags' CSV column to friendly display names.
-Import-Module "$PSScriptRoot\modules\TagDisplay.psm1" -Force
+Import-Module "$PSScriptRoot\modules\TagDisplay.psm1" -Force -DisableNameChecking
 $_tagDisplayMap = (Get-LoaTagDisplay).DisplayMap
 # Route gate (PR A 2026-07-24, task A3, items 19a/23): bound here, ahead of the tile-build
 # loop at :713-728 that consumes it, next to the existing DisplayMap binding. A second

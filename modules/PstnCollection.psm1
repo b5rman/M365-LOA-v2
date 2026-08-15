@@ -228,6 +228,11 @@ function Get-PstnData {
     # PstnWindowDays (RC6 ord 38/39/81): the REAL queried window (min(requested, 90) --
     # see Get-PstnCallWindow), threaded through to consumers (106, 250) so they never
     # substitute the raw, unclamped -ReportPeriod day count into customer-facing text.
+    # Owns a real paging progress bar (below) and re-enables progress for its own scope --
+    # see Get-SignInLogData's twin comment and the orchestrator's console progress policy.
+    # Invoke-GraphWithRetry re-suppresses inside its own scope, so the Graph SDK's
+    # per-request banner does not return along with this.
+    $ProgressPreference = 'Continue'
     $result = @{ UserPstnProfile = @{}; PstnDataLoaded = $false; PstnDataComplete = $true; RowCount = 0; PageCount = 0; PstnWindowDays = 90
                  DirectRoutingLoaded = $false; DirectRoutingRowCount = 0; DirectRoutingPageCount = 0; PstnDirectRoutingComplete = $true }
     # Window is computed once, up front (Get-PstnCallWindow is pure/non-throwing), so both

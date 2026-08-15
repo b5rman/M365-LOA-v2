@@ -256,6 +256,13 @@ function Invoke-GraphWithRetry {
         # lets PowerShell's normal not-supplied-so-it's-$null behavior apply instead.
         [ref]$LastAttemptStopwatch
     )
+    # The Graph SDK writes a never-completed Write-Progress record per request, which pins a
+    # banner to the bottom of the console for the whole run (see the orchestrator's console
+    # progress policy). Suppressing it HERE as well as at script scope is what lets the two
+    # collectors that own a real progress bar re-enable progress for themselves without the
+    # SDK's spam coming back with it: this assignment is function-scoped, so it shadows their
+    # 'Continue' for the duration of the Graph call and restores it on return.
+    $ProgressPreference = 'SilentlyContinue'
     $attempt = 0
     while ($true) {
         $attempt++
