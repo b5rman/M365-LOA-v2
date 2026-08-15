@@ -137,10 +137,37 @@
         $userE3Family = Resolve-SkuCanonicalBase -Sku $userE3 -SkuData $tenant.SkuData
         $entraP1Note = if ($userE3Family -eq 'ENTERPRISEPACK') { Get-StandaloneEntraP1Note -SkuList $ctx.SkuList } else { "" }
 
+        # cubic PR #153 (follow-up P2): the family hop above picks WHICH branch runs, but it
+        # must not decide WHAT the source bundles -- spellings that share a canonical base do
+        # not all share its capabilities. Verified in M365SkuData.json: M365EDU_A3_FACULTY and
+        # M365EDU_A3_STUDENT alias to SPE_E3 and carry AAD_PREMIUM but NOT ATP_ENTERPRISE, so
+        # family-based netting would charge an MDO P1 replacement for a suite that never
+        # bundled MDO -- understating savings and claiming a bundle the customer has not got.
+        # Each leg is therefore gated on the SOURCE suite's own SuiteIncludes, exactly as
+        # 080-FrontlinePipeline's RESCUE netting already does (080:153-155).
+        #
+        # REACHABILITY, stated honestly: neither EDU A3 spelling nor the HUB M3 variant has a
+        # price row today, so the price guard above returns null before this code runs. This
+        # is not dead code though -- unlike the alias hop deliberately left out of the trigger,
+        # it changes the outcome the moment a price row is added, which the CSP price sweep may
+        # do at any time. The data fact that makes it necessary is pinned by a drift guard in
+        # Scenarios.Tests.ps1 rather than a behavioural test, since an unpriced SKU cannot
+        # reach a savings assertion.
+        #
+        # A spelling with NO SuiteIncludes entry at all (the HUB M3 variant) falls back to its
+        # canonical family's bundle: unknown capabilities must not read as "bundles nothing",
+        # which would skip netting entirely and OVERSTATE savings -- the worse direction.
+        $e3SrcIncludes = @(
+            if ($e3SuiteIncludes -and $e3SuiteIncludes.ContainsKey($userE3))            { $e3SuiteIncludes[$userE3] }
+            elseif ($e3SuiteIncludes -and $e3SuiteIncludes.ContainsKey($userE3Family))  { $e3SuiteIncludes[$userE3Family] }
+        )
+        $srcBundlesEntraP1 = $e3SrcIncludes -contains 'AAD_PREMIUM'
+        $srcBundlesMdo     = $e3SrcIncludes -contains 'ATP_ENTERPRISE'
+
         [decimal]$compAddon = 0; $complianceNote = ""
         if ($userE3Family -in @('SPE_E3', 'MICROSOFT365_E3')) {
-            $addCa  = [bool]($ctx.CaPolicies -and $ctx.CaPolicies -ne '')
-            $addMdo = [bool]$ctx.MdoCoverageNonBuiltIn
+            $addCa  = [bool]($ctx.CaPolicies -and $ctx.CaPolicies -ne '') -and $srcBundlesEntraP1
+            $addMdo = [bool]$ctx.MdoCoverageNonBuiltIn -and $srcBundlesMdo
             $netInfo = Get-ComplianceNettingAddon -AddCaLeg $addCa -AddMdoLeg $addMdo
             $compAddon = $netInfo.MonthlyAddon; $depParts = $netInfo.DepParts
             # Option 1 (2026-07-26): this branch asked the reader to "Verify no Conditional
@@ -183,7 +210,7 @@
             } else {
                 $complianceNote = " Note: $e3Name also includes Entra ID P1, Intune, MDO P1, and AIP P1 -- none of which are in Office 365 E1.$negFinding$intuneFinding$caUnknownNote$aipAsk"
             }
-        } elseif ($userE3Family -eq 'ENTERPRISEPACK' -and $ctx.MdoCoverageNonBuiltIn) {
+        } elseif ($userE3Family -eq 'ENTERPRISEPACK' -and $ctx.MdoCoverageNonBuiltIn -and $srcBundlesMdo) {
             $netInfo = Get-ComplianceNettingAddon -AddCaLeg $false -AddMdoLeg $true
             $compAddon = $netInfo.MonthlyAddon
             # The MDO dependency is a question this audit has already answered from collected

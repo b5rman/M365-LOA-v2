@@ -30410,13 +30410,19 @@ Describe 'cubic PR #153 -- alias widening downstream consistency' {
     }
 
     Context 'P1 -- 255 compliance netting must follow the alias family, not the raw held spelling' {
-        It 'A no-Teams M365 E3 holder in CA + MDO scope nets the add-ons (savings BELOW the raw delta)' {
+        It 'A no-Teams M365 E3 holder in CA + MDO scope nets BOTH add-ons exactly (255:230 formula)' {
+            # EXACT, not "below raw": a directional assertion still passes when only one of the
+            # two legs nets, so it cannot tell a working CA leg from a dead one. Expected value
+            # is derived from the same helper the scenario uses, so it is not a hardcoded figure.
             $sku = 'Microsoft_365_E3_(no_Teams)'
-            $raw = [math]::Round(((Get-SkuMonthlyPrice $sku) - (Get-SkuMonthlyPrice 'Office_365_E1_(no_Teams)')) * 12, 2)
+            $delta = (Get-SkuMonthlyPrice $sku) - (Get-SkuMonthlyPrice 'Office_365_E1_(no_Teams)')
+            $addon = (Get-ComplianceNettingAddon -AddCaLeg $true -AddMdoLeg $true).MonthlyAddon
+            $addon | Should -BeGreaterThan 0 -Because 'if both legs priced to zero this assertion could not discriminate'
+            $expected = [math]::Max([decimal]0, [math]::Round(($delta - $addon) * 12, 2))
             $res = Invoke-Scenarios -Scenarios @($script:c255) -Context (New-CE3Ctx $sku -InComplianceScope) -TenantContext $script:cTenant
             $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
             $rec | Should -Not -BeNullOrEmpty
-            $rec.Savings | Should -BeLessThan $raw -Because 'M365 E3 bundles Entra P1 and MDO P1 that Office 365 E1 does not -- the replacement add-ons must be netted out'
+            $rec.Savings | Should -Be $expected -Because 'M365 E3 bundles Entra P1 AND MDO P1 that Office 365 E1 does not -- both replacements must be netted'
         }
         It 'CONTROL: the same holder OUTSIDE compliance scope books the full raw delta (proves the netting is what moved it)' {
             $sku = 'Microsoft_365_E3_(no_Teams)'
@@ -30439,6 +30445,43 @@ Describe 'cubic PR #153 -- alias widening downstream consistency' {
             $rec | Should -Not -BeNullOrEmpty
             $raw = [math]::Round(((Get-SkuMonthlyPrice $sku) - (Get-SkuMonthlyPrice 'Office_365_E1_(no_Teams)')) * 12, 2)
             $rec.Savings | Should -BeLessThan $raw
+        }
+    }
+
+    Context 'P2 follow-up -- compliance legs are gated on the SOURCE suite, not the canonical family' {
+        It 'DRIFT GUARD: EDU A3 aliases to SPE_E3 yet does NOT bundle MDO -- the fact that makes family-based netting wrong' {
+            # cubic PR #153 follow-up. A behavioural test is impossible today: neither EDU A3
+            # spelling nor the HUB M3 variant has a price row, so 255's price guard returns
+            # null before the netting runs. The DATA is what makes the source-gating necessary,
+            # so the data is what gets pinned -- if a price row is ever added (the CSP sweep is
+            # a tracked follow-up), the gating is already correct and this explains why.
+            $si = $script:cTenant.SkuData.SuiteIncludes
+            $aliases = $script:cTenant.SkuData.PlanCapabilityAliases
+            foreach ($edu in 'M365EDU_A3_FACULTY', 'M365EDU_A3_STUDENT') {
+                $aliases[$edu] | Should -Be 'SPE_E3' -Because "$edu must still alias to SPE_E3 for this hazard to exist"
+                @($si[$edu]) | Should -Contain 'AAD_PREMIUM' -Because "$edu does bundle Entra ID P1, so the CA leg IS correct for it"
+                @($si[$edu]) | Should -Not -Contain 'ATP_ENTERPRISE' -Because "$edu does NOT bundle MDO -- netting an MDO replacement would understate savings and claim a bundle the customer has not got"
+            }
+            # Positive control: the canonical base DOES bundle both, which is exactly why
+            # inheriting its capabilities through the alias hop would be wrong for EDU A3.
+            @($si['SPE_E3']) | Should -Contain 'AAD_PREMIUM'
+            @($si['SPE_E3']) | Should -Contain 'ATP_ENTERPRISE'
+        }
+        It 'The HUB M3 variant has no SuiteIncludes entry at all, so unknown capabilities must fall back to the family (never to "bundles nothing")' {
+            $si = $script:cTenant.SkuData.SuiteIncludes
+            $si.ContainsKey('O365_w/o Teams Bundle_M3_(500_seats_min)_HUB') | Should -BeFalse -Because 'this is the shape the fallback exists for -- treating absent data as "bundles nothing" would skip netting and OVERSTATE savings'
+        }
+        It 'REGRESSION: a priced no-Teams M365 E3 still nets both legs (its own SuiteIncludes carries both)' {
+            $sku = 'Microsoft_365_E3_(no_Teams)'
+            $si = $script:cTenant.SkuData.SuiteIncludes
+            @($si[$sku]) | Should -Contain 'AAD_PREMIUM'
+            @($si[$sku]) | Should -Contain 'ATP_ENTERPRISE'
+            $delta = (Get-SkuMonthlyPrice $sku) - (Get-SkuMonthlyPrice 'Office_365_E1_(no_Teams)')
+            $addon = (Get-ComplianceNettingAddon -AddCaLeg $true -AddMdoLeg $true).MonthlyAddon
+            $expected = [math]::Max([decimal]0, [math]::Round(($delta - $addon) * 12, 2))
+            $res = Invoke-Scenarios -Scenarios @($script:c255) -Context (New-CE3Ctx $sku -InComplianceScope) -TenantContext $script:cTenant
+            $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $rec.Savings | Should -Be $expected -Because 'source gating must not have broken the case that genuinely bundles both'
         }
     }
 
