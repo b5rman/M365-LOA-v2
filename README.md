@@ -617,7 +617,27 @@ App registration\
 
 ## Version
 
-Current: **v0.9.108**
+Current: **v0.9.109**
+
+### v0.9.109 -- The console no longer stutters during a run
+
+The Microsoft Graph PowerShell SDK reports a progress bar for every single request it makes,
+and never tells PowerShell when those requests are done. PowerShell therefore keeps the yellow
+"Graph Request completed" banner reserved at the bottom of the terminal for the entire audit:
+it permanently occupies several rows, repaints on every request, and makes the stage-by-stage
+output appear to jump rather than scroll.
+
+That banner is now suppressed. The audit's own two progress bars -- the sign-in profiling
+stage's live counter and estimated time remaining, and the call-record paging counter -- are
+deliberately kept, because those are the two stages that can run for several minutes with no
+other sign of life. They remain the only things drawing a progress bar, so what you see during
+a run is now the audit's own reporting rather than the SDK's.
+
+Also silenced: a five-line "unapproved verbs" warning that appeared mid-run. Two of the
+report generators loaded a shared module without the switch that suppresses it, which every
+other load in the tool already passed.
+
+- **Test coverage**: 3,714 -> 3,721 Pester tests.
 
 ### v0.9.108 -- Five places where a saving was claimed on evidence that did not support it
 

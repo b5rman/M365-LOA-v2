@@ -4290,3 +4290,263 @@ Describe 'Resolve-SkuCanonicalBase tolerates blank SkuList entries (self-review 
         $matched | Should -Contain 'Microsoft_365_E3_(no_Teams)'
     }
 }
+
+Describe 'Console progress policy -- the Graph SDK must not pin a banner to the console' {
+    # The Graph SDK emits a Write-Progress record per request (activity
+    # WriteRequestProgressActivity, "Graph Request completed. (Number of bytes processed: N)")
+    # and never sends the matching -Completed record, so PowerShell reserves console rows for
+    # the whole run: the banner repaints constantly and the stage output appears to scroll in
+    # jerks. Suppressed by default, with the two collectors that own a REAL progress bar
+    # opting back in for their own scope.
+
+    Context 'Behaviour: the scoping the policy depends on' {
+        # NOTE: Invoke-GraphWithRetry itself is not exercised here. It issues a real Graph
+        # request and throws "Authentication needed" without a live connection, and this
+        # suite never connects to a tenant. Its assignment is pinned by the source invariant
+        # below instead; the language behaviour that assignment relies on is pinned here.
+        It 'An inner function-scoped assignment shadows an outer one without disturbing it' {
+            # The language behaviour the whole three-layer policy rests on: script scope off,
+            # collector on, Graph wrapper off again. Pinned so a future PowerShell change
+            # (or a reader who assumes preference variables are global) is caught here rather
+            # than by the SDK banner reappearing on a customer run.
+            function script:PPInner { $ProgressPreference = 'SilentlyContinue'; return $ProgressPreference }
+            function script:PPOuter {
+                $ProgressPreference = 'Continue'
+                $inner = PPInner
+                return @{ Inner = $inner; OuterAfter = $ProgressPreference }
+            }
+            $ProgressPreference = 'SilentlyContinue'
+            $r = PPOuter
+            $r.Inner      | Should -Be 'SilentlyContinue' -Because 'the Graph wrapper re-suppresses inside a collector that opted in'
+            $r.OuterAfter | Should -Be 'Continue'         -Because 'the collector keeps its own bar after the call returns'
+            $ProgressPreference | Should -Be 'SilentlyContinue' -Because 'and the script-scope default is untouched'
+        }
+    }
+
+    Context 'Source invariants: the four sites that make the policy work' {
+        BeforeAll {
+            $script:ppRoot = Split-Path $PSCommandPath -Parent | Split-Path -Parent
+        }
+
+        It 'The orchestrator turns progress off at GLOBAL scope, and restores it' {
+            # GLOBAL, not script: a module function resolves an unscoped preference variable
+            # through its module scope then the GLOBAL scope, never the caller's script scope.
+            # Script scope only appeared to work because for a `pwsh -File` entry script the
+            # script scope IS the global scope -- true of that invocation, not of script
+            # scope, so dot-sourcing would have silently brought the banner back.
+            $src = Get-Content (Join-Path $script:ppRoot 'M365-LOA-v08.ps1') -Raw
+            $src | Should -Match "\`$global:ProgressPreference\s*=\s*'SilentlyContinue'" `
+                -Because 'module functions read the global scope, not the caller''s'
+            $src | Should -Match '_priorProgressPreference' `
+                -Because 'a global assignment must not leak into a session that dot-sources this script'
+            $src | Should -Match 'Remove-Variable -Name ProgressPreference -Scope Global' `
+                -Because 'restoring a never-set variable means removing it, not writing $null back'
+
+            # The restore must be in a finally, not just at the end and in one catch: an
+            # earlier revision left ~70 statements before the Stage 3-6 wrap unprotected --
+            # all 12 module imports and Connect-LOA, the likeliest thing in the script to
+            # throw -- so a dot-sourcing session kept progress switched off after a failure.
+            $src | Should -Match '(?s)\}\s*finally\s*\{[^}]*&\s*\$script:_restoreProgressPreference' `
+                -Because 'every exit path must restore, including a throw before the stage wrap'
+
+            # ...and the try must open BEFORE the module imports, or the window reopens.
+            # Multiline ^ with \s* rather than IndexOf("`ntry {"): cubic raised this as a CRLF
+            # problem, which it is NOT -- the LF survives inside CRLF, so the substring still
+            # matches (verified against the real file converted to CRLF: index 8650, not -1).
+            # The real fragility the check surfaced is whitespace: `try  {` or `try{` both
+            # return -1 from the IndexOf form and would fail this assertion spuriously while
+            # the try/finally was perfectly correct. The regex is tolerant of both, and of
+            # either line ending.
+            $tryIdx    = [regex]::Match($src, '(?m)^try\s*\{').Index
+            $importIdx = $src.IndexOf('Import-Module "$PSScriptRoot\modules\ScenarioEngine.psm1"')
+            [regex]::IsMatch($src, '(?m)^try\s*\{') | Should -BeTrue -Because 'the run must be wrapped'
+            $importIdx | Should -BeGreaterThan $tryIdx -Because 'module imports must be inside the protected region'
+        }
+
+        It 'The one Graph call that bypasses Invoke-GraphWithRetry suppresses progress itself' {
+            # Get-SignInGraphToken calls Invoke-MgGraphRequest directly, and its caller sets
+            # 'Continue' for the pacing bar -- so without its own assignment it hands the SDK
+            # a rendering preference on every run with more than one candidate.
+            $src = Get-Content (Join-Path $script:ppRoot 'modules/SignInLogCollection.psm1') -Raw
+            $fn = [regex]::Match($src, '(?s)function Get-SignInGraphToken\s*\{.*?\n\}')
+            $fn.Success | Should -BeTrue -Because 'the function must exist to be guarded'
+            $fn.Value | Should -Match "\`$ProgressPreference\s*=\s*'SilentlyContinue'"
+            $fn.Value | Should -Match 'Invoke-MgGraphRequest' -Because 'this guard is only needed because it calls Graph directly'
+        }
+
+        It 'Invoke-GraphWithRetry re-suppresses in its own function scope' {
+            # Belt-and-braces: this is what keeps the SDK quiet inside the two collectors
+            # that re-enable progress, and it holds regardless of how the script was entered.
+            $src = Get-Content (Join-Path $script:ppRoot 'modules/Helpers.psm1') -Raw
+            $src | Should -Match "(?s)function Invoke-GraphWithRetry.*?\`$ProgressPreference\s*=\s*'SilentlyContinue'"
+        }
+
+        It 'Both collectors that own a real progress bar opt back in' {
+            # Guards the opposite regression: a future blanket suppression that silently
+            # removes the sign-in pacing/ETA bar (PR #90) or the PSTN paging bar. Each of
+            # those stages can run for minutes with no other feedback.
+            foreach ($m in @('modules/SignInLogCollection.psm1', 'modules/PstnCollection.psm1')) {
+                $src = Get-Content (Join-Path $script:ppRoot $m) -Raw
+                $src | Should -Match "\`$ProgressPreference\s*=\s*'Continue'" -Because "$m owns a progress bar the run needs"
+                $src | Should -Match 'Write-Progress' -Because "$m is only expected to opt in because it has its own bar"
+            }
+        }
+
+        It 'Every module that writes progress also completes it' {
+            # An uncompleted bar is the exact defect this whole policy exists to work around,
+            # so the tool must not commit it either.
+            $modDir = Join-Path $script:ppRoot 'modules'
+            $writers = @(Get-ChildItem $modDir -Filter '*.psm1' |
+                Where-Object { (Get-Content $_.FullName -Raw) -match '(?m)^\s*Write-Progress\s+-Activity' })
+            $writers.Count | Should -BeGreaterThan 0 -Because 'a vacuous pass would hide the drift this guards'
+
+            foreach ($w in $writers) {
+                $src = Get-Content $w.FullName -Raw
+                $src | Should -Match 'Write-Progress[^\r\n]*-Completed' -Because "$($w.Name) must clear its own progress bar"
+            }
+        }
+    }
+
+Context 'Console noise: module imports must not print an "unapproved verbs" warning' {
+    BeforeAll {
+        # SINGLE definition of the matcher, used by BOTH the file scan below and the
+        # form-coverage test. The coverage test previously carried its own copy, which would
+        # have let the real guard drift while the copy kept passing -- a coverage claim has to
+        # be tied to the code that actually runs.
+        # Returns $true when $Cmd is a repo-module import MISSING -DisableNameChecking.
+        $script:importNeedsSwitch = {
+            param($Cmd, $FileAst)
+            $isRepo = $Cmd.Extent.Text -match '\.psm1'
+            $hasSwitch = @($Cmd.CommandElements | Where-Object {
+                $_ -is [System.Management.Automation.Language.CommandParameterAst] -and
+                $_.ParameterName -eq 'DisableNameChecking'
+            }).Count -gt 0
+            # Splat: the extent is only `Import-Module @vars`, so both the path and the switch
+            # live in the hashtable assignment. Resolve it back by variable name.
+            foreach ($sp in @($Cmd.CommandElements | Where-Object {
+                    $_ -is [System.Management.Automation.Language.VariableExpressionAst] -and $_.Splatted })) {
+                $nm = $sp.VariablePath.UserPath
+                foreach ($a in $FileAst.FindAll({ param($n)
+                        $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+                        $n.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+                        $n.Left.VariablePath.UserPath -eq $nm }, $true)) {
+                    if ($a.Extent.Text -match '\.psm1') { $isRepo = $true }
+                    if ($a.Extent.Text -match 'DisableNameChecking') { $hasSwitch = $true }
+                }
+            }
+            return ($isRepo -and -not $hasSwitch)
+        }
+    }
+
+    # Helpers exports Download-GraphReport / Download-GraphReportNoPeriod, and "Download" is
+    # not one of PowerShell's approved verbs. Importing without -DisableNameChecking prints a
+    # five-line warning. The orchestrator always passed the switch; two Stage-6
+    # post-processors did not, so a real run showed the warning after the audit's own output.
+
+    It 'Every repo-module import in shipping code carries -DisableNameChecking' {
+        # Blanket rule rather than "only the modules that currently have an unapproved verb":
+        # the offending export can be added to ANY module later, and a per-module list is one
+        # more thing to keep current. The switch is inert where it is not needed.
+        $root = Split-Path $PSCommandPath -Parent | Split-Path -Parent
+        $files = @(Get-ChildItem $root -Filter 'M365-*.ps1' -File) +
+                 @(Get-ChildItem (Join-Path $root 'modules') -Filter '*.psm1' -File)
+        $files.Count | Should -BeGreaterThan 10 -Because 'a vacuous pass would hide the drift this guards'
+
+        # Matched via the PowerShell PARSER, not a source regex (cubic review). A regex over
+        # raw lines only recognises the one spelling the repo happens to use today --
+        # `Import-Module "$PSScriptRoot\...psm1"` on a single line -- so the very regression
+        # this guard exists to catch could be written as a line continuation, a
+        # `Join-Path $PSScriptRoot 'modules\X.psm1'`, or a splat and sail past a green test.
+        # The AST sees one CommandAst per statement regardless of how it is laid out, and
+        # exposes the parameter names directly, so none of those forms can hide.
+        #
+        # COVERED: literal path, Join-Path, line continuation (all keep '.psm1' in the
+        # command's own extent), and splatting -- `Import-Module @args` has only
+        # `Import-Module @args` in its extent, so the splatted hashtable is resolved back to
+        # its assignment and inspected there, including for a DisableNameChecking key.
+        #
+        # NOT COVERED, stated rather than papered over: an import whose path is only known at
+        # runtime (`Import-Module $mod`). A first draft flagged those on the reasoning that a
+        # repo import was likelier than a third-party one here -- running it disproved that
+        # immediately: both dynamic imports in the repo are third-party (Connection.psm1's
+        # required-module loop and its ExchangeOnlineManagement version pin), whose verbs we
+        # do not own, so flagging them would force the switch onto third-party imports purely
+        # to satisfy this test.
+        #
+        # An earlier revision of this comment claimed splat coverage it did not have (cubic).
+        # If a form is listed above, there is a case for it in the sibling
+        # "recognises every import form" test -- do not add a claim here without one.
+        $offenders = @()
+        foreach ($f in $files) {
+            $parseErrors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$parseErrors)
+            @($parseErrors).Count | Should -Be 0 -Because "$($f.Name) must parse for this guard to mean anything"
+
+            $imports = $ast.FindAll({
+                param($n)
+                $n -is [System.Management.Automation.Language.CommandAst] -and
+                $n.GetCommandName() -eq 'Import-Module'
+            }, $true)
+
+            foreach ($cmd in $imports) {
+                if (& $script:importNeedsSwitch $cmd $ast) {
+                    $offenders += "$($f.Name):$($cmd.Extent.StartLineNumber)"
+                }
+            }
+        }
+        $offenders | Should -BeNullOrEmpty -Because "these imports print an unapproved-verbs warning during a run: $($offenders -join ', ')"
+    }
+
+    It 'The import-form matcher recognises every form the guard above claims to cover' {
+        # The guard above scans real files, so it can only ever prove that TODAY's imports are
+        # compliant -- it cannot show which forms it would CATCH. That gap is how an earlier
+        # revision came to claim splat coverage it did not have: a probe used a spaced literal
+        # and was labelled "splat-ish". These are synthetic sources exercising the matcher
+        # directly, one per claimed form, so the claim and the capability stay tied together.
+        $classify = {
+            param([string]$Source)
+            $errs = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseInput($Source, [ref]$null, [ref]$errs)
+            @($errs).Count | Should -Be 0 -Because 'the fixture itself must parse'
+            foreach ($cmd in $ast.FindAll({ param($n)
+                    $n -is [System.Management.Automation.Language.CommandAst] -and
+                    $n.GetCommandName() -eq 'Import-Module' }, $true)) {
+                if (& $script:importNeedsSwitch $cmd $ast) { return $true }
+            }
+            return $false
+        }
+
+        # Every form the comment claims -- each MUST be flagged when the switch is absent.
+        (& $classify 'Import-Module "$PSScriptRoot\modules\Helpers.psm1" -Force') |
+            Should -BeTrue -Because 'single-line literal'
+        (& $classify "Import-Module ``
+    `"`$PSScriptRoot\modules\Helpers.psm1`" -Force") |
+            Should -BeTrue -Because 'line continuation'
+        (& $classify "Import-Module (Join-Path `$PSScriptRoot 'modules\Helpers.psm1') -Force") |
+            Should -BeTrue -Because 'Join-Path'
+        (& $classify "`$a = @{ Name = `"`$PSScriptRoot\modules\Helpers.psm1`"; Force = `$true }`nImport-Module @a") |
+            Should -BeTrue -Because 'SPLAT -- the form the comment previously claimed without covering'
+
+        # Compliant and out-of-scope forms must NOT be flagged.
+        (& $classify 'Import-Module "$PSScriptRoot\modules\Helpers.psm1" -Force -DisableNameChecking') |
+            Should -BeFalse -Because 'the switch is present'
+        (& $classify "`$a = @{ Name = `"`$PSScriptRoot\modules\Helpers.psm1`"; DisableNameChecking = `$true }`nImport-Module @a") |
+            Should -BeFalse -Because 'splatted hashtable carries the switch'
+        (& $classify 'Import-Module ExchangeOnlineManagement -ErrorAction SilentlyContinue') |
+            Should -BeFalse -Because 'third-party by name'
+        (& $classify 'Import-Module $mod -ErrorAction Stop') |
+            Should -BeFalse -Because 'dynamic path -- documented as out of scope'
+    }
+
+    It 'The unapproved-verb exports this guards are still the known ones' {
+        # If this fails, a module gained (or lost) an unapproved verb. Not a defect by itself
+        # -- but the rule above exists because of these two, so a change here is worth a look.
+        # Deliberately not a hard ban: renaming an exported function is a breaking change
+        # across every call site, and -DisableNameChecking is PowerShell's intended remedy.
+        $ok  = (Get-Verb).Verb
+        $bad = @(Get-Command -Module Helpers | Where-Object { $_.Verb -and $_.Verb -notin $ok } |
+                 ForEach-Object { $_.Name } | Sort-Object)
+        $bad | Should -Be @('Download-GraphReport', 'Download-GraphReportNoPeriod')
+    }
+}
+}

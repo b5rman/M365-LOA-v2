@@ -76,6 +76,81 @@ param(
 )
 
 # ==============================================================================
+# CONSOLE PROGRESS POLICY
+# ==============================================================================
+# The Microsoft Graph PowerShell SDK emits a Write-Progress record ("Graph Request
+# completed. (Number of bytes processed: N)", activity WriteRequestProgressActivity) for
+# EVERY request, and never sends the matching -Completed record. PowerShell therefore keeps
+# the banner reserved at the bottom of the console for the entire run: it permanently steals
+# console rows, repaints on every request, and makes the stage output appear to scroll in
+# jerks rather than flowing past.
+#
+# Silencing it here is the DEFAULT, not a blanket ban -- this tool has two progress bars of
+# its own that are genuinely wanted (SignInLogCollection's pacing/ETA bar from PR #90, which
+# exists precisely because that stage can run for minutes with no other feedback, and
+# PstnCollection's paging bar). Both re-enable it for their own scope; Invoke-GraphWithRetry
+# then re-suppresses inside them, so the SDK stays quiet even during those stages.
+# PowerShell's scoping makes that compose: an inner assignment shadows without disturbing the
+# caller (verified, not assumed).
+#
+# GLOBAL scope, with the previous value restored at COMPLETION.
+#
+# An earlier revision used script scope, on the strength of a probe showing module functions
+# picking it up. That probe was right about the OUTCOME and wrong about the MECHANISM (cubic
+# review): a module function resolves an unscoped preference variable through its own module
+# scope and then the GLOBAL scope -- never the caller's script scope. It appeared to work only
+# because, for a `pwsh -File` entry script, the script scope IS the global scope (verified:
+# `$script:ProgressPreference -eq $global:ProgressPreference` is $true there). That is a
+# property of the invocation, not of script scope, so dot-sourcing this file or running it
+# from an existing session would silently bring the banner back.
+#
+# The distinction matters because layer 3 (Invoke-GraphWithRetry) covers only the ~40 call
+# sites routed through it -- SkuInventory, EntraCollection, ComplianceCollection, Connection
+# and GraphCollection all call Graph cmdlets directly -- so this assignment does most of the
+# work and cannot be the fragile one.
+#
+# $global: does leak into a session that dot-sources this script, hence the restore at the
+# end of this file. $null is a meaningful prior value (never set), so it is captured as-is
+# and removed rather than written back on restore.
+#
+# NOTE for future editors: OrchestratorGuards.Tests.ps1 locates the final section of this
+# file with a plain IndexOf on its banner text, so a comment line up here that begins with
+# that banner silently re-points four source-shape assertions at the wrong region. Drafting
+# this note is exactly how that happened. Keep such references mid-sentence, as above.
+$script:_priorProgressPreference = if (Test-Path Variable:\global:ProgressPreference) { $global:ProgressPreference } else { $null }
+$global:ProgressPreference = 'SilentlyContinue'
+
+# Invoked from BOTH exit paths (cubic review): the very end of the script on success, and the
+# Stage 3-6 catch before its rethrow on failure -- so a terminating error cannot leave a
+# dot-sourcing session with progress switched off. It must run AFTER the last Graph call:
+# Restore-LOAPrivacySetting issues a PATCH during completion, and restoring the caller's
+# 'Continue' before it would let the SDK pin its banner one final time.
+# Best-effort by design -- a cosmetic console setting must never mask the run's outcome.
+# Restoring $null means the variable was never set, so remove it rather than writing a
+# literal $null back.
+$script:_restoreProgressPreference = {
+    try {
+        if ($null -eq $script:_priorProgressPreference) {
+            Remove-Variable -Name ProgressPreference -Scope Global -ErrorAction SilentlyContinue
+        } else {
+            $global:ProgressPreference = $script:_priorProgressPreference
+        }
+    } catch { }
+}
+
+# Everything from here to the end runs inside a try/finally so the caller's progress
+# preference is restored on EVERY exit -- success, a handled failure, or a terminating error
+# anywhere in module import, Connect-LOA, or any stage (cubic, confidence 10). An earlier
+# revision invoked the restore from the end of the file plus the Stage 3-6 catch, which left
+# ~70 statements before that wrap unprotected, including all 12 module imports and the auth
+# call. The finally also guarantees the restore is the LAST thing to run, after the
+# completion-time Restore-LOAPrivacySetting PATCH, so the SDK cannot pin its banner one more
+# time on a -RestorePrivacySetting run.
+# Body is deliberately NOT re-indented: it would bury a 2-line change in an 800-line diff and
+# break the column-0 anchors OrchestratorGuards.Tests.ps1 matches on.
+try {
+
+# ==============================================================================
 # MODULE IMPORTS
 # ==============================================================================
 # using module .\modules\Classes.psm1 - moved to line 1 (PS requires it before all other statements)
@@ -888,3 +963,8 @@ Write-Host "===========================================" -ForegroundColor DarkGr
 Write-Log "==========================================="
 Write-Log "Run complete: $($userRows.Count) users, $licensedCount licensed, savings=$([char]0x20AC)$([math]::Round($totalSavings, 2).ToString('N2'))"
 Write-Log "==========================================="
+
+} finally {
+    # Single restore point for every exit path -- see the try's own note above.
+    & $script:_restoreProgressPreference
+}

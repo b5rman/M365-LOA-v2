@@ -270,9 +270,15 @@ if (-not $TenantName) {
 }
 
 # ── Load RemediationEngine and build plan ───────────────────────────────────────
-Import-Module "$PSScriptRoot\modules\Helpers.psm1" -Force
-Import-Module "$PSScriptRoot\modules\RemediationEngine.psm1" -Force
-Import-Module "$PSScriptRoot\modules\TagDisplay.psm1" -Force
+# -DisableNameChecking on every repo-module import (see the orchestrator, which already
+# does this for all 12): Helpers exports Download-GraphReport / DownloadGraphReportNoPeriod,
+# and "Download" is not one of PowerShell's approved verbs, so importing it without the
+# switch prints a five-line "unapproved verbs" warning mid-run. The other two modules have
+# no unapproved verbs today -- the flag is on them for uniformity, so the rule is "every
+# repo-module import carries it" rather than a list someone has to keep current.
+Import-Module "$PSScriptRoot\modules\Helpers.psm1" -Force -DisableNameChecking
+Import-Module "$PSScriptRoot\modules\RemediationEngine.psm1" -Force -DisableNameChecking
+Import-Module "$PSScriptRoot\modules\TagDisplay.psm1" -Force -DisableNameChecking
 
 $actionsPath = Join-Path $PSScriptRoot 'remediation\RemediationActions.json'
 $actionData  = Import-RemediationActions -Path $actionsPath
