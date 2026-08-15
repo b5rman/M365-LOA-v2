@@ -654,7 +654,7 @@ Also silenced: a five-line "unapproved verbs" warning that appeared mid-run. Two
 report generators loaded a shared module without the switch that suppresses it, which every
 other load in the tool already passed.
 
-- **Test coverage**: 3,714 -> 3,721 Pester tests.
+- **Test coverage**: 3,714 -> 3,723 Pester tests.
 
 ### v0.9.108 -- Five places where a saving was claimed on evidence that did not support it
 
