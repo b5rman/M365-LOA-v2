@@ -11,7 +11,28 @@
         if ($ctx.IsAdmin -and -not $ctx.IsLowPrivAdmin) { return $null }
 
         # Only E3 suites (not E5)
-        $e3Suites = @('SPE_E3','MICROSOFT365_E3','ENTERPRISEPACK')
+        # BF-024: the 3-literal list missed every modern spelling -- no-Teams M365/O365 E3,
+        # the HUB M3 variants, and the EDU A3 SKUs. Driven from SkuData.E3Suites, the
+        # catalogue's own list, which is the single source of truth 256 also reads.
+        #
+        # NO alias hop here, deliberately, and this is a MEASURED decision rather than an
+        # omission: every one of the 9 spellings that PlanCapabilityAliases resolves to
+        # SPE_E3 or ENTERPRISEPACK is ALREADY a member of E3Suites, so a
+        # Resolve-SkuCanonicalBase call could never change the outcome. A first draft of this
+        # fix included one; mutating it away broke no test, which is what unfalsifiable code
+        # looks like. If a future spelling is ever added to the alias map WITHOUT being added
+        # to E3Suites, add it to E3Suites -- that list is what 255 and 256 must agree on.
+        # (Contrast 265/270/271 in this same batch, whose lists are hardcoded literals the
+        # alias map genuinely extends -- their hops are mutation-verified live.)
+        #
+        # The Unattended_License variant stays EXCLUDED: unattended Apps automation is
+        # invisible to the activity reports this scenario reasons about, so a "web/mobile
+        # only" reading of it is unreliable. Same permanent exclusion PR #96 applied to
+        # 256-ExoOnlyDowngrade's own e3Suites copy -- keep the two in agreement.
+        $e3Suites = @(
+            if ($tenant -and $tenant.SkuData -and $tenant.SkuData.E3Suites) { $tenant.SkuData.E3Suites }
+            else { @('SPE_E3','MICROSOFT365_E3','ENTERPRISEPACK') }
+        ) | Where-Object { $_ -notmatch 'Unattended_License' }
         $userE3 = $ctx.SkuList | Where-Object { $_ -in $e3Suites } | Select-Object -First 1
         if (-not $userE3) { return $null }
 
@@ -67,8 +88,23 @@
                 ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })) -contains $userE3)
         if ($teamsUnbundlingClaimed) { return $null }
 
+        # BF-024 (variant-aware target): widening the trigger to the no-Teams E3 spellings is
+        # only safe if the TARGET follows the same Teams position. Pointing a no-Teams E3
+        # holder at the with-Teams Office 365 E1 would both misstate the delta and silently
+        # re-bundle Teams -- the RC4 defect class already fixed in 085/145/180/250.
+        # Read from the HELD spelling's own SuiteIncludes rather than a name regex: every E3
+        # variant carries its own entry with an accurate TEAMS1 flag (verified against
+        # M365SkuData.json), and canonicalising first would defeat the check, since a
+        # no-Teams variant's canonical base is the WITH-Teams SKU.
+        $e3SuiteIncludes = if ($tenant -and $tenant.SkuData) { $tenant.SkuData.SuiteIncludes } else { $null }
+        $e3SourceHasTeams = $e3SuiteIncludes -and $e3SuiteIncludes.ContainsKey($userE3) -and ($e3SuiteIncludes[$userE3] -contains 'TEAMS1')
+        $e1Sku = if ($e3SourceHasTeams) { 'STANDARDPACK' } else { 'Office_365_E1_(no_Teams)' }
+
         $e3Price = Get-SkuMonthlyPrice $userE3
-        $e1Price = Get-SkuMonthlyPrice 'STANDARDPACK'
+        $e1Price = Get-SkuMonthlyPrice $e1Sku
+        # Price guard (repo convention 106/232/026): an unpriced target computes the delta
+        # against 0 and would book the entire E3 cost as a saving.
+        if ($e3Price -le 0 -or $e1Price -le 0) { return $null }
         $delta = $e3Price - $e1Price
         $annualSave = [math]::Round($delta * 12, 2)
         $e3Name = Resolve-SkuFriendlyName $userE3
@@ -165,7 +201,7 @@
         # mailbox sibling branch's existing style ("under Office 365 E1's 50 GB quota") --
         # the one first-mention violation the earlier item-14 sweep missed, since its grep
         # for the literal "50 GB limit" didn't match this branch's "50 GB E1 limit" order.
-        $e1Name = Resolve-SkuFriendlyName 'STANDARDPACK'
+        $e1Name = Resolve-SkuFriendlyName $e1Sku
 
         # The hold/archive question is CLOSED, not open, when the recipient sweep determined
         # this account has no Exchange Online mailbox (PR #125). Refines the existing
@@ -241,8 +277,8 @@
         # so all three Get-CopilotCoHeldNote call sites share one derivation instead of
         # three independent (two previously buggy) copies. ($e1Name itself is now resolved
         # earlier, next to $mbxNote -- see the fix wave 1 comment there.)
-        $e1KeepsTeams = Get-TeamsContinuityForSwap -SkuList $ctx.SkuList -ReplacedSku $userE3 -TargetSku 'STANDARDPACK' -SkuData $tenant.SkuData -RequireSourceHadTeams
-        $copilotNote255 = Get-CopilotCoHeldNote -SkuList $ctx.SkuList -TargetSku 'STANDARDPACK' -TargetName $e1Name -TargetKeepsTeams $e1KeepsTeams -SkuData $tenant.SkuData
+        $e1KeepsTeams = Get-TeamsContinuityForSwap -SkuList $ctx.SkuList -ReplacedSku $userE3 -TargetSku $e1Sku -SkuData $tenant.SkuData -RequireSourceHadTeams
+        $copilotNote255 = Get-CopilotCoHeldNote -SkuList $ctx.SkuList -TargetSku $e1Sku -TargetName $e1Name -TargetKeepsTeams $e1KeepsTeams -SkuData $tenant.SkuData
 
         $rec = [Recommendation]::new()
         # BF-037: a genuinely unmeasured mailbox size ($mailboxSizeUnknown -- excludes the

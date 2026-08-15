@@ -617,7 +617,33 @@ App registration\
 
 ## Version
 
-Current: **v0.9.111**
+Current: **v0.9.113**
+
+### v0.9.113 -- Assessments recognise more licence spellings, and offer the matching edition
+
+Microsoft sells the same product under several names -- the EEA "no Teams" editions, the HUB
+channel variants, the education editions. Four assessments matched on a short hand-written list
+of names, so a customer holding one of the other spellings was simply never assessed:
+
+- **Never-activated and stale-activation reviews** now recognise every spelling of an
+  Office-bearing suite, rather than the thirteen that happened to be listed by name.
+- **The F3-to-F1 review** now recognises the EEA editions of Frontline F3.
+- **The E3-to-E1 review** now reads the product catalogue's own list of E3 editions instead of
+  three hard-coded names, so the no-Teams, HUB and education editions are all covered. The
+  unattended-automation edition stays excluded on purpose: its usage is invisible to the
+  activity reports the assessment relies on, so a "browser only" reading of it is not sound.
+
+**Where an assessment proposes a swap, the replacement now matches the edition you hold.** This
+is the part that matters most. Recognising an EEA no-Teams licence is only useful if the
+suggested replacement is also a no-Teams licence -- offering a customer who deliberately
+unbundled Teams a replacement that bundles it back would quietly undo that decision and misstate
+the saving at the same time. Both the E3-to-E1 and F3-to-F1 reviews now choose the replacement
+edition from the licence actually held, and neither will quote a figure against a replacement
+with no known price.
+
+Nothing changes for a tenant on the standard licence names.
+
+- **Test coverage**: 3,752 -> 3,762 Pester tests.
 
 ### v0.9.111 -- Four places where an assessment contradicted itself about the same account
 

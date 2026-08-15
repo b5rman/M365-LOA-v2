@@ -17,7 +17,15 @@
             'ENTERPRISEPACK','ENTERPRISEPREMIUM','OFFICESUBSCRIPTION',
             'O365_BUSINESS_PREMIUM','SPB','SMB_BUSINESS','O365_BUSINESS',
             'SMB_BUSINESS_PREMIUM','M365_BUSINESS_STANDARD')
-        $hasAppsSku = @($ctx.SkuList | Where-Object { $_ -in $appsSkus }).Count -gt 0
+        # BF-028: a raw `-in` on the HELD partnumber skips every EEA / no-Teams / HUB / EDU
+        # spelling of a suite this list already intends to cover. Resolve through
+        # PlanCapabilityAliases for the MEMBERSHIP TEST only -- the held spelling is what the
+        # customer actually has, and is what any price or friendly-name lookup must use.
+        # Tested held-OR-canonical (not canonical-only) so this can only ever widen: a
+        # spelling that matched before still matches even if it is absent from the alias map.
+        $hasAppsSku = @($ctx.SkuList | Where-Object {
+            ($_ -in $appsSkus) -or ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $appsSkus)
+        }).Count -gt 0
         if (-not $hasAppsSku) { return $null }
 
         # Must have ZERO app usage (not just zero email - zero M365 Apps usage specifically)

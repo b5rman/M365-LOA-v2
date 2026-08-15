@@ -23,7 +23,14 @@
             'ENTERPRISEPACK','ENTERPRISEPREMIUM','OFFICESUBSCRIPTION',
             'O365_BUSINESS_PREMIUM','SPB','SMB_BUSINESS','O365_BUSINESS',
             'SMB_BUSINESS_PREMIUM','M365_BUSINESS_STANDARD')
-        $naMatchedAppsSkus = @($ctx.SkuList | Where-Object { $_ -in $appsSkus })
+        # BF-028: alias-resolve for the MEMBERSHIP TEST only. $naMatchedAppsSkus keeps the HELD
+        # spellings because everything downstream needs them -- Get-SkuMonthlyPrice (:139) and
+        # the SuiteIncludes TEAMS1 lookup (:122) both key on the partnumber the user actually
+        # holds, and canonicalising here would price an EEA variant off its with-Teams base.
+        # Held-OR-canonical so the test can only widen, never drop a previously-matching SKU.
+        $naMatchedAppsSkus = @($ctx.SkuList | Where-Object {
+            ($_ -in $appsSkus) -or ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $appsSkus)
+        })
         $hasAppsSku = $naMatchedAppsSkus.Count -gt 0
         if (-not $hasAppsSku) { return $null }
 

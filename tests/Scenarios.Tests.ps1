@@ -30242,3 +30242,121 @@ Describe 'Removal-claimed contradictions' {
         }
     }
 }
+
+# ============================================================
+# BF-028 / BF-024 -- alias-resolved triggers with VARIANT-AWARE targets
+# Widening a trigger to the no-Teams spellings is only safe if the swap target
+# follows the same Teams position (the RC4 rule already applied in 085/145/180/250).
+# ============================================================
+Describe 'BF-028 / BF-024 -- alias-resolved triggers and variant-aware targets' {
+    BeforeAll {
+        $script:aTenant = New-TestTenantContext
+        $script:a270 = $script:allScenarios | Where-Object { $_.Tag -eq 'STALE_ACTIVATION' }
+        $script:a271 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' }
+        $script:a265 = $script:allScenarios | Where-Object { $_.Tag -eq 'F3_TO_F1' }
+        $script:a255 = $script:allScenarios | Where-Object { $_.Tag -eq 'E3_TO_E1' }
+        foreach ($s in @($script:a270, $script:a271, $script:a265, $script:a255)) {
+            $s | Should -Not -BeNullOrEmpty
+        }
+    }
+
+    Context 'BF-028 -- 270 / 271 recognise the no-Teams and HUB spellings of an Apps-bearing suite' {
+        It '271 NEVER_ACTIVATED fires for Microsoft_365_E3_(no_Teams), which the literal list missed' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('Microsoft_365_E3_(no_Teams)')
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.LastLicenseChange = '2020-01-01T00:00:00Z'
+            $res = Invoke-Scenarios -Scenarios @($script:a271) -Context $ctx -TenantContext $script:aTenant
+            @($res | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' }).Count | Should -Be 1
+        }
+        It '271 keeps the HELD spelling for its own price lookup (resolution is membership-only)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('Microsoft_365_E3_(no_Teams)')
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.LastLicenseChange = '2020-01-01T00:00:00Z'
+            $res = Invoke-Scenarios -Scenarios @($script:a271) -Context $ctx -TenantContext $script:aTenant
+            $rec = @($res | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' })[0]
+            $rec.Text | Should -Not -Match 'EUR\s*0\.00' -Because 'a canonicalised lookup would price the held variant at 0'
+        }
+        It 'REGRESSION: the canonical SPE_E3 spelling still fires' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.LastLicenseChange = '2020-01-01T00:00:00Z'
+            $res = Invoke-Scenarios -Scenarios @($script:a271) -Context $ctx -TenantContext $script:aTenant
+            @($res | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' }).Count | Should -Be 1
+        }
+    }
+
+    Context 'BF-028 -- 265 recognises no-Teams F3 AND targets the matching no-Teams F1' {
+        BeforeAll {
+            function script:New-F3Ctx {
+                param([string]$Sku)
+                $c = New-BaseUserContext
+                $c.SkuList = @($Sku)
+                $c.EmailTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+                $c.TeamsTotal = 10; $c.TeamsChatMsg = 10
+                $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+                return $c
+            }
+        }
+        It 'Fires for Microsoft_365_F3_EEA_(no_Teams), which the 2-literal list missed' {
+            $res = Invoke-Scenarios -Scenarios @($script:a265) -Context (New-F3Ctx 'Microsoft_365_F3_EEA_(no_Teams)') -TenantContext $script:aTenant
+            @($res | Where-Object { $_.Tag -eq 'F3_TO_F1' }).Count | Should -Be 1
+        }
+        It 'A no-Teams F3 holder is offered the no-Teams F1, never the with-Teams M365 F1' {
+            $res = Invoke-Scenarios -Scenarios @($script:a265) -Context (New-F3Ctx 'Microsoft_365_F3_EEA_(no_Teams)') -TenantContext $script:aTenant
+            $rec = @($res | Where-Object { $_.Tag -eq 'F3_TO_F1' })[0]
+            $expected = [math]::Round(((Get-SkuMonthlyPrice 'Microsoft_365_F3_EEA_(no_Teams)') - (Get-SkuMonthlyPrice 'Microsoft_365_F1_EEA_(no_Teams)')) * 12, 2)
+            $rec.Savings | Should -Be $expected -Because 'pricing the swap against the with-Teams F1 would both misstate the delta and silently re-bundle Teams'
+        }
+        It 'REGRESSION: a with-Teams DESKLESSPACK holder still targets the with-Teams M365 F1' {
+            $res = Invoke-Scenarios -Scenarios @($script:a265) -Context (New-F3Ctx 'DESKLESSPACK') -TenantContext $script:aTenant
+            $rec = @($res | Where-Object { $_.Tag -eq 'F3_TO_F1' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'DESKLESSPACK') - (Get-SkuMonthlyPrice 'M365_F1')) * 12, 2))
+        }
+    }
+
+    Context 'BF-024 -- 255 drives off E3Suites with a variant-aware E1 target' {
+        BeforeAll {
+            function script:New-E3Ctx {
+                param([string]$Sku)
+                $c = New-BaseUserContext
+                $c.SkuList = @($Sku)
+                $c.UsesDesktop = $false; $c.UsesWeb = $true
+                $c.MailboxSizeMB = 500; $c.ArchiveStatus = 'None'; $c.HasArchiveMailbox = $false
+                $c.EmailTotal = 40; $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+                return $c
+            }
+        }
+        It 'Fires for every E3Suites spelling the old 3-literal trigger missed' {
+            # Driven off the catalogue list rather than a hand-picked spelling, so a future
+            # addition to E3Suites is covered automatically. Unattended is excluded by design
+            # and asserted separately below.
+            $spellings = @($script:aTenant.SkuData.E3Suites | Where-Object { $_ -notmatch 'Unattended_License' })
+            $spellings.Count | Should -BeGreaterThan 3 -Because 'the point of the fix is that the catalogue knows more spellings than the old 3 literals'
+            foreach ($sku in $spellings) {
+                if ((Get-SkuMonthlyPrice $sku) -le 0) { continue }   # price-guarded branch, covered by its own test
+                $res = Invoke-Scenarios -Scenarios @($script:a255) -Context (New-E3Ctx $sku) -TenantContext $script:aTenant
+                @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' }).Count | Should -Be 1 -Because "$sku is an E3 suite this scenario intends to cover"
+            }
+        }
+        It 'A no-Teams E3 holder is priced against the no-Teams E1, never the with-Teams STANDARDPACK' {
+            $res = Invoke-Scenarios -Scenarios @($script:a255) -Context (New-E3Ctx 'Microsoft_365_E3_(no_Teams)') -TenantContext $script:aTenant
+            $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $expected = [math]::Round(((Get-SkuMonthlyPrice 'Microsoft_365_E3_(no_Teams)') - (Get-SkuMonthlyPrice 'Office_365_E1_(no_Teams)')) * 12, 2)
+            $rec.Savings | Should -Be $expected
+        }
+        It 'The Unattended_License spelling stays EXCLUDED (unattended automation is invisible to activity reports -- PR #96 precedent)' {
+            $res = Invoke-Scenarios -Scenarios @($script:a255) -Context (New-E3Ctx 'Microsoft_365_E3_EEA_(no_Teams)_Unattended_License') -TenantContext $script:aTenant
+            @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' }).Count | Should -Be 0
+        }
+        It 'REGRESSION: SPE_E3 still fires against STANDARDPACK with an unchanged figure' {
+            $res = Invoke-Scenarios -Scenarios @($script:a255) -Context (New-E3Ctx 'SPE_E3') -TenantContext $script:aTenant
+            $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2))
+        }
+    }
+}

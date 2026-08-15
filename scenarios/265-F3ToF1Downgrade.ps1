@@ -10,8 +10,15 @@
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
 
         # Only F3 SKUs
+        # BF-028: the 2-literal list skipped Microsoft_365_F3_EEA_(no_Teams) and
+        # Office_365_F3_EEA_(no_Teams). Resolve through PlanCapabilityAliases for the
+        # MEMBERSHIP TEST only -- $userF3 keeps the HELD spelling, which is what
+        # Get-SkuMonthlyPrice (:36) and Resolve-SkuFriendlyName (:43) must key on.
+        # Held-OR-canonical so the test can only widen.
         $f3Skus = @('DESKLESSPACK','SPE_F1')
-        $userF3 = $ctx.SkuList | Where-Object { $_ -in $f3Skus } | Select-Object -First 1
+        $userF3 = $ctx.SkuList | Where-Object {
+            ($_ -in $f3Skus) -or ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $f3Skus)
+        } | Select-Object -First 1
         if (-not $userF3) { return $null }
 
         # Zero email activity
@@ -33,8 +40,23 @@
         # storage" framing on the same account.
         if ($priorResults.ContainsKey('OD_KIOSK_WASTE')) { return $null }
 
+        # BF-028 (variant-aware target): widening the trigger to the no-Teams F3 spellings is
+        # only safe if the TARGET follows the same Teams position. Pointing a no-Teams F3
+        # holder at the with-Teams M365 F1 would both misstate the delta and silently
+        # re-bundle Teams -- the RC4 defect class already fixed in 085/145/180/250.
+        # Read from the HELD spelling's own SuiteIncludes rather than a name regex: every
+        # F-series variant carries its own entry with an accurate TEAMS1 flag (verified
+        # against M365SkuData.json), and canonicalising first would defeat the check, since a
+        # no-Teams variant's canonical base is the WITH-Teams SKU.
+        $f3SuiteIncludes = if ($tenant -and $tenant.SkuData) { $tenant.SkuData.SuiteIncludes } else { $null }
+        $f3SourceHasTeams = $f3SuiteIncludes -and $f3SuiteIncludes.ContainsKey($userF3) -and ($f3SuiteIncludes[$userF3] -contains 'TEAMS1')
+        $f1Sku = if ($f3SourceHasTeams) { 'M365_F1' } else { 'Microsoft_365_F1_EEA_(no_Teams)' }
+
         $f3Price = Get-SkuMonthlyPrice $userF3
-        $f1Price = Get-SkuMonthlyPrice 'M365_F1'
+        $f1Price = Get-SkuMonthlyPrice $f1Sku
+        # Price guard (repo convention 106/232/026): an unpriced target would compute the
+        # delta against 0 and book the whole F3 cost as a saving.
+        if ($f3Price -le 0 -or $f1Price -le 0) { return $null }
         $delta = $f3Price - $f1Price
         $annualSave = [math]::Round($delta * 12, 2)
 
