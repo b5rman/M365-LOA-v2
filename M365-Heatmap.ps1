@@ -1371,6 +1371,7 @@ $_fontBlock
 }
 /* Light theme: viewer toggles data-theme on <html>; overrides the dark tokens above */
 :root[data-theme="light"]{
+  color-scheme:light;
   --p-dark-navy:#eef0f7;--navy-surface:#ffffff;--navy-card:#ffffff;--navy-border:#e1e4ef;
   --text-primary:#1b1d2b;--text-secondary:#54586e;--text-dim:#8a8ea6;
   --p-teal:#0e9c99;--purple-glow:rgba(72,52,154,.12);--teal-dim:rgba(14,156,153,.10);
@@ -1380,7 +1381,13 @@ $_fontBlock
   --shadow-sm:rgba(30,35,80,.08);--shadow-md:rgba(30,35,80,.14);
   --teal-faint:rgba(14,156,153,.28);--logo-filter:none;
 }
-html{color-scheme:light dark}
+/* color-scheme must FOLLOW the chosen theme, not the OS. It governs everything the
+   BROWSER paints rather than this stylesheet: the text-selection highlight, scrollbars,
+   and form controls. Declared statically as "light dark" it meant "use the OS
+   preference" -- so a viewer on a dark OS who toggled this page to light kept getting
+   dark-mode UA colours, most visibly a dark purple selection block over light rows.
+   The light override lives in the :root[data-theme="light"] block below. */
+html{color-scheme:dark}
 *{box-sizing:border-box;margin:0;padding:0}
 /* Styled scrollbars */
 *::-webkit-scrollbar{width:8px;height:8px}
@@ -1564,7 +1571,12 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
 .welcome-footer input[type=checkbox]{accent-color:var(--p-teal)}
 .welcome-btn{background:var(--p-teal);color:var(--p-dark-navy);border:none;border-radius:8px;padding:10px 28px;font-size:13px;font-weight:700;cursor:pointer;letter-spacing:.3px}
 .welcome-btn:hover{filter:brightness(1.1)}
-.info-btn{background:none;border:1px solid var(--navy-border);border-radius:6px;padding:4px 10px;font-size:12px;color:var(--text-dim);cursor:pointer;margin-left:8px;vertical-align:middle}
+/* --text-secondary, not --text-dim: at 12px these header buttons are body text, so they
+   need 4.5:1. --text-dim gave 3.60:1 on the dark background and 2.84:1 on the light one --
+   both below WCAG AA, and dim enough that the theme toggle was genuinely easy to miss.
+   --text-secondary is 6.65:1 / 6.15:1 and matches what M365-RemediationPlan.ps1 already
+   uses for the identical control. */
+.info-btn{background:none;border:1px solid var(--navy-border);border-radius:6px;padding:4px 10px;font-size:12px;color:var(--text-secondary);cursor:pointer;margin-left:8px;vertical-align:middle}
 .info-btn:hover{border-color:var(--p-teal);color:var(--p-teal)}
 @media(max-width:700px){.welcome-paths,.welcome-example .ex-cols{flex-direction:column}}
 @media print{.tabs{position:static}.panel{display:block!important;page-break-before:always}.panel:first-of-type{page-break-before:auto}.modal-overlay{display:none!important}.welcome-overlay{display:none!important}}

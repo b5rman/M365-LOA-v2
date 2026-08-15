@@ -617,7 +617,24 @@ App registration\
 
 ## Version
 
-Current: **v0.9.109**
+Current: **v0.9.110**
+
+### v0.9.110 -- The light theme now applies to the whole page
+
+Two dashboard fixes, both reported from a real run.
+
+- **Selecting text in the light theme no longer paints a dark purple block.** The pages told
+  the browser they supported "light dark" and to follow the operating system for the parts the
+  browser draws itself -- the text-selection highlight, scrollbars, and checkboxes. On a machine
+  set to dark, switching the report to light left those parts dark, so highlighting a table row
+  produced an unreadable dark purple band. The browser is now told which theme is actually in
+  use, so selection, scrollbars and form controls follow the button like everything else.
+- **The header buttons are readable.** On the heatmap, "How It Works", "Guide" and the theme
+  toggle were drawn in the dimmest text colour -- below the accessibility threshold for text at
+  that size in either theme, and dim enough that the theme button was easy to miss entirely.
+  They now use the same colour the remediation dashboard already used for the identical buttons.
+
+- **Test coverage**: 3,723 -> 3,726 Pester tests.
 
 ### v0.9.109 -- The console no longer stutters during a run
 
