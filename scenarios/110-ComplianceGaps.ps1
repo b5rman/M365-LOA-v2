@@ -190,6 +190,35 @@
             }
         }
 
+        # BF-030: a seat another scenario has already claimed for FULL license removal
+        # (030/040's dormancy tags, or 050's flat-removal NO_ACTIVITY / BACKGROUND_SYNC) will
+        # be unlicensed once that reclaim happens -- and B1 directly above is this file's own
+        # settled position that buying P1/P2/MDO P1 for a license-less account is not a
+        # realistic remediation. Pricing the add-on here therefore contradicts the same
+        # report's reclaim advice on the same row.
+        #
+        # The FINDING stays: the scope gap is a real fact today, and the customer may well
+        # decide not to reclaim. Only the euro figure goes. The disclosure is APPENDED, never
+        # a text rewrite -- B1's own rewrite had to be narrowed to the CA/MDO tags after it
+        # produced a malformed "in scope of ." sentence on a PIM-only user, and this note has
+        # to sit on every tag. Gated on IsLicensed so it and B1 can never both touch a rec.
+        #
+        # A RIGHT-SIZE NO_ACTIVITY is deliberately NOT a claim here: Test-AnyFullRemovalClaimed
+        # discriminates on Metadata.NoActRightsizeSave, and that account keeps a cheaper
+        # license which still carries the same CA/MDO obligation -- its cost is still owed.
+        #
+        # The sentence is worded to fit ALL FIVE tags this file emits: PIM_COMPLIANCE's gap
+        # comes from a ROLE ASSIGNMENT, not a policy, so "exclude from policy scope" would be
+        # the wrong remediation there -- the same mismatch that forced B1's rewrite above to
+        # be narrowed to the CA/MDO tags. It also starts with a capital after the preceding
+        # period so both dashboards split it onto its own bullet.
+        if ($ctx.IsLicensed -and (Test-AnyFullRemovalClaimed $priorResults)) {
+            foreach ($r in $results) {
+                $r.ComplianceCost = 0
+                $r.Text += " This account is also flagged for license removal elsewhere in this assessment, so no compliance cost is booked here -- if the license is reclaimed, removing the account from the policy or role assignment that creates this requirement is more realistic than purchasing the entitlement for it."
+            }
+        }
+
         return $results.ToArray()
     }
 }

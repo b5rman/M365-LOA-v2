@@ -3256,6 +3256,51 @@ function Test-FullCostRemovalClaimed {
     return $false
 }
 
+function Test-AnyFullRemovalClaimed {
+    <#
+    .SYNOPSIS
+        True when ANY prior scenario has claimed this user's license for FULL removal --
+        Test-FullCostRemovalClaimed's four dormancy tags PLUS 050-NoActivity's own
+        flat-removal card (NO_ACTIVITY / BACKGROUND_SYNC).
+    .DESCRIPTION
+        A SUPERSET of Test-FullCostRemovalClaimed, not a replacement: that helper
+        deliberately does not look at NO_ACTIVITY, and its other call sites stay on the
+        narrower predicate (each pairs it with its own NO_ACTIVITY handling, which differs
+        per scenario -- deliberately no count is quoted here, so this cannot drift).
+
+        This one exists because the NO_ACTIVITY check is not a one-liner. 050-NoActivity
+        tags BOTH its flat-removal card (050:391-397) and its E1/E3 RIGHT-SIZE card
+        (050:221-350) 'NO_ACTIVITY', and BOTH carry Tier = 1 -- so neither the tag nor the
+        Tier separates them. Only the right-size branches stamp
+        Metadata.NoActRightsizeSave (050:230/234/271/335/344); the flat-removal branch
+        deliberately does not. That stamp is the discriminator used here.
+
+        The distinction is load-bearing for any caller asking "will this seat still hold a
+        license afterwards?" A flat removal takes the license away entirely. A right-size
+        leaves a cheaper license in place -- one that still carries Conditional Access /
+        MDO entitlement obligations and still has a mailbox quota worth warning about --
+        so a caller must NOT treat it as a reclaim.
+
+        Savings-aware throughout, matching Test-FullCostRemovalClaimed: a Savings=0 card
+        under any of these tags is a review, not a claim. Property-guarded on Metadata, so
+        a trimmed fixture or a PSCustomObject without the property reads as a flat removal
+        -- failing OPEN to "claimed", the conservative direction for a suppression guard.
+    #>
+    param($priorResults)
+    if ($null -eq $priorResults) { return $false }
+    if (Test-FullCostRemovalClaimed $priorResults) { return $true }
+    foreach ($t in 'NO_ACTIVITY', 'BACKGROUND_SYNC') {
+        if (-not $priorResults.ContainsKey($t)) { continue }
+        $flatRemovals = @($priorResults[$t] | Where-Object {
+            $mdProp = $_.PSObject.Properties['Metadata']
+            $isRightSize = ($mdProp -and ($mdProp.Value -is [System.Collections.IDictionary]) -and $mdProp.Value.ContainsKey('NoActRightsizeSave'))
+            ($_.Savings -gt 0) -and (-not $isRightSize)
+        })
+        if ($flatRemovals.Count -gt 0) { return $true }
+    }
+    return $false
+}
+
 #endregion
 
 Export-ModuleMember -Function @(
@@ -3311,6 +3356,7 @@ Export-ModuleMember -Function @(
     'Test-SkuClaimedByPrior',
     'Test-SkuBundlesEntraP2',
     'Test-FullCostRemovalClaimed',
+    'Test-AnyFullRemovalClaimed',
     'Test-ExoDataVerified',
     'Get-LoaMailboxLocation',
     'Test-NoCloudMailbox',

@@ -14,6 +14,13 @@
 
         if (-not $ctx.IsAdmin) { return $null }
         if (-not $ctx.IsLicensed) { return $null }
+        # BF-044: 010-DisabledAccount (Priority 10) already claimed this account for license
+        # removal. Advising that daily productivity work "should run from a separate non-admin
+        # account" for an account that is disabled and being reclaimed is a contradictory card.
+        # Savings are 0 on both sides, so this removes noise, not money. SHARED_MAILBOX_HOLD is
+        # deliberately NOT matched -- see Test-DisabledForRemoval's docstring: there the license
+        # is retained, so the admin-account question is still live.
+        if (Test-DisabledForRemoval $priorResults) { return $null }
 
         # RC7 ordinal 22: the _E3 literal below does not exist anywhere in this repo's SKU
         # data (Learn only documents the _E5 variant) -- a typo that made a pure security

@@ -1574,6 +1574,55 @@ Describe 'Test-FullCostRemovalClaimed' {
     }
 }
 
+Describe 'Test-AnyFullRemovalClaimed' {
+    # Superset of Test-FullCostRemovalClaimed that ALSO recognises 050-NoActivity's
+    # flat-removal card. The whole point of the helper is the discriminator: 050 tags
+    # BOTH its flat removal and its E1/E3 RIGHT-SIZE card 'NO_ACTIVITY', and both are
+    # Tier 1, so neither the tag nor the Tier separates them -- only the presence of
+    # Metadata.NoActRightsizeSave does (050:230/234/271/335/344 stamp it; the
+    # flat-removal branch at 050:391-397 deliberately does not).
+    It 'Delegates: returns true for each of the four Test-FullCostRemovalClaimed tags at Savings -gt 0' {
+        foreach ($t in 'DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NEVER_SIGNED_IN') {
+            $prior = @{ $t = @([PSCustomObject]@{ Savings = [decimal]100 }) }
+            Test-AnyFullRemovalClaimed $prior | Should -BeTrue -Because "$t at Savings>0 takes the whole licence away"
+        }
+    }
+    It 'Returns true for 050''s FLAT-removal NO_ACTIVITY (Savings -gt 0, no NoActRightsizeSave stamp)' {
+        $prior = @{ 'NO_ACTIVITY' = @([PSCustomObject]@{ Savings = [decimal]430.20; Metadata = @{} }) }
+        Test-AnyFullRemovalClaimed $prior | Should -BeTrue
+    }
+    It 'Returns FALSE for 050''s RIGHT-SIZE NO_ACTIVITY (Savings -gt 0 WITH NoActRightsizeSave) -- the account keeps a cheaper licence that still needs the entitlement' {
+        $prior = @{ 'NO_ACTIVITY' = @([PSCustomObject]@{ Savings = [decimal]280.00; Metadata = @{ 'NoActRightsizeSave' = [decimal]280.00 } }) }
+        Test-AnyFullRemovalClaimed $prior | Should -BeFalse
+    }
+    It 'Returns FALSE for a Savings=0 NO_ACTIVITY (review-only card claims nothing)' {
+        $prior = @{ 'NO_ACTIVITY' = @([PSCustomObject]@{ Savings = [decimal]0; Metadata = @{ 'NoActRightsizeSave' = [decimal]0 } }) }
+        Test-AnyFullRemovalClaimed $prior | Should -BeFalse
+    }
+    It 'Returns true for BACKGROUND_SYNC at Savings -gt 0 (050:78 books the full AnnualCost)' {
+        $prior = @{ 'BACKGROUND_SYNC' = @([PSCustomObject]@{ Savings = [decimal]199.00; Metadata = @{} }) }
+        Test-AnyFullRemovalClaimed $prior | Should -BeTrue
+    }
+    It 'Treats a rec carrying NO Metadata property at all as a flat removal (property-guarded, fails OPEN to "claimed")' {
+        $prior = @{ 'NO_ACTIVITY' = @([PSCustomObject]@{ Savings = [decimal]100 }) }
+        Test-AnyFullRemovalClaimed $prior | Should -BeTrue
+    }
+    It 'Returns true when only ONE of several recs under the tag is a savings-bearing flat removal' {
+        $prior = @{ 'NO_ACTIVITY' = @(
+            [PSCustomObject]@{ Savings = [decimal]280; Metadata = @{ 'NoActRightsizeSave' = [decimal]280 } },
+            [PSCustomObject]@{ Savings = [decimal]430; Metadata = @{} }
+        ) }
+        Test-AnyFullRemovalClaimed $prior | Should -BeTrue
+    }
+    It 'Inherits the STALE_SIGNIN exclusion' {
+        Test-AnyFullRemovalClaimed @{ 'STALE_SIGNIN' = @([PSCustomObject]@{ Savings = [decimal]100 }) } | Should -BeFalse
+    }
+    It 'Returns false for empty or null priorResults' {
+        Test-AnyFullRemovalClaimed @{} | Should -BeFalse
+        Test-AnyFullRemovalClaimed $null | Should -BeFalse
+    }
+}
+
 Describe 'Get-DuplicateNameLookup' {
     It 'Groups two members sharing a normalized display name' {
         $lkpUserObj = @{

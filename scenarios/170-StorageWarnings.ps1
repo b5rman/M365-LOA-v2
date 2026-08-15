@@ -6,6 +6,16 @@
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
+        # BF-042: a storage-ceiling card on an account another scenario has already claimed for
+        # full license removal is noise -- "consider archiving to stay under the quota" is
+        # advice for a mailbox that is being KEPT. Every branch below books Savings = 0, so
+        # this changes what is printed, never a euro figure.
+        # A RIGHT-SIZE NO_ACTIVITY deliberately does NOT suppress this: Test-AnyFullRemovalClaimed
+        # discriminates on Metadata.NoActRightsizeSave, and on that path the mailbox is being
+        # kept on a cheaper plan -- its size is exactly the fact that decides whether the
+        # cheaper plan fits (050's own E1 gate blocks the downgrade on the same quota).
+        if (Test-DisabledForRemoval $priorResults) { return $null }
+        if (Test-AnyFullRemovalClaimed $priorResults) { return $null }
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         $mbSizeMB = $ctx.MailboxSizeMB
