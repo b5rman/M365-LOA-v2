@@ -234,9 +234,14 @@
             if ($e3SrcIncludes -contains 'INTUNE_A') { [void]$srcCapNames.Add('Intune') }
             if ($srcBundlesMdo)                      { [void]$srcCapNames.Add('MDO P1') }
             [void]$srcCapNames.Add('AIP P1')
-            $srcCapList = if ($srcCapNames.Count -gt 1) {
-                ($srcCapNames[0..($srcCapNames.Count - 2)] -join ', ') + ', and ' + $srcCapNames[-1]
-            } else { $srcCapNames[0] }
+            # Two-item lists take "A and B", not "A, and B" -- same natural-language join
+            # 270-StaleActivation already uses for its platform list. Caught by a test: with
+            # only Intune and AIP surviving, the naive form rendered "Intune, and AIP P1".
+            $srcCapList = switch ($srcCapNames.Count) {
+                1       { $srcCapNames[0] }
+                2       { "$($srcCapNames[0]) and $($srcCapNames[1])" }
+                default { ($srcCapNames[0..($srcCapNames.Count - 2)] -join ', ') + ', and ' + $srcCapNames[-1] }
+            }
             if ($compAddon -gt 0) {
                 $complianceNote = " Note: $e3Name also includes $srcCapList -- none of which are in Office 365 E1. This user appears to depend on $($depParts -join ' and '); compliance add-on cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of the savings figure below.$intuneFinding$caUnknownNote$aipAsk"
             } else {

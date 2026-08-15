@@ -30475,15 +30475,61 @@ Describe 'cubic PR #153 -- alias widening downstream consistency' {
             @($si['SPE_E3']) | Should -Contain 'AAD_PREMIUM'
             @($si['SPE_E3']) | Should -Contain 'ATP_ENTERPRISE'
         }
-        It 'An account IN MDO scope is never told "no Defender for Office 365 policy scope was found" (capability != dependency)' {
-            # cubic PR #153 round 3. The netting flag answers "must a replacement be bought";
-            # the negative finding answers "is this account in policy scope". Sharing one
-            # variable made the card contradict the tenant data it was built from.
+        It 'An account IN MDO scope is never told "no Defender for Office 365 policy scope was found" (reachable path)' {
+            # Characterisation of the REACHABLE path only: every priced spelling on this branch
+            # bundles both capabilities, so this passes with the flags folded OR split. The
+            # DISCRIMINATING case is the next test, which injects the divergent shape.
             $res = Invoke-Scenarios -Scenarios @($script:c255) -Context (New-CE3Ctx 'Microsoft_365_E3_(no_Teams)' -InComplianceScope) -TenantContext $script:cTenant
             $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Not -Match 'no Defender for Office 365 policy scope' -Because 'this account IS in MDO scope -- MdoCoverageNonBuiltIn is set on the fixture'
             $rec.Text | Should -Not -Match 'no Conditional Access policy scope' -Because 'this account IS in CA scope -- CaPolicies is set on the fixture'
+        }
+        It 'DISCRIMINATING: a PRICED source that does NOT bundle MDO, on an account that IS in MDO scope, still must not claim "no Defender for Office 365 policy scope"' {
+            # cubic PR #153 round 4, correctly: the previous test could not fail either way,
+            # because no priced spelling on this branch diverges and the only ones that do
+            # (EDU A3) are short-circuited by the price guard before the netting runs.
+            # Rather than wait for a price row, the divergent SHAPE is injected here: a priced
+            # spelling with ATP_ENTERPRISE removed from its own SuiteIncludes. With the flags
+            # folded, $addMdo goes false and the card emits the negative finding over an
+            # account the tenant data says IS in scope -- the exact round-3 bug. Split, it
+            # stays suppressed.
+            #
+            # SkuData is the SHARED $script:minimalSkuData, so both it and SuiteIncludes are
+            # cloned; mutating in place would corrupt every later test in the file.
+            # BOTH capabilities are removed, not just MDO. Found by mutating: with only MDO
+            # removed the CA leg still nets, $compAddon stays > 0, and the code takes the
+            # "depends on ..." branch where $negFinding is never rendered at all -- so the
+            # assertion could not fail. The negative finding is only reachable when NO leg
+            # nets, which needs both capabilities absent while both scopes are present.
+            $sku = 'Microsoft_365_E3_(no_Teams)'
+            $tenantNoCaps = New-TestTenantContext
+            $siClone = @{}
+            foreach ($k in $tenantNoCaps.SkuData.SuiteIncludes.Keys) { $siClone[$k] = $tenantNoCaps.SkuData.SuiteIncludes[$k] }
+            $siClone[$sku] = @($siClone[$sku] | Where-Object { $_ -notin @('ATP_ENTERPRISE', 'AAD_PREMIUM') })
+            $sdClone = @{}
+            foreach ($k in $tenantNoCaps.SkuData.Keys) { $sdClone[$k] = $tenantNoCaps.SkuData[$k] }
+            $sdClone.SuiteIncludes = $siClone
+            $tenantNoCaps.SkuData = $sdClone
+
+            # Non-vacuity: the injected shape must actually differ, and the real catalogue must
+            # be untouched for the tests that run after this one.
+            $siClone[$sku] | Should -Not -Contain 'ATP_ENTERPRISE'
+            $siClone[$sku] | Should -Not -Contain 'AAD_PREMIUM'
+            $script:cTenant.SkuData.SuiteIncludes[$sku] | Should -Contain 'ATP_ENTERPRISE' -Because 'the shared catalogue must not have been mutated'
+            $script:cTenant.SkuData.SuiteIncludes[$sku] | Should -Contain 'AAD_PREMIUM' -Because 'the shared catalogue must not have been mutated'
+
+            $res = Invoke-Scenarios -Scenarios @($script:c255) -Context (New-CE3Ctx $sku -InComplianceScope) -TenantContext $tenantNoCaps
+            $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'no Defender for Office 365 policy scope' -Because 'the account IS in MDO scope; the suite merely fails to bundle the licence, which is a different fact'
+            $rec.Text | Should -Not -Match 'no Conditional Access policy scope' -Because 'the account IS in CA scope, for the same reason'
+            $rec.Text | Should -Not -Match 'MDO P1' -Because 'the capability sentence must not claim a bundle this source does not have'
+            $rec.Text | Should -Not -Match 'Entra ID P1' -Because 'nor this one'
+            # Intune survives (only the CA and MDO tokens were removed), so the sentence
+            # degrades to the two remaining claims -- and joins them as "A and B", not the
+            # "A, and B" the naive Oxford-comma form produced before this was caught.
+            $rec.Text | Should -Match 'also includes Intune and AIP P1' -Because 'the sentence must name exactly what survives, and read naturally at two items'
         }
         It 'An account OUTSIDE both scopes still gets the negative finding (proves the assertion above is not vacuous)' {
             $res = Invoke-Scenarios -Scenarios @($script:c255) -Context (New-CE3Ctx 'Microsoft_365_E3_(no_Teams)') -TenantContext $script:cTenant
