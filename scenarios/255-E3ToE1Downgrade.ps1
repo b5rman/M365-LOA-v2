@@ -11,7 +11,28 @@
         if ($ctx.IsAdmin -and -not $ctx.IsLowPrivAdmin) { return $null }
 
         # Only E3 suites (not E5)
-        $e3Suites = @('SPE_E3','MICROSOFT365_E3','ENTERPRISEPACK')
+        # BF-024: the 3-literal list missed every modern spelling -- no-Teams M365/O365 E3,
+        # the HUB M3 variants, and the EDU A3 SKUs. Driven from SkuData.E3Suites, the
+        # catalogue's own list, which is the single source of truth 256 also reads.
+        #
+        # NO alias hop here, deliberately, and this is a MEASURED decision rather than an
+        # omission: every one of the 9 spellings that PlanCapabilityAliases resolves to
+        # SPE_E3 or ENTERPRISEPACK is ALREADY a member of E3Suites, so a
+        # Resolve-SkuCanonicalBase call could never change the outcome. A first draft of this
+        # fix included one; mutating it away broke no test, which is what unfalsifiable code
+        # looks like. If a future spelling is ever added to the alias map WITHOUT being added
+        # to E3Suites, add it to E3Suites -- that list is what 255 and 256 must agree on.
+        # (Contrast 265/270/271 in this same batch, whose lists are hardcoded literals the
+        # alias map genuinely extends -- their hops are mutation-verified live.)
+        #
+        # The Unattended_License variant stays EXCLUDED: unattended Apps automation is
+        # invisible to the activity reports this scenario reasons about, so a "web/mobile
+        # only" reading of it is unreliable. Same permanent exclusion PR #96 applied to
+        # 256-ExoOnlyDowngrade's own e3Suites copy -- keep the two in agreement.
+        $e3Suites = @(
+            if ($tenant -and $tenant.SkuData -and $tenant.SkuData.E3Suites) { $tenant.SkuData.E3Suites }
+            else { @('SPE_E3','MICROSOFT365_E3','ENTERPRISEPACK') }
+        ) | Where-Object { $_ -notmatch 'Unattended_License' }
         $userE3 = $ctx.SkuList | Where-Object { $_ -in $e3Suites } | Select-Object -First 1
         if (-not $userE3) { return $null }
 
@@ -67,8 +88,23 @@
                 ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })) -contains $userE3)
         if ($teamsUnbundlingClaimed) { return $null }
 
+        # BF-024 (variant-aware target): widening the trigger to the no-Teams E3 spellings is
+        # only safe if the TARGET follows the same Teams position. Pointing a no-Teams E3
+        # holder at the with-Teams Office 365 E1 would both misstate the delta and silently
+        # re-bundle Teams -- the RC4 defect class already fixed in 085/145/180/250.
+        # Read from the HELD spelling's own SuiteIncludes rather than a name regex: every E3
+        # variant carries its own entry with an accurate TEAMS1 flag (verified against
+        # M365SkuData.json), and canonicalising first would defeat the check, since a
+        # no-Teams variant's canonical base is the WITH-Teams SKU.
+        $e3SuiteIncludes = if ($tenant -and $tenant.SkuData) { $tenant.SkuData.SuiteIncludes } else { $null }
+        $e3SourceHasTeams = $e3SuiteIncludes -and $e3SuiteIncludes.ContainsKey($userE3) -and ($e3SuiteIncludes[$userE3] -contains 'TEAMS1')
+        $e1Sku = if ($e3SourceHasTeams) { 'STANDARDPACK' } else { 'Office_365_E1_(no_Teams)' }
+
         $e3Price = Get-SkuMonthlyPrice $userE3
-        $e1Price = Get-SkuMonthlyPrice 'STANDARDPACK'
+        $e1Price = Get-SkuMonthlyPrice $e1Sku
+        # Price guard (repo convention 106/232/026): an unpriced target computes the delta
+        # against 0 and would book the entire E3 cost as a saving.
+        if ($e3Price -le 0 -or $e1Price -le 0) { return $null }
         $delta = $e3Price - $e1Price
         $annualSave = [math]::Round($delta * 12, 2)
         $e3Name = Resolve-SkuFriendlyName $userE3
@@ -90,12 +126,59 @@
         # ENTERPRISEPACK never bundles it, so it's always genuinely separate and untouched
         # by this downgrade. Get-ComplianceNettingAddon-style shared helper (Helpers.psm1) --
         # DRY'd per CodeRabbit, was near-identically duplicated in 190-Arbitrage.ps1.
-        $entraP1Note = if ($userE3 -eq 'ENTERPRISEPACK') { Get-StandaloneEntraP1Note -SkuList $ctx.SkuList } else { "" }
+        # cubic PR #153 (P1): the BF-024 trigger widening admits every E3 spelling, but these
+        # compliance branches classify the FAMILY, and a raw comparison against canonical
+        # literals silently fails for a held variant -- leaving $compAddon at 0 and booking
+        # the whole delta. Measured: a Microsoft_365_E3_(no_Teams) holder in CA + MDO scope
+        # booked EUR 366.60 instead of the netted figure.
+        # $userE3 (the HELD spelling) stays the input for price, friendly name and target
+        # selection; only these family tests resolve. Widening a trigger without widening its
+        # downstream family checks is the defect this comment exists to prevent recurring.
+        $userE3Family = Resolve-SkuCanonicalBase -Sku $userE3 -SkuData $tenant.SkuData
+        $entraP1Note = if ($userE3Family -eq 'ENTERPRISEPACK') { Get-StandaloneEntraP1Note -SkuList $ctx.SkuList } else { "" }
+
+        # cubic PR #153 (follow-up P2): the family hop above picks WHICH branch runs, but it
+        # must not decide WHAT the source bundles -- spellings that share a canonical base do
+        # not all share its capabilities. Verified in M365SkuData.json: M365EDU_A3_FACULTY and
+        # M365EDU_A3_STUDENT alias to SPE_E3 and carry AAD_PREMIUM but NOT ATP_ENTERPRISE, so
+        # family-based netting would charge an MDO P1 replacement for a suite that never
+        # bundled MDO -- understating savings and claiming a bundle the customer has not got.
+        # Each leg is therefore gated on the SOURCE suite's own SuiteIncludes, exactly as
+        # 080-FrontlinePipeline's RESCUE netting already does (080:153-155).
+        #
+        # REACHABILITY, stated honestly: neither EDU A3 spelling nor the HUB M3 variant has a
+        # price row today, so the price guard above returns null before this code runs. This
+        # is not dead code though -- unlike the alias hop deliberately left out of the trigger,
+        # it changes the outcome the moment a price row is added, which the CSP price sweep may
+        # do at any time. The data fact that makes it necessary is pinned by a drift guard in
+        # Scenarios.Tests.ps1 rather than a behavioural test, since an unpriced SKU cannot
+        # reach a savings assertion.
+        #
+        # A spelling with NO SuiteIncludes entry at all (the HUB M3 variant) falls back to its
+        # canonical family's bundle: unknown capabilities must not read as "bundles nothing",
+        # which would skip netting entirely and OVERSTATE savings -- the worse direction.
+        $e3SrcIncludes = @(
+            if ($e3SuiteIncludes -and $e3SuiteIncludes.ContainsKey($userE3))            { $e3SuiteIncludes[$userE3] }
+            elseif ($e3SuiteIncludes -and $e3SuiteIncludes.ContainsKey($userE3Family))  { $e3SuiteIncludes[$userE3Family] }
+        )
+        $srcBundlesEntraP1 = $e3SrcIncludes -contains 'AAD_PREMIUM'
+        $srcBundlesMdo     = $e3SrcIncludes -contains 'ATP_ENTERPRISE'
 
         [decimal]$compAddon = 0; $complianceNote = ""
-        if ($userE3 -in @('SPE_E3', 'MICROSOFT365_E3')) {
-            $addCa  = [bool]($ctx.CaPolicies -and $ctx.CaPolicies -ne '')
-            $addMdo = [bool]$ctx.MdoCoverageNonBuiltIn
+        if ($userE3Family -in @('SPE_E3', 'MICROSOFT365_E3')) {
+            # cubic PR #153 (round 3): SOURCE CAPABILITY and OBSERVED DEPENDENCY are two
+            # different facts and must never share a variable.
+            #   $inCaScope / $inMdoScope  -- is this ACCOUNT in policy scope? (the dependency)
+            #   $srcBundles*              -- does the SOURCE SUITE provide it? (the capability)
+            #   $addCa / $addMdo          -- must a replacement be BOUGHT? (needs both)
+            # Folding the capability into the scope flag made the negative finding below
+            # assert "No Defender for Office 365 policy scope was found for this account"
+            # about an account that IS in MDO scope and merely holds a suite that never
+            # bundled MDO -- a flat contradiction of the tenant data on the same card.
+            $inCaScope  = [bool]($ctx.CaPolicies -and $ctx.CaPolicies -ne '')
+            $inMdoScope = [bool]$ctx.MdoCoverageNonBuiltIn
+            $addCa  = $inCaScope  -and $srcBundlesEntraP1
+            $addMdo = $inMdoScope -and $srcBundlesMdo
             $netInfo = Get-ComplianceNettingAddon -AddCaLeg $addCa -AddMdoLeg $addMdo
             $compAddon = $netInfo.MonthlyAddon; $depParts = $netInfo.DepParts
             # Option 1 (2026-07-26): this branch asked the reader to "Verify no Conditional
@@ -121,8 +204,12 @@
             # (200-EntraP2Downgrade hedges on the same flag, same reason).
             $caLoaded255 = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
             $negParts = [System.Collections.Generic.List[string]]::new()
-            if (-not $addCa -and $caLoaded255) { [void]$negParts.Add('no Conditional Access policy scope') }
-            if (-not $addMdo) { [void]$negParts.Add('no Defender for Office 365 policy scope') }
+            # Keyed on the SCOPE flags, never the netting flags -- "was this account in policy
+            # scope" is a statement about the tenant's policies, not about what the suite
+            # bundles. Byte-identical for every priced spelling today (all bundle both), and
+            # correct rather than contradictory for one that does not.
+            if (-not $inCaScope -and $caLoaded255) { [void]$negParts.Add('no Conditional Access policy scope') }
+            if (-not $inMdoScope) { [void]$negParts.Add('no Defender for Office 365 policy scope') }
             $caUnknownNote = if (-not $caLoaded255) { " Conditional Access policies could not be collected this run, so CA dependency could not be checked." } else { "" }
             $negVerb = if ($negParts.Count -gt 1) { 'were' } else { 'was' }
             # Capitalise the leading word. Both dashboards split assessment prose into bullets
@@ -133,12 +220,34 @@
                 $negJoined = ($negParts -join ' and ')
                 " $($negJoined.Substring(0,1).ToUpperInvariant())$($negJoined.Substring(1)) $negVerb found for this account."
             } else { "" }
-            if ($compAddon -gt 0) {
-                $complianceNote = " Note: $e3Name also includes Entra ID P1, Intune, MDO P1, and AIP P1 -- none of which are in Office 365 E1. This user appears to depend on $($depParts -join ' and '); compliance add-on cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of the savings figure below.$intuneFinding$caUnknownNote$aipAsk"
-            } else {
-                $complianceNote = " Note: $e3Name also includes Entra ID P1, Intune, MDO P1, and AIP P1 -- none of which are in Office 365 E1.$negFinding$intuneFinding$caUnknownNote$aipAsk"
+            # The capability sentence is a claim about THIS suite, so it is built from what the
+            # source actually bundles rather than a fixed list -- M365EDU_A3_* aliases to
+            # SPE_E3 and would otherwise be told it includes MDO P1, which it does not.
+            # Entra ID P1 / Intune / MDO P1 are per-variant verifiable from SuiteIncludes.
+            # AIP is NOT: planCapabilities carries AIPPlan1 only on SPE_E3, and it is ABSENT
+            # (not false) on every variant -- so reading it per-variant would silently drop a
+            # true claim for the priced no-Teams spellings. AIP therefore stays family-level,
+            # which is the same confidence the sentence has always had for it.
+            # Renders byte-identical to the previous fixed list for SPE_E3/MICROSOFT365_E3.
+            $srcCapNames = [System.Collections.Generic.List[string]]::new()
+            if ($srcBundlesEntraP1)                  { [void]$srcCapNames.Add('Entra ID P1') }
+            if ($e3SrcIncludes -contains 'INTUNE_A') { [void]$srcCapNames.Add('Intune') }
+            if ($srcBundlesMdo)                      { [void]$srcCapNames.Add('MDO P1') }
+            [void]$srcCapNames.Add('AIP P1')
+            # Two-item lists take "A and B", not "A, and B" -- same natural-language join
+            # 270-StaleActivation already uses for its platform list. Caught by a test: with
+            # only Intune and AIP surviving, the naive form rendered "Intune, and AIP P1".
+            $srcCapList = switch ($srcCapNames.Count) {
+                1       { $srcCapNames[0] }
+                2       { "$($srcCapNames[0]) and $($srcCapNames[1])" }
+                default { ($srcCapNames[0..($srcCapNames.Count - 2)] -join ', ') + ', and ' + $srcCapNames[-1] }
             }
-        } elseif ($userE3 -eq 'ENTERPRISEPACK' -and $ctx.MdoCoverageNonBuiltIn) {
+            if ($compAddon -gt 0) {
+                $complianceNote = " Note: $e3Name also includes $srcCapList -- none of which are in Office 365 E1. This user appears to depend on $($depParts -join ' and '); compliance add-on cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of the savings figure below.$intuneFinding$caUnknownNote$aipAsk"
+            } else {
+                $complianceNote = " Note: $e3Name also includes $srcCapList -- none of which are in Office 365 E1.$negFinding$intuneFinding$caUnknownNote$aipAsk"
+            }
+        } elseif ($userE3Family -eq 'ENTERPRISEPACK' -and $ctx.MdoCoverageNonBuiltIn -and $srcBundlesMdo) {
             $netInfo = Get-ComplianceNettingAddon -AddCaLeg $false -AddMdoLeg $true
             $compAddon = $netInfo.MonthlyAddon
             # The MDO dependency is a question this audit has already answered from collected
@@ -147,7 +256,7 @@
             # to ask on this branch immediately after asserting the user IS in MDO scope,
             # contradicting itself in one sentence.
             $complianceNote = " Note: $e3Name includes Defender for Office 365 (MDO P1), which Office 365 E1 does not. The replacement MDO P1 add-on cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of the savings figure below.$(Get-MdoDependencyFinding -Ctx $ctx -Tenant $tenant)$entraP1Note"
-        } elseif ($userE3 -eq 'ENTERPRISEPACK') {
+        } elseif ($userE3Family -eq 'ENTERPRISEPACK') {
             $complianceNote = " Note: $e3Name includes Defender for Office 365 (MDO P1), which Office 365 E1 does not.$(Get-MdoDependencyFinding -Ctx $ctx -Tenant $tenant)$entraP1Note"
         }
 
@@ -165,7 +274,7 @@
         # mailbox sibling branch's existing style ("under Office 365 E1's 50 GB quota") --
         # the one first-mention violation the earlier item-14 sweep missed, since its grep
         # for the literal "50 GB limit" didn't match this branch's "50 GB E1 limit" order.
-        $e1Name = Resolve-SkuFriendlyName 'STANDARDPACK'
+        $e1Name = Resolve-SkuFriendlyName $e1Sku
 
         # The hold/archive question is CLOSED, not open, when the recipient sweep determined
         # this account has no Exchange Online mailbox (PR #125). Refines the existing
@@ -241,8 +350,8 @@
         # so all three Get-CopilotCoHeldNote call sites share one derivation instead of
         # three independent (two previously buggy) copies. ($e1Name itself is now resolved
         # earlier, next to $mbxNote -- see the fix wave 1 comment there.)
-        $e1KeepsTeams = Get-TeamsContinuityForSwap -SkuList $ctx.SkuList -ReplacedSku $userE3 -TargetSku 'STANDARDPACK' -SkuData $tenant.SkuData -RequireSourceHadTeams
-        $copilotNote255 = Get-CopilotCoHeldNote -SkuList $ctx.SkuList -TargetSku 'STANDARDPACK' -TargetName $e1Name -TargetKeepsTeams $e1KeepsTeams -SkuData $tenant.SkuData
+        $e1KeepsTeams = Get-TeamsContinuityForSwap -SkuList $ctx.SkuList -ReplacedSku $userE3 -TargetSku $e1Sku -SkuData $tenant.SkuData -RequireSourceHadTeams
+        $copilotNote255 = Get-CopilotCoHeldNote -SkuList $ctx.SkuList -TargetSku $e1Sku -TargetName $e1Name -TargetKeepsTeams $e1KeepsTeams -SkuData $tenant.SkuData
 
         $rec = [Recommendation]::new()
         # BF-037: a genuinely unmeasured mailbox size ($mailboxSizeUnknown -- excludes the
