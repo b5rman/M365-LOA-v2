@@ -643,7 +643,7 @@ with no known price.
 
 Nothing changes for a tenant on the standard licence names.
 
-- **Test coverage**: 3,752 -> 3,774 Pester tests.
+- **Test coverage**: 3,752 -> 3,777 Pester tests.
 
 ### v0.9.111 -- Four places where an assessment contradicted itself about the same account
 

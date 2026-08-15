@@ -166,8 +166,19 @@
 
         [decimal]$compAddon = 0; $complianceNote = ""
         if ($userE3Family -in @('SPE_E3', 'MICROSOFT365_E3')) {
-            $addCa  = [bool]($ctx.CaPolicies -and $ctx.CaPolicies -ne '') -and $srcBundlesEntraP1
-            $addMdo = [bool]$ctx.MdoCoverageNonBuiltIn -and $srcBundlesMdo
+            # cubic PR #153 (round 3): SOURCE CAPABILITY and OBSERVED DEPENDENCY are two
+            # different facts and must never share a variable.
+            #   $inCaScope / $inMdoScope  -- is this ACCOUNT in policy scope? (the dependency)
+            #   $srcBundles*              -- does the SOURCE SUITE provide it? (the capability)
+            #   $addCa / $addMdo          -- must a replacement be BOUGHT? (needs both)
+            # Folding the capability into the scope flag made the negative finding below
+            # assert "No Defender for Office 365 policy scope was found for this account"
+            # about an account that IS in MDO scope and merely holds a suite that never
+            # bundled MDO -- a flat contradiction of the tenant data on the same card.
+            $inCaScope  = [bool]($ctx.CaPolicies -and $ctx.CaPolicies -ne '')
+            $inMdoScope = [bool]$ctx.MdoCoverageNonBuiltIn
+            $addCa  = $inCaScope  -and $srcBundlesEntraP1
+            $addMdo = $inMdoScope -and $srcBundlesMdo
             $netInfo = Get-ComplianceNettingAddon -AddCaLeg $addCa -AddMdoLeg $addMdo
             $compAddon = $netInfo.MonthlyAddon; $depParts = $netInfo.DepParts
             # Option 1 (2026-07-26): this branch asked the reader to "Verify no Conditional
@@ -193,8 +204,12 @@
             # (200-EntraP2Downgrade hedges on the same flag, same reason).
             $caLoaded255 = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
             $negParts = [System.Collections.Generic.List[string]]::new()
-            if (-not $addCa -and $caLoaded255) { [void]$negParts.Add('no Conditional Access policy scope') }
-            if (-not $addMdo) { [void]$negParts.Add('no Defender for Office 365 policy scope') }
+            # Keyed on the SCOPE flags, never the netting flags -- "was this account in policy
+            # scope" is a statement about the tenant's policies, not about what the suite
+            # bundles. Byte-identical for every priced spelling today (all bundle both), and
+            # correct rather than contradictory for one that does not.
+            if (-not $inCaScope -and $caLoaded255) { [void]$negParts.Add('no Conditional Access policy scope') }
+            if (-not $inMdoScope) { [void]$negParts.Add('no Defender for Office 365 policy scope') }
             $caUnknownNote = if (-not $caLoaded255) { " Conditional Access policies could not be collected this run, so CA dependency could not be checked." } else { "" }
             $negVerb = if ($negParts.Count -gt 1) { 'were' } else { 'was' }
             # Capitalise the leading word. Both dashboards split assessment prose into bullets
@@ -205,10 +220,27 @@
                 $negJoined = ($negParts -join ' and ')
                 " $($negJoined.Substring(0,1).ToUpperInvariant())$($negJoined.Substring(1)) $negVerb found for this account."
             } else { "" }
+            # The capability sentence is a claim about THIS suite, so it is built from what the
+            # source actually bundles rather than a fixed list -- M365EDU_A3_* aliases to
+            # SPE_E3 and would otherwise be told it includes MDO P1, which it does not.
+            # Entra ID P1 / Intune / MDO P1 are per-variant verifiable from SuiteIncludes.
+            # AIP is NOT: planCapabilities carries AIPPlan1 only on SPE_E3, and it is ABSENT
+            # (not false) on every variant -- so reading it per-variant would silently drop a
+            # true claim for the priced no-Teams spellings. AIP therefore stays family-level,
+            # which is the same confidence the sentence has always had for it.
+            # Renders byte-identical to the previous fixed list for SPE_E3/MICROSOFT365_E3.
+            $srcCapNames = [System.Collections.Generic.List[string]]::new()
+            if ($srcBundlesEntraP1)                  { [void]$srcCapNames.Add('Entra ID P1') }
+            if ($e3SrcIncludes -contains 'INTUNE_A') { [void]$srcCapNames.Add('Intune') }
+            if ($srcBundlesMdo)                      { [void]$srcCapNames.Add('MDO P1') }
+            [void]$srcCapNames.Add('AIP P1')
+            $srcCapList = if ($srcCapNames.Count -gt 1) {
+                ($srcCapNames[0..($srcCapNames.Count - 2)] -join ', ') + ', and ' + $srcCapNames[-1]
+            } else { $srcCapNames[0] }
             if ($compAddon -gt 0) {
-                $complianceNote = " Note: $e3Name also includes Entra ID P1, Intune, MDO P1, and AIP P1 -- none of which are in Office 365 E1. This user appears to depend on $($depParts -join ' and '); compliance add-on cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of the savings figure below.$intuneFinding$caUnknownNote$aipAsk"
+                $complianceNote = " Note: $e3Name also includes $srcCapList -- none of which are in Office 365 E1. This user appears to depend on $($depParts -join ' and '); compliance add-on cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of the savings figure below.$intuneFinding$caUnknownNote$aipAsk"
             } else {
-                $complianceNote = " Note: $e3Name also includes Entra ID P1, Intune, MDO P1, and AIP P1 -- none of which are in Office 365 E1.$negFinding$intuneFinding$caUnknownNote$aipAsk"
+                $complianceNote = " Note: $e3Name also includes $srcCapList -- none of which are in Office 365 E1.$negFinding$intuneFinding$caUnknownNote$aipAsk"
             }
         } elseif ($userE3Family -eq 'ENTERPRISEPACK' -and $ctx.MdoCoverageNonBuiltIn -and $srcBundlesMdo) {
             $netInfo = Get-ComplianceNettingAddon -AddCaLeg $false -AddMdoLeg $true

@@ -26973,8 +26973,16 @@ Describe '255-E3ToE1Downgrade -- dependency findings replace the reader-side ask
         # keying the wording off the money would assert "nothing found" over a real
         # dependency. A failed CA fetch empties ctx.CaPolicies for every user, so the negative
         # CA claim additionally requires CaDataLoaded.
+        #
+        # REBASELINED (cubic PR #153 round 3): the pinned variable is now $inCaScope, not
+        # $addCa. $addCa became "in scope AND the source suite bundles Entra P1" -- a netting
+        # question -- while this negative claim is about POLICY SCOPE alone. The pin's
+        # guarantee is unchanged and slightly stronger: the claim must come from the scope
+        # flag, and the negative-parts block must never reference the netted amount.
         $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\255-E3ToE1Downgrade.ps1" -Raw
-        $src | Should -Match 'if \(-not \$addCa -and \$caLoaded255\)'
+        $src | Should -Match 'if \(-not \$inCaScope -and \$caLoaded255\)'
+        $src | Should -Match 'if \(-not \$inMdoScope\)'
+        $src | Should -Not -Match 'if \(-not \$compAddon' -Because 'the original guarantee: never key the negative finding off the money'
         $src | Should -Match 'CaDataLoaded'
         $src | Should -Match 'Conditional Access policies could not be collected this run'
     }
@@ -30466,6 +30474,27 @@ Describe 'cubic PR #153 -- alias widening downstream consistency' {
             # inheriting its capabilities through the alias hop would be wrong for EDU A3.
             @($si['SPE_E3']) | Should -Contain 'AAD_PREMIUM'
             @($si['SPE_E3']) | Should -Contain 'ATP_ENTERPRISE'
+        }
+        It 'An account IN MDO scope is never told "no Defender for Office 365 policy scope was found" (capability != dependency)' {
+            # cubic PR #153 round 3. The netting flag answers "must a replacement be bought";
+            # the negative finding answers "is this account in policy scope". Sharing one
+            # variable made the card contradict the tenant data it was built from.
+            $res = Invoke-Scenarios -Scenarios @($script:c255) -Context (New-CE3Ctx 'Microsoft_365_E3_(no_Teams)' -InComplianceScope) -TenantContext $script:cTenant
+            $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'no Defender for Office 365 policy scope' -Because 'this account IS in MDO scope -- MdoCoverageNonBuiltIn is set on the fixture'
+            $rec.Text | Should -Not -Match 'no Conditional Access policy scope' -Because 'this account IS in CA scope -- CaPolicies is set on the fixture'
+        }
+        It 'An account OUTSIDE both scopes still gets the negative finding (proves the assertion above is not vacuous)' {
+            $res = Invoke-Scenarios -Scenarios @($script:c255) -Context (New-CE3Ctx 'Microsoft_365_E3_(no_Teams)') -TenantContext $script:cTenant
+            $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $rec.Text | Should -Match 'no Conditional Access policy scope'
+            $rec.Text | Should -Match 'no Defender for Office 365 policy scope'
+        }
+        It 'The capability sentence names only what the SOURCE bundles (identical to the old fixed list for SPE_E3)' {
+            $res = Invoke-Scenarios -Scenarios @($script:c255) -Context (New-CE3Ctx 'SPE_E3' -InComplianceScope) -TenantContext $script:cTenant
+            $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $rec.Text | Should -Match 'also includes Entra ID P1, Intune, MDO P1, and AIP P1' -Because 'SPE_E3 bundles all three verifiable items, so the rendered sentence must not have drifted'
         }
         It 'The HUB M3 variant has no SuiteIncludes entry at all, so unknown capabilities must fall back to the family (never to "bundles nothing")' {
             $si = $script:cTenant.SkuData.SuiteIncludes
