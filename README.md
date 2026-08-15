@@ -636,7 +636,7 @@ Business Premium is unaffected and still assessed for the Frontline route where 
 nothing changes for Enterprise licences, where F3 remains the right target. Because this only
 applies to Business-family tenants, it will not alter the figures on an Enterprise report.
 
-- **Test coverage**: 3,752 -> 3,757 Pester tests.
+- **Test coverage**: 3,752 -> 3,758 Pester tests.
 
 
 ### v0.9.111 -- Four places where an assessment contradicted itself about the same account

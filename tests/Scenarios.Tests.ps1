@@ -30327,6 +30327,36 @@ Describe 'BF-026 -- 080 hands Business Standard to 145 instead of Frontline' {
         $biz[0].Savings | Should -BeGreaterThan ([math]::Round(($stdPrice - $f3Price) * 12, 2)) -Because 'the Business ladder books the larger saving as well as keeping the 100 GB mailbox'
     }
 
+    It 'DRIFT GUARD: Business Standard and Business Basic must carry IDENTICAL Exchange entitlements -- the fact that makes the hold hand-off safe' {
+        # cubic PR #152 raised a P1 that Business Basic "cannot preserve Litigation Hold".
+        # True, but not a defect here: Business STANDARD cannot either. Both bundle
+        # EXCHANGESTANDARD alone at ExchangeTier Plan1 with NO EXCHANGE_ARCHIVE, and Plan 1
+        # has no native Litigation Hold without the separate Exchange Online Archiving add-on
+        # (the same fact 050:237-243 and 255:47-52 already reason from). So the downgrade
+        # cannot break a hold the SOURCE licence never supported, and any hold that IS active
+        # on such a mailbox comes from something the base-suite swap does not touch -- a
+        # co-held archiving add-on or another co-held Plan 2 suite.
+        #
+        # That safety argument rests on catalogue DATA, not on code, so it is pinned here:
+        # if Microsoft (or an M365SkuData.json edit) ever gives Business Standard an archive
+        # entitlement Business Basic lacks, this fails and the hand-off needs a hold guard.
+        # Business PREMIUM (SPB) genuinely DOES bundle EXCHANGE_ARCHIVE -- which is precisely
+        # why it is excluded from the hand-off.
+        $si = $script:bfTenant.SkuData.SuiteIncludes
+        $exchangeOf = { param($sku) @($si[$sku] | Where-Object { $_ -match 'EXCHANGE' }) | Sort-Object }
+        $stdSkus   = @($script:bfTenant.SkuData.BusinessStandardSkus | Where-Object { $si.ContainsKey($_) })
+        $stdSkus.Count | Should -BeGreaterThan 0 -Because 'a vacuous drift guard proves nothing'
+        $basicExchange = & $exchangeOf 'O365_BUSINESS_ESSENTIALS'
+        $basicExchange | Should -Not -Contain 'EXCHANGE_ARCHIVE'
+        foreach ($std in $stdSkus) {
+            $stdExchange = & $exchangeOf $std
+            $stdExchange | Should -Not -Contain 'EXCHANGE_ARCHIVE' -Because "$std must not carry an archive entitlement Business Basic lacks"
+            ($stdExchange -join ',') | Should -Be ($basicExchange -join ',') -Because "$std and Business Basic must have identical Exchange entitlements for the hand-off to be hold-safe"
+        }
+        # Positive control: the SKU that DOES bundle the archive is the one we refuse to hand off.
+        (& $exchangeOf 'SPB') | Should -Contain 'EXCHANGE_ARCHIVE' -Because 'Business Premium is the real archive-bearing SKU, and is deliberately kept by 080'
+    }
+
     It 'The hand-off runs BEFORE GUARD 0, so a hold-bound Business Standard holder is not stranded under FRONTLINE_BLOCKED' {
         # 145 defers on FRONTLINE_BLOCKED and FRONTLINE_RESCUE too (145:24-25), so emitting
         # either would leave this seat with no assessment at all.
