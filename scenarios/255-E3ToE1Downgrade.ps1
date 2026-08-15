@@ -126,10 +126,19 @@
         # ENTERPRISEPACK never bundles it, so it's always genuinely separate and untouched
         # by this downgrade. Get-ComplianceNettingAddon-style shared helper (Helpers.psm1) --
         # DRY'd per CodeRabbit, was near-identically duplicated in 190-Arbitrage.ps1.
-        $entraP1Note = if ($userE3 -eq 'ENTERPRISEPACK') { Get-StandaloneEntraP1Note -SkuList $ctx.SkuList } else { "" }
+        # cubic PR #153 (P1): the BF-024 trigger widening admits every E3 spelling, but these
+        # compliance branches classify the FAMILY, and a raw comparison against canonical
+        # literals silently fails for a held variant -- leaving $compAddon at 0 and booking
+        # the whole delta. Measured: a Microsoft_365_E3_(no_Teams) holder in CA + MDO scope
+        # booked EUR 366.60 instead of the netted figure.
+        # $userE3 (the HELD spelling) stays the input for price, friendly name and target
+        # selection; only these family tests resolve. Widening a trigger without widening its
+        # downstream family checks is the defect this comment exists to prevent recurring.
+        $userE3Family = Resolve-SkuCanonicalBase -Sku $userE3 -SkuData $tenant.SkuData
+        $entraP1Note = if ($userE3Family -eq 'ENTERPRISEPACK') { Get-StandaloneEntraP1Note -SkuList $ctx.SkuList } else { "" }
 
         [decimal]$compAddon = 0; $complianceNote = ""
-        if ($userE3 -in @('SPE_E3', 'MICROSOFT365_E3')) {
+        if ($userE3Family -in @('SPE_E3', 'MICROSOFT365_E3')) {
             $addCa  = [bool]($ctx.CaPolicies -and $ctx.CaPolicies -ne '')
             $addMdo = [bool]$ctx.MdoCoverageNonBuiltIn
             $netInfo = Get-ComplianceNettingAddon -AddCaLeg $addCa -AddMdoLeg $addMdo
@@ -174,7 +183,7 @@
             } else {
                 $complianceNote = " Note: $e3Name also includes Entra ID P1, Intune, MDO P1, and AIP P1 -- none of which are in Office 365 E1.$negFinding$intuneFinding$caUnknownNote$aipAsk"
             }
-        } elseif ($userE3 -eq 'ENTERPRISEPACK' -and $ctx.MdoCoverageNonBuiltIn) {
+        } elseif ($userE3Family -eq 'ENTERPRISEPACK' -and $ctx.MdoCoverageNonBuiltIn) {
             $netInfo = Get-ComplianceNettingAddon -AddCaLeg $false -AddMdoLeg $true
             $compAddon = $netInfo.MonthlyAddon
             # The MDO dependency is a question this audit has already answered from collected
@@ -183,7 +192,7 @@
             # to ask on this branch immediately after asserting the user IS in MDO scope,
             # contradicting itself in one sentence.
             $complianceNote = " Note: $e3Name includes Defender for Office 365 (MDO P1), which Office 365 E1 does not. The replacement MDO P1 add-on cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of the savings figure below.$(Get-MdoDependencyFinding -Ctx $ctx -Tenant $tenant)$entraP1Note"
-        } elseif ($userE3 -eq 'ENTERPRISEPACK') {
+        } elseif ($userE3Family -eq 'ENTERPRISEPACK') {
             $complianceNote = " Note: $e3Name includes Defender for Office 365 (MDO P1), which Office 365 E1 does not.$(Get-MdoDependencyFinding -Ctx $ctx -Tenant $tenant)$entraP1Note"
         }
 

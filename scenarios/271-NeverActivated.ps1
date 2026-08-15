@@ -28,8 +28,16 @@
         # the SuiteIncludes TEAMS1 lookup (:122) both key on the partnumber the user actually
         # holds, and canonicalising here would price an EEA variant off its with-Teams base.
         # Held-OR-canonical so the test can only widen, never drop a previously-matching SKU.
+        # cubic PR #153 (P2, raised against 270 -- this scenario shares the hop and had the
+        # same defect): the unattended-automation licence aliases to SPE_E3, so the hop would
+        # admit it and this scenario would conclude "never activated" about a seat whose
+        # usage is intentionally unobservable. It matters MORE here than in 270, because this
+        # card renders a euro reclaim figure (:149) -- a false positive quotes money.
+        # Excluded BEFORE the hop, matching the permanent exclusions in 255 and 256.
         $naMatchedAppsSkus = @($ctx.SkuList | Where-Object {
-            ($_ -in $appsSkus) -or ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $appsSkus)
+            $_ -notmatch 'Unattended_License' -and (
+                ($_ -in $appsSkus) -or ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $appsSkus)
+            )
         })
         $hasAppsSku = $naMatchedAppsSkus.Count -gt 0
         if (-not $hasAppsSku) { return $null }

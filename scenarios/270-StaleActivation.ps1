@@ -23,8 +23,14 @@
         # customer actually has, and is what any price or friendly-name lookup must use.
         # Tested held-OR-canonical (not canonical-only) so this can only ever widen: a
         # spelling that matched before still matches even if it is absent from the alias map.
+        # cubic PR #153 (P2): the unattended-automation licence aliases to SPE_E3, so the hop
+        # would admit it and this scenario would conclude "activated but unused" about a seat
+        # whose usage is intentionally unobservable -- a guaranteed false positive. Excluded
+        # BEFORE the hop, matching the permanent exclusions in 255 and 256.
         $hasAppsSku = @($ctx.SkuList | Where-Object {
-            ($_ -in $appsSkus) -or ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $appsSkus)
+            $_ -notmatch 'Unattended_License' -and (
+                ($_ -in $appsSkus) -or ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $appsSkus)
+            )
         }).Count -gt 0
         if (-not $hasAppsSku) { return $null }
 

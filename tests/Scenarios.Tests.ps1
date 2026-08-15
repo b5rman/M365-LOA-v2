@@ -30286,6 +30286,28 @@ Describe 'BF-028 / BF-024 -- alias-resolved triggers and variant-aware targets' 
             $res = Invoke-Scenarios -Scenarios @($script:a271) -Context $ctx -TenantContext $script:aTenant
             @($res | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' }).Count | Should -Be 1
         }
+        # cubic PR #153 (P3): this Context claimed to cover 270 AND 271, but every case
+        # exercised only 271 -- the widening in 270 was asserted by the title alone. 270 needs
+        # a non-empty ActivatedPlatforms (its own `if (-not $ctx.ActivatedPlatforms) { return
+        # $null }` gate) plus zero app usage, which is the inverse of 271's shape.
+        It '270 STALE_ACTIVATION fires for Microsoft_365_E3_(no_Teams), which the literal list missed' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('Microsoft_365_E3_(no_Teams)')
+            $ctx.ActivatedPlatforms = 'Windows'
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $res = Invoke-Scenarios -Scenarios @($script:a270) -Context $ctx -TenantContext $script:aTenant
+            @($res | Where-Object { $_.Tag -eq 'STALE_ACTIVATION' }).Count | Should -Be 1
+        }
+        It '270 REGRESSION: the canonical SPE_E3 spelling still fires' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.ActivatedPlatforms = 'Windows'
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $res = Invoke-Scenarios -Scenarios @($script:a270) -Context $ctx -TenantContext $script:aTenant
+            @($res | Where-Object { $_.Tag -eq 'STALE_ACTIVATION' }).Count | Should -Be 1
+        }
     }
 
     Context 'BF-028 -- 265 recognises no-Teams F3 AND targets the matching no-Teams F1' {
@@ -30357,6 +30379,94 @@ Describe 'BF-028 / BF-024 -- alias-resolved triggers and variant-aware targets' 
             $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
             $rec | Should -Not -BeNullOrEmpty
             $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2))
+        }
+    }
+}
+
+# ============================================================
+# cubic PR #153 -- widening a trigger must widen its DOWNSTREAM family checks too
+# ============================================================
+Describe 'cubic PR #153 -- alias widening downstream consistency' {
+    BeforeAll {
+        $script:cTenant = New-TestTenantContext
+        $script:c255 = $script:allScenarios | Where-Object { $_.Tag -eq 'E3_TO_E1' }
+        $script:c270 = $script:allScenarios | Where-Object { $_.Tag -eq 'STALE_ACTIVATION' }
+        $script:c271 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' }
+        $script:cUnattended = 'Microsoft_365_E3_EEA_(no_Teams)_Unattended_License'
+        function script:New-CE3Ctx {
+            param([string]$Sku, [switch]$InComplianceScope)
+            $c = New-BaseUserContext
+            $c.SkuList = @($Sku)
+            $c.UsesDesktop = $false; $c.UsesWeb = $true
+            $c.MailboxSizeMB = 500; $c.ArchiveStatus = 'None'; $c.HasArchiveMailbox = $false
+            $c.EmailTotal = 40; $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            if ($InComplianceScope) {
+                $c.CaPolicies = 'Require MFA for all users'
+                $c.MdoCoverageNonBuiltIn = $true
+                $c.MdoPolicyCoverage = 'AntiPhish'
+            }
+            return $c
+        }
+    }
+
+    Context 'P1 -- 255 compliance netting must follow the alias family, not the raw held spelling' {
+        It 'A no-Teams M365 E3 holder in CA + MDO scope nets the add-ons (savings BELOW the raw delta)' {
+            $sku = 'Microsoft_365_E3_(no_Teams)'
+            $raw = [math]::Round(((Get-SkuMonthlyPrice $sku) - (Get-SkuMonthlyPrice 'Office_365_E1_(no_Teams)')) * 12, 2)
+            $res = Invoke-Scenarios -Scenarios @($script:c255) -Context (New-CE3Ctx $sku -InComplianceScope) -TenantContext $script:cTenant
+            $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -BeLessThan $raw -Because 'M365 E3 bundles Entra P1 and MDO P1 that Office 365 E1 does not -- the replacement add-ons must be netted out'
+        }
+        It 'CONTROL: the same holder OUTSIDE compliance scope books the full raw delta (proves the netting is what moved it)' {
+            $sku = 'Microsoft_365_E3_(no_Teams)'
+            $raw = [math]::Round(((Get-SkuMonthlyPrice $sku) - (Get-SkuMonthlyPrice 'Office_365_E1_(no_Teams)')) * 12, 2)
+            $res = Invoke-Scenarios -Scenarios @($script:c255) -Context (New-CE3Ctx $sku) -TenantContext $script:cTenant
+            $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $rec.Savings | Should -Be $raw
+        }
+        It 'REGRESSION: the canonical SPE_E3 spelling nets exactly as before' {
+            $raw = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2)
+            $res = Invoke-Scenarios -Scenarios @($script:c255) -Context (New-CE3Ctx 'SPE_E3' -InComplianceScope) -TenantContext $script:cTenant
+            $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $rec.Savings | Should -BeLessThan $raw
+        }
+        It 'A no-Teams OFFICE 365 E3 holder takes the ENTERPRISEPACK leg (MDO-only netting)' {
+            $sku = 'Office_365_E3_(no_Teams)'
+            if ((Get-SkuMonthlyPrice $sku) -le 0) { Set-ItResult -Skipped -Because 'the variant has no price row, so the price guard owns this case'; return }
+            $res = Invoke-Scenarios -Scenarios @($script:c255) -Context (New-CE3Ctx $sku -InComplianceScope) -TenantContext $script:cTenant
+            $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $raw = [math]::Round(((Get-SkuMonthlyPrice $sku) - (Get-SkuMonthlyPrice 'Office_365_E1_(no_Teams)')) * 12, 2)
+            $rec.Savings | Should -BeLessThan $raw
+        }
+    }
+
+    Context 'P2 -- the unattended-automation SKU must not be admitted through the alias hop' {
+        It '270 STALE_ACTIVATION does not fire for the unattended licence' {
+            $ctx = New-CE3Ctx $script:cUnattended
+            $ctx.ActivatedPlatforms = 'Windows'
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $res = Invoke-Scenarios -Scenarios @($script:c270) -Context $ctx -TenantContext $script:cTenant
+            @($res | Where-Object { $_.Tag -eq 'STALE_ACTIVATION' }).Count | Should -Be 0 -Because 'unattended automation usage is intentionally unobservable, so "activated but unused" cannot be concluded'
+        }
+        It '271 NEVER_ACTIVATED does not fire for the unattended licence (it renders a euro figure, so a false positive quotes money)' {
+            $ctx = New-CE3Ctx $script:cUnattended
+            $ctx.LastLicenseChange = '2020-01-01T00:00:00Z'
+            $res = Invoke-Scenarios -Scenarios @($script:c271) -Context $ctx -TenantContext $script:cTenant
+            @($res | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' }).Count | Should -Be 0
+        }
+        It 'CONTROL: both still fire for the ordinary no-Teams spelling (the exclusion is unattended-specific, not a blanket no-Teams block)' {
+            $ctx270 = New-CE3Ctx 'Microsoft_365_E3_(no_Teams)'
+            $ctx270.ActivatedPlatforms = 'Windows'
+            $ctx270.UsesDesktop = $false; $ctx270.UsesWeb = $false; $ctx270.UsesMobile = $false
+            $res270 = Invoke-Scenarios -Scenarios @($script:c270) -Context $ctx270 -TenantContext $script:cTenant
+            @($res270 | Where-Object { $_.Tag -eq 'STALE_ACTIVATION' }).Count | Should -Be 1
+
+            $ctx271 = New-CE3Ctx 'Microsoft_365_E3_(no_Teams)'
+            $ctx271.LastLicenseChange = '2020-01-01T00:00:00Z'
+            $res271 = Invoke-Scenarios -Scenarios @($script:c271) -Context $ctx271 -TenantContext $script:cTenant
+            @($res271 | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' }).Count | Should -Be 1
         }
     }
 }
