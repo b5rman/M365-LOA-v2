@@ -225,10 +225,16 @@
         # The fallback keeps the fail-closed behaviour for a genuinely undeterminable spelling:
         # if no candidate is usable, the first one is taken and the null-target guard below
         # still suppresses the rec.
-        $m365E3Held = @($e3Candidates190 | Where-Object {
-            $tenant.SkuData.SuiteIncludes -and $tenant.SkuData.SuiteIncludes.ContainsKey($_) -and (Get-SkuMonthlyPrice $_) -gt 0
-        }) | Select-Object -First 1
-        if (-not $m365E3Held) { $m365E3Held = $e3Candidates190 | Select-Object -First 1 }
+        # Sorted, not first-match. Filtering to USABLE candidates removes the unpriced/entry-less
+        # hazard, but three E3-family spellings are priced, so a user holding two of them would
+        # still have the target and the euro figure decided by SkuList order. Cheapest-first
+        # yields the smallest delta of the available readings (under-commit), with a partnumber
+        # tie-break because PowerShell's Sort-Object is not stable.
+        $m365E3Held = @($e3Candidates190 |
+            Where-Object { $tenant.SkuData.SuiteIncludes -and $tenant.SkuData.SuiteIncludes.ContainsKey($_) -and (Get-SkuMonthlyPrice $_) -gt 0 } |
+            Sort-Object @{ Expression = { [decimal](Get-SkuMonthlyPrice $_) } }, @{ Expression = { $_ } }) |
+            Select-Object -First 1
+        if (-not $m365E3Held) { $m365E3Held = @($e3Candidates190 | Sort-Object) | Select-Object -First 1 }
         # BF-052: the swap TARGET must preserve the source's Teams position. Read TEAMS1
         # from the HELD spelling's OWN suiteIncludes -- never from the canonical base,
         # whose Teams position is by construction the OPPOSITE of a no-Teams variant's

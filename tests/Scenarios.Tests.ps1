@@ -31406,3 +31406,92 @@ Describe 'Review M1 -- 190 E3_TO_BP must not propose a downgrade that breaks a h
         $rec.Text | Should -Not -Match 'Both the current and the proposed'
     }
 }
+
+# ============================================================
+# cubic PR #154 -- the priced-preferred pick was only HALF a fix. Filtering to priced
+# candidates removes the unpriced-first hazard, but where TWO candidates are both
+# priced, Select-Object -First 1 still let SkuList order decide the target, the euro
+# figure and the rendered wording. All three sites now sort cheapest-first with a
+# partnumber tie-break. Each test asserts BOTH orderings agree AND that the finding
+# actually exists, so it cannot pass by both sides being empty.
+# ============================================================
+Describe 'cubic PR #154 -- a swap pick must not depend on SkuList order when several candidates are priced' {
+    BeforeAll {
+        $script:c154s185 = $script:allScenarios | Where-Object { $_.Tag -eq 'BUNDLE' }
+        $script:c154s190 = $script:allScenarios | Where-Object { $_.Tag -eq 'ARBITRAGE' }
+        $script:c154s285 = $script:allScenarios | Where-Object { $_.Tag -eq 'PURVIEW_UNDERUTILIZED' }
+    }
+
+    It 'cubic #154 data guard: each site really does have TWO co-holdable PRICED candidates (otherwise the tests below are vacuous)' {
+        (Get-SkuMonthlyPrice 'ENTERPRISEPREMIUM')              | Should -BeGreaterThan 0
+        (Get-SkuMonthlyPrice 'Office_365_w/o_Teams_Bundle_E5')  | Should -BeGreaterThan 0
+        (Get-SkuMonthlyPrice 'SPE_E3')                          | Should -BeGreaterThan 0
+        (Get-SkuMonthlyPrice 'Microsoft_365_E3_(no_Teams)')     | Should -BeGreaterThan 0
+        # And they must differ in price, or "cheapest-first" would not be observable.
+        (Get-SkuMonthlyPrice 'ENTERPRISEPREMIUM') | Should -Not -Be (Get-SkuMonthlyPrice 'Office_365_w/o_Teams_Bundle_E5')
+        (Get-SkuMonthlyPrice 'SPE_E3')            | Should -Not -Be (Get-SkuMonthlyPrice 'Microsoft_365_E3_(no_Teams)')
+    }
+
+    It 'cubic #154 (185): two PRICED E5 spellings give the same bundle recommendation in either order' {
+        $mk = {
+            param([string[]]$Skus)
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus
+            return $c
+        }
+        $a = & $mk @('ENTERPRISEPREMIUM', 'Office_365_w/o_Teams_Bundle_E5', 'EMSPREMIUM', 'WIN10_VDA_E5')
+        $b = & $mk @('Office_365_w/o_Teams_Bundle_E5', 'ENTERPRISEPREMIUM', 'EMSPREMIUM', 'WIN10_VDA_E5')
+        $recA = & $script:c154s185.Evaluate $a @{} (New-TestTenantContext)
+        $recB = & $script:c154s185.Evaluate $b @{} (New-TestTenantContext)
+        $recA | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the finding must exist for agreement to mean anything'
+        $recA.Savings | Should -Be $recB.Savings
+        $recA.Text    | Should -Be $recB.Text
+    }
+
+    It 'cubic #154 (190): two PRICED E3 spellings give the same Business Premium recommendation in either order' {
+        $mk = {
+            param([string[]]$Skus)
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus
+            $c.UsesDesktop = $true; $c.TeamsUsesDesktop = $false
+            $c.IsAdmin = $false; $c.IsLowPrivAdmin = $false
+            $c.MailboxSizeMB = 10000
+            return $c
+        }
+        $t = { $x = New-TestTenantContext; $x.TenantFamily = 'Business'; $x.E3ToBpEligible = $true; return $x }
+        $recA = @(& $script:c154s190.Evaluate (& $mk @('SPE_E3', 'Microsoft_365_E3_(no_Teams)')) @{} (& $t) | Where-Object { $_.Tag -eq 'E3_TO_BP' })
+        $recB = @(& $script:c154s190.Evaluate (& $mk @('Microsoft_365_E3_(no_Teams)', 'SPE_E3')) @{} (& $t) | Where-Object { $_.Tag -eq 'E3_TO_BP' })
+        $recA.Count | Should -Be 1 -Because 'non-vacuity: the finding must exist'
+        $recB.Count | Should -Be 1
+        $recA[0].Savings | Should -Be $recB[0].Savings
+        $recA[0].Text    | Should -Be $recB[0].Text
+    }
+
+    It 'cubic #154 (285): two PRICED mapped E5 spellings give the same Purview downgrade sentence in either order' {
+        $mk = {
+            param([string[]]$Skus)
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus
+            $c.IsGuest = $false
+            $c.IsSharedMailbox = $false; $c.IsRoomOrEquipment = $false; $c.IsPhoneResource = $false
+            $c.Capabilities = @{ eDiscoveryPremium = $true; AuditPremium = $true; InsiderRisk = $true }
+            return $c
+        }
+        $mkT = {
+            $x = New-TestTenantContext
+            $x.ComplianceData = @{
+                Loaded = $true; HasAnyPurviewConfig = $true; DlpPolicyCount = 2
+                DlpHasE5Coverage = $false; DlpHasE3Coverage = $false
+                DlpHasE5Any = $false; DlpHasE3Any = $false
+                DlpE3Workloads = ''; DlpE5ScopedWorkloads = ''; DlpE3ScopedWorkloads = ''
+                DlpGroupScopeCount = 0; DlpUserScope = @{}
+            }
+            return $x
+        }
+        $recA = @(Invoke-Scenarios -Scenarios @($script:c154s285) -Context (& $mk @('SPE_E5', 'Microsoft_365_E5_(no_Teams)')) -TenantContext (& $mkT) | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' })
+        $recB = @(Invoke-Scenarios -Scenarios @($script:c154s285) -Context (& $mk @('Microsoft_365_E5_(no_Teams)', 'SPE_E5')) -TenantContext (& $mkT) | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' })
+        $recA.Count | Should -Be 1 -Because 'non-vacuity: the finding must exist'
+        $recB.Count | Should -Be 1
+        $recA[0].Text | Should -Be $recB[0].Text
+    }
+}

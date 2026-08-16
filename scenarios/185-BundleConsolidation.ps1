@@ -186,14 +186,23 @@
                 'Office_365_w/o_Teams_Bundle_E5'                         = 'Microsoft_365_E5_(no_Teams)'
                 'Office_365_E5_EEA_(no_Teams)_without_Audio_Conferencing' = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
             }
-            # Priced-preferred pick (mapped-preferred class, as already corrected in 250 and 180):
-            # $o365E5Skus contains one unpriced spelling, so a bare first-match let SkuList ORDER
-            # decide -- an unpriced spelling listed first collapsed $alaCarte and silently deleted
-            # the whole finding. The fallback keeps behaviour identical when NO candidate is
-            # priced, so this can only ever recover a finding, never invent one.
+            # DETERMINISTIC pick. Two separate order hazards, and only fixing the first is what
+            # cubic caught on PR #154:
+            #  (a) $o365E5Skus contains an unpriced spelling, so a bare first-match let an
+            #      unpriced entry listed first collapse $alaCarte and silently delete the finding;
+            #  (b) THREE of the four spellings are priced, so a user holding two of them still had
+            #      the target, the savings and the Teams/Audio wording decided by SkuList order.
+            # Sorting by price then partnumber removes both: the pick no longer depends on the
+            # order Graph happened to return licences in, and choosing the CHEAPEST source yields
+            # the smallest delta of the available readings -- under-committing by construction,
+            # which is this repo's standing preference when a figure is ambiguous.
+            # Sort-Object is NOT stable in PowerShell, hence the explicit partnumber tie-break.
             $e5Candidates = @($ctx.SkuList | Where-Object { $_ -in $o365E5Skus })
-            $o365E5Sku = @($e5Candidates | Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 }) | Select-Object -First 1
-            if (-not $o365E5Sku) { $o365E5Sku = $e5Candidates | Select-Object -First 1 }
+            $o365E5Sku = @($e5Candidates |
+                Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 } |
+                Sort-Object @{ Expression = { [decimal](Get-SkuMonthlyPrice $_) } }, @{ Expression = { $_ } }) |
+                Select-Object -First 1
+            if (-not $o365E5Sku) { $o365E5Sku = @($e5Candidates | Sort-Object) | Select-Object -First 1 }
             $alaCarte = (Get-SkuMonthlyPrice $o365E5Sku) + (Get-SkuMonthlyPrice "EMSPREMIUM") + (Get-SkuMonthlyPrice "WIN10_VDA_E5")
             # Default to SPE_E5 so an unmapped future spelling degrades to today's behaviour
             # rather than to a zero price (which would book the stack's full cost as savings).

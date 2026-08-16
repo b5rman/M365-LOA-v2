@@ -382,12 +382,18 @@
                     # Looks like the M5 rows above; it is not. Leave it alone.
                     'Office_365_w/o_Teams_Bundle_E5' = 'O365_w/o_Teams_Bundle_E3'
                 }
-                # Priced-preferred source pick: a user holding two mapped E5 spellings used to
-                # resolve by SkuList order, making the quoted figure nondeterministic. Same
-                # correction already applied in 250-AudioConfShelfware and 180-E5VoiceShelfware.
+                # DETERMINISTIC source pick. Filtering to priced candidates is not enough on its
+                # own (cubic, PR #154): several mapped spellings are priced, and because each maps
+                # to a DIFFERENT edition-preserving target, SkuList order would otherwise decide
+                # both the recommended product and the quoted figure. Sort cheapest-first with a
+                # partnumber tie-break (Sort-Object is not stable) so the same licence assignment
+                # always yields the same sentence, and the smallest of the available deltas.
                 $_e5Candidates = @($ctx.SkuList | Where-Object { $_e5ToE3.ContainsKey($_) })
-                $_userE5Sku = @($_e5Candidates | Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 }) | Select-Object -First 1
-                if (-not $_userE5Sku) { $_userE5Sku = $_e5Candidates | Select-Object -First 1 }
+                $_userE5Sku = @($_e5Candidates |
+                    Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 } |
+                    Sort-Object @{ Expression = { [decimal](Get-SkuMonthlyPrice $_) } }, @{ Expression = { $_ } }) |
+                    Select-Object -First 1
+                if (-not $_userE5Sku) { $_userE5Sku = @($_e5Candidates | Sort-Object) | Select-Object -First 1 }
                 $savingsNote = ''
                 if ($_userE5Sku) {
                     $_e5Price = [decimal](Get-SkuMonthlyPrice $_userE5Sku)
