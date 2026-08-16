@@ -245,7 +245,16 @@
 
             # -- Teams Premium + Copilot overlap --
             $teamsPremiumSkus = if ($tenant.SkuData -and $tenant.SkuData.ContainsKey('TeamsPremiumSkus')) { $tenant.SkuData.TeamsPremiumSkus } else { @('Microsoft_Teams_Premium') }
-            $matchedTeamsPremiumSku = $ctx.SkuList | Where-Object { $_ -in $teamsPremiumSkus } | Select-Object -First 1
+            # BF-050: priced-preferred, deterministically ordered. TeamsPremiumSkus carries three
+            # spellings and only the plain one is priced, so a bare first-match let SkuList ORDER
+            # decide whether this branch had a figure at all. Sorted cheapest-first with a
+            # partnumber tie-break (Sort-Object is not stable), same idiom as 250/180/185/190.
+            $_tpCandidates = @($ctx.SkuList | Where-Object { $_ -in $teamsPremiumSkus })
+            $matchedTeamsPremiumSku = @($_tpCandidates |
+                Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 } |
+                Sort-Object @{ Expression = { [decimal](Get-SkuMonthlyPrice $_) } }, @{ Expression = { $_ } }) |
+                Select-Object -First 1
+            if (-not $matchedTeamsPremiumSku) { $matchedTeamsPremiumSku = @($_tpCandidates | Sort-Object) | Select-Object -First 1 }
             $hasTeamsPremium = [bool]$matchedTeamsPremiumSku
             # Single-claimant: 095-Shelfware (Priority 95) claims the TP SKU's full annual
             # cost as INACTIVE_ADDON when the user organized <3 meetings. Firing the
@@ -264,6 +273,20 @@
             if ($hasTeamsPremium -and ($hasCopilotProd -or $hasCopilotBusiness) -and -not $copilotClaimedByNonHuman) {
                 $tpCost = Get-SkuMonthlyPrice $matchedTeamsPremiumSku
                 $tpAnnual = [math]::Round($tpCost * 12, 2)
+                # BF-050: two of the three Teams Premium spellings have no M365SkuPricing.csv row,
+                # and the reference tenant holds one of them with a live seat. Unguarded, every
+                # sentence below rendered "EUR 0.00/mo ... Annual savings: EUR 0.00" as a Tier-2
+                # HIGH-confidence finding -- a saving of nothing, asserted confidently.
+                # Convention (250): omit the price parenthetical entirely rather than print a
+                # false EUR 0.00. Convention (106/232/026): an unpriced subject means Savings=0
+                # and Confidence Review, naming the SKU so the gap is actionable rather than
+                # invisible. The finding is KEPT either way -- the overlap with Copilot is real
+                # regardless of whether we can price it.
+                $tpPriced = $tpCost -gt 0
+                $tpName   = Resolve-SkuFriendlyName $matchedTeamsPremiumSku
+                $tpMo     = if ($tpPriced) { " ($([char]0x20AC)$($tpCost.ToString('N2'))/mo)" } else { "" }
+                $tpMoYr   = if ($tpPriced) { " ($([char]0x20AC)$($tpCost.ToString('N2'))/mo, $([char]0x20AC)$($tpAnnual.ToString('N2'))/yr)" } else { "" }
+                $tpNoPriceNote = if ($tpPriced) { "" } else { " No list price is on file for $tpName, so no saving is quoted here." }
                 if ($ctx.TeamsMeetingsOrganized -eq 0) {
                     # Money-bearing (full TP annual cost) -- deferred when a full-cost removal
                     # already claimed this account (see $deferMoneyToRemoval above).
@@ -277,10 +300,19 @@
                             # user has not had time to organize one. Same hedge as
                             # COPILOT_RECLAIM above: keep the card so the Teams Premium spend
                             # stays visible, but claim nothing.
-                            $rec.Text = "Has both Teams Premium ($([char]0x20AC)$($tpCost.ToString('N2'))/mo, $([char]0x20AC)$($tpAnnual.ToString('N2'))/yr) and Microsoft 365 Copilot, which natively includes Teams Intelligent Recap. No meetings have been organized yet.$onboardingWatchNote"
+                            # cubic PR #155: this branch runs BEFORE the unpriced branch below, so an onboarding
+                            # account holding an unpriced Teams Premium spelling got a card with no price
+                            # AND no explanation of why. $tpNoPriceNote is empty when priced, so the
+                            # priced wording is byte-identical.
+                            $rec.Text = "Has both Teams Premium$tpMoYr and Microsoft 365 Copilot, which natively includes Teams Intelligent Recap. No meetings have been organized yet.$tpNoPriceNote$onboardingWatchNote"
+                            $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                        } elseif (-not $tpPriced) {
+                            # Same finding, no figure. Keeping the card visible matters: the
+                            # overlap is real and the customer can price it themselves.
+                            $rec.Text = "Has both Teams Premium and Microsoft 365 Copilot. Copilot natively includes Teams Intelligent Recap, and this user organized 0 meetings (no Premium webinar/branding features used). Teams Premium may be redundant.$tpNoPriceNote"
                             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                         } else {
-                            $rec.Text = "Has both Teams Premium ($([char]0x20AC)$($tpCost.ToString('N2'))/mo) and Microsoft 365 Copilot. Copilot natively includes Teams Intelligent Recap, and this user organized 0 meetings (no Premium webinar/branding features used). Teams Premium may be redundant. Annual savings: $([char]0x20AC)$($tpAnnual.ToString('N2'))"
+                            $rec.Text = "Has both Teams Premium$tpMo and Microsoft 365 Copilot. Copilot natively includes Teams Intelligent Recap, and this user organized 0 meetings (no Premium webinar/branding features used). Teams Premium may be redundant. Annual savings: $([char]0x20AC)$($tpAnnual.ToString('N2'))"
                             $rec.Savings = $tpAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
                         }
                         $results.Add($rec)
@@ -288,7 +320,11 @@
                 } else {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'AI_OVERLAP_REVIEW'; $rec.Category = 'Copilot Adoption'
-                    $rec.Text = "Has both Teams Premium ($([char]0x20AC)$($tpCost.ToString('N2'))/mo) and Microsoft 365 Copilot. Copilot includes Teams Intelligent Recap. This user organized $($ctx.TeamsMeetingsOrganized) meeting(s) -- review whether Premium's advanced webinar branding is needed. Potential savings: $([char]0x20AC)$($tpCost.ToString('N2'))/mo ($([char]0x20AC)$($tpAnnual.ToString('N2'))/yr)."
+                    # BF-050: the "Potential savings" clause is dropped entirely when unpriced --
+                    # printing "EUR 0.00/mo (EUR 0.00/yr)" reads as a measured zero rather than a
+                    # missing price. Savings was already 0 on this branch, so no money moves.
+                    $tpPotential = if ($tpPriced) { " Potential savings: $([char]0x20AC)$($tpCost.ToString('N2'))/mo ($([char]0x20AC)$($tpAnnual.ToString('N2'))/yr)." } else { $tpNoPriceNote }
+                    $rec.Text = "Has both Teams Premium$tpMo and Microsoft 365 Copilot. Copilot includes Teams Intelligent Recap. This user organized $($ctx.TeamsMeetingsOrganized) meeting(s) -- review whether Premium's advanced webinar branding is needed.$tpPotential"
                     # Savings stay 0: the user IS organizing meetings, so Teams Premium may be
                     # in legitimate use -- claiming the full annual cost would inflate the
                     # savings column for a Review-confidence finding (text says "potential").

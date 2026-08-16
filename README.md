@@ -619,6 +619,33 @@ App registration\
 
 Current: **v0.9.114**
 
+### v0.9.115 -- No assessment quotes a price it does not have
+
+Four places could put a number in front of you that Microsoft never published.
+
+- **Teams Premium alongside Copilot.** Microsoft sells Teams Premium under several names and
+  only one of them has a published list price in the tool's price file. A customer holding one
+  of the others saw "EUR 0.00/mo ... Annual savings: EUR 0.00" presented with high confidence --
+  a saving of nothing, stated as fact. The finding still appears, because the overlap with
+  Copilot is real either way, but it no longer shows a price, books no saving, and names the
+  licence whose price is missing so it can be checked.
+- **Intune enrolment gaps.** Where the per-device licence had no published price, the review
+  substituted the per-user price and labelled it "(Device)" -- roughly four times too high. The
+  device option is now named without a figure instead.
+- **Power BI Premium Per User.** Where the cheaper add-on had no published price, the review
+  invented one as half the full price and reported the difference as a real saving. It now says
+  the add-on may be sufficient and that no price is on file.
+- **Defender for Office 365 policy counts** on two cards included Microsoft's free built-in
+  protection preset, which every mailbox gets automatically and which creates no licensing
+  requirement. Those counts were overstated by one; they now match what the customer actually
+  pays for.
+
+The first and last of these change figures you may have seen on a previous report. The two
+middle ones could not occur with the current price file -- they were fixed because a future
+price change would have made them live.
+
+- **Test coverage**: 3,830 -> 3,839 Pester tests.
+
 ### v0.9.114 -- Consolidation and downgrade options now name the right edition, and stop where a mailbox is on hold
 
 The previous release made four assessments recognise every edition of a licence. This one fixes
@@ -650,7 +677,7 @@ the review no longer lets the order they happen to appear in decide which one is
 
 No figures change for a tenant on the standard licence names.
 
-- **Test coverage**: 3,784 -> 3,820 Pester tests.
+- **Test coverage**: 3,784 -> 3,830 Pester tests.
 
 ### v0.9.113 -- Assessments recognise more licence spellings, and offer the matching edition
 

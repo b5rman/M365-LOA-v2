@@ -151,7 +151,15 @@
             $mdoP1Annual = [math]::Round($mdoP1Cost * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag        = 'SHARED_MAILBOX'
-            $mdoCount = @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ }).Count
+            # BF-049: this count had NO BuiltInProtection filter at all, so Microsoft's free
+            # automatic preset was counted as if it created a licensing dependency -- the error
+            # RC6 ord 40 fixed in 110-ComplianceGaps. The split is ';\s*' + Trim because the
+            # orchestrator joins coverage with "; " (a bare -split ';' leaves a leading space on
+            # every token after the first, so the exclusion only bites when the preset happens to
+            # sort first -- which is exactly what a hand-written fixture tends to produce).
+            # The count cannot reach 0 here: this branch is gated on MdoCoverageNonBuiltIn, so at
+            # least one non-preset policy exists by construction.
+            $mdoCount = @($ctx.MdoPolicyCoverage -split ';\s*' | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne 'BuiltInProtection' -and $_ -ne 'Built-in Protection' }).Count
             $rec.Text       = "Shared mailbox ($mbDisplay) is under 50 GB but sits within the scope of $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }), and keeping that protection requires an MDO-bearing license on the mailbox. Both directions are worth reviewing -- if this mailbox does not need Defender for Office 365 coverage, consider whether the license can be removed (the mailbox would then fall out of MDO scope); if the coverage should be retained, consider a standalone Defender for Office 365 P1 add-on ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) in place of the current license so protection continues at lower cost. Current annual cost: $([char]0x20AC)$($userAnnualCost.ToString('N2')).$($ctx.MdoUpnNote)"
             # NOTE: zero MUST be [decimal] -- a bare int 0 lets the .NET binder pick
             # Math.Max(int, int) and silently truncate the decimal result to a whole euro.

@@ -281,7 +281,12 @@
                     if ($needsMdo) { $compAddon += Get-SkuMonthlyPrice "ATP_ENTERPRISE" }
                     if ($compAddon -gt 0) {
                         $caCount = if ($needsP1) { @($ctx.CaPolicies -split ';' | Where-Object { $_ }).Count } else { 0 }
-                        $mdoCount = if ($needsMdo) { @($ctx.MdoPolicyCoverage -split ';' | Where-Object { $_ }).Count } else { 0 }
+                        # BF-049: same unfiltered count as 020 had -- BuiltInProtection is
+                        # Microsoft's free automatic preset and creates no licensing dependency,
+                        # so counting it overstated the MDO policy figure on this card. ';\s*' +
+                        # Trim because the coverage string is joined with "; ". Gated on
+                        # $needsMdo (= MdoCoverageNonBuiltIn), so the count cannot reach 0 here.
+                        $mdoCount = if ($needsMdo) { @($ctx.MdoPolicyCoverage -split ';\s*' | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne 'BuiltInProtection' -and $_ -ne 'Built-in Protection' }).Count } else { 0 }
                         $compParts = @()
                         if ($needsP1) { $compParts += "$caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' })" }
                         if ($needsMdo) { $compParts += "$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })" }

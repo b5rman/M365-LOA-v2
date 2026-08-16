@@ -50,9 +50,29 @@
         if ($hasPbiPPU -and $hasProViaSuite -and -not $_ppuClaimedByShelfware) {
             $ppuPrice = Get-SkuMonthlyPrice $matchedPpuSku
             $ppuAddonPrice = Get-SkuMonthlyPrice "PBI_PREMIUM_PER_USER_ADDON"
-            if ($ppuAddonPrice -le 0) { $ppuAddonPrice = [math]::Round($ppuPrice / 2, 2) }
-            $ppuSavings = [math]::Round($ppuPrice - $ppuAddonPrice, 2)
-            if ($ppuSavings -gt 0) {
+            # BF-036: the old fallback INVENTED the add-on price as half the full PPU price when
+            # the add-on had no CSV row, then booked (full - invented) as real Savings and printed
+            # the invented figure as the swap target's cost. Half is not a Microsoft price, it is
+            # a guess -- and it is the SAVINGS-BEARING half of this branch, so the guess reached
+            # the money column. An unpriced target now takes a Review/Savings=0 leg naming the
+            # gap (repo convention 106/232/026), which is what the rest of the file already does.
+            # Idle on the current CSV; this is a landmine fix.
+            $ppuAddonPriced = $ppuAddonPrice -gt 0
+            $ppuSavings = if ($ppuAddonPriced) { [math]::Round($ppuPrice - $ppuAddonPrice, 2) } else { 0 }
+            if (-not $ppuAddonPriced -and $ppuPrice -gt 0) {
+                $rec = [Recommendation]::new()
+                # PBI_REVIEW, not PBI_OVERLAP (cubic PR #155): PBI_OVERLAP is a savings-lane tag
+                # in remediation/RemediationActions.json, so a Savings=0 rec under it would be
+                # routed and badged as a savings finding with no money behind it. PBI_REVIEW is
+                # this file's own review-only tag, already used at Savings=0 by Paths 1 and 4 for
+                # exactly this shape.
+                $rec.Tag = 'PBI_REVIEW'
+                $rec.Text = "Has full Power BI Premium Per User ($([char]0x20AC)$($ppuPrice.ToString('N2'))/mo) and already gets Power BI Pro from their base suite. Swapping to the PPU Add-On, which layers Premium features on top of the included Pro, may be worth considering. No list price is on file for the PPU Add-On, so no saving is quoted here. Note: this account holds the full Premium Per User SKU, not the PPU Add-On -- if keeping both Pro and PPU features is genuinely needed, Pro plus the cheaper PPU Add-On (not full PPU) is Microsoft's sanctioned way to do so; verify how this license was assigned (e.g. group-based licensing) before changing."
+                $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                $rec.Metadata = @{ FlaggedSkus = [string[]]@($matchedPpuSku) }
+                $results.Add($rec)
+            }
+            if ($ppuAddonPriced -and $ppuSavings -gt 0) {
                 $ppuAnnSavings = [math]::Round($ppuSavings * 12, 2)
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'PBI_OVERLAP'
