@@ -32692,3 +32692,80 @@ Describe 'BF-040 -- 080 keeps live-use frontline workers, and the dormancy defer
             -Because 'a card that books nothing retains the licence, so the downgrade is still a live option'
     }
 }
+
+# ============================================================
+# Review finding (Batch C+ local review, MEDIUM-2). BF-040 widened 080's reach to
+# dormant-flagged users with live-use evidence. 040's SHARED_MBX_CANDIDATE is a Tier-1
+# claim booking the FULL AnnualCost, and it is deliberately NOT one of the four tags
+# Test-FullCostRemovalClaimed covers -- so 080's guard does not defer to it.
+#
+# That combination is unreachable today, for TWO independent structural reasons, both
+# verified rather than assumed:
+#   1. 040's $sharedMbxShape (:494) requires -not $hasInteractiveActivity, and
+#      $hasInteractiveActivity (:55-58) is an OR that INCLUDES UsesWeb / UsesMobile /
+#      TeamsUsesWeb / TeamsUsesMobile. 080's own $hasWebMobile gate requires at least ONE
+#      of that exact same four-flag set. The two cannot both hold.
+#   2. 040:72 forces $hasInteractiveActivity = $true whenever there is a human Teams
+#      signal -- which is precisely the evidence BF-040 uses to let a dormant user through
+#      080's new gate.
+#
+# NO DEFER IS ADDED. A guard that cannot fire is the dead-code class this very batch
+# removed from 080 (BF-045) and declined to introduce in 226 (BF-035); adding one here
+# would contradict that. What was genuinely missing is a test, because the invariant is
+# EMERGENT across two files' unrelated flag choices rather than stated by either. If a
+# future edit widens 080's $hasWebMobile or narrows 040's activity test, this fails loudly
+# instead of silently producing a real double-claim.
+# ============================================================
+Describe 'Batch C+ review MEDIUM-2 -- 040 SHARED_MBX_CANDIDATE and 080 FRONTLINE stay mutually exclusive' {
+    BeforeAll {
+        $script:mx040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:mx080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $script:mxTenant = New-TestTenantContext
+    }
+
+    It 'MEDIUM-2: the shared-mailbox shape and the frontline shape cannot both hold for one seat' {
+        # Build the SHARED_MBX_CANDIDATE shape, then assert 080 refuses it -- not because of a
+        # defer, but because the frontline gate structurally cannot match this activity profile.
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 200
+        $ctx.AnnualCost = 400.00
+        $ctx.MailboxType = 'UserMailbox'
+        $ctx.IsAdmin = $false
+        $ctx.IsLitigationHold = $false
+        $ctx.EmailSend = 0; $ctx.EmailReceive = 500
+        $ctx.MailboxSizeMB = 3000
+        $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $false; $ctx.TeamsUsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+
+        $r040 = @(& $script:mx040.Evaluate $ctx @{} $script:mxTenant)
+        $shared = $r040 | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+        $shared | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the shape must actually produce the Tier-1 claim'
+        $shared.Savings | Should -BeGreaterThan 0 -Because 'this is the full-cost claim the invariant protects against'
+
+        # Feed 040's real output to 080, exactly as the engine would.
+        $prior = @{}
+        foreach ($r in $r040) { $prior[$r.Tag] = @($r) }
+        @(& $script:mx080.Evaluate $ctx $prior $script:mxTenant) | Should -BeNullOrEmpty `
+            -Because 'the frontline gate needs a web/mobile flag that the shared-mailbox shape requires to be absent'
+    }
+
+    It 'MEDIUM-2: the two gates key on the same four flags, so widening one is a real hazard' {
+        # Source-level pin on WHY the invariant holds. If 080 ever accepts a signal outside
+        # this four-flag set, the behavioural test above may still pass on its own fixture
+        # while the invariant has quietly stopped being structural.
+        $s080 = Get-Content (Join-Path $script:scenarioDir '080-FrontlinePipeline.ps1') -Raw
+        $s040 = Get-Content (Join-Path $script:scenarioDir '040-Dormant.ps1') -Raw
+        $s080.Length | Should -BeGreaterThan 2000 -Because 'non-vacuity: a scan that read nothing would pass'
+        foreach ($flag in @('UsesMobile', 'UsesWeb', 'TeamsUsesMobile', 'TeamsUsesWeb')) {
+            $s080 | Should -Match "hasWebMobile[\s\S]{0,200}ctx\.$flag" -Because "080's frontline gate must still key on $flag"
+            $s040 | Should -Match "hasInteractiveActivity\s*=[\s\S]{0,300}ctx\.$flag" -Because "040's activity test must still include $flag"
+        }
+        # And the human-Teams belt-and-braces: 040 promotes hasInteractiveActivity on that
+        # signal, which is exactly what BF-040 lets through 080's dormant gate.
+        $s040 | Should -Match 'if \(\$hasHumanTeamsSignal\) \{ \$hasInteractiveActivity = \$true \}'
+    }
+}
