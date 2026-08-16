@@ -19,7 +19,13 @@
         $businessPremiumSkus = $tenant.SkuData.BusinessPremiumSkus
 
         $onBusinessNoSec = @($ctx.SkuList | Where-Object { $_ -in $businessNoSecurity }).Count -gt 0
-        $onBusinessPrem  = @($ctx.SkuList | Where-Object { $_ -in $businessPremiumSkus }).Count -gt 0
+        # BF-053: held-OR-canonical here too. This and $isSPB below answer the SAME question and
+        # keeping them in agreement is the whole premise of that fix -- widening only one would
+        # have re-created the disagreement in the opposite direction.
+        $onBusinessPrem  = @($ctx.SkuList | Where-Object {
+            ($_ -in $businessPremiumSkus) -or
+            ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $businessPremiumSkus)
+        }).Count -gt 0
 
         $hasFullDefenderStack = ($userCaps.MdoP2 -and $userCaps.MdeP2OrBusiness -and $userCaps.Mdi -and $userCaps.MdcApps)
         $hasAnyDefenderCap = ($userCaps.MdoP1 -or $userCaps.MdoP2 -or $userCaps.MdeP1 -or $userCaps.MdeP2OrBusiness)
@@ -234,7 +240,21 @@
             # Microsoft_365_E3_EEA_(no_Teams)_Unattended_License -- see M365SkuData.json
             # planCapabilityAliases) alongside the modern MICROSOFT365_E3 partnumber.
             $isE3 = @($ctx.SkuList | Where-Object { $_ -match '^(SPE_E3|MICROSOFT365_E3|Microsoft_365_E3)' }).Count -gt 0
-            $isSPB = ($ctx.SkuList -contains 'SPB')
+            # BF-053: this was a bare `-contains 'SPB'` while :22 above already answers the
+            # SAME question from $businessPremiumSkus. The two disagreed, so a no-Teams
+            # Business Premium holder passed $onBusinessPrem, got $suiteSku = $null here, and
+            # the whole consolidation branch was skipped -- a savings-bearing DEFENDER_REVIEW
+            # that never fired.
+            # Reusing the list is necessary but NOT sufficient: $businessPremiumSkus
+            # (Helpers.psm1) carries three spellings while the catalogue has a FOURTH real one,
+            # `Microsoft_365_ Business_ Premium_(no Teams)` (note the spaces), fully modelled in
+            # M365SkuData.json and aliased to SPB. Resolving held-OR-canonical picks it up for
+            # free and makes this arm consistent with the $isFSeries arm below, instead of
+            # trading one incomplete literal list for another.
+            $isSPB = @($ctx.SkuList | Where-Object {
+                ($_ -in $businessPremiumSkus) -or
+                ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $businessPremiumSkus)
+            }).Count -gt 0
             # F-series leg (PR2): the F5 Security Add-on attaches to Microsoft 365 F1
             # and F3 bases -- verified 2026-07-04 against Microsoft's licensing news
             # ("new F5 Security and Compliance offer") and the Teams add-on licensing
@@ -243,7 +263,19 @@
             # deliberately excluded -- the eligibility statement names Microsoft 365
             # F1/F3 only. SPE_F5_SECCOMP (adds the Purview side) is a follow-up for
             # users also stacking compliance standalones, not built here.
-            $isFSeries = @($ctx.SkuList | Where-Object { $_ -in @('SPE_F1', 'M365_F1', 'M365_F1_COMM') }).Count -gt 0
+            # BF-053 (second arm): the eligibility POLICY above is deliberate, but the three
+            # literals were not the full set of SPELLINGS for it --
+            # Microsoft_365_F1_EEA_(no_Teams) aliases to M365_F1 and
+            # Microsoft_365_F3_EEA_(no_Teams) aliases to SPE_F1, so both sat squarely inside
+            # the intended families while being invisible to the test. Resolved
+            # held-OR-canonical, which can only widen. The DESKLESSPACK exclusion survives
+            # for free rather than needing a special case: Office_365_F3_EEA_(no_Teams)
+            # resolves to DESKLESSPACK, which is not in this list.
+            $fSeriesBases = @('SPE_F1', 'M365_F1', 'M365_F1_COMM')
+            $isFSeries = @($ctx.SkuList | Where-Object {
+                ($_ -in $fSeriesBases) -or
+                ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $fSeriesBases)
+            }).Count -gt 0
             $suiteSku = $null
             $suiteName = $null
             if ($isE3) {
