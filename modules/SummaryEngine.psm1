@@ -300,13 +300,19 @@ function Build-ExecutiveSummary {
     & $addRow "Tier 2" "Windows License Waste (no Windows activation)" (& $tagCount @('WINDOWS_WASTE')) (& $catSavings "Windows License Waste") ""
     & $addRow "Tier 2" "E5 Voice Review (0 PSTN calls)" (& $tagCount @('E5_VOICE')) (& $catSavings "E5 Voice Review") ""
     & $addRow "Tier 2" "Teams Unbundling (zero Teams activity on bundled suite)" (& $tagCount @('TEAMS_UNBUNDLING')) (& $catSavings "Teams Unbundling") ""
-    # 226-IntuneDeviceStale's tags carry category 'Intune Shelfware', so the old
-    # catCount('Device Account Review') never counted the stale-device half of this
-    # row's own title; the tag set finally matches what the label claims. Finding #12
-    # (2026-07-20): the Amount had the identical gap -- 226's own euros book under
-    # 'Intune Shelfware', never read by catSavings('Device Account Review') alone --
-    # fixed with the same two-category sum idiom already used at :227/:268.
-    & $addRow "Tier 2" "Device Account / Stale Intune device reclaim" (& $tagCount @('DEVICE_ACCOUNT','INTUNE_DEVICE_STALE','INTUNE_DEVICE_NEVER_SYNCED')) ((& $catSavings "Device Account Review") + (& $catSavings "Intune Shelfware")) ""
+    # 226-IntuneDeviceStale's tags carry their own category, so catCount('Device Account
+    # Review') never counted the stale-device half of this row's own title; the tag set
+    # finally matches what the label claims. Finding #12 (2026-07-20): the Amount had the
+    # identical gap -- 226's own euros book under that separate category, never read by
+    # catSavings('Device Account Review') alone -- fixed with the same two-category sum
+    # idiom already used at :227/:268.
+    # BF-025 (2026-08-16): the second term was 'Intune Shelfware', which is 225's category
+    # (Intune assigned, ZERO enrolled devices) -- the opposite population to 226's. Renaming
+    # 226's category to 'Intune Device Reclaim' means this term must be REPLACED, never
+    # added alongside: keeping the old string would sum 225-primary rows' euros into a row
+    # whose $tagCount does not count those users, which is the count-vs-money mismatch
+    # finding #12 fixed in the other direction. It is invisible only because 225 books 0.
+    & $addRow "Tier 2" "Device Account / Stale Intune device reclaim" (& $tagCount @('DEVICE_ACCOUNT','INTUNE_DEVICE_STALE','INTUNE_DEVICE_NEVER_SYNCED')) ((& $catSavings "Device Account Review") + (& $catSavings "Intune Device Reclaim")) ""
     & $addRow "Tier 2" "Admin Review (admin account on paid productivity SKU)" (& $tagCount @('ADMIN_REVIEW')) (& $catSavings "Admin Review") ""
     & $addRow "Tier 2" "Forwarding Mailbox (forward-only or low-activity forwarding)" (& $tagCount @('FORWARDING_MAILBOX')) (& $catSavings "Forwarding Mailbox") ""
     & $addRow "Tier 2" "Non-Human Add-On (Copilot/Visio/PBI/Project on shared/room)" (& $tagCount @('NON_HUMAN_ADDON')) (& $catSavings "Non-Human Add-On") ""
@@ -833,10 +839,14 @@ function Export-OptimizationSummaryText {
     $teamsStandaloneShelfwareSav   = & $catSavings "Teams Standalone Shelfware"
     $teamsStandaloneShelfwareCount = & $tagCount   @('TEAMS_STANDALONE_SHELFWARE')
     # Mirrors Build-ExecutiveSummary's "Device Account / Stale Intune device reclaim" row
-    # (:299) exactly: 226-IntuneDeviceStale's tags carry category 'Intune Shelfware', so
+    # (:299) exactly: 226-IntuneDeviceStale's tags carry their own category, so
     # catCount/catSavings('Device Account Review') alone misses that half of both the
     # count and the euros. Same two-category-sum idiom.
-    $deviceAcctSav            = (& $catSavings "Device Account Review") + (& $catSavings "Intune Shelfware")
+    # BF-025: this second term must stay in lockstep with its twin at :309 -- it was
+    # 'Intune Shelfware' (225's ZERO-device category) and is now 226's own
+    # 'Intune Device Reclaim'. A test pins the .txt figure to the CSV figure, so the two
+    # sites move together or that pin fails.
+    $deviceAcctSav            = (& $catSavings "Device Account Review") + (& $catSavings "Intune Device Reclaim")
     $deviceAcctCount          = & $tagCount   @('DEVICE_ACCOUNT','INTUNE_DEVICE_STALE','INTUNE_DEVICE_NEVER_SYNCED')
     $adminReviewSav           = & $catSavings "Admin Review"
     $adminReviewCount         = & $catCount   "Admin Review"
