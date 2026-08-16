@@ -173,7 +173,15 @@
                 "No mailbox, Conditional Access, or Defender for Office 365 dependencies detected. The license may be a candidate for removal. $activityClause" +
                 "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and require a license."
             $rec.Savings = $ctx.AnnualCost
-            $rec.Confidence = if ($ctx.HasAnyActivity) { 'Review' } else { 'High' }
+            # BF-048 (scope extension, disclosed in the PR): this renders no false SENTENCE, so
+            # it sits outside the tracker item's "rendered claim" wording -- but it promotes a
+            # Tier-1 FULL-COST guest removal to High confidence on the same faulty signal.
+            # HasAnyActivity excludes TeamsMeetingsOrganized, so a guest who organized meetings
+            # was read as inactive and the removal advice was stated more confidently than the
+            # evidence supports. Confidence measures evidence strength in this repo, and here
+            # the inactivity evidence is directly contradicted.
+            $rec.Confidence = if ($ctx.HasAnyActivity -or
+                (Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized)) { 'Review' } else { 'High' }
             $rec.Tier = 1
         }
         return $rec
