@@ -15,7 +15,20 @@
         if (-not $ctx.IsLicensed) { return $null }
         if (-not $ctx.IsAccountEnabled) { return $null }
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
-        if ($ctx.IsDormant) { return $null }
+        # BF-040: this was a blanket `if ($ctx.IsDormant) { return $null }`. 081 was made
+        # live-use aware after a real run showed the blanket form excluded 5 of that run's 7
+        # funnel finalists -- a dormant-FLAGGED user who nonetheless shows live-use evidence is
+        # precisely the frontline persona F3 targets. Same predicate as 081:30 so the two files
+        # cannot drift. With no such evidence the dormancy-family scenarios still own the seat.
+        #
+        # NOTE for BF-045 below: this narrowing is what its comment anticipated. Until now
+        # DORMANT / DORMANT_ADMIN / AUTOMATION_ACCOUNT could never appear in $priorResults here,
+        # because 040 fires only when ctx.IsDormant and this line returned on exactly that. Those
+        # deference legs are LIVE from here on, and are now covered by tests.
+        if ($ctx.IsDormant) {
+            $liveUseEvidence080 = (Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized) -or $ctx.HasRecentNonInteractive
+            if (-not $liveUseEvidence080) { return $null }
+        }
 
         # BF-045: this used to be
         #     $tier1Removal = (-not $ctx.HasAnyActivity -and $ctx.ActiveUser)

@@ -24960,8 +24960,20 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
         }
     }
 
-    Context '030-NeverSignedIn: SHARED_MBX_CANDIDATE and the plain activity-detected branch never get the note (out of Bruno''s stated scope for 030)' {
-        It 'SHARED_MBX_CANDIDATE stays silent on the data note even with OneDrive data present' {
+    Context '030-NeverSignedIn: the plain activity-detected branch never gets the note (out of Bruno''s stated scope for 030); SHARED_MBX_CANDIDATE gets the OneDrive-ONLY variant (BF-039)' {
+        It 'SHARED_MBX_CANDIDATE warns about OneDrive but never implies the mailbox is at risk' {
+            # SUPERSEDES the original form of this test, which asserted no 'IMPORTANT' at all.
+            # That assertion could not distinguish the two notes, because BOTH share the
+            # "IMPORTANT:" lead-in -- so it read as "say nothing" when the decision it was
+            # encoding was narrower.
+            #
+            # The 2026-07-21 scope limit was about the BLANKET $dataBackupNote, whose whole
+            # problem here is that it names the mailbox: conversion PRESERVES the mailbox, so
+            # listing it as at-risk data is wrong. 040-Dormant states exactly that at :111-113
+            # and gives its own SHARED_MBX_CANDIDATE branches the OneDrive-only variant instead.
+            # 030 got neither, which BF-039 identifies as a defect rather than a decision -- and
+            # this branch's own shape gate requires ODTotal -eq 0, which is OneDrive ACTIVITY,
+            # so it selects precisely for accounts sitting on untouched OneDrive content.
             $ctx = New-BaseUserContext
             $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
             $ctx.IsDormant = $false
@@ -24975,7 +24987,12 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $results = Invoke-Scenarios -Scenarios @($script:s030neversignedin) -Context $ctx -TenantContext $script:dbTenant
             $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
-            $rec.Text | Should -Not -Match 'IMPORTANT'
+            # The half BF-039 adds.
+            $rec.Text | Should -Match 'the mailbox is preserved by conversion, but this account''s OneDrive has data'
+            # The half the 2026-07-21 decision protected, still enforced: the blanket note lists
+            # the mailbox as data to back up, and must never appear on a conversion card.
+            $rec.Text | Should -Not -Match 'this account has data \(mailbox:' `
+                -Because 'conversion preserves the mailbox -- naming it as at-risk data is the error the original scope limit prevented'
         }
 
         It 'Activity-detected (Savings=0/Review) branch stays silent on the data note even with mailbox data present' {
@@ -32231,5 +32248,584 @@ Describe 'BF-025 -- 226 books under its own category, and the exec row follows i
         $cat226 = $script:bf025s226.Category
         $hm | Should -Match ([regex]::Escape("'$cat226'")) -Because 'a category with no tile subtitle / guide entry renders as an unexplained tile'
         $hm | Should -Match "'Intune Shelfware'" -Because '225 still emits the old category -- its entries must NOT be removed'
+    }
+}
+
+# ============================================================
+# BF-019 -- 265's email gate is `EmailTotal -gt 0` only. By design EmailTotal is
+# Send + Receive and deliberately EXCLUDES Read Count, so a mailbox that was actively
+# READ during the window (reads > 0, sends/receives 0) passed the gate.
+#
+# Two things then went wrong at once, which is why this is not merely a wording nit:
+#   1. the card ASSERTS "shows zero email activity" -- false for that user; and
+#   2. the target it proposes, Microsoft 365 F1, is CALENDAR-ONLY, so acting on it takes
+#      the mailbox away from someone demonstrably reading mail.
+# Identical class to the RC6 fix already applied to 275-StandaloneExoShelfware.
+# ============================================================
+Describe 'BF-019 -- 265 does not call a read-only mailbox "zero email activity"' {
+    BeforeAll {
+        $script:bf019s265 = $script:allScenarios | Where-Object { $_.Tag -eq 'F3_TO_F1' }
+        $script:bf019Tenant = New-TestTenantContext
+        function script:New-Bf019Ctx {
+            $c = New-BaseUserContext
+            $c.SkuList = @('DESKLESSPACK')
+            $c.EmailTotal = 0
+            $c.ODTotal = 0
+            $c.ODStorageMB = 10
+            $c.MailboxSizeMB = 10
+            return $c
+        }
+    }
+
+    It 'BF-019 control: a genuinely idle F3 mailbox still gets the downgrade (non-vacuity)' {
+        $ctx = New-Bf019Ctx
+        $ctx.EmailRead = 0
+        $rec = @(Invoke-Scenarios -Scenarios @($script:bf019s265) -Context $ctx -TenantContext $script:bf019Tenant) |
+            Where-Object { $_.Tag -eq 'F3_TO_F1' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty -Because 'the suppression test below proves nothing if the baseline never fires'
+        $rec.Text | Should -Match 'zero email activity' -Because 'the claim is legitimate for a truly idle mailbox'
+    }
+
+    It 'BF-019: a mailbox with reads but no sends/receives is NOT offered calendar-only F1' {
+        # EmailTotal stays 0 (Send + Receive), EmailRead is the only signal -- exactly the
+        # shape the old gate let through.
+        $ctx = New-Bf019Ctx
+        $ctx.EmailRead = 40
+        $results = @(Invoke-Scenarios -Scenarios @($script:bf019s265) -Context $ctx -TenantContext $script:bf019Tenant)
+        @($results | Where-Object { $_.Tag -eq 'F3_TO_F1' }) | Should -BeNullOrEmpty `
+            -Because 'M365 F1 is calendar-only, so acting on this card removes the mailbox of someone actively reading mail'
+    }
+
+    It 'BF-019: the false "zero email activity" sentence can never render for a reader' {
+        # Belt-and-braces on the CLAIM itself rather than only on the tag, so a future branch
+        # that keeps the finding but reuses the wording still fails.
+        $ctx = New-Bf019Ctx
+        $ctx.EmailRead = 1
+        $results = @(Invoke-Scenarios -Scenarios @($script:bf019s265) -Context $ctx -TenantContext $script:bf019Tenant)
+        foreach ($r in $results) {
+            $r.Text | Should -Not -Match 'zero email activity' `
+                -Because 'one recorded read is enough to make the claim untrue'
+        }
+    }
+}
+
+# ============================================================
+# BF-032 -- 271's 14-day grace period ran ONLY inside a successful date parse, so it failed
+# OPEN twice: an EMPTY LastLicenseChange skipped the outer `if` entirely, and an UNPARSEABLE
+# one skipped the inner block. Either way a licence assigned yesterday was assessed as though
+# the grace window had passed.
+#
+# WHAT THE HARM ACTUALLY IS (checked, because the tracker note and my own plan both overstated
+# it): rec.Savings is 0 on every path, so no booked figure moves. But the co-held-Basic branch
+# renders "Removing the desktop-bearing seat(s) would free EUR X/yr" in PROSE -- so a day-one
+# hire's admin is told they can free money by removing a licence assigned last week. That is a
+# false CLAIM, which is this batch's class.
+#
+# The field is normally populated (UserContext fills it from
+# licenseAssignmentStates.lastUpdatedDateTime), so the unknown state is an exception rather
+# than the norm -- which is why the fix HEDGES (keep the finding, name the unknown, demote
+# confidence) instead of suppressing, matching the repo's RC2 unmeasured-data idiom.
+# ============================================================
+Describe 'BF-032 -- 271 does not apply the grace window it could not measure' {
+    BeforeAll {
+        $script:bf032s271 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' }
+        $script:bf032Tenant = New-TestTenantContext
+        function script:New-Bf032Ctx {
+            param($LicChange)
+            $c = New-BaseUserContext
+            $c.SkuList = @('SPE_E3')
+            $c.ActivatedPlatforms = ''
+            $c.LastSignIn = ([datetime]::UtcNow.AddDays(-3)).ToString('o')
+            $c.IsDormant = $false
+            $c.LastLicenseChange = $LicChange
+            return $c
+        }
+    }
+
+    It 'BF-032 control: a long-assigned licence still fires, with the age stated (non-vacuity)' {
+        $ctx = New-Bf032Ctx ([datetime]::UtcNow.AddDays(-90).ToString('o'))
+        $rec = @(Invoke-Scenarios -Scenarios @($script:bf032s271) -Context $ctx -TenantContext $script:bf032Tenant) |
+            Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty -Because 'every assertion below is vacuous if the baseline never fires'
+        $rec.Text | Should -Match 'License was last changed 90 days ago'
+        $rec.Confidence | Should -Be 'Medium' -Because 'a measured, long-past assignment is the confident path'
+    }
+
+    It 'BF-032 regression: a licence assigned 5 days ago is still suppressed outright' {
+        $ctx = New-Bf032Ctx ([datetime]::UtcNow.AddDays(-5).ToString('o'))
+        @(Invoke-Scenarios -Scenarios @($script:bf032s271) -Context $ctx -TenantContext $script:bf032Tenant) |
+            Should -BeNullOrEmpty -Because 'the 14-day grace must keep working exactly as before when the date IS readable'
+    }
+
+    It 'BF-032: an EMPTY LastLicenseChange is hedged, not treated as past the grace window' {
+        $ctx = New-Bf032Ctx ''
+        $rec = @(Invoke-Scenarios -Scenarios @($script:bf032s271) -Context $ctx -TenantContext $script:bf032Tenant) |
+            Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty -Because 'the finding is still real -- only its actionability is unknown'
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'how recently the license was assigned could not be determined'
+        $rec.Text | Should -Not -Match 'License was last changed' -Because 'no age was measured, so none may be stated'
+    }
+
+    It 'BF-032: an UNPARSEABLE LastLicenseChange is hedged the same way' {
+        # The second fail-open path: the outer guard passes (non-empty) but TryParse fails, so
+        # the grace check was skipped just as silently.
+        $ctx = New-Bf032Ctx 'not-a-date'
+        $rec = @(Invoke-Scenarios -Scenarios @($script:bf032s271) -Context $ctx -TenantContext $script:bf032Tenant) |
+            Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'how recently the license was assigned could not be determined'
+    }
+
+    It 'BF-032: an unmeasured assignment age never renders the freed-cost figure' {
+        # This is the concrete harm: the co-held-Basic branch quotes "would free EUR X/yr".
+        # Telling an admin to free money on a licence that may have been assigned yesterday is
+        # the false claim; the euro symbol must not appear on an unmeasured-age card.
+        $ctx = New-Bf032Ctx ''
+        $ctx.SkuList = @('SPE_E3', 'O365_BUSINESS_ESSENTIALS')   # co-held Basic -> the quoting branch
+        $recs = @(Invoke-Scenarios -Scenarios @($script:bf032s271) -Context $ctx -TenantContext $script:bf032Tenant)
+        foreach ($r in ($recs | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' })) {
+            $r.Text | Should -Not -Match 'would free' `
+                -Because 'a removal figure must not be quoted while the assignment age is unknown'
+            $r.Savings | Should -Be 0
+        }
+    }
+}
+
+# ============================================================
+# BF-048 parts 2-4 -- the remaining sites where ctx.HasAnyActivity drives a customer-visible
+# claim. HasAnyActivity excludes TeamsMeetingsOrganized (it is not one of TeamsTotal's
+# summands, UserContext.psm1:193), so a user whose only activity is ORGANIZING meetings reads
+# as idle.
+#
+# SCOPE NOTE, disclosed rather than silent: the tracker named 100 and 150. An audit of all 27
+# HasAnyActivity references found 150 has NONE, and found two sites the tracker never named --
+# 050 (fixed in the previous commit) and 125-GuestReview. 125 renders no false SENTENCE, so it
+# sits outside the tracker's "rendered claim" wording, but it promotes a full-cost Tier-1 guest
+# removal from Review to HIGH confidence on the same faulty signal. Included with Bruno's
+# approval, because leaving a known over-claim in place after auditing it would be worse.
+# ============================================================
+Describe 'BF-048 -- organized meetings count as activity wherever a claim is made' {
+    BeforeAll {
+        $script:bf048s100 = $script:allScenarios | Where-Object { $_.Tag -eq 'COPILOT' }
+        $script:bf048s265 = $script:allScenarios | Where-Object { $_.Tag -eq 'F3_TO_F1' }
+        $script:bf048s125 = $script:allScenarios | Where-Object { $_.Tag -eq 'GUEST_REVIEW' }
+        $script:bf048Tenant = New-TestTenantContext
+    }
+
+    # ---------- part 2: 100-CopilotAdoption ----------
+
+    It 'BF-048 (100) control: a genuinely idle Copilot holder is still reclaimed at full cost' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_Copilot', 'SPE_E3')
+        $ctx.HasAnyActivity = $false
+        $ctx.TeamsMeetingsOrganized = 0
+        $rec = @(Invoke-Scenarios -Scenarios @($script:bf048s100) -Context $ctx -TenantContext $script:bf048Tenant) |
+            Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the reclaim path must still work'
+        $rec.Savings | Should -BeGreaterThan 0
+    }
+
+    It 'BF-048 (100): a meeting organizer is NOT told they show "no readiness for AI-assisted productivity"' {
+        # The judgemental phrasing is what makes this one damaging in front of a customer,
+        # and it was rendered at High confidence with the Copilot annual cost booked.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_Copilot', 'SPE_E3')
+        $ctx.HasAnyActivity = $false          # every summed counter is zero...
+        $ctx.TeamsMeetingsOrganized = 30      # ...but this one is not summed
+        $results = @(Invoke-Scenarios -Scenarios @($script:bf048s100) -Context $ctx -TenantContext $script:bf048Tenant)
+        @($results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' }) | Should -BeNullOrEmpty `
+            -Because 'organizing 30 meetings is workload activity, so the zero-activity reclaim premise is false'
+        foreach ($r in $results) {
+            $r.Text | Should -Not -Match 'no readiness for AI-assisted productivity'
+            $r.Text | Should -Not -Match 'zero M365 workload activity'
+        }
+    }
+
+    It 'BF-048 (100): the watchlist card the organizer DOES get names the meetings as its evidence' {
+        # Routing them to WATCHLIST is only half the fix -- $wlParts was built from
+        # TeamsMeetings (attended) and never TeamsMeetingsOrganized, so the evidence list
+        # would have rendered empty and the card would assert activity it could not show.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_Copilot', 'SPE_E3')
+        $ctx.HasAnyActivity = $false
+        $ctx.TeamsMeetingsOrganized = 30
+        $rec = @(Invoke-Scenarios -Scenarios @($script:bf048s100) -Context $ctx -TenantContext $script:bf048Tenant) |
+            Where-Object { $_.Tag -eq 'COPILOT_WATCHLIST' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty -Because 'an active-but-not-using-Copilot user is exactly the watchlist population'
+        $rec.Text | Should -Match '30 Teams meetings organized'
+        $rec.Savings | Should -Be 0 -Because 'the watchlist is at-risk spend, not a booked reclaim'
+    }
+
+    # ---------- part 3: 265-F3ToF1Downgrade ----------
+
+    It 'BF-048 (265): "No activity detected across any workload" never renders for an organizer' {
+        # The most absolute sentence of the three ("across ANY workload").
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('DESKLESSPACK')
+        $ctx.EmailTotal = 0; $ctx.EmailRead = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+        $ctx.HasAnyActivity = $false
+        $ctx.TeamsMeetingsOrganized = 12
+        $results = @(Invoke-Scenarios -Scenarios @($script:bf048s265) -Context $ctx -TenantContext $script:bf048Tenant)
+        foreach ($r in $results) {
+            $r.Text | Should -Not -Match 'No activity detected across any workload'
+        }
+        # The finding itself is still legitimate (no email, no OneDrive), so it should remain
+        # and simply cite the meetings as the "other activity" it already has a slot for.
+        $rec = $results | Where-Object { $_.Tag -eq 'F3_TO_F1' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty -Because 'organizing meetings does not need a mailbox, so the F1 question stays live'
+        $rec.Text | Should -Match '12 Teams meetings organized'
+    }
+
+    # ---------- part 4: 125-GuestReview (disclosed scope extension) ----------
+
+    It 'BF-048 (125): a guest who organizes meetings gets Review, not High, on a full-cost removal' {
+        $ctx = New-BaseUserContext
+        $ctx.IsGuest = $true
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.HasAnyActivity = $false
+        $ctx.TeamsMeetingsOrganized = 8
+        $rec = @(Invoke-Scenarios -Scenarios @($script:bf048s125) -Context $ctx -TenantContext $script:bf048Tenant) |
+            Where-Object { $_.Tag -eq 'GUEST_REVIEW' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review' `
+            -Because 'this is a Tier-1 full-cost removal, and the evidence of inactivity is contradicted'
+    }
+
+    It 'BF-048 (125) control: a genuinely inactive guest keeps High confidence' {
+        $ctx = New-BaseUserContext
+        $ctx.IsGuest = $true
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.HasAnyActivity = $false
+        $ctx.TeamsMeetingsOrganized = 0
+        $rec = @(Invoke-Scenarios -Scenarios @($script:bf048s125) -Context $ctx -TenantContext $script:bf048Tenant) |
+            Where-Object { $_.Tag -eq 'GUEST_REVIEW' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the confident path must still exist'
+        $rec.Confidence | Should -Be 'High'
+    }
+}
+
+# ============================================================
+# BF-039 -- 030's SHARED_MBX_CANDIDATE conversion cards are near-identical twins of 040's
+# (040:584 / 040:595), but 040 appends $odConversionNote and 030 appended nothing.
+#
+# The gap is real and not theoretical: the receive-only shape REQUIRES ODTotal -eq 0
+# (030:160), which is OneDrive *activity*, and says nothing about OneDrive *storage*. So the
+# very population this branch selects is the one most likely to have untouched OneDrive
+# content sitting in it. Converting the mailbox preserves the mailbox -- but removing the
+# licence still strands the OneDrive, and 030's card never said so.
+# ============================================================
+Describe 'BF-039 -- 030 conversion cards warn about OneDrive data the same way 040 does' {
+    BeforeAll {
+        $script:bf039s030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        $script:bf039Tenant = New-TestTenantContext
+        function script:New-Bf039Ctx {
+            param([decimal]$OdMB, [bool]$InMdoScope = $false)
+            $c = New-BaseUserContext
+            $c.SkuList = @('ENTERPRISEPACK')
+            $c.AnnualCost = 300.00
+            $c.LastSignIn = ''
+            $c.IsDormant = $false
+            $c.SignInDataLoaded = $true
+            $c.DaysSinceAccountCreated = 400          # past the onboarding bands
+            # the receive-only shape (030:159-164)
+            $c.EmailSend = 0
+            $c.EmailReceive = 500
+            $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+            $c.UsesDesktop = $false; $c.UsesWeb = $false; $c.UsesMobile = $false
+            $c.MailboxType = 'UserMailbox'
+            $c.IsAdmin = $false
+            $c.IsLitigationHold = $false
+            $c.HasArchiveMailbox = $false
+            $c.ArchiveStatus = ''
+            $c.MailboxSizeMB = 2048                   # >100, and under the 50 GB cap
+            # ODTotal is 0 by shape, but STORAGE is independent -- that is the whole defect
+            $c.ODStorageMB = $OdMB
+            if ($InMdoScope) { $c.MdoCoverageNonBuiltIn = $true; $c.MdoPolicyCoverage = 'Strict Preset' }
+            return $c
+        }
+    }
+
+    It 'BF-039 control: with no OneDrive data the conversion card is unchanged' {
+        $rec = @(Invoke-Scenarios -Scenarios @($script:bf039s030) -Context (New-Bf039Ctx -OdMB 0) -TenantContext $script:bf039Tenant) |
+            Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the conversion branch must fire for this fixture'
+        $rec.Text | Should -Not -Match 'back up or migrate' -Because 'there is nothing to back up'
+    }
+
+    It 'BF-039: OneDrive content is flagged before the licence is removed (plain branch)' {
+        $rec = @(Invoke-Scenarios -Scenarios @($script:bf039s030) -Context (New-Bf039Ctx -OdMB 5120) -TenantContext $script:bf039Tenant) |
+            Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'back up or migrate' `
+            -Because 'conversion preserves the mailbox but not the OneDrive, and this shape selects for untouched OneDrive content'
+        $rec.Text | Should -Match '5 GB' -Because 'the reader needs the size to judge the effort'
+        $rec.Text | Should -Match 'read-only' -Because 'the shared retention fact states the unlicensed-OneDrive lifecycle'
+    }
+
+    It 'BF-039: the MDO-scope branch carries the same warning' {
+        # Two texts were missing the note, not one -- a fix applied to only the plain branch
+        # would leave the MDO population silently exposed.
+        $rec = @(Invoke-Scenarios -Scenarios @($script:bf039s030) -Context (New-Bf039Ctx -OdMB 5120 -InMdoScope $true) -TenantContext $script:bf039Tenant) |
+            Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the MDO variant must be reachable'
+        $rec.Text | Should -Match 'Path A' -Because 'confirms this really is the MDO branch, not the plain one'
+        $rec.Text | Should -Match 'back up or migrate'
+    }
+
+    It 'BF-039: the warning matches 040 twin wording (single source of truth, not a paraphrase)' {
+        $s030 = Get-Content (Join-Path $script:scenarioDir '030-NeverSignedIn.ps1') -Raw
+        $s040 = Get-Content (Join-Path $script:scenarioDir '040-Dormant.ps1') -Raw
+        $s030.Length | Should -BeGreaterThan 2000 -Because 'non-vacuity: a scan that read nothing would pass'
+        # Both must call the shared retention helper rather than restating its content, and both
+        # must use the conversion-specific wording (the mailbox IS preserved) rather than the
+        # blanket data-backup note, which would wrongly imply the mailbox is at risk too.
+        foreach ($src in @($s030, $s040)) {
+            $src | Should -Match 'Get-UnlicensedOneDriveRetentionFact'
+            $src | Should -Match 'the mailbox is preserved by conversion'
+        }
+    }
+}
+
+# ============================================================
+# BF-040 -- 080 kept a blanket `if ($ctx.IsDormant) { return $null }`. 081 was made live-use
+# aware after a real run showed the blanket form excluded 5 of 7 funnel finalists: a
+# dormant-FLAGGED user with real live-use evidence (a human Teams signal, or a recent
+# non-interactive sign-in) is exactly the frontline persona F3 targets.
+#
+# THE COUPLING THAT MAKES THIS MORE THAN A ONE-LINER: PR #156 (BF-045) gave 080 a
+# Test-FullCostRemovalClaimed deference, and recorded that its DORMANT / DORMANT_ADMIN /
+# AUTOMATION_ACCOUNT legs were structurally unreachable *because* :18 returned on IsDormant
+# (040 fires only when IsDormant). Those tests were deliberately omitted, since a test
+# asserting a suppression that :18 already guaranteed would pass against unfixed code.
+#
+# This change is precisely the narrowing that comment anticipated. Those legs are now LIVE,
+# so the coverage BF-045 deferred is added here -- otherwise the reachability argument in
+# 080's own comment would silently stop holding with nothing testing the difference.
+# ============================================================
+Describe 'BF-040 -- 080 keeps live-use frontline workers, and the dormancy defers go live' {
+    BeforeAll {
+        $script:bf040s080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $script:bf040Tenant = New-TestTenantContext
+        function script:New-Bf040Ctx {
+            $c = New-BaseUserContext
+            $c.HasAnyActivity = $true
+            $c.UsesDesktop = $false; $c.UsesWeb = $true; $c.UsesMobile = $false
+            $c.TeamsUsesDesktop = $false; $c.TeamsUsesWeb = $true
+            $c.HasArchiveMailbox = $false
+            $c.MailboxSizeMB = 500; $c.ODStorageMB = 200
+            $c.M365App = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            return $c
+        }
+        function script:New-Bf040Rec {
+            param([string]$Tag, [decimal]$Savings, [int]$Tier)
+            $r = [Recommendation]::new()
+            $r.Tag = $Tag; $r.Category = $Tag; $r.Savings = $Savings; $r.Tier = $Tier
+            $r.Confidence = 'High'; $r.Text = 'fixture'
+            return $r
+        }
+    }
+
+    It 'BF-040: a dormant-flagged user with a human Teams signal is still assessed' {
+        $ctx = New-Bf040Ctx
+        $ctx.IsDormant = $true
+        $ctx.TeamsMeetingsOrganized = 6
+        $rec = @(& $script:bf040s080.Evaluate $ctx @{} $script:bf040Tenant) |
+            Where-Object { $_.Tag -eq 'FRONTLINE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty -Because 'this is the frontline persona F3 exists for -- 081 already treats it this way'
+        $rec.Savings | Should -BeGreaterThan 0
+    }
+
+    It 'BF-040: a dormant-flagged user with a recent non-interactive sign-in is still assessed' {
+        $ctx = New-Bf040Ctx
+        $ctx.IsDormant = $true
+        $ctx.HasRecentNonInteractive = $true
+        @(& $script:bf040s080.Evaluate $ctx @{} $script:bf040Tenant) |
+            Where-Object { $_.Tag -eq 'FRONTLINE' } | Should -Not -BeNullOrEmpty
+    }
+
+    It 'BF-040 regression: a dormant user with NO live-use evidence is still dropped' {
+        # The dormancy-family scenarios own that seat; widening must not swallow them.
+        $ctx = New-Bf040Ctx
+        $ctx.IsDormant = $true
+        $ctx.TeamsCalls = 0; $ctx.TeamsPrivateMsg = 0; $ctx.TeamsMeetingsOrganized = 0
+        $ctx.HasRecentNonInteractive = $false
+        @(& $script:bf040s080.Evaluate $ctx @{} $script:bf040Tenant) | Should -BeNullOrEmpty
+    }
+
+    # ---- the coverage BF-045 deferred, now reachable ----
+
+    It 'BF-040 + BF-045: the DORMANT deference leg is now live and suppresses a claimed seat' {
+        # Before this change no input could reach that leg, because :18 returned first. It is
+        # the same guard, but for the first time it can actually fire.
+        $ctx = New-Bf040Ctx
+        $ctx.IsDormant = $true
+        $ctx.TeamsMeetingsOrganized = 6          # passes the new live-use gate
+        $prior = @{ 'DORMANT' = @(New-Bf040Rec -Tag 'DORMANT' -Savings 400 -Tier 1) }
+        @(& $script:bf040s080.Evaluate $ctx $prior $script:bf040Tenant) |
+            Where-Object { $_.Tag -like 'FRONTLINE*' } | Should -BeNullOrEmpty `
+            -Because 'a seat already claimed for full removal must not also be offered a downgrade'
+    }
+
+    It 'BF-040 + BF-045: AUTOMATION_ACCOUNT and DORMANT_ADMIN legs are live too' {
+        foreach ($tag in @('AUTOMATION_ACCOUNT', 'DORMANT_ADMIN')) {
+            $ctx = New-Bf040Ctx
+            $ctx.IsDormant = $true
+            $ctx.TeamsMeetingsOrganized = 6
+            $prior = @{ $tag = @(New-Bf040Rec -Tag $tag -Savings 400 -Tier 1) }
+            @(& $script:bf040s080.Evaluate $ctx $prior $script:bf040Tenant) |
+                Where-Object { $_.Tag -like 'FRONTLINE*' } | Should -BeNullOrEmpty -Because "$tag claims the whole seat"
+        }
+    }
+
+    It 'BF-040 + BF-045: a Savings=0 dormancy card does NOT suppress (savings-awareness is now observable)' {
+        # BF-045 chose the savings-aware helper deliberately. Until now that choice could not be
+        # exercised on the dormancy tags at all; this pins it.
+        $ctx = New-Bf040Ctx
+        $ctx.IsDormant = $true
+        $ctx.TeamsMeetingsOrganized = 6
+        $prior = @{ 'AUTOMATION_ACCOUNT' = @(New-Bf040Rec -Tag 'AUTOMATION_ACCOUNT' -Savings 0 -Tier 2) }
+        @(& $script:bf040s080.Evaluate $ctx $prior $script:bf040Tenant) |
+            Where-Object { $_.Tag -eq 'FRONTLINE' } | Should -Not -BeNullOrEmpty `
+            -Because 'a card that books nothing retains the licence, so the downgrade is still a live option'
+    }
+}
+
+# ============================================================
+# Review finding (Batch C+ local review, MEDIUM-2). BF-040 widened 080's reach to
+# dormant-flagged users with live-use evidence. 040's SHARED_MBX_CANDIDATE is a Tier-1
+# claim booking the FULL AnnualCost, and it is deliberately NOT one of the four tags
+# Test-FullCostRemovalClaimed covers -- so 080's guard does not defer to it.
+#
+# That combination is unreachable today, for TWO independent structural reasons, both
+# verified rather than assumed:
+#   1. 040's $sharedMbxShape (:494) requires -not $hasInteractiveActivity, and
+#      $hasInteractiveActivity (:55-58) is an OR that INCLUDES UsesWeb / UsesMobile /
+#      TeamsUsesWeb / TeamsUsesMobile. 080's own $hasWebMobile gate requires at least ONE
+#      of that exact same four-flag set. The two cannot both hold.
+#   2. 040:72 forces $hasInteractiveActivity = $true whenever there is a human Teams
+#      signal -- which is precisely the evidence BF-040 uses to let a dormant user through
+#      080's new gate.
+#
+# NO DEFER IS ADDED. A guard that cannot fire is the dead-code class this very batch
+# removed from 080 (BF-045) and declined to introduce in 226 (BF-035); adding one here
+# would contradict that. What was genuinely missing is a test, because the invariant is
+# EMERGENT across two files' unrelated flag choices rather than stated by either. If a
+# future edit widens 080's $hasWebMobile or narrows 040's activity test, this fails loudly
+# instead of silently producing a real double-claim.
+# ============================================================
+Describe 'Batch C+ review MEDIUM-2 -- 040 SHARED_MBX_CANDIDATE and 080 FRONTLINE stay mutually exclusive' {
+    BeforeAll {
+        $script:mx040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:mx080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $script:mxTenant = New-TestTenantContext
+    }
+
+    It 'MEDIUM-2: the shared-mailbox shape and the frontline shape cannot both hold for one seat' {
+        # Build the SHARED_MBX_CANDIDATE shape, then assert 080 refuses it -- not because of a
+        # defer, but because the frontline gate structurally cannot match this activity profile.
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 200
+        $ctx.AnnualCost = 400.00
+        $ctx.MailboxType = 'UserMailbox'
+        $ctx.IsAdmin = $false
+        $ctx.IsLitigationHold = $false
+        $ctx.EmailSend = 0; $ctx.EmailReceive = 500
+        $ctx.MailboxSizeMB = 3000
+        $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $false; $ctx.TeamsUsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+
+        $r040 = @(& $script:mx040.Evaluate $ctx @{} $script:mxTenant)
+        $shared = $r040 | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+        $shared | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the shape must actually produce the Tier-1 claim'
+        $shared.Savings | Should -BeGreaterThan 0 -Because 'this is the full-cost claim the invariant protects against'
+
+        # Feed 040's real output to 080, exactly as the engine would.
+        $prior = @{}
+        foreach ($r in $r040) { $prior[$r.Tag] = @($r) }
+        @(& $script:mx080.Evaluate $ctx $prior $script:mxTenant) | Should -BeNullOrEmpty `
+            -Because 'the frontline gate needs a web/mobile flag that the shared-mailbox shape requires to be absent'
+    }
+
+    It 'MEDIUM-2: the two gates key on the same four flags, so widening one is a real hazard' {
+        # Source-level pin on WHY the invariant holds. If 080 ever accepts a signal outside
+        # this four-flag set, the behavioural test above may still pass on its own fixture
+        # while the invariant has quietly stopped being structural.
+        $s080 = Get-Content (Join-Path $script:scenarioDir '080-FrontlinePipeline.ps1') -Raw
+        $s040 = Get-Content (Join-Path $script:scenarioDir '040-Dormant.ps1') -Raw
+        $s080.Length | Should -BeGreaterThan 2000 -Because 'non-vacuity: a scan that read nothing would pass'
+        foreach ($flag in @('UsesMobile', 'UsesWeb', 'TeamsUsesMobile', 'TeamsUsesWeb')) {
+            $s080 | Should -Match "hasWebMobile[\s\S]{0,200}ctx\.$flag" -Because "080's frontline gate must still key on $flag"
+            $s040 | Should -Match "hasInteractiveActivity\s*=[\s\S]{0,300}ctx\.$flag" -Because "040's activity test must still include $flag"
+        }
+        # And the human-Teams belt-and-braces: 040 promotes hasInteractiveActivity on that
+        # signal, which is exactly what BF-040 lets through 080's dormant gate.
+        $s040 | Should -Match 'if \(\$hasHumanTeamsSignal\) \{ \$hasInteractiveActivity = \$true \}'
+    }
+}
+
+# ============================================================
+# cubic PR #157 (P3) -- valid, and it is the same class as the rest of this PR.
+#
+# BF-048's 125 change demoted Confidence to 'Review' when a human Teams signal contradicts the
+# inactivity evidence, but $activityClause (125:167) stayed gated on $ctx.HasAnyActivity ALONE.
+# So a meetings-only guest got "The license may be a candidate for removal." at Review
+# confidence, still booking full AnnualCost at Tier 1, with NO stated reason for the review --
+# a verdict whose cause the card withholds.
+#
+# $activityParts (125:153-157) had the same gap: it lists Email/Teams/OneDrive/SharePoint
+# totals, and TeamsMeetingsOrganized is in none of them (it is not a TeamsTotal summand), so
+# even once the clause renders it would have had nothing to name.
+# ============================================================
+Describe 'cubic #157 -- a guest Review verdict always states its cause' {
+    BeforeAll {
+        $script:c157s125 = $script:allScenarios | Where-Object { $_.Tag -eq 'GUEST_REVIEW' }
+        $script:c157Tenant = New-TestTenantContext
+        function script:New-C157Ctx {
+            param([int]$Organized = 0, [int]$Email = 0)
+            $c = New-BaseUserContext
+            $c.IsGuest = $true
+            $c.SkuList = @('SPE_E3')
+            $c.AnnualCost = 300.00
+            $c.HasAnyActivity = ($Email -gt 0)
+            $c.EmailTotal = $Email
+            $c.TeamsMeetingsOrganized = $Organized
+            return $c
+        }
+    }
+
+    It 'cubic #157: a meetings-only guest is told WHY the removal is only a review' {
+        $rec = @(Invoke-Scenarios -Scenarios @($script:c157s125) -Context (New-C157Ctx -Organized 8) -TenantContext $script:c157Tenant) |
+            Where-Object { $_.Tag -eq 'GUEST_REVIEW' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review' -Because 'BF-048 demoted it; that part already worked'
+        # The half cubic caught: the verdict had no stated cause.
+        $rec.Text | Should -Match 'review what that access is used for before treating the license as removable' `
+            -Because 'a Review verdict that gives the reader no reason is the same withheld-evidence defect this PR fixes'
+        $rec.Text | Should -Match '8 Teams meetings organized' `
+            -Because 'the evidence list must name the signal that caused the demotion'
+    }
+
+    It 'cubic #157 control: a genuinely inactive guest keeps High and states no false activity' {
+        $rec = @(Invoke-Scenarios -Scenarios @($script:c157s125) -Context (New-C157Ctx) -TenantContext $script:c157Tenant) |
+            Where-Object { $_.Tag -eq 'GUEST_REVIEW' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the confident path must still exist'
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Not -Match 'shows activity in the period' -Because 'there is none to report'
+    }
+
+    It 'cubic #157 regression: the ordinary activity path is unchanged' {
+        $rec = @(Invoke-Scenarios -Scenarios @($script:c157s125) -Context (New-C157Ctx -Email 40) -TenantContext $script:c157Tenant) |
+            Where-Object { $_.Tag -eq 'GUEST_REVIEW' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match '40 email actions'
+        $rec.Text | Should -Match 'shows activity in the period'
     }
 }

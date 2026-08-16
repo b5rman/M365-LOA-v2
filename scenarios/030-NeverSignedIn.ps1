@@ -162,6 +162,17 @@
                                $ctx.MailboxType -eq 'UserMailbox' -and
                                -not $ctx.IsAdmin -and
                                -not $ctx.IsLitigationHold)
+        # BF-039: twin of 040:114-118. SHARED_MBX_CANDIDATE preserves the MAILBOX via conversion,
+        # so the blanket $dataBackupNote would wrongly imply the mailbox is at risk too -- but the
+        # OneDrive is NOT preserved when the licence is removed, and this branch's own shape gate
+        # (:160) requires ODTotal -eq 0, which is OneDrive ACTIVITY. Storage is independent, so the
+        # population this branch selects is precisely the one most likely to be sitting on
+        # untouched OneDrive content. 040 already warned; 030's two conversion texts did not.
+        $odConversionNote030 = ""
+        if ($hasOdBackupData) {
+            $odGB030 = [math]::Round($ctx.ODStorageMB / 1024, 1)
+            $odConversionNote030 = " IMPORTANT: the mailbox is preserved by conversion, but this account's OneDrive has data ($odGB030 GB) -- back up or migrate this content before removing the license; $(Get-UnlicensedOneDriveRetentionFact)."
+        }
         $rcvArchiveBlocked = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active')
         $rcvOversize = [decimal]$ctx.MailboxSizeMB -ge 51200
 
@@ -354,7 +365,7 @@
                     # literal would bind Math.Max(Int32,Int32) and truncate the decimal.
                     $rawNet = [math]::Round($ctx.AnnualCost - $mdoP1Annual, 2)
                     $netSavings = if ($rawNet -lt [decimal]0) { [decimal]0 } else { $rawNet }
-                    $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record -- currently in MDO policy scope. Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) so the MDO policy remains enforceable -- potential net savings $([char]0x20AC)$($netSavings.ToString('N2'))/yr. Path B: excluding this mailbox from MDO policy scope and removing the license -- potential savings $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr."
+                    $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record -- currently in MDO policy scope. Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) so the MDO policy remains enforceable -- potential net savings $([char]0x20AC)$($netSavings.ToString('N2'))/yr. Path B: excluding this mailbox from MDO policy scope and removing the license -- potential savings $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr.$odConversionNote030"
                     $rec.Savings    = $netSavings
                     $rec.Confidence = 'High'
                     # Tier 2: NETTED figure -- at Tier 1, OutputWriter's D5 rule would fall
@@ -364,7 +375,7 @@
                     # convention; 040's twin branch fixed the same way 2026-07-16).
                     $rec.Tier       = 2
                 } else {
-                    $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record. May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved). Potential annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))."
+                    $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record. May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved). Potential annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2')).$odConversionNote030"
                     $rec.Savings    = $ctx.AnnualCost
                     $rec.Confidence = 'High'
                     # Tier 1: Savings == full AnnualCost, so the override is numerically neutral.

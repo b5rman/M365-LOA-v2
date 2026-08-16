@@ -617,7 +617,38 @@ App registration\
 
 ## Version
 
-Current: **v0.9.116**
+Current: **v0.9.117**
+
+### v0.9.117 -- Assessments stop describing active people as inactive
+
+Five corrections, all of the same kind: an assessment stated something the collected data did
+not support. No savings total changes; some assessments now appear for fewer people, and one
+appears for more.
+
+- **Organising Teams meetings now counts as being active.** The measure of "any Microsoft 365
+  activity" summed email, chat, calls, files and sites -- but not meetings a person *organised*.
+  Someone whose work is largely running meetings could therefore be described as having no
+  activity at all. Four assessments were affected. The most damaging told such a person they
+  showed "no readiness for AI-assisted productivity" and proposed reclaiming their Copilot
+  licence; they are now correctly identified as active but not yet using Copilot, which is a
+  training conversation rather than a removal. Another proposed removing a licence outright.
+- **A mailbox that is being read is no longer described as unused.** One assessment measured
+  only mail *sent and received*, so a mailbox someone was actively reading looked idle -- and
+  the licence it proposed moving to provides a calendar with no mailbox at all. It now checks
+  reads as well.
+- **Where the licence assignment date is unavailable**, the new-account settling-in period could
+  not be applied, and a licence assigned days earlier could be assessed as long-unused. The
+  assessment now says so plainly, and withholds the figure it would otherwise have quoted for
+  removing it.
+- **Shared-mailbox conversion advice now warns about OneDrive content** before the licence is
+  removed, matching the equivalent assessment elsewhere in the report. Conversion preserves the
+  mailbox; it does not preserve OneDrive.
+- **Frontline right-sizing no longer skips people flagged as dormant who are demonstrably still
+  working** -- a colleague who runs meetings or whose device still connects in the background.
+  This is the population frontline licensing is designed for, and an equivalent assessment was
+  already treating it this way.
+
+- **Test coverage**: 3,859 -> 3,888 Pester tests.
 
 ### v0.9.116 -- A tile that described the opposite of its own contents, and advice that contradicted the same report
 

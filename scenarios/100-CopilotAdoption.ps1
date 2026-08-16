@@ -121,7 +121,13 @@
                 $copilotActive = $copilotActiveApps.Count -gt 0
 
                 # Workload readiness: is this user actively using M365 base apps?
-                $workloadReady = $ctx.HasAnyActivity
+                # BF-048: HasAnyActivity excludes TeamsMeetingsOrganized (not one of TeamsTotal's
+                # summands, UserContext.psm1:193), so a user whose only activity is ORGANIZING
+                # meetings read as idle and was told, at High confidence with the Copilot annual
+                # cost booked, that they show "no readiness for AI-assisted productivity".
+                # Organizing meetings is precisely the shape Copilot's meeting features serve.
+                $workloadReady = $ctx.HasAnyActivity -or
+                    (Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized)
 
                 # Was Copilot usage actually measured this run? The Copilot report can
                 # fail to download (CopilotData token withheld by Get-AvailableDataTokens); when
@@ -221,6 +227,11 @@
                     if ($ctx.EmailTotal -gt 0) { [void]$wlParts.Add("$($ctx.EmailTotal) emails") }
                     if ($ctx.TeamsChatMsg -gt 0) { [void]$wlParts.Add("$($ctx.TeamsChatMsg) Teams chats") }
                     if ($ctx.TeamsMeetings -gt 0) { [void]$wlParts.Add("$($ctx.TeamsMeetings) Teams meetings") }
+                    # BF-048: routing the organizer here was only half the fix -- this list was
+                    # built from TeamsMeetings (attended) and never TeamsMeetingsOrganized, so
+                    # for a meetings-only user the evidence list rendered EMPTY and the card
+                    # asserted activity it could not show.
+                    if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$wlParts.Add("$($ctx.TeamsMeetingsOrganized) Teams meetings organized") }
                     if ($ctx.SPTotal -gt 0) { [void]$wlParts.Add("$($ctx.SPTotal) SharePoint actions") }
                     if ($ctx.ODTotal -gt 0) { [void]$wlParts.Add("$($ctx.ODTotal) OneDrive actions") }
                     $wlDetail = if ($wlParts.Count -gt 0) { " ($($wlParts -join ', '))" } else { "" }

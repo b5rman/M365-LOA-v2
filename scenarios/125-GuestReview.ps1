@@ -155,6 +155,11 @@
             if ($ctx.TeamsTotal -gt 0) { [void]$activityParts.Add("$($ctx.TeamsTotal) Teams actions") }
             if ($ctx.ODTotal -gt 0)    { [void]$activityParts.Add("$($ctx.ODTotal) OneDrive actions") }
             if ($ctx.SPTotal -gt 0)    { [void]$activityParts.Add("$($ctx.SPTotal) SharePoint actions") }
+            # cubic PR #157 (P3): TeamsMeetingsOrganized is not a TeamsTotal summand
+            # (UserContext.psm1:193), so it appeared in none of the counters above. Without it
+            # the evidence list has nothing to name for the very guest whose meetings caused
+            # the Confidence demotion below.
+            if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$activityParts.Add("$($ctx.TeamsMeetingsOrganized) Teams meetings organized") }
             # Batch 3 Item 7: HasAnyActivity also trips on platform-usage booleans -- when the
             # counters are all zero, name the platform signal that fired instead of rendering
             # a bare "shows activity" (cascade precedent: 271-NeverActivated.ps1:88-98).
@@ -164,7 +169,14 @@
                 elseif ($ctx.UsesMobile -and $ctx.MobileApps.Count -gt 0)   { [void]$activityParts.Add("Office mobile apps: $($ctx.MobileApps -join ', ')") }
                 elseif (($ctx.TeamsUsesDesktop -or $ctx.TeamsUsesWeb -or $ctx.TeamsUsesMobile) -and $ctx.TeamsPlatStr) { [void]$activityParts.Add("Teams client platforms: $($ctx.TeamsPlatStr)") }
             }
-            $activityClause = if ($ctx.HasAnyActivity) {
+            # cubic PR #157 (P3): computed ONCE and used by BOTH the clause below and the
+            # Confidence gate further down. Previously the gate included this signal while the
+            # clause did not, so a meetings-only guest read "The license may be a candidate for
+            # removal." at Review confidence, still booking full AnnualCost at Tier 1, with no
+            # stated reason for the review -- a verdict whose cause the card withheld, which is
+            # the same withheld-evidence defect the rest of this batch removes.
+            $guestHumanTeams = Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized
+            $activityClause = if ($ctx.HasAnyActivity -or $guestHumanTeams) {
                 $partsStr = if ($activityParts.Count -gt 0) { " ($($activityParts -join ', '))" } else { "" }
                 "This guest holds $($ctx.LicenseFriendly) and shows activity in the period$partsStr -- review what that access is used for before treating the license as removable. "
             } else { "" }
@@ -173,7 +185,16 @@
                 "No mailbox, Conditional Access, or Defender for Office 365 dependencies detected. The license may be a candidate for removal. $activityClause" +
                 "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and require a license."
             $rec.Savings = $ctx.AnnualCost
-            $rec.Confidence = if ($ctx.HasAnyActivity) { 'Review' } else { 'High' }
+            # BF-048 (scope extension, disclosed in the PR): this renders no false SENTENCE, so
+            # it sits outside the tracker item's "rendered claim" wording -- but it promotes a
+            # Tier-1 FULL-COST guest removal to High confidence on the same faulty signal.
+            # HasAnyActivity excludes TeamsMeetingsOrganized, so a guest who organized meetings
+            # was read as inactive and the removal advice was stated more confidently than the
+            # evidence supports. Confidence measures evidence strength in this repo, and here
+            # the inactivity evidence is directly contradicted.
+            # cubic PR #157: reads the SAME $guestHumanTeams computed above the clause, so the
+            # verdict and the rendered evidence cannot diverge again.
+            $rec.Confidence = if ($ctx.HasAnyActivity -or $guestHumanTeams) { 'Review' } else { 'High' }
             $rec.Tier = 1
         }
         return $rec
