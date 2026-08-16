@@ -199,27 +199,125 @@
         }
 
         # -- M365 E3 -> Business Premium (under 300-seat cap) --
-        $hasM365E3 = @($ctx.SkuList | Where-Object { $_ -eq "SPE_E3" }).Count -gt 0 -and
-                     -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags $dupTags -Sku 'SPE_E3')
+        # BF-052: the trigger was a bare `-eq "SPE_E3"`, so every other M365-E3-family
+        # spelling (MICROSOFT365_E3 and the EEA / no-Teams / HUB variants) was invisible to
+        # this branch. Resolved held-OR-canonical so the test can only ever WIDEN, and
+        # deliberately restricted to the SPE_E3 canonical base: the Office 365 E3 family
+        # (ENTERPRISEPACK, plus the two spellings that alias to it) is owned by the
+        # O365 E3 -> E1 branch above, and admitting it here would create a second,
+        # contradictory downgrade target for the same seat.
+        # Unattended automation licences are excluded BEFORE the hop -- they alias to
+        # SPE_E3, but their usage is intentionally unobservable, so proposing a desktop
+        # right-size for one is a guaranteed false positive (the same permanent exclusion
+        # 255 / 256 / 270 / 271 carry, PR #153).
+        $e3Candidates190 = @($ctx.SkuList | Where-Object {
+            $_ -notmatch 'Unattended_License' -and (
+                ($_ -eq 'SPE_E3') -or ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -eq 'SPE_E3')
+            )
+        })
+        # USABLE-PREFERRED pick, not a bare first-match. The pre-widening test was a single
+        # `-eq "SPE_E3"` and so was immune to SkuList ORDER; widening the candidate set is what
+        # introduced the order dependency, because everything below (target, price, quota, name)
+        # hangs off this one pick. A co-held spelling that is unpriced or has no suiteIncludes
+        # entry -- e.g. `O365_w/o Teams Bundle_M3` -- would otherwise silently delete the whole
+        # finding purely by sorting earlier than a priced one. Same 'mapped-preferred pick'
+        # correction already applied in 250-AudioConfShelfware and 180-E5VoiceShelfware.
+        # The fallback keeps the fail-closed behaviour for a genuinely undeterminable spelling:
+        # if no candidate is usable, the first one is taken and the null-target guard below
+        # still suppresses the rec.
+        # Sorted, not first-match. Filtering to USABLE candidates removes the unpriced/entry-less
+        # hazard, but three E3-family spellings are priced, so a user holding two of them would
+        # still have the target and the euro figure decided by SkuList order.
+        #
+        # Sort on the DELTA (source minus the Business Premium target that source would map to),
+        # NOT the source price. cubic raised this on 185/285 in PR #154 round 2; the two orderings
+        # happen to AGREE here with today's prices (no-Teams E3 36.43 -> no-Teams BP 16.28 = 20.15
+        # is both the cheapest source and the smallest delta, vs 39.67 -> 19.10 = 20.57), but that
+        # is a coincidence of the current CSV, not a property of the code. Keying on the delta
+        # makes the under-commit claim true by construction rather than by luck, and keeps all
+        # three sites on one idiom.
+        $bpTargetOf190 = {
+            param($s)
+            $inc = if ($tenant.SkuData.SuiteIncludes -and $tenant.SkuData.SuiteIncludes.ContainsKey($s)) { $tenant.SkuData.SuiteIncludes[$s] } else { $null }
+            if ($null -eq $inc) { $null } elseif ($inc -contains 'TEAMS1') { 'SPB' } else { 'Microsoft_365_Business_Premium_(no_Teams)' }
+        }
+        $m365E3Held = @($e3Candidates190 |
+            Where-Object { $tenant.SkuData.SuiteIncludes -and $tenant.SkuData.SuiteIncludes.ContainsKey($_) -and (Get-SkuMonthlyPrice $_) -gt 0 } |
+            Sort-Object @{ Expression = { [decimal](Get-SkuMonthlyPrice $_) - [decimal](Get-SkuMonthlyPrice (& $bpTargetOf190 $_)) } }, @{ Expression = { $_ } }) |
+            Select-Object -First 1
+        if (-not $m365E3Held) { $m365E3Held = @($e3Candidates190 | Sort-Object) | Select-Object -First 1 }
+        # BF-052: the swap TARGET must preserve the source's Teams position. Read TEAMS1
+        # from the HELD spelling's OWN suiteIncludes -- never from the canonical base,
+        # whose Teams position is by construction the OPPOSITE of a no-Teams variant's
+        # (Microsoft_365_E3_(no_Teams) aliases to the with-Teams SPE_E3).
+        $e3SrcIncludes190 = $null
+        if ($m365E3Held -and $tenant.SkuData.SuiteIncludes -and $tenant.SkuData.SuiteIncludes.ContainsKey($m365E3Held)) {
+            $e3SrcIncludes190 = $tenant.SkuData.SuiteIncludes[$m365E3Held]
+        }
+        # A held spelling with no suiteIncludes entry leaves the Teams position
+        # undeterminable. This deliberately does NOT fall back to the canonical base the
+        # way a CAPABILITY read would (255's idiom): for the Teams axis specifically the
+        # family answer is wrong in the dangerous direction -- it would aim a no-Teams
+        # holder at a Teams-bundling product. No target, no recommendation.
+        $bpTargetSku = if ($null -eq $e3SrcIncludes190) { $null }
+                       elseif ($e3SrcIncludes190 -contains 'TEAMS1') { 'SPB' }
+                       else { 'Microsoft_365_Business_Premium_(no_Teams)' }
+        $hasM365E3 = $null -ne $m365E3Held -and $null -ne $bpTargetSku -and
+                     -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags $dupTags -Sku $m365E3Held)
         # Code-review follow-up: 090-TeamsUnbundling's own trigger list includes bare SPE_E3
         # -- the same SKU this branch targets. 090 requires zero Teams activity; this branch
         # requires desktop-app usage -- independent, commonly co-occurring conditions (a
         # heavy Outlook/Word user who never touches Teams). Reuses $teamsUnbundlingClaimedSkus,
         # already hoisted above for the sibling E1->Basic/O365 E3->E1 branches (SKU-precise).
-        if ($hasM365E3 -and -not ($teamsUnbundlingClaimedSkus -contains 'SPE_E3') -and $e3ToBpEligible -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin) -and ($ctx.UsesDesktop -or $ctx.TeamsUsesDesktop) -and $tenantFamily -ne 'Enterprise') {
+        # E3 -> Business Premium is an EXCHANGE PLAN 2 -> PLAN 1 downgrade, and this branch had
+        # no hold or archive guard at all -- unlike its own sibling at :117, which has carried
+        # exactly this gate for the O365 E3 -> E1 path since RC3. Verified against
+        # M365SkuData.json: every admitted E3 source carries EXCHANGEENTERPRISE, and NO Business
+        # Premium target does; worse, the two no-Teams BP spellings do not carry EXCHANGE_ARCHIVE
+        # either (SPB does), so a held or archived mailbox moved onto one loses the archive
+        # outright. Booking a saving for a downgrade that cannot lawfully execute is the money
+        # bug; recommending it on a litigation-hold mailbox is the data-loss one.
+        # Pre-existing, but BF-052's widening tripled the priced population reaching it, so it
+        # is fixed here rather than left for the wider blast radius to hit. Silent exclusion
+        # (not a Review card) mirrors the sibling gate byte-for-byte -- a card whose only content
+        # is "the downgrade we did not propose would not have worked" is the noise PR #133
+        # removed elsewhere. Two-field archive check because HasArchiveMailbox (mailbox-usage
+        # report) and ArchiveStatus (EXO-sourced) populate independently.
+        # cubic PR #154 r3 (P1): all three fields are EXO-sourced and stay empty on a -SkipEXO
+        # or failed-EXO run, so this guard FAILS OPEN -- it reads "not blocked" for every user
+        # precisely when nothing was checked, and the branch then books a full Business Premium
+        # delta on a mailbox whose hold and archive state is unknown. That is the RC2 class
+        # (unmeasured read as measured-zero), and it is worse here than a wrong figure: the
+        # advice can break a litigation hold.
+        # Test-HoldQuestionAnswered is the deliberate exception -- an account with no cloud
+        # mailbox at all has the question ANSWERED (M365 cannot hold a mailbox it does not
+        # host), so it keeps the confident path (PR #131's "book it" decision).
+        $bpHoldBlocked = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active' -or $ctx.IsLitigationHold)
+        $bpHoldMeasured = (Test-ExoDataVerified -Tenant $tenant -Ctx $ctx) -or (Test-HoldQuestionAnswered -Ctx $ctx)
+        if ($hasM365E3 -and -not $bpHoldBlocked -and -not ($teamsUnbundlingClaimedSkus -contains $m365E3Held) -and $e3ToBpEligible -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin) -and ($ctx.UsesDesktop -or $ctx.TeamsUsesDesktop) -and $tenantFamily -ne 'Enterprise') {
             $enterpriseAddOnsE3 = @($ctx.SkuList | Where-Object { $_ -in $e5AddOns })
             # Threshold derived from Business Premium's real mailbox quota (90% margin,
             # matching 170-StorageWarnings' convention) rather than a hardcoded 45000 MB
             # -- that literal was calibrated to BP's OLD 50 GB cap and wrongly excluded
             # mailboxes that fit comfortably under BP's 100 GB quota since Microsoft's
             # summer 2026 packaging update (CodeRabbit PR23).
-            $bpMailboxThresholdMB = [int][math]::Floor((Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @('SPB')) * 1024 * 0.9)
+            # BF-052: quota now reads the RESOLVED target, not a hardcoded 'SPB'. All three
+            # Business Premium spellings carry the same 100 GB override, so this is
+            # currently equivalent -- but keying it to the SKU actually being recommended
+            # is what stops the two drifting apart if one variant's quota ever differs.
+            $bpMailboxThresholdMB = [int][math]::Floor((Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @($bpTargetSku)) * 1024 * 0.9)
             if ($enterpriseAddOnsE3.Count -eq 0 -and $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt $bpMailboxThresholdMB) {
-                $e3Price = Get-SkuMonthlyPrice "SPE_E3"
-                $bpPrice = Get-SkuMonthlyPrice "SPB"
+                $e3Price = Get-SkuMonthlyPrice $m365E3Held
+                $bpPrice = Get-SkuMonthlyPrice $bpTargetSku
                 $e3Savings = [math]::Round($e3Price - $bpPrice, 2)
                 $e3AnnSave = [math]::Round($e3Savings * 12, 2)
-                if ($e3Savings -gt 0) {
+                # BF-052 price guard: an unpriced TARGET is the dangerous direction -- it
+                # would make the delta the source's FULL price and book a wildly overstated
+                # saving. (An unpriced SOURCE is already caught by the `-gt 0` test below,
+                # since 0 minus a priced target is negative.) Repo convention 106/232/026.
+                $e3SrcName = Resolve-SkuFriendlyName $m365E3Held
+                $bpName    = Resolve-SkuFriendlyName $bpTargetSku
+                if ($bpPrice -gt 0 -and $e3Savings -gt 0) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'E3_TO_BP'
                     # RC7 ordinal 68: this branch previously claimed Business Premium "offers
@@ -235,8 +333,22 @@
                     # branch drops the SCA claim and keeps only the caveats that do apply: the
                     # SharePoint Plan2->Plan1 and Intune P2/Remote Help/Advanced Analytics
                     # components E3 gained in July 2026 packaging that SPB lacks.
-                    $rec.Text = "Holds M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Tenant has spare Business-tier capacity ($businessFamilyInfo) and mailbox is well within Business Premium's mailbox capacity. M365 Business Premium ($([char]0x20AC)$($bpPrice.ToString('N2'))/mo) includes the same core desktop applications and adds Defender for Business endpoint protection at a lower price -- Business Premium is the one Business-tier plan that retains Shared Computer Activation support, though it provides Apps for Business rather than Apps for Enterprise (a few advanced Excel features may still differ), drops SharePoint from Plan 2 to Plan 1, and does not include the Intune Plan 2 / Remote Help / Advanced Analytics components bundled with E3 -- review whether any of these are in use before downgrading. Potential savings: $([char]0x20AC)$($e3Savings.ToString('N2'))/mo ($([char]0x20AC)$($e3AnnSave.ToString('N2'))/yr)."
-                    $rec.Savings = $e3AnnSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
+                    # BF-052: source and target are named from the HELD/RESOLVED spellings
+                    # via Resolve-SkuFriendlyName (M365SkuData.json is the single source of
+                    # truth for naming), replacing the hardcoded "M365 E3" / "M365 Business
+                    # Premium" literals -- a no-Teams holder must not read a with-Teams name.
+                    $bpTeamsNote = if ($bpTargetSku -eq 'SPB') { "" } else { " Neither the current nor the proposed license includes Teams, so this change keeps the account's current Teams position." }
+                    # cubic PR #154 r3 (P1): on an unverified-EXO run the hold/archive fields are
+                    # empty for EVERYONE, so booking the delta would assert a downgrade is safe on
+                    # evidence that was never collected. Keep the card (the arbitrage is real and
+                    # the reader can confirm the mailbox themselves), state the unverified
+                    # dependency, and book nothing -- the repo's standard unmeasured-data shape
+                    # (081:172, 190:190's own sibling, 255:248).
+                    $bpUnverifiedNote = if ($bpHoldMeasured) { "" } else { " Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading, since Business Premium provides Exchange Online Plan 1 rather than the Plan 2 included with E3." }
+                    $rec.Text = "Holds $e3SrcName ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Tenant has spare Business-tier capacity ($businessFamilyInfo) and mailbox is well within Business Premium's mailbox capacity. $bpName ($([char]0x20AC)$($bpPrice.ToString('N2'))/mo) includes the same core desktop applications and adds Defender for Business endpoint protection at a lower price -- Business Premium is the one Business-tier plan that retains Shared Computer Activation support, though it provides Apps for Business rather than Apps for Enterprise (a few advanced Excel features may still differ), drops SharePoint from Plan 2 to Plan 1, and does not include the Intune Plan 2 / Remote Help / Advanced Analytics components bundled with E3 -- review whether any of these are in use before downgrading.$bpTeamsNote$bpUnverifiedNote Potential savings: $([char]0x20AC)$($e3Savings.ToString('N2'))/mo ($([char]0x20AC)$($e3AnnSave.ToString('N2'))/yr)."
+                    $rec.Savings = if ($bpHoldMeasured) { $e3AnnSave } else { 0 }
+                    $rec.Confidence = if ($bpHoldMeasured) { 'Medium' } else { 'Review' }
+                    $rec.Tier = 2
                     $results.Add($rec)
                 }
             }

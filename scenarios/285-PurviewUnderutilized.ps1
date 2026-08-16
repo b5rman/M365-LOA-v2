@@ -337,33 +337,85 @@
                 # FIX C: Compute E5 -> E3 savings figure where possible so the rec is
                 # actionable. Savings stays 0 to avoid bleeding into Tier 2 subtotals
                 # (this is a Tier 3 advisory rec, not a right-sizing claim).
+                # BF-023: three invariants a future edit must preserve here.
+                # (a) FAMILY is decided by planCapabilityAliases, NOT by the 'O365_' / 'Office_365_'
+                #     prefix. O365_w/o_Teams_Bundle_M5 aliases to SPE_E5 and IS Microsoft 365 E5,
+                #     while the visually near-identical O365_w/o_Teams_Bundle_E3 aliases to
+                #     ENTERPRISEPACK and IS Office 365 E3. Those two rows sit close together below
+                #     and only the alias map tells them apart -- mapping the M5 spellings at the
+                #     E3 one was a cross-family downgrade that overstated the delta about 2x.
+                # (b) TEAMS POSITION comes from the HELD spelling's own suiteIncludes TEAMS1 flag,
+                #     or from the (no_Teams) token when the partnumber has no suiteIncludes entry.
+                #     Never from the canonical base -- every no-Teams variant resolves to a
+                #     with-Teams base, so the family answer is wrong in the dangerous direction.
+                # (c) NO target may be an *Unattended_License spelling. That is the unattended
+                #     automation licence 255 / 256 / 270 / 271 all permanently exclude because its
+                #     usage is intentionally unobservable; recommending a human user onto it is a
+                #     wrong-PRODUCT error. Three entries below used to do exactly that, and the
+                #     only reason no customer ever read it is that the SKU happens to be unpriced.
+                #
+                # The lookup at the bottom of this block is deliberately EXACT-SPELLING: do NOT
+                # add a held-OR-canonical fallback. That rule exists to widen a membership TEST
+                # safely; this is a swap-TARGET map, and a canonical fallback would resolve
+                # DEVELOPERPACK_E5 and the M365EDU_A5_* seats onto SPE_E5 -- a live key here --
+                # and advise education and developer licences to move to commercial SPE_E3,
+                # manufacturing the very wrong-product class this block was fixed to remove.
+                # The widening safety comes from the drift guards in Scenarios.Tests.ps1 instead.
                 $_e5ToE3 = @{
                     'SPE_E5'                       = 'SPE_E3'
                     'SPE_E5_NOPSTNCONF'             = 'SPE_E3'
                     'SPE_E5_CALLINGMINUTES'         = 'SPE_E3'
                     'MICROSOFT365_E5'              = 'MICROSOFT365_E3'
                     'Microsoft_365_E5_(no_Teams)'   = 'Microsoft_365_E3_(no_Teams)'
-                    'Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes' = 'Microsoft_365_E3_EEA_(no_Teams)_Unattended_License'
-                    'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing' = 'Microsoft_365_E3_EEA_(no_Teams)_Unattended_License'
-                    'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing_(500_seats_min)_HUB' = 'Microsoft_365_E3_EEA_(no_Teams)_Unattended_License'
+                    'Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes' = 'Microsoft_365_E3_(no_Teams)'
+                    'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing' = 'Microsoft_365_E3_(no_Teams)'
+                    'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing_(500_seats_min)_HUB' = 'Microsoft_365_E3_(no_Teams)'
                     'Microsoft_365_E5_without_Audio_Conferencing' = 'MICROSOFT365_E3'
-                    'O365_w/o_Teams_Bundle_M5'      = 'O365_w/o_Teams_Bundle_E3'
-                    'O365_w/o_Teams_Bundle_M5_(500_seats_min)_HUB' = 'O365_w/o_Teams_Bundle_E3'
+                    # Microsoft 365 E5 (alias -> SPE_E5), so the target is the Microsoft 365 E3
+                    # no-Teams spelling -- NOT the Office 365 row two lines below.
+                    'O365_w/o_Teams_Bundle_M5'      = 'Microsoft_365_E3_(no_Teams)'
+                    'O365_w/o_Teams_Bundle_M5_(500_seats_min)_HUB' = 'Microsoft_365_E3_(no_Teams)'
                     'ENTERPRISEPREMIUM'            = 'ENTERPRISEPACK'
                     'ENTERPRISEPREMIUM_NOPSTNCONF' = 'ENTERPRISEPACK'
                     'Office_365_E5_EEA_(no_Teams)_without_Audio_Conferencing' = 'Office_365_E3_(no_Teams)'
+                    # Office 365 E5 (alias -> ENTERPRISEPREMIUM), so O365 -> O365 is CORRECT here.
+                    # Looks like the M5 rows above; it is not. Leave it alone.
                     'Office_365_w/o_Teams_Bundle_E5' = 'O365_w/o_Teams_Bundle_E3'
                 }
-                $_userE5Sku = @($ctx.SkuList | Where-Object { $_e5ToE3.ContainsKey($_) }) | Select-Object -First 1
+                # DETERMINISTIC source pick. Filtering to priced candidates is not enough on its
+                # own (cubic, PR #154): several mapped spellings are priced, and because each maps
+                # to a DIFFERENT edition-preserving target, SkuList order would otherwise decide
+                # both the recommended product and the quoted figure.
+                #
+                # Sort on the DELTA (source minus its own mapped target), NOT on the source price
+                # (cubic PR #154 round 2). Those orderings genuinely diverge here: the cheapest
+                # SOURCE is Office_365_w/o_Teams_Bundle_E5 (35.71 -> 19.79, delta 15.92) while the
+                # smallest DELTA is SPE_E5_NOPSTNCONF (54.60 -> 39.67, delta 14.93). Sorting by
+                # source price quoted a LARGER saving than the smallest available, contradicting
+                # the under-commit rationale. Verified against M365SkuPricing.csv.
+                # Partnumber tie-break because Sort-Object is not stable.
+                $_e5Candidates = @($ctx.SkuList | Where-Object { $_e5ToE3.ContainsKey($_) })
+                $_userE5Sku = @($_e5Candidates |
+                    Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 } |
+                    Sort-Object @{ Expression = { [decimal](Get-SkuMonthlyPrice $_) - [decimal](Get-SkuMonthlyPrice $_e5ToE3[$_]) } }, @{ Expression = { $_ } }) |
+                    Select-Object -First 1
+                if (-not $_userE5Sku) { $_userE5Sku = @($_e5Candidates | Sort-Object) | Select-Object -First 1 }
                 $savingsNote = ''
                 if ($_userE5Sku) {
                     $_e5Price = [decimal](Get-SkuMonthlyPrice $_userE5Sku)
                     $_e3Price = [decimal](Get-SkuMonthlyPrice $_e5ToE3[$_userE5Sku])
+                    $_e3Friendly = Resolve-SkuFriendlyName $_e5ToE3[$_userE5Sku]
                     if ($_e5Price -gt 0 -and $_e3Price -gt 0 -and $_e5Price -gt $_e3Price) {
                         $_monthlyDelta = [math]::Round($_e5Price - $_e3Price, 2)
                         $_annualDelta  = [math]::Round($_monthlyDelta * 12, 2)
-                        $_e3Friendly = Resolve-SkuFriendlyName $_e5ToE3[$_userE5Sku]
                         $savingsNote = " $_e3Friendly may be sufficient -- potential savings: $([char]0x20AC)$($_monthlyDelta.ToString('N2'))/mo ($([char]0x20AC)$($_annualDelta.ToString('N2'))/yr)."
+                    } elseif ($_e5Price -gt 0 -and $_e3Price -le 0) {
+                        # BF-023: an unpriced target used to render NOTHING, which is exactly what
+                        # hid the wrong-product mapping for so long -- the bug was concealed by a
+                        # missing price row, not by a guard. Name the alternative without quoting
+                        # a figure we do not have, rather than vanishing (house convention
+                        # 106/232/026). Savings stays 0 and Confidence stays Review either way.
+                        $savingsNote = " $_e3Friendly may be sufficient -- no list price is on file for it, so no saving is quoted here."
                     }
                 }
 

@@ -101,13 +101,16 @@
         # O365 E3/E5 EEA no-Teams variants (same partnumber strings used in 230-DefenderOverlap.ps1
         # and 285-PurviewUnderutilized.ps1) -- without these, EEA tenants on the no-Teams SKUs never
         # match the a-la-carte bundle check below (silent false negative on EEA tenants).
-        # KNOWN DATA GAP: M365SkuPricing.csv has no row for "Office_365_E3_(no_Teams)",
-        # "Office_365_w/o_Teams_Bundle_E5", or "Office_365_E5_EEA_(no_Teams)_without_Audio_Conferencing"
-        # (only "O365_w/o_Teams_Bundle_E3" is priced). Get-SkuMonthlyPrice returns 0 for these three,
-        # which understates $alaCarte below and pushes $delta negative -- the $delta -gt 0 guard
-        # then safely never fires a recommendation for users on exactly these SKUs (no wrong number
-        # ships, but the EEA coverage this list was meant to add stays partially inert until real
-        # prices are added to the CSV).
+        # KNOWN DATA GAP (BF-009, re-verified against M365SkuPricing.csv): of the EEA/no-Teams
+        # spellings below, only "Office_365_E5_EEA_(no_Teams)_without_Audio_Conferencing" still has
+        # no price row. Get-SkuMonthlyPrice returns 0 for it, which understates $alaCarte below and
+        # pushes $delta negative -- the $delta -gt 0 guard then safely never fires for a user on
+        # exactly that SKU (no wrong number ships; that one EEA path stays inert until a real price
+        # is added). "Office_365_E3_(no_Teams)" (19.79), "O365_w/o_Teams_Bundle_E3" (19.79) and
+        # "Office_365_w/o_Teams_Bundle_E5" (35.71) ARE priced and their paths are LIVE -- the older
+        # version of this comment claimed all three were unpriced, which had stopped being true.
+        # Do not confuse the missing SOURCE row with "Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing"
+        # (53.25), which is the Microsoft 365 TARGET spelling and does exist.
         $o365E3Skus = @("ENTERPRISEPACK","O365_w/o_Teams_Bundle_E3","Office_365_E3_(no_Teams)")
         $o365E5Skus = @("ENTERPRISEPREMIUM","ENTERPRISEPREMIUM_NOPSTNCONF","Office_365_w/o_Teams_Bundle_E5","Office_365_E5_EEA_(no_Teams)_without_Audio_Conferencing")
 
@@ -119,7 +122,22 @@
         $hasWinE5  = @($ctx.SkuList | Where-Object { $_ -eq "WIN10_VDA_E5" }).Count -gt 0
 
         if ($hasO365E3 -and $hasEmsE3 -and $hasWinE3) {
-            $o365E3Sku = @($ctx.SkuList | Where-Object { $_ -in $o365E3Skus }) | Select-Object -First 1
+            # The E3 branch had the SAME order dependence as the E5 branch below, unflagged and
+            # with a LARGER swing: all three admitted sources are priced, and each maps to its
+            # own target, so a user co-holding ENTERPRISEPACK (27.58 -> SPE_E3 39.67, delta
+            # 5.76/mo = 69.12/yr) and Office_365_E3_(no_Teams) (19.79 -> the no-Teams E3 36.43,
+            # delta 1.21/mo = 14.52/yr) got EUR 69.12 or EUR 14.52 purely on the order Graph
+            # returned their licences -- a EUR 54.60/yr swing, a different product, AND a
+            # different Teams position (SPE_E3 bundles TEAMS1; the no-Teams target does not).
+            # Ranked by the computed DELTA, same idiom as the E5 branch. The EMS/Windows add-on
+            # constant is identical across candidates, so it cancels from the ordering.
+            $e3TargetOf = { param($s) if ($s -in @('O365_w/o_Teams_Bundle_E3', 'Office_365_E3_(no_Teams)')) { 'Microsoft_365_E3_(no_Teams)' } else { 'SPE_E3' } }
+            $e3Candidates185 = @($ctx.SkuList | Where-Object { $_ -in $o365E3Skus })
+            $o365E3Sku = @($e3Candidates185 |
+                Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 } |
+                Sort-Object @{ Expression = { [decimal](Get-SkuMonthlyPrice $_) - [decimal](Get-SkuMonthlyPrice (& $e3TargetOf $_)) } }, @{ Expression = { $_ } }) |
+                Select-Object -First 1
+            if (-not $o365E3Sku) { $o365E3Sku = @($e3Candidates185 | Sort-Object) | Select-Object -First 1 }
             $alaCarte = (Get-SkuMonthlyPrice $o365E3Sku) + (Get-SkuMonthlyPrice "EMS") + (Get-SkuMonthlyPrice "WIN10_PRO_ENT_SUB")
             # RC4: a no-Teams (EEA-unbundled) Office 365 E3 stack consolidates to the no-Teams
             # Microsoft 365 E3, not the with-Teams SPE_E3 -- comparing to the pricier with-Teams
@@ -159,9 +177,70 @@
         }
 
         if ($hasO365E5 -and $hasEmsE5 -and $hasWinE5) {
-            $o365E5Sku = @($ctx.SkuList | Where-Object { $_ -in $o365E5Skus }) | Select-Object -First 1
+            # BF-009: the E5 branch hardcoded SPE_E5 as its target while the trigger above already
+            # admitted four spellings, so three of the four were pointed at a bundle that
+            # re-bundles Teams and/or Audio Conferencing and understates the delta. The E3 branch
+            # has had a variant-preserving target since RC4; this brings E5 into line.
+            #
+            # An EXPLICIT map, deliberately -- NOT a "read TEAMS1 from the held spelling's
+            # suiteIncludes, fall back to the family" computation. That shape looks more general
+            # and is silently WRONG here: Office_365_E5_EEA_(no_Teams)_without_Audio_Conferencing
+            # has NO suiteIncludes entry and aliases to ENTERPRISEPREMIUM, which HAS TEAMS1 -- so
+            # the family fallback would classify a partnumber literally named (no_Teams) as a
+            # with-Teams SKU and aim it at SPE_E5, recreating the exact defect this fixes. Because
+            # that spelling is unpriced the delta guard would hide the error until a price row
+            # landed. Explicit map + the data-derived drift guard in the tests is the only shape
+            # that is both correct now and safe then. Same idiom as 085-SuiteInversion's
+            # $e5TargetMap and 250-AudioConfShelfware's $noAudioMap.
+            #
+            # Every value below has its own M365SkuPricing.csv row, so no delta is ever taken
+            # against an alias-resolved or absent price.
+            $e5BundleMap = @{
+                'ENTERPRISEPREMIUM'                                      = 'SPE_E5'
+                'ENTERPRISEPREMIUM_NOPSTNCONF'                           = 'SPE_E5_NOPSTNCONF'
+                'Office_365_w/o_Teams_Bundle_E5'                         = 'Microsoft_365_E5_(no_Teams)'
+                'Office_365_E5_EEA_(no_Teams)_without_Audio_Conferencing' = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
+            }
+            # DETERMINISTIC pick. Two separate order hazards, and only fixing the first is what
+            # cubic caught on PR #154:
+            #  (a) $o365E5Skus contains an unpriced spelling, so a bare first-match let an
+            #      unpriced entry listed first collapse $alaCarte and silently delete the finding;
+            #  (b) THREE of the four spellings are priced, so a user holding two of them still had
+            #      the target, the savings and the Teams/Audio wording decided by SkuList order.
+            # Sorting by price then partnumber removes both: the pick no longer depends on the
+            # order Graph happened to return licences in, and choosing the smallest DELTA
+            # under-commits, which is this repo's standing preference when a figure is ambiguous.
+            #
+            # Sort on the DELTA, not on the source price (cubic PR #154 round 2). Those are not
+            # the same ordering here, because each source maps to a DIFFERENT target: the cheapest
+            # SOURCE is Office_365_w/o_Teams_Bundle_E5 (35.71 -> Microsoft_365_E5_(no_Teams) 53.25,
+            # delta 12.39/mo) while the smallest DELTA is ENTERPRISEPREMIUM (43.49 -> SPE_E5 61.04,
+            # delta 12.38/mo). Sorting by source price therefore picked a saving EUR 0.01/mo HIGHER
+            # than the smallest available -- so the comment above claimed an under-commitment the
+            # code did not deliver. Verified against M365SkuPricing.csv, not assumed.
+            # The EMS/Windows add-on constant is identical for every candidate, so it cancels and
+            # (source - target) is the correct ordering key.
+            # Sort-Object is NOT stable in PowerShell, hence the explicit partnumber tie-break.
+            $e5Candidates = @($ctx.SkuList | Where-Object { $_ -in $o365E5Skus })
+            $e5TargetOf = { param($s) if ($e5BundleMap.ContainsKey($s)) { $e5BundleMap[$s] } else { 'SPE_E5' } }
+            $o365E5Sku = @($e5Candidates |
+                Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 } |
+                Sort-Object @{ Expression = { [decimal](Get-SkuMonthlyPrice $_) - [decimal](Get-SkuMonthlyPrice (& $e5TargetOf $_)) } }, @{ Expression = { $_ } }) |
+                Select-Object -First 1
+            # cubic PR #154 r3: the old fallback re-admitted an UNPRICED candidate after the
+            # priced filter had just excluded it, which is self-defeating -- $alaCarte would then
+            # be computed from a 0.00 source price. No wrong number could ship (the resulting
+            # delta is negative and the `$delta -gt 0` guard blocks it, verified), but "compute a
+            # figure from a price we do not have and rely on a downstream guard to catch it" is
+            # the shape this whole PR is removing. No priced candidate, no recommendation.
+            # This also makes the EEA no-Teams/no-AC target unreachable, which is what the two
+            # sibling findings about its missing suiteIncludes entry depended on.
+            if (-not $o365E5Sku) { return $null }
             $alaCarte = (Get-SkuMonthlyPrice $o365E5Sku) + (Get-SkuMonthlyPrice "EMSPREMIUM") + (Get-SkuMonthlyPrice "WIN10_VDA_E5")
-            $bundleCost = Get-SkuMonthlyPrice "SPE_E5"
+            # Default to SPE_E5 so an unmapped future spelling degrades to today's behaviour
+            # rather than to a zero price (which would book the stack's full cost as savings).
+            $bundleSku = if ($e5BundleMap.ContainsKey($o365E5Sku)) { $e5BundleMap[$o365E5Sku] } else { 'SPE_E5' }
+            $bundleCost = Get-SkuMonthlyPrice $bundleSku
             # Batch 2 (co-held disclosure): the stack arithmetic above covers exactly the
             # three named licenses -- any other paid SKU this user holds survives the
             # consolidation as separate cost unless the target bundle happens to include
@@ -174,12 +253,40 @@
             # pass is silently dropped from both lists (its euros are already spoken for
             # on that card). (Finding 7: classification now lives in the single shared
             # Get-BundleScopeNotes function above.)
-            $notes185 = Get-BundleScopeNotes -SkuList $ctx.SkuList -SkuData $tenant.SkuData -PriorResults $priorResults -StackMembers @($o365E5Sku, 'EMSPREMIUM', 'WIN10_VDA_E5') -BundleSku 'SPE_E5'
+            # BF-009: -BundleSku must follow the resolved target, not a literal. This is
+            # load-bearing beyond cosmetics -- Get-BundleScopeNotes builds its component set from
+            # SuiteIncludes[$BundleSku], and SPE_E5 carries TEAMS1 (plus RIGHTSMANAGEMENT, STREAM
+            # and the two viral plans) that Microsoft_365_E5_(no_Teams) does not, so the wrong
+            # target made the co-held/superseded disclosure claim the no-Teams bundle absorbs
+            # things it does not.
+            $notes185 = Get-BundleScopeNotes -SkuList $ctx.SkuList -SkuData $tenant.SkuData -PriorResults $priorResults -StackMembers @($o365E5Sku, 'EMSPREMIUM', 'WIN10_VDA_E5') -BundleSku $bundleSku
             $delta = [math]::Round($alaCarte - $bundleCost, 2)
             if ($bundleCost -gt 0 -and $delta -gt 0) {
                 $annSave = [math]::Round($delta * 12, 2)
                 $rec = [Recommendation]::new()
+                # BF-009: the preserved-position clause is derived from the CHOSEN TARGET's own
+                # suiteIncludes, so it can never contradict the map above. The Count -gt 0 guard is
+                # required: the two entry-less spellings must produce NO claim rather than a false
+                # one ("unknown" must never read as "bundles nothing").
+                # cubic PR #154 r3 -- a real bug in the guard directly below, and exactly the
+                # trap its own comment claims to prevent. `@($hash['missingKey'])` is a ONE-
+                # element array containing $null, NOT an empty one, so `.Count -gt 0` passed for
+                # an unknown target and `-notcontains 'TEAMS1'` was trivially true: the card then
+                # claimed BOTH the Teams and Audio Conferencing positions were preserved for a
+                # target whose composition is unknown. ContainsKey first; empty array otherwise.
+                $tgtInc185 = if ($tenant.SkuData.SuiteIncludes -and $tenant.SkuData.SuiteIncludes.ContainsKey($bundleSku)) {
+                    @($tenant.SkuData.SuiteIncludes[$bundleSku])
+                } else { @() }
+                $posParts185 = @()
+                if ($tgtInc185.Count -gt 0 -and $tgtInc185 -notcontains 'TEAMS1')     { $posParts185 += 'Teams' }
+                if ($tgtInc185.Count -gt 0 -and $tgtInc185 -notcontains 'MCOMEETADV') { $posParts185 += 'Audio Conferencing' }
+                $srcName185 = Resolve-SkuFriendlyName $o365E5Sku
+                $tgtName185 = Resolve-SkuFriendlyName $bundleSku
+                if ($posParts185.Count -gt 0) {
+                    $rec.Text = "$srcName185 + EMS E5 + Windows E5 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. $tgtName185 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified bundle keeps the current $($posParts185 -join ' and ') position and may be worth considering. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr).$($notes185.ScopeNote)$($notes185.SupersededNote)"
+                } else {
                 $rec.Text = "O365 E5 + EMS E5 + Windows E5 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. M365 E5 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified bundle is an option. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr).$($notes185.ScopeNote)$($notes185.SupersededNote)"
+                }
                 $rec.Savings = $annSave; $rec.Confidence = 'High'; $rec.Tier = 2
                 return $rec
             }
