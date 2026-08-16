@@ -31446,6 +31446,17 @@ Describe 'cubic PR #154 -- a swap pick must not depend on SkuList order when sev
         $recA | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the finding must exist for agreement to mean anything'
         $recA.Savings | Should -Be $recB.Savings
         $recA.Text    | Should -Be $recB.Text
+        # cubic PR #154 round 2: order-AGREEMENT alone did not catch the real defect, because the
+        # old source-price sort also agreed in both directions -- it just agreed on the WRONG
+        # candidate. Pin the winner to the smallest available DELTA, which is what the code
+        # comment claims and what "under-commit" means. Each source maps to its own target, so
+        # the two orderings genuinely differ: cheapest SOURCE is the no-Teams spelling (delta
+        # 12.39/mo) while smallest DELTA is plain ENTERPRISEPREMIUM (12.38/mo).
+        $addOns154 = (Get-SkuMonthlyPrice 'EMSPREMIUM') + (Get-SkuMonthlyPrice 'WIN10_VDA_E5')
+        $dPlain    = [math]::Round(((Get-SkuMonthlyPrice 'ENTERPRISEPREMIUM') + $addOns154) - (Get-SkuMonthlyPrice 'SPE_E5'), 2)
+        $dNoTeams  = [math]::Round(((Get-SkuMonthlyPrice 'Office_365_w/o_Teams_Bundle_E5') + $addOns154) - (Get-SkuMonthlyPrice 'Microsoft_365_E5_(no_Teams)'), 2)
+        $dPlain | Should -Not -Be $dNoTeams -Because 'if the deltas tie, delta-ordering is unobservable and this assertion proves nothing'
+        $recA.Savings | Should -Be ([math]::Round([math]::Min($dPlain, $dNoTeams) * 12, 2))
     }
 
     It 'cubic #154 (190): two PRICED E3 spellings give the same Business Premium recommendation in either order' {
@@ -31488,10 +31499,57 @@ Describe 'cubic PR #154 -- a swap pick must not depend on SkuList order when sev
             }
             return $x
         }
-        $recA = @(Invoke-Scenarios -Scenarios @($script:c154s285) -Context (& $mk @('SPE_E5', 'Microsoft_365_E5_(no_Teams)')) -TenantContext (& $mkT) | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' })
-        $recB = @(Invoke-Scenarios -Scenarios @($script:c154s285) -Context (& $mk @('Microsoft_365_E5_(no_Teams)', 'SPE_E5')) -TenantContext (& $mkT) | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' })
+        # The pair matters. SPE_E5 + Microsoft_365_E5_(no_Teams) does NOT discriminate: the
+        # cheaper source is also the smaller delta, so source-ordering and delta-ordering agree
+        # and the test would pass with the sort reverted. This pair diverges --
+        # Office_365_w/o_Teams_Bundle_E5 is the cheaper SOURCE (35.71, delta 15.92) while
+        # SPE_E5_NOPSTNCONF has the smaller DELTA (54.60 -> 39.67 = 14.93). Verified by mutation.
+        $recA = @(Invoke-Scenarios -Scenarios @($script:c154s285) -Context (& $mk @('SPE_E5_NOPSTNCONF', 'Office_365_w/o_Teams_Bundle_E5')) -TenantContext (& $mkT) | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' })
+        $recB = @(Invoke-Scenarios -Scenarios @($script:c154s285) -Context (& $mk @('Office_365_w/o_Teams_Bundle_E5', 'SPE_E5_NOPSTNCONF')) -TenantContext (& $mkT) | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' })
         $recA.Count | Should -Be 1 -Because 'non-vacuity: the finding must exist'
         $recB.Count | Should -Be 1
+        # cubic PR #154 P3: this test was weaker than its 185/190 siblings -- it asserted only
+        # that both spellings are PRICED, never that they differ, so if they ever price-equal the
+        # sort becomes tie-break-only and the test passes with the sort reverted. It also compared
+        # only Text. Asserting rec.Savings would be meaningless here (285 is Tier 3 and books 0 on
+        # every path by design), so the euro figure is extracted FROM the text instead -- that is
+        # the number the ordering actually determines.
+        $spePrice   = Get-SkuMonthlyPrice 'SPE_E5_NOPSTNCONF'
+        $noTeamsPrc = Get-SkuMonthlyPrice 'Office_365_w/o_Teams_Bundle_E5'
+        $spePrice | Should -Not -Be $noTeamsPrc -Because 'if the two sources price-equal, the ordering under test is trivial'
+        $speDelta     = [math]::Round($spePrice - (Get-SkuMonthlyPrice 'SPE_E3'), 2)
+        $noTeamsDelta = [math]::Round($noTeamsPrc - (Get-SkuMonthlyPrice 'O365_w/o_Teams_Bundle_E3'), 2)
+        $speDelta | Should -Not -Be $noTeamsDelta -Because 'the two candidates must yield DIFFERENT deltas, or delta-ordering is unobservable'
         $recA[0].Text | Should -Be $recB[0].Text
+        # And the winner must be the SMALLEST-delta candidate, not merely a stable one.
+        $expectedAnnual = [math]::Round([math]::Min($speDelta, $noTeamsDelta) * 12, 2)
+        $recA[0].Text | Should -Match ([regex]::Escape($expectedAnnual.ToString('N2'))) -Because 'the pick must under-commit: smallest available delta, which is what the code comment claims'
+    }
+}
+
+Describe 'cubic PR #154 follow-up -- 185 E3 branch had the same order dependence, unflagged' {
+    BeforeAll { $script:c154e3 = $script:allScenarios | Where-Object { $_.Tag -eq 'BUNDLE' } }
+
+    It 'cubic #154 follow-up (185 E3): two priced O365 E3 spellings give the same consolidation in either order, at the smallest delta' {
+        # Found by workflow arithmetic while verifying cubic's E5 finding. This branch was a
+        # bare Select-Object -First 1 with no price filter and no sort at all, and its swing is
+        # LARGER than the E5 case cubic raised: EUR 69.12/yr vs EUR 14.52/yr on the same seat,
+        # plus a different product and a different Teams position.
+        $mk = {
+            param([string[]]$Skus)
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus
+            return $c
+        }
+        $a = & $script:c154e3.Evaluate (& $mk @('ENTERPRISEPACK', 'Office_365_E3_(no_Teams)', 'EMS', 'WIN10_PRO_ENT_SUB')) @{} (New-TestTenantContext)
+        $b = & $script:c154e3.Evaluate (& $mk @('Office_365_E3_(no_Teams)', 'ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB')) @{} (New-TestTenantContext)
+        $a | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the finding must exist'
+        $a.Savings | Should -Be $b.Savings
+        $a.Text    | Should -Be $b.Text
+        $k = (Get-SkuMonthlyPrice 'EMS') + (Get-SkuMonthlyPrice 'WIN10_PRO_ENT_SUB')
+        $dPack = [math]::Round(((Get-SkuMonthlyPrice 'ENTERPRISEPACK') + $k) - (Get-SkuMonthlyPrice 'SPE_E3'), 2)
+        $dNoT  = [math]::Round(((Get-SkuMonthlyPrice 'Office_365_E3_(no_Teams)') + $k) - (Get-SkuMonthlyPrice 'Microsoft_365_E3_(no_Teams)'), 2)
+        $dPack | Should -Not -Be $dNoT -Because 'the deltas must differ or the ordering is unobservable'
+        $a.Savings | Should -Be ([math]::Round([math]::Min($dPack, $dNoT) * 12, 2))
     }
 }

@@ -385,13 +385,19 @@
                 # DETERMINISTIC source pick. Filtering to priced candidates is not enough on its
                 # own (cubic, PR #154): several mapped spellings are priced, and because each maps
                 # to a DIFFERENT edition-preserving target, SkuList order would otherwise decide
-                # both the recommended product and the quoted figure. Sort cheapest-first with a
-                # partnumber tie-break (Sort-Object is not stable) so the same licence assignment
-                # always yields the same sentence, and the smallest of the available deltas.
+                # both the recommended product and the quoted figure.
+                #
+                # Sort on the DELTA (source minus its own mapped target), NOT on the source price
+                # (cubic PR #154 round 2). Those orderings genuinely diverge here: the cheapest
+                # SOURCE is Office_365_w/o_Teams_Bundle_E5 (35.71 -> 19.79, delta 15.92) while the
+                # smallest DELTA is SPE_E5_NOPSTNCONF (54.60 -> 39.67, delta 14.93). Sorting by
+                # source price quoted a LARGER saving than the smallest available, contradicting
+                # the under-commit rationale. Verified against M365SkuPricing.csv.
+                # Partnumber tie-break because Sort-Object is not stable.
                 $_e5Candidates = @($ctx.SkuList | Where-Object { $_e5ToE3.ContainsKey($_) })
                 $_userE5Sku = @($_e5Candidates |
                     Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 } |
-                    Sort-Object @{ Expression = { [decimal](Get-SkuMonthlyPrice $_) } }, @{ Expression = { $_ } }) |
+                    Sort-Object @{ Expression = { [decimal](Get-SkuMonthlyPrice $_) - [decimal](Get-SkuMonthlyPrice $_e5ToE3[$_]) } }, @{ Expression = { $_ } }) |
                     Select-Object -First 1
                 if (-not $_userE5Sku) { $_userE5Sku = @($_e5Candidates | Sort-Object) | Select-Object -First 1 }
                 $savingsNote = ''

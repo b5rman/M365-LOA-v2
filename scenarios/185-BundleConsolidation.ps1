@@ -122,7 +122,22 @@
         $hasWinE5  = @($ctx.SkuList | Where-Object { $_ -eq "WIN10_VDA_E5" }).Count -gt 0
 
         if ($hasO365E3 -and $hasEmsE3 -and $hasWinE3) {
-            $o365E3Sku = @($ctx.SkuList | Where-Object { $_ -in $o365E3Skus }) | Select-Object -First 1
+            # The E3 branch had the SAME order dependence as the E5 branch below, unflagged and
+            # with a LARGER swing: all three admitted sources are priced, and each maps to its
+            # own target, so a user co-holding ENTERPRISEPACK (27.58 -> SPE_E3 39.67, delta
+            # 5.76/mo = 69.12/yr) and Office_365_E3_(no_Teams) (19.79 -> the no-Teams E3 36.43,
+            # delta 1.21/mo = 14.52/yr) got EUR 69.12 or EUR 14.52 purely on the order Graph
+            # returned their licences -- a EUR 54.60/yr swing, a different product, AND a
+            # different Teams position (SPE_E3 bundles TEAMS1; the no-Teams target does not).
+            # Ranked by the computed DELTA, same idiom as the E5 branch. The EMS/Windows add-on
+            # constant is identical across candidates, so it cancels from the ordering.
+            $e3TargetOf = { param($s) if ($s -in @('O365_w/o_Teams_Bundle_E3', 'Office_365_E3_(no_Teams)')) { 'Microsoft_365_E3_(no_Teams)' } else { 'SPE_E3' } }
+            $e3Candidates185 = @($ctx.SkuList | Where-Object { $_ -in $o365E3Skus })
+            $o365E3Sku = @($e3Candidates185 |
+                Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 } |
+                Sort-Object @{ Expression = { [decimal](Get-SkuMonthlyPrice $_) - [decimal](Get-SkuMonthlyPrice (& $e3TargetOf $_)) } }, @{ Expression = { $_ } }) |
+                Select-Object -First 1
+            if (-not $o365E3Sku) { $o365E3Sku = @($e3Candidates185 | Sort-Object) | Select-Object -First 1 }
             $alaCarte = (Get-SkuMonthlyPrice $o365E3Sku) + (Get-SkuMonthlyPrice "EMS") + (Get-SkuMonthlyPrice "WIN10_PRO_ENT_SUB")
             # RC4: a no-Teams (EEA-unbundled) Office 365 E3 stack consolidates to the no-Teams
             # Microsoft 365 E3, not the with-Teams SPE_E3 -- comparing to the pricier with-Teams
@@ -193,14 +208,24 @@
             #  (b) THREE of the four spellings are priced, so a user holding two of them still had
             #      the target, the savings and the Teams/Audio wording decided by SkuList order.
             # Sorting by price then partnumber removes both: the pick no longer depends on the
-            # order Graph happened to return licences in, and choosing the CHEAPEST source yields
-            # the smallest delta of the available readings -- under-committing by construction,
-            # which is this repo's standing preference when a figure is ambiguous.
+            # order Graph happened to return licences in, and choosing the smallest DELTA
+            # under-commits, which is this repo's standing preference when a figure is ambiguous.
+            #
+            # Sort on the DELTA, not on the source price (cubic PR #154 round 2). Those are not
+            # the same ordering here, because each source maps to a DIFFERENT target: the cheapest
+            # SOURCE is Office_365_w/o_Teams_Bundle_E5 (35.71 -> Microsoft_365_E5_(no_Teams) 53.25,
+            # delta 12.39/mo) while the smallest DELTA is ENTERPRISEPREMIUM (43.49 -> SPE_E5 61.04,
+            # delta 12.38/mo). Sorting by source price therefore picked a saving EUR 0.01/mo HIGHER
+            # than the smallest available -- so the comment above claimed an under-commitment the
+            # code did not deliver. Verified against M365SkuPricing.csv, not assumed.
+            # The EMS/Windows add-on constant is identical for every candidate, so it cancels and
+            # (source - target) is the correct ordering key.
             # Sort-Object is NOT stable in PowerShell, hence the explicit partnumber tie-break.
             $e5Candidates = @($ctx.SkuList | Where-Object { $_ -in $o365E5Skus })
+            $e5TargetOf = { param($s) if ($e5BundleMap.ContainsKey($s)) { $e5BundleMap[$s] } else { 'SPE_E5' } }
             $o365E5Sku = @($e5Candidates |
                 Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 } |
-                Sort-Object @{ Expression = { [decimal](Get-SkuMonthlyPrice $_) } }, @{ Expression = { $_ } }) |
+                Sort-Object @{ Expression = { [decimal](Get-SkuMonthlyPrice $_) - [decimal](Get-SkuMonthlyPrice (& $e5TargetOf $_)) } }, @{ Expression = { $_ } }) |
                 Select-Object -First 1
             if (-not $o365E5Sku) { $o365E5Sku = @($e5Candidates | Sort-Object) | Select-Object -First 1 }
             $alaCarte = (Get-SkuMonthlyPrice $o365E5Sku) + (Get-SkuMonthlyPrice "EMSPREMIUM") + (Get-SkuMonthlyPrice "WIN10_VDA_E5")

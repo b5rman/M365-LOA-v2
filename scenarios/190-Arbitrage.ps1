@@ -227,12 +227,23 @@
         # still suppresses the rec.
         # Sorted, not first-match. Filtering to USABLE candidates removes the unpriced/entry-less
         # hazard, but three E3-family spellings are priced, so a user holding two of them would
-        # still have the target and the euro figure decided by SkuList order. Cheapest-first
-        # yields the smallest delta of the available readings (under-commit), with a partnumber
-        # tie-break because PowerShell's Sort-Object is not stable.
+        # still have the target and the euro figure decided by SkuList order.
+        #
+        # Sort on the DELTA (source minus the Business Premium target that source would map to),
+        # NOT the source price. cubic raised this on 185/285 in PR #154 round 2; the two orderings
+        # happen to AGREE here with today's prices (no-Teams E3 36.43 -> no-Teams BP 16.28 = 20.15
+        # is both the cheapest source and the smallest delta, vs 39.67 -> 19.10 = 20.57), but that
+        # is a coincidence of the current CSV, not a property of the code. Keying on the delta
+        # makes the under-commit claim true by construction rather than by luck, and keeps all
+        # three sites on one idiom.
+        $bpTargetOf190 = {
+            param($s)
+            $inc = if ($tenant.SkuData.SuiteIncludes -and $tenant.SkuData.SuiteIncludes.ContainsKey($s)) { $tenant.SkuData.SuiteIncludes[$s] } else { $null }
+            if ($null -eq $inc) { $null } elseif ($inc -contains 'TEAMS1') { 'SPB' } else { 'Microsoft_365_Business_Premium_(no_Teams)' }
+        }
         $m365E3Held = @($e3Candidates190 |
             Where-Object { $tenant.SkuData.SuiteIncludes -and $tenant.SkuData.SuiteIncludes.ContainsKey($_) -and (Get-SkuMonthlyPrice $_) -gt 0 } |
-            Sort-Object @{ Expression = { [decimal](Get-SkuMonthlyPrice $_) } }, @{ Expression = { $_ } }) |
+            Sort-Object @{ Expression = { [decimal](Get-SkuMonthlyPrice $_) - [decimal](Get-SkuMonthlyPrice (& $bpTargetOf190 $_)) } }, @{ Expression = { $_ } }) |
             Select-Object -First 1
         if (-not $m365E3Held) { $m365E3Held = @($e3Candidates190 | Sort-Object) | Select-Object -First 1 }
         # BF-052: the swap TARGET must preserve the source's Teams position. Read TEAMS1
