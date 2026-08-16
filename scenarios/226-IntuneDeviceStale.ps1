@@ -9,7 +9,7 @@
 # Distinct from 225-IntuneShelfware (license + 0 enrolled devices) -- 226 covers
 # license + N enrolled devices that aren't actually being used.
 @{
-    Tag = 'INTUNE_DEVICE_STALE'; Category = 'Intune Shelfware'; Tier = 2; Confidence = 'Medium'; Priority = 226
+    Tag = 'INTUNE_DEVICE_STALE'; Category = 'Intune Device Reclaim'; Tier = 2; Confidence = 'Medium'; Priority = 226
     DependsOn = @()
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
@@ -22,6 +22,29 @@
         # reclaim signal (Savings>0, "the kiosk's device is dead"). They are
         # complementary -- a stale-device kiosk should surface both findings so the
         # customer sees both the classification and the reclaim opportunity.
+
+        # BF-035: defer when an earlier scenario has already claimed this seat for a full-cost
+        # removal. This is a contradictory-ADVICE fix, not a double-count one -- OutputWriter
+        # resets the accumulator and takes the MAX over Tier-1 figures, so this scenario's
+        # Tier-2 euros were always discarded on such a row. The money was right; the card told
+        # the reader to reclaim a per-device licence on a seat another card proposes to
+        # unlicense outright.
+        #
+        # Savings-aware BY DESIGN, and the distinction is load-bearing: a FLAT removal takes the
+        # licence away, so the device-reclaim advice is void; a 050 RIGHT-SIZE leaves a cheaper
+        # licence in place, INTUNE_A_D survives it untouched, and the stale device is still a
+        # real separately-actionable reclaim. Test-AnyFullRemovalClaimed draws exactly that line
+        # via the NoActRightsizeSave stamp. BF-051's presence-based rule governs double-COUNTING,
+        # which cannot happen here, so it does not apply.
+        #
+        # Placed ABOVE the branch selection deliberately: this scenario emits two tags across
+        # three branches (:75 never-synced, :96 stale, :116 mixed), so a guard inside any one of
+        # them would leave the other two live.
+        #
+        # NOT added, on purpose: Test-DisabledForRemoval (:18 already returns on
+        # -not IsAccountEnabled, which is strictly stronger -- a guard that cannot fire is dead
+        # code), and any DEVICE_ACCOUNT check (see the note above: that co-fire is designed).
+        if (Test-AnyFullRemovalClaimed -PriorResults $priorResults) { return $null }
 
         # Scope: INTUNE_A_D only. User-based Intune (E3/F3/SPB/EMS) bundled licenses
         # are not separately reclaimable, so flagging them is not actionable.
@@ -82,7 +105,7 @@
             } else { ' no sync record' }
             $rec = [Recommendation]::new()
             $rec.Tag        = 'INTUNE_DEVICE_NEVER_SYNCED'
-            $rec.Category   = 'Intune Shelfware'
+            $rec.Category   = 'Intune Device Reclaim'
             $rec.Text       = "Never-synced device -- $($ctx.ManagedDeviceCount) enrolled Intune $deviceWord,$enrollNote. Typically indicates failed provisioning or undelivered hardware. Consider reclaiming the per-device Intune license or investigating the $deviceWord."
             if ($coAnnual -gt 0) {
                 $fullStack = [math]::Round($deviceAnnual + $coAnnual, 2)
@@ -96,7 +119,7 @@
         } elseif ($allStale) {
             $rec = [Recommendation]::new()
             $rec.Tag        = 'INTUNE_DEVICE_STALE'
-            $rec.Category   = 'Intune Shelfware'
+            $rec.Category   = 'Intune Device Reclaim'
             $daysSince = $null
             $syncNote = if ($ctx.ManagedDeviceOldestSync) {
                 $daysSince = [math]::Round(([datetime]::UtcNow - $ctx.ManagedDeviceOldestSync).TotalDays, 0)
@@ -119,7 +142,7 @@
             # none are actively syncing, so the license is still unjustified.
             $rec = [Recommendation]::new()
             $rec.Tag        = 'INTUNE_DEVICE_STALE'
-            $rec.Category   = 'Intune Shelfware'
+            $rec.Category   = 'Intune Device Reclaim'
             $rec.Text       = "Unhealthy devices -- $($ctx.ManagedDeviceCount) enrolled Intune $deviceWord, $($ctx.ManagedDeviceNeverSyncedCount) never connected and $($ctx.ManagedDeviceStaleCount) stale (no sync in 90+ days); none actively syncing. Consider reclaiming the per-device Intune license or investigating the $deviceWord."
             if ($coAnnual -gt 0) {
                 $fullStack = [math]::Round($deviceAnnual + $coAnnual, 2)

@@ -617,7 +617,35 @@ App registration\
 
 ## Version
 
-Current: **v0.9.114**
+Current: **v0.9.116**
+
+### v0.9.116 -- A tile that described the opposite of its own contents, and advice that contradicted the same report
+
+Four corrections. None of them changes a euro total: one changes what an assessment says, two
+change which assessments appear, and one is invisible -- dead wording that could never have
+reached a report.
+
+- **The stale-Intune-device finding sat under the wrong heading.** It was grouped under
+  "Intune Shelfware", whose subtitle reads *"Intune assigned, no enrolled devices"* -- but
+  that finding only appears when devices **are** enrolled and have stopped checking in. The
+  tile and its guide entry stated the opposite of the cards inside it. It now has its own
+  heading, "Intune Device Reclaim", with wording that matches what it actually found. The
+  original heading is unchanged for the assessment it genuinely describes.
+- **That same finding could contradict a removal.** It suggested reclaiming a per-device
+  Intune license on an account another assessment proposed to unlicense entirely. It now
+  steps aside when a full removal has already been proposed -- but deliberately stays when
+  the other assessment only proposes a smaller license, because in that case the account
+  keeps its licensing and the idle device is still worth recovering.
+- **The Frontline right-sizing assessment was guessing.** It tried to avoid contradicting a
+  removal by inferring one from usage data rather than checking whether one had actually
+  been proposed. The check could never fire, and it was not the check its own description
+  claimed. It now looks at the real assessments for that account. Some accounts will no
+  longer receive a Frontline suggestion alongside a removal; none will receive a different
+  figure.
+- **Dead wording removed** from the stale sign-in assessment -- a sentence that could never
+  reach a report under any input. No report changes.
+
+- **Test coverage**: 3,839 -> 3,859 Pester tests.
 
 ### v0.9.115 -- No assessment quotes a price it does not have
 

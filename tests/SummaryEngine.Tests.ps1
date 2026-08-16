@@ -823,10 +823,10 @@ Describe 'CSV / .txt narrative consistency -- final-review fix wave' {
             # (a) Teams Standalone Shelfware primary user with Savings -- must join Tier 1
             # in BOTH the CSV and the .txt (twin of finding #14).
             (New-MockUserRow -UPN 'tss@c.com'    -AnnualCost 100 -Savings 100 -Category 'Teams Standalone Shelfware' -Tags 'TEAMS_STANDALONE_SHELFWARE')
-            # (b) Device Account Review + Intune Shelfware users -- the Device-Account line
+            # (b) Device Account Review + Intune Device Reclaim users -- the Device-Account line
             # must sum BOTH categories in the .txt, matching the CSV row exactly (finding #12).
             (New-MockUserRow -UPN 'dev@c.com'    -AnnualCost 80  -Savings 80  -Category 'Device Account Review' -Tags 'DEVICE_ACCOUNT')
-            (New-MockUserRow -UPN 'intune@c.com' -AnnualCost 40  -Savings 40  -Category 'Intune Shelfware' -Tags 'INTUNE_DEVICE_STALE')
+            (New-MockUserRow -UPN 'intune@c.com' -AnnualCost 40  -Savings 40  -Category 'Intune Device Reclaim' -Tags 'INTUNE_DEVICE_STALE')
             # (c) COPILOT_WATCHLIST-tagged user whose real, already-counted-elsewhere money
             # comes from a DIFFERENT primary category (Admin Review) -- reproduces the old bug
             # where the .txt's tagSavings(@('COPILOT_WATCHLIST')) rendered this Admin Review
@@ -849,14 +849,14 @@ Describe 'CSV / .txt narrative consistency -- final-review fix wave' {
     It 'txt Tier 2 Subtotal equals the CSV TIER 2 SUBTOTAL amount' {
         $csvTier2 = ($script:consistencySummary | Where-Object { $_.Category -eq 'TIER 2 SUBTOTAL' }).'Annual Amount (EUR)'
         $txtTier2 = Get-TxtCurrencyAmount -Content $script:consistencyContent -LabelPattern 'Tier 2 Subtotal'
-        $csvTier2 | Should -Be 195 -Because 'Device Account Review (80) + Intune Shelfware (40) + Admin Review (75), none of which are Tier-1 categories'
+        $csvTier2 | Should -Be 195 -Because 'Device Account Review (80) + Intune Device Reclaim (40) + Admin Review (75), none of which are Tier-1 categories'
         $txtTier2 | Should -Be $csvTier2
     }
 
     It 'txt Device-Account line amount equals the CSV Device Account / Stale Intune row Amount' {
         $csvDeviceRow = $script:consistencySummary | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Device Account*Stale Intune*' }
         $csvDeviceRow | Should -Not -BeNullOrEmpty
-        $csvDeviceRow.'Annual Amount (EUR)' | Should -Be 120 -Because 'Device Account Review (80) + Intune Shelfware (40)'
+        $csvDeviceRow.'Annual Amount (EUR)' | Should -Be 120 -Because 'Device Account Review (80) + Intune Device Reclaim (40)'
         $txtDevice = Get-TxtCurrencyAmount -Content $script:consistencyContent -LabelPattern 'Device account / Stale Intune device reclaim'
         $txtDevice | Should -Be $csvDeviceRow.'Annual Amount (EUR)'
         $script:consistencyContent | Should -Match 'Device account / Stale Intune device reclaim\s*:\s*.\d+[.,]\d{2}\s*\(2 users\)'
@@ -1215,18 +1215,18 @@ Describe 'Exec summary tag-based Users sweep (demoted findings must be counted)'
         $tuRow.Users | Should -Be 2
     }
 
-    It 'Device Account row counts INTUNE_DEVICE_STALE users its title always claimed (226 carries category Intune Shelfware)' {
+    It 'Device Account row counts INTUNE_DEVICE_STALE users its title always claimed (226 carries category Intune Device Reclaim)' {
         $rows = @(
             (New-MockUserRow -UPN 'kiosk@c.com' -AnnualCost 22 -Savings 0 -Category 'Device Account Review' -Tags 'DEVICE_ACCOUNT')
-            (New-MockUserRow -UPN 'stale@c.com' -AnnualCost 22 -Savings 22 -Category 'Intune Shelfware' -Tags 'INTUNE_DEVICE_STALE')
+            (New-MockUserRow -UPN 'stale@c.com' -AnnualCost 22 -Savings 22 -Category 'Intune Device Reclaim' -Tags 'INTUNE_DEVICE_STALE')
         )
         $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
         $daRow = $result | Where-Object { $_.Category -like 'Device Account*' }
         $daRow.Users | Should -Be 2
         # Finding #12: Amount used to read catSavings('Device Account Review') ONLY --
-        # 226's own euros book under category 'Intune Shelfware', so the row's title
+        # 226's own euros book under category 'Intune Device Reclaim', so the row's title
         # claimed both reclaim types but the money column silently dropped 226's half.
-        [decimal]$daRow.'Annual Amount (EUR)' | Should -Be ([decimal]22) -Because '226 books its euros under Intune Shelfware, not Device Account Review'
+        [decimal]$daRow.'Annual Amount (EUR)' | Should -Be ([decimal]22) -Because '226 books its euros under Intune Device Reclaim, not Device Account Review'
     }
 
     It 'Emits a Teams Phone / Calling Plan row counting all 105/106 tags' {
@@ -1479,4 +1479,40 @@ Describe 'Advisory tone in .txt narrative (rename-PR2)' {
     It 'Carries the advisory NOTES overlapping-license bullet replacement' {
         $script:summaryEngineSource | Should -Match ([regex]::Escape('the direct assignment may be redundant and is a candidate for review.'))
     }
+}
+
+# ============================================================
+# BF-025 -- see the matching block in Scenarios.Tests.ps1 for the full rationale.
+# This one lives here because it needs New-MockUserRow / Build-ExecutiveSummary. It derives
+# 226's category from the SCENARIO SOURCE rather than hardcoding a literal, which is the
+# whole point: the other tests in this file build rows by hand with a literal category and
+# therefore stay green even if SummaryEngine's catSavings term is left on the dead string.
+# ============================================================
+Describe 'BF-025 -- the exec-summary device row follows 226 category' {
+    BeforeAll {
+        $script:seScenarioDir  = "$PSScriptRoot\..\scenarios"
+    }
+
+    It 'BF-025 lockstep: the exec-summary device row reads 226 category, derived not hardcoded' {
+        # THE GUARD THE HAND-BUILT FIXTURES CANNOT PROVIDE. The row is built from the
+        # scenario's OWN Category value, so if SummaryEngine's catSavings term is left
+        # pointing at the dead string the euros vanish and this fails.
+        $s226 = Get-Content (Join-Path $script:seScenarioDir '226-IntuneDeviceStale.ps1') -Raw
+        # The -match OPERATOR, not Should -Match: the Pester assertion does not populate
+        # $Matches, so reading $Matches[1] after it indexes into null.
+        ($s226 -match "Category\s*=\s*'([^']+)'") | Should -BeTrue -Because 'non-vacuity: the scenario source must be readable'
+        $cat226 = $Matches[1]
+        $cat226 | Should -Not -BeNullOrEmpty
+        $rows = @(
+            (New-MockUserRow -UPN 'dev@c.com'   -AnnualCost 80 -Savings 80 -Category 'Device Account Review' -Tags 'DEVICE_ACCOUNT')
+            (New-MockUserRow -UPN 'stale@c.com' -AnnualCost 40 -Savings 40 -Category $cat226               -Tags 'INTUNE_DEVICE_STALE')
+        )
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $row = $summary | Where-Object { $_.Category -like 'Device Account*' } | Select-Object -First 1
+        $row | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the exec row must exist'
+        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]120) `
+            -Because "the row must sum Device Account Review (80) + $cat226 (40); a stale catSavings term would silently drop the 40"
+        [int]$row.Users | Should -Be 2 -Because 'the count is tag-based and must keep reconciling with the amount'
+    }
+
 }

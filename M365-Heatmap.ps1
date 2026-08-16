@@ -588,6 +588,10 @@ $_autoTileDesc = @{
     'Forwarding Mailbox'               = 'Mailbox forwards externally, no direct usage'
     'Frankenstein Suite'               = 'F-series + add-ons exceed E3 cost'
     'Intune Shelfware'                 = 'Intune assigned, no enrolled devices'
+    # BF-025: 226-IntuneDeviceStale used to book under 'Intune Shelfware' above, whose
+    # subtitle describes the OPPOSITE population -- 226 fires only when devices exist.
+    # Both keys are needed: 225 still emits the old category.
+    'Intune Device Reclaim'            = 'Enrolled devices, none still syncing'
     'License Arbitrage'                = 'Cheaper SKU available for same usage'
     'OneDrive Kiosk Risk'              = 'F1/F3 near 2 GB OneDrive ceiling'
     'Power BI Review'                  = 'Power BI PPU + Pro overlap'
@@ -3704,6 +3708,7 @@ function showTileGuide() {
     'Forwarding Mailbox':'Mailbox is configured to forward inbound mail externally with little or no direct user activity. A Mail Contact or shared mailbox may be a more appropriate fit, depending on the use case.',
     'Frankenstein Suite':'F-series license stacked with enough add-ons that the combined cost exceeds an E3 (or Business Basic + Apps exceeds Business Standard) suite. Consolidating into the bundled suite may be cheaper.',
     'Intune Shelfware':'Intune entitlement is part of the user licensing but no enrolled devices were found. Either enroll the device(s), or move to a SKU without Intune.',
+    'Intune Device Reclaim':'A per-device Intune license is assigned and devices ARE enrolled, but none of them are still checking in -- either they stopped syncing or they never connected after enrollment. Consider whether the devices are still in service; retiring dead enrollments frees the per-device license and keeps the compliance picture accurate. Verify with the device owner before retiring anything.',
     'Intune Suite Overlap':'Intune Suite add-on alongside a suite that now bundles most of its components (Microsoft summer 2026 packaging update: Plan 2, Remote Help, and Advanced Analytics in M365 E3/E5 and EMS; additionally EPM, Cloud PKI, and Enterprise App Management in M365 E5). Next to M365 E5 only Microsoft Tunnel for MAM stays unique -- verify Tunnel is not deployed before removing. Next to E3/EMS the add-on still provides real unique capabilities; review actual use.',
     'License Arbitrage':'User holds an Enterprise SKU (E1, E3, Apps Enterprise) at a tenant size where the Business-family equivalent is still available (combined eligible seats under 250). Switching family may reduce per-seat cost while delivering equivalent functionality.',
     'OneDrive Kiosk Risk':'F1/F3 user is approaching the 2 GB OneDrive Kiosk ceiling. Sync stops at the limit. Upgrading the user, or migrating files to a shared SharePoint location, may prevent data loss.',

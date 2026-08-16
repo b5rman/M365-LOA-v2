@@ -17,9 +17,30 @@
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
         if ($ctx.IsDormant) { return $null }
 
-        # Suppress if Tier 1 removal already recommended
-        $tier1Removal = (-not $ctx.HasAnyActivity -and $ctx.ActiveUser)
-        if ($tier1Removal) { return $null }
+        # BF-045: this used to be
+        #     $tier1Removal = (-not $ctx.HasAnyActivity -and $ctx.ActiveUser)
+        # which was dead AND was not the check its own comment described. Dead, because
+        # UserContext's HasAnyActivity is an OR that INCLUDES UsesWeb/UsesMobile/TeamsUsesWeb/
+        # TeamsUsesMobile -- the same four flags :81-82 below requires -- so anything it caught
+        # was already dropped there. And wrong, because it never looked at $priorResults: it
+        # INFERRED a removal from activity data rather than OBSERVING one. Now it observes.
+        #
+        # Savings-aware for the dormancy family (the shared helper's own contract: a hold-blocked
+        # or admin Savings=0 card RETAINS the licence, so a Frontline downgrade is still valid),
+        # but PRESENCE-based for NO_ACTIVITY/BACKGROUND_SYNC -- the documented BF-051 exception,
+        # because OutputWriter's NoActRightsizeSave hatch REPLACES the row total, so a
+        # savings-aware defer there would render euros the row goes on to discard.
+        #
+        # Reachability, so a later reader knows which legs earn their place: :18 above already
+        # returns on ctx.IsDormant, and 040 fires ONLY when ctx.IsDormant (040:16), so
+        # DORMANT/DORMANT_ADMIN/AUTOMATION_ACCOUNT cannot co-occur with a live 080 today. They
+        # are covered anyway via the shared helper rather than hand-picking the one live tag:
+        # 030 and 050 both return on ctx.IsDormant (030:16, 050:21), so NEVER_SIGNED_IN and
+        # NO_ACTIVITY/BACKGROUND_SYNC are the legs that actually fire -- and if :18 is ever
+        # narrowed the way 081's was in PR #113, the dormancy legs become live with no edit
+        # needed here. Calling the helper (never re-inlining its loop) is the house rule.
+        if (Test-FullCostRemovalClaimed -PriorResults $priorResults) { return $null }
+        if ($priorResults -and ($priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC'))) { return $null }
 
         # Only fire for premium suites. Alias-resolved membership (deep-review DR-020e,
         # decision D1): a real audit run always has $tenant.SkuData populated (Scenario

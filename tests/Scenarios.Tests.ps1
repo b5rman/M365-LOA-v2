@@ -19998,11 +19998,15 @@ Describe 'Review 2026-07 -- category uniqueness drift guard (S6)' {
     It 'No two scenario files share a Category string unless explicitly allow-listed' {
         # Shared categories conflate Get-PrimaryCategory rollups (heatmap tile, Excel
         # pivot, SummaryXLS tabs). Allow-listed pairs share a bucket DELIBERATELY:
-        #  - 'Intune Shelfware' (225/226): categorization vs stale-device reclaim on the
-        #    same per-device Intune spend -- documented complementary pair.
         #  - 'Compliance Gap' (110/227): both are Tier-3 buy-the-missing-license findings
         #    with identical remediation semantics.
-        $allowShared = @('Intune Shelfware', 'Compliance Gap')
+        # BF-025 removed the 'Intune Shelfware' (225/226) entry. That pair was never
+        # actually complementary -- 225 means ZERO enrolled devices and 226 fires only when
+        # devices EXIST, so the shared tile subtitle ("Intune assigned, no enrolled
+        # devices") was false for every 226 row. 226 now has its own category, so this entry
+        # would go DEAD rather than red: leaving it would silently re-permit a future
+        # 225/226 collision.
+        $allowShared = @('Compliance Gap')
         $dupes = @($script:allScenarios | Group-Object Category |
             Where-Object { $_.Count -gt 1 -and $_.Name -notin $allowShared })
         $dupes | Should -BeNullOrEmpty -Because ("shared scenario categories conflate rollups: " +
@@ -31835,5 +31839,397 @@ Describe 'BF-049 drift guard -- every MdoPolicyCoverage count must exclude the f
             }
         }
         $offenders -join ' | ' | Should -BeNullOrEmpty -Because 'BuiltInProtection is Microsoft''s free automatic preset and creates no licensing dependency, so counting it overstates a customer-visible figure'
+    }
+}
+
+# ============================================================
+# BF-043 -- 040's $automationOverrideNote was computed and then discarded.
+# PR #111 created the situation and flagged it for removal on the next 040 touch.
+#
+# WHY THERE IS NO "before vs after" BEHAVIOURAL TEST: the note is unreachable BY
+# CONSTRUCTION, so no input can render it, so no behavioural assertion can tell the
+# old code from the new. Writing one that appears to would be the vacuous-guard class.
+# What IS worth pinning is the FACT the deletion rests on -- the gate relationship --
+# because if a future edit loosens $clearlyActive, the note would have become live and
+# deleting it would then have been a real content loss.
+# ============================================================
+Describe 'BF-043 -- 040 no longer computes a note it can never render' {
+    # LOCAL fixtures by design. The file's shared scenario/tenant handles are built inside
+    # OTHER Describe blocks' BeforeAll, so borrowing them passes in a full run and fails under
+    # any filtered run -- a real failure earlier in this engagement. Only the file-scoped
+    # helpers (New-BaseUserContext / New-TestTenantContext / $script:allScenarios), which live
+    # in the top-level BeforeAll, are safe to reach for here.
+    BeforeAll {
+        $script:bf043s040   = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:bf043Tenant = New-TestTenantContext
+    }
+
+    It 'BF-043: the shape that would have produced the note emits NO STALE_SIGNIN card at all' {
+        # $automationOverrideNote required NiSignatureVerdict 'Automation' AND a human Teams
+        # signal (040:263). But a human Teams signal is the FIRST disjunct of $clearlyActive
+        # (040:244), and the card is only added when -not $clearlyActive (040:271). So the
+        # exact precondition for the note is also a sufficient condition for the card to be
+        # dropped. This pins that relationship, which is the deletion's whole justification.
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 200
+        $ctx.AnnualCost = 400.00
+        $ctx.HasAnyActivity = $true
+        $ctx.NiSignatureVerdict = 'Automation'
+        $ctx.NiEvidence = 'Steady hourly traffic from a single app, no device-bound events.'
+        # The human Teams signal -- the note's second precondition.
+        $ctx.TeamsCalls = 3
+        # Every workload deliberately BELOW its bar, so the ONLY thing making this user
+        # "clearly active" is the human Teams signal itself. Without this the test would
+        # pass for the wrong reason (suppressed by volume, not by the signal).
+        $ctx.EmailSend = 1; $ctx.EmailReceive = 1   # 2 < 50
+        $ctx.TeamsTotal = 3                          # < 20
+        $ctx.ODTotal = 0; $ctx.SPTotal = 0
+        $results = Invoke-Scenarios -Scenarios @($script:bf043s040) -Context $ctx -TenantContext $script:bf043Tenant
+        ($results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count | Should -Be 0 `
+            -Because 'a human Teams signal makes the user clearly-active, so the card is never added -- which is exactly why the note it would have carried was dead code'
+        # And the reclaim must stay suppressed too -- deleting the note must not disturb the
+        # branch it lived in.
+        ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0
+    }
+
+    It 'BF-043: the STALE_SIGNIN card that DOES render is byte-identical after the deletion' {
+        # Verdict is deliberately NOT 'Automation'. Writing the first draft with 'Automation'
+        # (plus no human Teams signal) sent the fixture down 040:198's AUTOMATION_ACCOUNT
+        # branch and no STALE_SIGNIN card existed to assert on -- which incidentally proves
+        # the note was dead TWICE OVER: its condition needs a human Teams signal, and without
+        # one an Automation verdict never reaches the STALE_SIGNIN branch at all.
+        # NiEvidence is still seeded with a sentinel: it reached this card ONLY through the
+        # deleted note, so if a future edit splices it unconditionally this fails.
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 200
+        $ctx.AnnualCost = 400.00
+        $ctx.HasAnyActivity = $true
+        $ctx.NiSignatureVerdict = 'Inconclusive'
+        $ctx.NiEvidence = 'SENTINEL-NI-EVIDENCE-MUST-NOT-APPEAR'
+        $ctx.EmailSend = 10; $ctx.TeamsTotal = 5; $ctx.ODTotal = 3; $ctx.SPTotal = 2
+        # no TeamsCalls / TeamsPrivateMsg / TeamsMeetingsOrganized -> no human Teams signal
+        $results = Invoke-Scenarios -Scenarios @($script:bf043s040) -Context $ctx -TenantContext $script:bf043Tenant
+        $stale = $results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' } | Select-Object -First 1
+        $stale | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the marginal card must still fire'
+        $stale.Text | Should -Not -Match 'SENTINEL-NI-EVIDENCE-MUST-NOT-APPEAR' `
+            -Because 'NiEvidence reached this card ONLY through the deleted note, whose Automation condition is unmet here'
+        $stale.Text | Should -Not -Match 'treated as inconclusive here rather than confirmed'
+        # Pin the surrounding sentence so the deletion cannot have eaten an adjacent space or clause.
+        # The deleted note was spliced at exactly this seam (040:266, between $staleNiNote and
+        # the literal " Review whether..."). Pinning the junction catches the realistic damage
+        # -- eating the leading space, or leaving a stray -- without freezing the whole
+        # sentence, which would make every future 040 wording change fail here for no reason.
+        $stale.Text | Should -Match 'SharePoint 2\. Review whether sign-in hygiene needs attention before considering any license changes\.$'
+        $stale.Text | Should -Not -Match '  ' -Because 'a removed interpolation typically leaves a doubled space behind'
+        $stale.Savings | Should -Be 0
+        $stale.Tier | Should -Be 2
+    }
+
+    It 'BF-043 source guard: 040 no longer declares $automationOverrideNote (030 keeps its LIVE copy)' {
+        # CODE lines only. The deletion left a comment in 040 explaining why the note could
+        # never render (and warning off a repo-wide sweep) -- that prose earns its place, and a
+        # guard that banned the identifier everywhere would force the explanation to talk around
+        # its own subject. Same skip-comments idiom as the BF-049 drift guard.
+        $code040 = @(Get-Content (Join-Path $script:scenarioDir '040-Dormant.ps1') | Where-Object { $_ -notmatch '^\s*#' })
+        $code040.Count | Should -BeGreaterThan 200 -Because 'non-vacuity: a scan that read nothing would pass'
+        @($code040 | Where-Object { $_ -match '\$automationOverrideNote' }) -join ' | ' | Should -BeNullOrEmpty `
+            -Because 'the note is unreachable by construction, so any live reference to it is dead code'
+        # 030-NeverSignedIn has a variable of the SAME NAME that is genuinely live (its own
+        # branch has no $clearlyActive gate). A mechanical repo-wide sweep would delete a real
+        # customer-visible sentence, so this asserts the scope was correct.
+        $s030 = Get-Content (Join-Path $script:scenarioDir '030-NeverSignedIn.ps1') -Raw
+        $s030 | Should -Match '\$automationOverrideNote' `
+            -Because '030 uses the same name for a note that DOES render -- the deletion must not have swept it'
+    }
+}
+
+# ============================================================
+# BF-045 -- 080's $tier1Removal guard was BOTH dead and not the check its comment claimed.
+#
+#   $tier1Removal = (-not $ctx.HasAnyActivity -and $ctx.ActiveUser)   # 080:21
+#
+# (a) DEAD: UserContext.psm1's HasAnyActivity is an OR that INCLUDES UsesWeb/UsesMobile/
+#     TeamsUsesWeb/TeamsUsesMobile -- the same four flags 080:81-82 requires. So any user the
+#     guard caught was already going to be dropped by :82.
+# (b) WRONG CHECK: its comment says "Suppress if Tier 1 removal already recommended", but it
+#     never looked at $priorResults at all -- it INFERRED a removal from activity data instead
+#     of OBSERVING one.
+#
+# REACHABILITY, which decides which tags are worth checking (verified, not assumed):
+#   080:18 returns when ctx.IsDormant. 040:16 returns UNLESS ctx.IsDormant. So DORMANT /
+#   DORMANT_ADMIN / AUTOMATION_ACCOUNT can NEVER co-occur with a reachable 080 -- checking them
+#   is structurally dead TODAY. They are still covered via the shared helper (see the scenario
+#   comment for why that is deliberate rather than sloppy), but they are NOT tested here,
+#   because a test asserting a suppression that ctx.IsDormant already guarantees would pass
+#   against the unfixed code and prove nothing.
+#   030:16 and 050:21 BOTH return when ctx.IsDormant, so NEVER_SIGNED_IN / NO_ACTIVITY /
+#   BACKGROUND_SYNC coexist with a live 080 -- those are the legs under test.
+# ============================================================
+Describe 'BF-045 -- 080 observes a real removal claim instead of guessing from activity' {
+    BeforeAll {
+        $script:bf045s080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $script:bf045Tenant = New-TestTenantContext
+        function script:New-Bf045Ctx {
+            $c = New-BaseUserContext
+            $c.HasAnyActivity = $true
+            $c.UsesDesktop = $false; $c.UsesWeb = $true; $c.UsesMobile = $false
+            $c.TeamsUsesDesktop = $false; $c.TeamsUsesWeb = $true
+            $c.HasArchiveMailbox = $false
+            $c.MailboxSizeMB = 500; $c.ODStorageMB = 200
+            $c.M365App = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            return $c
+        }
+        function script:New-Bf045Rec {
+            param([string]$Tag, [decimal]$Savings, [int]$Tier)
+            $r = [Recommendation]::new()
+            $r.Tag = $Tag; $r.Category = $Tag; $r.Savings = $Savings; $r.Tier = $Tier
+            $r.Confidence = 'High'; $r.Text = 'fixture'
+            return $r
+        }
+    }
+
+    It 'BF-045 control: with no prior claim the Frontline assessment still fires (non-vacuity)' {
+        $r = & $script:bf045s080.Evaluate (New-Bf045Ctx) @{} $script:bf045Tenant
+        $rec = @($r) | Where-Object { $_.Tag -eq 'FRONTLINE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty -Because 'every suppression test below is meaningless if the baseline does not fire'
+        $rec.Savings | Should -BeGreaterThan 0
+    }
+
+    It 'BF-045: defers to a NEVER_SIGNED_IN removal that actually books money' {
+        $prior = @{ 'NEVER_SIGNED_IN' = @(New-Bf045Rec -Tag 'NEVER_SIGNED_IN' -Savings 400 -Tier 1) }
+        $r = & $script:bf045s080.Evaluate (New-Bf045Ctx) $prior $script:bf045Tenant
+        @($r) | Where-Object { $_.Tag -like 'FRONTLINE*' } | Should -BeNullOrEmpty `
+            -Because 'the seat is already claimed for full removal -- a downgrade of a licence being removed is contradictory advice'
+    }
+
+    It 'BF-045: a Savings=0 NEVER_SIGNED_IN card does NOT suppress (savings-aware, not presence-based)' {
+        # 030 emits savings-0 Review cards (e.g. the non-interactive-activity branch, PR #48).
+        # Those retain the licence, so the Frontline downgrade is still a live, valid option.
+        $prior = @{ 'NEVER_SIGNED_IN' = @(New-Bf045Rec -Tag 'NEVER_SIGNED_IN' -Savings 0 -Tier 2) }
+        $r = & $script:bf045s080.Evaluate (New-Bf045Ctx) $prior $script:bf045Tenant
+        $rec = @($r) | Where-Object { $_.Tag -eq 'FRONTLINE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty -Because 'a card that books nothing has claimed nothing'
+        $rec.Savings | Should -BeGreaterThan 0
+    }
+
+    It 'BF-045: defers to NO_ACTIVITY on PRESENCE alone (the documented BF-051 exception)' {
+        # Savings deliberately 0 here. NO_ACTIVITY/BACKGROUND_SYNC stay presence-based because
+        # OutputWriter's NoActRightsizeSave hatch REPLACES the row total -- a savings-aware
+        # defer would let this card render euros the row then discards. BF-051, closed won't-fix.
+        $prior = @{ 'NO_ACTIVITY' = @(New-Bf045Rec -Tag 'NO_ACTIVITY' -Savings 0 -Tier 1) }
+        $r = & $script:bf045s080.Evaluate (New-Bf045Ctx) $prior $script:bf045Tenant
+        @($r) | Where-Object { $_.Tag -like 'FRONTLINE*' } | Should -BeNullOrEmpty
+    }
+
+    It 'BF-045: defers to BACKGROUND_SYNC on presence alone' {
+        $prior = @{ 'BACKGROUND_SYNC' = @(New-Bf045Rec -Tag 'BACKGROUND_SYNC' -Savings 0 -Tier 1) }
+        $r = & $script:bf045s080.Evaluate (New-Bf045Ctx) $prior $script:bf045Tenant
+        @($r) | Where-Object { $_.Tag -like 'FRONTLINE*' } | Should -BeNullOrEmpty
+    }
+
+    It 'BF-045 source guard: the activity-inferred heuristic is gone and priorResults is actually read' {
+        # CODE lines only, and that is load-bearing here in BOTH directions. The replacement
+        # comment quotes the old expression verbatim (so a raw-file negative match would fail on
+        # the explanation), and it also discusses $priorResults in prose (so a raw-file POSITIVE
+        # match would pass on the comment alone, even if the guard were never wired up). Same
+        # skip-comments idiom as the BF-043 and BF-049 guards.
+        $code080 = @(Get-Content (Join-Path $script:scenarioDir '080-FrontlinePipeline.ps1') | Where-Object { $_ -notmatch '^\s*#' })
+        $code080.Count | Should -BeGreaterThan 200 -Because 'non-vacuity: a scan that read nothing would pass'
+        $joined = $code080 -join "`n"
+        $joined | Should -Not -Match '\$tier1Removal\s*=\s*\(-not \$ctx\.HasAnyActivity'
+        $joined | Should -Match 'Test-FullCostRemovalClaimed'
+        # The whole point of the finding: the file must now OBSERVE the claim, not infer it.
+        # Before this fix $priorResults appeared in 080's CODE exactly once -- the param itself.
+        @([regex]::Matches($joined, '\$priorResults')).Count | Should -BeGreaterThan 1 `
+            -Because 'before this fix the only code occurrence was the param declaration'
+    }
+}
+
+# ============================================================
+# BF-035 -- 226-IntuneDeviceStale never read $priorResults at all (its only occurrence was
+# the param declaration), so it advised reclaiming a per-device Intune licence on a seat
+# another card proposed to unlicense outright.
+#
+# THIS IS CONTRADICTORY ADVICE, NOT A DOUBLE-COUNT. OutputWriter:126 RESETS the accumulator
+# whenever any Tier-1 rec exists and :127-130 takes the MAX over Tier-1 figures, so 226's
+# Tier-2 euros are discarded on such a row either way. The money was always right; the card
+# was not. That is why the predicate is "what makes the advice void" rather than "what
+# double-books".
+#
+# WHY THE SAVINGS-AWARE HELPER AND NOT A PRESENCE CHECK: a flat removal takes the licence
+# away, so the device-reclaim advice is void -> suppress. A 050 RIGHT-SIZE leaves a cheaper
+# licence in place, INTUNE_A_D survives, and the stale device is still genuinely
+# reclaimable -> must NOT suppress. Test-AnyFullRemovalClaimed draws exactly that line via
+# the NoActRightsizeSave stamp. BF-051's presence-based rule governs double-COUNTING, which
+# cannot occur here.
+#
+# 028's DEVICE_ACCOUNT co-fire is deliberate (226:20-24) and must SURVIVE this change.
+# ============================================================
+Describe 'BF-035 -- 226 defers to a full-cost removal but keeps its deliberate co-fire' {
+    BeforeAll {
+        $script:bf035s226 = $script:allScenarios | Where-Object { $_.Tag -eq 'INTUNE_DEVICE_STALE' }
+        function script:New-Bf035Tenant {
+            $t = New-TestTenantContext
+            $t.ManagedDevicesLoaded = $true
+            return $t
+        }
+        function script:New-Bf035Ctx {
+            $c = New-BaseUserContext
+            # INTUNE_A_D plus a productivity suite: this is the shape 028-DeviceAccount does
+            # NOT suppress (it requires EVERY SkuList entry to be device-class), which is
+            # exactly why the contradictory co-fire is reachable in a real run.
+            $c.SkuList = @('INTUNE_A_D', 'SPE_E3')
+            $c.ManagedDeviceCount = 2
+            $c.ManagedDeviceStaleCount = 2
+            $c.ManagedDeviceNeverSyncedCount = 0
+            # Real Kind=Utc [datetime]s, not strings: 226:80 does
+            # [datetime]::UtcNow - $ctx.ManagedDeviceOldestSync, and a string operand raises
+            # "Multiple ambiguous overloads found for op_Subtraction" -- which surfaces as
+            # "the scenario didn't fire", not as an error, if routed through Invoke-Scenarios.
+            $c.ManagedDeviceOldestSync = [datetime]::UtcNow.AddDays(-200)
+            $c.ManagedDeviceNewestSync = [datetime]::UtcNow.AddDays(-200)
+            return $c
+        }
+        function script:New-Bf035Rec {
+            param([string]$Tag, [decimal]$Savings, [int]$Tier, [hashtable]$Meta = $null)
+            $r = [Recommendation]::new()
+            $r.Tag = $Tag; $r.Category = $Tag; $r.Savings = $Savings; $r.Tier = $Tier
+            $r.Confidence = 'High'; $r.Text = 'fixture'
+            if ($Meta) { $r.Metadata = $Meta }
+            return $r
+        }
+    }
+
+    It 'BF-035 control: with no prior claim the stale-device reclaim still fires (non-vacuity)' {
+        $r = & $script:bf035s226.Evaluate (New-Bf035Ctx) @{} (New-Bf035Tenant)
+        $rec = @($r) | Where-Object { $_.Tag -eq 'INTUNE_DEVICE_STALE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty -Because 'every suppression assertion below is vacuous if the baseline never fires'
+        $rec.Savings | Should -BeGreaterThan 0
+    }
+
+    It 'BF-035: defers when a DORMANT card has already claimed the whole seat' {
+        $prior = @{ 'DORMANT' = @(New-Bf035Rec -Tag 'DORMANT' -Savings 400 -Tier 1) }
+        $r = & $script:bf035s226.Evaluate (New-Bf035Ctx) $prior (New-Bf035Tenant)
+        @($r) | Should -BeNullOrEmpty -Because 'reclaiming a device licence on a seat being unlicensed entirely is advice the same report contradicts'
+    }
+
+    It 'BF-035: defers on a 050 FLAT removal (NO_ACTIVITY without the right-size stamp)' {
+        $prior = @{ 'NO_ACTIVITY' = @(New-Bf035Rec -Tag 'NO_ACTIVITY' -Savings 400 -Tier 1) }
+        $r = & $script:bf035s226.Evaluate (New-Bf035Ctx) $prior (New-Bf035Tenant)
+        @($r) | Should -BeNullOrEmpty
+    }
+
+    It 'BF-035: does NOT defer on a 050 RIGHT-SIZE -- the seat keeps a licence and the device is still reclaimable' {
+        # NoActRightsizeSave is 050's sanctioned stamp meaning "this seat keeps a cheaper
+        # licence". INTUNE_A_D is untouched by that downgrade, so the stale device remains a
+        # real, separately-actionable reclaim. This is the case a blanket presence-based
+        # suppression would silently delete.
+        $prior = @{ 'NO_ACTIVITY' = @(New-Bf035Rec -Tag 'NO_ACTIVITY' -Savings 300 -Tier 1 -Meta @{ NoActRightsizeSave = 300 }) }
+        $r = & $script:bf035s226.Evaluate (New-Bf035Ctx) $prior (New-Bf035Tenant)
+        $rec = @($r) | Where-Object { $_.Tag -eq 'INTUNE_DEVICE_STALE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty -Because 'a right-size keeps the seat licensed, so the per-device Intune question stays live'
+        $rec.Savings | Should -BeGreaterThan 0
+    }
+
+    It 'BF-035: a Savings=0 dormancy card does NOT suppress (savings-aware, not presence-based)' {
+        # 040 emits AUTOMATION_ACCOUNT / base-DORMANT at Savings=0 for admins. Nothing is
+        # being removed there, so the reclaim stands.
+        $prior = @{ 'AUTOMATION_ACCOUNT' = @(New-Bf035Rec -Tag 'AUTOMATION_ACCOUNT' -Savings 0 -Tier 2) }
+        $r = & $script:bf035s226.Evaluate (New-Bf035Ctx) $prior (New-Bf035Tenant)
+        @($r) | Where-Object { $_.Tag -eq 'INTUNE_DEVICE_STALE' } | Should -Not -BeNullOrEmpty
+    }
+
+    It 'BF-035 REGRESSION: the deliberate DEVICE_ACCOUNT co-fire survives' {
+        # 226:20-24 rejects a DEVICE_ACCOUNT dedupe in-file: 028 is Savings=0 categorization,
+        # 226 is the Savings>0 reclaim, and the customer is meant to see both. A mechanical
+        # "add the standard suppression list" edit would delete a designed finding.
+        $prior = @{ 'DEVICE_ACCOUNT' = @(New-Bf035Rec -Tag 'DEVICE_ACCOUNT' -Savings 0 -Tier 2) }
+        $r = & $script:bf035s226.Evaluate (New-Bf035Ctx) $prior (New-Bf035Tenant)
+        $rec = @($r) | Where-Object { $_.Tag -eq 'INTUNE_DEVICE_STALE' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty -Because '226:20-24 documents this co-fire as intentional and complementary'
+        $rec.Savings | Should -BeGreaterThan 0
+    }
+
+    It 'BF-035: the guard covers the NEVER_SYNCED branch too, not just the stale one' {
+        # 226 has THREE emitting branches across TWO tags, so a guard placed inside one branch
+        # would leave the others live. This proves it sits above the branch selection.
+        $ctx = New-Bf035Ctx
+        $ctx.ManagedDeviceStaleCount = 0
+        $ctx.ManagedDeviceNeverSyncedCount = 2
+        $prior = @{ 'DORMANT' = @(New-Bf035Rec -Tag 'DORMANT' -Savings 400 -Tier 1) }
+        @(& $script:bf035s226.Evaluate $ctx $prior (New-Bf035Tenant)) | Should -BeNullOrEmpty
+        # Control: without the prior claim this same fixture DOES produce the never-synced card.
+        $bare = @(& $script:bf035s226.Evaluate $ctx @{} (New-Bf035Tenant)) | Where-Object { $_.Tag -eq 'INTUNE_DEVICE_NEVER_SYNCED' }
+        $bare | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the never-synced branch must be reachable for the suppression to mean anything'
+    }
+}
+
+# ============================================================
+# BF-025 -- 226-IntuneDeviceStale booked under 'Intune Shelfware', which is 225's category
+# and means "Intune assigned, NO enrolled devices". 226 fires only when devices EXIST
+# (:56, ManagedDeviceCount -le 0 returns null), so the heatmap tile subtitle and Assessment
+# Guide entry a 226 row rendered under stated the opposite of its own card text.
+#
+# WHY THIS TEST EXISTS AT ALL: the two SummaryEngine tests that cover the money row build
+# their rows BY HAND with -Category '<literal>'. Rename the scenario and leave
+# SummaryEngine's catSavings term pointing at the dead string and those tests still pass --
+# the suite structurally cannot see a half-done rename. This closes that hole by deriving
+# the category from the SCENARIO ITSELF and asserting the exec row consumes that same value.
+# ============================================================
+Describe 'BF-025 -- 226 books under its own category, and the exec row follows it' {
+    BeforeAll {
+        $script:bf025s226 = $script:allScenarios | Where-Object { $_.Tag -eq 'INTUNE_DEVICE_STALE' }
+        $script:bf025s225 = $script:allScenarios | Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' }
+    }
+
+    It 'BF-025: 225 and 226 no longer share a category, and 226 is not labelled with the zero-device one' {
+        $script:bf025s226 | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the scenario must be loaded'
+        $script:bf025s225 | Should -Not -BeNullOrEmpty
+        $script:bf025s226.Category | Should -Not -Be $script:bf025s225.Category `
+            -Because '225 means ZERO enrolled devices and 226 fires only when devices exist -- opposite populations'
+        $script:bf025s226.Category | Should -Not -Be 'Intune Shelfware'
+        # 225 must KEEP the old category: its tile subtitle and guide entry are correct for it.
+        $script:bf025s225.Category | Should -Be 'Intune Shelfware'
+    }
+
+    It 'BF-025: every rec 226 emits carries the scenario category (no branch left on the old string)' {
+        # 226 sets Category explicitly in all three emitting branches, so ScenarioEngine's
+        # "fill if empty" fallback never runs -- a missed branch would keep the old value
+        # silently rather than inheriting the new one.
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $mk = {
+            param([int]$Stale, [int]$Never)
+            $c = New-BaseUserContext
+            $c.SkuList = @('INTUNE_A_D', 'SPE_E3')
+            $c.ManagedDeviceCount = 2
+            $c.ManagedDeviceStaleCount = $Stale
+            $c.ManagedDeviceNeverSyncedCount = $Never
+            $c.ManagedDeviceOldestSync = [datetime]::UtcNow.AddDays(-200)
+            $c.ManagedDeviceNewestSync = [datetime]::UtcNow.AddDays(-200)
+            return $c
+        }
+        # all-stale, all-never-synced, and the mixed-unhealthy branch
+        foreach ($shape in @(@(2, 0), @(0, 2), @(1, 1))) {
+            $recs = @(& $script:bf025s226.Evaluate (& $mk $shape[0] $shape[1]) @{} $tenant)
+            $recs.Count | Should -BeGreaterThan 0 -Because "non-vacuity: shape stale=$($shape[0]) never=$($shape[1]) must emit"
+            foreach ($r in $recs) {
+                $r.Category | Should -Be $script:bf025s226.Category `
+                    -Because 'a branch still setting the old category would render under a tile describing the opposite population'
+            }
+        }
+    }
+
+    It 'BF-025 lockstep: both dashboards carry a guide entry for the new category, and keep 225 s' {
+        # GuideCoverage enforces this generally, but pin the specific pair here so the intent
+        # -- ADD for 226, KEEP for 225 -- is legible at the point of change.
+        $hm = Get-Content (Join-Path $script:scenarioDir '..\M365-Heatmap.ps1') -Raw
+        $hm.Length | Should -BeGreaterThan 10000 -Because 'non-vacuity: a scan that read nothing would pass'
+        $cat226 = $script:bf025s226.Category
+        $hm | Should -Match ([regex]::Escape("'$cat226'")) -Because 'a category with no tile subtitle / guide entry renders as an unexplained tile'
+        $hm | Should -Match "'Intune Shelfware'" -Because '225 still emits the old category -- its entries must NOT be removed'
     }
 }
