@@ -30789,9 +30789,15 @@ Describe 'Batch A -- price guards and MDO policy counts' {
         $a.Text    | Should -Be $b.Text
     }
 
-    It 'BF-036 (227): an unpriced Intune DEVICE sku must not be quoted at the USER price under a "(Device)" label' {
-        # The device SKU IS priced today, so this asserts the guard's shape via an injected
-        # catalogue: strip the device row and confirm no device figure is invented.
+    It 'BF-036 (227): with the device row PRESENT, the user and device figures stay distinct (PRICED shape only -- the unpriced guard is covered by the source test below, not here)' {
+        # HONEST SCOPE (cubic PR #155). An earlier version of this comment claimed the test
+        # injected a catalogue with the device row stripped. It does not: it runs against the
+        # stock fixture where INTUNE_A_D IS priced, so the unpriced branch is never reached and
+        # even the reverted user-price fallback would still print a device figure. This test
+        # therefore only proves the PRICED shape keeps two distinct figures. Regression
+        # protection for the unpriced case comes entirely from the source guard below, which is
+        # mutation-verified. Writing a comment describing an approach I then did not implement
+        # is the same class as a vacuous guard -- it makes a reader believe coverage exists.
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('STANDARDPACK')
         $ctx.ManagedDeviceCount = 2

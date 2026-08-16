@@ -300,7 +300,11 @@
                             # user has not had time to organize one. Same hedge as
                             # COPILOT_RECLAIM above: keep the card so the Teams Premium spend
                             # stays visible, but claim nothing.
-                            $rec.Text = "Has both Teams Premium$tpMoYr and Microsoft 365 Copilot, which natively includes Teams Intelligent Recap. No meetings have been organized yet.$onboardingWatchNote"
+                            # cubic PR #155: this branch runs BEFORE the unpriced branch below, so an onboarding
+                            # account holding an unpriced Teams Premium spelling got a card with no price
+                            # AND no explanation of why. $tpNoPriceNote is empty when priced, so the
+                            # priced wording is byte-identical.
+                            $rec.Text = "Has both Teams Premium$tpMoYr and Microsoft 365 Copilot, which natively includes Teams Intelligent Recap. No meetings have been organized yet.$tpNoPriceNote$onboardingWatchNote"
                             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                         } elseif (-not $tpPriced) {
                             # Same finding, no figure. Keeping the card visible matters: the
