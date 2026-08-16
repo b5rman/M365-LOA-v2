@@ -648,7 +648,7 @@ appears for more.
   This is the population frontline licensing is designed for, and an equivalent assessment was
   already treating it this way.
 
-- **Test coverage**: 3,859 -> 3,885 Pester tests.
+- **Test coverage**: 3,859 -> 3,888 Pester tests.
 
 ### v0.9.116 -- A tile that described the opposite of its own contents, and advice that contradicted the same report
 

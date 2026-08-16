@@ -32769,3 +32769,63 @@ Describe 'Batch C+ review MEDIUM-2 -- 040 SHARED_MBX_CANDIDATE and 080 FRONTLINE
         $s040 | Should -Match 'if \(\$hasHumanTeamsSignal\) \{ \$hasInteractiveActivity = \$true \}'
     }
 }
+
+# ============================================================
+# cubic PR #157 (P3) -- valid, and it is the same class as the rest of this PR.
+#
+# BF-048's 125 change demoted Confidence to 'Review' when a human Teams signal contradicts the
+# inactivity evidence, but $activityClause (125:167) stayed gated on $ctx.HasAnyActivity ALONE.
+# So a meetings-only guest got "The license may be a candidate for removal." at Review
+# confidence, still booking full AnnualCost at Tier 1, with NO stated reason for the review --
+# a verdict whose cause the card withholds.
+#
+# $activityParts (125:153-157) had the same gap: it lists Email/Teams/OneDrive/SharePoint
+# totals, and TeamsMeetingsOrganized is in none of them (it is not a TeamsTotal summand), so
+# even once the clause renders it would have had nothing to name.
+# ============================================================
+Describe 'cubic #157 -- a guest Review verdict always states its cause' {
+    BeforeAll {
+        $script:c157s125 = $script:allScenarios | Where-Object { $_.Tag -eq 'GUEST_REVIEW' }
+        $script:c157Tenant = New-TestTenantContext
+        function script:New-C157Ctx {
+            param([int]$Organized = 0, [int]$Email = 0)
+            $c = New-BaseUserContext
+            $c.IsGuest = $true
+            $c.SkuList = @('SPE_E3')
+            $c.AnnualCost = 300.00
+            $c.HasAnyActivity = ($Email -gt 0)
+            $c.EmailTotal = $Email
+            $c.TeamsMeetingsOrganized = $Organized
+            return $c
+        }
+    }
+
+    It 'cubic #157: a meetings-only guest is told WHY the removal is only a review' {
+        $rec = @(Invoke-Scenarios -Scenarios @($script:c157s125) -Context (New-C157Ctx -Organized 8) -TenantContext $script:c157Tenant) |
+            Where-Object { $_.Tag -eq 'GUEST_REVIEW' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review' -Because 'BF-048 demoted it; that part already worked'
+        # The half cubic caught: the verdict had no stated cause.
+        $rec.Text | Should -Match 'review what that access is used for before treating the license as removable' `
+            -Because 'a Review verdict that gives the reader no reason is the same withheld-evidence defect this PR fixes'
+        $rec.Text | Should -Match '8 Teams meetings organized' `
+            -Because 'the evidence list must name the signal that caused the demotion'
+    }
+
+    It 'cubic #157 control: a genuinely inactive guest keeps High and states no false activity' {
+        $rec = @(Invoke-Scenarios -Scenarios @($script:c157s125) -Context (New-C157Ctx) -TenantContext $script:c157Tenant) |
+            Where-Object { $_.Tag -eq 'GUEST_REVIEW' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the confident path must still exist'
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Not -Match 'shows activity in the period' -Because 'there is none to report'
+    }
+
+    It 'cubic #157 regression: the ordinary activity path is unchanged' {
+        $rec = @(Invoke-Scenarios -Scenarios @($script:c157s125) -Context (New-C157Ctx -Email 40) -TenantContext $script:c157Tenant) |
+            Where-Object { $_.Tag -eq 'GUEST_REVIEW' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match '40 email actions'
+        $rec.Text | Should -Match 'shows activity in the period'
+    }
+}
