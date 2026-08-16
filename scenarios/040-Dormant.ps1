@@ -256,14 +256,18 @@
                 $staleNiNote = if ($ctx.LastNonInteractiveSignIn -and $ctx.LastNonInteractiveSignIn -ne '') {
                     " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago) -- background token refreshes keep this account working."
                 } else { "" }
-                # The NI log itself read as automation (steady traffic, one app, no device),
-                # but this account also shows direct evidence of live human interaction --
-                # name both so the reader sees why the automation reading is not being
-                # asserted here despite the same evidence that flags it elsewhere.
-                $automationOverrideNote = if ($ctx.NiSignatureVerdict -eq 'Automation' -and $hasHumanTeamsSignal) {
-                    "$($ctx.NiEvidence) However, this account also shows real Teams calls, private chats, or organized meetings in the selected M365 reporting period -- evidence of human use -- so the automation pattern is treated as inconclusive here rather than confirmed."
-                } else { "" }
-                $rec.Text       = "No interactive sign-in for $daysSinceSignIn days, however M365 workload activity was detected in the last $rpDays days$activityStr.$wlSummary$staleNiNote$automationOverrideNote Review whether sign-in hygiene needs attention before considering any license changes."
+                # BF-043: an $automationOverrideNote used to be built here, for the case where
+                # the NI log read as automation but the account also showed a human Teams signal.
+                # It could never render. Its condition required $hasHumanTeamsSignal, which is the
+                # FIRST disjunct of $clearlyActive (:244), and :271 adds this rec only when
+                # -not $clearlyActive -- so the exact input that filled the note also guaranteed
+                # the card was discarded. (Dead twice over, in fact: :198 routes an Automation
+                # verdict WITHOUT a human Teams signal to AUTOMATION_ACCOUNT, so this branch is
+                # only reachable with that signal present.) PR #111 created the situation and
+                # flagged it for removal on the next 040 touch; deleting it changes no output.
+                # NOTE: 030-NeverSignedIn.ps1 has a LIVE variable of the same name -- its branch
+                # has no $clearlyActive gate and its text IS pinned by a test. Never sweep both.
+                $rec.Text       = "No interactive sign-in for $daysSinceSignIn days, however M365 workload activity was detected in the last $rpDays days$activityStr.$wlSummary$staleNiNote Review whether sign-in hygiene needs attention before considering any license changes."
                 $rec.Savings    = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier       = 2
