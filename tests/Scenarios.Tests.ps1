@@ -32233,3 +32233,145 @@ Describe 'BF-025 -- 226 books under its own category, and the exec row follows i
         $hm | Should -Match "'Intune Shelfware'" -Because '225 still emits the old category -- its entries must NOT be removed'
     }
 }
+
+# ============================================================
+# BF-019 -- 265's email gate is `EmailTotal -gt 0` only. By design EmailTotal is
+# Send + Receive and deliberately EXCLUDES Read Count, so a mailbox that was actively
+# READ during the window (reads > 0, sends/receives 0) passed the gate.
+#
+# Two things then went wrong at once, which is why this is not merely a wording nit:
+#   1. the card ASSERTS "shows zero email activity" -- false for that user; and
+#   2. the target it proposes, Microsoft 365 F1, is CALENDAR-ONLY, so acting on it takes
+#      the mailbox away from someone demonstrably reading mail.
+# Identical class to the RC6 fix already applied to 275-StandaloneExoShelfware.
+# ============================================================
+Describe 'BF-019 -- 265 does not call a read-only mailbox "zero email activity"' {
+    BeforeAll {
+        $script:bf019s265 = $script:allScenarios | Where-Object { $_.Tag -eq 'F3_TO_F1' }
+        $script:bf019Tenant = New-TestTenantContext
+        function script:New-Bf019Ctx {
+            $c = New-BaseUserContext
+            $c.SkuList = @('DESKLESSPACK')
+            $c.EmailTotal = 0
+            $c.ODTotal = 0
+            $c.ODStorageMB = 10
+            $c.MailboxSizeMB = 10
+            return $c
+        }
+    }
+
+    It 'BF-019 control: a genuinely idle F3 mailbox still gets the downgrade (non-vacuity)' {
+        $ctx = New-Bf019Ctx
+        $ctx.EmailRead = 0
+        $rec = @(Invoke-Scenarios -Scenarios @($script:bf019s265) -Context $ctx -TenantContext $script:bf019Tenant) |
+            Where-Object { $_.Tag -eq 'F3_TO_F1' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty -Because 'the suppression test below proves nothing if the baseline never fires'
+        $rec.Text | Should -Match 'zero email activity' -Because 'the claim is legitimate for a truly idle mailbox'
+    }
+
+    It 'BF-019: a mailbox with reads but no sends/receives is NOT offered calendar-only F1' {
+        # EmailTotal stays 0 (Send + Receive), EmailRead is the only signal -- exactly the
+        # shape the old gate let through.
+        $ctx = New-Bf019Ctx
+        $ctx.EmailRead = 40
+        $results = @(Invoke-Scenarios -Scenarios @($script:bf019s265) -Context $ctx -TenantContext $script:bf019Tenant)
+        @($results | Where-Object { $_.Tag -eq 'F3_TO_F1' }) | Should -BeNullOrEmpty `
+            -Because 'M365 F1 is calendar-only, so acting on this card removes the mailbox of someone actively reading mail'
+    }
+
+    It 'BF-019: the false "zero email activity" sentence can never render for a reader' {
+        # Belt-and-braces on the CLAIM itself rather than only on the tag, so a future branch
+        # that keeps the finding but reuses the wording still fails.
+        $ctx = New-Bf019Ctx
+        $ctx.EmailRead = 1
+        $results = @(Invoke-Scenarios -Scenarios @($script:bf019s265) -Context $ctx -TenantContext $script:bf019Tenant)
+        foreach ($r in $results) {
+            $r.Text | Should -Not -Match 'zero email activity' `
+                -Because 'one recorded read is enough to make the claim untrue'
+        }
+    }
+}
+
+# ============================================================
+# BF-032 -- 271's 14-day grace period ran ONLY inside a successful date parse, so it failed
+# OPEN twice: an EMPTY LastLicenseChange skipped the outer `if` entirely, and an UNPARSEABLE
+# one skipped the inner block. Either way a licence assigned yesterday was assessed as though
+# the grace window had passed.
+#
+# WHAT THE HARM ACTUALLY IS (checked, because the tracker note and my own plan both overstated
+# it): rec.Savings is 0 on every path, so no booked figure moves. But the co-held-Basic branch
+# renders "Removing the desktop-bearing seat(s) would free EUR X/yr" in PROSE -- so a day-one
+# hire's admin is told they can free money by removing a licence assigned last week. That is a
+# false CLAIM, which is this batch's class.
+#
+# The field is normally populated (UserContext fills it from
+# licenseAssignmentStates.lastUpdatedDateTime), so the unknown state is an exception rather
+# than the norm -- which is why the fix HEDGES (keep the finding, name the unknown, demote
+# confidence) instead of suppressing, matching the repo's RC2 unmeasured-data idiom.
+# ============================================================
+Describe 'BF-032 -- 271 does not apply the grace window it could not measure' {
+    BeforeAll {
+        $script:bf032s271 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' }
+        $script:bf032Tenant = New-TestTenantContext
+        function script:New-Bf032Ctx {
+            param($LicChange)
+            $c = New-BaseUserContext
+            $c.SkuList = @('SPE_E3')
+            $c.ActivatedPlatforms = ''
+            $c.LastSignIn = ([datetime]::UtcNow.AddDays(-3)).ToString('o')
+            $c.IsDormant = $false
+            $c.LastLicenseChange = $LicChange
+            return $c
+        }
+    }
+
+    It 'BF-032 control: a long-assigned licence still fires, with the age stated (non-vacuity)' {
+        $ctx = New-Bf032Ctx ([datetime]::UtcNow.AddDays(-90).ToString('o'))
+        $rec = @(Invoke-Scenarios -Scenarios @($script:bf032s271) -Context $ctx -TenantContext $script:bf032Tenant) |
+            Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty -Because 'every assertion below is vacuous if the baseline never fires'
+        $rec.Text | Should -Match 'License was last changed 90 days ago'
+        $rec.Confidence | Should -Be 'Medium' -Because 'a measured, long-past assignment is the confident path'
+    }
+
+    It 'BF-032 regression: a licence assigned 5 days ago is still suppressed outright' {
+        $ctx = New-Bf032Ctx ([datetime]::UtcNow.AddDays(-5).ToString('o'))
+        @(Invoke-Scenarios -Scenarios @($script:bf032s271) -Context $ctx -TenantContext $script:bf032Tenant) |
+            Should -BeNullOrEmpty -Because 'the 14-day grace must keep working exactly as before when the date IS readable'
+    }
+
+    It 'BF-032: an EMPTY LastLicenseChange is hedged, not treated as past the grace window' {
+        $ctx = New-Bf032Ctx ''
+        $rec = @(Invoke-Scenarios -Scenarios @($script:bf032s271) -Context $ctx -TenantContext $script:bf032Tenant) |
+            Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty -Because 'the finding is still real -- only its actionability is unknown'
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'how recently the license was assigned could not be determined'
+        $rec.Text | Should -Not -Match 'License was last changed' -Because 'no age was measured, so none may be stated'
+    }
+
+    It 'BF-032: an UNPARSEABLE LastLicenseChange is hedged the same way' {
+        # The second fail-open path: the outer guard passes (non-empty) but TryParse fails, so
+        # the grace check was skipped just as silently.
+        $ctx = New-Bf032Ctx 'not-a-date'
+        $rec = @(Invoke-Scenarios -Scenarios @($script:bf032s271) -Context $ctx -TenantContext $script:bf032Tenant) |
+            Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'how recently the license was assigned could not be determined'
+    }
+
+    It 'BF-032: an unmeasured assignment age never renders the freed-cost figure' {
+        # This is the concrete harm: the co-held-Basic branch quotes "would free EUR X/yr".
+        # Telling an admin to free money on a licence that may have been assigned yesterday is
+        # the false claim; the euro symbol must not appear on an unmeasured-age card.
+        $ctx = New-Bf032Ctx ''
+        $ctx.SkuList = @('SPE_E3', 'O365_BUSINESS_ESSENTIALS')   # co-held Basic -> the quoting branch
+        $recs = @(Invoke-Scenarios -Scenarios @($script:bf032s271) -Context $ctx -TenantContext $script:bf032Tenant)
+        foreach ($r in ($recs | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' })) {
+            $r.Text | Should -Not -Match 'would free' `
+                -Because 'a removal figure must not be quoted while the assignment age is unknown'
+            $r.Savings | Should -Be 0
+        }
+    }
+}

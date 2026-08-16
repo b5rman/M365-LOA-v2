@@ -56,8 +56,16 @@
             $priorResults.ContainsKey('FRONTLINE') -or $priorResults.ContainsKey('FRONTLINE_RESCUE') -or
             $priorResults.ContainsKey('FRONTLINE_BLOCKED')) { return $null }
 
-        # Check how long ago the license was assigned (if available from LastLicenseChange)
+        # Check how long ago the license was assigned (if available from LastLicenseChange).
+        # BF-032: this used to fail OPEN in two places -- an EMPTY LastLicenseChange skipped the
+        # outer `if` entirely, and an UNPARSEABLE one skipped the inner block -- so in both cases
+        # the 14-day grace check simply never ran and a licence assigned yesterday was assessed
+        # as though the window had passed. $naAgeUnknown makes the unmeasured state explicit so
+        # the card can hedge instead of asserting. The field is normally populated (UserContext
+        # fills it from licenseAssignmentStates.lastUpdatedDateTime), so this is an exception
+        # path, which is why it hedges rather than suppressing the finding outright.
         $licenseAge = ""
+        $naAgeUnknown = $true
         if ($ctx.LastLicenseChange -and $ctx.LastLicenseChange -ne '') {
             # InvariantCulture/RoundtripKind + UtcNow (matches UserContext sign-in parsing):
             # a culture-sensitive Parse against local Get-Date can misread the ISO date and
@@ -67,8 +75,15 @@
                 $daysAgo = [int]([datetime]::UtcNow - $changeDate).TotalDays
                 if ($daysAgo -lt 14) { return $null }  # Recently assigned, give them time
                 $licenseAge = " License was last changed $daysAgo days ago."
+                $naAgeUnknown = $false
             }
         }
+        # Sentence is capitalised on purpose: both dashboards split prose into bullets on
+        # sentence boundaries, so a lowercase-initial sentence is silently glued onto the
+        # previous bullet (the PR #107 class).
+        $naAgeUnknownNote = if ($naAgeUnknown) {
+            " Note: how recently the license was assigned could not be determined for this account, so the 14-day settling-in period normally applied to a new assignment could not be checked -- confirm this is not a recent hire before acting."
+        } else { "" }
 
         # Trade-off list keyed to the recommended target (E1 or Business Basic).
         # Earlier versions of this list compared against F-series limits (2 GB mailbox,
@@ -153,7 +168,12 @@
         [decimal]$naAppsMonthly = 0
         foreach ($naAppSku in $naMatchedAppsSkus) { $naAppsMonthly += Get-SkuMonthlyPrice $naAppSku }
         $naAppsAnnual = [math]::Round($naAppsMonthly * 12, 2)
-        $naFreedCostNote = if ($naAppsMonthly -gt 0) {
+        # BF-032: the price guard is joined by an assignment-age guard. This sentence is the one
+        # place this scenario quotes a euro figure (rec.Savings is 0 on every path), and quoting
+        # a removal figure for a seat that may have been assigned yesterday is exactly the false
+        # claim the grace window exists to prevent -- so when the age is unmeasured the figure is
+        # withheld rather than hedged in place.
+        $naFreedCostNote = if ($naAppsMonthly -gt 0 -and -not $naAgeUnknown) {
             " Removing the desktop-bearing seat$(if ($naMatchedAppsSkus.Count -gt 1) { 's' }) would free $([char]0x20AC)$([math]::Round($naAppsAnnual, 2).ToString('N2'))/yr, and no new Basic purchase is needed since one is already assigned."
         } else { "" }
 
@@ -213,9 +233,11 @@
         $rec = [Recommendation]::new()
         $rec.Tag        = 'NEVER_ACTIVATED'
         $rec.Category   = 'Never Activated'
-        $rec.Text       = "No desktop Office activations on any tracked platform.$webMobileStatement$licenseAge$closingText"
+        $rec.Text       = "No desktop Office activations on any tracked platform.$webMobileStatement$licenseAge$naAgeUnknownNote$closingText"
         $rec.Savings    = 0
-        $rec.Confidence = 'Medium'
+        # BF-032: an unmeasured assignment age is an evidence gap, which is what Confidence
+        # measures in this repo -- the finding may simply be premature.
+        $rec.Confidence = if ($naAgeUnknown) { 'Review' } else { 'Medium' }
         $rec.Tier       = 2
         # cubic r4 P2 (conf 10): a co-held Basic seat is an overlap a human must resolve --
         # set AFTER the base Confidence assignment so it overrides only on this path.

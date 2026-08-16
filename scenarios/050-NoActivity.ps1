@@ -59,12 +59,26 @@
         if ((Test-IdentityOnlyLicenseStack -SkuList $ctx.SkuList -FreeSkuSet $freeSkuSet) -or
             (@($ctx.SkuList | Where-Object { -not $freeSkuSet.Contains($_) }).Count -eq 0)) { return $null }
 
+        # BF-048: ctx.HasAnyActivity is an OR over EmailTotal/TeamsTotal/ODTotal/SPTotal plus the
+        # device-usage flags, and TeamsMeetingsOrganized is NOT one of TeamsTotal's summands
+        # (UserContext.psm1:193). So an account whose only activity is ORGANIZING Teams meetings
+        # reads as completely idle here -- and this single gate feeds seven separate rendered
+        # assertions below ("No M365 workload activity detected in report period"), on a Tier-1
+        # scenario booking full AnnualCost at up to High confidence. 040-Dormant already guards
+        # this way; this file had no such check anywhere.
+        $hasHumanTeams050 = Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized
+
         # Check for any workload activity
-        if ($ctx.HasAnyActivity) {
+        if ($ctx.HasAnyActivity -or $hasHumanTeams050) {
             # -- Passive OneDrive Sync detection ("Ghost in the Machine") --
             # Sync client on abandoned device syncs in background - user looks "active" but isn't
+            # BF-048: the human-Teams exclusion is load-bearing HERE too, not only on the gate
+            # above. TeamsTotal excludes organized meetings, so without it a meeting organizer
+            # who also has a syncing OneDrive would satisfy every clause and be reported as an
+            # abandoned device -- swapping one false claim for another.
             $isPassiveSyncOnly = ($ctx.ODSynced -gt 0 -and $ctx.ODViewed -eq 0 -and $ctx.ODShared -eq 0 -and
                 $ctx.EmailTotal -eq 0 -and $ctx.TeamsTotal -eq 0 -and $ctx.SPViewed -eq 0 -and
+                -not $hasHumanTeams050 -and
                 -not $ctx.UsesDesktop -and -not $ctx.UsesWeb -and -not $ctx.UsesMobile)
             if ($isPassiveSyncOnly -and $ctx.AnnualCost -gt 0 -and $ctx.ActiveUser) {
                 # BF-006: the flat-removal branch below already calls Get-HoldDisclosure --

@@ -21,8 +21,14 @@
         } | Select-Object -First 1
         if (-not $userF3) { return $null }
 
-        # Zero email activity
-        if ($ctx.EmailTotal -gt 0) { return $null }
+        # Zero email activity.
+        # BF-019: EmailTotal is Send + Receive and deliberately EXCLUDES Read Count, so this
+        # gate alone let a mailbox that was actively READ during the window through -- and the
+        # card below then asserts "shows zero email activity" while proposing Microsoft 365 F1,
+        # which is CALENDAR-ONLY. Acting on it would remove the mailbox of someone demonstrably
+        # reading mail, justified by a claim that is false for them. Same class as the RC6 fix
+        # already applied to 275-StandaloneExoShelfware.
+        if ($ctx.EmailTotal -gt 0 -or $ctx.EmailRead -gt 0) { return $null }
 
         # Zero OneDrive activity
         if ($ctx.ODTotal -gt 0) { return $null }
