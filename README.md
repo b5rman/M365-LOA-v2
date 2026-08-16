@@ -617,7 +617,40 @@ App registration\
 
 ## Version
 
-Current: **v0.9.113**
+Current: **v0.9.114**
+
+### v0.9.114 -- Consolidation and downgrade options now name the right edition, and stop where a mailbox is on hold
+
+The previous release made four assessments recognise every edition of a licence. This one fixes
+the other half of the same problem in four more places: recognising the edition a customer holds
+is only useful if the replacement offered back matches it.
+
+- **The bundle-consolidation review** (Office 365 E5 + EMS + Windows into one suite) always
+  proposed the standard Microsoft 365 E5, whichever edition was held. A customer on the EEA
+  no-Teams edition was quietly offered a suite that bundles Teams back in, and the saving was
+  understated because it was measured against the dearer product. It now proposes the matching
+  edition, including for the "without Audio Conferencing" variant, and says which position is
+  preserved.
+- **The E3-to-Business-Premium review** only recognised one spelling of Microsoft 365 E3, so
+  holders of the modern and EEA editions were never assessed at all. It now recognises the whole
+  family and proposes the Business Premium edition that matches.
+- **The Purview review** suggested some EEA customers move to an *unattended automation* licence
+  -- a product intended for scripted processes, not people. It also treated two Microsoft 365 E5
+  editions as though they were Office 365, roughly doubling the figure quoted alongside them.
+  Both are corrected; one figure appears where none did before, and one comes down.
+- **The security-consolidation review** did not recognise the no-Teams editions of Business
+  Premium, or the EEA editions of Frontline F1 and F3, so those customers were never offered the
+  consolidation.
+
+**Two safety corrections in the same area.** The E3-to-Business-Premium option is an Exchange
+Plan 2 to Plan 1 move, and it was being offered without checking whether the mailbox was on
+litigation hold or had an archive -- something the equivalent E3-to-E1 option has always checked.
+It now stops in those cases. Separately, where a customer holds two editions of the same product,
+the review no longer lets the order they happen to appear in decide which one is assessed.
+
+No figures change for a tenant on the standard licence names.
+
+- **Test coverage**: 3,784 -> 3,820 Pester tests.
 
 ### v0.9.113 -- Assessments recognise more licence spellings, and offer the matching edition
 

@@ -1365,11 +1365,16 @@ function Get-TenantFamilyInfo {
         Business detection + the Business 300-cap seat count share ONE pattern (they
         previously disagreed: the seat-count regex knew ^M365_BUSINESS, the family flag
         did not). The E3 seat count sums the M365-E3-family sibling partnumbers (via the
-        same alias resolution) NOT just the literal SPE_E3; 190-Arbitrage's per-user
-        E3_TO_BP trigger deliberately stays SPE_E3-only (pointing a no-Teams E3 holder at
-        with-Teams SPB would silently change their Teams position -- RC4 class), so
-        widening the seat count only ever CLOSES the gate earlier, never opens a new rec
-        path.
+        same alias resolution) NOT just the literal SPE_E3. 190-Arbitrage's per-user
+        E3_TO_BP trigger USED to stay SPE_E3-only for exactly the RC4 reason (pointing a
+        no-Teams E3 holder at with-Teams SPB would silently change their Teams position);
+        BF-052 removed that constraint the right way round -- the trigger is now alias-
+        resolved to the SPE_E3 canonical family AND the Business Premium target is chosen
+        from the held spelling's own suiteIncludes TEAMS1 flag (SPB vs
+        Microsoft_365_Business_Premium_(no_Teams)), so the Teams position is preserved
+        rather than avoided. The seat count is unaffected either way: it only ever tightens
+        the <=250 eligibility gate, so widening it can close the gate earlier but can never
+        open a rec path on its own.
         CombinedArbitrageSeats (seat-cap protection sweep, 2026-07-12, adversarial review
         finding): originally BizFamilyConsumed + StdpackConsumed + SpeE3Consumed +
         AppsEntConsumed -- i.e. Business-family seats plus ONLY the three literal SKUs
