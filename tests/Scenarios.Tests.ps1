@@ -14542,6 +14542,13 @@ Describe 'Batch 2 -- 100-CopilotAdoption canonical SKU-set regressions' {
         # Teams_Premium_(for_Departments) is NOT the literal 'Microsoft_Teams_Premium' string
         # that the old hardcoded check matched -- prior to the fix this silently missed the
         # overlap entirely for departmental/faculty variants.
+        #
+        # REBASELINED by BF-050. This test's PURPOSE -- proving the departmental variant is
+        # recognised at all -- is unchanged and still asserted. What changed is the confidence
+        # it is recognised WITH: this variant has no M365SkuPricing.csv row, so the old
+        # expectation of 'High' was pinning the defect itself, a confident finding whose card
+        # read "EUR 0.00/mo ... Annual savings: EUR 0.00". An unpriced subject now means
+        # Savings=0 and Review, with the SKU named (repo convention 106/232/026).
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot', 'Teams_Premium_(for_Departments)')
         $ctx.HasAnyActivity = $true
@@ -14549,8 +14556,10 @@ Describe 'Batch 2 -- 100-CopilotAdoption canonical SKU-set regressions' {
         $ctx.TeamsMeetingsOrganized = 0
         $results = Invoke-Scenarios -Scenarios @($script:b2s100) -Context $ctx -TenantContext $script:b2Tenant
         $overlap = $results | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' }
-        $overlap | Should -Not -BeNullOrEmpty
-        $overlap.Confidence | Should -Be 'High'
+        $overlap | Should -Not -BeNullOrEmpty -Because 'the variant must still be RECOGNISED -- that is what this test is for'
+        $overlap.Confidence | Should -Be 'Review'
+        $overlap.Savings | Should -Be 0
+        $overlap.Text | Should -Not -Match '0\.00'
     }
 
     It 'Fires AI_OVERLAP_REVIEW (not AI_ADDON_OVERLAP) for the base Teams Premium SKU when meetings were organized, pricing the matched SKU' {
@@ -30709,5 +30718,152 @@ Describe 'cubic PR #153 -- alias widening downstream consistency' {
             $res271 = Invoke-Scenarios -Scenarios @($script:c271) -Context $ctx271 -TenantContext $script:cTenant
             @($res271 | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' }).Count | Should -Be 1
         }
+    }
+}
+
+# ============================================================
+# Batch A -- never state a number you do not have.
+# BF-050 (100): unpriced Teams Premium variant rendered "EUR 0.00/mo ... Annual
+#               savings: EUR 0.00" as a Tier-2 HIGH finding.
+# BF-036 (227/175): two fallbacks INVENTED a price -- 227 substituted the user price
+#               and labelled it "(Device)" (~4x too high); 175 invented the PPU Add-On
+#               as half of full PPU and booked the difference as real Savings.
+# BF-049 (020/050): two MDO policy counts included Microsoft's free BuiltInProtection
+#               preset, overstating a customer-visible figure.
+# ============================================================
+Describe 'Batch A -- price guards and MDO policy counts' {
+    BeforeAll {
+        $script:baS100 = $script:allScenarios | Where-Object { $_.Tag -eq 'COPILOT' }
+        $script:baS227 = $script:allScenarios | Where-Object { $_.Tag -eq 'INTUNE_ENROLLMENT_GAP' }
+        $script:baS020 = $script:allScenarios | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+    }
+
+    It 'BF-050 data guard: the Teams Premium family really does contain a PRICED and an UNPRICED spelling (else the tests below are vacuous)' {
+        $tp = $script:minimalSkuData.TeamsPremiumSkus
+        $tp | Should -Contain 'Microsoft_Teams_Premium'
+        (Get-SkuMonthlyPrice 'Microsoft_Teams_Premium')      | Should -BeGreaterThan 0
+        (Get-SkuMonthlyPrice 'Teams_Premium_(for_Departments)') | Should -Be 0 -Because 'this is the spelling the reference tenant holds a live seat of'
+        $tp | Should -Contain 'Teams_Premium_(for_Departments)'
+    }
+
+    It 'BF-050: an UNPRICED Teams Premium next to Copilot books no saving and quotes no EUR 0.00 figure' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Teams_Premium_(for_Departments)', 'Microsoft_365_Copilot')
+        $ctx.TeamsMeetingsOrganized = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:baS100) -Context $ctx -TenantContext (New-TestTenantContext)
+        $rec = $results | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty -Because 'the overlap with Copilot is real even when the SKU is unpriced -- the card must stay'
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Not -Match '0\.00'
+        $rec.Text | Should -Match 'No list price is on file'
+    }
+
+    It 'BF-050 regression: a PRICED Teams Premium next to Copilot still books the full annual cost at High confidence' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_Teams_Premium', 'Microsoft_365_Copilot')
+        $ctx.TeamsMeetingsOrganized = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:baS100) -Context $ctx -TenantContext (New-TestTenantContext)
+        $rec = $results | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'Microsoft_Teams_Premium') * 12, 2))
+    }
+
+    It 'BF-050: holding BOTH spellings picks the priced one regardless of order (same order class as cubic PR #154)' {
+        $mk = {
+            param([string[]]$Skus)
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus
+            $c.TeamsMeetingsOrganized = 0
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            return $c
+        }
+        $a = Invoke-Scenarios -Scenarios @($script:baS100) -Context (& $mk @('Teams_Premium_(for_Departments)', 'Microsoft_Teams_Premium', 'Microsoft_365_Copilot')) -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' }
+        $b = Invoke-Scenarios -Scenarios @($script:baS100) -Context (& $mk @('Microsoft_Teams_Premium', 'Teams_Premium_(for_Departments)', 'Microsoft_365_Copilot')) -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' }
+        $a | Should -Not -BeNullOrEmpty
+        $a.Savings | Should -BeGreaterThan 0 -Because 'the priced spelling is present, so a figure is available'
+        $a.Savings | Should -Be $b.Savings
+        $a.Text    | Should -Be $b.Text
+    }
+
+    It 'BF-036 (227): an unpriced Intune DEVICE sku must not be quoted at the USER price under a "(Device)" label' {
+        # The device SKU IS priced today, so this asserts the guard's shape via an injected
+        # catalogue: strip the device row and confirm no device figure is invented.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.ManagedDeviceCount = 2
+        $tenant = New-TestTenantContext
+        # 227:14 returns null unless the device inventory actually loaded -- without this the
+        # scenario is silent and the assertions below would pass vacuously.
+        $tenant.ManagedDevicesLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:baS227) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'INTUNE_ENROLLMENT_GAP' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the scenario must fire for this fixture'
+        # With the device row present the two figures must DIFFER -- the old fallback made them
+        # identical, which is precisely how an invented price looked correct.
+        $userAnnual   = [math]::Round((Get-SkuMonthlyPrice 'INTUNE_A') * 12, 2)
+        $deviceAnnual = [math]::Round((Get-SkuMonthlyPrice 'INTUNE_A_D') * 12, 2)
+        $deviceAnnual | Should -Not -Be $userAnnual -Because 'if these were equal the regression could not be observed'
+        $rec.Text | Should -Match ([regex]::Escape($deviceAnnual.ToString('N2')))
+    }
+
+    It 'BF-036 (227) source guard: the user-price fallback for the device SKU is gone' {
+        $src = Get-Content (Join-Path $script:scenarioDir '227-IntuneEnrollmentGap.ps1') -Raw
+        $src.Length | Should -BeGreaterThan 2000 -Because 'non-vacuity: a scan that read nothing would pass'
+        $src | Should -Not -Match '\$intuneDeviceCost\s*=\s*\$intuneCost'
+        $src | Should -Match 'No list price is on file for the device license'
+    }
+
+    It 'BF-036 (175) source guard: the invented half-of-PPU add-on price is gone' {
+        $src = Get-Content (Join-Path $script:scenarioDir '175-PowerBIReview.ps1') -Raw
+        $src.Length | Should -BeGreaterThan 2000
+        $src | Should -Not -Match '\$ppuAddonPrice\s*=\s*\[math\]::Round\(\$ppuPrice\s*/\s*2'
+        $src | Should -Match 'No list price is on file for the PPU Add-On'
+    }
+
+    It 'BF-049 (020): the MDO policy count excludes BuiltInProtection' {
+        $ctx = New-BaseUserContext
+        $ctx.IsSharedMailbox = $true
+        $ctx.MailboxType = 'SharedMailbox'
+        $ctx.SkuList = @('ENTERPRISEPACK')
+        $ctx.MailboxSizeMB = 1000
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoSharedDomainOk = $true
+        # Deliberately NOT first in the string: the orchestrator joins with "; ", so a bare
+        # -split ';' leaves ' BuiltInProtection' and the exclusion silently fails unless the
+        # preset happens to sort first. That is the trap this fixture reproduces.
+        $ctx.MdoPolicyCoverage = 'Strict Preset; BuiltInProtection; Custom AntiPhish'
+        $results = Invoke-Scenarios -Scenarios @($script:baS020) -Context $ctx -TenantContext (New-TestTenantContext)
+        $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'scope of 2 Defender for Office 365 policies'
+        $rec.Text | Should -Not -Match 'scope of 3 Defender'
+    }
+}
+
+Describe 'BF-049 drift guard -- every MdoPolicyCoverage count must exclude the free preset' {
+    It 'BF-049: no scenario splits MdoPolicyCoverage for a COUNT without excluding BuiltInProtection' {
+        # 050's half of BF-049 has no behavioural test of its own (its branch needs a large
+        # fixture), so this source guard is what covers it -- and it generalises to every
+        # scenario, which is the point: PR #147 fixed ten sites that filtered the preset off a
+        # BARE `-split ';'`, and these two were missed precisely because they carried NO filter
+        # at all, so a guard keyed on the broken filter could never see them.
+        $files = @(Get-ChildItem -Path $script:scenarioDir -Filter '*.ps1')
+        $files.Count | Should -BeGreaterThan 50 -Because 'non-vacuity: $PSScriptRoot does not resolve inside an It block, and a scan of an empty directory passes silently'
+        $offenders = @()
+        foreach ($f in $files) {
+            foreach ($line in (Get-Content $f.FullName)) {
+                if ($line -match '^\s*#') { continue }
+                if ($line -notmatch 'MdoPolicyCoverage\s+-split') { continue }
+                # A counting expression must carry the exclusion on the same line.
+                if ($line -notmatch 'BuiltInProtection') {
+                    $offenders += ('{0}: {1}' -f $f.Name, $line.Trim().Substring(0, [Math]::Min(90, $line.Trim().Length)))
+                }
+            }
+        }
+        $offenders -join ' | ' | Should -BeNullOrEmpty -Because 'BuiltInProtection is Microsoft''s free automatic preset and creates no licensing dependency, so counting it overstates a customer-visible figure'
     }
 }

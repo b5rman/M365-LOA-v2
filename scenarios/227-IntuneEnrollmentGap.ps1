@@ -52,9 +52,21 @@
         # User has enrolled devices but no Intune license
         $E = [char]0x20AC
         $intuneUserAnnual = [math]::Round($intuneCost * 12, 2)
+        # BF-036: the old fallback substituted the USER price when the device SKU had no row,
+        # then printed the result labelled "(Device)". INTUNE_A_D is roughly a quarter of the
+        # per-user price, so that quoted a device cost about 4x too high -- an invented figure
+        # presented as a catalogue one. Never invent a price: when the device row is missing,
+        # the device option is named without a figure and only the user figure is quoted.
+        # Idle on the current CSV (INTUNE_A_D is priced), so this is a landmine fix, not a
+        # live-number change.
         $intuneDeviceCost = Get-SkuMonthlyPrice "INTUNE_A_D"
-        if ($intuneDeviceCost -eq 0) { $intuneDeviceCost = $intuneCost }  # fallback to user price if device SKU unknown
+        $intuneDevicePriced = $intuneDeviceCost -gt 0
         $intuneDeviceAnnual = [math]::Round($intuneDeviceCost * 12, 2)
+        $intuneCostSentence = if ($intuneDevicePriced) {
+            "Estimated cost: $E$($intuneUserAnnual.ToString('N2'))/yr (User) or $E$($intuneDeviceAnnual.ToString('N2'))/yr (Device)."
+        } else {
+            "Estimated cost: $E$($intuneUserAnnual.ToString('N2'))/yr (User). No list price is on file for the device license, so no figure is quoted for that option."
+        }
         $deviceWord = if ($ctx.ManagedDeviceCount -eq 1) { "device" } else { "devices" }
 
         # RC7 ordinal 78: the pooled-device-license escape hatch previously omitted the
@@ -69,7 +81,7 @@
         $rec = [Recommendation]::new()
         $rec.Tag        = 'INTUNE_ENROLLMENT_GAP'
         $rec.Category   = 'Compliance Gap'
-        $rec.Text       = "$($ctx.ManagedDeviceCount) enrolled $deviceWord but no Intune-bearing license. Assigning an Intune user license, a device license (for shared/kiosk terminals), or removing the enrollment may be appropriate. Note: unassigned Intune device licenses in the tenant's license pool only cover a device with NO primary-user affinity (a shared/kiosk terminal) -- a device affiliated to this specific user's account requires a user license instead, so the pool cannot close this gap unless the device is re-provisioned as userless. Estimated cost: $E$($intuneUserAnnual.ToString('N2'))/yr (User) or $E$($intuneDeviceAnnual.ToString('N2'))/yr (Device)."
+        $rec.Text       = "$($ctx.ManagedDeviceCount) enrolled $deviceWord but no Intune-bearing license. Assigning an Intune user license, a device license (for shared/kiosk terminals), or removing the enrollment may be appropriate. Note: unassigned Intune device licenses in the tenant's license pool only cover a device with NO primary-user affinity (a shared/kiosk terminal) -- a device affiliated to this specific user's account requires a user license instead, so the pool cannot close this gap unless the device is re-provisioned as userless. $intuneCostSentence"
         $rec.Savings    = 0
         # Mirror B1 from 110-ComplianceGaps: for an unlicensed user the realistic
         # remediation is to unenroll the device (or block enrollment), not to
