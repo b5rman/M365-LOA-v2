@@ -31553,3 +31553,125 @@ Describe 'cubic PR #154 follow-up -- 185 E3 branch had the same order dependence
         $a.Savings | Should -Be ([math]::Round([math]::Min($dPack, $dNoT) * 12, 2))
     }
 }
+
+# ============================================================
+# cubic PR #154 round 3. Three findings, all valid, all in code this PR added.
+# P1  190: the BF-055 hold guard reads EXO-sourced fields that are EMPTY on a
+#          -SkipEXO run, so it failed OPEN -- "not blocked" for everyone precisely
+#          when nothing was checked, then booked a full delta.
+# P2  185: the unpriced fallback re-admitted a candidate the priced filter had just
+#          excluded, computing $alaCarte from a 0.00 source price.
+# P2  185: @($hash['missingKey']) is a ONE-element array containing $null, not an
+#          empty one -- so the "unknown must not read as bundles-nothing" guard I
+#          wrote did the opposite and claimed BOTH positions preserved.
+# ============================================================
+Describe 'cubic PR #154 round 3 -- unmeasured data must not read as safe' {
+    BeforeAll {
+        $script:r3s190 = $script:allScenarios | Where-Object { $_.Tag -eq 'ARBITRAGE' }
+        $script:r3s185 = $script:allScenarios | Where-Object { $_.Tag -eq 'BUNDLE' }
+    }
+
+    It 'cubic #154 r3 (P1, 190): an EXO-unverified run books NO Business Premium saving and says why' {
+        $mk = {
+            $c = New-BaseUserContext
+            $c.SkuList = @('SPE_E3')
+            $c.UsesDesktop = $true; $c.TeamsUsesDesktop = $false
+            $c.IsAdmin = $false; $c.IsLowPrivAdmin = $false
+            $c.MailboxSizeMB = 10000
+            return $c
+        }
+        # Verified run (default fixture) -- the money path, unchanged.
+        $tOk = New-TestTenantContext; $tOk.TenantFamily = 'Business'; $tOk.E3ToBpEligible = $true
+        $recOk = @(Invoke-Scenarios -Scenarios @($script:r3s190) -Context (& $mk) -TenantContext $tOk | Where-Object { $_.Tag -eq 'E3_TO_BP' })
+        $recOk.Count | Should -Be 1 -Because 'non-vacuity: the verified path must still book money'
+        $recOk[0].Savings | Should -BeGreaterThan 0
+        $recOk[0].Confidence | Should -Be 'Medium'
+
+        # Unverified run: EXO never connected, so HasArchiveMailbox / ArchiveStatus /
+        # IsLitigationHold are all empty for EVERY user -- the guard cannot have checked
+        # anything, and must not read that silence as "safe to downgrade".
+        $tNo = New-TestTenantContext
+        $tNo.TenantFamily = 'Business'; $tNo.E3ToBpEligible = $true
+        $tNo.ExoConnected = $false; $tNo.ExoDataPopulated = $false
+        $ctxNo = & $mk
+        $ctxNo.MissingDataSources = @('EXOConfig')
+        $recNo = @(Invoke-Scenarios -Scenarios @($script:r3s190) -Context $ctxNo -TenantContext $tNo | Where-Object { $_.Tag -eq 'E3_TO_BP' })
+        $recNo.Count | Should -Be 1 -Because 'the arbitrage is still real -- the card stays, only the claim changes'
+        $recNo[0].Savings | Should -Be 0
+        $recNo[0].Confidence | Should -Be 'Review'
+        $recNo[0].Text | Should -Match 'could not be verified this run'
+    }
+
+    It 'cubic #154 r3 (P2, 185) CONTRACT PIN (not a regression catcher): no priced E5 candidate yields no recommendation' {
+        # HONEST SCOPE. Mutation-checked: this test ALSO passes with the old unpriced fallback
+        # restored, so it cannot fail on the defect it accompanies. Both paths end in no rec --
+        # the old one computed $alaCarte from a 0.00 source price and then relied on the
+        # downstream `$delta -gt 0` guard to suppress it, the new one returns before computing
+        # anything. The observable output is identical; only the internal path differs.
+        # The fix is still worth having (never compute a figure from a price you do not have,
+        # and do not depend on a later guard to catch it), but this test pins the CONTRACT, not
+        # the change. Saying so beats leaving a green check that implies protection it lacks --
+        # the same correction cubic required on the BF-036 (227) test in PR #155.
+        (Get-SkuMonthlyPrice 'Office_365_E5_EEA_(no_Teams)_without_Audio_Conferencing') | Should -Be 0 -Because 'non-vacuity: this spelling must genuinely be unpriced'
+        $c = New-BaseUserContext
+        $c.SkuList = @('Office_365_E5_EEA_(no_Teams)_without_Audio_Conferencing', 'EMSPREMIUM', 'WIN10_VDA_E5')
+        $rec = & $script:r3s185.Evaluate $c @{} (New-TestTenantContext)
+        $rec | Should -BeNullOrEmpty
+    }
+
+    It 'cubic #154 r3 (P2, 185): a target with no suiteIncludes entry must NOT claim a preserved Teams/Audio position' {
+        # @($hash['missingKey']).Count is 1, not 0 -- so the original Count -gt 0 guard
+        # passed for an unknown target and -notcontains was trivially true. Inject a
+        # catalogue with the chosen target's entry removed while KEEPING its price, so the
+        # only thing under test is the unknown-composition path.
+        $c = New-BaseUserContext
+        $c.SkuList = @('Office_365_w/o_Teams_Bundle_E5', 'EMSPREMIUM', 'WIN10_VDA_E5')
+        $t = New-TestTenantContext
+        $clonedSi = @{}
+        foreach ($k in $script:minimalSkuData.SuiteIncludes.Keys) { $clonedSi[$k] = $script:minimalSkuData.SuiteIncludes[$k] }
+        $clonedSi.Remove('Microsoft_365_E5_(no_Teams)')
+        $cloned = @{}
+        foreach ($k in $script:minimalSkuData.Keys) { $cloned[$k] = $script:minimalSkuData[$k] }
+        $cloned.SuiteIncludes = $clonedSi
+        $t.SkuData = $cloned
+        $rec = & $script:r3s185.Evaluate $c @{} $t
+        $rec | Should -Not -BeNullOrEmpty -Because 'the finding still stands; only the position CLAIM must disappear'
+        $rec.Text | Should -Not -Match 'keeps the current'
+    }
+
+    It 'cubic #154 r3 regression (185): with the entry PRESENT the position claim still renders' {
+        $c = New-BaseUserContext
+        $c.SkuList = @('Office_365_w/o_Teams_Bundle_E5', 'EMSPREMIUM', 'WIN10_VDA_E5')
+        $rec = & $script:r3s185.Evaluate $c @{} (New-TestTenantContext)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'keeps the current Teams position'
+    }
+}
+
+Describe 'cubic PR #154 r3 -- the entry-less E5 target stays unreachable (data drift guard)' {
+    It 'cubic #154 r3 (185:254): if a price row is ever added for the EEA no-AC E5 SOURCE, its target must gain a suiteIncludes entry in the same change' {
+        # cubic asked to "populate coverage for the mapped target or make the helper resolve
+        # variant coverage". Resolving via planCapabilityAliases would be WRONG here -- the
+        # EEA no-Teams/no-AC target aliases to SPE_E5, so inheriting its coverage would claim a
+        # no-Teams bundle absorbs Teams: the exact family-inheritance error this whole PR removes.
+        #
+        # Get-BundleScopeNotes (185:18) already ContainsKey-guards and degrades to @(), which is
+        # CONSERVATIVE -- an unknown target claims to absorb nothing, so co-held licences are
+        # listed as surviving cost rather than silently written off. Under-claiming, not over-.
+        #
+        # And after the priced-candidate early return, an unpriced SOURCE can never be selected,
+        # so the entry-less target is unreachable today. This guard exists because that
+        # unreachability is a DATA property, not a code one: adding a CSV row for the source
+        # would silently make it reachable again with degraded coverage.
+        $src = 'Office_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
+        $tgt = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
+        $si  = $script:minimalSkuData.SuiteIncludes
+        $si.Count | Should -BeGreaterThan 50 -Because 'non-vacuity: the catalogue must actually be loaded'
+        if ((Get-SkuMonthlyPrice $src) -gt 0) {
+            $si.ContainsKey($tgt) | Should -BeTrue -Because "$src is now priced, so its target $tgt is selectable and MUST carry its own suiteIncludes entry -- do not resolve it through the alias map, which would claim with-Teams coverage for a no-Teams bundle"
+        } else {
+            # Pin the premise the unreachability argument rests on.
+            (Get-SkuMonthlyPrice $src) | Should -Be 0
+        }
+    }
+}

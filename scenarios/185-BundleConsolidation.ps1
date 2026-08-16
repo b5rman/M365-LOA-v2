@@ -227,7 +227,15 @@
                 Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 } |
                 Sort-Object @{ Expression = { [decimal](Get-SkuMonthlyPrice $_) - [decimal](Get-SkuMonthlyPrice (& $e5TargetOf $_)) } }, @{ Expression = { $_ } }) |
                 Select-Object -First 1
-            if (-not $o365E5Sku) { $o365E5Sku = @($e5Candidates | Sort-Object) | Select-Object -First 1 }
+            # cubic PR #154 r3: the old fallback re-admitted an UNPRICED candidate after the
+            # priced filter had just excluded it, which is self-defeating -- $alaCarte would then
+            # be computed from a 0.00 source price. No wrong number could ship (the resulting
+            # delta is negative and the `$delta -gt 0` guard blocks it, verified), but "compute a
+            # figure from a price we do not have and rely on a downstream guard to catch it" is
+            # the shape this whole PR is removing. No priced candidate, no recommendation.
+            # This also makes the EEA no-Teams/no-AC target unreachable, which is what the two
+            # sibling findings about its missing suiteIncludes entry depended on.
+            if (-not $o365E5Sku) { return $null }
             $alaCarte = (Get-SkuMonthlyPrice $o365E5Sku) + (Get-SkuMonthlyPrice "EMSPREMIUM") + (Get-SkuMonthlyPrice "WIN10_VDA_E5")
             # Default to SPE_E5 so an unmapped future spelling degrades to today's behaviour
             # rather than to a zero price (which would book the stack's full cost as savings).
@@ -260,7 +268,15 @@
                 # suiteIncludes, so it can never contradict the map above. The Count -gt 0 guard is
                 # required: the two entry-less spellings must produce NO claim rather than a false
                 # one ("unknown" must never read as "bundles nothing").
-                $tgtInc185 = @($tenant.SkuData.SuiteIncludes[$bundleSku])
+                # cubic PR #154 r3 -- a real bug in the guard directly below, and exactly the
+                # trap its own comment claims to prevent. `@($hash['missingKey'])` is a ONE-
+                # element array containing $null, NOT an empty one, so `.Count -gt 0` passed for
+                # an unknown target and `-notcontains 'TEAMS1'` was trivially true: the card then
+                # claimed BOTH the Teams and Audio Conferencing positions were preserved for a
+                # target whose composition is unknown. ContainsKey first; empty array otherwise.
+                $tgtInc185 = if ($tenant.SkuData.SuiteIncludes -and $tenant.SkuData.SuiteIncludes.ContainsKey($bundleSku)) {
+                    @($tenant.SkuData.SuiteIncludes[$bundleSku])
+                } else { @() }
                 $posParts185 = @()
                 if ($tgtInc185.Count -gt 0 -and $tgtInc185 -notcontains 'TEAMS1')     { $posParts185 += 'Teams' }
                 if ($tgtInc185.Count -gt 0 -and $tgtInc185 -notcontains 'MCOMEETADV') { $posParts185 += 'Audio Conferencing' }

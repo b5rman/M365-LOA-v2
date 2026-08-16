@@ -283,7 +283,17 @@
         # is "the downgrade we did not propose would not have worked" is the noise PR #133
         # removed elsewhere. Two-field archive check because HasArchiveMailbox (mailbox-usage
         # report) and ArchiveStatus (EXO-sourced) populate independently.
+        # cubic PR #154 r3 (P1): all three fields are EXO-sourced and stay empty on a -SkipEXO
+        # or failed-EXO run, so this guard FAILS OPEN -- it reads "not blocked" for every user
+        # precisely when nothing was checked, and the branch then books a full Business Premium
+        # delta on a mailbox whose hold and archive state is unknown. That is the RC2 class
+        # (unmeasured read as measured-zero), and it is worse here than a wrong figure: the
+        # advice can break a litigation hold.
+        # Test-HoldQuestionAnswered is the deliberate exception -- an account with no cloud
+        # mailbox at all has the question ANSWERED (M365 cannot hold a mailbox it does not
+        # host), so it keeps the confident path (PR #131's "book it" decision).
         $bpHoldBlocked = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active' -or $ctx.IsLitigationHold)
+        $bpHoldMeasured = (Test-ExoDataVerified -Tenant $tenant -Ctx $ctx) -or (Test-HoldQuestionAnswered -Ctx $ctx)
         if ($hasM365E3 -and -not $bpHoldBlocked -and -not ($teamsUnbundlingClaimedSkus -contains $m365E3Held) -and $e3ToBpEligible -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin) -and ($ctx.UsesDesktop -or $ctx.TeamsUsesDesktop) -and $tenantFamily -ne 'Enterprise') {
             $enterpriseAddOnsE3 = @($ctx.SkuList | Where-Object { $_ -in $e5AddOns })
             # Threshold derived from Business Premium's real mailbox quota (90% margin,
@@ -328,8 +338,17 @@
                     # truth for naming), replacing the hardcoded "M365 E3" / "M365 Business
                     # Premium" literals -- a no-Teams holder must not read a with-Teams name.
                     $bpTeamsNote = if ($bpTargetSku -eq 'SPB') { "" } else { " Neither the current nor the proposed license includes Teams, so this change keeps the account's current Teams position." }
-                    $rec.Text = "Holds $e3SrcName ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Tenant has spare Business-tier capacity ($businessFamilyInfo) and mailbox is well within Business Premium's mailbox capacity. $bpName ($([char]0x20AC)$($bpPrice.ToString('N2'))/mo) includes the same core desktop applications and adds Defender for Business endpoint protection at a lower price -- Business Premium is the one Business-tier plan that retains Shared Computer Activation support, though it provides Apps for Business rather than Apps for Enterprise (a few advanced Excel features may still differ), drops SharePoint from Plan 2 to Plan 1, and does not include the Intune Plan 2 / Remote Help / Advanced Analytics components bundled with E3 -- review whether any of these are in use before downgrading.$bpTeamsNote Potential savings: $([char]0x20AC)$($e3Savings.ToString('N2'))/mo ($([char]0x20AC)$($e3AnnSave.ToString('N2'))/yr)."
-                    $rec.Savings = $e3AnnSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
+                    # cubic PR #154 r3 (P1): on an unverified-EXO run the hold/archive fields are
+                    # empty for EVERYONE, so booking the delta would assert a downgrade is safe on
+                    # evidence that was never collected. Keep the card (the arbitrage is real and
+                    # the reader can confirm the mailbox themselves), state the unverified
+                    # dependency, and book nothing -- the repo's standard unmeasured-data shape
+                    # (081:172, 190:190's own sibling, 255:248).
+                    $bpUnverifiedNote = if ($bpHoldMeasured) { "" } else { " Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading, since Business Premium provides Exchange Online Plan 1 rather than the Plan 2 included with E3." }
+                    $rec.Text = "Holds $e3SrcName ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Tenant has spare Business-tier capacity ($businessFamilyInfo) and mailbox is well within Business Premium's mailbox capacity. $bpName ($([char]0x20AC)$($bpPrice.ToString('N2'))/mo) includes the same core desktop applications and adds Defender for Business endpoint protection at a lower price -- Business Premium is the one Business-tier plan that retains Shared Computer Activation support, though it provides Apps for Business rather than Apps for Enterprise (a few advanced Excel features may still differ), drops SharePoint from Plan 2 to Plan 1, and does not include the Intune Plan 2 / Remote Help / Advanced Analytics components bundled with E3 -- review whether any of these are in use before downgrading.$bpTeamsNote$bpUnverifiedNote Potential savings: $([char]0x20AC)$($e3Savings.ToString('N2'))/mo ($([char]0x20AC)$($e3AnnSave.ToString('N2'))/yr)."
+                    $rec.Savings = if ($bpHoldMeasured) { $e3AnnSave } else { 0 }
+                    $rec.Confidence = if ($bpHoldMeasured) { 'Medium' } else { 'Review' }
+                    $rec.Tier = 2
                     $results.Add($rec)
                 }
             }
