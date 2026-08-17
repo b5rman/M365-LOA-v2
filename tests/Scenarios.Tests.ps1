@@ -7370,6 +7370,121 @@ Describe 'RC6 -- 285-PurviewUnderutilized entitlement-vs-usage split + PSTN evid
 }
 
 # ============================================================
+# BF-023 (VoIP half) -- 285: only AUTHORITATIVE PSTN evidence may suppress
+# PURVIEW_DLP_EXCLUDED. The unverified ctx.TeamsCalls proxy (VoIP/video calls, available
+# on ANY Teams license, read on tenants where no PSTN log was collected at all) used to
+# land in the same $e5Workloads bucket as confirmed PSTN usage and silently suppressed the
+# finding. It is now disclosed as context instead. Owner decision 2026-08-17: the accepted
+# consequence is that PURVIEW_DLP_EXCLUDED fires for more users.
+# ============================================================
+Describe 'BF-023 (VoIP half) -- 285-PurviewUnderutilized: unverified VoIP proxy discloses, never suppresses' {
+    BeforeAll {
+        $script:bf23v285 = $script:allScenarios | Where-Object { $_.Tag -eq 'PURVIEW_UNDERUTILIZED' }
+
+        function script:New-Bf23VoipCtx {
+            param([int]$TeamsCalls = 0)
+            $ctx = New-BaseUserContext
+            $ctx.IsGuest = $false
+            $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false; $ctx.IsPhoneResource = $false
+            $ctx.SkuList = @('SPE_E5')
+            $ctx.Capabilities = @{
+                eDiscoveryPremium = $true
+                AuditPremium      = $true
+                InsiderRisk       = $true
+            }
+            # No PIM roles and no Risk-based CA policies: the ONLY calling-side signal in
+            # these fixtures is whatever TeamsCalls carries.
+            $ctx.TeamsCalls = $TeamsCalls
+            return $ctx
+        }
+
+        # Mirrors the DLP shape that reaches PATH 2's third branch (scoped-only DLP, user not
+        # in any resolved scope) -- the same shape New-Rc6ComplianceData builds for the
+        # suppression tests above.
+        function script:New-Bf23VoipComplianceData {
+            param([hashtable]$Overrides = @{})
+            $base = @{
+                Loaded               = $true
+                HasAnyPurviewConfig  = $true
+                DlpPolicyCount       = 2
+                DlpHasE5Coverage     = $false
+                DlpHasE3Coverage     = $false
+                DlpHasE5Any          = $false
+                DlpHasE3Any          = $false
+                DlpE3Workloads       = ''
+                DlpE5ScopedWorkloads = ''
+                DlpE3ScopedWorkloads = ''
+                DlpGroupScopeCount   = 0
+                DlpUserScope         = @{}
+            }
+            foreach ($k in $Overrides.Keys) { $base[$k] = $Overrides[$k] }
+            return $base
+        }
+    }
+
+    It 'A VoIP-only proxy count no longer suppresses PURVIEW_DLP_EXCLUDED, and the card discloses the proxy honestly' {
+        # No PstnData token -> Test-HasPstnEvidence falls back to the ctx.TeamsCalls proxy
+        # (Authoritative=$false). Pre-fix that proxy entered $e5Workloads and the
+        # "$e5Workloads.Count -gt 0" gate returned $null, deleting the whole finding on the
+        # strength of a count that measures VoIP/video calls on any Teams license.
+        $ctx = New-Bf23VoipCtx -TeamsCalls 7
+        $tenant = New-TestTenantContext
+        $tenant.ComplianceData = New-Bf23VoipComplianceData
+        $results = Invoke-Scenarios -Scenarios @($script:bf23v285) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }
+        $rec | Should -Not -BeNullOrEmpty -Because 'an unverified VoIP proxy cannot establish that this user needs E5'
+        $rec.Savings | Should -Be 0 -Because 'every 285 path is advisory Tier 3; this change is population and prose only'
+        $rec.Text | Should -Match 'VoIP'
+        $rec.Text | Should -Match '7 VoIP/video calls'
+        $rec.Text | Should -Match 'not confirmed PSTN or Audio Conferencing dial-in usage'
+        # The hardcoded negative is FALSE for this population: no PSTN log was collected at
+        # all, so absence of PSTN calling was never measured for this user.
+        $rec.Text | Should -Not -Match 'No E5-exclusive workload usage detected \(no PSTN'
+    }
+
+    It 'The proxy-empty PURVIEW_DLP_EXCLUDED negative stays byte-identical (no collateral rewording)' {
+        $ctx = New-Bf23VoipCtx -TeamsCalls 0
+        $tenant = New-TestTenantContext
+        $tenant.ComplianceData = New-Bf23VoipComplianceData
+        $results = Invoke-Scenarios -Scenarios @($script:bf23v285) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match ([regex]::Escape(' No E5-exclusive workload usage detected (no PSTN/Teams Phone calling or Audio Conferencing dial-in, no Risk-based CA).'))
+        $rec.Text | Should -Not -Match 'VoIP'
+    }
+
+    It 'A proxy-only user gets the honest proxy clause in the workload note, never an "E5 workloads in use" / downgrade-removal claim' {
+        # PATH 1 (HasAnyPurviewConfig=$false) renders $e5WorkloadNote. Pre-fix the proxy sat in
+        # $e5Workloads, so this card asserted "E5 workloads in use for this user: Teams calling
+        # activity (...)" and then "Downgrading to E3 would remove these capabilities" -- both
+        # built on a count that is not PSTN evidence at all.
+        $ctx = New-Bf23VoipCtx -TeamsCalls 7
+        $tenant = New-TestTenantContext
+        $tenant.ComplianceData = New-Bf23VoipComplianceData @{ HasAnyPurviewConfig = $false }
+        $results = Invoke-Scenarios -Scenarios @($script:bf23v285) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_UNDERUTILIZED' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        # Distinctive to the new clause: PATH 1's own untouched "In use:" line says only
+        # "verify actual PSTN usage", so this assertion cannot be satisfied by that line.
+        $rec.Text | Should -Match 'not confirmed PSTN or Audio Conferencing dial-in usage'
+        $rec.Text | Should -Not -Match 'E5 workloads in use for this user'
+        $rec.Text | Should -Not -Match 'Downgrading to E3 would remove these capabilities'
+    }
+
+    It 'Control: genuine per-user usage evidence (PIM roles) still suppresses even when a VoIP proxy is present' {
+        # The proxy is disclosed, never a suppressor; the authoritative-PSTN suppression
+        # control lives at "ord 93: labels confirmed PSTN usage as PSTN calling..." above
+        # (PstnData token + a profile entry with Total>0), which this change leaves untouched.
+        $ctx = New-Bf23VoipCtx -TeamsCalls 7
+        $ctx.PimEligibleRoles = 'Global Reader'
+        $tenant = New-TestTenantContext
+        $tenant.ComplianceData = New-Bf23VoipComplianceData
+        $results = Invoke-Scenarios -Scenarios @($script:bf23v285) -Context $ctx -TenantContext $tenant
+        @($results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }).Count | Should -Be 0
+    }
+}
+
+# ============================================================
 # 150-CloudPcUtilization
 # ============================================================
 Describe 'Scenario evaluation -- 150-CloudPcUtilization' {
