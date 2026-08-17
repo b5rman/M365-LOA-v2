@@ -51,10 +51,24 @@
         if ($userEntCpcSkus.Count -gt 0) {
             $hasIntuneReq  = $ctx.EffectiveSkuSet.Contains("INTUNE_A")
             $hasEntraP1Req = ($ctx.EffectiveSkuSet.Contains("AAD_PREMIUM") -or $ctx.EffectiveSkuSet.Contains("AAD_PREMIUM_P2"))
+            # BF-058: this fallback tested RAW SkuList spellings, so the modern MICROSOFT365_E3
+            # / MICROSOFT365_E5 partnumbers never matched -- they alias to SPE_E3/SPE_E5 and
+            # genuinely entitle Windows Enterprise, but carry no WIN token in their
+            # suiteIncludes (neither does SPE_E3 itself, which is exactly why this regex
+            # fallback exists rather than an EffectiveSkuSet check) and have no
+            # planCapabilities entry either. A Cloud PC Enterprise holder on M365 E3 was
+            # therefore told, as a High-confidence Tier-3 compliance finding, that Windows
+            # 10/11 Enterprise was missing. Resolve through PlanCapabilityAliases for the
+            # MEMBERSHIP TEST only, held-OR-canonical so the test can only WIDEN and a spelling
+            # absent from the alias map still matches on its raw form (PR #146/#153 idiom).
+            $winEntSuiteRx = '^(SPE_E[35]|SPE_F1|SPB|M365EDU_A[35]|M365EDU_A5_STUUSEBNFT|Microsoft_365_Business_Premium)'
             $hasWinEntReq  = ($ctx.EffectiveSkuSet.Contains("WIN10_PRO_ENT_SUB") -or
                               $ctx.EffectiveSkuSet.Contains("WIN10_VDA_E5") -or
                               $ctx.EffectiveSkuSet.Contains("WIN10_VDA_E3") -or
-                              @($ctx.SkuList | Where-Object { $_ -match '^(SPE_E[35]|SPE_F1|SPB|M365EDU_A[35]|M365EDU_A5_STUUSEBNFT|Microsoft_365_Business_Premium)' }).Count -gt 0)
+                              @($ctx.SkuList | Where-Object {
+                                  ($_ -match $winEntSuiteRx) -or
+                                  ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -match $winEntSuiteRx)
+                              }).Count -gt 0)
             $missingPrereqs = @()
             if (-not $hasIntuneReq)  { $missingPrereqs += "Microsoft Intune" }
             if (-not $hasEntraP1Req) { $missingPrereqs += "Entra ID P1" }

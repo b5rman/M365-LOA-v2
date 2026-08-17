@@ -7403,6 +7403,45 @@ Describe 'Scenario evaluation -- 150-CloudPcUtilization' {
         $prereq.Text | Should -Match ([regex]::Escape('Windows 365 Enterprise 2 vCPU 8 GB 128 GB (Preview)'))
     }
 
+    It 'BF-058: MICROSOFT365_E3 satisfies the Windows Enterprise prerequisite once alias-resolved -- no false prerequisite claim' {
+        # The Windows-Enterprise leg tests RAW SkuList spellings against a
+        # ^(SPE_E[35]|SPE_F1|SPB|M365EDU_A[35]|...) regex. MICROSOFT365_E3 is the modern
+        # partnumber for the same product: it aliases to SPE_E3 via planCapabilityAliases
+        # (verified against M365SkuData.json), so it genuinely entitles Windows Enterprise --
+        # but it does not match the regex, carries NO WIN token in its suiteIncludes (neither
+        # does SPE_E3 itself, which is exactly why the regex fallback exists), and has no
+        # planCapabilities entry at all. Before the alias hop this holder was told, as a
+        # High-confidence Tier-3 licensing-compliance finding, that Windows 10/11 Enterprise
+        # was missing.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MICROSOFT365_E3', 'CPC_E_2C8GB128GB')
+        [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
+        [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
+        # Deliberately NONE of WIN10_PRO_ENT_SUB / WIN10_VDA_E5 / WIN10_VDA_E3 -- the alias
+        # hop is the only thing that can establish the entitlement this suite really grants.
+        $results = Invoke-Scenarios -Scenarios @($script:scenario150) -Context $ctx -TenantContext $script:tenant150
+        $prereq = @($results | Where-Object { $_.Tag -eq 'CPC_PREREQUISITE' })
+        $prereq.Count | Should -Be 0 -Because 'all three prerequisites are satisfied once MICROSOFT365_E3 resolves to SPE_E3, so no compliance gap exists to report'
+        @($results | Where-Object { $_.Text -match 'Windows 10/11 Enterprise' }).Count | Should -Be 0 -Because 'no assessment may claim this Cloud PC Enterprise holder lacks a Windows Enterprise entitlement'
+    }
+
+    It 'BF-058 positive control: ENTERPRISEPACK still fires CPC_PREREQUISITE naming Windows 10/11 Enterprise -- it resolves to itself and carries no Windows entitlement' {
+        # Guards the widening: ENTERPRISEPACK (Office 365 E3) has no planCapabilityAliases
+        # entry, so held-OR-canonical resolves it to itself and it must keep failing the
+        # Windows leg. Intune and Entra ID P1 are supplied standalone here so the assertion
+        # isolates the Windows leg rather than passing on an unrelated missing prerequisite.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPACK', 'CPC_E_2C8GB128GB')
+        [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
+        [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario150) -Context $ctx -TenantContext $script:tenant150
+        $prereq = @($results | Where-Object { $_.Tag -eq 'CPC_PREREQUISITE' })
+        $prereq.Count | Should -Be 1 -Because 'Office 365 E3 genuinely does not entitle Windows 10/11 Enterprise, so the gap is real'
+        $prereq[0].Text | Should -Match ([regex]::Escape('Windows 10/11 Enterprise'))
+        $prereq[0].Text | Should -Not -Match ([regex]::Escape('Microsoft Intune')) -Because 'Intune is held, so it must not be listed as missing'
+        $prereq[0].Text | Should -Not -Match ([regex]::Escape('Entra ID P1')) -Because 'Entra ID P1 is held, so it must not be listed as missing'
+    }
+
     It '14-day recency guard suppresses utilization check when CPC connected within 14 days' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E3', 'CPC_E_2C8GB128GB')
