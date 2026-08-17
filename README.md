@@ -617,7 +617,31 @@ App registration\
 
 ## Version
 
-Current: **v0.9.119**
+Current: **v0.9.120**
+
+### v0.9.120 -- The security-consolidation check names its E3 editions, and the F1 catalogue tells the truth
+
+No customer figure moves on current data (verified against the reference assessment run); the
+corrections protect other tenant shapes.
+
+- **The Defender-Suite consolidation check now works from an explicit, reviewed list of
+  qualifying Microsoft 365 E3 editions.** The old prefix match silently swept in US-government
+  editions (where this consolidation SKU is not the applicable vehicle) and the Extra Features
+  add-on, while missing the HUB-channel spellings entirely. Education editions remain out of
+  scope; the unattended-automation edition remains in.
+- **Microsoft 365 F1's catalogue entry no longer lists a mailbox service it does not deliver.**
+  The bundle listing for all three F1 spellings now agrees with the capability model
+  (calendar-only, no mailbox), so nothing downstream can re-derive a mailbox from the raw
+  bundle data.
+- **Assessments name the exact licence they price.** The Exchange-only downgrade now records
+  which suite its figure was computed against, and the Business Premium security review only
+  stands down when that exact licence was claimed -- an account holding Business Premium
+  alongside a second suite keeps its independent Business Premium finding.
+- **Licence spellings polluted with invisible characters can no longer sidestep the capability
+  model.** A zero-width character in a licence identifier previously made the capability lookup
+  miss, letting the raw bundle data answer instead.
+
+- **Test coverage**: 4,009 -> 4,030 Pester tests.
 
 ### v0.9.119 -- Four corrections where an assessment trusted the wrong signal
 
@@ -646,8 +670,6 @@ claim.
   silently suppressed by it.
 
 - **Test coverage**: 3,978 -> 4,009 Pester tests.
-
-### v0.9.118 -- Downgrades respect the Cloud PC, and savings are only booked on measured inputs
 
 ### v0.9.118 -- Downgrades respect the Cloud PC, and savings are only booked on measured inputs
 
