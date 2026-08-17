@@ -3227,14 +3227,18 @@ function Test-SkuGrantsMailbox {
     )
     if ([string]::IsNullOrWhiteSpace($Sku)) { return $false }
 
-    $caps = Get-PlanCapabilities $Sku
+    # Zero-width strip mirrors Test-SkuKnown / Test-CpcEnterpriseSku above, and guards BOTH
+    # legs below -- Get-PlanCapabilities does a raw ContainsKey, so a polluted spelling would
+    # miss its capability profile and fall through to the token evidence that profile exists
+    # to OVERRIDE, manufacturing a mailbox for a calendar-only SKU.
+    $clean = $Sku -replace '[\u200B\uFEFF]', ''
+
+    $caps = Get-PlanCapabilities $clean
     if ($null -ne $caps -and $caps.ContainsKey('ExchangeTier')) {
         $tier = "$($caps['ExchangeTier'])".Trim()
         if ($tier) { return ($tier -notin @('CalendarOnly', 'None')) }
     }
 
-    # Zero-width strip mirrors Test-SkuKnown / Test-CpcEnterpriseSku above.
-    $clean = $Sku -replace '[\u200B\uFEFF]', ''
     if ($clean.StartsWith('EXCHANGE', [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
 
     $catalogue = if ($null -ne $SkuData) { $SkuData } else { $script:SkuData }

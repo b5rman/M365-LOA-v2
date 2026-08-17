@@ -28773,6 +28773,81 @@ Describe 'BF-059 -- 260-BizPremiumSecurityWaste defers to 256-ExoOnlyDowngrade S
     }
 }
 
+Describe 'PR #159 cubic follow-up -- 260 defers to 256 SKU-PRECISELY, and 256 names the suite it priced' {
+    # Same defer term as BF-059 above, opposite failure direction. 256 prices only the FIRST
+    # qualifying suite in SkuList ($userSuite = ... | Select-Object -First 1), so a
+    # savings-only defer read a claim on the co-held Business Premium seat 256 never touched
+    # -- the cross-SKU hole its two neighbours in that same expression ($frontlineClaimed /
+    # $teamsUnbundlingClaimed260) were already fixed for. The producer half of the fix is
+    # 256's Metadata.FlaggedSkus stamp, without which no consumer can tell the seats apart.
+    BeforeAll {
+        $script:p159_256 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }
+        $script:p159_260 = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }
+        $script:p159_256 | Should -Not -BeNullOrEmpty
+        $script:p159_260 | Should -Not -BeNullOrEmpty
+
+        # New-Bf059Ctx's shape (genuinely email-only, no hold/archive, small measured mailbox,
+        # zero managed devices, no scoped CA) with the SkuList opened up so the co-hold ORDER
+        # -- which is what decides who 256 prices -- can be varied.
+        function script:New-P159Ctx {
+            param([string[]]$Skus)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $Skus
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false; $ctx.ArchiveStatus = 'None'
+            $ctx.MailboxSizeMB = 1000
+            $ctx.ManagedDeviceCount = 0; $ctx.MatchedScopedCaPolicy = $false
+            return $ctx
+        }
+    }
+
+    It 'Does NOT defer when 256 booked real savings against a DIFFERENT co-held suite -- Office 365 E1 sorts first, so 256 never priced the Business Premium seat 260 targets' {
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:p159_256, $script:p159_260) `
+            -Context (New-P159Ctx -Skus @('STANDARDPACK', 'SPB')) -TenantContext $tenant
+        $exo = $results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }
+        $exo | Should -Not -BeNullOrEmpty -Because '256 must actually fire for this test to prove anything'
+        $exo.Savings | Should -BeGreaterThan 0 -Because 'a hedged 256 would only re-prove BF-059, not the SKU-precision this test is for'
+        $exo.Metadata.FlaggedSkus | Should -Contain 'STANDARDPACK' -Because '256 must name the one suite it priced'
+        $exo.Metadata.FlaggedSkus | Should -Not -Contain 'SPB' -Because 'the Business Premium seat is untouched by the E1 downgrade'
+        $bpw = @($results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' })
+        $bpw.Count | Should -Be 1 -Because '256 claimed the E1 euros, so the separate Business Premium downgrade is not double-booked and must survive'
+        $bpw[0].Savings | Should -BeGreaterThan 0
+    }
+
+    It 'Defers when 256 booked real savings against the SAME Business Premium seat -- SPB sorts first, so 256 priced exactly what 260 targets' {
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($script:p159_256, $script:p159_260) `
+            -Context (New-P159Ctx -Skus @('SPB', 'STANDARDPACK')) -TenantContext $tenant
+        $exo = $results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }
+        $exo | Should -Not -BeNullOrEmpty -Because '256 must actually fire for this test to prove anything'
+        $exo.Savings | Should -BeGreaterThan 0
+        # Behavioral assertion FIRST on purpose: it is the one that must fail if 256 ever
+        # stops stamping, so the pin below reads as corroboration rather than the only guard.
+        @($results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }).Count | Should -Be 0 -Because 'both scenarios would otherwise price two contradictory downgrades off the same SPB euros'
+        $exo.Metadata.FlaggedSkus | Should -Contain 'SPB' -Because 'the defer above can only be SKU-precise if 256 named the seat it priced'
+    }
+
+    It 'Stamps the priced suite on the savings-0 Cloud PC card as well, so the producer contract holds on both of 256 exits' {
+        # The Cloud PC card books nothing, so no savings-aware guard can trip on it today --
+        # but a producer contract that only half the exits honour is the drift that hid the
+        # bug this Describe exists for.
+        $ctx = New-P159Ctx -Skus @('SPE_E3')
+        $ctx.HasCpcEnterprise = $true
+        $r = @(Invoke-Scenarios -Scenarios @($script:p159_256) -Context $ctx -TenantContext (New-TestTenantContext) |
+               Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+        $r.Count | Should -Be 1
+        $r[0].Savings | Should -Be 0 -Because 'this test must exercise the Cloud PC exit, not the confident one'
+        $r[0].Text | Should -Match 'Cloud PC'
+        $r[0].Metadata.FlaggedSkus | Should -Contain 'SPE_E3'
+    }
+}
+
 Describe 'Same-seat fix -- 190-Arbitrage E3_TO_BP branch defers to 090-TeamsUnbundling (code-review follow-up)' {
     # Code review found this third branch (M365 E3 -> Business Premium) never gained the
     # $teamsUnbundlingClaimed check its two siblings in this same file got, even though

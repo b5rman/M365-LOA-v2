@@ -76,13 +76,16 @@
         # unverified-EXO zeroing) -- and per the PR #142 rule a hedged card is not a claim,
         # so it double-claims nothing and must leave this scenario's still-valid Business
         # Standard downgrade live.
-        # SAVINGS-AWARE but deliberately NOT SKU-precise (contrast $frontlineClaimed /
-        # $teamsUnbundlingClaimed260 above): 256 stamps no Metadata.FlaggedSkus, so
-        # Test-SkuClaimedByPrior has nothing to match on. The fitting idiom is
-        # 271-NeverActivated's savings-only "did another scenario already price a target for
-        # this user" check -- 256 targets the whole suite seat, not one SKU within a stack.
+        # The cubic review of PR #159 then found the savings-only form still wrong in the
+        # other direction: 256 prices only the FIRST qualifying suite in SkuList, so on a
+        # Business Premium + second-suite co-hold it can book real euros against the OTHER
+        # suite while this scenario's separate SPB finding was suppressed anyway. 256 now
+        # stamps Metadata.FlaggedSkus (producer half of the class-(b) contract), so this
+        # term is SAVINGS-AWARE + SKU-PRECISE, same idiom as $frontlineClaimed /
+        # $teamsUnbundlingClaimed260 above.
         $exoOnlyClaimed260 = $priorResults.ContainsKey('EXO_ONLY_DOWNGRADE') -and
-            (@($priorResults['EXO_ONLY_DOWNGRADE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+            ((@($priorResults['EXO_ONLY_DOWNGRADE'] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })) -contains $userBizPrem)
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or

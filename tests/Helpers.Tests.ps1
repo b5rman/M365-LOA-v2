@@ -1653,6 +1653,41 @@ Describe 'Test-SkuGrantsMailbox (BF-047a -- planCapabilities.ExchangeTier gets i
         Test-SkuGrantsMailbox -Sku 'EXCHANGE_SOMETHING_NEW_BF047A' -SkuData $script:mgSkuData | Should -BeTrue
     }
 
+    It 'A zero-width-polluted M365_F1 still reads its CalendarOnly profile instead of falling through to the token' {
+        # Real Graph partnumbers have arrived carrying U+200B (the reason Test-SkuKnown and
+        # Test-CpcEnterpriseSku strip it). Get-PlanCapabilities does a raw ContainsKey, so an
+        # unstripped spelling missed its profile and landed on the EXCHANGEDESKLESS token the
+        # profile exists to override -- manufacturing exactly the mailbox BF-047a removes.
+        Test-SkuGrantsMailbox -Sku ("M365_F1" + [char]0x200B) -SkuData $script:mgSkuData | Should -BeFalse
+        Test-SkuGrantsMailbox -Sku ("M365_F1" + [char]0xFEFF) -SkuData $script:mgSkuData | Should -BeFalse
+    }
+
+    It 'DURABLE PAIR -- with a dirty spelling the token leg says mailbox and the profile leg overrides it, proven on synthetic catalogue entries' {
+        # The M365_F1 case above depends on the catalogue keeping EXCHANGEDESKLESS in F1's
+        # suiteIncludes: strip that token and BOTH legs answer $false, so the test passes
+        # without discriminating. This pair carries the durability instead. Both synthetic
+        # SKUs share one dirty spelling shape; only one of them also has a CalendarOnly
+        # profile, so the difference in answer can only come from the profile leg.
+        # $script:mgSkuData IS the module-scope catalogue object (same reference), which is
+        # what Get-PlanCapabilities reads -- a -SkuData argument alone would be invisible to it.
+        $profiled = 'ZWGUARD_PROFILED_SKU'
+        $tokenOnly = 'ZWGUARD_TOKENONLY_SKU'
+        try {
+            $script:mgSkuData.PlanCapabilities[$profiled] = @{ ExchangeTier = 'CalendarOnly' }
+            $script:mgSkuData.SuiteIncludes[$profiled]    = @('EXCHANGEDESKLESS')
+            $script:mgSkuData.SuiteIncludes[$tokenOnly]   = @('EXCHANGEDESKLESS')
+
+            Test-SkuGrantsMailbox -Sku ($tokenOnly + [char]0x200B) -SkuData $script:mgSkuData |
+                Should -BeTrue -Because 'the token leg must still resolve a dirty spelling, or the pair below proves nothing'
+            Test-SkuGrantsMailbox -Sku ($profiled + [char]0x200B) -SkuData $script:mgSkuData |
+                Should -BeFalse -Because 'the capability profile must be found for the dirty spelling too and override the identical token evidence'
+        } finally {
+            $script:mgSkuData.PlanCapabilities.Remove($profiled)
+            $script:mgSkuData.SuiteIncludes.Remove($profiled)
+            $script:mgSkuData.SuiteIncludes.Remove($tokenOnly)
+        }
+    }
+
     It 'Falls back to the module-scope catalogue when -SkuData is omitted' {
         Test-SkuGrantsMailbox -Sku 'M365_F1'      | Should -BeFalse
         Test-SkuGrantsMailbox -Sku 'MEETING_ROOM' | Should -BeTrue
