@@ -223,6 +223,34 @@
                 "a mailbox approaching the 50 GB Plan 1 limit"
             }
             [void]$plan2Why.Add($mbxLimitPhrase)
+        } elseif (($null -eq $ctx.MailboxSizeMB) -and (@($ctx.MissingDataSources) -contains 'MailboxUsage')) {
+            # BF-022c: an UNMEASURED mailbox size used to add nothing here, so it routed to
+            # the cheaper Plan 1 target and booked the LARGER delta at Confidence Medium --
+            # and because that needs no EXO failure, the unverified-EXO disclosure block near
+            # the end of this scriptblock never fired either. Entirely silent overstatement.
+            # The twin scenario zeroes on this exact state (255-E3ToE1Downgrade, BF-037).
+            #
+            # Direction is FAIL CLOSED -- the same idiom this file already leans on for
+            # Test-SkuBundlesCpcPrereq below ("failing CLOSED on an unknown spelling"):
+            # route to Plan 2, the target achievable under ANY true size. Plan 2's 100 GB
+            # ceiling matches or exceeds every source suite's own mailbox quota (verified
+            # against SkuData.MailboxQuotaOverrideGB: the Business family's 100 GB is the
+            # maximum, Enterprise defaults to 50 GB), so it cannot be outgrown by a size we
+            # could not read, and its delta is the SMALLER of the two -- under-commit by
+            # construction. Plan 1 would be a bet on a number nobody measured.
+            #
+            # TOKEN-FORM predicate (080-FrontlinePipeline/081-BusinessToFrontline): a bare
+            # null is NOT enough. Null WITHOUT the MailboxUsage missing-data token means
+            # measured-absent, a different state -- near-impossible for this EmailTotal>0
+            # population, but widening the leg to every null would change behaviour for a
+            # population this fix never examined, so bare-null keeps today's Plan 1 path.
+            #
+            # This ALSO bypasses the unverified-EXO disclosure block below (via $needsPlan2),
+            # which is correct rather than incidental: Plan 2 carries the litigation-hold and
+            # archive entitlements AND the 100 GB ceiling, so once it is the target there is
+            # no unverified ambiguity left to disclose -- the same argument the DR-014 block
+            # already makes for the hold/archive routing, now extended to size.
+            [void]$plan2Why.Add("a mailbox whose size could not be measured this run")
         }
         $needsPlan2 = ($plan2Why.Count -gt 0)
         $targetSku = if ($needsPlan2) { 'EXCHANGEENTERPRISE' } else { 'EXCHANGESTANDARD' }
@@ -247,6 +275,35 @@
         $bundlesEntraP2 = $suiteComponents -contains 'AAD_PREMIUM_P2'
         $bundlesEntraP1 = (-not $bundlesEntraP2) -and ($suiteComponents -contains 'AAD_PREMIUM')
         $bundlesMdo = $suiteComponents -contains 'ATP_ENTERPRISE'
+
+        # BF-022a: the CA netting leg below reads ctx.CaPolicies alone. A failed Entra CA
+        # fetch empties that field for EVERY user, so the leg silently skips and the note it
+        # would have produced never renders -- the $compAddon -gt 0 guard is precisely what
+        # makes the failure invisible. This follows the ENTRA-FETCH convention, not the
+        # EXO-not-connected one: 200-EntraP2Downgrade.ps1 states it ("a failed fetch is a
+        # one-run hiccup on a signal that's independently re-checked every audit run, not a
+        # structurally-unverifiable premise") and 260-BizPremiumSecurityWaste.ps1's BF-038
+        # fix is the reference implementation -- HEDGE IN TEXT, keep the money. Contrast
+        # BF-022b directly below, where the unmeasured signal chooses the AMOUNT and so must
+        # fail closed instead. Sentence is copied verbatim from 255-E3ToE1Downgrade's
+        # $caUnknownNote and stays CAPITALISED: both dashboards split prose into bullets on
+        # (?<=[.!?])\s+(?=[A-Z0-9]), so a lowercase-initial sentence is glued onto the
+        # previous bullet (the PR #107 class). Surfaced on BOTH branch texts and deliberately
+        # OUTSIDE the $compAddon guard -- the whole point is that the netting did not happen.
+        $caLoaded256 = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
+        $caUnknownNote256 = if (($bundlesEntraP1 -or $bundlesEntraP2) -and -not $caLoaded256) {
+            " Conditional Access policies could not be collected this run, so CA dependency could not be checked."
+        } else { "" }
+
+        # BF-022b: ctx.MdoCoverageNonBuiltIn is EXO-sourced -- on a -SkipEXO or failed-EXO
+        # run it is $false for EVERY user, indistinguishable from genuinely-not-covered
+        # (modules/Helpers.psm1's Get-MdoDependencyFinding says so in the repo's own words).
+        # The old bare gate therefore skipped the netting silently and OVERSTATED savings by
+        # the whole MDO P1 replacement cost. Fail the netting CLOSED (owner decision, Bruno
+        # 2026-08-17: net it, rather than route the rec to Savings=0) -- but a netting the
+        # reader cannot account for is its own defect, so the precaution flag below makes the
+        # card state the basis.
+        $mdoNettedAsPrecaution = $false
         if ($bundlesEntraP1 -or $bundlesEntraP2 -or $bundlesMdo) {
             $depParts = [System.Collections.Generic.List[string]]::new()
             if (($bundlesEntraP1 -or $bundlesEntraP2) -and $ctx.CaPolicies -and $ctx.CaPolicies -ne '') {
@@ -254,14 +311,37 @@
                 $compAddon += Get-SkuMonthlyPrice $p1Sku
                 [void]$depParts.Add("Conditional Access")
             }
-            if ($bundlesMdo -and $ctx.MdoCoverageNonBuiltIn) {
-                $compAddon += Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
+            if ($bundlesMdo -and ($ctx.MdoCoverageNonBuiltIn -or -not $exoVerified)) {
+                $mdoPrice256 = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
+                $compAddon += $mdoPrice256
                 [void]$depParts.Add("Defender for Office 365 coverage")
+                # Derived from the amount ACTUALLY added, never from the branch alone: an
+                # unpriced ATP_ENTERPRISE row would add 0, and a sentence claiming a netting
+                # that moved no money is the same class of false statement this fix removes.
+                # Both flags spelled out (inside this branch -not MdoCoverageNonBuiltIn
+                # already implies -not $exoVerified) so a future edit to the gate cannot
+                # silently repurpose the sentence.
+                $mdoNettedAsPrecaution = ($mdoPrice256 -gt 0) -and (-not $ctx.MdoCoverageNonBuiltIn) -and (-not $exoVerified)
             }
             if ($compAddon -gt 0) {
                 $complianceNote = " Note: $(Resolve-SkuFriendlyName $userSuite) also bundles identity and security add-ons ($($depParts -join ' and ')) not included in a standalone Exchange plan; that cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of any savings estimate."
             }
         }
+        # Its OWN sentence, deliberately not folded into $complianceNote: that note opens
+        # with the "Note:" callout token, and formatRecBody tags only the sentence carrying
+        # the token -- a second sentence inside it renders as a dangling bullet ABOVE its own
+        # callout (the fix-wave-2 class). Capitalised for the same bullet-splitter reason as
+        # $caUnknownNote256 above. The parenthetical is the CAUSE-NEUTRAL form pinned by the
+        # "PR-4 final-review guard" Describe in tests/Scenarios.Tests.ps1, which bans BOTH
+        # blame-the-fetch phrasings from rendered scenario text (and, since it is a plain
+        # source scan, from comments here too -- do not quote the banned literals back into
+        # this file). Reason: Test-ExoDataVerified also reads unverified on a
+        # connected-but-empty sweep and on a hybrid tenant's individual on-premises mailbox,
+        # where collection DID happen -- only "not available for this account" is true
+        # whichever cause applies.
+        $mdoPrecautionNote = if ($mdoNettedAsPrecaution) {
+            " Defender for Office 365 coverage could not be verified this run (Exchange Online mailbox data is not available for this account), so its replacement cost has been netted out of the figure as a precaution."
+        } else { "" }
 
         # Batch 2 (co-held disclosure): a standalone Exchange plan provides no Teams service
         # plan -- a co-held standalone Teams-dependent add-on would lose its required base.
@@ -332,7 +412,7 @@
         $rec.Tag = 'EXO_ONLY_DOWNGRADE'
 
         if ($netAnnualSave -gt 0 -and -not $activationsUncertain) {
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote -- zero Teams, desktop apps, SharePoint, or OneDrive. $(Resolve-SkuFriendlyName $targetSku) ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) may be worth considering.$routingNote$complianceNote$exoTeamsAddonNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote -- zero Teams, desktop apps, SharePoint, or OneDrive. $(Resolve-SkuFriendlyName $targetSku) ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) may be worth considering.$routingNote$caUnknownNote256$mdoPrecautionNote$complianceNote$exoTeamsAddonNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
             $rec.Savings = $netAnnualSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
         } else {
             $uncertainNote = if ($hasDesktopActivation) {
@@ -343,7 +423,7 @@
             $annualCost = [math]::Round($currentPrice * 12, 2)
             # Same guard on the closing figure: no "Annual cost: EUR 0.00" for an unpriced SKU.
             $annualCostNote = if ($currentPrice -gt 0) { " Annual cost: $([char]0x20AC)$($annualCost.ToString('N2'))." } else { "" }
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote. A standalone $(Resolve-SkuFriendlyName $targetSku) may be worth reviewing.$routingNote$uncertainNote$complianceNote$exoTeamsAddonNote$annualCostNote"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote. A standalone $(Resolve-SkuFriendlyName $targetSku) may be worth reviewing.$routingNote$uncertainNote$caUnknownNote256$mdoPrecautionNote$complianceNote$exoTeamsAddonNote$annualCostNote"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         }
 
@@ -360,15 +440,32 @@
         # figure-comparison content or require re-deriving it locally regardless, so the
         # bespoke logic stays.
         #
-        # DR-014 (deep-review Task 6): the Plan 1/Plan 2 routing above (:154-161) assumed
-        # IsLitigationHold/HasArchiveMailbox/ArchiveStatus are all confirmed-clear -- on a run
-        # where Exchange Online was not connected, UserContext.psm1 defaults those fields to
-        # false/absent (the "not blocked" default), not a confirmed clean read. Only meaningful
-        # when Plan 1 is the CURRENT target: if mailbox size alone already routed to Plan 2,
-        # there is no unverified ambiguity left to disclose. The email-only premise itself is
-        # Graph-measured and independent of EXO, so Savings stays booked at the Plan 1 figure
-        # (money/hold policy) -- Confidence demotes to Review and the text discloses the real
-        # Plan 2 alternative, computed with the same netting math, never an invented number.
+        # DR-014 (deep-review Task 6): the archive/hold routing that picks the target above
+        # assumed IsLitigationHold/ArchiveStatus are confirmed-clear -- on a run where
+        # Exchange Online was not connected, UserContext.psm1 defaults those two to
+        # false/absent (the "not blocked" default), not a confirmed clean read. (Deliberately
+        # NOT including HasArchiveMailbox in that list, as an earlier version of this comment
+        # did: it is Graph-sourced via the mailboxUsage report, UserContext.psm1:227-228, not
+        # EXO -- which is exactly why the unmeasured-SIZE state needed its own BF-022c leg
+        # rather than being covered here.)
+        #
+        # The disclosure is only meaningful while Plan 1 is the CURRENT target: once anything
+        # has already routed the target to Plan 2 -- a hold, an archive, an oversized mailbox,
+        # or (since BF-022c) a size that could not be measured at all -- Plan 2 carries the
+        # hold and archive entitlements plus the 100 GB ceiling, so it absorbs the ambiguity
+        # and there is nothing left to disclose.
+        #
+        # BF-022d (owner decision, Bruno 2026-08-17 -- SUPERSEDES the original "Savings stays
+        # booked at the Plan 1 figure (money/hold policy)" position): the email-only premise
+        # IS Graph-measured and independent of EXO, and that is what justifies FIRING the
+        # finding at all. But the Plan-1-vs-Plan-2 target choice is precisely what EXO would
+        # have verified, and it is the target that sets the AMOUNT -- so an unverified run was
+        # booking a figure chosen by an unread input. Both figures still render in prose
+        # (computed with the same netting math, never an invented number), Confidence demotes
+        # to Review, and Savings books 0 until the hold and archive status is confirmed. The
+        # narrowness is the design: this zeroing deliberately does NOT extend to a Plan-2
+        # routed rec (see the paragraph above), and the MDO leg's own unverified-EXO exposure
+        # is closed at its own site by BF-022b, not here.
         #
         # Adversarial review item 1 (pre-PR, HIGH): this note used to fire unconditionally
         # regardless of which branch above actually fired. The else-branch (activations
@@ -382,6 +479,16 @@
             if ($rec.Savings -gt 0) {
                 $eur = [char]0x20AC
                 $plan2Price = Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE'
+                # BF-022d: every variant in this arm had booked a figure, so each must now say
+                # it no longer does. Shared tail rather than three edits, and a LOWERCASE
+                # continuation of the note's own sentence, never a new capitalised one: fix
+                # wave 2 (2026-07-25) pins this note as ONE self-contained callout, because
+                # formatRecBody's isCallout tags only the sentence carrying the NOTE: token --
+                # a second sentence loses it and renders as a dangling bullet ABOVE its own
+                # callout. The capitalisation rule that governs $caUnknownNote256 /
+                # $mdoPrecautionNote above therefore INVERTS inside a callout, which is why
+                # those two are separate sentences and this one is not.
+                $bookingTail = " -- no saving is booked for this account until the hold and archive status is confirmed; verify before acting."
                 # cubic round-1 (item 6, 2026-07-19): an unpriced EXCHANGEENTERPRISE row
                 # (Get-SkuMonthlyPrice returns 0) would otherwise subtract 0 from the current
                 # price below and compute a garbage "Plan 2 saves the full Plan 1 price"
@@ -389,15 +496,15 @@
                 # price-guard convention already used elsewhere in this codebase, e.g.
                 # 275/026/106's unpriced-target branches).
                 if ($plan2Price -le 0) {
-                    $exoUnverifiedNote = " -- NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead; a Plan 2 savings figure is unavailable because it is not in the current price list; verify before acting."
+                    $exoUnverifiedNote = " -- NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead; a Plan 2 savings figure is unavailable because it is not in the current price list$bookingTail"
                 } else {
                     $plan2GrossDelta = $currentPrice - $plan2Price
                     $plan2NetDelta = $plan2GrossDelta - $compAddon
                     $plan2NetAnnualSave = [math]::Max([decimal]0, [math]::Round($plan2NetDelta * 12, 2))
                     $exoUnverifiedNote = if ($plan2NetAnnualSave -gt 0) {
-                        " -- NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately $eur$($plan2NetAnnualSave.ToString('N2')) rather than $eur$($netAnnualSave.ToString('N2'))); verify before acting."
+                        " -- NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately $eur$($plan2NetAnnualSave.ToString('N2')) rather than $eur$($netAnnualSave.ToString('N2')))$bookingTail"
                     } else {
-                        " -- NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified; if either applies, downgrading to Exchange Online Plan 2 instead may not be worthwhile at this price difference -- verify before acting."
+                        " -- NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified; if either applies, downgrading to Exchange Online Plan 2 instead may not be worthwhile at this price difference$bookingTail"
                     }
                 }
             } else {
@@ -405,6 +512,11 @@
             }
             $rec.Text += $exoUnverifiedNote
             $rec.Confidence = 'Review'
+            # ORDER IS LOAD-BEARING: both the arm selection above ($rec.Savings -gt 0) and the
+            # note wording read the PRE-zero value, so the zeroing must come last. Moving it
+            # above the note construction silently collapses every figure-bearing variant into
+            # the figure-free else arm (pinned by mutation).
+            if ($rec.Savings -gt 0) { $rec.Savings = 0 }
         }
         return $rec
     }

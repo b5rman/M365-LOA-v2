@@ -19106,10 +19106,13 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             $plan2Price = $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE']
             $expectedPlan1Save = [math]::Round(($standardPrice - $plan1Price) * 12, 2)
             $expectedPlan2Save = [math]::Max([decimal]0, [math]::Round(($standardPrice - $plan2Price) * 12, 2))
-            # Savings stays booked at the Plan 1 figure -- the premise (email-only activity)
-            # is Graph-measured and independent of EXO (money/hold policy).
-            $r[0].Savings | Should -Be $expectedPlan1Save
-            $r[0].Text | Should -Match ([regex]::Escape($expectedPlan1Save.ToString('N2')) -replace '\\\.', '[.,]')
+            # BF-022d (owner decision, Bruno 2026-08-17, superseding the original DR-014
+            # "money/hold policy" position): the email-only premise is Graph-measured and
+            # still justifies FIRING the finding, but the Plan-1-vs-Plan-2 target choice --
+            # which is what sets the amount -- is exactly what EXO would have verified. Both
+            # figures therefore stay in prose while Savings books 0 until confirmed.
+            $r[0].Savings | Should -Be 0
+            $r[0].Text | Should -Match ([regex]::Escape($expectedPlan1Save.ToString('N2')) -replace '\\\.', '[.,]') -Because 'the Plan 1 figure must still render in the text even though nothing is booked'
             $r[0].Text | Should -Match ([regex]::Escape($expectedPlan2Save.ToString('N2')) -replace '\\\.', '[.,]')
         }
 
@@ -19179,20 +19182,22 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             $r[0].Text | Should -Not -BeLike '*rather than*'
         }
 
-        It 'Regression pin: confident branch (Savings booked) + unverified EXO still gets the two-figure Plan 2 comparison note' {
-            # The confident branch (netAnnualSave booked, activations verifiable and no
-            # desktop activation on record) must keep citing both the Plan 1 figure it
-            # actually booked and the computed Plan 2 alternative -- this is the exact
-            # scenario the "Demotes to Review and discloses..." test above already covers;
-            # restated here as an explicit regression pin for the item-1 fix so a future
-            # change to the branch gate cannot silently collapse it back to nothing.
+        It 'Regression pin: confident branch books 0 on unverified EXO; the two-figure Plan 2 comparison note still renders' {
+            # The confident branch (activations verifiable, no desktop activation on record,
+            # a positive Plan 1 delta) must keep citing both the Plan 1 figure and the
+            # computed Plan 2 alternative -- restated here as an explicit regression pin for
+            # the item-1 fix so a future change to the branch gate cannot silently collapse
+            # it back to nothing.
+            # BF-022d (owner decision, Bruno 2026-08-17): the figures stay in prose but the
+            # booked amount is now 0. Renamed in the same edit -- the old title claimed
+            # "Savings booked", which this contract no longer does.
             $ctx = New-T6DowngradeCtx
             $tenant = New-TestTenantContext
             $tenant.ExoConnected = $false
             $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $ctx -TenantContext $tenant
             $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
             $r.Count | Should -Be 1
-            $r[0].Savings | Should -BeGreaterThan 0
+            $r[0].Savings | Should -Be 0
             $r[0].Text | Should -BeLike '*correct downgrade target is Exchange Online Plan 2 instead*'
         }
 
@@ -19213,6 +19218,227 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             $r.Count | Should -Be 1
             $r[0].Confidence | Should -Be 'Medium'
             $r[0].Text | Should -Not -BeLike '*NOTE: Exchange Online mailbox data is not available for this account*'
+        }
+    }
+
+    # ------------------------------------------------------------
+    # BF-022 (2026-08-17): 256 booked savings whose AMOUNT depended on three inputs it
+    # never checked for measuredness. Each leg follows the convention its own signal
+    # belongs to -- the discriminator being whether the unmeasured signal CHOOSES the
+    # amount (fail closed) or is a collateral risk beside an independently measured
+    # premise (hedge in text, keep the money):
+    #   a  CA fetch failed          -> hedge in text, savings unchanged (200/255/260 class)
+    #   b  MDO scope unreadable     -> fail the netting CLOSED, state the basis
+    #   c  mailbox size unmeasured  -> fail CLOSED into the Plan 2 routing
+    #   d  EXO unverified + Plan 1  -> book 0 (owner decision, Bruno 2026-08-17)
+    # ------------------------------------------------------------
+    Context 'BF-022 -- unmeasured inputs must not silently set the booked amount' {
+        function script:New-Bf022Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false; $ctx.ArchiveStatus = 'None'
+            $ctx.MailboxSizeMB = 1000
+            $ctx.MissingDataSources = @()
+            return $ctx
+        }
+        function script:Invoke-Bf022 {
+            param($Ctx, $Tenant)
+            $results = Invoke-Scenarios -Scenarios @($script:r256) -Context $Ctx -TenantContext $Tenant
+            return @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+        }
+
+        # -- a: CA leg -------------------------------------------------------------
+        It 'BF-022a: discloses that Conditional Access could not be collected, and books the SAME savings as a run where it was (hedge-not-zero convention)' {
+            # 200-EntraP2Downgrade's stated convention, reference-implemented by 260's
+            # BF-038 fix: a failed Entra CA fetch empties ctx.CaPolicies for EVERY user, so
+            # the netting leg silently skips. The money is NOT zeroed (the downgrade premise
+            # is Graph-measured); the card must say the check could not be made. Before this
+            # fix the $compAddon -gt 0 guard on the compliance note is exactly what made the
+            # failure invisible.
+            $ctxUnknown = New-Bf022Ctx
+            $tUnknown = New-TestTenantContext
+            $tUnknown.CaDataLoaded = $false
+            $rUnknown = Invoke-Bf022 -Ctx $ctxUnknown -Tenant $tUnknown
+            $rUnknown.Count | Should -Be 1
+            $rUnknown[0].Text | Should -Match 'Conditional Access policies could not be collected this run, so CA dependency could not be checked\.'
+
+            $ctxKnown = New-Bf022Ctx
+            $tKnown = New-TestTenantContext
+            $tKnown.CaDataLoaded = $true
+            $rKnown = Invoke-Bf022 -Ctx $ctxKnown -Tenant $tKnown
+            $rKnown.Count | Should -Be 1
+            $rKnown[0].Text | Should -Not -Match 'Conditional Access policies could not be collected'
+            $rKnown[0].Savings | Should -BeGreaterThan 0 -Because 'the twin must actually book money or the equality below is vacuous'
+            $rUnknown[0].Savings | Should -Be $rKnown[0].Savings -Because 'the Entra-fetch class hedges in text and never moves the figure (200/255/260 convention)'
+        }
+
+        It 'BF-022a: the CA disclosure also reaches the hedged (else) branch, not just the confident one' {
+            # The two branch texts are built separately; a note wired into only one of them
+            # disappears for exactly the population already flagged as uncertain.
+            $ctx = New-Bf022Ctx
+            $tenant = New-TestTenantContext
+            $tenant.CaDataLoaded = $false
+            $tenant.Lookups = @{ Activations = @{ $ctx.UPN = @([PSCustomObject]@{ 'Product Type' = 'Microsoft 365 Apps for enterprise'; 'Windows' = 1; 'Mac' = 0 }) } }
+            $r = Invoke-Bf022 -Ctx $ctx -Tenant $tenant
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0 -Because 'a desktop activation forces the hedged else branch'
+            $r[0].Text | Should -Match 'Conditional Access policies could not be collected this run'
+        }
+
+        It 'BF-022a: no CA disclosure for a suite that bundles no Entra SKU, even when the CA fetch failed' {
+            # Office 365 E1 bundles neither AAD_PREMIUM nor AAD_PREMIUM_P2, so there is no
+            # CA dependency the downgrade could break and nothing to disclose.
+            $ctx = New-Bf022Ctx
+            $ctx.SkuList = @('STANDARDPACK')
+            $tenant = New-TestTenantContext
+            $tenant.CaDataLoaded = $false
+            $r = Invoke-Bf022 -Ctx $ctx -Tenant $tenant
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -Not -Match 'Conditional Access policies could not be collected'
+        }
+
+        # -- b: MDO leg ------------------------------------------------------------
+        It 'BF-022b: nets Defender for Office 365 out as a precaution when Exchange Online was not collected, and states the basis' {
+            # ctx.MdoCoverageNonBuiltIn is EXO-sourced: on a -SkipEXO run it is $false for
+            # EVERY user, indistinguishable from genuinely-not-covered, so the old bare
+            # gate silently skipped the netting and OVERSTATED savings by the MDO P1 cost.
+            # MailboxSizeMB is deliberately over the Plan 1 ceiling so the Plan-2 routing
+            # (not BF-022c, and not the BF-022d zeroing) isolates this leg's effect.
+            $ctx = New-Bf022Ctx
+            $ctx.MailboxSizeMB = 60000
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $r = Invoke-Bf022 -Ctx $ctx -Tenant $tenant
+            $r.Count | Should -Be 1
+            $suitePrice = $script:minimalSkuData.MonthlyPrices['SPE_E3']
+            $plan2Price = $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE']
+            $mdoPrice   = $script:minimalSkuData.MonthlyPrices['ATP_ENTERPRISE']
+            $expected = [math]::Round(($suitePrice - $plan2Price - $mdoPrice) * 12, 2)
+            $r[0].Savings | Should -Be $expected -Because 'the MDO replacement cost must be netted out when its scope could not be read'
+            $r[0].Text | Should -Match 'Defender for Office 365 coverage'
+            # Cause-neutral parenthetical, pinned repo-wide by the "PR-4 final-review guard"
+            # Describe: Test-ExoDataVerified also reads unverified on a connected-but-empty
+            # sweep and on a hybrid tenant's on-premises mailbox, where collection DID happen.
+            $r[0].Text | Should -Match 'could not be verified this run \(Exchange Online mailbox data is not available for this account\), so its replacement cost has been netted out of the figure as a precaution\.'
+        }
+
+        It 'BF-022b: no precaution netting and no precaution sentence when Exchange Online WAS collected and no MDO scope was found' {
+            $ctx = New-Bf022Ctx
+            $ctx.MailboxSizeMB = 60000
+            $tenant = New-TestTenantContext   # no ExoConnected key -> verified (back-compat)
+            $r = Invoke-Bf022 -Ctx $ctx -Tenant $tenant
+            $r.Count | Should -Be 1
+            $suitePrice = $script:minimalSkuData.MonthlyPrices['SPE_E3']
+            $plan2Price = $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE']
+            $r[0].Savings | Should -Be ([math]::Round(($suitePrice - $plan2Price) * 12, 2))
+            $r[0].Text | Should -Not -Match 'netted out of the figure as a precaution'
+        }
+
+        It 'BF-022b: a MEASURED MDO scope still nets, and never claims the precaution basis' {
+            # The precaution sentence describes WHY the netting happened. A confirmed
+            # in-scope account is a real measurement, so the sentence must not appear.
+            $ctx = New-Bf022Ctx
+            $ctx.MailboxSizeMB = 60000
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $tenant = New-TestTenantContext
+            $r = Invoke-Bf022 -Ctx $ctx -Tenant $tenant
+            $r.Count | Should -Be 1
+            $suitePrice = $script:minimalSkuData.MonthlyPrices['SPE_E3']
+            $plan2Price = $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE']
+            $mdoPrice   = $script:minimalSkuData.MonthlyPrices['ATP_ENTERPRISE']
+            $r[0].Savings | Should -Be ([math]::Round(($suitePrice - $plan2Price - $mdoPrice) * 12, 2))
+            $r[0].Text | Should -Match 'Defender for Office 365 coverage'
+            $r[0].Text | Should -Not -Match 'netted out of the figure as a precaution'
+        }
+
+        # -- c: unmeasured mailbox size -------------------------------------------
+        It 'BF-022c: an unmeasured mailbox size routes to Exchange Online Plan 2 (fail closed), booking the smaller delta' {
+            # Token-form predicate (080/081): null size WITH the MailboxUsage missing-data
+            # token is unmeasured; Plan 2 is the target achievable under ANY true size.
+            $ctx = New-Bf022Ctx
+            $ctx.SkuList = @('STANDARDPACK')
+            $ctx.MailboxSizeMB = $null
+            $ctx.MissingDataSources = @('MailboxUsage')
+            $r = Invoke-Bf022 -Ctx $ctx -Tenant (New-TestTenantContext)
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -Match 'a mailbox whose size could not be measured this run'
+            $r[0].Text | Should -Match 'Exchange Online \(Plan 2\)'
+            $suitePrice = $script:minimalSkuData.MonthlyPrices['STANDARDPACK']
+            $plan2Price = $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE']
+            $r[0].Savings | Should -Be ([math]::Round(($suitePrice - $plan2Price) * 12, 2))
+        }
+
+        It 'BF-022c: a MEASURED small mailbox still takes Exchange Online Plan 1 and the larger delta (direction pin)' {
+            $ctx = New-Bf022Ctx
+            $ctx.SkuList = @('STANDARDPACK')
+            $ctx.MailboxSizeMB = 1000
+            $ctx.MissingDataSources = @('MailboxUsage')
+            $r = Invoke-Bf022 -Ctx $ctx -Tenant (New-TestTenantContext)
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -Not -Match 'could not be measured this run'
+            $r[0].Text | Should -Match 'Exchange Online \(Plan 1\)'
+            $suitePrice = $script:minimalSkuData.MonthlyPrices['STANDARDPACK']
+            $plan1Price = $script:minimalSkuData.MonthlyPrices['EXCHANGESTANDARD']
+            $r[0].Savings | Should -Be ([math]::Round(($suitePrice - $plan1Price) * 12, 2))
+        }
+
+        It 'BF-022c: a bare null size WITHOUT the MailboxUsage token keeps the pre-existing Plan 1 path (measured-absent)' {
+            # Deliberate: bare-null is measured-absent, not unmeasured. Widening the leg to
+            # every null would change behaviour for a population this fix never examined.
+            $ctx = New-Bf022Ctx
+            $ctx.SkuList = @('STANDARDPACK')
+            $ctx.MailboxSizeMB = $null
+            $ctx.MissingDataSources = @()
+            $r = Invoke-Bf022 -Ctx $ctx -Tenant (New-TestTenantContext)
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -Not -Match 'could not be measured this run'
+            $r[0].Text | Should -Match 'Exchange Online \(Plan 1\)'
+            $suitePrice = $script:minimalSkuData.MonthlyPrices['STANDARDPACK']
+            $plan1Price = $script:minimalSkuData.MonthlyPrices['EXCHANGESTANDARD']
+            $r[0].Savings | Should -Be ([math]::Round(($suitePrice - $plan1Price) * 12, 2))
+        }
+
+        # -- d: booking clause -----------------------------------------------------
+        It 'BF-022d: the two-figure unverified-EXO note says no saving is booked, inside the SAME callout sentence' {
+            # Owner decision (Bruno, 2026-08-17): book 0 on the unverified-EXO Plan 1 path.
+            # The clause is a lowercase continuation of the note, NOT a new capitalised
+            # sentence: fix wave 2 pins this note as ONE self-contained callout, and
+            # formatRecBody's isCallout only tags the sentence carrying the NOTE: token --
+            # a second sentence would render as a dangling bullet ABOVE its own callout.
+            $ctx = New-Bf022Ctx
+            $ctx.SkuList = @('STANDARDPACK')
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $r = Invoke-Bf022 -Ctx $ctx -Tenant $tenant
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            $idx = $r[0].Text.IndexOf(' -- NOTE:')
+            $idx | Should -BeGreaterThan -1
+            $noteFragment = $r[0].Text.Substring($idx)
+            $noteFragment | Should -Match 'no saving is booked for this account until the hold and archive status is confirmed'
+            $noteFragment | Should -Not -Match '[.!?]\s+[A-Z0-9]' -Because 'the note must stay ONE self-contained callout (fix wave 2)'
+        }
+
+        It 'BF-022d: the Plan 2 routing keeps its (smaller) delta booked at Medium even on an unverified run' {
+            # Deliberate asymmetry: a hold/archive/size-routed Plan 2 target already absorbs
+            # the ambiguity EXO would have resolved, so there is nothing left to disclose and
+            # the money stays. Widening the zeroing to every unverified run would delete a
+            # finding that is not actually in doubt.
+            $ctx = New-Bf022Ctx
+            $ctx.SkuList = @('STANDARDPACK')
+            $ctx.MailboxSizeMB = 60000
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $r = Invoke-Bf022 -Ctx $ctx -Tenant $tenant
+            $r.Count | Should -Be 1
+            $suitePrice = $script:minimalSkuData.MonthlyPrices['STANDARDPACK']
+            $plan2Price = $script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE']
+            $r[0].Savings | Should -Be ([math]::Round(($suitePrice - $plan2Price) * 12, 2))
+            $r[0].Confidence | Should -Be 'Medium'
+            $r[0].Text | Should -Not -Match 'NOTE: Exchange Online mailbox data is not available'
         }
     }
 }
@@ -25683,7 +25909,12 @@ Describe 'Fix wave 2 -- callout notes render as one self-contained callout (dang
             $noteFragment | Should -Match 'rather than'
             $noteFragment | Should -Match 'verify before acting'
             $r[0].Confidence | Should -Be 'Review'
-            $r[0].Savings | Should -BeGreaterThan 0
+            # BF-022d (owner decision, Bruno 2026-08-17): the unverified-EXO Plan 1 path now
+            # books 0 -- the two figures survive in prose, and the note carries the booking
+            # clause as a lowercase continuation so it stays ONE self-contained callout
+            # (which is what the boundary assertion above pins).
+            $r[0].Savings | Should -Be 0
+            $noteFragment | Should -Match 'no saving is booked for this account until the hold and archive status is confirmed'
         }
 
         It 'Not-worthwhile variant (confident branch, Plan 2 delta <= 0): no internal boundary, no invented delta' {
