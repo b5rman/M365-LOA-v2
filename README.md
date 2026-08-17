@@ -617,7 +617,40 @@ App registration\
 
 ## Version
 
-Current: **v0.9.117**
+Current: **v0.9.118**
+
+### v0.9.118 -- Downgrades respect the Cloud PC, and savings are only booked on measured inputs
+
+Two themes across five scenario files. Savings totals can only DECREASE (no path books more
+than before): affected downgrades either stop booking a figure until a human confirms the
+blocker, or route to the safer, cheaper-delta target.
+
+- **A downgrade is never proposed at a price that would break the person's Cloud PC.** Windows
+  365 Enterprise requires Intune, Entra ID P1 and Windows Enterprise from the user's base
+  licence. Three downgrade assessments (E3 to E1, suite to standalone Exchange, F3 to F1) now
+  check whether the licence being removed is what supplies those prerequisites -- and where it
+  is, the assessment states the dependency and books no saving, keeping the would-be figure
+  visible as a conditional. Where the held licence never supplied them (Office 365 family), the
+  downgrade is unaffected -- a Cloud PC there runs on separately-held licences the downgrade
+  does not touch. One false compliance card is also gone: a Microsoft 365 E3/E5 holder with a
+  Cloud PC was told Windows Enterprise was missing because the check did not recognise the
+  modern licence names.
+- **The Exchange-only downgrade now sees every Teams signal.** Its "email only" test missed
+  Teams client usage from the device report and meetings the person organised, so a Teams user
+  could be offered a plan with no Teams at all. It also now stands down when the frontline
+  assessment has already claimed the seat with real savings.
+- **Savings are no longer booked on inputs that were never measured.** Where Exchange Online
+  data is unavailable, the Exchange-only downgrade books no saving until hold and archive
+  status are confirmed (both figures stay visible in the note); a mailbox whose size could not
+  be measured is routed to the larger Plan 2 target whose ceiling holds under any true size;
+  and the Defender for Office 365 replacement cost is netted out as a precaution, saying so
+  plainly. Where the Conditional Access policy fetch failed, the assessment now says the
+  dependency could not be checked instead of silently assuming there is none.
+- **A nearly-full mailbox is no longer described as "at or above" a limit it is still below** --
+  the routing note now says "approaching" for the band under 50 GB, matching the wording
+  convention used elsewhere in the report.
+
+- **Test coverage**: 3,888 -> 3,933 Pester tests.
 
 ### v0.9.117 -- Assessments stop describing active people as inactive
 

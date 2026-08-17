@@ -71,6 +71,60 @@
         $f3Name = Resolve-SkuFriendlyName $userF3
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
 
+        # BF-020: Windows 365 Enterprise (Cloud PC) requires Intune + Entra ID P1 + Windows
+        # 10/11 Enterprise (150-CloudPcUtilization.ps1:52-71). This scenario is blocked on a
+        # DIFFERENT leg from its 255 sibling, and the distinction is measured, not assumed:
+        # verified in M365SkuData.json, SPE_F1.planCapabilities.WindowsEnterprise is TRUE while
+        # M365_F1's is FALSE, and BOTH spellings carry INTUNE_A + AAD_PREMIUM in their
+        # suiteIncludes. So the Intune and Entra ID P1 prerequisites SURVIVE an F3 -> F1 swap,
+        # and only the Windows entitlement is stripped.
+        #
+        # Do NOT "unify" this with 255's Test-SkuBundlesCpcPrereq call: that helper answers
+        # "does the held suite supply Intune/Entra P1", which is TRUE for BOTH sides here and
+        # therefore not a discriminator -- it would block a downgrade that strips nothing on
+        # the Office 365 F3 side while saying nothing about the leg that actually breaks.
+        #
+        # Office 365 F3 (DESKLESSPACK, and its no-Teams twin) has no Windows entitlement at
+        # all, so a Cloud PC holder there sources Windows elsewhere and this downgrade changes
+        # nothing for them -- they must not be blocked. Held-OR-canonical against SPE_F1,
+        # matching this file's own trigger idiom at :19-21: the EEA no-Teams F3 spelling has no
+        # planCapabilities entry of its own but aliases to SPE_F1, and blocking is the
+        # conservative direction (a review card asks a human; a wrong pass quotes a saving that
+        # breaks a Cloud PC).
+        #
+        # A card, never a silent `return $null` (BF-026 class -- a silent drop can leave the
+        # row with no assessment at all), shaped like 215-WindowsLicenseWaste.ps1:43-66: Review
+        # + Savings=0, conditional figure retained in prose. ctx.HasCpcEnterprise is a MEASURED
+        # licence fact (UserContext.psm1 via Test-CpcEnterpriseSku), so the card STATES the
+        # determination instead of hedging it as unverifiable.
+        $f3IsSpeF1Family = ($userF3 -eq 'SPE_F1') -or
+                           ((Resolve-SkuCanonicalBase -Sku $userF3 -SkuData $tenant.SkuData) -eq 'SPE_F1')
+        # PR #158 (cubic finding 3) -- SURVIVORS. Blocking is only right while the source is
+        # the ONLY thing supplying the leg this swap strips. A co-held standalone Windows
+        # 10/11 Enterprise SKU (or a second qualifying suite) keeps the Cloud PC alive after
+        # the F3 goes, and blocking there deletes a valid finding for no reason.
+        #
+        # A ONE-LEG bar, and deliberately not 255/256's three-leg one: per the paragraph above,
+        # both F-series spellings carry INTUNE_A + AAD_PREMIUM, so Intune and Entra ID P1
+        # SURVIVE an F3 -> F1 swap by construction and only Windows can break. Requiring all
+        # three here would re-block every user whose Windows source is elsewhere -- exactly the
+        # finding this check exists to release. Do NOT "unify" the two bars.
+        # Probed lazily, in the same shape as 255/256's own blocks: the survivor question only
+        # arises once the source is established as the thing supplying the leg.
+        $f3CpcBlocks = $ctx.HasCpcEnterprise -and $f3IsSpeF1Family
+        if ($f3CpcBlocks) {
+            $f3CpcBlocks = -not (Get-CpcPrereqSurvivors -SkuList $ctx.SkuList -RemovedSku $userF3 -SkuData $tenant.SkuData).Windows
+        }
+        if ($f3CpcBlocks) {
+            $cpcF1Name = Resolve-SkuFriendlyName $f1Sku
+            $rec = [Recommendation]::new()
+            $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2'))/mo) but shows zero email activity and zero OneDrive usage in the last $rpDays days. This account also holds Windows 365 Enterprise (Cloud PC), and $f3Name includes the Windows 10/11 Enterprise entitlement that is one of its prerequisites, which $cpcF1Name does not -- acting on this downgrade would break the Cloud PC assignment. Review whether the Cloud PC is still required, or whether Windows 10/11 Enterprise would be sourced separately. If the Cloud PC dependency is ruled out, the downgrade would free approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr."
+            $rec.Savings = 0
+            $rec.Confidence = 'Review'
+            $rec.Tier = 2
+            return $rec
+        }
+
         # Activity contrast: show what the user does use (if anything). SPTotal is
         # deliberately NOT listed here -- when >0 it is the BLOCKING evidence for the hedged
         # branch below and must not double-present as benign "Other activity" context
