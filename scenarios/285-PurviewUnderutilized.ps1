@@ -83,14 +83,30 @@
         # is not PSTN evidence -- use the shared PSTN-authority-with-fallback helper so a
         # confirmed-zero PSTN log is never overridden by a nonzero VoIP proxy, and a proxy
         # count is always labeled as unverified.
+        # BF-023 (VoIP half): ord 93 relabeled the proxy but still filed it in $e5Workloads,
+        # the bucket that feeds the PURVIEW_DLP_EXCLUDED suppression gate below. So on any
+        # tenant without CallRecords.Read.All -- where no PSTN log was collected at all -- a
+        # bare VoIP/video call count silently deleted the finding, the same category error
+        # ord 92 fixed for the entitlement flags: an unverified proxy standing in for
+        # confirmed per-user usage evidence. Only the AUTHORITATIVE arm may suppress now; the
+        # proxy is carried separately and disclosed as context.
         $pstnEvidence = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+        $voipProxyCalls = 0
         if ($pstnEvidence.HasUsage) {
             if ($pstnEvidence.Authoritative) {
                 [void]$e5Workloads.Add("Teams Phone / PSTN calling ($($pstnEvidence.CallCount) calls)")
             } else {
-                [void]$e5Workloads.Add("Teams calling activity ($($pstnEvidence.CallCount) VoIP/video calls -- verify actual PSTN usage)")
+                $voipProxyCalls = $pstnEvidence.CallCount
             }
         }
+        # ONE shared disclosure, rendered wherever the proxy would otherwise read as confirmed
+        # telephony -- built in a single place so the workload note and the
+        # PURVIEW_DLP_EXCLUDED negative below cannot drift apart. It states all three facts the
+        # reader needs: the activity exists, it is not confirmed PSTN, and it did not suppress
+        # this assessment.
+        $voipProxyNote = if ($voipProxyCalls -gt 0) {
+            " Teams calling activity was recorded for this user ($voipProxyCalls VoIP/video calls), but that count measures VoIP and video calls available on any Teams license -- it is not confirmed PSTN or Audio Conferencing dial-in usage, so it was not treated as E5 justification in this assessment. Verify actual PSTN usage before treating this user's E5 voice entitlement as in use."
+        } else { "" }
         # CodeRabbit (pre-merge): organizing a Teams meeting says nothing about whether any
         # participant used Audio Conferencing (PSTN dial-in) -- it could be an all-VoIP
         # Teams-client meeting. Real dial-in usage is already captured above via
@@ -142,6 +158,15 @@
         } else {
             " No E5-exclusive workload usage detected beyond compliance -- verify Power BI Pro and Security Copilot SCU usage before considering E3."
         }
+        # BF-023 (VoIP half): with the proxy out of $e5Workloads, a proxy-only user would
+        # otherwise land on the else-branch above and read "No E5-exclusive workload usage
+        # detected" with nothing qualifying it, while their card shows calling activity. The
+        # negative stays true -- nothing was CONFIRMED -- so the proxy is appended rather than
+        # folded into either branch, which also keeps it out of $e5NonExclusiveWorkloads (whose
+        # "E3 already covers these" label is a different claim) and out of the
+        # $downgradeNote gate. Empty string when there is no proxy, so every existing card is
+        # byte-identical.
+        $e5WorkloadNote = "$e5WorkloadNote$voipProxyNote"
 
         # -- Per-user DLP scope check --
         $dlpUserScope = if ($compData.ContainsKey('DlpUserScope')) { $compData.DlpUserScope } else { @{} }
@@ -428,14 +453,27 @@
                     " Note: this user's license also entitles $($e5Entitlements -join '; '), but license entitlement alone does not establish per-user usage and is not counted as justification here."
                 } else { "" }
 
-                $rec = [Recommendation]::new()
-                $rec.Tag        = 'PURVIEW_DLP_EXCLUDED'
-                $rec.Category   = 'Compliance Posture Review'
                 # RC7 ordinal 91: dropped "no MDO non-built-in protection" from this negative
                 # list -- MDO is no longer treated as E5-exclusive (see $e5NonExclusiveWorkloads
                 # above), so naming its absence here would misleadingly imply it would count as
                 # E5-exclusive justification if present.
-                $rec.Text       = "The tenant has $($compData.DlpPolicyCount) DLP policies but all are scoped to specific users or groups. This user was not found in any directly scoped policy.$groupNote$actContext$lowNote No E5-exclusive workload usage detected (no PSTN/Teams Phone calling or Audio Conferencing dial-in, no Risk-based CA).$entitlementCaveat$savingsNote"
+                # BF-023 (VoIP half): now that the unverified proxy no longer suppresses this
+                # branch, it also fires for users who DO show calling activity -- and for them
+                # the hardcoded "no PSTN/Teams Phone calling or Audio Conferencing dial-in" half
+                # is simply false: on a proxy-only run no PSTN log was collected, so that
+                # absence was never measured for anyone. Claim only the negative this run can
+                # stand behind (Risk-based CA, which IS measured per user) and disclose the
+                # proxy alongside it. The no-proxy wording is unchanged, byte for byte.
+                $callingNegative = if ($voipProxyCalls -gt 0) {
+                    " No confirmed E5-exclusive workload usage was found for this user (no Risk-based CA).$voipProxyNote"
+                } else {
+                    " No E5-exclusive workload usage detected (no PSTN/Teams Phone calling or Audio Conferencing dial-in, no Risk-based CA)."
+                }
+
+                $rec = [Recommendation]::new()
+                $rec.Tag        = 'PURVIEW_DLP_EXCLUDED'
+                $rec.Category   = 'Compliance Posture Review'
+                $rec.Text       = "The tenant has $($compData.DlpPolicyCount) DLP policies but all are scoped to specific users or groups. This user was not found in any directly scoped policy.$groupNote$actContext$lowNote$callingNegative$entitlementCaveat$savingsNote"
                 $rec.Savings    = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier       = 3

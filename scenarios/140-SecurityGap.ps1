@@ -235,11 +235,38 @@
             # base. ENTERPRISEPACK (Office 365 E3 -- productivity + compliance only, no
             # Windows/EMS/Defender components) is deliberately excluded from this match:
             # it is NOT a valid Defender Suite base, even though it is a legitimate
-            # sibling arbitrage SKU elsewhere in this codebase. Prefix pattern also
-            # covers the EEA/no-Teams Microsoft 365 E3 variants (Microsoft_365_E3_(no_Teams),
-            # Microsoft_365_E3_EEA_(no_Teams)_Unattended_License -- see M365SkuData.json
-            # planCapabilityAliases) alongside the modern MICROSOFT365_E3 partnumber.
-            $isE3 = @($ctx.SkuList | Where-Object { $_ -match '^(SPE_E3|MICROSOFT365_E3|Microsoft_365_E3)' }).Count -gt 0
+            # sibling arbitrage SKU elsewhere in this codebase.
+            #
+            # BF-054 [owner decisions 2026-08-17, all final]. This was a case-insensitive
+            # PREFIX regex, '^(SPE_E3|MICROSOFT365_E3|Microsoft_365_E3)'. Deciding
+            # eligibility by how a partnumber happens to START was wrong in BOTH money
+            # directions:
+            #   IN (the money bug): 'O365_w/o Teams Bundle_M3' and its 500-seat HUB twin are
+            #     genuine Microsoft 365 E3 (EEA, no Teams) -- both alias to SPE_E3 -- but they
+            #     start 'O365_', so real E3 holders were never offered this consolidation.
+            #   OUT: SPE_E3_USGOV_DOD / SPE_E3_USGOV_GCCHIGH were admitted by the '^SPE_E3'
+            #     prefix. The sovereign clouds do not sell the commercial Defender Suite
+            #     add-on, so dropping them removes bookings that were never real.
+            #   OUT: Microsoft_365_E3_Extra_Features was admitted by the '^Microsoft_365_E3'
+            #     prefix. It is an add-on carrying no base plans (Learn f5b15d67) and six
+            #     other sites in this repo already exclude it -- house precedent, applied
+            #     here for the same reason.
+            #   OUT (unchanged, must not regress): M365EDU_A3_FACULTY/_STUDENT. Education has
+            #     its own SKU family and its own A3 -> A5 path.
+            # Deliberately an explicit literal list (shape follows 085:36), NOT
+            # Resolve-SkuCanonicalBase -- the EDU spellings alias to SPE_E3, so the hop would
+            # admit exactly what the fourth decision excludes -- and NOT SkuData.E3Suites,
+            # which carries ENTERPRISEPACK and the O365 family (pinned OUT of this arm) plus
+            # EDU, while missing the HUB and RPA1 spellings entirely.
+            # Matching is now exact rather than by prefix; PowerShell's -in is
+            # case-insensitive for strings, so the old pattern's case tolerance is preserved.
+            $e3DefenderSuiteBases = @(
+                'SPE_E3', 'MICROSOFT365_E3', 'Microsoft_365_E3',
+                'Microsoft_365_E3_(no_Teams)', 'Microsoft_365_E3_EEA_(no_Teams)_Unattended_License',
+                'O365_w/o Teams Bundle_M3', 'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB',
+                'SPE_E3_RPA1'
+            )
+            $isE3 = @($ctx.SkuList | Where-Object { $_ -in $e3DefenderSuiteBases }).Count -gt 0
             # BF-053: this was a bare `-contains 'SPB'` while :22 above already answers the
             # SAME question from $businessPremiumSkus. The two disagreed, so a no-Teams
             # Business Premium holder passed $onBusinessPrem, got $suiteSku = $null here, and

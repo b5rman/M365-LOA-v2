@@ -97,8 +97,21 @@
                 # Suite Step-Up add-on for Entra ID P2 (keeps the underlying P2/P1 in
                 # place and layers Suite features on top) rather than the bare Suite SKU.
                 $stepUpPrice = Get-SkuMonthlyPrice "Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2"
-                if ($stepUpPrice -gt 0 -and $combinedCost -gt $stepUpPrice) {
-                    $savings = [math]::Round(($combinedCost - $stepUpPrice) * 12, 2)
+                # BF-034 (owner decision, Bruno 2026-08-17): the card's own text below says the
+                # Step-Up "keeps the existing P2 in place", so the customer KEEPS the P2 and
+                # replaces only the standalone Governance license. Both the gate and the
+                # arithmetic therefore compare the Step-Up against $govPrice ALONE. Comparing
+                # against $combinedCost booked the retained P2's cost as a saving (a EUR 109.68/yr
+                # overstatement at today's 9.14/mo P2) and, worse, let a Step-Up priced ABOVE
+                # Governance still clear the gate -- rendering positive savings at Confidence
+                # High on a net cost INCREASE. ($combinedCost stays in the rec text below: it is
+                # the customer's current Entra spend, which is a true statement either way.)
+                # LANDMINE-ONLY TODAY: M365SkuPricing.csv prices this Step-Up at 0.00, so both
+                # the old and new gates fail identically on the -gt 0 half and nothing a
+                # customer sees moves -- this pins the arithmetic against the day a real
+                # price lands. -gt not -ge on both halves (drift guard in Scenarios.Tests.ps1).
+                if ($stepUpPrice -gt 0 -and $govPrice -gt $stepUpPrice) {
+                    $savings = [math]::Round(($govPrice - $stepUpPrice) * 12, 2)
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'ENTRA_BUNDLE'
                     $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo) + Entra ID Governance ($([char]0x20AC)$($govPrice.ToString('N2'))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2'))/mo. This is the user's only Entra ID P1 source, and Microsoft Entra Suite requires a P1 base -- the Microsoft Entra Suite Step-Up add-on for Entra ID P2 ($([char]0x20AC)$($stepUpPrice.ToString('N2'))/mo) keeps the existing P2 in place and layers on Suite features (Internet Access, Private Access) without dropping the P1 prerequisite. Potential savings: $([char]0x20AC)$($savings.ToString('N2'))/yr."
@@ -132,6 +145,12 @@
         # alternatives on one seat, where the card stays visible and only the arithmetic and
         # confidence change. Consequence, accepted: the smaller of the two savings is the one
         # booked, consistent with the single-claimant convention's under-commit direction.
+        #
+        # BF-034 note (no behaviour change): now that the Step-Up leg's arithmetic claims only
+        # the Governance license's euros, that leg no longer overlaps 200's AAD_PREMIUM_P2
+        # claim at all, so this blanket demote is over-conservative rather than strictly
+        # necessary for it. Deliberately left as-is -- it errs in the under-commit direction,
+        # and the bare-Suite leg above (which genuinely drops the P2) still needs it.
         if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('ENTRA_P2_DOWNGRADE') -Sku 'AAD_PREMIUM_P2') {
             foreach ($entraRec in $results) {
                 # Check 2 is the only producer of ENTRA_BUNDLE, and it cannot co-fire with

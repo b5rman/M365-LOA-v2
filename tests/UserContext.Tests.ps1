@@ -716,3 +716,66 @@ Describe 'HasCpcEnterprise detector (PR #135 final review M-1/M-2)' {
         }
     }
 }
+
+Describe 'HasExchangeEntitlement honours ExchangeTier (BF-047a -- Microsoft 365 F1 is calendar-only)' {
+    <#
+    OWNER DECISION, 2026-08-17. M365 F1's bundle contains EXCHANGEDESKLESS for calendar and
+    free/busy, not for a mailbox, so an F1-only account has no mailbox rights. The four-token
+    read here answered "yes" off that token alone, and three scenarios believed it: 170
+    warned about a mailbox quota, 210 booked money for an "over-licensed archive" on a
+    mailbox that does not exist, and 280 observed low email volume for an account that cannot
+    receive any.
+
+    The flag is now the AND of the unchanged token read and "at least one HELD sku actually
+    grants a mailbox" (Test-SkuGrantsMailbox). AND-shaped so it can only ever narrow: the
+    disabled-service-plan filtering applied when suiteIncludes is expanded a few lines above
+    stays exactly as authoritative as it was.
+    #>
+    It 'Every F1 spelling reads $false; the real Kiosk SKU and every ordinary suite still read $true' {
+        foreach ($case in @(
+            # The decision itself. All three spellings resolve to M365_F1's capability profile.
+            @{ Lic = 'M365_F1';                          Expected = $false }
+            @{ Lic = 'M365_F1_COMM';                     Expected = $false }
+            @{ Lic = 'Microsoft_365_F1_EEA_(no_Teams)';  Expected = $false }
+            # The discriminating twin: same EXCHANGEDESKLESS token, real mailbox behind it.
+            @{ Lic = 'EXCHANGEDESKLESS';                 Expected = $true }
+            # SPE_F1 IS Microsoft 365 F3 (the naming trap) and has a genuine 2 GB mailbox.
+            @{ Lic = 'SPE_F1';                           Expected = $true }
+            @{ Lic = 'DESKLESSPACK';                     Expected = $true }
+            @{ Lic = 'STANDARDPACK';                     Expected = $true }
+            @{ Lic = 'SPE_E3';                           Expected = $true }
+            @{ Lic = 'O365_BUSINESS_ESSENTIALS';         Expected = $true }
+            # An F1 holder who separately holds a real mailbox keeps the entitlement.
+            @{ Lic = 'M365_F1; EXCHANGESTANDARD';        Expected = $true }
+            # Identity-only stays false, as it always was.
+            @{ Lic = 'AAD_PREMIUM';                      Expected = $false }
+        )) {
+            $inv = New-MockSkuInventoryData
+            $inv.UserLicenseMap['user@contoso.com'] = $case.Lic
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData $inv -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+            $ctx.HasExchangeEntitlement | Should -Be $case.Expected -Because "'$($case.Lic)'"
+        }
+    }
+
+    It 'An M365_F1 holder gets NO Exchange token in EffectiveSkuSet at all, and the flag agrees' {
+        # BF-047b (owner decision 2026-08-17). This test used to assert the OPPOSITE first
+        # line -- that EffectiveSkuSet DID contain EXCHANGEDESKLESS -- as non-vacuity proving
+        # HasExchangeEntitlement=$false was an override of a present token rather than the
+        # trivial consequence of an absent one. That was true while M365_F1's suiteIncludes
+        # contradicted its own CalendarOnly profile. The contradiction has now been removed at
+        # source, so for this SKU the answer genuinely IS an absence, and asserting otherwise
+        # would pin a state the catalogue no longer has.
+        # The discrimination that non-vacuity existed to protect has NOT been dropped: the
+        # table above covers SPE_F1 (Microsoft 365 F3), which still carries EXCHANGEDESKLESS
+        # and still reads $true -- so "everything reads false" cannot pass silently.
+        $inv = New-MockSkuInventoryData
+        $inv.UserLicenseMap['user@contoso.com'] = 'M365_F1'
+        $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+            -SkuInventoryData $inv -EntraData (New-MockEntraData) `
+            -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+        $ctx.EffectiveSkuSet.Contains('EXCHANGEDESKLESS') | Should -BeFalse
+        $ctx.HasExchangeEntitlement | Should -BeFalse
+    }
+}

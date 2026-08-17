@@ -510,6 +510,12 @@
             }
             $cpcRec = [Recommendation]::new()
             $cpcRec.Tag = 'EXO_ONLY_DOWNGRADE'
+            # Producer half of the class-(b) double-claim contract: $userSuite is only the
+            # FIRST qualifying suite in SkuList, so a claim keyed to the tag alone reads as
+            # a claim on every suite the account holds. Naming the SKU lets a consumer tell
+            # this seat apart from a co-held one -- 260-BizPremiumSecurityWaste's
+            # SKU-precise defer is the current consumer.
+            $cpcRec.Metadata.FlaggedSkus = [string[]]@($userSuite)
             $cpcRec.Text = "Holds $cpcSuiteName$suitePriceLabel but shows activity in email only$actNote. This account also holds Windows 365 Enterprise (Cloud PC), and $cpcSuiteName $cpcSupplyVerb its $cpcPrereqList, which a standalone Exchange Online plan does not include -- acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately.$cpcFigureNote"
             $cpcRec.Savings = 0
             $cpcRec.Confidence = 'Review'
@@ -519,6 +525,9 @@
 
         $rec = [Recommendation]::new()
         $rec.Tag = 'EXO_ONLY_DOWNGRADE'
+        # Same producer contract as the Cloud PC card above -- both exits must stamp, or a
+        # consumer's SKU-precise defer silently reads "no claim" on whichever path fired.
+        $rec.Metadata.FlaggedSkus = [string[]]@($userSuite)
 
         # $mdoUnpricedNoSaving forces the else arm rather than zeroing afterwards: the else arm
         # already IS the "review this, no figure" shape (Savings 0, Confidence Review), so
