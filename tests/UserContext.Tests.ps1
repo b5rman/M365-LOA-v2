@@ -54,9 +54,17 @@ BeforeAll {
     # letting a neighbouring column's flag mask a missing one. 'Yes'/'False' are both spellings
     # the parser's own -in @('True','Yes') test accepts/rejects.
     function New-TeamsDeviceRow {
-        param([string]$OnColumn)
+        param(
+            [string]$OnColumn,
+            # The table-completeness invariant threads in the columns EXTRACTED from
+            # UserContext.psm1 at discovery time, so a future eighth column is really PRESENT in
+            # the fixture row -- which is what lets the invariant fail on the missing boolean
+            # rather than on a column the fixture never carried. The default list serves the two
+            # named product-fact tests below, which each pin one specific column's mapping.
+            [string[]]$AllColumns = @('Used Windows','Used Mac','Used Web','Used iOS','Used Android Phone','Used Chrome OS','Used Linux')
+        )
         $row = [ordered]@{ 'User Principal Name' = 'user@contoso.com' }
-        foreach ($c in @('Used Windows','Used Mac','Used Web','Used iOS','Used Android Phone','Used Chrome OS','Used Linux')) {
+        foreach ($c in $AllColumns) {
             $row[$c] = if ($c -eq $OnColumn) { 'Yes' } else { 'False' }
         }
         return [PSCustomObject]$row
@@ -794,6 +802,36 @@ Describe 'HasExchangeEntitlement honours ExchangeTier (BF-047a -- Microsoft 365 
     }
 }
 
+# ---------------------------------------------------------------------------------------------
+# BF-060 -- DISCOVERY-TIME extraction of the platform columns the implementation ACTUALLY parses.
+#
+# Plain script code at file scope runs during Pester's Discovery phase, which is the only phase
+# that can shape a -ForEach data set, so the file read has to happen here rather than in a
+# BeforeAll/BeforeDiscovery. Discovery-time variables are NOT visible inside an It body in Pester
+# 5.7.1 (verified: they read as empty), so the extracted set is threaded into the tests as
+# -ForEach data instead of being referenced directly from the It.
+#
+# The block is located by CONTENT anchors, never line numbers: the '-- Teams device usage --'
+# region comment that opens it through the '$ctx.TeamsPlatStr' assignment that closes it. The
+# anchors are ASCII substrings of the real markers, so the region comment's box-drawing glyphs
+# are irrelevant, and the block may grow freely between them. Every distinct single-quoted
+# 'Used <name>' literal in that span is a parsed column (each parse line names its column twice
+# -- once for the -in $tdProps existence test, once for the $td.'...' value read -- hence
+# -Unique). A 'Used ...' literal appearing in a COMMENT inside the block would be picked up as a
+# phantom column; that fails LOUDLY on the TeamsPlatStr non-vacuity assertion rather than
+# silently, which is the correct direction for a guard.
+# ---------------------------------------------------------------------------------------------
+$script:tdSourcePath = Join-Path $PSScriptRoot '..\modules\UserContext.psm1'
+$script:tdParseBlock = ''
+if ((Get-Content -LiteralPath $script:tdSourcePath -Raw) -match '(?s)Teams device usage(.*?)\$ctx\.TeamsPlatStr') {
+    $script:tdParseBlock = $Matches[1]
+}
+$script:tdPlatformColumns = @(
+    [regex]::Matches($script:tdParseBlock, "'(Used [^']+)'") |
+        ForEach-Object { $_.Groups[1].Value } |
+        Select-Object -Unique
+)
+
 Describe 'Teams device platform parse (BF-060)' {
     <#
     The teamsDeviceUsage platform block (UserContext.psm1:250-280) had no test at all, and the
@@ -845,25 +883,42 @@ Describe 'Teams device platform parse (BF-060)' {
     }
 
     <#
+    Guard ON THE GUARD, and it must come first. The invariant below is driven entirely by the
+    discovery-time extraction; a -ForEach over an EMPTY array creates ZERO tests while Pester
+    still reports "0 failed", so a stale anchor or a broken regex would retire the whole
+    invariant in total silence. Asserting the extracted set still contains the seven columns
+    known today makes that failure loud, and makes an extraction that shrank (rather than the
+    implementation that grew) distinguishable from a genuine invariant violation.
+    #>
+    It 'Extraction non-vacuity: the parse block was found and still yields every known platform column' -ForEach @(
+        @{ Cols = $script:tdPlatformColumns; SrcPath = $script:tdSourcePath; BlockLen = $script:tdParseBlock.Length }
+    ) {
+        $SrcPath  | Should -Exist
+        $BlockLen | Should -BeGreaterThan 0 -Because 'the content anchors must still bracket the teamsDeviceUsage parse block in UserContext.psm1'
+        foreach ($known in @('Used Windows','Used Mac','Used Web','Used iOS','Used Android Phone','Used Chrome OS','Used Linux')) {
+            $Cols | Should -Contain $known -Because "the extraction must still see '$known' -- if it does not, the invariant below is running against a short list and is no longer covering the table"
+        }
+    }
+
+    <#
     THE INVARIANT BF-060 VIOLATED, stated as a rule rather than as seven separate facts: a
     platform column that reaches TeamsPlatStr must also set at least one TeamsUses* boolean.
-    Any future eighth column wired into UserContext.psm1:253-274 without its boolean fails
-    here, which is the whole point -- the string term that 090/091/256 keep as a structural
-    guard is a mitigation for this class, not a substitute for closing it at the source.
-    Deliberately does NOT assert WHICH boolean (that is per-column product fact, pinned for
-    ChromeOS and Linux above); it asserts only that the column is not silently invisible.
+    The cases are NOT a hand-written list -- they are generated from the 'Used <name>' literals
+    extracted out of UserContext.psm1's own parse block at discovery (see the block note above
+    this Describe), and the fixture row is built from that same extracted set. So a future
+    eighth column wired into the implementation without its boolean is exercised here the moment
+    it is added, with no edit to this file: it produces its own case, reaches TeamsPlatStr, and
+    fails the boolean assertion. That is the whole point -- the string term that 090/091/256
+    keep as a structural guard is a mitigation for this class, not a substitute for closing it
+    at the source. Deliberately does NOT assert WHICH boolean (that is per-column product fact,
+    pinned for ChromeOS and Linux above); it asserts only that the column is not silently
+    invisible.
     #>
     It 'Platform column "<Col>" sets at least one TeamsUses* boolean, and is never invisible to HasAnyActivity' -ForEach @(
-        @{ Col = 'Used Windows' }
-        @{ Col = 'Used Mac' }
-        @{ Col = 'Used Web' }
-        @{ Col = 'Used iOS' }
-        @{ Col = 'Used Android Phone' }
-        @{ Col = 'Used Chrome OS' }
-        @{ Col = 'Used Linux' }
+        $script:tdPlatformColumns | ForEach-Object { @{ Col = $_; AllCols = $script:tdPlatformColumns } }
     ) {
         $lookups = New-MockLookups
-        $lookups.TeamsDevice['user@contoso.com'] = New-TeamsDeviceRow -OnColumn $Col
+        $lookups.TeamsDevice['user@contoso.com'] = New-TeamsDeviceRow -OnColumn $Col -AllColumns $AllCols
         $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups $lookups `
             -SkuInventoryData (New-MockSkuInventoryData) -EntraData (New-MockEntraData) `
             -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
