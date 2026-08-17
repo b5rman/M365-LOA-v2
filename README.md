@@ -617,7 +617,27 @@ App registration\
 
 ## Version
 
-Current: **v0.9.121**
+Current: **v0.9.122**
+
+### v0.9.122 -- Chromebook Teams users are no longer invisible to the activity model
+
+No measured change on the reference assessment run (it has no ChromeOS Teams usage); the fix
+protects any tenant with Chromebook users.
+
+- **Teams on ChromeOS now counts as web-client usage.** ChromeOS was the one device platform
+  the activity model recorded without classifying, so a person whose only Microsoft 365
+  footprint was Teams on a Chromebook could read as having no activity at all -- exposing them
+  to full-removal assessments (and to dormant-account classifications) that were false for
+  them. It is classified as web -- not desktop -- because Microsoft ships no ChromeOS desktop
+  Teams client, so every assessment sentence about desktop clients stays true.
+- **Chromebook-only users now reach the assessments that genuinely fit them**: the
+  frontline-licence candidacy reviews treat them as the web-only population they are, and the
+  web-only usage observation can name them.
+- The platform model now carries an invariant test: every device platform the report records
+  must classify into at least one usage category, so a future platform column cannot
+  reintroduce this gap silently.
+
+- **Test coverage**: 4,057 -> 4,073 Pester tests.
 
 ### v0.9.121 -- Zero-Teams findings read every Teams signal, and a report's absence is no longer mistaken for a user's silence
 
