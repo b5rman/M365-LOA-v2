@@ -759,15 +759,23 @@ Describe 'HasExchangeEntitlement honours ExchangeTier (BF-047a -- Microsoft 365 
         }
     }
 
-    It 'NON-VACUITY -- the F1 cases really do put an Exchange token in EffectiveSkuSet, so the flag is an override not an absence' {
-        # Without this, "F1 reads false" would pass just as well if the catalogue had stopped
-        # bundling EXCHANGEDESKLESS, and the fix would be untested.
+    It 'An M365_F1 holder gets NO Exchange token in EffectiveSkuSet at all, and the flag agrees' {
+        # BF-047b (owner decision 2026-08-17). This test used to assert the OPPOSITE first
+        # line -- that EffectiveSkuSet DID contain EXCHANGEDESKLESS -- as non-vacuity proving
+        # HasExchangeEntitlement=$false was an override of a present token rather than the
+        # trivial consequence of an absent one. That was true while M365_F1's suiteIncludes
+        # contradicted its own CalendarOnly profile. The contradiction has now been removed at
+        # source, so for this SKU the answer genuinely IS an absence, and asserting otherwise
+        # would pin a state the catalogue no longer has.
+        # The discrimination that non-vacuity existed to protect has NOT been dropped: the
+        # table above covers SPE_F1 (Microsoft 365 F3), which still carries EXCHANGEDESKLESS
+        # and still reads $true -- so "everything reads false" cannot pass silently.
         $inv = New-MockSkuInventoryData
         $inv.UserLicenseMap['user@contoso.com'] = 'M365_F1'
         $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
             -SkuInventoryData $inv -EntraData (New-MockEntraData) `
             -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
-        $ctx.EffectiveSkuSet.Contains('EXCHANGEDESKLESS') | Should -BeTrue
+        $ctx.EffectiveSkuSet.Contains('EXCHANGEDESKLESS') | Should -BeFalse
         $ctx.HasExchangeEntitlement | Should -BeFalse
     }
 }

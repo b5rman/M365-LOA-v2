@@ -15456,7 +15456,13 @@ Describe 'Batch 2 -- 235/245 EffectiveSkuSet-token gating (SHAREPOINTDESKLESS / 
         $si = $script:minimalSkuData.SuiteIncludes
         $si.ContainsKey('M365_F1')                                    | Should -BeTrue
         $si['M365_F1']                                                | Should -Contain 'SHAREPOINTDESKLESS'
-        $si['M365_F1']                                                | Should -Contain 'EXCHANGEDESKLESS'
+        # BF-047b (owner decision 2026-08-17): Microsoft 365 F1 is CALENDAR-ONLY. This line
+        # used to assert the opposite, pinning a token that contradicted the SAME SKU's
+        # planCapabilities (ExchangeTier = CalendarOnly) and made 070 book a co-held standalone
+        # Exchange Kiosk as removable duplicate spend. The two layers now agree; the F3 suites
+        # that genuinely bundle the 2 GB kiosk mailbox keep their token and are pinned in the
+        # BF-047b Describe at the end of this file.
+        $si['M365_F1']                                                | Should -Not -Contain 'EXCHANGEDESKLESS'
         $si.ContainsKey('Microsoft_365_F3_EEA_(no_Teams)')            | Should -BeTrue
         $si['Microsoft_365_F3_EEA_(no_Teams)']                        | Should -Contain 'SHAREPOINTDESKLESS'
         $si.ContainsKey('Microsoft_365_E5_(no_Teams)')                | Should -BeTrue
@@ -29940,10 +29946,15 @@ Describe 'SKU-alias resolution -- BF-013: F1 variants track their canonical base
         # the grounds that it carries no Exchange entitlement. Declined after checking the
         # data, and pinned here so the decision is explicit rather than incidental:
         #
-        #  1. The premise is contradicted by the repo's own data -- M365_F1's suiteIncludes
-        #     DOES contain EXCHANGEDESKLESS. (Its planCapabilities ExchangeTier says
-        #     CalendarOnly, which disagrees with that; the inconsistency is real and is
-        #     tracked separately, but it is a DATA question, not an alias-resolution one.)
+        #  1. SUPERSEDED by BF-047b (owner decision 2026-08-17), and left here because the
+        #     conclusion did not change even though its first reason did. The original text
+        #     read that cubic's premise was "contradicted by the repo's own data -- M365_F1's
+        #     suiteIncludes DOES contain EXCHANGEDESKLESS", noting that planCapabilities said
+        #     CalendarOnly and that the inconsistency was a DATA question tracked separately.
+        #     That data question has now been settled the OTHER way: F1 is calendar-only, and
+        #     the EXCHANGEDESKLESS token has been removed from M365_F1/M365_F1_COMM so the two
+        #     layers agree. So cubic's premise is now CORRECT -- F1 grants no mailbox -- and
+        #     reasons 2-4 below are what carry the decision on their own.
         #  2. The canonical M365_F1 ALREADY matched this regex before BF-013 -- the pattern
         #     has always contained the 'M365_F' alternative. Excluding it now would change
         #     long-standing behaviour well outside this batch's scope.
@@ -34179,5 +34190,221 @@ Describe '256-ExoOnlyDowngrade -- unmeasured Teams clients and an unpriceable MD
             $r.Count | Should -Be 1
             $r[0].Savings | Should -BeGreaterThan 0
         }
+    }
+}
+
+# ============================================================
+# BF-054 -- 140-SecurityGap decided Defender-Suite (E3 base) eligibility with a
+# case-insensitive PREFIX regex, '^(SPE_E3|MICROSOFT365_E3|Microsoft_365_E3)'.
+# Deciding eligibility by how a partnumber happens to START is wrong in BOTH money
+# directions: it MISSED the two 'O365_w/o Teams Bundle_M3' spellings (genuine
+# Microsoft 365 E3 EEA/no-Teams -- they alias to SPE_E3 -- but they start 'O365_', so
+# real E3 holders were never offered the consolidation at all), and it ADMITTED the
+# two USGOV sovereign-cloud spellings plus Microsoft_365_E3_Extra_Features, booking
+# savings against bases that cannot buy the add-on. Owner decisions 2026-08-17, all
+# final; the include/exclude list below IS the decision record.
+# ============================================================
+Describe 'BF-054 -- 140 Defender-Suite (E3 base) eligibility is an explicit list, not a prefix regex' {
+    BeforeAll {
+        $script:sc140bf54     = $script:allScenarios | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $script:tenant140bf54 = New-TestTenantContext
+        # Every figure below is DERIVED from the catalogue, never hardcoded: this fix moves
+        # money in both directions, so a price-row change must fail these tests rather than
+        # silently re-baseline them.
+        $script:bf54StackMonthly = (Get-SkuMonthlyPrice 'ATP_ENTERPRISE') +
+                                   (Get-SkuMonthlyPrice 'WIN_DEF_ATP') +
+                                   (Get-SkuMonthlyPrice 'ATA')
+        $script:bf54SuiteMonthly = Get-SkuMonthlyPrice 'IDENTITY_THREAT_PROTECTION'
+        $script:bf54Expected     = [math]::Round(($script:bf54StackMonthly - $script:bf54SuiteMonthly) * 12, 2)
+        # The eight spellings the owner ruled IN, held here as a second, independent copy of
+        # the decision -- if production and this list ever disagree, one of them changed
+        # without a decision behind it.
+        $script:bf54Included = @(
+            'SPE_E3', 'MICROSOFT365_E3', 'Microsoft_365_E3',
+            'Microsoft_365_E3_(no_Teams)', 'Microsoft_365_E3_EEA_(no_Teams)_Unattended_License',
+            'O365_w/o Teams Bundle_M3', 'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB',
+            'SPE_E3_RPA1'
+        )
+        function script:New-BF54Ctx {
+            param([string]$Sku)
+            $c = New-BaseUserContext
+            # Three priced Defender add-ons, comfortably past the >=2 threshold, so the
+            # arbitrage arm is reached and the ONLY variable across every test below is the
+            # held base SKU.
+            $c.SkuList = @($Sku, 'ATP_ENTERPRISE', 'WIN_DEF_ATP', 'ATA')
+            $c.Capabilities = @{
+                MdoP1 = $true; MdoP2 = $false; MdeP1 = $false
+                MdeP2OrBusiness = $true; Mdi = $false; MdcApps = $false
+            }
+            return $c
+        }
+    }
+
+    It 'BF-054 data guard: every ruled-in spelling is a real catalogue partnumber, and the stack really does exceed the Suite (else every behavioural test below proves nothing)' {
+        $names = $script:minimalSkuData.FriendlyNames
+        foreach ($sku in $script:bf54Included) {
+            $names.ContainsKey($sku) | Should -BeTrue -Because "$sku must be a real partnumber, not an invented spelling"
+        }
+        # The two spellings the money bug is about, named explicitly so a catalogue rename
+        # cannot quietly turn this fix back into a no-op.
+        $names['O365_w/o Teams Bundle_M3']                     | Should -Match 'E3'
+        $names['O365_w/o Teams Bundle_M3_(500_seats_min)_HUB'] | Should -Match 'E3'
+        $script:bf54StackMonthly | Should -BeGreaterThan $script:bf54SuiteMonthly
+        $script:bf54Expected     | Should -BeGreaterThan 0
+    }
+
+    It 'BF-054 THE MONEY BUG: the HUB M3 spelling is genuine Microsoft 365 E3 and now gets the consolidation (was: silently skipped)' {
+        $res = Invoke-Scenarios -Scenarios @($script:sc140bf54) -Context (New-BF54Ctx 'O365_w/o Teams Bundle_M3') -TenantContext $script:tenant140bf54
+        $rec = @($res | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' })[0]
+        $rec | Should -Not -BeNullOrEmpty -Because 'this IS Microsoft 365 E3 (EEA, no Teams); only the spelling differed'
+        $rec.Savings | Should -Be $script:bf54Expected
+        $rec.Text    | Should -Match 'E3 base'
+    }
+
+    It 'BF-054 THE MONEY BUG: the 500-seat HUB M3 twin is recognised too' {
+        $res = Invoke-Scenarios -Scenarios @($script:sc140bf54) -Context (New-BF54Ctx 'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB') -TenantContext $script:tenant140bf54
+        $rec = @($res | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $script:bf54Expected
+    }
+
+    It 'BF-054: the USGOV DoD spelling is EXCLUDED -- the sovereign clouds do not sell the commercial Defender Suite, so this REMOVES a booking that was never real' {
+        $res = Invoke-Scenarios -Scenarios @($script:sc140bf54) -Context (New-BF54Ctx 'SPE_E3_USGOV_DOD') -TenantContext $script:tenant140bf54
+        @($res | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }).Count | Should -Be 0 -Because 'the old ^SPE_E3 prefix admitted it; money moves DOWN here, deliberately'
+    }
+
+    It 'BF-054: the USGOV GCC High spelling is EXCLUDED for the same reason' {
+        $res = Invoke-Scenarios -Scenarios @($script:sc140bf54) -Context (New-BF54Ctx 'SPE_E3_USGOV_GCCHIGH') -TenantContext $script:tenant140bf54
+        @($res | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }).Count | Should -Be 0
+    }
+
+    It 'BF-054: Microsoft_365_E3_Extra_Features is EXCLUDED -- an add-on carrying no base plans (Learn f5b15d67) cannot be a Defender Suite base' {
+        # House precedent: six other sites in this repo already exclude this SKU for exactly
+        # this reason. The old '^Microsoft_365_E3' prefix admitted it.
+        $res = Invoke-Scenarios -Scenarios @($script:sc140bf54) -Context (New-BF54Ctx 'Microsoft_365_E3_Extra_Features') -TenantContext $script:tenant140bf54
+        @($res | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }).Count | Should -Be 0
+    }
+
+    It 'BF-054 MUST-NOT-REGRESS: the EDU A3 spellings stay EXCLUDED -- education has its own SKU family and its own A3 to A5 path' {
+        # These alias to SPE_E3, which is exactly why this arm must NOT use
+        # Resolve-SkuCanonicalBase: the hop would admit precisely what the owner excluded.
+        foreach ($edu in @('M365EDU_A3_FACULTY', 'M365EDU_A3_STUDENT')) {
+            $res = Invoke-Scenarios -Scenarios @($script:sc140bf54) -Context (New-BF54Ctx $edu) -TenantContext $script:tenant140bf54
+            @($res | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }).Count | Should -Be 0 -Because "$edu is an education SKU, not a commercial Defender Suite base"
+        }
+        # And prove the exclusion is not incidental: they really do alias to an admitted base.
+        (Resolve-SkuCanonicalBase -Sku 'M365EDU_A3_FACULTY' -SkuData $script:minimalSkuData) | Should -Be 'SPE_E3'
+    }
+
+    It 'BF-054 REGRESSION: every ruled-in spelling still fires at the unchanged figure (covers SPE_E3_RPA1 / Microsoft_365_E3 / MICROSOFT365_E3)' {
+        foreach ($sku in $script:bf54Included) {
+            $res = Invoke-Scenarios -Scenarios @($script:sc140bf54) -Context (New-BF54Ctx $sku) -TenantContext $script:tenant140bf54
+            $rec = @($res | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' })[0]
+            $rec | Should -Not -BeNullOrEmpty -Because "$sku is a Microsoft 365 E3 base the owner ruled IN"
+            $rec.Savings | Should -Be $script:bf54Expected -Because "$sku must be priced against the same Suite as every other E3 spelling"
+        }
+    }
+
+    It 'BF-054 drift guard: the E3 arm must stay an explicit literal list, never a prefix regex, an alias hop, or E3Suites' {
+        $src = Get-Content (Join-Path $script:scenarioDir '140-SecurityGap.ps1') -Raw
+        # Non-vacuity first: $PSScriptRoot does NOT resolve inside a Pester It block, and a
+        # guard that scanned an empty string once passed with the bug deliberately present.
+        $src.Length | Should -BeGreaterThan 5000
+        $src | Should -Match '\$e3DefenderSuiteBases\s*=\s*@\('
+        $src | Should -Match '\$isE3\s*=\s*@\(\$ctx\.SkuList\s*\|\s*Where-Object\s*\{\s*\$_\s+-in\s+\$e3DefenderSuiteBases\s*\}\)\.Count\s*-gt\s*0'
+        # The exact defect this fixes: eligibility decided by how a partnumber STARTS.
+        $src | Should -Not -Match '\$isE3\s*=\s*@\(\$ctx\.SkuList\s*\|\s*Where-Object\s*\{\s*\$_\s+-match'
+        # The list body carries the owner's decisions -- assert them directly rather than
+        # trusting the behavioural tests alone to notice a silently edited literal.
+        $listBlock = [regex]::Match($src, '(?s)\$e3DefenderSuiteBases\s*=\s*@\((?<body>.*?)\r?\n\s*\)').Groups['body'].Value
+        $listBlock.Length | Should -BeGreaterThan 100 -Because 'a capture that matched nothing would pass every assertion below'
+        foreach ($sku in $script:bf54Included) {
+            $listBlock | Should -BeLike "*'$sku'*" -Because "$sku is a ruled-in spelling"
+        }
+        $listBlock | Should -Not -Match 'USGOV'          -Because 'sovereign-cloud spellings are ruled OUT'
+        $listBlock | Should -Not -Match 'Extra_Features' -Because 'the add-on spelling is ruled OUT'
+        $listBlock | Should -Not -Match 'M365EDU'        -Because 'education spellings are ruled OUT'
+        # The two rejected implementation routes, banned at the arm itself.
+        $listBlock | Should -Not -Match 'Resolve-SkuCanonicalBase' -Because 'the alias hop admits the EDU spellings'
+        $listBlock | Should -Not -Match 'E3Suites'                 -Because 'E3Suites carries ENTERPRISEPACK/O365 and EDU, and misses HUB/RPA1'
+    }
+}
+
+# ============================================================
+# BF-047b -- Microsoft 365 F1 is CALENDAR-ONLY (owner decision 2026-08-17). The
+# planCapabilities layer already said so (ExchangeTier = CalendarOnly), but the
+# suiteIncludes layer still listed EXCHANGEDESKLESS, so the two disagreed inside one
+# file. The consequence was a real euro booking: 070-DuplicateDetection reads the
+# token layer, so a co-held standalone Exchange Kiosk read as "already included in
+# Microsoft 365 F1" and was booked as removable duplicate spend -- when in fact F1
+# covers no mailbox at all and that kiosk licence is a genuine need. Removing the
+# token makes the two layers agree and stops the booking.
+# ============================================================
+Describe 'BF-047b -- Microsoft 365 F1 grants no mailbox, so a co-held Exchange Kiosk is not duplicate spend' {
+    BeforeAll {
+        $script:s070bf47b = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $script:t070bf47b = New-TestTenantContext
+        function script:New-BF47bCtx {
+            param([string[]]$Skus)
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus
+            return $c
+        }
+        # SKU-precise by design: the assertion is about who claims the KIOSK, so a claim on
+        # some other redundant SKU must never satisfy or defeat it.
+        function script:Get-BF47bKioskClaim {
+            param([string]$Suite)
+            $res = @(Invoke-Scenarios -Scenarios @($script:s070bf47b) -Context (New-BF47bCtx @($Suite, 'EXCHANGEDESKLESS')) -TenantContext $script:t070bf47b)
+            return @($res | Where-Object {
+                $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') -and
+                @($_.Metadata.FlaggedSkus) -contains 'EXCHANGEDESKLESS'
+            })
+        }
+    }
+
+    It 'BF-047b data guard: the F1 spellings carry no Exchange token, while the genuinely-kiosk F3 suites keep theirs' {
+        $si = $script:minimalSkuData.SuiteIncludes
+        $si['M365_F1']      | Should -Not -Contain 'EXCHANGEDESKLESS' -Because 'owner decision 2026-08-17: Microsoft 365 F1 is calendar-only'
+        $si['M365_F1_COMM'] | Should -Not -Contain 'EXCHANGEDESKLESS' -Because 'the commercial spelling of the same product must agree with it'
+        # Scoped edit: everything F1 genuinely DOES bundle survives untouched.
+        $si['M365_F1']      | Should -Contain 'SHAREPOINTDESKLESS' -Because 'F1 really does carry OneDrive/SharePoint Kiosk'
+        $si['M365_F1']      | Should -Contain 'RIGHTSMANAGEMENT'   -Because 'the PR #130 AIP reconciliation must not be collaterally reverted'
+        $si['M365_F1_COMM'] | Should -Contain 'SHAREPOINTDESKLESS'
+        # The EEA no-Teams variant already carried no Exchange token -- it was right all along.
+        $si['Microsoft_365_F1_EEA_(no_Teams)'] | Should -Not -Contain 'EXCHANGEDESKLESS'
+        # Microsoft 365 F3 (SPE_F1) and Office 365 F3 (DESKLESSPACK) genuinely DO include the
+        # 2 GB kiosk mailbox. This edit must not touch them -- and they are what makes the
+        # control test below able to fail.
+        $si['SPE_F1']       | Should -Contain 'EXCHANGEDESKLESS'
+        $si['DESKLESSPACK'] | Should -Contain 'EXCHANGEDESKLESS'
+        # Non-vacuity for the behavioural tests: the kiosk is priced, so a duplicate claim on
+        # it would book real euros if the token were still there.
+        (Get-SkuMonthlyPrice 'EXCHANGEDESKLESS') | Should -BeGreaterThan 0
+    }
+
+    It 'BF-047b data guard: the two layers now agree -- planCapabilities already said calendar-only' {
+        $caps = $script:minimalSkuData.PlanCapabilities
+        $caps['M365_F1'].ExchangeTier | Should -Be 'CalendarOnly' -Because 'this is the layer that was right; the token layer is the one that moved'
+    }
+
+    It 'BF-047b THE EURO MOVE: an M365_F1 holder co-holding a standalone Exchange Kiosk no longer has it booked as duplicate spend' {
+        # F1 covers no mailbox, so that kiosk is the account's ONLY mailbox -- calling it
+        # redundant proposed removing the licence keeping their email working.
+        (Get-BF47bKioskClaim 'M365_F1').Count | Should -Be 0
+    }
+
+    It 'BF-047b: the M365_F1_COMM spelling of the same product behaves identically' {
+        (Get-BF47bKioskClaim 'M365_F1_COMM').Count | Should -Be 0
+    }
+
+    It 'BF-047b: the EEA no-Teams variant and the canonical base it aliases to now agree (they did not before)' {
+        (Get-BF47bKioskClaim 'Microsoft_365_F1_EEA_(no_Teams)').Count |
+            Should -Be (Get-BF47bKioskClaim 'M365_F1').Count -Because 'an alias variant must not be assessed differently from the base it resolves to'
+    }
+
+    It 'BF-047b CONTROL: Microsoft 365 F3 genuinely bundles the kiosk mailbox, so ITS co-hold is still booked (proves the assertions above can fail)' {
+        $claims = Get-BF47bKioskClaim 'SPE_F1'
+        $claims.Count | Should -Be 1 -Because 'without this, the four assertions above would pass even if 070 had stopped flagging duplicates altogether'
+        $claims[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'EXCHANGEDESKLESS') * 12, 2))
     }
 }
