@@ -12464,6 +12464,60 @@ Describe 'Batch B -- contradictory-recommendation suppression' {
     }
 }
 
+Describe 'BF-047a -- HasExchangeEntitlement is load-bearing for 210s OVER_LICENSED_ARCHIVE money' {
+    <#
+    The money half of the Microsoft 365 F1 calendar-only fix (owner decision 2026-08-17).
+
+    The chain has two links, each pinned where it lives. Link 1 -- an M365_F1 holder gets
+    HasExchangeEntitlement = $false -- is pinned in UserContext.Tests.ps1, against the real
+    Build-UserContext. Link 2 is here: that flag, and nothing else on an otherwise identical
+    F1 + Exchange Online Archiving co-hold, is what decides whether 210 books a reclaim
+    figure. Together they say: the fix REMOVES a euro-bearing card that was quoted against a
+    mailbox the account never had.
+
+    Deliberately NOT built through Build-UserContext: this file loads Classes.psm1 via
+    `using module` and does not import UserContext.psm1, and pulling it in here would risk a
+    second [UserContext] type identity -- the stale-class failure mode the orchestrator has
+    its own probe for. Two pinned links beat one fragile end-to-end.
+    #>
+    BeforeAll {
+        $script:bf047Tenant = New-TestTenantContext
+        # Resolved locally rather than through Batch B's script-scoped Get-ScenarioByTag: that
+        # helper only exists once another Describe's BeforeAll has run, which is an ordering
+        # dependency this Describe has no reason to inherit.
+        $script:bf047s210   = $script:allScenarios | Where-Object { $_.Tag -eq 'ARCHIVE_WASTE' }
+        function script:New-Bf047F1ArchiveCtx {
+            param([bool]$HasExchangeEntitlement)
+            $c = New-BaseUserContext
+            # Exactly the shape Build-UserContext produces for an F1 holder who also carries
+            # the standalone Exchange Online Archiving add-on: the Kiosk token is present (it
+            # is in F1's bundle) and Plan 2 is not, so 210 reaches OVER_LICENSED_ARCHIVE.
+            $c.SkuList = @('M365_F1', 'EXCHANGEARCHIVE_ADDON')
+            [void]$c.EffectiveSkuSet.Add('M365_F1')
+            [void]$c.EffectiveSkuSet.Add('EXCHANGEDESKLESS')
+            $c.HasExchangeEntitlement = $HasExchangeEntitlement
+            $c.MailboxSizeMB     = 500
+            $c.MailboxHasArchive = 'False'
+            return $c
+        }
+    }
+
+    It 'CONTROL -- with the flag TRUE (the pre-fix reading) 210 books a reclaim figure' {
+        # Non-vacuity: proves the fixture genuinely reaches the branch, so the assertion below
+        # is the flag doing the work rather than some unrelated guard swallowing the card.
+        $recs = @(Invoke-Scenarios -Scenarios @($script:bf047s210) -Context (New-Bf047F1ArchiveCtx $true) `
+            -TenantContext $script:bf047Tenant | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' })
+        $recs.Count | Should -Be 1
+        $recs[0].Savings | Should -BeGreaterThan 0
+    }
+
+    It 'With the flag FALSE (post-fix, F1 is calendar-only) 210 emits nothing at all' {
+        @(Invoke-Scenarios -Scenarios @($script:bf047s210) -Context (New-Bf047F1ArchiveCtx $false) `
+            -TenantContext $script:bf047Tenant | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' }) |
+            Should -BeNullOrEmpty
+    }
+}
+
 # ============================================================
 # Batch C -- false positives/negatives on missing data (audit-logic remediation)
 # ============================================================

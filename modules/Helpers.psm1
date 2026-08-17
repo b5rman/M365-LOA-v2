@@ -3161,6 +3161,92 @@ function Test-ExoDataVerified {
     return $true
 }
 
+function Test-SkuGrantsMailbox {
+    <#
+    .SYNOPSIS
+        Returns $true when holding this SKU actually gives the account a MAILBOX, as opposed
+        to merely putting an Exchange service-plan token in its bundle.
+    .DESCRIPTION
+        OWNER DECISION, 2026-08-17 (BF-047a): Microsoft 365 F1 is CALENDAR-ONLY. The Exchange
+        plan in its bundle (EXCHANGEDESKLESS) is there for calendar and free/busy, not for a
+        mailbox, so an F1-only account has no mailbox to protect, warn about, or right-size.
+
+        M365SkuData.json already said so -- planCapabilities.M365_F1.ExchangeTier is
+        'CalendarOnly' -- but that field had ZERO production consumers (it is absent from
+        Merge-UserCapabilities' field list), so the authority sat inert while both live reads
+        keyed on the TOKEN and answered "yes, a mailbox": UserContext.psm1's four-token
+        HasExchangeEntitlement, and Test-HasMailboxEvidence's EXCHANGE* prefix scan below.
+        Three scenarios believed them -- 170 warned about a mailbox quota, 210 booked money
+        for an "over-licensed archive", 280 observed low email volume -- all for a mailbox
+        that does not exist. This helper is that field's first production consumer.
+
+        RESOLUTION ORDER, and the override is the whole point:
+          1. The SKU's own capability profile, via Get-PlanCapabilities, which makes the
+             planCapabilityAliases hop itself -- so M365_F1_COMM and the EEA no-Teams
+             spelling land on M365_F1's profile with no second literal list here. A named
+             ExchangeTier is a DETERMINED answer and BEATS the token evidence below, because
+             the token is exactly what lies.
+          2. Otherwise the token evidence the previous reads used: the partnumber is itself
+             an Exchange plan (the real EXCHANGEDESKLESS / EXCHANGESTANDARD / ... SKUs), or
+             its own suiteIncludes entry carries an EXCHANGE* service plan. Most SKUs have no
+             capability profile at all -- only ~38 of ~70 do -- so this is the normal path.
+
+        'CalendarOnly' AND 'None' are both determined NEGATIVES. 'None' matters: OFFICESUBSCRIPTION
+        and O365_BUSINESS are Apps-only SKUs carrying it, and reading "any non-empty tier" as
+        $true would have manufactured a mailbox for an Apps-only holder -- the same bug class
+        this fix removes, and a regression besides (neither carries an Exchange token today,
+        so both already read $false).
+
+        DIRECTION OF THE DEFAULT -- deliberately NOT the fail-closed $true of
+        Test-SkuBundlesCpcPrereq, because the question is a different shape. Consumers ask
+        "is there a mailbox to protect or warn about". A false POSITIVE costs a hedge or a
+        quota card on a mailbox-less seat: noise. A false NEGATIVE silently drops a real
+        mailbox's litigation-hold hedge -- the RC2 class, where unmeasured data reads as a
+        measured zero. So an UNKNOWN sku that still carries Exchange token evidence reads
+        $true (mailbox assumed), and only a determined negative or a total absence of
+        evidence reads $false.
+
+        No canonical hop on the suiteIncludes leg, deliberately (contrast
+        Test-SkuBundlesCpcPrereq): a spelling that reaches step 2 at all has no capability
+        profile even after the alias hop, and Build-UserContext expands EffectiveSkuSet from
+        the HELD spelling's own entry -- so a canonical fallback here would credit tokens the
+        account was never given.
+    .OUTPUTS
+        System.Boolean
+    #>
+    param(
+        # NOT Mandatory, and empty/null explicitly allowed -- the Resolve-SkuCanonicalBase /
+        # Test-SkuBundlesCpcPrereq contract. A Mandatory [string] rejects '' and $null at bind
+        # time with a terminating error, callers pipe raw SkuList entries in, and
+        # ScenarioEngine SWALLOWS exceptions thrown inside an Evaluate block -- so one blank
+        # entry would silently delete a whole user's assessment rather than failing loudly.
+        [AllowEmptyString()] [AllowNull()] [string]$Sku,
+        # Optional: falls back to the module-scope catalogue, which is where Get-PlanCapabilities
+        # reads from anyway. Test-HasMailboxEvidence has no SkuData of its own to pass.
+        $SkuData
+    )
+    if ([string]::IsNullOrWhiteSpace($Sku)) { return $false }
+
+    $caps = Get-PlanCapabilities $Sku
+    if ($null -ne $caps -and $caps.ContainsKey('ExchangeTier')) {
+        $tier = "$($caps['ExchangeTier'])".Trim()
+        if ($tier) { return ($tier -notin @('CalendarOnly', 'None')) }
+    }
+
+    # Zero-width strip mirrors Test-SkuKnown / Test-CpcEnterpriseSku above.
+    $clean = $Sku -replace '[\u200B\uFEFF]', ''
+    if ($clean.StartsWith('EXCHANGE', [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
+
+    $catalogue = if ($null -ne $SkuData) { $SkuData } else { $script:SkuData }
+    if ($null -ne $catalogue -and $catalogue.ContainsKey('SuiteIncludes') -and
+        $null -ne $catalogue.SuiteIncludes -and $catalogue.SuiteIncludes.ContainsKey($clean)) {
+        foreach ($inc in $catalogue.SuiteIncludes[$clean]) {
+            if ($inc -and $inc.StartsWith('EXCHANGE', [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
+        }
+    }
+    return $false
+}
+
 function Test-HasMailboxEvidence {
     <#
     .SYNOPSIS
@@ -3187,6 +3273,17 @@ function Test-HasMailboxEvidence {
         EXO-unverified state (030/040) and by 050-NoActivity.ps1's inline flat-branch NOTE
         and COLD_STORAGE hedge, so the same evidence bar applies everywhere the
         EXO-unverified disclosure can fire.
+
+        BF-047a (2026-08-17): that entitlement leg is now NARROWED by Test-SkuGrantsMailbox.
+        An EXCHANGE* token is still what gathers the evidence, but it is no longer CREDITED
+        when no HELD sku actually grants a mailbox -- a Microsoft 365 F1 bundle contains
+        EXCHANGEDESKLESS for calendar and free/busy only (planCapabilities ExchangeTier
+        'CalendarOnly'), so the old prefix scan promised a hold hedge for a mailbox that does
+        not exist. AND-shaped deliberately, for two reasons: it can only ever narrow, and the
+        token scan is the half that respects Build-UserContext's disabled-service-plan
+        filtering (a suite with Exchange switched off contributes no token), which a
+        held-SKU-only read would silently discard. The narrowing needs Ctx.SkuList, so a ctx
+        without one -- every pre-BF-047a fixture -- keeps the exact previous answer.
     #>
     param($Ctx)
     if ($null -eq $Ctx) { return $false }
@@ -3198,6 +3295,9 @@ function Test-HasMailboxEvidence {
                 break
             }
         }
+    }
+    if ($hasExchangeEntitlement -and $Ctx.SkuList) {
+        $hasExchangeEntitlement = @($Ctx.SkuList | Where-Object { Test-SkuGrantsMailbox -Sku $_ }).Count -gt 0
     }
     return [bool]($Ctx.MailboxSizeMB -gt 0 -or $Ctx.EmailTotal -gt 0 -or $Ctx.EmailRead -gt 0 -or $Ctx.HasArchiveMailbox -or $Ctx.IsSharedMailbox -or $hasExchangeEntitlement)
 }
@@ -3615,6 +3715,7 @@ Export-ModuleMember -Function @(
     'Test-SkuClaimedByPrior',
     'Test-SkuBundlesEntraP2',
     'Test-SkuBundlesCpcPrereq',
+    'Test-SkuGrantsMailbox',
     'Test-SkuEntitlesWindowsEnterprise',
     'Get-CpcPrereqSurvivors',
     'Test-FullCostRemovalClaimed',

@@ -1537,6 +1537,193 @@ Describe 'Test-HasMailboxEvidence (adversarial review item 3 -- Graph-sourced ma
     }
 }
 
+Describe 'Test-SkuGrantsMailbox (BF-047a -- planCapabilities.ExchangeTier gets its first production consumer)' {
+    <#
+    OWNER DECISION, 2026-08-17: Microsoft 365 F1 is CALENDAR-ONLY. The Exchange plan inside
+    its bundle (EXCHANGEDESKLESS) is there for calendar and free/busy, not for a mailbox, so
+    an F1-only account has no mailbox to protect, to warn about, or to right-size.
+
+    M365SkuData.json already said exactly that -- planCapabilities.M365_F1.ExchangeTier is
+    'CalendarOnly' -- but the field had ZERO production consumers (it is absent from
+    Merge-UserCapabilities' field list), so the authority sat inert while the two live reads
+    (UserContext's HasExchangeEntitlement and Test-HasMailboxEvidence) both keyed on the
+    EXCHANGEDESKLESS TOKEN and answered "yes, a mailbox". This helper is that field's first
+    production consumer, and both token reads are now gated on it.
+
+    DIRECTION OF THE DEFAULT -- deliberately NOT the usual fail-closed, because the question
+    is not the usual one. The consumers ask "is there a mailbox to protect or warn about". A
+    false POSITIVE costs a hedge or a quota card on a mailbox-less seat: noise. A false
+    NEGATIVE silently drops a real mailbox's litigation-hold hedge -- the RC2 class, where
+    unmeasured data reads as a measured zero. So an UNKNOWN sku that still carries Exchange
+    token evidence reads $true (mailbox assumed), and only a DETERMINED negative (a capability
+    profile that names the tier) or a total absence of evidence reads $false.
+
+    ONE REFINEMENT ON THE BRIEF, and it is load-bearing: ExchangeTier 'None' is a determined
+    negative too, not "some other non-empty tier". OFFICESUBSCRIPTION and O365_BUSINESS carry
+    ExchangeTier 'None' -- Apps-only SKUs with no Exchange plan at all. Reading any non-empty
+    tier as $true would have manufactured a mailbox for an Apps-only holder, which is the
+    exact bug class this fix exists to remove, and would also have been a regression: neither
+    SKU has an Exchange token today, so both already read $false.
+    #>
+    BeforeAll {
+        Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue | Out-Null
+        $script:mgSkuData = & (Get-Module Helpers) { $script:SkuData }
+    }
+
+    It 'ANCHOR -- the catalogue really does call M365_F1 calendar-only AND really does bundle the token that contradicts it' {
+        # Non-vacuity guard for the whole Describe. If either half of this ever stops holding,
+        # every F1 expectation below becomes an accidental pass rather than a real override.
+        $script:mgSkuData.PlanCapabilities['M365_F1']['ExchangeTier'] | Should -Be 'CalendarOnly'
+        $script:mgSkuData.SuiteIncludes['M365_F1'] | Should -Contain 'EXCHANGEDESKLESS'
+    }
+
+    It 'M365_F1 grants NO mailbox -- the owner decision of 2026-08-17, sourced from ExchangeTier CalendarOnly' {
+        Test-SkuGrantsMailbox -Sku 'M365_F1' -SkuData $script:mgSkuData | Should -BeFalse
+    }
+
+    It 'M365_F1_COMM reads $false through the capability ALIAS, not through a second literal' {
+        # planCapabilityAliases maps M365_F1_COMM -> M365_F1, and Get-PlanCapabilities makes
+        # that hop itself. Its own suiteIncludes ALSO carries EXCHANGEDESKLESS, so the alias is
+        # doing real work here: without it this spelling reads $true off the token.
+        $script:mgSkuData.SuiteIncludes['M365_F1_COMM'] | Should -Contain 'EXCHANGEDESKLESS'
+        Test-SkuGrantsMailbox -Sku 'M365_F1_COMM' -SkuData $script:mgSkuData | Should -BeFalse
+    }
+
+    It 'The EEA no-Teams F1 spelling reads $false, and for the RIGHT reason rather than by accident' {
+        # This spelling's own suiteIncludes carries no Exchange token at all, so the OLD token
+        # read already answered $false for it. Pinned anyway: the alias makes the answer
+        # principled (F1 is calendar-only) instead of an artefact of a thin catalogue entry,
+        # and a future catalogue fill-in of that entry must not silently flip it.
+        @($script:mgSkuData.SuiteIncludes['Microsoft_365_F1_EEA_(no_Teams)'] |
+            Where-Object { $_ -like 'EXCHANGE*' }).Count | Should -Be 0
+        Test-SkuGrantsMailbox -Sku 'Microsoft_365_F1_EEA_(no_Teams)' -SkuData $script:mgSkuData | Should -BeFalse
+    }
+
+    It 'EXCHANGEDESKLESS -- the real Exchange Online Kiosk SKU -- still grants a mailbox' {
+        # THE discriminating pair with M365_F1. Both put the same token in play; only one of
+        # them is a licence a person reads mail with. Kiosk has no capability profile of its
+        # own, so this is the partnumber-is-an-Exchange-plan leg of the fallback.
+        $script:mgSkuData.PlanCapabilities.ContainsKey('EXCHANGEDESKLESS') | Should -BeFalse
+        Test-SkuGrantsMailbox -Sku 'EXCHANGEDESKLESS' -SkuData $script:mgSkuData | Should -BeTrue
+    }
+
+    It 'SPE_F1 (which is Microsoft 365 F3, not F1) grants a mailbox -- ExchangeTier Kiosk' {
+        # The naming trap restated (PR #119): SPE_F1 IS Microsoft 365 F3 and genuinely carries
+        # a 2 GB mailbox. Pairing the two F-spellings by label is how F1's own profile got
+        # cloned from F3 in the first place.
+        Test-SkuGrantsMailbox -Sku 'SPE_F1' -SkuData $script:mgSkuData | Should -BeTrue
+    }
+
+    It 'DESKLESSPACK (Office 365 F3) grants a mailbox -- ExchangeTier Kiosk' {
+        Test-SkuGrantsMailbox -Sku 'DESKLESSPACK' -SkuData $script:mgSkuData | Should -BeTrue
+    }
+
+    It 'Every ordinary suite still grants a mailbox (E1 Plan1, M365 E3 Plan2, Business Basic Plan1)' {
+        Test-SkuGrantsMailbox -Sku 'STANDARDPACK'             -SkuData $script:mgSkuData | Should -BeTrue
+        Test-SkuGrantsMailbox -Sku 'SPE_E3'                   -SkuData $script:mgSkuData | Should -BeTrue
+        Test-SkuGrantsMailbox -Sku 'O365_BUSINESS_ESSENTIALS' -SkuData $script:mgSkuData | Should -BeTrue
+    }
+
+    It 'ExchangeTier None is a determined negative too -- an Apps-only SKU grants no mailbox' {
+        $script:mgSkuData.PlanCapabilities['OFFICESUBSCRIPTION']['ExchangeTier'] | Should -Be 'None'
+        Test-SkuGrantsMailbox -Sku 'OFFICESUBSCRIPTION' -SkuData $script:mgSkuData | Should -BeFalse
+        Test-SkuGrantsMailbox -Sku 'O365_BUSINESS'      -SkuData $script:mgSkuData | Should -BeFalse
+    }
+
+    It 'A capability profile with NO ExchangeTier key falls through to the token read (EMS -- identity only)' {
+        $script:mgSkuData.PlanCapabilities['EMS'].ContainsKey('ExchangeTier') | Should -BeFalse
+        Test-SkuGrantsMailbox -Sku 'EMS' -SkuData $script:mgSkuData | Should -BeFalse
+    }
+
+    It 'MEETING_ROOM has no capability profile and a non-Exchange NAME -- only the suiteIncludes leg can find its mailbox' {
+        # THE discriminating case for the suiteIncludes fallback. Teams Rooms Basic is not
+        # named EXCHANGE* and has no profile, so deleting that leg would silently strip a real
+        # room mailbox out of the evidence set.
+        $script:mgSkuData.PlanCapabilities.ContainsKey('MEETING_ROOM') | Should -BeFalse
+        $script:mgSkuData.SuiteIncludes['MEETING_ROOM'] | Should -Contain 'EXCHANGESTANDARD'
+        Test-SkuGrantsMailbox -Sku 'MEETING_ROOM' -SkuData $script:mgSkuData | Should -BeTrue
+    }
+
+    It 'An unknown SKU with no evidence at all reads $false (absence of evidence, not a determined negative)' {
+        Test-SkuGrantsMailbox -Sku 'NOT_A_REAL_SKU_BF047A' -SkuData $script:mgSkuData | Should -BeFalse
+    }
+
+    It 'An unknown SKU that is NAMED like an Exchange plan fails toward $true (mailbox assumed)' {
+        # The documented direction: a mailbox we cannot classify must keep its hold hedge.
+        Test-SkuGrantsMailbox -Sku 'EXCHANGE_SOMETHING_NEW_BF047A' -SkuData $script:mgSkuData | Should -BeTrue
+    }
+
+    It 'Falls back to the module-scope catalogue when -SkuData is omitted' {
+        Test-SkuGrantsMailbox -Sku 'M365_F1'      | Should -BeFalse
+        Test-SkuGrantsMailbox -Sku 'MEETING_ROOM' | Should -BeTrue
+    }
+
+    It 'Null, empty and whitespace SKUs return $false without throwing' {
+        { Test-SkuGrantsMailbox -Sku $null -SkuData $script:mgSkuData } | Should -Not -Throw
+        Test-SkuGrantsMailbox -Sku $null -SkuData $script:mgSkuData | Should -BeFalse
+        Test-SkuGrantsMailbox -Sku ''    -SkuData $script:mgSkuData | Should -BeFalse
+        Test-SkuGrantsMailbox -Sku '   ' -SkuData $script:mgSkuData | Should -BeFalse
+    }
+
+    It 'PARAM METADATA -- $Sku is not a Mandatory [string], so a blank SkuList entry cannot kill an assessment' {
+        # Same contract as Resolve-SkuCanonicalBase / Test-SkuBundlesCpcPrereq: a Mandatory
+        # [string] rejects '' and $null at bind time, and ScenarioEngine SWALLOWS exceptions
+        # thrown inside Evaluate, so one blank entry would silently delete a whole assessment.
+        $p = (Get-Command Test-SkuGrantsMailbox).Parameters['Sku']
+        @($p.Attributes | Where-Object { $_ -is [System.Management.Automation.ParameterAttribute] -and $_.Mandatory }).Count |
+            Should -Be 0
+        @($p.Attributes | Where-Object { $_ -is [System.Management.Automation.AllowEmptyStringAttribute] }).Count |
+            Should -BeGreaterThan 0
+        @($p.Attributes | Where-Object { $_ -is [System.Management.Automation.AllowNullAttribute] }).Count |
+            Should -BeGreaterThan 0
+    }
+
+    Context 'Consumer -- Test-HasMailboxEvidence narrows on the held SKUs' {
+        # The evidence gathering is unchanged (an EXCHANGE* token anywhere in EffectiveSkuSet);
+        # what is new is that a token is no longer credited when NO held SKU actually grants a
+        # mailbox. AND-shaped on purpose: it can only ever narrow, so the disabled-service-plan
+        # filtering Build-UserContext applies when it expands suiteIncludes is preserved.
+        BeforeAll {
+            function script:New-MgEvidenceCtx {
+                param([string[]]$SkuList, [string[]]$Tokens)
+                $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                foreach ($t in $Tokens) { [void]$set.Add($t) }
+                @{
+                    MailboxSizeMB = 0; EmailTotal = 0; EmailRead = 0
+                    HasArchiveMailbox = $false; IsSharedMailbox = $false
+                    SkuList = $SkuList; EffectiveSkuSet = $set
+                }
+            }
+        }
+
+        It 'An M365 F1 only holder shows NO mailbox evidence, even though its bundle puts EXCHANGEDESKLESS in the set' {
+            Test-HasMailboxEvidence -Ctx (New-MgEvidenceCtx -SkuList @('M365_F1') -Tokens @('M365_F1','EXCHANGEDESKLESS','SHAREPOINTDESKLESS')) |
+                Should -BeFalse
+        }
+
+        It 'An E3 holder is unaffected' {
+            Test-HasMailboxEvidence -Ctx (New-MgEvidenceCtx -SkuList @('SPE_E3') -Tokens @('SPE_E3','EXCHANGEENTERPRISE')) |
+                Should -BeTrue
+        }
+
+        It 'A standalone Exchange Kiosk holder is unaffected' {
+            Test-HasMailboxEvidence -Ctx (New-MgEvidenceCtx -SkuList @('EXCHANGEDESKLESS') -Tokens @('EXCHANGEDESKLESS')) |
+                Should -BeTrue
+        }
+
+        It 'An F1 holder who ALSO holds a real mailbox SKU keeps its evidence' {
+            Test-HasMailboxEvidence -Ctx (New-MgEvidenceCtx -SkuList @('M365_F1','EXCHANGESTANDARD') -Tokens @('M365_F1','EXCHANGEDESKLESS','EXCHANGESTANDARD')) |
+                Should -BeTrue
+        }
+
+        It 'The narrowing never overrides a MEASURED mailbox signal -- an F1 account with a real mailbox size still counts' {
+            $ctx = New-MgEvidenceCtx -SkuList @('M365_F1') -Tokens @('M365_F1','EXCHANGEDESKLESS')
+            $ctx.MailboxSizeMB = 120
+            Test-HasMailboxEvidence -Ctx $ctx | Should -BeTrue
+        }
+    }
+}
+
 Describe 'Test-FullCostRemovalClaimed' {
     # Savings-aware contract (Task D2 fix): a prior rec under one of the four tags only
     # counts as a full-cost removal claim when it actually books Savings -gt 0. Tag
@@ -4017,9 +4204,13 @@ Describe 'M365SkuData.json planCapabilities matches the 27/7/2026 licensing matr
     THE NAMING TRAP, restated because it is the reason this went unnoticed: SPE_F1 is
     Microsoft 365 **F3**, M365_F1 is F1. Pairing these by label is wrong (PR #119).
 
-    All of these flags are currently LATENT -- none appears in Merge-UserCapabilities' field
-    list, so none reaches ctx.Capabilities and no assessment changes today. They are fixed so
-    the first consumer to gate on them inherits correct data rather than a silent lie.
+    ExchangeTier is NO LONGER LATENT (BF-047a, 2026-08-17): Test-SkuGrantsMailbox reads it, and
+    through that helper it now gates Build-UserContext's HasExchangeEntitlement and
+    Test-HasMailboxEvidence -- so M365_F1's 'CalendarOnly' value below is live production
+    authority, not documentation. The remaining flags in this sweep ARE still latent (none
+    appears in Merge-UserCapabilities' field list, so none reaches ctx.Capabilities); they were
+    fixed so the next consumer to gate on one inherits correct data rather than a silent lie,
+    which is exactly what ExchangeTier's first consumer just did.
     #>
     BeforeAll { $script:capJson = Get-Content "$PSScriptRoot\..\M365SkuData.json" -Raw | ConvertFrom-Json }
 

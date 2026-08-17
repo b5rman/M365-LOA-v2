@@ -583,8 +583,24 @@ function Build-UserContext {
     $ctx.EffectiveSkuSet = $effectiveSkuSet
 
     # Entitlement flags
-    $ctx.HasExchangeEntitlement = ($effectiveSkuSet.Contains("EXCHANGESTANDARD") -or $effectiveSkuSet.Contains("EXCHANGEENTERPRISE") -or
-                                   $effectiveSkuSet.Contains("EXCHANGEDESKLESS") -or $effectiveSkuSet.Contains("EXCHANGE_S_DESKLESS"))
+    #
+    # BF-047a (owner decision, 2026-08-17): the four-token read alone answered "yes, a
+    # mailbox" for a Microsoft 365 F1 holder, whose bundle carries EXCHANGEDESKLESS for
+    # calendar and free/busy ONLY -- planCapabilities.M365_F1.ExchangeTier is 'CalendarOnly'.
+    # Three scenarios believed it: 170 warned about a mailbox quota, 210 booked a reclaim
+    # figure for an "over-licensed archive", 280 observed low email volume -- all about a
+    # mailbox the account never had.
+    #
+    # AND-shaped, not replaced, and that is the point: the token half is what respects the
+    # disabled-plan filtering applied when suiteIncludes is expanded just above (a suite with
+    # Exchange switched off contributes no token at all), while Test-SkuGrantsMailbox adds the
+    # capability-profile override the tokens cannot express. So this can only ever NARROW --
+    # the real Exchange Online Kiosk SKU, Microsoft 365 F3 (SPE_F1, a genuine 2 GB mailbox)
+    # and every ordinary suite are unchanged.
+    $hasExchangeToken = ($effectiveSkuSet.Contains("EXCHANGESTANDARD") -or $effectiveSkuSet.Contains("EXCHANGEENTERPRISE") -or
+                         $effectiveSkuSet.Contains("EXCHANGEDESKLESS") -or $effectiveSkuSet.Contains("EXCHANGE_S_DESKLESS"))
+    $ctx.HasExchangeEntitlement = ($hasExchangeToken -and
+                                   @($userSkuList | Where-Object { Test-SkuGrantsMailbox -Sku $_ -SkuData $SkuData }).Count -gt 0)
     $ctx.HasTeamsEntitlement = $effectiveSkuSet.Contains("TEAMS1")
 
     # ── Capabilities ──
