@@ -163,17 +163,30 @@
         #  - TeamsMeetingsOrganized is NOT one of TeamsTotal's four summands
         #    (UserContext.psm1:193 = chat + private chat + calls + meetings ATTENDED), so a
         #    user whose only Teams footprint is organizing meetings read as zero.
-        # RC2 note: a failed teamsDeviceUsage download leaves all three flags $false, so the
-        # gate simply reverts to its pre-BF-021 behaviour -- never a new false suppression, and
-        # never a new claim on unmeasured data. teamsDeviceUsage is deliberately NOT one of the
-        # four core reports behind the 'ActivityData' token (Helpers.psm1
-        # Get-AvailableDataTokens), so this scenario's DependsOn cannot be tightened to cover
-        # it; money-safe either way, since every path here only ever SUPPRESSES.
         if ($ctx.TeamsTotal -gt 0 -or $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or
             $ctx.SPTotal -gt 0 -or $ctx.ODTotal -gt 0 -or
             $ctx.TeamsUsesDesktop -or $ctx.TeamsUsesWeb -or $ctx.TeamsUsesMobile -or
             $ctx.TeamsMeetingsOrganized -gt 0) { return $null }
         if ($ctx.EmailTotal -le 0) { return $null }
+
+        # PR #158 (cubic finding 6) -- SUPERSEDES the RC2 note this replaces, which read: "a
+        # failed teamsDeviceUsage download leaves all three flags $false, so the gate simply
+        # reverts to its pre-BF-021 behaviour ... money-safe either way, since every path here
+        # only ever SUPPRESSES". That reasoning was wrong about the direction of the risk. The
+        # gate above only suppresses, true -- but a FAILURE to suppress is exactly the harm:
+        # UserContext leaves TeamsUses{Desktop,Web,Mobile} $false for EVERY user when the
+        # teamsDeviceUsage report did not load, so the widened gate reads three unmeasured
+        # inputs as confirmed zeros and offers a Teams lurker a standalone Exchange plan that
+        # drops Teams entirely. This scenario's whole premise is "nothing but email", and that
+        # premise requires KNOWING the Teams clients were absent, not merely not seeing them
+        # (RC2: unmeasured is not zero).
+        #
+        # SUPPRESSION rather than a hedge, mirroring DependsOn-gating semantics: teamsDeviceUsage
+        # is deliberately NOT one of the four core reports behind the 'ActivityData' token
+        # (Helpers.psm1 Get-AvailableDataTokens), so DependsOn cannot express this and the check
+        # has to live here. A hedged card would still be recommending a swap on an unread input.
+        # Token spelling is UserContext.psm1's own (:278) -- keep the two in lockstep.
+        if (@($ctx.MissingDataSources) -contains 'TeamsDeviceUsage') { return $null }
 
         # Activations-based confidence demotion (mirrors 080-FrontlinePipeline's pattern):
         # a desktop Office activation that exists but shows zero recent USE in the activity
@@ -304,6 +317,17 @@
         # reader cannot account for is its own defect, so the precaution flag below makes the
         # card state the basis.
         $mdoNettedAsPrecaution = $false
+        # PR #158 (cubic finding 7, LATENT today): the precautionary netting protects the
+        # figure only while ATP_ENTERPRISE has a price row. With none, Get-SkuMonthlyPrice
+        # returns 0, the netting adds nothing, and the rec books the FULL un-netted delta --
+        # the exact overstatement BF-022b existed to remove, silently reinstated by a missing
+        # CSV row. Reachable only on a Plan-2-routed rec, since the BF-022d block near the end
+        # of this scriptblock already zeroes the Plan-1-routed unverified case for its own
+        # reasons. Scope is deliberately the PRECAUTIONARY state named by the finding; the
+        # sibling state (a MEASURED MdoCoverageNonBuiltIn whose replacement is likewise
+        # unpriceable) has the same shape and is NOT covered here -- flagged rather than
+        # widened, because it is a different premise and equally unreachable today.
+        $mdoUnpricedNoSaving = $false
         if ($bundlesEntraP1 -or $bundlesEntraP2 -or $bundlesMdo) {
             $depParts = [System.Collections.Generic.List[string]]::new()
             if (($bundlesEntraP1 -or $bundlesEntraP2) -and $ctx.CaPolicies -and $ctx.CaPolicies -ne '') {
@@ -322,6 +346,9 @@
                 # already implies -not $exoVerified) so a future edit to the gate cannot
                 # silently repurpose the sentence.
                 $mdoNettedAsPrecaution = ($mdoPrice256 -gt 0) -and (-not $ctx.MdoCoverageNonBuiltIn) -and (-not $exoVerified)
+                # Same three flags, priced the other way round: the precaution was REQUIRED
+                # and could not be applied, so no figure here is defensible.
+                $mdoUnpricedNoSaving = ($mdoPrice256 -le 0) -and (-not $ctx.MdoCoverageNonBuiltIn) -and (-not $exoVerified)
             }
             if ($compAddon -gt 0) {
                 $complianceNote = " Note: $(Resolve-SkuFriendlyName $userSuite) also bundles identity and security add-ons ($($depParts -join ' and ')) not included in a standalone Exchange plan; that cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of any savings estimate."
@@ -341,6 +368,13 @@
         # whichever cause applies.
         $mdoPrecautionNote = if ($mdoNettedAsPrecaution) {
             " Defender for Office 365 coverage could not be verified this run (Exchange Online mailbox data is not available for this account), so its replacement cost has been netted out of the figure as a precaution."
+        } else { "" }
+        # PR #158 (finding 7): its mutually exclusive twin -- same disclosure duty, opposite
+        # outcome. Names the unpriced partnumber (BF-050 convention: an unpriceable subject
+        # means Savings=0 + Review, naming the SKU so the gap is actionable rather than
+        # invisible). Own capitalised sentence, same bullet-splitter reason as the note above.
+        $mdoUnpricedNote = if ($mdoUnpricedNoSaving) {
+            " Defender for Office 365 coverage could not be verified this run (Exchange Online mailbox data is not available for this account) and no list price is on file for the standalone replacement (ATP_ENTERPRISE), so its cost could not be netted out and no saving is booked here."
         } else { "" }
 
         # Batch 2 (co-held disclosure): a standalone Exchange plan provides no Teams service
@@ -394,14 +428,54 @@
         #
         # ctx.HasCpcEnterprise is a MEASURED licence fact (UserContext.psm1 via
         # Test-CpcEnterpriseSku), so this card STATES the determination rather than hedging it.
-        if ($ctx.HasCpcEnterprise -and (Test-SkuBundlesCpcPrereq -Sku $userSuite -SkuData $tenant.SkuData)) {
+        #
+        # PR #158 (cubic finding 4) -- SURVIVORS, twin of 255's own block. "The source suite
+        # supplies the prerequisites" is only half the question: if some OTHER held SKU supplies
+        # them too, this swap strips nothing the Cloud PC needs. The bar is ALL THREE legs
+        # because a standalone Exchange plan carries none of them, so a co-held EMS (Intune +
+        # Entra, no Windows) still leaves the Cloud PC broken. Contrast 265's deliberate
+        # one-leg bar, whose F1 target retains Intune and Entra -- do not unify them.
+        $cpcSourceSupplies = $ctx.HasCpcEnterprise -and (Test-SkuBundlesCpcPrereq -Sku $userSuite -SkuData $tenant.SkuData)
+        $cpcAllPrereqsSurvive = $false
+        if ($cpcSourceSupplies) {
+            $cpcSurvivors = Get-CpcPrereqSurvivors -SkuList $ctx.SkuList -RemovedSku $userSuite -SkuData $tenant.SkuData
+            $cpcAllPrereqsSurvive = $cpcSurvivors.Intune -and $cpcSurvivors.Entra -and $cpcSurvivors.Windows
+        }
+        if ($cpcSourceSupplies -and -not $cpcAllPrereqsSurvive) {
             $cpcSuiteName = Resolve-SkuFriendlyName $userSuite
             $cpcFigureNote = if ($netAnnualSave -gt 0) {
                 " If the Cloud PC dependency is ruled out, the change could free approximately $([char]0x20AC)$($netAnnualSave.ToString('N2'))/yr."
             } else { "" }
+            # PR #158 (cubic finding 5), twin of 255's wording block -- see it for the full
+            # reasoning. (a) name the Windows prerequisite too where the source entitles it;
+            # (b) never render Test-SkuBundlesCpcPrereq's FAIL-CLOSED default as a measured
+            # determination. $suiteComponents above is held-only and defaults to @(), so the
+            # "known" test is recomputed here with the canonical fallback the helper itself
+            # uses -- an entry-less spelling whose canonical IS described is still known.
+            $cpcSi = if ($tenant.ContainsKey('SkuData') -and $tenant.SkuData) { $tenant.SkuData.SuiteIncludes } else { $null }
+            $cpcCapKnown = $false
+            if ($cpcSi) {
+                if ($cpcSi.ContainsKey($userSuite)) {
+                    $cpcCapKnown = $true
+                } else {
+                    $cpcCanonical = Resolve-SkuCanonicalBase -Sku $userSuite -SkuData $tenant.SkuData
+                    $cpcCapKnown = ($cpcCanonical -ne $userSuite) -and $cpcSi.ContainsKey($cpcCanonical)
+                }
+            }
+            $cpcSupplyVerb = if ($cpcCapKnown) { 'supplies' } else { 'appears to supply' }
+            $cpcPrereqList = if (Test-SkuEntitlesWindowsEnterprise -Sku $userSuite -SkuData $tenant.SkuData) {
+                'Microsoft Intune, Entra ID P1 and Windows 10/11 Enterprise prerequisites'
+            } else {
+                'Microsoft Intune and Entra ID P1 prerequisites'
+            }
+            # CAPITALISED, own sentence -- the bullet-splitter rule that governs
+            # $caUnknownNote256 / $mdoPrecautionNote above (PR #107 class).
+            $cpcUnknownNote = if ($cpcCapKnown) { "" } else {
+                " The licensing data available to this audit holds no bundle detail for this spelling, so the dependency could not be confirmed and is assumed as a precaution."
+            }
             $cpcRec = [Recommendation]::new()
             $cpcRec.Tag = 'EXO_ONLY_DOWNGRADE'
-            $cpcRec.Text = "Holds $cpcSuiteName$suitePriceLabel but shows activity in email only$actNote. This account also holds Windows 365 Enterprise (Cloud PC), and $cpcSuiteName supplies its Microsoft Intune and Entra ID P1 prerequisites, which a standalone Exchange Online plan does not include -- acting on this downgrade would break the Cloud PC assignment. Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately.$cpcFigureNote"
+            $cpcRec.Text = "Holds $cpcSuiteName$suitePriceLabel but shows activity in email only$actNote. This account also holds Windows 365 Enterprise (Cloud PC), and $cpcSuiteName $cpcSupplyVerb its $cpcPrereqList, which a standalone Exchange Online plan does not include -- acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately.$cpcFigureNote"
             $cpcRec.Savings = 0
             $cpcRec.Confidence = 'Review'
             $cpcRec.Tier = 2
@@ -411,7 +485,11 @@
         $rec = [Recommendation]::new()
         $rec.Tag = 'EXO_ONLY_DOWNGRADE'
 
-        if ($netAnnualSave -gt 0 -and -not $activationsUncertain) {
+        # $mdoUnpricedNoSaving forces the else arm rather than zeroing afterwards: the else arm
+        # already IS the "review this, no figure" shape (Savings 0, Confidence Review), so
+        # reusing it keeps one code path for one meaning instead of a confident-branch text
+        # that promises a saving the rec then does not book.
+        if ($netAnnualSave -gt 0 -and -not $activationsUncertain -and -not $mdoUnpricedNoSaving) {
             $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote -- zero Teams, desktop apps, SharePoint, or OneDrive. $(Resolve-SkuFriendlyName $targetSku) ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) may be worth considering.$routingNote$caUnknownNote256$mdoPrecautionNote$complianceNote$exoTeamsAddonNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
             $rec.Savings = $netAnnualSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
         } else {
@@ -423,7 +501,10 @@
             $annualCost = [math]::Round($currentPrice * 12, 2)
             # Same guard on the closing figure: no "Annual cost: EUR 0.00" for an unpriced SKU.
             $annualCostNote = if ($currentPrice -gt 0) { " Annual cost: $([char]0x20AC)$($annualCost.ToString('N2'))." } else { "" }
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote. A standalone $(Resolve-SkuFriendlyName $targetSku) may be worth reviewing.$routingNote$uncertainNote$caUnknownNote256$mdoPrecautionNote$complianceNote$exoTeamsAddonNote$annualCostNote"
+            # $mdoUnpricedNote renders only in this arm by construction -- the flag that sets it
+            # is the same flag that forces this arm, so adding it to the confident text above
+            # would be dead code.
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote. A standalone $(Resolve-SkuFriendlyName $targetSku) may be worth reviewing.$routingNote$uncertainNote$caUnknownNote256$mdoPrecautionNote$mdoUnpricedNote$complianceNote$exoTeamsAddonNote$annualCostNote"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         }
 

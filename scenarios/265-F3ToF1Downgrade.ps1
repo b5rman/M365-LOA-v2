@@ -99,7 +99,23 @@
         # determination instead of hedging it as unverifiable.
         $f3IsSpeF1Family = ($userF3 -eq 'SPE_F1') -or
                            ((Resolve-SkuCanonicalBase -Sku $userF3 -SkuData $tenant.SkuData) -eq 'SPE_F1')
-        if ($ctx.HasCpcEnterprise -and $f3IsSpeF1Family) {
+        # PR #158 (cubic finding 3) -- SURVIVORS. Blocking is only right while the source is
+        # the ONLY thing supplying the leg this swap strips. A co-held standalone Windows
+        # 10/11 Enterprise SKU (or a second qualifying suite) keeps the Cloud PC alive after
+        # the F3 goes, and blocking there deletes a valid finding for no reason.
+        #
+        # A ONE-LEG bar, and deliberately not 255/256's three-leg one: per the paragraph above,
+        # both F-series spellings carry INTUNE_A + AAD_PREMIUM, so Intune and Entra ID P1
+        # SURVIVE an F3 -> F1 swap by construction and only Windows can break. Requiring all
+        # three here would re-block every user whose Windows source is elsewhere -- exactly the
+        # finding this check exists to release. Do NOT "unify" the two bars.
+        # Probed lazily, in the same shape as 255/256's own blocks: the survivor question only
+        # arises once the source is established as the thing supplying the leg.
+        $f3CpcBlocks = $ctx.HasCpcEnterprise -and $f3IsSpeF1Family
+        if ($f3CpcBlocks) {
+            $f3CpcBlocks = -not (Get-CpcPrereqSurvivors -SkuList $ctx.SkuList -RemovedSku $userF3 -SkuData $tenant.SkuData).Windows
+        }
+        if ($f3CpcBlocks) {
             $cpcF1Name = Resolve-SkuFriendlyName $f1Sku
             $rec = [Recommendation]::new()
             $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2'))/mo) but shows zero email activity and zero OneDrive usage in the last $rpDays days. This account also holds Windows 365 Enterprise (Cloud PC), and $f3Name includes the Windows 10/11 Enterprise entitlement that is one of its prerequisites, which $cpcF1Name does not -- acting on this downgrade would break the Cloud PC assignment. Review whether the Cloud PC is still required, or whether Windows 10/11 Enterprise would be sourced separately. If the Cloud PC dependency is ruled out, the downgrade would free approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr."

@@ -2781,9 +2781,17 @@ function Test-SkuBundlesCpcPrereq {
 
         The prerequisite set is 150-CloudPcUtilization.ps1:52-57's: Intune + Entra ID
         P1 (+ Windows Enterprise). This helper answers the narrower, discriminating
-        half of that -- does the suite's own suiteIncludes carry INTUNE_A or
-        AAD_PREMIUM -- keying on the SAME two tokens 150 does, so the two reads
-        cannot drift apart. Verified against M365SkuData.json: SPE_E3 /
+        half of that -- does the suite's own suiteIncludes carry INTUNE_A,
+        AAD_PREMIUM or AAD_PREMIUM_P2 -- keying on the SAME tokens 150's Intune and
+        Entra checks do (150:52-53 accepts EITHER Entra spelling, because P2 is a
+        superset of P1), so the two reads cannot drift apart. AAD_PREMIUM_P2 joined
+        this list in PR #158 (cubic finding 2): the five real catalogue entries it
+        newly matches -- DEFENDER_SUITE_FLW, IDENTITY_THREAT_PROTECTION,
+        M365_DEFENDER_SUITE_BUSINESS, SPE_F5_SEC, SPE_F5_SECCOMP -- are all security
+        add-ons rather than downgrade sources, so no consumer's answer changes on
+        today's data; it is a lockstep fix, and it matters most on the survivor side
+        (Get-CpcPrereqSurvivors), where a co-held P2 add-on genuinely keeps the Entra
+        prerequisite alive. Verified against M365SkuData.json: SPE_E3 /
         MICROSOFT365_E3 / the M365 no-Teams variants / EDU A3 all carry both, while
         ENTERPRISEPACK / O365_w/o_Teams_Bundle_E3 / Office_365_E3_(no_Teams) carry
         neither (an Office-365-family holder with a Cloud PC necessarily sources the
@@ -2806,6 +2814,14 @@ function Test-SkuBundlesCpcPrereq {
         downgrade behind a review card, so $true is the safe direction: the worst
         case is a card asking a human to check, whereas a wrong $false quotes a
         saving that breaks the user's Cloud PC.
+
+        DELIBERATE ASYMMETRY with the two siblings below: Test-SkuEntitlesWindowsEnterprise
+        and Get-CpcPrereqSurvivors default the OTHER way ($false on unknown input),
+        because their answers are consumed in the SURVIVOR direction, where $true
+        UNBLOCKS a downgrade. Both defaults follow the same rule -- unknown must never
+        be the value that lets a saving through -- and that rule points in opposite
+        directions for a "does the source supply it" question and a "does something
+        else still supply it" question.
     .OUTPUTS
         System.Boolean
     #>
@@ -2818,8 +2834,9 @@ function Test-SkuBundlesCpcPrereq {
         [AllowEmptyString()] [AllowNull()] [string]$Sku,
         $SkuData
     )
-    # -- Cloud PC Enterprise prerequisite tokens, kept identical to 150-CloudPcUtilization.ps1:52-53 --
-    $cpcPrereqPlans = @('INTUNE_A', 'AAD_PREMIUM')
+    # -- Cloud PC Enterprise prerequisite tokens, kept identical to 150-CloudPcUtilization.ps1:52-53
+    #    (which accepts EITHER Entra spelling -- AAD_PREMIUM_P2 is a superset of AAD_PREMIUM) --
+    $cpcPrereqPlans = @('INTUNE_A', 'AAD_PREMIUM', 'AAD_PREMIUM_P2')
 
     if ([string]::IsNullOrWhiteSpace($Sku)) { return $true }
     if ($null -eq $SkuData -or -not $SkuData.ContainsKey('SuiteIncludes') -or
@@ -2843,6 +2860,165 @@ function Test-SkuBundlesCpcPrereq {
         if ($entry -contains $plan) { return $true }
     }
     return $false
+}
+
+function Test-SkuEntitlesWindowsEnterprise {
+    <#
+    .SYNOPSIS
+        Returns $true when the SKU carries the Windows 10/11 Enterprise entitlement --
+        the third Windows 365 Enterprise (Cloud PC) prerequisite.
+    .DESCRIPTION
+        Hoisted verbatim (PR #158) from 150-CloudPcUtilization.ps1's inline
+        $winEntSuiteRx fallback so that 150, the survivor probe below, and the
+        downgrade scenarios all answer this question the same way. A re-inlined copy
+        of a shared read is the drift class that produced past money bugs (see
+        Test-SkuClaimedByPrior, whose three re-inlined copies hid BF-008 entirely).
+
+        This leg is a SKU-NAME test rather than a bundle read on purpose: no
+        suiteIncludes entry in M365SkuData.json carries a Windows OS token at all
+        (the only WIN* token anywhere in suiteIncludes is WIN_DEF_ATP, which is
+        Defender for Endpoint), so there is nothing to read. Held-OR-canonical: the
+        modern MICROSOFT365_E3 / MICROSOFT365_E5 spellings do not match the pattern
+        directly and would otherwise be missed -- that miss WAS BF-058, where an M365
+        E3 Cloud PC holder was told as a High-confidence compliance finding that
+        Windows 10/11 Enterprise was absent.
+
+        THE PATTERN IS MICROSOFT'S OWN PREREQUISITE-INCLUSION LIST, not an inference
+        from the capability catalogue. learn.microsoft.com/windows-365/enterprise/
+        windows-365-flex-license and .../windows-365-reserve-license both state the
+        Windows Enterprise + Intune + Entra ID P1 prerequisite licenses are "included
+        in: Microsoft 365 E3, E5, F3, A3, A5, Business Premium, and Microsoft 365
+        Education Student Use Benefit subscriptions" -- exactly what the alternation
+        encodes, down to M365EDU_A5_STUUSEBNFT (verified 2026-08-17).
+
+        Business Premium (SPB) therefore BELONGS on this list and must not be removed
+        on the strength of M365SkuData.json's SPB.planCapabilities.WindowsEnterprise
+        being false: that flag is the OS-EDITION fact (Business Premium ships Windows
+        Business), whereas the question here is the LICENSING one -- which
+        subscriptions Microsoft counts as supplying the Windows 365 prerequisite. The
+        two are different facts and this helper needs the second.
+
+        FAILS to $false on an unknown, blank or unresolvable SKU -- the OPPOSITE of
+        Test-SkuBundlesCpcPrereq's fail-closed $true, and deliberately so. This answers
+        a POSITIVE entitlement question whose main consumer (Get-CpcPrereqSurvivors)
+        reads it in the SURVIVOR direction, where $true UNBLOCKS a money-bearing
+        downgrade. Both defaults obey the same rule: "unknown" must never be the value
+        that lets a saving through.
+    .OUTPUTS
+        System.Boolean
+    #>
+    param(
+        # NOT Mandatory, and empty/null explicitly allowed -- same reasoning as
+        # Resolve-SkuCanonicalBase / Test-SkuBundlesCpcPrereq above: a Mandatory [string]
+        # rejects '' and $null at bind time with a terminating error, and ScenarioEngine
+        # SWALLOWS exceptions thrown inside an Evaluate block, so one blank SkuList entry
+        # would silently delete the whole assessment for that user rather than failing loudly.
+        [AllowEmptyString()] [AllowNull()] [string]$Sku,
+        $SkuData
+    )
+    # Pattern moved here byte-for-byte from 150 -- do not "tidy" it without re-checking it
+    # against the Learn prerequisite list cited above.
+    $winEntSuiteRx = '^(SPE_E[35]|SPE_F1|SPB|M365EDU_A[35]|M365EDU_A5_STUUSEBNFT|Microsoft_365_Business_Premium)'
+    if ([string]::IsNullOrWhiteSpace($Sku)) { return $false }
+    if ($Sku -match $winEntSuiteRx) { return $true }
+    return ((Resolve-SkuCanonicalBase -Sku $Sku -SkuData $SkuData) -match $winEntSuiteRx)
+}
+
+function Get-CpcPrereqSurvivors {
+    <#
+    .SYNOPSIS
+        After removing ONE instance of $RemovedSku from the held list, do the REMAINING
+        SKUs still supply each Windows 365 Enterprise prerequisite? Returns
+        @{ Intune = [bool]; Entra = [bool]; Windows = [bool] }.
+    .DESCRIPTION
+        PR #158 (cubic findings 3/4). The downgrade scenarios already asked "does the
+        source suite supply the Cloud PC prerequisites itself" (Test-SkuBundlesCpcPrereq)
+        and blocked when it did -- but never asked whether some OTHER held SKU supplies
+        them too. A user holding Microsoft 365 E3 + EMS + a standalone Windows E3 loses
+        nothing when the E3 goes, and blocking there deletes a valid finding.
+
+        Per remaining SKU, each leg is satisfied by either the partnumber itself or a
+        KNOWN suiteIncludes entry (held-first, canonical fallback -- the PR #153 rule,
+        because spellings sharing a canonical base do not necessarily share its bundle):
+          Intune  -- partnumber INTUNE_A, or a known entry containing INTUNE_A.
+          Entra   -- partnumber AAD_PREMIUM / AAD_PREMIUM_P2, or a known entry containing
+                     either (P2 is a superset of P1, exactly as 150:53 reads it).
+          Windows -- a standalone per-user Windows SKU (Get-WindowsStandaloneSkus, the
+                     same single source of truth 215-WindowsLicenseWaste consumes), or
+                     Test-SkuEntitlesWindowsEnterprise.
+
+        The Windows leg's standalone list is deliberately the SHARED five-entry one
+        rather than the three tokens 150 happens to check in EffectiveSkuSet: every
+        entry on it is a Learn-verified per-user Windows 10/11 Enterprise licence held
+        independently of any suite, so counting it as a survivor is a true statement,
+        and the list is KNOWN DATA rather than an unknown-SKU pass.
+
+        FAILS OPEN to $false per leg: an unknown co-held SKU contributes nothing.
+        This is the money-safe direction and the OPPOSITE of Test-SkuBundlesCpcPrereq's
+        fail-closed $true, for the reason spelled out in both of their docstrings -- a
+        survivor reading $true UNBLOCKS a downgrade and books real savings, so "we have
+        no catalogue data for this SKU" must never be read as "it supplies them".
+
+        Only ONE occurrence of $RemovedSku is dropped: a user can hold two seats of the
+        same partnumber, and the second one genuinely survives the first's removal.
+
+        The CALLER owns how many legs it needs. 255/256 require all three (their targets
+        strip all three); 265 requires only Windows (F1 retains Intune and Entra) -- see
+        each scenario's own comment. This helper deliberately states facts, not verdicts.
+    .OUTPUTS
+        System.Collections.Hashtable -- keys Intune / Entra / Windows, all present on
+        every path so callers can read them without ContainsKey guards.
+    #>
+    param(
+        # Same non-Mandatory, empty-tolerant shape as the siblings above: ScenarioEngine
+        # swallows Evaluate exceptions, so a bind-time rejection would silently delete a
+        # user's whole assessment.
+        [AllowEmptyCollection()] [AllowNull()] [string[]]$SkuList,
+        [AllowEmptyString()] [AllowNull()] [string]$RemovedSku,
+        $SkuData
+    )
+    $survivors = @{ Intune = $false; Entra = $false; Windows = $false }
+    if ($null -eq $SkuList -or $SkuList.Count -eq 0) { return $survivors }
+
+    # Drop exactly one occurrence of the SKU under assessment (-eq is case-insensitive,
+    # matching every other partnumber comparison in this codebase).
+    $remaining = [System.Collections.Generic.List[string]]::new()
+    $dropped = $false
+    foreach ($s in $SkuList) {
+        if (-not $dropped -and $s -eq $RemovedSku) { $dropped = $true; continue }
+        [void]$remaining.Add($s)
+    }
+
+    $winStandaloneSkus = Get-WindowsStandaloneSkus
+    $suiteIncludes = if ($null -ne $SkuData -and $SkuData.ContainsKey('SuiteIncludes')) { $SkuData.SuiteIncludes } else { $null }
+
+    foreach ($s in $remaining) {
+        if ([string]::IsNullOrWhiteSpace($s)) { continue }
+
+        # -- partnumber-level reads --
+        if ($s -eq 'INTUNE_A') { $survivors.Intune = $true }
+        if ($s -eq 'AAD_PREMIUM' -or $s -eq 'AAD_PREMIUM_P2') { $survivors.Entra = $true }
+        if ($s -in $winStandaloneSkus) { $survivors.Windows = $true }
+        if (-not $survivors.Windows -and (Test-SkuEntitlesWindowsEnterprise -Sku $s -SkuData $SkuData)) {
+            $survivors.Windows = $true
+        }
+
+        # -- bundle read: held spelling first, canonical only when the held one is absent --
+        if ($null -eq $suiteIncludes) { continue }
+        $entry = $null
+        if ($suiteIncludes.ContainsKey($s)) {
+            $entry = $suiteIncludes[$s]
+        } else {
+            $canonical = Resolve-SkuCanonicalBase -Sku $s -SkuData $SkuData
+            if ($canonical -ne $s -and $suiteIncludes.ContainsKey($canonical)) { $entry = $suiteIncludes[$canonical] }
+        }
+        # An entry-less SKU contributes nothing -- the fail-open default above stands.
+        if ($null -eq $entry) { continue }
+        if ($entry -contains 'INTUNE_A') { $survivors.Intune = $true }
+        if (($entry -contains 'AAD_PREMIUM') -or ($entry -contains 'AAD_PREMIUM_P2')) { $survivors.Entra = $true }
+    }
+
+    return $survivors
 }
 
 function Get-DuplicateNameLookup {
@@ -3439,6 +3615,8 @@ Export-ModuleMember -Function @(
     'Test-SkuClaimedByPrior',
     'Test-SkuBundlesEntraP2',
     'Test-SkuBundlesCpcPrereq',
+    'Test-SkuEntitlesWindowsEnterprise',
+    'Get-CpcPrereqSurvivors',
     'Test-FullCostRemovalClaimed',
     'Test-AnyFullRemovalClaimed',
     'Test-ExoDataVerified',

@@ -4458,10 +4458,13 @@ Describe 'Test-SkuBundlesCpcPrereq (shared Cloud PC prerequisite read for 255/25
         $si = $script:cpcSkuData.SuiteIncludes
         $al = $script:cpcSkuData.PlanCapabilityAliases
         $al | Should -Not -BeNullOrEmpty -Because 'a vacuous pass would hide the drift this guards'
+        # Token list mirrors the helper's $cpcPrereqPlans -- keep the three in lockstep
+        # (AAD_PREMIUM_P2 joined in PR #158; verified it introduces no new disagreement).
         $hasPrereq = {
             param($n)
             if (-not $si.ContainsKey($n)) { return $null }
-            [bool](($si[$n] -contains 'INTUNE_A') -or ($si[$n] -contains 'AAD_PREMIUM'))
+            [bool](($si[$n] -contains 'INTUNE_A') -or ($si[$n] -contains 'AAD_PREMIUM') -or
+                   ($si[$n] -contains 'AAD_PREMIUM_P2'))
         }
         $checked = 0
         $disagree = @()
@@ -4477,12 +4480,53 @@ Describe 'Test-SkuBundlesCpcPrereq (shared Cloud PC prerequisite read for 255/25
         $disagree.Count | Should -Be 0 -Because "held-first now changes the answer for: $($disagree -join '; ')"
     }
 
-    It 'Reads BOTH tokens independently -- an Intune-only suite and an Entra-P1-only suite each qualify' {
-        # Real catalogue entries chosen because they carry exactly ONE of the two tokens, so
+    It 'Reads EVERY token independently -- an Intune-only suite and an Entra-P1-only suite each qualify' {
+        # Real catalogue entries chosen because they carry exactly ONE of the tokens, so
         # neither token read can be deleted or mistyped without a test going red. MEETING_ROOM
         # (Teams Rooms Pro) carries INTUNE_A and no AAD_PREMIUM; ENTRA_SUITE is the mirror.
         Test-SkuBundlesCpcPrereq -Sku 'MEETING_ROOM' -SkuData $script:cpcSkuData | Should -BeTrue
         Test-SkuBundlesCpcPrereq -Sku 'ENTRA_SUITE'  -SkuData $script:cpcSkuData | Should -BeTrue
+    }
+
+    It 'MECHANISM: an entry carrying ONLY AAD_PREMIUM_P2 qualifies -- Entra ID P2 is a superset of P1' {
+        # cubic PR #158 finding 2: the token list omitted AAD_PREMIUM_P2 while
+        # 150-CloudPcUtilization.ps1:53 -- the read this helper exists to stay in lockstep
+        # with -- checks BOTH AAD_PREMIUM and AAD_PREMIUM_P2. A suite bundling only P2 still
+        # supplies the Entra prerequisite, so downgrading off it still strips it.
+        #
+        # SYNTHETIC because the answer must be pinned on the TOKEN, not on a catalogue entry
+        # that happens to carry INTUNE_A as well: every P2-bearing spelling in 255/256/265's
+        # actual source lists (E3Suites / exoOnlySuites / the SPE_F1 family) also carries
+        # INTUNE_A or AAD_PREMIUM, so a real-catalogue trigger case would pass with the token
+        # deleted again. The five real P2-only entries verified in M365SkuData.json --
+        # DEFENDER_SUITE_FLW, IDENTITY_THREAT_PROTECTION, M365_DEFENDER_SUITE_BUSINESS,
+        # SPE_F5_SEC, SPE_F5_SECCOMP -- are security ADD-ONS, none of them a downgrade source,
+        # so this mechanism test carries the pin. (They do matter on the survivor side, where
+        # a co-held add-on can keep the Entra leg alive -- see Get-CpcPrereqSurvivors.)
+        $synthP2 = @{
+            SuiteIncludes = @{ 'P2_ONLY_SUITE' = @('AAD_PREMIUM_P2', 'EXCHANGE_S_ENTERPRISE') }
+            PlanCapabilityAliases = @{}
+        }
+        Test-SkuBundlesCpcPrereq -Sku 'P2_ONLY_SUITE' -SkuData $synthP2 |
+            Should -BeTrue -Because 'Entra ID P2 satisfies the Cloud PC Entra prerequisite exactly as P1 does'
+        # Mirror direction, so the assertion above cannot pass by always returning $true --
+        # the same entry shape without any prerequisite token must read $false.
+        $synthNone = @{
+            SuiteIncludes = @{ 'P2_ONLY_SUITE' = @('EXCHANGE_S_ENTERPRISE') }
+            PlanCapabilityAliases = @{}
+        }
+        Test-SkuBundlesCpcPrereq -Sku 'P2_ONLY_SUITE' -SkuData $synthNone | Should -BeFalse
+    }
+
+    It 'REAL CATALOGUE: IDENTITY_THREAT_PROTECTION (Entra P2 only, no Intune/P1) reads TRUE' {
+        # Verified against M365SkuData.json: this entry carries AAD_PREMIUM_P2 and neither
+        # INTUNE_A nor AAD_PREMIUM. Not a downgrade source itself, but it proves the token is
+        # read off real data and not only off a synthetic fixture.
+        $entry = $script:cpcSkuData.SuiteIncludes['IDENTITY_THREAT_PROTECTION']
+        $entry | Should -Contain 'AAD_PREMIUM_P2' -Because 'a vacuous pass would hide a catalogue change'
+        $entry | Should -Not -Contain 'INTUNE_A'
+        $entry | Should -Not -Contain 'AAD_PREMIUM'
+        Test-SkuBundlesCpcPrereq -Sku 'IDENTITY_THREAT_PROTECTION' -SkuData $script:cpcSkuData | Should -BeTrue
     }
 
     It 'NON-VACUITY: the loaded catalogue really carries the tokens these cases assert on' {
@@ -4507,6 +4551,224 @@ Describe 'Test-SkuBundlesCpcPrereq (shared Cloud PC prerequisite read for 255/25
 
     It 'Is exported from the module (consumers are separate scenario files)' {
         (Get-Command -Module Helpers -Name 'Test-SkuBundlesCpcPrereq' -ErrorAction SilentlyContinue) |
+            Should -Not -BeNullOrEmpty
+    }
+}
+
+Describe 'Test-SkuEntitlesWindowsEnterprise (the Windows leg of the Cloud PC prerequisites)' {
+    # Hoisted verbatim from 150-CloudPcUtilization.ps1's inline $winEntSuiteRx fallback so the
+    # survivor probe and the downgrade scenarios read the SAME list 150 does. No suiteIncludes
+    # entry in M365SkuData.json carries a WIN10_* token (verified: the only WIN* token anywhere
+    # in suiteIncludes is WIN_DEF_ATP, which is Defender for Endpoint, not the Windows OS
+    # entitlement), which is exactly why this leg is a SKU-name test rather than a bundle read.
+    BeforeAll {
+        Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
+        $script:winEntSkuData = & (Get-Module Helpers) { $script:SkuData }
+        $script:cpc150Path = "$PSScriptRoot\..\scenarios\150-CloudPcUtilization.ps1"
+    }
+
+    It 'SPE_E3 entitles Windows 10/11 Enterprise (direct match on the held spelling)' {
+        Test-SkuEntitlesWindowsEnterprise -Sku 'SPE_E3' -SkuData $script:winEntSkuData | Should -BeTrue
+    }
+
+    It 'MICROSOFT365_E3 entitles it through the CANONICAL hop -- the case BF-058 was about' {
+        # THE discriminating case for the alias fallback: the modern spelling does not match
+        # the pattern on its own, so deleting the canonical leg flips this to $false and
+        # re-opens BF-058 (an M365 E3 Cloud PC holder told Windows Enterprise was missing).
+        'MICROSOFT365_E3' | Should -Not -Match '^(SPE_E[35]|SPE_F1|SPB)' -Because 'the raw spelling must NOT match directly, or this test proves nothing about the hop'
+        Test-SkuEntitlesWindowsEnterprise -Sku 'MICROSOFT365_E3' -SkuData $script:winEntSkuData | Should -BeTrue
+    }
+
+    It 'SPB (Microsoft 365 Business Premium) entitles it -- Microsoft lists it as a Windows 365 prerequisite source' {
+        # DELIBERATE, and it survived review: M365SkuData.json's SPB.planCapabilities
+        # .WindowsEnterprise is FALSE (Business Premium ships Windows *Business*, the OS-edition
+        # fact), but Microsoft's own Windows 365 licensing pages are the governing licensing
+        # fact here -- learn.microsoft.com/windows-365/enterprise/windows-365-flex-license and
+        # .../windows-365-reserve-license both state the Windows Enterprise + Intune + Entra ID
+        # P1 prerequisite licenses are "included in: Microsoft 365 E3, E5, F3, A3, A5, Business
+        # Premium, and Microsoft 365 Education Student Use Benefit subscriptions" -- exactly the
+        # list this pattern encodes, down to M365EDU_A5_STUUSEBNFT. Verified 2026-08-17.
+        # Removing SPB from the pattern would tell a Business Premium Cloud PC holder their
+        # prerequisites are missing, and would make a downgrade off SPB look Windows-safe.
+        Test-SkuEntitlesWindowsEnterprise -Sku 'SPB' -SkuData $script:winEntSkuData | Should -BeTrue
+        # The no-Teams Business Premium spelling matches on its own prefix, no hop required.
+        Test-SkuEntitlesWindowsEnterprise -Sku 'Microsoft_365_Business_Premium_(no_Teams)' -SkuData $script:winEntSkuData |
+            Should -BeTrue
+    }
+
+    It 'SPE_F1 (Microsoft 365 F3) and the EDU A3/A5 spellings are on the same Microsoft list' {
+        foreach ($sku in @('SPE_F1', 'M365EDU_A3_FACULTY', 'M365EDU_A5_STUDENT', 'M365EDU_A5_STUUSEBNFT')) {
+            Test-SkuEntitlesWindowsEnterprise -Sku $sku -SkuData $script:winEntSkuData |
+                Should -BeTrue -Because "$sku is one of the subscriptions Microsoft names as including the prerequisite licenses"
+        }
+    }
+
+    It 'ENTERPRISEPACK (Office 365 E3) does NOT entitle it -- an O365-family holder sources Windows elsewhere' {
+        Test-SkuEntitlesWindowsEnterprise -Sku 'ENTERPRISEPACK' -SkuData $script:winEntSkuData | Should -BeFalse
+        Test-SkuEntitlesWindowsEnterprise -Sku 'STANDARDPACK' -SkuData $script:winEntSkuData | Should -BeFalse
+        Test-SkuEntitlesWindowsEnterprise -Sku 'DESKLESSPACK' -SkuData $script:winEntSkuData | Should -BeFalse
+    }
+
+    It 'DELIBERATE ASYMMETRY: an unknown SKU reads FALSE here while Test-SkuBundlesCpcPrereq reads TRUE' {
+        # The two helpers answer questions consumed in OPPOSITE directions, so their unknown
+        # defaults are opposite by design. Test-SkuBundlesCpcPrereq fails CLOSED to $true
+        # because $true BLOCKS a money-bearing downgrade behind a review card. This one answers
+        # a POSITIVE entitlement question read in the SURVIVOR direction, where $true UNBLOCKS
+        # a downgrade -- so "unknown" must never count as a survivor.
+        Test-SkuEntitlesWindowsEnterprise -Sku 'TOTALLY_UNKNOWN_SKU_XYZ' -SkuData $script:winEntSkuData | Should -BeFalse
+        Test-SkuBundlesCpcPrereq -Sku 'TOTALLY_UNKNOWN_SKU_XYZ' -SkuData $script:winEntSkuData | Should -BeTrue
+    }
+
+    It 'A blank or null SKU reads FALSE and MUST NOT THROW (ScenarioEngine swallows Evaluate exceptions)' {
+        { Test-SkuEntitlesWindowsEnterprise -Sku '' -SkuData $script:winEntSkuData } | Should -Not -Throw
+        { Test-SkuEntitlesWindowsEnterprise -Sku $null -SkuData $script:winEntSkuData } | Should -Not -Throw
+        { Test-SkuEntitlesWindowsEnterprise -Sku '   ' -SkuData $script:winEntSkuData } | Should -Not -Throw
+        Test-SkuEntitlesWindowsEnterprise -Sku '' -SkuData $script:winEntSkuData | Should -BeFalse
+        Test-SkuEntitlesWindowsEnterprise -Sku $null -SkuData $script:winEntSkuData | Should -BeFalse
+        Test-SkuEntitlesWindowsEnterprise -Sku '   ' -SkuData $script:winEntSkuData | Should -BeFalse
+    }
+
+    It 'A null SkuData does not throw: the direct match still works, only the canonical hop is lost' {
+        { Test-SkuEntitlesWindowsEnterprise -Sku 'SPE_E3' -SkuData $null } | Should -Not -Throw
+        Test-SkuEntitlesWindowsEnterprise -Sku 'SPE_E3' -SkuData $null | Should -BeTrue
+        Test-SkuEntitlesWindowsEnterprise -Sku 'MICROSOFT365_E3' -SkuData $null |
+            Should -BeFalse -Because 'without the alias map there is nothing to resolve the modern spelling with'
+    }
+
+    It 'LOCKSTEP: 150-CloudPcUtilization calls the shared helper and re-inlines no copy of the pattern' {
+        # The drift class this hoist exists to prevent: 150, the survivor probe and the three
+        # downgrade scenarios must all answer "does this SKU entitle Windows Enterprise" the
+        # same way. Non-vacuity first -- a mistyped path would make every -Not -Match pass.
+        $raw = Get-Content -LiteralPath $script:cpc150Path -Raw
+        $raw | Should -Not -BeNullOrEmpty -Because 'a bad path would green-wash every assertion below'
+        # The CALL form, not the bare name: 150's own comment mentions the helper, so a
+        # name-only assertion would keep passing after the call itself was re-inlined.
+        $raw | Should -Match 'Test-SkuEntitlesWindowsEnterprise -Sku \$_ -SkuData' -Because '150 must CALL the shared helper, not merely reference it in prose'
+        $raw | Should -Not -Match 'SPE_E\[35\]' -Because '150 must not carry its own copy of the Windows-entitlement alternation'
+        $raw | Should -Not -Match 'winEntSuiteRx' -Because 'the hoisted variable must be gone, not merely unused'
+        $raw | Should -Not -Match 'M365EDU_A\[35\]' -Because 'the EDU half of the alternation must be gone too'
+    }
+
+    It 'Is exported from the module (consumers are separate scenario files)' {
+        (Get-Command -Module Helpers -Name 'Test-SkuEntitlesWindowsEnterprise' -ErrorAction SilentlyContinue) |
+            Should -Not -BeNullOrEmpty
+    }
+}
+
+Describe 'Get-CpcPrereqSurvivors (do the REMAINING SKUs still supply the Cloud PC prerequisites?)' {
+    # cubic PR #158 findings 3/4: 255/256/265 blocked a downgrade whenever the source suite
+    # supplied the Cloud PC prerequisites, without asking whether some OTHER held SKU supplies
+    # them too. A user holding M365 E3 + EMS + a standalone Windows E3 loses nothing when the
+    # E3 goes, so blocking there deletes a valid finding. This probe answers the survivor
+    # question per leg; the CALLER decides how many legs it needs (255/256 need all three,
+    # 265 only Windows -- see their own comments).
+    BeforeAll {
+        Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
+        $script:survSkuData = & (Get-Module Helpers) { $script:SkuData }
+    }
+
+    It 'A co-held EMS keeps the Intune and Entra legs alive, but not Windows' {
+        # EMS's own suiteIncludes entry carries INTUNE_A + AAD_PREMIUM and no Windows
+        # entitlement (verified in M365SkuData.json) -- the exact shape that makes the
+        # three-leg bar in 255/256 necessary rather than a two-leg one.
+        $s = Get-CpcPrereqSurvivors -SkuList @('SPE_E3', 'EMS') -RemovedSku 'SPE_E3' -SkuData $script:survSkuData
+        $s.Intune  | Should -BeTrue
+        $s.Entra   | Should -BeTrue
+        $s.Windows | Should -BeFalse -Because 'EMS carries no Windows 10/11 Enterprise entitlement'
+    }
+
+    It 'A co-held standalone Windows SKU keeps the Windows leg alive' {
+        $s = Get-CpcPrereqSurvivors -SkuList @('SPE_F1', 'WIN10_VDA_E3') -RemovedSku 'SPE_F1' -SkuData $script:survSkuData
+        $s.Windows | Should -BeTrue
+        $s.Intune  | Should -BeFalse -Because 'a standalone Windows SKU supplies no Intune'
+        $s.Entra   | Should -BeFalse
+    }
+
+    It 'A co-held second qualifying suite keeps ALL THREE legs alive' {
+        $s = Get-CpcPrereqSurvivors -SkuList @('SPE_E3', 'SPB') -RemovedSku 'SPE_E3' -SkuData $script:survSkuData
+        $s.Intune  | Should -BeTrue
+        $s.Entra   | Should -BeTrue
+        $s.Windows | Should -BeTrue
+    }
+
+    It 'A co-held Entra-P2-only add-on keeps the Entra leg alive (P2 is a superset of P1)' {
+        # Real catalogue: IDENTITY_THREAT_PROTECTION carries AAD_PREMIUM_P2 and neither
+        # INTUNE_A nor AAD_PREMIUM -- the survivor-side reason the P2 token matters.
+        $s = Get-CpcPrereqSurvivors -SkuList @('SPE_E3', 'IDENTITY_THREAT_PROTECTION') -RemovedSku 'SPE_E3' -SkuData $script:survSkuData
+        $s.Entra   | Should -BeTrue
+        $s.Intune  | Should -BeFalse
+        $s.Windows | Should -BeFalse
+    }
+
+    It 'The standalone partnumbers count directly, without any suiteIncludes entry' {
+        # INTUNE_A / AAD_PREMIUM / AAD_PREMIUM_P2 are service-plan names that also ship as
+        # their own partnumbers; none has a suiteIncludes entry, so the partnumber test is
+        # the only thing that can find them.
+        (Get-CpcPrereqSurvivors -SkuList @('X', 'INTUNE_A') -RemovedSku 'X' -SkuData $script:survSkuData).Intune | Should -BeTrue
+        (Get-CpcPrereqSurvivors -SkuList @('X', 'AAD_PREMIUM') -RemovedSku 'X' -SkuData $script:survSkuData).Entra | Should -BeTrue
+        (Get-CpcPrereqSurvivors -SkuList @('X', 'AAD_PREMIUM_P2') -RemovedSku 'X' -SkuData $script:survSkuData).Entra | Should -BeTrue
+    }
+
+    It 'FAIL-OPEN PIN: an unknown co-held SKU counts as no survivor at all' {
+        # The direction that matters for money: a survivor reading $true UNBLOCKS a downgrade
+        # and books real savings, so "we have no catalogue data for this SKU" must never be
+        # read as "it supplies the prerequisites". Opposite default from
+        # Test-SkuBundlesCpcPrereq, for the same reason its own default is opposite.
+        $s = Get-CpcPrereqSurvivors -SkuList @('SPE_E3', 'TOTALLY_UNKNOWN_SKU_XYZ') -RemovedSku 'SPE_E3' -SkuData $script:survSkuData
+        $s.Intune  | Should -BeFalse
+        $s.Entra   | Should -BeFalse
+        $s.Windows | Should -BeFalse
+    }
+
+    It 'REMOVED-SKU PIN: the SKU being removed never counts as its own survivor' {
+        # SPE_E3 supplies all three legs, so if the removal were not applied this would read
+        # true across the board and every guard built on it would silently stop blocking.
+        $s = Get-CpcPrereqSurvivors -SkuList @('SPE_E3') -RemovedSku 'SPE_E3' -SkuData $script:survSkuData
+        $s.Intune  | Should -BeFalse
+        $s.Entra   | Should -BeFalse
+        $s.Windows | Should -BeFalse
+    }
+
+    It 'Removes exactly ONE occurrence -- a duplicate spelling elsewhere in the list still counts' {
+        # A user can hold two seats of the same partnumber; removing the claimed one leaves the
+        # other genuinely supplying the prerequisites.
+        $s = Get-CpcPrereqSurvivors -SkuList @('SPE_E3', 'SPE_E3') -RemovedSku 'SPE_E3' -SkuData $script:survSkuData
+        $s.Intune  | Should -BeTrue
+        $s.Entra   | Should -BeTrue
+        $s.Windows | Should -BeTrue
+    }
+
+    It 'A null, empty or blank-only SkuList reads all-false and MUST NOT THROW' {
+        { Get-CpcPrereqSurvivors -SkuList $null -RemovedSku 'SPE_E3' -SkuData $script:survSkuData } | Should -Not -Throw
+        { Get-CpcPrereqSurvivors -SkuList @() -RemovedSku 'SPE_E3' -SkuData $script:survSkuData } | Should -Not -Throw
+        { Get-CpcPrereqSurvivors -SkuList @('', $null) -RemovedSku '' -SkuData $script:survSkuData } | Should -Not -Throw
+        { Get-CpcPrereqSurvivors -SkuList @('SPE_E3') -RemovedSku $null -SkuData $null } | Should -Not -Throw
+        $s = Get-CpcPrereqSurvivors -SkuList $null -RemovedSku 'SPE_E3' -SkuData $script:survSkuData
+        $s.Intune | Should -BeFalse; $s.Entra | Should -BeFalse; $s.Windows | Should -BeFalse
+    }
+
+    It 'Returns all three keys on every path, so a caller can read them without guards' {
+        foreach ($probe in @(
+            (Get-CpcPrereqSurvivors -SkuList $null -RemovedSku 'X' -SkuData $script:survSkuData),
+            (Get-CpcPrereqSurvivors -SkuList @('SPE_E3', 'EMS') -RemovedSku 'SPE_E3' -SkuData $script:survSkuData)
+        )) {
+            $probe.ContainsKey('Intune')  | Should -BeTrue
+            $probe.ContainsKey('Entra')   | Should -BeTrue
+            $probe.ContainsKey('Windows') | Should -BeTrue
+        }
+    }
+
+    It 'NON-VACUITY: the catalogue really carries the entries these cases lean on' {
+        $si = $script:survSkuData.SuiteIncludes
+        $si | Should -Not -BeNullOrEmpty -Because 'a broken catalogue load would make every leg read false and green-wash the negatives'
+        $si['EMS'] | Should -Contain 'INTUNE_A'
+        $si['EMS'] | Should -Contain 'AAD_PREMIUM'
+        $si['SPB'] | Should -Contain 'INTUNE_A'
+        (Get-WindowsStandaloneSkus) | Should -Contain 'WIN10_VDA_E3'
+    }
+
+    It 'Is exported from the module (consumers are separate scenario files)' {
+        (Get-Command -Module Helpers -Name 'Get-CpcPrereqSurvivors' -ErrorAction SilentlyContinue) |
             Should -Not -BeNullOrEmpty
     }
 }

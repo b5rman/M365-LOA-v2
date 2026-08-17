@@ -33420,3 +33420,350 @@ Describe '256-ExoOnlyDowngrade -- BF-029 mailbox-size wording, BF-021 Teams gate
         }
     }
 }
+
+# ============================================================
+# PR #158 (cubic findings 3/4/5) -- a Cloud PC block must ask whether the prerequisites
+# SURVIVE the change, and must not overstate what it knows
+#
+# BF-020 taught 255/256/265 to stop quoting a saving that breaks a Cloud PC, but each guard
+# only asked "does the SOURCE suite supply the prerequisites". It never asked whether some
+# OTHER held SKU supplies them too -- so a user holding Microsoft 365 E3 + EMS + a standalone
+# Windows E3 was blocked from a downgrade that strips nothing they still need, and the finding
+# was reduced to a savings-0 review card for no reason.
+#
+# The survivor bar differs per scenario, and that is deliberate, not an inconsistency:
+#   255 / 256 -- THREE legs. Their targets (Office 365 E1, a standalone Exchange plan) carry
+#                no Intune, no Entra ID P1 and no Windows entitlement, so all three must
+#                survive elsewhere. A co-held EMS covers Intune + Entra but NOT Windows, and
+#                the Cloud PC still breaks -- which is why two legs are not enough.
+#   265       -- ONE leg. Microsoft 365 F1 retains Intune and Entra ID P1 (both spellings
+#                carry INTUNE_A + AAD_PREMIUM), so only Windows is at risk there.
+#
+# Finding 5 is the wording half: the 255/256 cards claimed the source "supplies its Microsoft
+# Intune and Entra ID P1 prerequisites" -- incomplete where the suite supplies Windows too, and
+# stated as measured fact even when Test-SkuBundlesCpcPrereq had FAILED CLOSED on a spelling
+# the catalogue knows nothing about.
+# ============================================================
+Describe 'PR #158 -- Cloud PC guards ask whether the prerequisites survive, and say only what they know' {
+    BeforeAll {
+        $script:p158Tenant = New-TestTenantContext
+        $script:p158s255 = $script:allScenarios | Where-Object { $_.Tag -eq 'E3_TO_E1' }
+        $script:p158s256 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }
+        $script:p158s265 = $script:allScenarios | Where-Object { $_.Tag -eq 'F3_TO_F1' }
+        $script:p158s255 | Should -Not -BeNullOrEmpty
+        $script:p158s256 | Should -Not -BeNullOrEmpty
+        $script:p158s265 | Should -Not -BeNullOrEmpty
+
+        # 255's qualifying shape: web/mobile only, small measured mailbox, no archive/hold.
+        function script:New-P158E3Ctx {
+            param([string[]]$Skus)
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus
+            $c.UsesDesktop = $false; $c.UsesWeb = $true
+            $c.MailboxSizeMB = 500; $c.ArchiveStatus = 'None'; $c.HasArchiveMailbox = $false
+            $c.EmailTotal = 40
+            $c.HasCpcEnterprise = $true
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            return $c
+        }
+
+        # 256's qualifying shape: genuinely email-only, no hold/archive, small measured mailbox.
+        function script:New-P158ExoCtx {
+            param([string[]]$Skus)
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus
+            $c.ActiveUser = 'row'
+            $c.TeamsTotal = 0; $c.UsesDesktop = $false; $c.UsesWeb = $false; $c.UsesMobile = $false
+            $c.SPTotal = 0; $c.ODTotal = 0
+            $c.EmailTotal = 20; $c.HasAnyActivity = $true
+            $c.HasArchiveMailbox = $false; $c.IsLitigationHold = $false; $c.ArchiveStatus = 'None'
+            $c.MailboxSizeMB = 1000
+            $c.MissingDataSources = @()
+            $c.HasCpcEnterprise = $true
+            return $c
+        }
+
+        # 265's qualifying shape: zero email (send/receive AND read), zero OneDrive/SharePoint.
+        function script:New-P158F3Ctx {
+            param([string[]]$Skus)
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus
+            $c.EmailTotal = 0; $c.EmailRead = 0; $c.ODTotal = 0; $c.SPTotal = 0
+            $c.TeamsTotal = 10; $c.TeamsChatMsg = 10
+            $c.HasCpcEnterprise = $true
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            return $c
+        }
+
+        # A tenant whose catalogue has NO bundle detail for SPE_E3 -- the fail-closed state.
+        # Built by cloning the real SkuData and dropping one suiteIncludes entry, so every
+        # other catalogue fact (E3Suites membership, prices, friendly names) stays real.
+        # SPE_E3 has no planCapabilityAliases entry, so the canonical fallback finds nothing
+        # either and Test-SkuBundlesCpcPrereq genuinely fails closed -- which is the point.
+        function script:New-P158UnknownBundleTenant {
+            $t = New-TestTenantContext
+            $sd = $script:minimalSkuData.Clone()
+            $sd.SuiteIncludes = $script:minimalSkuData.SuiteIncludes.Clone()
+            $sd.SuiteIncludes.Remove('SPE_E3')
+            $t.SkuData = $sd
+            return $t
+        }
+    }
+
+    Context '255-E3ToE1Downgrade -- the three-leg survivor bar' {
+        It 'UNBLOCKS when a co-held EMS and standalone Windows SKU keep all three prerequisites alive' {
+            # The finding the old guard deleted: nothing this user depends on for the Cloud PC
+            # comes from the E3, so the E1 downgrade is a real, bookable saving.
+            $ctx = New-P158E3Ctx @('SPE_E3', 'EMS', 'WIN10_VDA_E3')
+            $r = @(Invoke-Scenarios -Scenarios @($script:p158s255) -Context $ctx -TenantContext $script:p158Tenant |
+                   Where-Object { $_.Tag -eq 'E3_TO_E1' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0 -Because 'every prerequisite survives the change, so the delta is genuinely recoverable'
+            $r[0].Confidence | Should -Not -Be 'Review'
+            $r[0].Text | Should -Not -Match 'Cloud PC'
+        }
+
+        It 'STILL BLOCKS when only EMS survives -- Intune and Entra are not enough, Windows breaks' {
+            # THE reason the bar is three legs and not two. Minimal difference from the case
+            # above: the standalone Windows SKU is gone, everything else identical.
+            $ctx = New-P158E3Ctx @('SPE_E3', 'EMS')
+            $r = @(Invoke-Scenarios -Scenarios @($script:p158s255) -Context $ctx -TenantContext $script:p158Tenant |
+                   Where-Object { $_.Tag -eq 'E3_TO_E1' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Text | Should -Match 'Cloud PC'
+        }
+
+        It 'Names the Windows prerequisite too when the source suite entitles it' {
+            # Finding 5a: the card used to name Intune and Entra ID P1 only, which understates
+            # what the downgrade removes for an E3-family holder.
+            $ctx = New-P158E3Ctx @('SPE_E3')
+            $r = @(Invoke-Scenarios -Scenarios @($script:p158s255) -Context $ctx -TenantContext $script:p158Tenant |
+                   Where-Object { $_.Tag -eq 'E3_TO_E1' })
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -Match 'Microsoft Intune, Entra ID P1 and Windows 10/11 Enterprise prerequisites'
+            $r[0].Text | Should -Match 'supplies its' -Because 'the bundle IS known for SPE_E3, so the card states it rather than hedging'
+            $r[0].Text | Should -Not -Match 'appears to supply'
+        }
+
+        It 'MECHANISM: hedges the claim when the catalogue has no bundle detail for the held spelling' {
+            # Finding 5b. Test-SkuBundlesCpcPrereq FAILS CLOSED to $true on a spelling the
+            # catalogue does not describe -- correct as a blocking decision, but the card was
+            # then asserting the bundle as measured fact. Synthetic catalogue because no real
+            # E3 spelling is entry-less on both the held and canonical side (every one of them
+            # resolves to SPE_E3 or ENTERPRISEPACK, which both have entries), so this state is
+            # unreachable on real data and can only be pinned by removing the entry.
+            $ctx = New-P158E3Ctx @('SPE_E3')
+            $r = @(Invoke-Scenarios -Scenarios @($script:p158s255) -Context $ctx -TenantContext (New-P158UnknownBundleTenant) |
+                   Where-Object { $_.Tag -eq 'E3_TO_E1' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0 -Because 'fail-closed still blocks -- only the WORDING changes'
+            $r[0].Text | Should -Match 'appears to supply'
+            $r[0].Text | Should -Not -Match 'supplies its' -Because 'a fail-closed default must never be rendered as a determination'
+            $r[0].Text | Should -Match 'no bundle detail for this spelling, so the dependency could not be confirmed'
+        }
+    }
+
+    Context '256-ExoOnlyDowngrade -- the same three-leg survivor bar' {
+        It 'UNBLOCKS when a co-held EMS and standalone Windows SKU keep all three prerequisites alive' {
+            $ctx = New-P158ExoCtx @('SPE_E3', 'EMS', 'WIN10_VDA_E3')
+            $r = @(Invoke-Scenarios -Scenarios @($script:p158s256) -Context $ctx -TenantContext $script:p158Tenant |
+                   Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+            $r[0].Text | Should -Not -Match 'Cloud PC'
+        }
+
+        It 'STILL BLOCKS when only EMS survives -- Windows does not' {
+            $ctx = New-P158ExoCtx @('SPE_E3', 'EMS')
+            $r = @(Invoke-Scenarios -Scenarios @($script:p158s256) -Context $ctx -TenantContext $script:p158Tenant |
+                   Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Text | Should -Match 'Cloud PC'
+        }
+
+        It 'Names the Windows prerequisite too, and states it as fact when the bundle is known' {
+            $ctx = New-P158ExoCtx @('SPE_E3')
+            $r = @(Invoke-Scenarios -Scenarios @($script:p158s256) -Context $ctx -TenantContext $script:p158Tenant |
+                   Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -Match 'Microsoft Intune, Entra ID P1 and Windows 10/11 Enterprise prerequisites'
+            $r[0].Text | Should -Not -Match 'appears to supply'
+        }
+
+        It 'MECHANISM: hedges the claim when the catalogue has no bundle detail for the held spelling' {
+            $ctx = New-P158ExoCtx @('SPE_E3')
+            $r = @(Invoke-Scenarios -Scenarios @($script:p158s256) -Context $ctx -TenantContext (New-P158UnknownBundleTenant) |
+                   Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            $r[0].Text | Should -Match 'appears to supply'
+            $r[0].Text | Should -Not -Match 'supplies its'
+            $r[0].Text | Should -Match 'no bundle detail for this spelling, so the dependency could not be confirmed'
+        }
+    }
+
+    Context '265-F3ToF1Downgrade -- a ONE-leg survivor bar, because F1 keeps the other two' {
+        It 'UNBLOCKS when a co-held standalone Windows SKU survives' {
+            $ctx = New-P158F3Ctx @('SPE_F1', 'WIN10_VDA_E3')
+            $r = @(Invoke-Scenarios -Scenarios @($script:p158s265) -Context $ctx -TenantContext $script:p158Tenant |
+                   Where-Object { $_.Tag -eq 'F3_TO_F1' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+            $r[0].Text | Should -Not -Match 'Cloud PC'
+        }
+
+        It 'UNBLOCKS on a co-held Business Premium -- Microsoft names it as a Windows 365 prerequisite source' {
+            # The in-repo pin of the finding-1 DECLINE. cubic argued Business Premium must
+            # leave the Windows-entitlement list because M365SkuData.json's
+            # SPB.planCapabilities.WindowsEnterprise is false (Business Premium ships Windows
+            # Business). That is the OS-EDITION fact; the LICENSING fact governs here, and
+            # learn.microsoft.com/windows-365/enterprise/windows-365-flex-license and
+            # .../windows-365-reserve-license both list the Windows Enterprise + Intune +
+            # Entra ID P1 prerequisites as included in "Microsoft 365 E3, E5, F3, A3, A5,
+            # Business Premium, and Microsoft 365 Education Student Use Benefit"
+            # subscriptions (verified 2026-08-17). Drop SPB and this user is blocked from a
+            # downgrade that strips nothing.
+            $ctx = New-P158F3Ctx @('SPE_F1', 'SPB')
+            $r = @(Invoke-Scenarios -Scenarios @($script:p158s265) -Context $ctx -TenantContext $script:p158Tenant |
+                   Where-Object { $_.Tag -eq 'F3_TO_F1' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+            $r[0].Text | Should -Not -Match 'Cloud PC'
+        }
+
+        It 'STILL BLOCKS on a co-held EMS -- it supplies Intune and Entra, which F1 never lost' {
+            # Proves the bar here is Windows-SPECIFIC and not a copy of 255/256's three-leg
+            # test: EMS satisfies two legs and changes nothing, because M365 F1 retains both.
+            $ctx = New-P158F3Ctx @('SPE_F1', 'EMS')
+            $r = @(Invoke-Scenarios -Scenarios @($script:p158s265) -Context $ctx -TenantContext $script:p158Tenant |
+                   Where-Object { $_.Tag -eq 'F3_TO_F1' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Text | Should -Match 'Windows 10/11 Enterprise'
+        }
+    }
+}
+
+# ============================================================
+# PR #158 (cubic findings 6/7) -- 256 must not read an uncollected report as a measured zero,
+# nor book a delta it could not net
+# ============================================================
+Describe '256-ExoOnlyDowngrade -- unmeasured Teams clients and an unpriceable MDO replacement' {
+    BeforeAll {
+        $script:p158b256 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }
+        $script:p158b256 | Should -Not -BeNullOrEmpty
+        function script:New-P158GateCtx {
+            $c = New-BaseUserContext
+            $c.SkuList = @('SPE_E3')
+            $c.ActiveUser = 'row'
+            $c.TeamsTotal = 0; $c.UsesDesktop = $false; $c.UsesWeb = $false; $c.UsesMobile = $false
+            $c.SPTotal = 0; $c.ODTotal = 0
+            $c.EmailTotal = 20; $c.HasAnyActivity = $true
+            $c.HasArchiveMailbox = $false; $c.IsLitigationHold = $false; $c.ArchiveStatus = 'None'
+            $c.MailboxSizeMB = 1000
+            $c.MissingDataSources = @()
+            return $c
+        }
+    }
+
+    Context 'Finding 6 -- the Teams device-usage report is a SUPPRESSION input' {
+        It 'Does not fire at all when teamsDeviceUsage was not collected (unmeasured is not zero)' {
+            # BF-021 widened the email-only gate to read TeamsUses{Desktop,Web,Mobile}, but a
+            # failed teamsDeviceUsage download leaves all three $false for EVERY user -- so the
+            # widened gate silently reverts to reading them as confirmed zeros and offers a
+            # Teams lurker a plan that drops Teams. The premise "nothing but email" requires
+            # KNOWING the Teams clients were absent (RC2).
+            $ctx = New-P158GateCtx
+            $ctx.MissingDataSources = @('TeamsDeviceUsage')
+            $r = @(Invoke-Scenarios -Scenarios @($script:p158b256) -Context $ctx -TenantContext (New-TestTenantContext) |
+                   Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 0 -Because 'suppression mirrors DependsOn gating -- no card at all, rather than a card on an unread input'
+        }
+
+        It 'Suppresses even alongside other missing sources, and only on THIS token' {
+            $ctx = New-P158GateCtx
+            $ctx.MissingDataSources = @('MailboxUsage', 'TeamsDeviceUsage')
+            @(Invoke-Scenarios -Scenarios @($script:p158b256) -Context $ctx -TenantContext (New-TestTenantContext) |
+              Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0
+            # An unrelated missing source must NOT suppress -- otherwise the guard is a blanket
+            # kill switch rather than the targeted read it claims to be.
+            $ctx2 = New-P158GateCtx
+            $ctx2.MissingDataSources = @('EmailAppUsage')
+            @(Invoke-Scenarios -Scenarios @($script:p158b256) -Context $ctx2 -TenantContext (New-TestTenantContext) |
+              Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 1
+        }
+
+        It 'REGRESSION: with the report collected, a genuinely email-only user still books the delta' {
+            $ctx = New-P158GateCtx
+            $r = @(Invoke-Scenarios -Scenarios @($script:p158b256) -Context $ctx -TenantContext (New-TestTenantContext) |
+                   Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+        }
+
+        It 'A null MissingDataSources is treated as nothing missing, and MUST NOT THROW' {
+            $ctx = New-P158GateCtx
+            $ctx.MissingDataSources = $null
+            { Invoke-Scenarios -Scenarios @($script:p158b256) -Context $ctx -TenantContext (New-TestTenantContext) } |
+                Should -Not -Throw
+            @(Invoke-Scenarios -Scenarios @($script:p158b256) -Context $ctx -TenantContext (New-TestTenantContext) |
+              Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 1
+        }
+    }
+
+    Context 'Finding 7 -- a precautionary MDO netting that could not be priced must not leave the delta booked' {
+        It 'Books no saving, and names the unpriced SKU, when ATP_ENTERPRISE has no price row' {
+            # Latent today (ATP_ENTERPRISE IS priced), so the state is reached by removing that
+            # one row from the loaded price table and restoring it in a finally -- the table is
+            # the module's own $script:SkuData.MonthlyPrices, which Initialize-SkuData returns
+            # by reference. Plan-2 routing (MailboxSizeMB 60000) is deliberate: it takes the
+            # BF-022d zeroing out of the picture, so the assertion isolates THIS leg.
+            $ctx = New-P158GateCtx
+            $ctx.MailboxSizeMB = 60000
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false     # -> precautionary netting, MDO scope unread
+            $prices = $script:minimalSkuData.MonthlyPrices
+            $prices.ContainsKey('ATP_ENTERPRISE') | Should -BeTrue -Because 'a missing row would make this test vacuous'
+            $saved = $prices['ATP_ENTERPRISE']
+            try {
+                $prices.Remove('ATP_ENTERPRISE')
+                (Get-SkuMonthlyPrice 'ATP_ENTERPRISE') | Should -Be 0 -Because 'the removal must actually reach Get-SkuMonthlyPrice'
+                $r = @(Invoke-Scenarios -Scenarios @($script:p158b256) -Context $ctx -TenantContext $tenant |
+                       Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+                $r.Count | Should -Be 1 -Because 'the finding stays visible; only the money changes'
+                $r[0].Savings | Should -Be 0 -Because 'the netting added nothing, so the booked delta would have been the un-netted one'
+                $r[0].Confidence | Should -Be 'Review'
+                $r[0].Text | Should -Match 'ATP_ENTERPRISE' -Because 'BF-050 convention: name the unpriced SKU so the gap is actionable'
+                $r[0].Text | Should -Match 'no saving is booked'
+                # And it must not simultaneously claim the netting happened.
+                $r[0].Text | Should -Not -Match 'netted out of the figure as a precaution'
+            }
+            finally {
+                $prices['ATP_ENTERPRISE'] = $saved
+            }
+            (Get-SkuMonthlyPrice 'ATP_ENTERPRISE') | Should -Be $saved -Because 'the shared price table must be left exactly as found'
+        }
+
+        It 'REGRESSION: with ATP_ENTERPRISE priced, the same fixture books the netted figure (BF-022b unchanged)' {
+            # Minimal-difference partner of the case above -- identical fixture, price present.
+            $ctx = New-P158GateCtx
+            $ctx.MailboxSizeMB = 60000
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $r = @(Invoke-Scenarios -Scenarios @($script:p158b256) -Context $ctx -TenantContext $tenant |
+                   Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $expected = [math]::Round((($script:minimalSkuData.MonthlyPrices['SPE_E3']) -
+                                       ($script:minimalSkuData.MonthlyPrices['EXCHANGEENTERPRISE']) -
+                                       ($script:minimalSkuData.MonthlyPrices['ATP_ENTERPRISE'])) * 12, 2)
+            $r[0].Savings | Should -Be $expected
+            $r[0].Text | Should -Match 'netted out of the figure as a precaution'
+            $r[0].Text | Should -Not -Match 'ATP_ENTERPRISE'
+        }
+    }
+}

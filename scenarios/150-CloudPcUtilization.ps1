@@ -61,13 +61,20 @@
             # 10/11 Enterprise was missing. Resolve through PlanCapabilityAliases for the
             # MEMBERSHIP TEST only, held-OR-canonical so the test can only WIDEN and a spelling
             # absent from the alias map still matches on its raw form (PR #146/#153 idiom).
-            $winEntSuiteRx = '^(SPE_E[35]|SPE_F1|SPB|M365EDU_A[35]|M365EDU_A5_STUUSEBNFT|Microsoft_365_Business_Premium)'
+            #
+            # PR #158: that held-OR-canonical pattern match now lives in Helpers as
+            # Test-SkuEntitlesWindowsEnterprise, because 255/256/265's Cloud PC guards need
+            # the SAME answer (via Get-CpcPrereqSurvivors) and a second copy is the drift
+            # class this repo has been bitten by before. The helper's docstring carries the
+            # Microsoft Learn citation for the SKU list, including why Business Premium
+            # belongs on it despite SPB.planCapabilities.WindowsEnterprise being false. The
+            # three EffectiveSkuSet token checks stay here: they read the EXPANDED set (a
+            # different mechanism from the SKU-name test) and are unchanged.
             $hasWinEntReq  = ($ctx.EffectiveSkuSet.Contains("WIN10_PRO_ENT_SUB") -or
                               $ctx.EffectiveSkuSet.Contains("WIN10_VDA_E5") -or
                               $ctx.EffectiveSkuSet.Contains("WIN10_VDA_E3") -or
                               @($ctx.SkuList | Where-Object {
-                                  ($_ -match $winEntSuiteRx) -or
-                                  ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -match $winEntSuiteRx)
+                                  Test-SkuEntitlesWindowsEnterprise -Sku $_ -SkuData $tenant.SkuData
                               }).Count -gt 0)
             $missingPrereqs = @()
             if (-not $hasIntuneReq)  { $missingPrereqs += "Microsoft Intune" }

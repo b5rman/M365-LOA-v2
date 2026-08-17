@@ -144,10 +144,61 @@
         # 256-ExoOnlyDowngrade.ps1:55 defers unconditionally on E3_TO_E1, so this block card
         # also correctly stops 256 offering the same Cloud PC holder a standalone Exchange
         # plan -- a swap that strips the very same prerequisites.
-        if ($ctx.HasCpcEnterprise -and (Test-SkuBundlesCpcPrereq -Sku $userE3 -SkuData $tenant.SkuData)) {
+        #
+        # PR #158 (cubic finding 4) -- SURVIVORS. "The source suite supplies the prerequisites"
+        # is only half the question: if some OTHER held SKU supplies them too, the downgrade
+        # strips nothing the Cloud PC needs and blocking deletes a valid finding. The bar here
+        # is ALL THREE legs, and that is not over-caution: this block's population is the
+        # Microsoft 365 E3 family, whose downgrade to Office 365 E1 removes the Windows 10/11
+        # Enterprise entitlement as well as Intune and Entra ID P1. A co-held EMS covers the
+        # first two and NOT Windows, so a two-leg bar would unblock a change that still breaks
+        # the Cloud PC. (Contrast 265, whose F1 target retains Intune and Entra, so only the
+        # Windows leg can break there -- deliberately a one-leg bar, do not unify them.)
+        # Fail-open per leg (Helpers): an unknown co-held SKU never counts as a survivor.
+        $cpcSourceSupplies = $ctx.HasCpcEnterprise -and (Test-SkuBundlesCpcPrereq -Sku $userE3 -SkuData $tenant.SkuData)
+        $cpcAllPrereqsSurvive = $false
+        if ($cpcSourceSupplies) {
+            $cpcSurvivors = Get-CpcPrereqSurvivors -SkuList $ctx.SkuList -RemovedSku $userE3 -SkuData $tenant.SkuData
+            $cpcAllPrereqsSurvive = $cpcSurvivors.Intune -and $cpcSurvivors.Entra -and $cpcSurvivors.Windows
+        }
+        if ($cpcSourceSupplies -and -not $cpcAllPrereqsSurvive) {
             $cpcE1Name = Resolve-SkuFriendlyName $e1Sku
+            # PR #158 (cubic finding 5) -- say exactly what is known, no more and no less.
+            # (a) COMPLETENESS: the card named Intune and Entra ID P1 only, but for this
+            #     population the suite typically supplies the Windows entitlement too (its
+            #     third prerequisite), so the stated mechanism was incomplete. Conditional on
+            #     the shared Helpers predicate rather than assumed -- stated honestly, every
+            #     E3Suites spelling that reaches this block does entitle Windows today, so the
+            #     two-item form is currently unreachable on real catalogue data; it exists so
+            #     the sentence cannot become false if a spelling that does not is ever added.
+            # (b) HEDGE: Test-SkuBundlesCpcPrereq FAILS CLOSED to $true when neither the held
+            #     spelling nor its canonical has a suiteIncludes entry. Blocking on that is
+            #     right, but asserting the bundle as measured fact is not -- a fail-closed
+            #     default must never be rendered as a determination (the RC2 rule). Savings
+            #     stays 0 and the block still fires either way; only the wording moves.
+            $cpcCapKnown = $false
+            if ($e3SuiteIncludes) {
+                if ($e3SuiteIncludes.ContainsKey($userE3)) {
+                    $cpcCapKnown = $true
+                } else {
+                    $cpcCanonical = Resolve-SkuCanonicalBase -Sku $userE3 -SkuData $tenant.SkuData
+                    $cpcCapKnown = ($cpcCanonical -ne $userE3) -and $e3SuiteIncludes.ContainsKey($cpcCanonical)
+                }
+            }
+            $cpcSupplyVerb = if ($cpcCapKnown) { 'supplies' } else { 'appears to supply' }
+            $cpcPrereqList = if (Test-SkuEntitlesWindowsEnterprise -Sku $userE3 -SkuData $tenant.SkuData) {
+                'Microsoft Intune, Entra ID P1 and Windows 10/11 Enterprise prerequisites'
+            } else {
+                'Microsoft Intune and Entra ID P1 prerequisites'
+            }
+            # CAPITALISED and its own sentence: both dashboards split prose into bullets on
+            # (?<=[.!?])\s+(?=[A-Z0-9]), so a lowercase-initial sentence is glued onto the
+            # previous bullet (the PR #107 class).
+            $cpcUnknownNote = if ($cpcCapKnown) { "" } else {
+                " The licensing data available to this audit holds no bundle detail for this spelling, so the dependency could not be confirmed and is assumed as a precaution."
+            }
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop). This account also holds Windows 365 Enterprise (Cloud PC), and $e3Name supplies its Microsoft Intune and Entra ID P1 prerequisites, which $cpcE1Name does not include -- acting on this downgrade would break the Cloud PC assignment. Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately. If the Cloud PC dependency is ruled out, the downgrade would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr (before any compliance add-on netting)."
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop). This account also holds Windows 365 Enterprise (Cloud PC), and $e3Name $cpcSupplyVerb its $cpcPrereqList, which $cpcE1Name does not include -- acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately. If the Cloud PC dependency is ruled out, the downgrade would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr (before any compliance add-on netting)."
             $rec.Savings = 0
             $rec.Confidence = 'Review'
             $rec.Tier = 2
