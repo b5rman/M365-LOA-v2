@@ -2777,7 +2777,7 @@ function Resolve-SkuCanonicalBase {
         # ScenarioEngine SWALLOWS an exception thrown inside Evaluate -- so one blank entry
         # would silently delete the whole assessment for that user rather than failing loudly.
         # That is a worse outcome than the miss this helper exists to fix. Build-UserContext
-        # (UserContext.psm1:471) does filter blanks today, but [UserContext] is a public class
+        # (UserContext.psm1:486) does filter blanks today, but [UserContext] is a public class
         # any caller can populate directly, and the operators this replaced (`-in`, `-match`)
         # were both total functions over empty input.
         [AllowEmptyString()] [AllowNull()] [string]$Sku,

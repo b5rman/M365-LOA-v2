@@ -13,17 +13,17 @@
         # user demonstrably has. Same expression as 256-ExoOnlyDowngrade.ps1:184-188, and the
         # same three holes it documents:
         #  - TeamsUsesDesktop/Web/Mobile come from the teamsDeviceUsage report
-        #    (UserContext.psm1:249-265), a DIFFERENT report from the teamsActivity counters
+        #    (UserContext.psm1:249-280), a DIFFERENT report from the teamsActivity counters
         #    TeamsTotal sums -- a Teams lurker (reads channels, posts nothing, joins no
         #    meeting) has device flags true and TeamsTotal 0.
         #  - TeamsMeetingsOrganized is NOT one of TeamsTotal's four summands
         #    (UserContext.psm1:193 = chat + private chat + calls + meetings ATTENDED), so a
         #    user whose only Teams footprint is organizing meetings read as zero.
-        #  - TeamsPlatStr is read as a STRING because ChromeOS is the one platform that adds
-        #    itself to it while setting no TeamsUses* boolean (UserContext.psm1:258). Gating
-        #    on the string closes that instance for every platform UserContext parses. The
-        #    root-cause question (should 'Used Chrome OS' set TeamsUsesDesktop the way
-        #    'Used Linux' does?) is tracker item BF-060 and is deliberately NOT decided here.
+        #  - TeamsPlatStr is read as a STRING as a structural guard, NOT for ChromeOS. BF-060
+        #    fixed that column to set TeamsUsesWeb (UserContext.psm1:273 -- Web and not Desktop,
+        #    because Microsoft ships no ChromeOS Teams desktop client), so all seven platform
+        #    columns now set a boolean. The string term stays LOAD-BEARING as the guard for any
+        #    FUTURE platform column wired up without its boolean -- it is not dead code.
         # No token-based hard suppression here, unlike 256: a failed teamsDeviceUsage download
         # leaves the device terms unmeasured, but this scenario's PRIMARY evidence -- the
         # teamsActivity counters -- is ActivityData-gated and measured either way, so the

@@ -136,12 +136,12 @@ $script:TlTierRank = @{
 # EXO Plan 1 (no hold), F-series are kiosk, ExoOnly-kiosk. Business Standard/Premium keep full hold.
 $script:TlHoldBlockedTiers = @('E1', 'BusinessBasic', 'F3', 'F1', 'ExoOnly')
 
-# 'Missing Data Sources' vocabulary (UserContext.psm1:269-290). AvailableData tokens
+# 'Missing Data Sources' vocabulary (UserContext.psm1:284-305). AvailableData tokens
 # ('ActivityData', 'M365AppUsageData', 'PstnData') are IN-PROCESS ONLY and NEVER appear on the CSV --
 # never test for them here or in Get-UserPopulation (R3). Measured, not assumed: 'ActivityData'
 # occurs on ZERO rows of all twelve reference runs in output/ (3,362 to 3,392 rows each), which is
 # precisely why Task 17's insufficient-data gate was dead code while filtering on it.
-# NOT EXHAUSTIVE, deliberately: the CSV also carries 'EntraCA' (UserContext.psm1:296) and
+# NOT EXHAUSTIVE, deliberately: the CSV also carries 'EntraCA' (UserContext.psm1:311) and
 # 'ComplianceDLP' (stamped by the orchestrator, not by Build-UserContext). Both are LEGAL tokens;
 # neither gates any rung this module selects, so both are out of $script:TlRungSources AND out of
 # $script:TlPopulationBlockers below -- an unmeasured CA/DLP leg is netted conservatively
@@ -881,7 +881,7 @@ function Get-UserPopulation {
     # ComplianceDLP are legal column values but never block: the compliance leg is netted
     # conservatively (spec 2.4 / C2), so the user keeps a usable target.
     # R3 VOCABULARY RULE -- do not regress: 'Missing Data Sources' carries the
-    # UserContext.psm1:269-290 vocabulary ($script:TlMissingSourceVocabulary) plus T0's EntraCA /
+    # UserContext.psm1:284-305 vocabulary ($script:TlMissingSourceVocabulary) plus T0's EntraCA /
     # ComplianceDLP. The AvailableData tokens 'ActivityData', 'M365AppUsageData' and 'PstnData' are
     # IN-PROCESS ONLY (Get-AvailableDataTokens) and appear on ZERO CSV rows, so testing for them
     # here does not merely under-block, it makes this entire gate unreachable.

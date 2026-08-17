@@ -48,6 +48,20 @@ BeforeAll {
         @{ MdoCoverageByUpn = @{}; MdoPolicyDomains = @{}; MdoAllTenantSources = @{} }
     }
 
+    # BF-060 -- fixture for the teamsDeviceUsage platform-column parse (UserContext.psm1:253-274).
+    # A real report row carries EVERY platform column, so the fixture mirrors that shape and
+    # switches exactly ONE to 'Yes'; that isolates each column's boolean mapping instead of
+    # letting a neighbouring column's flag mask a missing one. 'Yes'/'False' are both spellings
+    # the parser's own -in @('True','Yes') test accepts/rejects.
+    function New-TeamsDeviceRow {
+        param([string]$OnColumn)
+        $row = [ordered]@{ 'User Principal Name' = 'user@contoso.com' }
+        foreach ($c in @('Used Windows','Used Mac','Used Web','Used iOS','Used Android Phone','Used Chrome OS','Used Linux')) {
+            $row[$c] = if ($c -eq $OnColumn) { 'Yes' } else { 'False' }
+        }
+        return [PSCustomObject]$row
+    }
+
     function New-MockThresholds {
         @{
             ExchangeLow = 5; ExchangeHigh = 50
@@ -777,5 +791,90 @@ Describe 'HasExchangeEntitlement honours ExchangeTier (BF-047a -- Microsoft 365 
             -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
         $ctx.EffectiveSkuSet.Contains('EXCHANGEDESKLESS') | Should -BeFalse
         $ctx.HasExchangeEntitlement | Should -BeFalse
+    }
+}
+
+Describe 'Teams device platform parse (BF-060)' {
+    <#
+    The teamsDeviceUsage platform block (UserContext.psm1:250-280) had no test at all, and the
+    gap hid a real defect: 'Used Chrome OS' appended "ChromeOS" to TeamsPlatStr while setting
+    NO TeamsUses* boolean -- the only one of the seven columns that did. HasAnyActivity (:640)
+    reads the BOOLEANS and never the string, so a Chromebook-only Teams user read as having no
+    activity whatsoever and was exposed to 050-NoActivity's Tier-1 full-AnnualCost NO_ACTIVITY
+    path and 040-Dormant's DORMANT / AUTOMATION_ACCOUNT paths.
+
+    The fix sets Web and deliberately NOT Desktop: Microsoft ships no ChromeOS desktop Teams
+    client, so Desktop would render false sentences in 040/145, invert the CSV's
+    'Teams No Desktop' column against its own glossary, and move money through 190's E3->BP
+    desktop-usage gate. The assertions below pin that CHOICE, not merely the presence of a flag.
+    #>
+
+    It 'ChromeOS-only: sets TeamsUsesWeb (not Desktop), keeps TeamsNoDesktop, and counts as activity' {
+        $lookups = New-MockLookups
+        $lookups.TeamsDevice['user@contoso.com'] = New-TeamsDeviceRow -OnColumn 'Used Chrome OS'
+        $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups $lookups `
+            -SkuInventoryData (New-MockSkuInventoryData) -EntraData (New-MockEntraData) `
+            -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+
+        $ctx.TeamsPlatStr     | Should -Be 'ChromeOS'
+        $ctx.TeamsUsesWeb     | Should -BeTrue
+        # Desktop is the REJECTED option, not merely an untested one -- see the block note.
+        $ctx.TeamsUsesDesktop | Should -BeFalse
+        $ctx.TeamsUsesMobile  | Should -BeFalse
+        # Web-only, so the glossary's "no Teams desktop client in use" still reads true.
+        $ctx.TeamsNoDesktop   | Should -BeTrue
+        # THE money pin. Every counter in this fixture is zero and the M365App report is
+        # absent, so HasAnyActivity here is decided by the Teams booleans alone: before the
+        # fix this was $false and the account was reachable by the Tier-1 removal scenarios.
+        $ctx.HasAnyActivity   | Should -BeTrue
+    }
+
+    It 'Linux-only: sets TeamsUsesDesktop (a real Teams desktop client ships for Linux)' {
+        $lookups = New-MockLookups
+        $lookups.TeamsDevice['user@contoso.com'] = New-TeamsDeviceRow -OnColumn 'Used Linux'
+        $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups $lookups `
+            -SkuInventoryData (New-MockSkuInventoryData) -EntraData (New-MockEntraData) `
+            -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+
+        $ctx.TeamsPlatStr     | Should -Be 'Linux'
+        $ctx.TeamsUsesDesktop | Should -BeTrue
+        $ctx.TeamsUsesWeb     | Should -BeFalse
+        $ctx.TeamsUsesMobile  | Should -BeFalse
+        $ctx.TeamsNoDesktop   | Should -BeFalse
+        $ctx.HasAnyActivity   | Should -BeTrue
+    }
+
+    <#
+    THE INVARIANT BF-060 VIOLATED, stated as a rule rather than as seven separate facts: a
+    platform column that reaches TeamsPlatStr must also set at least one TeamsUses* boolean.
+    Any future eighth column wired into UserContext.psm1:253-274 without its boolean fails
+    here, which is the whole point -- the string term that 090/091/256 keep as a structural
+    guard is a mitigation for this class, not a substitute for closing it at the source.
+    Deliberately does NOT assert WHICH boolean (that is per-column product fact, pinned for
+    ChromeOS and Linux above); it asserts only that the column is not silently invisible.
+    #>
+    It 'Platform column "<Col>" sets at least one TeamsUses* boolean, and is never invisible to HasAnyActivity' -ForEach @(
+        @{ Col = 'Used Windows' }
+        @{ Col = 'Used Mac' }
+        @{ Col = 'Used Web' }
+        @{ Col = 'Used iOS' }
+        @{ Col = 'Used Android Phone' }
+        @{ Col = 'Used Chrome OS' }
+        @{ Col = 'Used Linux' }
+    ) {
+        $lookups = New-MockLookups
+        $lookups.TeamsDevice['user@contoso.com'] = New-TeamsDeviceRow -OnColumn $Col
+        $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups $lookups `
+            -SkuInventoryData (New-MockSkuInventoryData) -EntraData (New-MockEntraData) `
+            -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+
+        # Non-vacuity: the column really was parsed. Without this a typo in the fixture's
+        # column name would make the boolean check below fail for the right reason by accident
+        # -- or, worse, a future rename would make every case pass while parsing nothing.
+        $ctx.TeamsPlatStr | Should -Not -BeNullOrEmpty -Because "'$Col' must reach TeamsPlatStr"
+
+        $anyFlag = ($ctx.TeamsUsesDesktop -or $ctx.TeamsUsesWeb -or $ctx.TeamsUsesMobile)
+        $anyFlag | Should -BeTrue -Because "'$Col' reaches TeamsPlatStr but sets no TeamsUses* boolean -- HasAnyActivity (UserContext.psm1:644) reads the booleans, so this user would read as having zero activity and be exposed to the Tier-1 removal scenarios (BF-060)"
+        $ctx.HasAnyActivity | Should -BeTrue -Because "'$Col' is the only activity signal in this fixture"
     }
 }

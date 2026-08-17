@@ -1187,7 +1187,7 @@ Describe 'Get-UserPopulation (population buckets -- spec 2.0)' {
     It 'R3 drift guard: every insufficient-data blocker is a real Missing Data Sources token' {
         InModuleScope TargetLicense {
             # A comment cannot stop the R3 regression from coming back; this can. Each blocker must
-            # be a member of the UserContext.psm1:269-290 vocabulary constant, so renaming a token
+            # be a member of the UserContext.psm1:284-305 vocabulary constant, so renaming a token
             # upstream -- or re-introducing an in-process AvailableData token, which is absent from
             # that constant by construction -- fails here instead of silently re-deadening the gate.
             $script:TlPopulationBlockers.Count | Should -BeGreaterThan 0
