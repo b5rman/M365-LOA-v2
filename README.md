@@ -617,7 +617,31 @@ App registration\
 
 ## Version
 
-Current: **v0.9.120**
+Current: **v0.9.121**
+
+### v0.9.121 -- Zero-Teams findings read every Teams signal, and a report's absence is no longer mistaken for a user's silence
+
+On the reference assessment run this removes EUR 465.72/yr of over-claimed savings -- 12 of 25
+Teams-unbundling findings were firing for people demonstrably running the Teams client. The
+other corrections have no measured effect on that run and protect other tenant shapes.
+
+- **The Teams-unbundling and standalone-Teams reviews now read every collected Teams signal.**
+  Both previously keyed "no Teams activity" on the chat/calls/meetings counters alone -- a
+  person who organizes meetings, or who runs the Teams client on a device (including ChromeOS,
+  which the device report records differently), read as zero and could be offered a switch
+  that strips the client they demonstrably use.
+- **When the Teams device report could not be collected, the affected assessments say so**
+  instead of presenting the zero-activity finding as fully corroborated.
+- **The email-only downgrade check no longer mistakes one user's absence from a loaded report
+  for missing data.** It previously stood down whenever the individual user had no row in the
+  Teams device report -- but a user with no Teams usage legitimately has no row there; that
+  silence is an answer. It now stands down only when the report itself failed to download.
+- **The E5 voice review agrees with its sibling about organized meetings.** Where the
+  phone-system call log is unavailable, organizing meetings now counts as evidence the
+  audio-conferencing capability may be in use -- matching the audio-conferencing review's
+  existing treatment of the same evidence for the same swap.
+
+- **Test coverage**: 4,030 -> 4,057 Pester tests.
 
 ### v0.9.120 -- The security-consolidation check names its E3 editions, and the F1 catalogue tells the truth
 

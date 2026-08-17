@@ -1167,6 +1167,60 @@ Describe 'Get-AvailableDataTokens with ReportLoadStatus (T1 partial-report gate)
         $tokens | Should -Contain 'M365AppUsageData'
         $tokens | Should -Not -Contain 'EmailAppUsageData'
     }
+
+    # BF-109: TeamsDeviceData is the third token of this shape (report-level, never a
+    # DependsOn gate). It exists because UserContext's per-user 'TeamsDeviceUsage'
+    # missing-data token answers a DIFFERENT question -- "does this user have a row" --
+    # and 256-ExoOnlyDowngrade was suppressing on it, silencing ~60% of the reference
+    # tenant. Only this token can tell a failed download from a user who is simply silent
+    # in a report that was read. Consumed by 256 (hard suppression) and 090/091 (text hedge).
+    It 'Advertises TeamsDeviceData when the teamsDeviceUsage report downloaded' {
+        $status = $script:allLoaded.Clone(); $status['teamsDeviceUsage'] = $true
+        $tokens = Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $false -ReportLoadStatus $status
+        $tokens | Should -Contain 'TeamsDeviceData'
+    }
+
+    It 'Withholds TeamsDeviceData when the teamsDeviceUsage report failed/absent' {
+        $status = $script:allLoaded.Clone(); $status['teamsDeviceUsage'] = $false
+        $tokens = Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $false -ReportLoadStatus $status
+        $tokens | Should -Not -Contain 'TeamsDeviceData'
+        # absent key is also treated as not-downloaded (allLoaded has no teamsDeviceUsage key)
+        (Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $false -ReportLoadStatus $script:allLoaded) |
+            Should -Not -Contain 'TeamsDeviceData'
+    }
+
+    It 'Logs a WARN naming the consuming scenarios when TeamsDeviceData is withheld' {
+        Mock Write-Log {} -ModuleName Helpers
+        $status = $script:allLoaded.Clone(); $status['teamsDeviceUsage'] = $false
+        Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $false -ReportLoadStatus $status | Out-Null
+        Should -Invoke Write-Log -ModuleName Helpers -Times 1 -Exactly -ParameterFilter {
+            $Level -eq 'WARN' -and $Message -like '*TeamsDeviceData withheld*' -and $Message -like '*256*' -and $Message -like '*090/091*'
+        }
+    }
+
+    It 'TeamsDeviceData withholds independently of the other two report-level tokens' {
+        $status = $script:allLoaded.Clone()
+        $status['m365AppDetail'] = $true; $status['emailAppUsage'] = $true; $status['teamsDeviceUsage'] = $false
+        $tokens = Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $false -ReportLoadStatus $status
+        $tokens | Should -Contain 'M365AppUsageData'
+        $tokens | Should -Contain 'EmailAppUsageData'
+        $tokens | Should -Not -Contain 'TeamsDeviceData'
+        # and the converse: only teamsDeviceUsage present
+        $status2 = $script:allLoaded.Clone(); $status2['teamsDeviceUsage'] = $true
+        $tokens2 = Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $false -ReportLoadStatus $status2
+        $tokens2 | Should -Contain 'TeamsDeviceData'
+        $tokens2 | Should -Not -Contain 'M365AppUsageData'
+    }
+
+    It 'Legacy fallback (no ReportLoadStatus): infers TeamsDeviceData from the TeamsDevice lookup row count' {
+        # Build-ReportLookups keys the teamsDeviceUsage lookup 'TeamsDevice'
+        # (GraphCollection.psm1) -- a wrong key here would make the legacy path silently
+        # withhold the token for every caller that has no ReportLoadStatus.
+        $tokens = Get-AvailableDataTokens -Lookups @{ TeamsDevice = @{ a = 1 } } -SignInDataLoaded $false -ReportLoadStatus @{}
+        $tokens | Should -Contain 'TeamsDeviceData'
+        (Get-AvailableDataTokens -Lookups @{ TeamsDevice = @{} } -SignInDataLoaded $false -ReportLoadStatus @{}) |
+            Should -Not -Contain 'TeamsDeviceData'
+    }
 }
 
 Describe 'Test-DisabledForRemoval' {

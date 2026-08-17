@@ -7,7 +7,33 @@
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsLicensed) { return $null }
         if (-not $ctx.HasTeamsEntitlement) { return $null }
-        if ($ctx.TeamsTotal -gt 0) { return $null }
+        # BF-057 -- the zero-Teams premise reads EVERY Teams signal, not just TeamsTotal.
+        # This gate is a SUPPRESSION gate, so a signal it cannot see does not merely weaken
+        # the finding: it fails to suppress, and the remedy below strips the Teams client the
+        # user demonstrably has. Same expression as 256-ExoOnlyDowngrade.ps1:184-188, and the
+        # same three holes it documents:
+        #  - TeamsUsesDesktop/Web/Mobile come from the teamsDeviceUsage report
+        #    (UserContext.psm1:249-265), a DIFFERENT report from the teamsActivity counters
+        #    TeamsTotal sums -- a Teams lurker (reads channels, posts nothing, joins no
+        #    meeting) has device flags true and TeamsTotal 0.
+        #  - TeamsMeetingsOrganized is NOT one of TeamsTotal's four summands
+        #    (UserContext.psm1:193 = chat + private chat + calls + meetings ATTENDED), so a
+        #    user whose only Teams footprint is organizing meetings read as zero.
+        #  - TeamsPlatStr is read as a STRING because ChromeOS is the one platform that adds
+        #    itself to it while setting no TeamsUses* boolean (UserContext.psm1:258). Gating
+        #    on the string closes that instance for every platform UserContext parses. The
+        #    root-cause question (should 'Used Chrome OS' set TeamsUsesDesktop the way
+        #    'Used Linux' does?) is tracker item BF-060 and is deliberately NOT decided here.
+        # No token-based hard suppression here, unlike 256: a failed teamsDeviceUsage download
+        # leaves the device terms unmeasured, but this scenario's PRIMARY evidence -- the
+        # teamsActivity counters -- is ActivityData-gated and measured either way, so the
+        # device report is corroboration. That state is disclosed in the text instead
+        # ($tuDeviceCaveat below), following the PSTN-caveat pattern this file already uses
+        # for the same class of gap (the $tuPstnCaveat block further down).
+        if ($ctx.TeamsTotal -gt 0 -or
+            $ctx.TeamsUsesDesktop -or $ctx.TeamsUsesWeb -or $ctx.TeamsUsesMobile -or
+            ($ctx.TeamsPlatStr -and $ctx.TeamsPlatStr -ne '') -or
+            $ctx.TeamsMeetingsOrganized -gt 0) { return $null }
         if (-not $ctx.ActiveUser) { return $null }
         if (-not $ctx.IsAccountEnabled) { return $null }
         # Suppress for non-human account types or when contradictory scenarios already fired
@@ -171,6 +197,22 @@
         # a Teams base alive after the swap -- the warning would otherwise be false.
         $tuAddonNote = Get-TeamsDependentAddonNote -SkuList $ctx.SkuList -SkuData $tenant.SkuData -ReplacedSku $tuSku
 
+        # BF-057 text lockstep (RC2 rule -- a claim must not outrun its evidence). With the
+        # gate widened above, the surviving population is genuinely silent across chats,
+        # calls, meetings attended, meetings organized AND every Teams client platform --
+        # but only when the teamsDeviceUsage report actually downloaded. When it did not,
+        # the device half of that sentence rests on unmeasured inputs, so the card says so.
+        # Report-level token, never the per-user 'TeamsDeviceUsage' missing-data token: a
+        # zero-Teams user legitimately has no device row, and reading that absence as
+        # missing data would hedge every card this scenario exists to produce (BF-109).
+        # Savings/Tier/Confidence deliberately unchanged -- the teamsActivity evidence is
+        # measured, so this is a disclosure, not a demotion.
+        $tuDeviceMeasured = $tenant -and $tenant.ContainsKey('AvailableData') -and
+                            (@($tenant.AvailableData) -contains 'TeamsDeviceData')
+        $tuDeviceCaveat = if ($tuDeviceMeasured) { "" } else {
+            " The Teams device usage report was not collected for this run, so Teams desktop, web and mobile client activity could not be corroborated -- consider confirming no Teams client is in use before switching."
+        }
+
         # Batch 3 Item 11a: ADMIN_REVIEW (Priority 60) has already run when 090 evaluates.
         $tuAdminNote = if ($priorResults.ContainsKey('ADMIN_REVIEW')) {
             " A separate assessment reviews whether this admin account needs a productivity license at all. If the license moves to another user, re-assess that user's own Teams usage first -- this account's zero-Teams evidence does not transfer."
@@ -243,10 +285,10 @@
             # Microsoft_365_Copilot_Business seat's eligibility on this specific
             # target can be confirmed rather than assumed.
             $copilotNote090 = Get-CopilotCoHeldNote -SkuList $ctx.SkuList -TargetSku $tuNoTeamsSku -TargetName (Resolve-SkuFriendlyName $tuNoTeamsSku) -TargetHasDesktopApps $tuHasDesktopApps -TargetKeepsTeams $tuTeamsKept -SkuData $tenant.SkuData
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tuSku) ($([char]0x20AC)$($tuCurrentPrice.ToString('N2'))/mo) but shows 0 Teams activity in the last $rpDays days.$contrastNote Switching to $(Resolve-SkuFriendlyName $tuNoTeamsSku) ($([char]0x20AC)$($tuNoTeamsPrice.ToString('N2'))/mo) is an option. Savings: $([char]0x20AC)$($tuDelta.ToString('N2'))/mo ($([char]0x20AC)$($tuAnnualSave.ToString('N2'))/yr).$tuPstnCaveat$tuAddonNote$tuAdminNote$copilotNote090"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tuSku) ($([char]0x20AC)$($tuCurrentPrice.ToString('N2'))/mo) but shows 0 Teams activity in the last $rpDays days.$contrastNote Switching to $(Resolve-SkuFriendlyName $tuNoTeamsSku) ($([char]0x20AC)$($tuNoTeamsPrice.ToString('N2'))/mo) is an option. Savings: $([char]0x20AC)$($tuDelta.ToString('N2'))/mo ($([char]0x20AC)$($tuAnnualSave.ToString('N2'))/yr).$tuDeviceCaveat$tuPstnCaveat$tuAddonNote$tuAdminNote$copilotNote090"
             $rec.Savings = $tuAnnualSave
         } else {
-            $rec.Text = "Assigned a suite that bundles Teams but shows 0 Teams activity in the last $rpDays days.$contrastNote The equivalent 'Without Teams' SKU may be an option.$tuPstnCaveat$tuAddonNote$tuAdminNote"
+            $rec.Text = "Assigned a suite that bundles Teams but shows 0 Teams activity in the last $rpDays days.$contrastNote The equivalent 'Without Teams' SKU may be an option.$tuDeviceCaveat$tuPstnCaveat$tuAddonNote$tuAdminNote"
             $rec.Savings = 0
         }
         # Batch 2 judgment call (flagged in the PR body): a swap that would strip a paid

@@ -32,7 +32,32 @@
         # co-hold makes the standalone Teams SKU redundant coverage, priced there
         # instead) -- single-claimant rule, same idiom as 095/100/175/240.
         if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $tsSku) { return $null }
-        if ($ctx.TeamsTotal -gt 0) { return $null }
+        # BF-057 -- the zero-Teams premise reads EVERY Teams signal, not just TeamsTotal.
+        # Identical expression to 090-TeamsUnbundling.ps1 and 256-ExoOnlyDowngrade.ps1:184-188,
+        # and the stakes here are higher: the branch below books TIER 1 full removal of the
+        # account's ONLY Teams license, so a Teams lurker (device flags true, TeamsTotal 0), a
+        # meetings organizer (TeamsMeetingsOrganized is not one of TeamsTotal's four summands,
+        # UserContext.psm1:193) or a Chrome-OS-only user (the one platform that reaches
+        # TeamsPlatStr without setting any TeamsUses* boolean, UserContext.psm1:258 -- root
+        # cause tracked as BF-060) would lose Teams outright.
+        if ($ctx.TeamsTotal -gt 0 -or
+            $ctx.TeamsUsesDesktop -or $ctx.TeamsUsesWeb -or $ctx.TeamsUsesMobile -or
+            ($ctx.TeamsPlatStr -and $ctx.TeamsPlatStr -ne '') -or
+            $ctx.TeamsMeetingsOrganized -gt 0) { return $null }
+
+        # BF-057 text lockstep (RC2 rule): every branch below asserts "0 Teams activity". That
+        # is true across chats, calls, meetings attended, meetings organized AND every Teams
+        # client platform -- but the client half rests on the teamsDeviceUsage report having
+        # downloaded. When it did not, the card says so. Report-level token, never the per-user
+        # 'TeamsDeviceUsage' missing-data token: a zero-Teams user legitimately has no device
+        # row, and reading that absence as missing data would hedge every card this scenario
+        # exists to produce (BF-109). No hard suppression and no Confidence change: the primary
+        # evidence (the teamsActivity counters) is ActivityData-gated and measured either way.
+        $tsDeviceMeasured = $tenant -and $tenant.ContainsKey('AvailableData') -and
+                            (@($tenant.AvailableData) -contains 'TeamsDeviceData')
+        $tsDeviceCaveat = if ($tsDeviceMeasured) { "" } else {
+            " The Teams device usage report was not collected for this run, so Teams desktop, web and mobile client activity could not be corroborated -- consider confirming no Teams client is in use before reclaiming."
+        }
 
         $tsCost = Get-SkuMonthlyPrice $tsSku
         $tsAnnual = [math]::Round($tsCost * 12, 2)
@@ -46,7 +71,7 @@
         if ($tsCost -le 0) {
             $rec = [Recommendation]::new()
             $rec.Tag = 'TEAMS_STANDALONE_SHELFWARE'
-            $rec.Text = "Holds $tsName with 0 Teams activity, but a savings figure is unavailable because $tsName is not in the current price list."
+            $rec.Text = "Holds $tsName with 0 Teams activity, but a savings figure is unavailable because $tsName is not in the current price list.$tsDeviceCaveat"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             return $rec
         }
@@ -105,7 +130,7 @@
             } else {
                 "Exchange Online Kiosk mailbox, Office for the Web, SharePoint, or OneDrive"
             }
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2'))/mo) with 0 Teams activity, and no use of the bundled $idleWorkloadsList either. Reclaiming this license may be worth considering. Annual savings: $([char]0x20AC)$($tsAnnual.ToString('N2')).$spAttributionNote"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2'))/mo) with 0 Teams activity, and no use of the bundled $idleWorkloadsList either. Reclaiming this license may be worth considering. Annual savings: $([char]0x20AC)$($tsAnnual.ToString('N2')).$tsDeviceCaveat$spAttributionNote"
             $rec.Savings = $tsAnnual; $rec.Confidence = 'Medium'; $rec.Tier = 1
 
             # DR-001 (deep-review 2026-07-19, mirrors 275-StandaloneExoShelfware's identical
@@ -121,7 +146,7 @@
                 $rec.Text += " This assessment covers only the standalone Teams license -- the account's other paid licenses ($($otherPaidSkus -join ', ')) are not included in this figure."
             }
         } else {
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2'))/mo) with 0 Teams activity, but the bundled Exchange Online Kiosk mailbox, Office for the Web, SharePoint, or OneDrive shows activity. Full removal would also remove mailbox/web/file access -- review whether Teams is genuinely needed before reclaiming. Annual cost: $([char]0x20AC)$($tsAnnual.ToString('N2'))."
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2'))/mo) with 0 Teams activity, but the bundled Exchange Online Kiosk mailbox, Office for the Web, SharePoint, or OneDrive shows activity. Full removal would also remove mailbox/web/file access -- review whether Teams is genuinely needed before reclaiming. Annual cost: $([char]0x20AC)$($tsAnnual.ToString('N2')).$tsDeviceCaveat"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         }
         return $rec

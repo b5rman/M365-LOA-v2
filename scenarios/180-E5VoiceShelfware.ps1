@@ -43,6 +43,15 @@
         # metric, not confirmed evidence of Audio Conferencing idleness.
         $pstnEvidence = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
         if ($pstnEvidence.HasUsage) { return $null }  # Using voice features (confirmed or proxy)
+        # BF-057: the PROXY path only (Authoritative $false) -- Test-HasPstnEvidence falls back
+        # to ctx.TeamsCalls there, and organizing a meeting is exactly what consumes Audio
+        # Conferencing dial-in, the capability this swap removes. Sibling 250-AudioConfShelfware
+        # (same swap, same no-PSTN target) already treats it that way at :97; without this term
+        # the two scenarios disagree about the same evidence for the same recommendation. NOT
+        # applied on the authoritative path: the real getPstnCalls log already folds dial-in
+        # rows in (Test-HasPstnEvidence's contract), so a confirmed zero there is a confirmed
+        # zero, and re-adding a proxy term would override measured data with a weaker signal.
+        if (-not $pstnEvidence.Authoritative -and $ctx.TeamsMeetingsOrganized -gt 0) { return $null }
 
         # DR-010: variant-preserving target map (RC4 class). A no-Teams base maps to its
         # own no-Teams without-Audio-Conferencing twin -- NEVER to SPE_E5_NOPSTNCONF,
@@ -101,7 +110,16 @@
             $voiceCtx = if ($voiceCtxParts.Count -gt 0) {
                 " Other Teams activity: $($voiceCtxParts -join ', ') -- this does not confirm whether Audio Conferencing dial-in was used."
             } elseif ($ctx.TeamsTotal -eq 0) {
-                " No Teams activity at all in the report period."
+                # BF-057: "No Teams activity at all" was asserted from TeamsTotal alone, which
+                # sums only four counters (UserContext.psm1:193 = chat + private chat + calls +
+                # meetings ATTENDED). It excludes TeamsMeetingsOrganized and reads nothing from
+                # the teamsDeviceUsage report, so "at all" claimed more than was measured --
+                # a Teams lurker or a meetings organizer read as totally silent. Name the
+                # counters instead. (Unlike 090/091 this scenario's gate is deliberately NOT
+                # widened on device signals: every $noVoiceMap target keeps Teams and strips
+                # only Audio Conferencing, so Teams client evidence does not contradict the
+                # recommendation and gating on it would suppress correct findings.)
+                " No Teams chats, calls or meetings attended were recorded in the report period."
             } else { "" }
             # Task B2: Test-HasPstnEvidence's Authoritative=$false covers two different
             # provenance states -- PSTN data was never collected at all, or it WAS

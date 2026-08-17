@@ -58,7 +58,7 @@
             $priorResults.ContainsKey('SUITE_INVERSION') -or $priorResults.ContainsKey('E5_CONSOLIDATION') -or
             $priorResults.ContainsKey('E5_VOICE')) { return $null }
         # Savings-aware: 090 also fires TEAMS_UNBUNDLING with Savings=0 in some branches
-        # (scenarios/090-TeamsUnbundling.ps1:59-65) -- only defer when it carried real savings.
+        # (its unpriced/no-map-entry fallback) -- only defer when it carried real savings.
         if ($priorResults.ContainsKey('TEAMS_UNBUNDLING')) {
             $tuHasSavings = @($priorResults['TEAMS_UNBUNDLING'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0
             if ($tuHasSavings) { return $null }
@@ -89,7 +89,7 @@
         # prevents is double-booked euros.
         #
         # SAVINGS-AWARE, mirroring the TEAMS_UNBUNDLING idiom directly above (and
-        # 090-TeamsUnbundling.ps1:40-42 / 190-Arbitrage.ps1:56-57 for this exact tag): 081 also
+        # 090-TeamsUnbundling.ps1:66-68 / 190-Arbitrage.ps1:56-57 for this exact tag): 081 also
         # emits Review/Savings=0 cards when it is BLOCKED (archive, hold, oversize mailbox,
         # price inversion, EXO unverified). Those are hedges, not claims on the seat, and must
         # not suppress a still-valid downgrade (PR #142 rule).
@@ -204,8 +204,23 @@
         # is deliberately NOT one of the four core reports behind the 'ActivityData' token
         # (Helpers.psm1 Get-AvailableDataTokens), so DependsOn cannot express this and the check
         # has to live here. A hedged card would still be recommending a swap on an unread input.
-        # Token spelling is UserContext.psm1's own (:278) -- keep the two in lockstep.
-        if (@($ctx.MissingDataSources) -contains 'TeamsDeviceUsage') { return $null }
+        #
+        # BF-109 -- the check reads the REPORT-level token, not the per-user one. PR #158
+        # shipped it as `@($ctx.MissingDataSources) -contains 'TeamsDeviceUsage'`, but
+        # UserContext.psm1:278 stamps that token whenever THIS USER has no teamsDeviceUsage
+        # row -- 2,071 of 3,420 rows carried it on the 20260814 reference run. A user with no
+        # Teams activity legitimately has no device row, so per-user absence on a LOADED
+        # report is a measured zero (the quiet-tenant convention this repo applies to every
+        # other report), not missing data. Keying on it silenced this scenario for roughly
+        # 60% of the tenant -- including precisely the email-only population it exists for --
+        # and compounded with the TeamsPlatStr term above, which needs a device row PRESENT
+        # to say anything. The report-level token distinguishes the two states the per-user
+        # one conflates: withheld = the download failed and nobody's client usage was
+        # measured (the genuine RC2 case the suppression above is about), present = the
+        # report was read and this user's silence in it is a real answer.
+        $tdReportLoaded = $tenant -and $tenant.ContainsKey('AvailableData') -and
+                          (@($tenant.AvailableData) -contains 'TeamsDeviceData')
+        if (-not $tdReportLoaded) { return $null }
 
         # Activations-based confidence demotion (mirrors 080-FrontlinePipeline's pattern):
         # a desktop Office activation that exists but shows zero recent USE in the activity
