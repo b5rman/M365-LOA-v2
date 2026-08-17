@@ -69,12 +69,26 @@
         $teamsUnbundlingClaimed260 = $priorResults.ContainsKey('TEAMS_UNBUNDLING') -and
             ((@($priorResults['TEAMS_UNBUNDLING'] | Where-Object { $_.Savings -gt 0 } |
                 ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })) -contains $userBizPrem)
+        # BF-059: the EXO_ONLY_DOWNGRADE term below was a bare ContainsKey while its two
+        # neighbours in the same expression were already savings-aware. Since PR #158, 256
+        # emits Savings=0 EXO_ONLY_DOWNGRADE cards on several paths (the Cloud PC
+        # prerequisite block, the uncertain-activations / unpriceable-MDO arm, and the
+        # unverified-EXO zeroing) -- and per the PR #142 rule a hedged card is not a claim,
+        # so it double-claims nothing and must leave this scenario's still-valid Business
+        # Standard downgrade live.
+        # SAVINGS-AWARE but deliberately NOT SKU-precise (contrast $frontlineClaimed /
+        # $teamsUnbundlingClaimed260 above): 256 stamps no Metadata.FlaggedSkus, so
+        # Test-SkuClaimedByPrior has nothing to match on. The fitting idiom is
+        # 271-NeverActivated's savings-only "did another scenario already price a target for
+        # this user" check -- 256 targets the whole suite seat, not one SKU within a stack.
+        $exoOnlyClaimed260 = $priorResults.ContainsKey('EXO_ONLY_DOWNGRADE') -and
+            (@($priorResults['EXO_ONLY_DOWNGRADE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or
             $priorResults.ContainsKey('BIZ_DOWNGRADE') -or
-            $priorResults.ContainsKey('EXO_ONLY_DOWNGRADE') -or
+            $exoOnlyClaimed260 -or
             $frontlineClaimed -or $teamsUnbundlingClaimed260) { return $null }
 
         $premPrice = Get-SkuMonthlyPrice $userBizPrem

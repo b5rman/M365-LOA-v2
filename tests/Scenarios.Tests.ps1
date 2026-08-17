@@ -12607,30 +12607,68 @@ Describe 'Scenario evaluation -- 232-EntraSuiteOverlap (audit-fix regressions)' 
         $rec.Text | Should -Not -Match 'Consolidating into Entra Suite'
     }
 
-    It 'Check 2 (no other P1 source): fires High-confidence Step-Up savings when Step-Up pricing IS available' {
+    It 'Check 2 (no other P1 source): fires High-confidence Step-Up savings when the Step-Up is priced BELOW standalone Governance' {
         # Get-SkuMonthlyPrice (Helpers.psm1) reads the module-scoped $script:SkuData.MonthlyPrices
         # hashtable, which is the SAME object reference returned as $script:minimalSkuData.MonthlyPrices
         # by Initialize-SkuData (hashtables are reference types) -- mutating it here is visible to the
         # scenario's Get-SkuMonthlyPrice calls without needing to mock a module-exported function.
+        #
+        # BF-034 (owner decision, Bruno 2026-08-17): the card's own text says the Step-Up
+        # "keeps the existing P2 in place", so the customer KEEPS the P2 and replaces only
+        # the standalone Governance license. Gate and arithmetic therefore compare the
+        # Step-Up against Governance ALONE, not against P2 + Governance combined. This test
+        # previously forced 9.00 -- ABOVE Governance -- which under the corrected gate is
+        # the sign-inversion case and routes to the Review fallback (pinned by its own
+        # sibling test below); the forced price here must sit BELOW Governance.
         $stepUpKey = 'Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2'
         $originalStepUpPrice = $script:minimalSkuData.MonthlyPrices[$stepUpKey]
         try {
-            $script:minimalSkuData.MonthlyPrices[$stepUpKey] = [decimal]9.00
+            $script:minimalSkuData.MonthlyPrices[$stepUpKey] = [decimal]4.00
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')
             $results = Invoke-Scenarios -Scenarios @($script:s232fix) -Context $ctx -TenantContext $script:tenant232fix
             $rec = $results | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' }
             $rec | Should -Not -BeNullOrEmpty
             $rec.Confidence | Should -Be 'High'
-            # Derived from the live price map (P2 + Governance - forced Step-Up price)
-            # so CSV price sweeps recompute automatically instead of going stale.
-            $p2 = $script:minimalSkuData.MonthlyPrices['AAD_PREMIUM_P2']
-            $gov = $script:minimalSkuData.MonthlyPrices['ENTRA_ID_GOVERNANCE']
-            $rec.Savings | Should -Be ([math]::Round(($p2 + $gov - 9.00) * 12, 2))
+            # Derived from the live price map (Governance - forced Step-Up price) so CSV
+            # price sweeps recompute automatically instead of going stale.
+            $gov = Get-SkuMonthlyPrice 'ENTRA_ID_GOVERNANCE'
+            $gov | Should -BeGreaterThan 4.00 -Because 'the forced Step-Up price must sit BELOW Governance or this branch is unreachable and the test proves nothing'
+            $rec.Savings | Should -Be ([math]::Round(($gov - 4.00) * 12, 2))
             $rec.Text | Should -Match 'Step-Up'
         } finally {
             $script:minimalSkuData.MonthlyPrices[$stepUpKey] = $originalStepUpPrice
         }
+        $script:minimalSkuData.MonthlyPrices[$stepUpKey] | Should -Be $originalStepUpPrice -Because 'the shared price map is a live module reference -- every later test in this file reads it'
+    }
+
+    It 'Check 2 (no other P1 source): routes to the Review fallback when the Step-Up is priced ABOVE standalone Governance (BF-034 sign inversion)' {
+        # BF-034: the pre-fix gate compared the Step-Up against P2 + Governance COMBINED, so
+        # a Step-Up costing more than the Governance license it replaces still cleared the
+        # gate and rendered positive savings at Confidence High -- a net cost INCREASE booked
+        # as a reclaim. The Step-Up keeps the P2 in place, so Governance is the only spend it
+        # displaces. Nothing here is reachable on today's price list (M365SkuPricing.csv
+        # prices the Step-Up at 0.00, which fails the -gt 0 half either way) -- this pins the
+        # arithmetic against the day a real price lands.
+        $stepUpKey = 'Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2'
+        $originalStepUpPrice = $script:minimalSkuData.MonthlyPrices[$stepUpKey]
+        try {
+            $script:minimalSkuData.MonthlyPrices[$stepUpKey] = [decimal]9.00
+            $gov = Get-SkuMonthlyPrice 'ENTRA_ID_GOVERNANCE'
+            $gov | Should -BeLessThan 9.00 -Because 'the forced Step-Up price must sit ABOVE Governance for this to be the sign-inversion case'
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')
+            $results = Invoke-Scenarios -Scenarios @($script:s232fix) -Context $ctx -TenantContext $script:tenant232fix
+            $rec = $results | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' }
+            $rec | Should -Not -BeNullOrEmpty -Because 'the finding stays visible as a Review note rather than being dropped'
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Match 'Step-Up'
+            $rec.Text | Should -Not -Match 'Potential savings'
+        } finally {
+            $script:minimalSkuData.MonthlyPrices[$stepUpKey] = $originalStepUpPrice
+        }
+        $script:minimalSkuData.MonthlyPrices[$stepUpKey] | Should -Be $originalStepUpPrice -Because 'the shared price map is a live module reference -- every later test in this file reads it'
     }
 
     It 'Check 2 (WITH another P1 source): fires the bare-Suite consolidation, not the Step-Up path' {
@@ -28518,6 +28556,51 @@ Describe 'Same-seat fix -- 260-BizPremiumSecurityWaste defers to 090-TeamsUnbund
         $tu.Metadata.FlaggedSkus | Should -Contain 'DESKLESSPACK'
         $bpw = @($results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' })
         $bpw.Count | Should -Be 1 -Because 'a positive TEAMS_UNBUNDLING about DESKLESSPACK must not suppress BIZ_PREMIUM_WASTE about the different co-held SPB seat'
+    }
+}
+
+Describe 'BF-059 -- 260-BizPremiumSecurityWaste defers to 256-ExoOnlyDowngrade SAVINGS-AWARE, not on presence' {
+    # 260's defer expression carried EXO_ONLY_DOWNGRADE as a bare ContainsKey while its two
+    # neighbours in that SAME expression ($frontlineClaimed / $teamsUnbundlingClaimed260) were
+    # already savings-aware. Since PR #158, 256 emits Savings=0 EXO_ONLY_DOWNGRADE cards on
+    # several paths (Cloud PC prerequisite block, uncertain-activations / unpriceable-MDO arm,
+    # unverified-EXO zeroing) -- and per the PR #142 rule a hedged card is not a claim, so it
+    # was suppressing 260's still-valid Business Standard downgrade for nothing.
+    #
+    # The positive half (a Savings>0 256 DOES still suppress 260) is pinned by the existing
+    # 'Defers 260-BizPremiumSecurityWaste to 256 (EXO_ONLY_DOWNGRADE) once 256 has claimed the
+    # same SPB user' test in the pr4a deference block, which is deliberately left unchanged.
+    BeforeAll {
+        $script:bf059_256 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }
+        $script:bf059_260 = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }
+
+        function script:New-Bf059Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPB')
+            $ctx.ActiveUser = 'row'
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $ctx.MailboxSizeMB = 1000
+            $ctx.ManagedDeviceCount = 0; $ctx.MatchedScopedCaPolicy = $false
+            return $ctx
+        }
+    }
+
+    It 'Does NOT defer when 256 fired with Savings=0 (unverified Exchange Online run -- BF-022d zeroing)' {
+        $tenant = New-TestTenantContext
+        $tenant.ManagedDevicesLoaded = $true
+        # ExoConnected=$false drives 256's BF-022d leg: hold/archive status is unread, so it
+        # keeps the card, demotes to Review and books 0 -- the real production Savings=0 shape.
+        $tenant.ExoConnected = $false
+        $results = Invoke-Scenarios -Scenarios @($script:bf059_256, $script:bf059_260) -Context (New-Bf059Ctx) -TenantContext $tenant
+        $exo = $results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }
+        $exo | Should -Not -BeNullOrEmpty -Because '256 must actually fire for this test to prove anything'
+        $exo.Savings | Should -Be 0 -Because 'this test exercises the hedged branch, not the confident one'
+        $exo.Confidence | Should -Be 'Review'
+        $bpw = @($results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' })
+        $bpw.Count | Should -Be 1 -Because 'a hedged EXO_ONLY_DOWNGRADE books no euros, so it cannot double-claim this SPB seat and must not suppress the Business Standard downgrade'
+        $bpw[0].Savings | Should -BeGreaterThan 0
     }
 }
 
