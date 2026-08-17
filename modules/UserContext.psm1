@@ -255,7 +255,22 @@ function Build-UserContext {
         if ('Used Web'           -in $tdProps -and $td.'Used Web'           -in @('True','Yes')) { $teamsPlats += "Web";      $teamsUsesWeb     = $true }
         if ('Used iOS'           -in $tdProps -and $td.'Used iOS'           -in @('True','Yes')) { $teamsPlats += "iOS";      $teamsUsesMobile  = $true }
         if ('Used Android Phone' -in $tdProps -and $td.'Used Android Phone' -in @('True','Yes')) { $teamsPlats += "Android";  $teamsUsesMobile  = $true }
-        if ('Used Chrome OS'     -in $tdProps -and $td.'Used Chrome OS'     -in @('True','Yes')) { $teamsPlats += "ChromeOS" }
+        # BF-060: ChromeOS sets Web, NOT Desktop. Microsoft ships no ChromeOS desktop Teams
+        # client (the Chromebook experience is the PWA / Android container), so Desktop would
+        # make 040's "desktop app usage: Teams" channel text and 145's "Teams desktop client is
+        # unaffected" note render false sentences for Chromebook users, flip the CSV's
+        # 'Teams No Desktop' column against its own glossary (SummaryEngine.psm1:1341), and put
+        # new euros through 190's E3->BP gate (190:297 reads UsesDesktop -or TeamsUsesDesktop)
+        # on a desktop-usage premise that does not hold. Web is true under both readings.
+        # This was the ONLY platform column setting no TeamsUses* boolean, and the boolean --
+        # not TeamsPlatStr -- is what HasAnyActivity (:644) reads: a ChromeOS-only Teams user
+        # read as having no activity at all, exposing them to 050-NoActivity's Tier-1 full-cost
+        # NO_ACTIVITY path and 040-Dormant's DORMANT/AUTOMATION_ACCOUNT paths.
+        # Setting Web also makes two consumers newly REACHABLE for a ChromeOS-only user, by
+        # design: 080/081's $hasWebMobile Frontline-candidacy gates (Tier-2 money -- a
+        # web-only user is exactly their target population, and F3/F1 include the Teams
+        # client) and 225's Savings=0 web-only observation branch. Both test-pinned.
+        if ('Used Chrome OS'     -in $tdProps -and $td.'Used Chrome OS'     -in @('True','Yes')) { $teamsPlats += "ChromeOS"; $teamsUsesWeb = $true }
         if ('Used Linux'         -in $tdProps -and $td.'Used Linux'         -in @('True','Yes')) { $teamsPlats += "Linux";    $teamsUsesDesktop = $true }
     }
     $ctx.TeamsPlatStr     = ($teamsPlats | Sort-Object) -join "; "

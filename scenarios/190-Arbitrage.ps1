@@ -168,7 +168,7 @@
                     # non-null MailboxSizeMB just to reach this inner block at all (:101), so a
                     # literal null can never land in the interpolation below.
                     #
-                    # M2 correction (verified against UserContext.psm1:349): only a genuinely 0
+                    # M2 correction (verified against UserContext.psm1:364): only a genuinely 0
                     # MailboxSizeMB can survive that gate for a DETERMINED account in production
                     # -- $cloudMailboxEvidence = ($ctx.MailboxSizeMB -gt 0) -or ($ctx.EmailTotal
                     # -gt 0) forces Get-LoaMailboxLocation to 'Cloud' the instant MailboxSizeMB is

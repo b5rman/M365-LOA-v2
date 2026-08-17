@@ -37,9 +37,11 @@
         # and the stakes here are higher: the branch below books TIER 1 full removal of the
         # account's ONLY Teams license, so a Teams lurker (device flags true, TeamsTotal 0), a
         # meetings organizer (TeamsMeetingsOrganized is not one of TeamsTotal's four summands,
-        # UserContext.psm1:193) or a Chrome-OS-only user (the one platform that reaches
-        # TeamsPlatStr without setting any TeamsUses* boolean, UserContext.psm1:258 -- root
-        # cause tracked as BF-060) would lose Teams outright.
+        # UserContext.psm1:193) or a Chrome-OS-only user would lose Teams outright. BF-060 fixed
+        # ChromeOS to set TeamsUsesWeb (UserContext.psm1:273 -- Web and not Desktop, because
+        # Microsoft ships no ChromeOS Teams desktop client), so all seven platform columns now
+        # set a boolean; the TeamsPlatStr term below stays LOAD-BEARING as the structural guard
+        # for any FUTURE platform column wired up without its boolean -- it is not dead code.
         if ($ctx.TeamsTotal -gt 0 -or
             $ctx.TeamsUsesDesktop -or $ctx.TeamsUsesWeb -or $ctx.TeamsUsesMobile -or
             ($ctx.TeamsPlatStr -and $ctx.TeamsPlatStr -ne '') -or

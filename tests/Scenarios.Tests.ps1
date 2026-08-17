@@ -27898,7 +27898,7 @@ Describe '120-ExoRightSizing: no-cloud-mailbox determination' {
         # = 2048, a genuinely non-null, non-zero value) for an account the determination just
         # said has no cloud mailbox contradicts the very next sentence.
         #
-        # M2 correction (verified against UserContext.psm1:349, same fix as 190's identical
+        # M2 correction (verified against UserContext.psm1:364, same fix as 190's identical
         # comment): the outer gate at :58 requires a real (non-null) size to enter the branch
         # at all, but "determined" and "a size figure" are NOT unrestrictedly compatible by
         # construction -- in production only a genuinely 0 MailboxSizeMB can coexist with the
@@ -27960,7 +27960,7 @@ Describe '130-LegacyServiceAccount: no-cloud-mailbox determination' {
     Task reviewer note: the fixture below sets ctx.MailboxLocation DIRECTLY (bypassing
     Build-UserContext/Get-LoaMailboxLocation entirely) because the real classifier cannot
     currently produce this combination for a 130-firing account -- 130 requires
-    ctx.EmailTotal -ne 0 to fire at all, and UserContext.psm1:349-350's
+    ctx.EmailTotal -ne 0 to fire at all, and UserContext.psm1:364-365's
     $cloudMailboxEvidence = ($ctx.MailboxSizeMB -gt 0) -or ($ctx.EmailTotal -gt 0) forces
     Get-LoaMailboxLocation to return 'Cloud' the moment EmailTotal is positive, before
     recipient type is ever consulted -- so a real EmailTotal>0 account can never classify as
@@ -30106,7 +30106,7 @@ Describe 'Overstated money on live populations -- BF-005: 040 sub-tags fire afte
 
         # An account whose ONLY workload signal is an organized Teams meeting. This is the
         # exact shape PR #92/#111 built Test-HasHumanTeamsSignal for: TeamsMeetingsOrganized
-        # is NOT one of TeamsTotal's summands, and HasAnyActivity (UserContext.psm1:613)
+        # is NOT one of TeamsTotal's summands, and HasAnyActivity (UserContext.psm1:644)
         # does not reference it either -- so $hasInteractiveActivity is TRUE (a human
         # organized a meeting) while HasAnyActivity is FALSE.
         function script:New-B5MeetingOnlyCtx {
@@ -33591,7 +33591,7 @@ Describe 'BF-020 -- E3 and F3 downgrades never quote a saving that breaks a Clou
 # BF-021 -- the email-only gate is a SUPPRESSION gate, so a missing signal fails to suppress
 #           and offers a Teams user a standalone Exchange plan that drops Teams. Two verified
 #           holes: TeamsUses{Desktop,Web,Mobile} come from the teamsDeviceUsage report
-#           (UserContext.psm1:249-265), a DIFFERENT report from TeamsTotal's teamsActivity --
+#           (UserContext.psm1:249-280), a DIFFERENT report from TeamsTotal's teamsActivity --
 #           a Teams lurker reads TeamsTotal 0 with device flags true -- and TeamsTotal itself
 #           has only four summands (UserContext.psm1:193), excluding TeamsMeetingsOrganized.
 #           Same PR also adds the savings-aware FRONTLINE_DOWNGRADE deference 081 never got.
@@ -34025,7 +34025,7 @@ Describe '256-ExoOnlyDowngrade -- unmeasured Teams clients and an unpriceable MD
 
     Context 'Finding 6 / BF-109 -- the Teams device-usage report is a REPORT-LEVEL suppression input' {
         # PR #158 shipped this guard keyed on the PER-USER 'TeamsDeviceUsage' missing-data
-        # token (UserContext.psm1:278), which is stamped whenever THAT USER has no
+        # token (UserContext.psm1:293), which is stamped whenever THAT USER has no
         # teamsDeviceUsage row -- 2,071 of 3,420 rows on the 20260814 reference run. A
         # zero-Teams user legitimately has no device row, so per-user absence on a LOADED
         # report is a measured zero, and the guard silenced the scenario for ~60% of the
@@ -34203,14 +34203,17 @@ Describe '256-ExoOnlyDowngrade -- unmeasured Teams clients and an unpriceable MD
         }
     }
 
-    Context 'Finding, round 3 -- a Teams platform that sets no boolean (ChromeOS)' {
-        It 'Does not fire for a Chrome-OS-only Teams user' {
-            # UserContext.psm1:258 adds "ChromeOS" to TeamsPlatStr but -- alone among the seven
-            # platform columns -- sets NO TeamsUses* boolean (Windows/Mac/Linux set Desktop, Web
-            # sets Web, iOS/Android set Mobile). So a Chrome-OS-only Teams user reaches this gate
-            # with all three flags $false and TeamsTotal 0, and BF-021's boolean-only widening
-            # cannot see them: they get offered a standalone Exchange plan that drops the Teams
-            # client they demonstrably use.
+    Context 'Finding, round 3 -- a Teams platform string that sets no boolean' {
+        It 'Does not fire for a Teams platform that reaches TeamsPlatStr but sets no boolean' {
+            # ORIGINALLY the live ChromeOS defect: UserContext.psm1:273 added "ChromeOS" to
+            # TeamsPlatStr while -- alone among the seven platform columns -- setting NO
+            # TeamsUses* boolean, so such a user reached this gate with all three flags $false
+            # and TeamsTotal 0, invisible to BF-021's boolean-only widening and offered a
+            # standalone Exchange plan that drops the Teams client they demonstrably use.
+            # BF-060 has since fixed that column to set TeamsUsesWeb, so the shape below is now
+            # a HYPOTHETICAL -- the future eighth platform column wired up without its boolean.
+            # The forced-$false booleans are therefore deliberate and load-bearing: they are the
+            # only way to exercise the string term, which stays as the guard for that class.
             $ctx = New-P158GateCtx
             $ctx.TeamsPlatStr = 'ChromeOS'
             $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $false; $ctx.TeamsUsesMobile = $false
@@ -34513,9 +34516,12 @@ Describe 'BF-057 -- every Teams signal reaches the zero-Teams gates (090/091), a
             }
         }
 
-        It 'Suppresses for a Chrome-OS-only Teams user, who sets NO TeamsUses* boolean (BF-060)' {
-            # UserContext.psm1:258 -- 'Used Chrome OS' reaches TeamsPlatStr and nothing else,
-            # which is why the term reads the platform STRING rather than more booleans.
+        It 'Suppresses on a platform string that sets no TeamsUses* boolean (BF-060 class)' {
+            # 'Used Chrome OS' used to reach TeamsPlatStr and nothing else, which is why the term
+            # reads the platform STRING rather than more booleans. BF-060 fixed that column to
+            # set TeamsUsesWeb, so the forced-$false booleans below now model the FUTURE platform
+            # column added without its boolean -- deliberate, and the only way to exercise the
+            # string term the gate keeps for exactly that class.
             $ctx = New-Bf57090Ctx
             $ctx.TeamsPlatStr = 'ChromeOS'
             $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $false; $ctx.TeamsUsesMobile = $false
@@ -34603,6 +34609,9 @@ Describe 'BF-057 -- every Teams signal reaches the zero-Teams gates (090/091), a
         }
 
         It 'Suppresses for a Chrome-OS-only user and for a meetings organizer' {
+            # Post-BF-060 a real ChromeOS user also carries TeamsUsesWeb, so the string-only
+            # shape below models the FUTURE platform column added without its boolean. Kept
+            # deliberately: it is the only test that exercises this gate's TeamsPlatStr term.
             $ctxChrome = New-Bf57091Ctx
             $ctxChrome.TeamsPlatStr = 'ChromeOS'
             @(Invoke-Scenarios -Scenarios @($script:bf57s091) -Context $ctxChrome -TenantContext $script:bf57Tenant |
@@ -34756,5 +34765,179 @@ Describe 'BF-057 -- every Teams signal reaches the zero-Teams gates (090/091), a
             @($results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }).Count |
                 Should -Be 0 -Because '145 defers to a savings-bearing TEAMS_UNBUNDLING on the same seat'
         }
+    }
+}
+
+Describe 'ChromeOS-only Teams users reach the right scenarios (BF-060)' {
+    <#
+    These are PARSE-TO-SCENARIO chain tests, deliberately not ctx-level ones. The defect BF-060
+    fixed lived in UserContext.psm1:273 -- 'Used Chrome OS' appended "ChromeOS" to TeamsPlatStr
+    while setting no TeamsUses* boolean -- so a test that simply assigned TeamsUsesWeb = $true by
+    hand would assert the fix's own premise and stay green with the fix reverted. Every context
+    below is therefore built by the real Build-UserContext from a real teamsDeviceUsage row, and
+    each assertion goes red if that one token is removed.
+
+    What the chain establishes, in the order the money flows:
+      * HasAnyActivity (UserContext.psm1:644) reads the three booleans and never TeamsPlatStr, so
+        pre-fix a Chromebook-only Teams user was indistinguishable from an account with no
+        activity at all -- reachable by 050-NoActivity's Tier-1 full-AnnualCost NO_ACTIVITY path
+        and 040-Dormant's DORMANT / AUTOMATION_ACCOUNT paths.
+      * The flag is Web and NOT Desktop, so 040's channel sentence reads "web app usage" (true
+        for both the Chromebook PWA and the Android container) while the right-sizers that gate
+        on web/mobile-only shapes (080, 081) can still see the user as a candidate.
+      * 125's platform-evidence line was computed from TeamsPlatStr but GATED on the booleans, so
+        it was suppressed for exactly the population whose only evidence it carried.
+    #>
+
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\UserContext.psm1" -Force
+
+        $script:bf060Sc050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $script:bf060Sc040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:bf060Sc080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $script:bf060Sc081 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' }
+        $script:bf060Sc125 = $script:allScenarios | Where-Object { $_.Tag -eq 'GUEST_REVIEW' }
+
+        # A real teamsDeviceUsage row: every platform column present, Chrome OS the only 'Yes'.
+        # Every workload counter is absent, so the Teams platform flags are the ONLY activity
+        # signal any scenario below can see -- which is what makes these tests discriminating.
+        function script:New-Bf060Context {
+            param([string]$Sku = 'SPE_E3', [string]$UserType = 'Member')
+            $lookups = @{
+                ActiveUser = @{ 'user@contoso.com' = [PSCustomObject]@{
+                    'User Principal Name' = 'user@contoso.com'; 'Is Deleted' = 'False'
+                }}
+                M365App = @{}; Email = @{}; Teams = @{}; OneDrive = @{}
+                SharePoint = @{}; Mailbox = @{}; EmailApp = @{}; ODUsage = @{}
+                Activations = @{}; CopilotUsage = @{}
+                TeamsDevice = @{ 'user@contoso.com' = [PSCustomObject]([ordered]@{
+                    'User Principal Name' = 'user@contoso.com'
+                    'Used Windows' = 'False'; 'Used Mac' = 'False'; 'Used Web' = 'False'
+                    'Used iOS' = 'False'; 'Used Android Phone' = 'False'
+                    'Used Chrome OS' = 'Yes'; 'Used Linux' = 'False'
+                }) }
+            }
+            $inv = @{
+                LkpUserObj = @{ 'user@contoso.com' = [PSCustomObject]@{
+                    DisplayName = 'Test User'; Department = 'IT'; UserType = $UserType; AccountEnabled = $true
+                }}
+                UserLicenseMap = @{ 'user@contoso.com' = $Sku }
+                UserDisabledPlansMap = @{}
+                LkpSignIn = @{}; SignInDataLoaded = $true
+                LkpMailboxType = @{}; LkpLitigationHold = @{}; LkpArchiveStatus = @{}
+                LkpAutoExpandingArchive = @{}; LkpForwardingTarget = @{}; LkpDeliverAndForward = @{}
+                LkpCloudPcUsageHours = @{}; LkpCloudPcDaysSinceSignIn = @{}
+                LkpCloudPcNeverSignedIn = @{}; LkpCloudPcStatus = @{}
+                HighPrivRoles = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                LkpLicAssignment = @{}
+                SkuIdToPartNumber = @{}; GroupNameCache = @{}
+            }
+            $thresholds = @{
+                ExchangeLow = 50; ExchangeHigh = 500; TeamsLow = 20; TeamsHigh = 200
+                OneDriveLow = 10; OneDriveHigh = 100; SharePointLow = 10; SharePointHigh = 100
+                InactiveSignInDays = 30
+            }
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups $lookups -SkuInventoryData $inv `
+                -EntraData @{ AdminRoles = @{}; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true } `
+                -ExoData @{ MdoCoverageByUpn = @{}; MdoPolicyDomains = @{}; MdoAllTenantSources = @{} } `
+                -SkuData $script:minimalSkuData -Thresholds $thresholds
+            # A real recent interactive sign-in, mirroring New-BaseUserContext. The sign-in
+            # lookup above is empty, which leaves LastSignIn '' -- and 050-NoActivity early
+            # returns on exactly that ("030-NeverSignedIn handles this"), so without these two
+            # lines the 050 test below would report zero NO_ACTIVITY recs for the WRONG reason
+            # and stay green with the fix reverted. Caught by mutation (a), not by review.
+            $ctx.LastSignIn = '2026-08-01'
+            $ctx.DaysSinceSignIn = 15
+            return $ctx
+        }
+    }
+
+    It 'The fixture really is a ChromeOS-only shape (non-vacuity for every test below)' {
+        # Guards the whole block: if the row shape or a column name ever drifts, the scenario
+        # assertions below would pass for the wrong reason (nothing parsed, no flags, and so no
+        # finding either) instead of failing here with the real cause named.
+        $ctx = New-Bf060Context
+        $ctx.TeamsPlatStr     | Should -Be 'ChromeOS'
+        $ctx.TeamsUsesWeb     | Should -BeTrue
+        $ctx.TeamsUsesDesktop | Should -BeFalse
+        $ctx.UsesDesktop      | Should -BeFalse
+        $ctx.UsesWeb          | Should -BeFalse
+        $ctx.TeamsTotal       | Should -Be 0
+        $ctx.EmailTotal       | Should -Be 0
+        $ctx.HasAnyActivity   | Should -BeTrue -Because 'the ChromeOS flag is the only activity signal in this fixture'
+    }
+
+    It '050-NoActivity does not book a Tier-1 full-cost NO_ACTIVITY reclaim' {
+        $ctx = New-Bf060Context
+        $ctx.IsDormant = $false
+        $results = Invoke-Scenarios -Scenarios @($script:bf060Sc050) -Context $ctx -TenantContext (New-TestTenantContext)
+        @($results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }).Count |
+            Should -Be 0 -Because 'a Chromebook user demonstrably running the Teams client has activity -- 050 would otherwise book the full annual cost of their license'
+
+        # NON-VACUITY CONTROL, and not a decorative one: the first draft of this test silently
+        # passed because 050 early-returns when LastSignIn is '' (030-NeverSignedIn owns that
+        # population), so it never reached the activity gate at all and stayed green with the
+        # BF-060 fix reverted. The same fixture with the flag forced off must produce the
+        # finding, or the assertion above proves nothing about HasAnyActivity.
+        $control = New-Bf060Context
+        $control.IsDormant = $false
+        $control.HasAnyActivity = $false
+        $control.TeamsUsesWeb = $false
+        $controlResults = Invoke-Scenarios -Scenarios @($script:bf060Sc050) -Context $control -TenantContext (New-TestTenantContext)
+        @($controlResults | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }).Count |
+            Should -Be 1 -Because 'this fixture must actually reach 050 activity gate -- otherwise the assertion above is vacuous'
+    }
+
+    It '040-Dormant routes to STALE_SIGNIN, not to DORMANT or AUTOMATION_ACCOUNT' {
+        $ctx = New-Bf060Context
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 60
+        $results = Invoke-Scenarios -Scenarios @($script:bf060Sc040) -Context $ctx -TenantContext (New-TestTenantContext)
+        @($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count |
+            Should -Be 0 -Because 'Teams client usage is interactive activity -- the full-cost dormancy reclaim does not apply'
+        @($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }).Count |
+            Should -Be 0 -Because 'a person on a Chromebook is not a service account'
+        @($results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }).Count |
+            Should -Be 1 -Because 'the sign-in-hygiene review is the correct destination for an active account with a stale interactive sign-in'
+    }
+
+    It '040-Dormant names the channel as web app usage, never desktop' {
+        $ctx = New-Bf060Context
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 60
+        $results = Invoke-Scenarios -Scenarios @($script:bf060Sc040) -Context $ctx -TenantContext (New-TestTenantContext)
+        $stale = $results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' }
+        $stale | Should -Not -BeNullOrEmpty
+        $stale.Text | Should -Match 'web app usage: Teams'
+        # The rejected option, stated as an assertion: Microsoft ships no ChromeOS Teams desktop
+        # client, so a desktop channel sentence would be false for this whole population.
+        $stale.Text | Should -Not -Match 'desktop app usage'
+    }
+
+    It '080-FrontlinePipeline can still see the user as a Frontline candidate' {
+        $ctx = New-Bf060Context
+        $ctx.M365App       = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.MailboxSizeMB = 500
+        $ctx.ODStorageMB   = 200
+        $results = Invoke-Scenarios -Scenarios @($script:bf060Sc080) -Context $ctx -TenantContext (New-TestTenantContext)
+        @($results | Where-Object { $_.Tag -like 'FRONTLINE*' }).Count |
+            Should -BeGreaterThan 0 -Because "080's web/mobile-only gate reads TeamsUsesWeb -- a Chromebook-only user is exactly the shape it exists to find"
+    }
+
+    It '081-BusinessToFrontline can still see an E1 Chromebook user as a candidate' {
+        $ctx = New-Bf060Context -Sku 'STANDARDPACK'
+        $ctx.MailboxSizeMB = 500
+        $ctx.ODStorageMB   = 100
+        $results = Invoke-Scenarios -Scenarios @($script:bf060Sc081) -Context $ctx -TenantContext (New-TestTenantContext)
+        @($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' }).Count |
+            Should -Be 1 -Because "081's web/mobile-present gate reads TeamsUsesWeb"
+    }
+
+    It '125-GuestReview renders the Teams client platform evidence it had already computed' {
+        $ctx = New-Bf060Context -UserType 'Guest'
+        $results = Invoke-Scenarios -Scenarios @($script:bf060Sc125) -Context $ctx -TenantContext (New-TestTenantContext)
+        $rec = $results | Where-Object { $_.Tag -eq 'GUEST_REVIEW' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Teams client platforms: ChromeOS' -Because 'the line was computed from TeamsPlatStr but gated on the booleans, so it was suppressed for the only population it described'
     }
 }

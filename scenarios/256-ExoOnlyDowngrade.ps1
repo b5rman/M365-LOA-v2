@@ -157,7 +157,7 @@
         # the finding -- it FAILS TO SUPPRESS, and a Teams user is offered a plan that drops
         # Teams entirely. Two verified holes, both now covered:
         #  - TeamsUsesDesktop/Web/Mobile come from the teamsDeviceUsage report
-        #    (UserContext.psm1:249-265), a DIFFERENT report from the teamsActivity counters
+        #    (UserContext.psm1:249-280), a DIFFERENT report from the teamsActivity counters
         #    TeamsTotal sums. A Teams lurker (reads channels, posts nothing, joins no meeting)
         #    has device flags true and TeamsTotal 0 -- real client usage, invisible here.
         #  - TeamsMeetingsOrganized is NOT one of TeamsTotal's four summands
@@ -166,21 +166,20 @@
         #
         # PR #158 (cubic round 3) -- a THIRD hole in the same gate, and the reason the term
         # below reads the platform STRING rather than more booleans: TeamsPlatStr is the union
-        # of every platform column the teamsDeviceUsage report carries, and ChromeOS is the one
-        # platform that adds itself to that string while setting NO TeamsUses* boolean
-        # (UserContext.psm1:258 -- Windows/Mac/Linux set Desktop, Web sets Web, iOS/Android set
-        # Mobile, Chrome OS sets none). So a Chrome-OS-only Teams user arrives here with all
-        # three flags $false and is offered a plan that drops the Teams client they demonstrably
-        # use. Gating on the string closes that instance for every platform UserContext parses,
-        # without depending on which boolean each column maps to. (Not future-proof against a
-        # NEW report column -- UserContext.psm1:252-259 hard-codes the seven platform columns,
-        # so an eighth would need wiring there before it could reach TeamsPlatStr or any flag;
-        # cubic #158 round 4.)
+        # of every platform column the teamsDeviceUsage report carries, and ChromeOS was the one
+        # platform that added itself to that string while setting NO TeamsUses* boolean. So a
+        # Chrome-OS-only Teams user arrived here with all three flags $false and was offered a
+        # plan that drops the Teams client they demonstrably use.
         #
-        # The root-cause question -- should 'Used Chrome OS' set TeamsUsesDesktop the way
-        # 'Used Linux' does? -- is deliberately NOT decided here. That flag is rendered text in
-        # 040/081/145 among others, so flipping it would move customer-facing wording well
-        # outside this scenario. Filed as tracker item BF-060.
+        # BF-060 has since fixed the root cause: 'Used Chrome OS' now sets TeamsUsesWeb
+        # (UserContext.psm1:273 -- Web and NOT Desktop, because Microsoft ships no ChromeOS
+        # Teams desktop client, so a Desktop flag would render false sentences in 040/145 and
+        # move money through 190's E3->BP desktop gate). All seven platform columns therefore
+        # set a boolean today.
+        #
+        # The TeamsPlatStr term below is KEPT and stays LOAD-BEARING: it is the structural guard
+        # for any FUTURE platform column added to UserContext.psm1:253-274 without its boolean --
+        # exactly the defect BF-060 was. Do not read it as dead code and do not remove it.
         if ($ctx.TeamsTotal -gt 0 -or $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or
             $ctx.SPTotal -gt 0 -or $ctx.ODTotal -gt 0 -or
             $ctx.TeamsUsesDesktop -or $ctx.TeamsUsesWeb -or $ctx.TeamsUsesMobile -or
@@ -207,7 +206,7 @@
         #
         # BF-109 -- the check reads the REPORT-level token, not the per-user one. PR #158
         # shipped it as `@($ctx.MissingDataSources) -contains 'TeamsDeviceUsage'`, but
-        # UserContext.psm1:278 stamps that token whenever THIS USER has no teamsDeviceUsage
+        # UserContext.psm1:293 stamps that token whenever THIS USER has no teamsDeviceUsage
         # row -- 2,071 of 3,420 rows carried it on the 20260814 reference run. A user with no
         # Teams activity legitimately has no device row, so per-user absence on a LOADED
         # report is a measured zero (the quiet-tenant convention this repo applies to every

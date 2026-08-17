@@ -96,7 +96,7 @@
         # with no Exchange Online mailbox cannot carry an M365 hold or cloud archive at all,
         # so the question below is CLOSED for it rather than genuinely unanswered.
         #
-        # Task reviewer note (verified against UserContext.psm1:349-350): under the CURRENT
+        # Task reviewer note (verified against UserContext.psm1:364-365): under the CURRENT
         # classifier this branch cannot actually go true for 130's own population, and that is
         # expected, not a bug. 130 requires $ctx.EmailTotal -ne 0 to fire at all (see the
         # EmailTotal -eq 0 guard above); UserContext.psm1 sets
