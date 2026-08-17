@@ -317,17 +317,22 @@
         # reader cannot account for is its own defect, so the precaution flag below makes the
         # card state the basis.
         $mdoNettedAsPrecaution = $false
-        # PR #158 (cubic finding 7, LATENT today): the precautionary netting protects the
-        # figure only while ATP_ENTERPRISE has a price row. With none, Get-SkuMonthlyPrice
-        # returns 0, the netting adds nothing, and the rec books the FULL un-netted delta --
-        # the exact overstatement BF-022b existed to remove, silently reinstated by a missing
-        # CSV row. Reachable only on a Plan-2-routed rec, since the BF-022d block near the end
-        # of this scriptblock already zeroes the Plan-1-routed unverified case for its own
-        # reasons. Scope is deliberately the PRECAUTIONARY state named by the finding; the
-        # sibling state (a MEASURED MdoCoverageNonBuiltIn whose replacement is likewise
-        # unpriceable) has the same shape and is NOT covered here -- flagged rather than
-        # widened, because it is a different premise and equally unreachable today.
+        # PR #158 (cubic finding 7 + its round-2 sibling, LATENT today): the MDO netting
+        # protects the figure only while ATP_ENTERPRISE has a price row. With none,
+        # Get-SkuMonthlyPrice returns 0, the netting adds nothing, and the rec books the FULL
+        # un-netted delta -- the exact overstatement BF-022b existed to remove, silently
+        # reinstated by a missing CSV row.
+        #
+        # The guard covers BOTH bases the netting branch runs on, because the wrong is the same
+        # on each: never book a figure computed from a price we do not have, however the
+        # dependency was established. A MEASURED MdoCoverageNonBuiltIn is if anything the worse
+        # half -- the replacement cost is then a CONFIRMED obligation, not a precaution, and it
+        # is reachable on a Plan-1-routed rec too, where the BF-022d block near the end of this
+        # scriptblock (which only fires on an UNVERIFIED run) never gets the chance to zero
+        # anything. Only the DISCLOSURE is basis-aware: the reader must be told which fact the
+        # missing price applies to, and a measured reading must not be narrated as unverified.
         $mdoUnpricedNoSaving = $false
+        $mdoUnpricedMeasured = $false
         if ($bundlesEntraP1 -or $bundlesEntraP2 -or $bundlesMdo) {
             $depParts = [System.Collections.Generic.List[string]]::new()
             if (($bundlesEntraP1 -or $bundlesEntraP2) -and $ctx.CaPolicies -and $ctx.CaPolicies -ne '') {
@@ -346,9 +351,12 @@
                 # already implies -not $exoVerified) so a future edit to the gate cannot
                 # silently repurpose the sentence.
                 $mdoNettedAsPrecaution = ($mdoPrice256 -gt 0) -and (-not $ctx.MdoCoverageNonBuiltIn) -and (-not $exoVerified)
-                # Same three flags, priced the other way round: the precaution was REQUIRED
-                # and could not be applied, so no figure here is defensible.
-                $mdoUnpricedNoSaving = ($mdoPrice256 -le 0) -and (-not $ctx.MdoCoverageNonBuiltIn) -and (-not $exoVerified)
+                # Priced the other way round, and on the BRANCH ALONE: whichever basis brought
+                # execution here, the netting was required and could not be applied, so no
+                # figure is defensible. The basis is recorded separately because it selects the
+                # wording only -- never the outcome.
+                $mdoUnpricedNoSaving = ($mdoPrice256 -le 0)
+                $mdoUnpricedMeasured = [bool]$ctx.MdoCoverageNonBuiltIn
             }
             if ($compAddon -gt 0) {
                 $complianceNote = " Note: $(Resolve-SkuFriendlyName $userSuite) also bundles identity and security add-ons ($($depParts -join ' and ')) not included in a standalone Exchange plan; that cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of any savings estimate."
@@ -369,13 +377,21 @@
         $mdoPrecautionNote = if ($mdoNettedAsPrecaution) {
             " Defender for Office 365 coverage could not be verified this run (Exchange Online mailbox data is not available for this account), so its replacement cost has been netted out of the figure as a precaution."
         } else { "" }
-        # PR #158 (finding 7): its mutually exclusive twin -- same disclosure duty, opposite
-        # outcome. Names the unpriced partnumber (BF-050 convention: an unpriceable subject
-        # means Savings=0 + Review, naming the SKU so the gap is actionable rather than
-        # invisible). Own capitalised sentence, same bullet-splitter reason as the note above.
-        $mdoUnpricedNote = if ($mdoUnpricedNoSaving) {
+        # PR #158 (finding 7, widened in round 2): the mutually exclusive twin of the note
+        # above -- same disclosure duty, opposite outcome. Names the unpriced partnumber
+        # (BF-050 convention: an unpriceable subject means Savings=0 + Review, naming the SKU
+        # so the gap is actionable rather than invisible). TWO wordings because the two bases
+        # are two different facts: on the measured one the coverage was actually read, so the
+        # sentence STATES it and must not borrow the precaution note's "could not be verified"
+        # claim about something this run established. Own capitalised sentence either way,
+        # same bullet-splitter reason as the note above.
+        $mdoUnpricedNote = if (-not $mdoUnpricedNoSaving) {
+            ""
+        } elseif ($mdoUnpricedMeasured) {
+            " This user is in Defender for Office 365 policy scope, and no list price is on file for the standalone replacement (ATP_ENTERPRISE), so its cost could not be netted out and no saving is booked here."
+        } else {
             " Defender for Office 365 coverage could not be verified this run (Exchange Online mailbox data is not available for this account) and no list price is on file for the standalone replacement (ATP_ENTERPRISE), so its cost could not be netted out and no saving is booked here."
-        } else { "" }
+        }
 
         # Batch 2 (co-held disclosure): a standalone Exchange plan provides no Teams service
         # plan -- a co-held standalone Teams-dependent add-on would lose its required base.

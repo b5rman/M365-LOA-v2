@@ -33766,4 +33766,60 @@ Describe '256-ExoOnlyDowngrade -- unmeasured Teams clients and an unpriceable MD
             $r[0].Text | Should -Not -Match 'ATP_ENTERPRISE'
         }
     }
+
+    Context 'Finding 7, round 2 -- the SAME unpriceable netting on the MEASURED basis' {
+        It 'Books no saving, names the unpriced SKU, and states the measured policy-scope fact' {
+            # Sibling of the case above on the OTHER basis the netting branch runs on: Exchange
+            # Online IS verified (New-TestTenantContext carries no ExoConnected key ->
+            # Test-ExoDataVerified back-compat $true) and MdoCoverageNonBuiltIn was genuinely
+            # read as $true, so the dependency is a CONFIRMED fact rather than a precaution.
+            # Plan 1 routing (the fixture's own 1000 MB mailbox) is deliberate and is the
+            # difference from the precautionary case: on a verified run the BF-022d block never
+            # fires at all, so nothing else in this scriptblock can zero the figure and the
+            # assertion isolates THIS leg.
+            $ctx = New-P158GateCtx
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $tenant = New-TestTenantContext
+            $prices = $script:minimalSkuData.MonthlyPrices
+            $prices.ContainsKey('ATP_ENTERPRISE') | Should -BeTrue -Because 'a missing row would make this test vacuous'
+            $saved = $prices['ATP_ENTERPRISE']
+            try {
+                $prices.Remove('ATP_ENTERPRISE')
+                (Get-SkuMonthlyPrice 'ATP_ENTERPRISE') | Should -Be 0 -Because 'the removal must actually reach Get-SkuMonthlyPrice'
+                $r = @(Invoke-Scenarios -Scenarios @($script:p158b256) -Context $ctx -TenantContext $tenant |
+                       Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+                $r.Count | Should -Be 1 -Because 'the finding stays visible; only the money changes'
+                $r[0].Savings | Should -Be 0 -Because 'a required netting that could not be priced leaves the un-netted delta, which is exactly the overstatement BF-022b removed'
+                $r[0].Confidence | Should -Be 'Review'
+                $r[0].Text | Should -Match 'ATP_ENTERPRISE' -Because 'BF-050 convention: name the unpriced SKU so the gap is actionable'
+                $r[0].Text | Should -Match 'no saving is booked'
+                $r[0].Text | Should -Match 'in Defender for Office 365 policy scope' -Because 'a measured dependency is STATED, not hedged'
+                # ...and it must not borrow the unverified basis's wording about a fact this
+                # run actually read, nor claim a netting that moved no money.
+                $r[0].Text | Should -Not -Match 'could not be verified this run'
+                $r[0].Text | Should -Not -Match 'netted out of the figure as a precaution'
+            }
+            finally {
+                $prices['ATP_ENTERPRISE'] = $saved
+            }
+            (Get-SkuMonthlyPrice 'ATP_ENTERPRISE') | Should -Be $saved -Because 'the shared price table must be left exactly as found'
+        }
+
+        It 'REGRESSION: with ATP_ENTERPRISE priced, the same fixture books the netted Plan 1 figure' {
+            # Minimal-difference partner -- identical fixture, price present.
+            $ctx = New-P158GateCtx
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $r = @(Invoke-Scenarios -Scenarios @($script:p158b256) -Context $ctx -TenantContext (New-TestTenantContext) |
+                   Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $expected = [math]::Round((($script:minimalSkuData.MonthlyPrices['SPE_E3']) -
+                                       ($script:minimalSkuData.MonthlyPrices['EXCHANGESTANDARD']) -
+                                       ($script:minimalSkuData.MonthlyPrices['ATP_ENTERPRISE'])) * 12, 2)
+            $expected | Should -BeGreaterThan 0 -Because 'a non-positive expectation would let the else arm pass this assertion'
+            $r[0].Savings | Should -Be $expected
+            $r[0].Confidence | Should -Be 'Medium'
+            $r[0].Text | Should -Not -Match 'ATP_ENTERPRISE'
+            $r[0].Text | Should -Not -Match 'netted out of the figure as a precaution' -Because 'a measured dependency is not a precaution'
+        }
+    }
 }
