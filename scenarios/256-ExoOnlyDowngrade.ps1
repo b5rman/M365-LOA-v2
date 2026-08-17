@@ -76,6 +76,27 @@
             $acHasSavings = @($priorResults['AUDIO_CONF_SHELFWARE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0
             if ($acHasSavings) { return $null }
         }
+        # BF-021: 081-BusinessToFrontline (Priority 81) proposes an F3/F1 replacement for the
+        # SAME seat this scenario would swap to a standalone Exchange plan -- two different
+        # replacement SKUs whose targets even disagree about Teams (F3 bundles it, a standalone
+        # Exchange plan has none), and both recs are Tier 2 so OutputWriter SUMS them. This tag
+        # was never added when 081 arrived in PR #111.
+        #
+        # The overlap is narrow BY CONSTRUCTION -- 081 needs web/mobile or Teams-device signals
+        # while this scenario excludes UsesWeb/UsesMobile, so TeamsUsesWeb/TeamsUsesMobile was
+        # the only way through, and the gate fix below closes even that. The deference stays as
+        # belt-and-braces against future gate drift: it costs nothing and the failure mode it
+        # prevents is double-booked euros.
+        #
+        # SAVINGS-AWARE, mirroring the TEAMS_UNBUNDLING idiom directly above (and
+        # 090-TeamsUnbundling.ps1:40-42 / 190-Arbitrage.ps1:56-57 for this exact tag): 081 also
+        # emits Review/Savings=0 cards when it is BLOCKED (archive, hold, oversize mailbox,
+        # price inversion, EXO unverified). Those are hedges, not claims on the seat, and must
+        # not suppress a still-valid downgrade (PR #142 rule).
+        if ($priorResults.ContainsKey('FRONTLINE_DOWNGRADE')) {
+            $fdHasSavings = @($priorResults['FRONTLINE_DOWNGRADE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0
+            if ($fdHasSavings) { return $null }
+        }
 
         # Suite gate -- E1/E3/E5/Business Basic/Standard/Premium families. F-series
         # deliberately excluded (already has its own cheaper bundled Exchange Kiosk tier).
@@ -131,8 +152,27 @@
         # zero-email user whose only signal is Office web/mobile app usage (found 2026-07-05),
         # and a standalone Exchange plan would drop the very workload (Office web apps) such
         # a user actually relies on.
+        #
+        # BF-021: this is a SUPPRESSION gate, so a signal it cannot see does not merely weaken
+        # the finding -- it FAILS TO SUPPRESS, and a Teams user is offered a plan that drops
+        # Teams entirely. Two verified holes, both now covered:
+        #  - TeamsUsesDesktop/Web/Mobile come from the teamsDeviceUsage report
+        #    (UserContext.psm1:249-265), a DIFFERENT report from the teamsActivity counters
+        #    TeamsTotal sums. A Teams lurker (reads channels, posts nothing, joins no meeting)
+        #    has device flags true and TeamsTotal 0 -- real client usage, invisible here.
+        #  - TeamsMeetingsOrganized is NOT one of TeamsTotal's four summands
+        #    (UserContext.psm1:193 = chat + private chat + calls + meetings ATTENDED), so a
+        #    user whose only Teams footprint is organizing meetings read as zero.
+        # RC2 note: a failed teamsDeviceUsage download leaves all three flags $false, so the
+        # gate simply reverts to its pre-BF-021 behaviour -- never a new false suppression, and
+        # never a new claim on unmeasured data. teamsDeviceUsage is deliberately NOT one of the
+        # four core reports behind the 'ActivityData' token (Helpers.psm1
+        # Get-AvailableDataTokens), so this scenario's DependsOn cannot be tightened to cover
+        # it; money-safe either way, since every path here only ever SUPPRESSES.
         if ($ctx.TeamsTotal -gt 0 -or $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or
-            $ctx.SPTotal -gt 0 -or $ctx.ODTotal -gt 0) { return $null }
+            $ctx.SPTotal -gt 0 -or $ctx.ODTotal -gt 0 -or
+            $ctx.TeamsUsesDesktop -or $ctx.TeamsUsesWeb -or $ctx.TeamsUsesMobile -or
+            $ctx.TeamsMeetingsOrganized -gt 0) { return $null }
         if ($ctx.EmailTotal -le 0) { return $null }
 
         # Activations-based confidence demotion (mirrors 080-FrontlinePipeline's pattern):
@@ -166,7 +206,24 @@
         # archive surfaced only via ArchiveStatus=='Active', silently recommending Plan 1 for a
         # mailbox whose archive would be stripped by the downgrade.
         if ($ctx.HasArchiveMailbox -or ($ctx.ArchiveStatus -eq 'Active')) { [void]$plan2Why.Add("an active archive mailbox") }
-        if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -ge 50000) { [void]$plan2Why.Add("a mailbox at or above the 50 GB Plan 1 limit") }
+        # BF-029: the 50000 MB trigger is DELIBERATELY below Exchange Online Plan 1's real
+        # 51200 MB (50 GB) ceiling -- a mailbox that close to the wall should not be routed
+        # onto a plan it is about to outgrow. But 50000 MB is 48.83 GB, so for the whole
+        # 50000-51199 band the old single phrase asserted the mailbox was AT a limit it is
+        # still below. Only the verb was wrong: split it the way
+        # 130-LegacyServiceAccount.ps1:126 already does for the same quota
+        # ("exceeds"/"approaches"). Deliberately NOT routed through Get-MailboxQuotaGB -- that
+        # helper answers "what is this USER's mailbox ceiling" from their SkuList (MAXing over
+        # the Business-family 100 GB overrides), a different question from "what does the
+        # Exchange Online Plan 1 target cap at".
+        if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -ge 50000) {
+            $mbxLimitPhrase = if ($ctx.MailboxSizeMB -ge 51200) {
+                "a mailbox at or above the 50 GB Plan 1 limit"
+            } else {
+                "a mailbox approaching the 50 GB Plan 1 limit"
+            }
+            [void]$plan2Why.Add($mbxLimitPhrase)
+        }
         $needsPlan2 = ($plan2Why.Count -gt 0)
         $targetSku = if ($needsPlan2) { 'EXCHANGEENTERPRISE' } else { 'EXCHANGESTANDARD' }
         $routingNote = if ($needsPlan2) { " Plan 2 is the suggested target because the user has $($plan2Why -join ' and ') -- Exchange Online Plan 1 supports neither holds nor archiving and caps at 50 GB." } else { "" }
@@ -228,6 +285,49 @@
         # unpriced held SKU (e.g. the HUB-channel M3 spelling, no CSP row yet) must omit
         # the parenthetical, never render a factually false "(EUR 0.00/mo)".
         $suitePriceLabel = if ($currentPrice -gt 0) { " ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo)" } else { "" }
+
+        # BF-020 (this scenario's site of the class fixed for 255/265 in a8f6d59): Windows 365
+        # Enterprise (Cloud PC) requires Intune + Entra ID P1 + Windows 10/11 Enterprise
+        # (150-CloudPcUtilization.ps1:52-71). A standalone Exchange Online plan includes NONE
+        # of them, so where the held suite is what supplies the prerequisites this swap does
+        # not merely cost features -- it breaks the Cloud PC assignment, and the delta is not
+        # recoverable spend at all (OutputWriter SUMS every fired Tier-2 rec's Savings).
+        #
+        # Deliberately NOT a blanket `if ($ctx.HasCpcEnterprise) { return $null }`: Office 365
+        # E1 (STANDARDPACK), Office 365 E3/E5 (ENTERPRISEPACK/ENTERPRISEPREMIUM) and the
+        # Business Basic/Standard family bundle neither prerequisite, so a Cloud PC holder on
+        # any of them necessarily sources both from some other SKU this downgrade never
+        # touches -- blocking them would silently delete a valid finding for much of the
+        # trigger set. Test-SkuBundlesCpcPrereq (Helpers, shared with 255/265) answers exactly
+        # "does the HELD suite supply them itself", held-first with a canonical fallback and
+        # failing CLOSED on an unknown spelling.
+        #
+        # Placed AFTER the deference block and after $netAnnualSave/$suitePriceLabel/$actNote
+        # so the conditional figure quoted below is the real netted delta, and so a seat
+        # already claimed by another right-sizer collects no noise card about a downgrade
+        # nobody proposed.
+        #
+        # A card, never a silent `return $null`: for this population most other scenarios have
+        # already returned null, so a silent drop can leave the row with NO assessment (the
+        # BF-026 failure class). Shape follows 215-WindowsLicenseWaste.ps1:43-66 and 255's own
+        # BF-020 card -- Review + Savings=0 with the conditional figure retained in prose.
+        #
+        # ctx.HasCpcEnterprise is a MEASURED licence fact (UserContext.psm1 via
+        # Test-CpcEnterpriseSku), so this card STATES the determination rather than hedging it.
+        if ($ctx.HasCpcEnterprise -and (Test-SkuBundlesCpcPrereq -Sku $userSuite -SkuData $tenant.SkuData)) {
+            $cpcSuiteName = Resolve-SkuFriendlyName $userSuite
+            $cpcFigureNote = if ($netAnnualSave -gt 0) {
+                " If the Cloud PC dependency is ruled out, the change could free approximately $([char]0x20AC)$($netAnnualSave.ToString('N2'))/yr."
+            } else { "" }
+            $cpcRec = [Recommendation]::new()
+            $cpcRec.Tag = 'EXO_ONLY_DOWNGRADE'
+            $cpcRec.Text = "Holds $cpcSuiteName$suitePriceLabel but shows activity in email only$actNote. This account also holds Windows 365 Enterprise (Cloud PC), and $cpcSuiteName supplies its Microsoft Intune and Entra ID P1 prerequisites, which a standalone Exchange Online plan does not include -- acting on this downgrade would break the Cloud PC assignment. Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately.$cpcFigureNote"
+            $cpcRec.Savings = 0
+            $cpcRec.Confidence = 'Review'
+            $cpcRec.Tier = 2
+            return $cpcRec
+        }
+
         $rec = [Recommendation]::new()
         $rec.Tag = 'EXO_ONLY_DOWNGRADE'
 

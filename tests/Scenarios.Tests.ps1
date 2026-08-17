@@ -32995,3 +32995,197 @@ Describe 'BF-020 -- E3 and F3 downgrades never quote a saving that breaks a Clou
         }
     }
 }
+
+# ============================================================
+# 256-ExoOnlyDowngrade -- three tracker items in one file
+#
+# BF-029 -- the Plan 2 routing note asserted "a mailbox at or above the 50 GB Plan 1 limit"
+#           from a 50000 MB trigger. 50000 MB is 48.83 GB: for the whole 50000-51199 band the
+#           sentence was simply false. The THRESHOLD is deliberate (catch a nearly-full
+#           mailbox before it hits the real 51200 MB wall) -- only the verb is wrong, so the
+#           fix is 130-LegacyServiceAccount.ps1:126's house split ("exceeds"/"approaches").
+#
+# BF-021 -- the email-only gate is a SUPPRESSION gate, so a missing signal fails to suppress
+#           and offers a Teams user a standalone Exchange plan that drops Teams. Two verified
+#           holes: TeamsUses{Desktop,Web,Mobile} come from the teamsDeviceUsage report
+#           (UserContext.psm1:249-265), a DIFFERENT report from TeamsTotal's teamsActivity --
+#           a Teams lurker reads TeamsTotal 0 with device flags true -- and TeamsTotal itself
+#           has only four summands (UserContext.psm1:193), excluding TeamsMeetingsOrganized.
+#           Same PR also adds the savings-aware FRONTLINE_DOWNGRADE deference 081 never got.
+#
+# BF-020 (256 site) -- the Cloud PC guard shipped for 255/265 in a8f6d59. A standalone
+#           Exchange plan carries no Intune and no Entra ID P1, so an E3/E5/Business-Premium
+#           Cloud PC holder loses the prerequisites this suite was supplying. Blocked via the
+#           shared Test-SkuBundlesCpcPrereq so the O365-family holders (ENTERPRISEPACK,
+#           STANDARDPACK, Business Basic/Standard) -- which bundle neither and therefore
+#           source them elsewhere -- keep their valid finding.
+# ============================================================
+Describe '256-ExoOnlyDowngrade -- BF-029 mailbox-size wording, BF-021 Teams gate, BF-020 Cloud PC' {
+    BeforeAll {
+        $script:b256Tenant = New-TestTenantContext
+        $script:b256 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }
+        $script:b256 | Should -Not -BeNullOrEmpty
+
+        # The file's own qualifying shape (copied from New-T6DowngradeCtx, :19069): genuinely
+        # email-only, no hold/archive, small measured mailbox -- books a real delta today.
+        function script:New-B256Ctx {
+            param([string]$Sku = 'STANDARDPACK')
+            $c = New-BaseUserContext
+            $c.SkuList = @($Sku)
+            $c.ActiveUser = 'row'
+            $c.TeamsTotal = 0; $c.UsesDesktop = $false; $c.UsesWeb = $false; $c.UsesMobile = $false
+            $c.SPTotal = 0; $c.ODTotal = 0
+            $c.EmailTotal = 20; $c.HasAnyActivity = $true
+            $c.HasArchiveMailbox = $false; $c.IsLitigationHold = $false; $c.ArchiveStatus = 'None'
+            $c.MailboxSizeMB = 1000
+            return $c
+        }
+
+        # Priors are produced BY the engine, so a prior is seeded with a stub scenario at a
+        # lower Priority than the scenario under test (New-PriorStub idiom, :4800).
+        function script:New-B256PriorStub {
+            param([string]$Tag, [decimal]$Savings, [int]$Priority)
+            @{
+                Tag = $Tag; Category = 'Prior Stub'; Tier = 2; Confidence = 'Medium'; Priority = $Priority
+                DependsOn = @()
+                Evaluate = {
+                    param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+                    $r = [Recommendation]::new()
+                    $r.Tag = $Tag; $r.Text = 'prior stub'; $r.Savings = $Savings
+                    $r.Tier = 2; $r.Confidence = 'Medium'; $r.Priority = $Priority
+                    return $r
+                }.GetNewClosure()
+            }
+        }
+    }
+
+    Context 'BF-029 -- the Plan 2 routing note never claims a mailbox is at a limit it is below' {
+        It 'A 50500 MB mailbox (49.3 GB) reads "approaching", never "at or above"' {
+            # The whole 50000-51199 band: over this scenario's deliberate early-warning
+            # trigger, under Exchange Online Plan 1's real 51200 MB ceiling.
+            $ctx = New-B256Ctx
+            $ctx.MailboxSizeMB = 50500
+            $r = @(Invoke-Scenarios -Scenarios @($script:b256) -Context $ctx -TenantContext $script:b256Tenant |
+                   Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -Match 'a mailbox approaching the 50 GB Plan 1 limit'
+            $r[0].Text | Should -Not -Match 'a mailbox at or above the 50 GB Plan 1 limit'
+            # The 50000 trigger itself is deliberate and must survive the wording fix: the
+            # mailbox still routes to Plan 2, and the (true) tail sentence is untouched.
+            $r[0].Text | Should -BeLike '*Exchange Online (Plan 2)*'
+            $r[0].Text | Should -Match 'Exchange Online Plan 1 supports neither holds nor archiving and caps at 50 GB'
+        }
+
+        It 'A 51500 MB mailbox (50.3 GB) keeps "at or above"' {
+            $ctx = New-B256Ctx
+            $ctx.MailboxSizeMB = 51500
+            $r = @(Invoke-Scenarios -Scenarios @($script:b256) -Context $ctx -TenantContext $script:b256Tenant |
+                   Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -Match 'a mailbox at or above the 50 GB Plan 1 limit'
+            $r[0].Text | Should -Not -Match 'approaching the 50 GB Plan 1 limit'
+        }
+
+        It 'BOUNDARY: exactly 51200 MB (50.0 GB) is "at or above", not "approaching"' {
+            $ctx = New-B256Ctx
+            $ctx.MailboxSizeMB = 51200
+            $r = @(Invoke-Scenarios -Scenarios @($script:b256) -Context $ctx -TenantContext $script:b256Tenant |
+                   Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -Match 'a mailbox at or above the 50 GB Plan 1 limit'
+            $r[0].Text | Should -Not -Match 'approaching the 50 GB Plan 1 limit'
+        }
+    }
+
+    Context 'BF-021 -- the email-only gate sees every Teams signal' {
+        It 'Does not fire when a Teams CLIENT was used but teamsActivity counted nothing (the lurker)' {
+            # TeamsUses* come from teamsDeviceUsage, a different report from TeamsTotal's
+            # teamsActivity: reading channels without posting leaves TeamsTotal at 0 while the
+            # device flags are true. Offering that user a standalone Exchange plan drops Teams.
+            foreach ($flag in @('TeamsUsesDesktop', 'TeamsUsesWeb', 'TeamsUsesMobile')) {
+                $ctx = New-B256Ctx
+                $ctx.$flag = $true
+                $r = @(Invoke-Scenarios -Scenarios @($script:b256) -Context $ctx -TenantContext $script:b256Tenant |
+                       Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+                $r.Count | Should -Be 0 -Because "$flag is real Teams client usage"
+            }
+        }
+
+        It 'Does not fire when the user organized Teams meetings (TeamsTotal excludes that counter)' {
+            $ctx = New-B256Ctx
+            $ctx.TeamsMeetingsOrganized = 3
+            $r = @(Invoke-Scenarios -Scenarios @($script:b256) -Context $ctx -TenantContext $script:b256Tenant |
+                   Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 0 -Because 'TeamsTotal has only four summands (UserContext.psm1:193)'
+        }
+
+        It 'REGRESSION: with every Teams signal at zero/false the finding still fires with real savings' {
+            $ctx = New-B256Ctx
+            $r = @(Invoke-Scenarios -Scenarios @($script:b256) -Context $ctx -TenantContext $script:b256Tenant |
+                   Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1 -Because 'the widened gate must not suppress a genuinely email-only user'
+            $r[0].Savings | Should -BeGreaterThan 0
+        }
+
+        It 'Defers to 081-BusinessToFrontline when FRONTLINE_DOWNGRADE booked real savings' {
+            $ctx = New-B256Ctx
+            $stub = New-B256PriorStub -Tag 'FRONTLINE_DOWNGRADE' -Savings 100 -Priority 81
+            $results = Invoke-Scenarios -Scenarios @($stub, $script:b256) -Context $ctx -TenantContext $script:b256Tenant
+            @($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' }).Count | Should -Be 1 -Because 'the prior must fire for this test to prove anything'
+            @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0 -Because 'one seat cannot fund both an F3 swap and a standalone Exchange swap'
+        }
+
+        It 'Still fires when the prior FRONTLINE_DOWNGRADE booked nothing (a hedge is not a claim)' {
+            # 081 emits Savings=0 blocked/hedged cards at four sites; a blocked route must not
+            # suppress a live alternative (PR #142 rule).
+            $ctx = New-B256Ctx
+            $stub = New-B256PriorStub -Tag 'FRONTLINE_DOWNGRADE' -Savings 0 -Priority 81
+            $results = Invoke-Scenarios -Scenarios @($stub, $script:b256) -Context $ctx -TenantContext $script:b256Tenant
+            $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+        }
+    }
+
+    Context 'BF-020 (256 site) -- a downgrade that strips the Cloud PC prerequisites books no savings' {
+        It 'A Microsoft 365 E3 Cloud PC holder gets a savings-0 Review card naming the broken prerequisites' {
+            $ctx = New-B256Ctx -Sku 'SPE_E3'
+            $ctx.HasCpcEnterprise = $true
+            $r = @(Invoke-Scenarios -Scenarios @($script:b256) -Context $ctx -TenantContext $script:b256Tenant |
+                   Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1 -Because 'a silent drop leaves this row with no assessment at all (BF-026 class)'
+            $r[0].Savings | Should -Be 0 -Because 'OutputWriter sums Tier-2 savings; a delta that breaks the Cloud PC is not recoverable spend'
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Tier | Should -Be 2
+            $r[0].Text | Should -Match 'Cloud PC'
+            $r[0].Text | Should -Match 'Entra ID P1'
+            $r[0].Text | Should -Match 'Microsoft Intune'
+            $r[0].Text | Should -Match 'If the Cloud PC dependency is ruled out' -Because '215''s shape keeps the conditional figure visible in prose'
+        }
+
+        It 'An Office 365 E1 Cloud PC holder is NOT blocked -- STANDARDPACK bundles neither prerequisite' {
+            # Pins the family split. STANDARDPACK's suiteIncludes carries no INTUNE_A and no
+            # AAD_PREMIUM, so this account sources the Cloud PC prerequisites from some other
+            # SKU the downgrade never touches; a blanket HasCpcEnterprise block would delete
+            # a valid finding.
+            $ctx = New-B256Ctx -Sku 'STANDARDPACK'
+            $ctx.HasCpcEnterprise = $true
+            $r = @(Invoke-Scenarios -Scenarios @($script:b256) -Context $ctx -TenantContext $script:b256Tenant |
+                   Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+            $r[0].Text | Should -Not -Match 'Cloud PC'
+        }
+
+        It 'REGRESSION pair: the same E3 fixture WITHOUT a Cloud PC still books the full delta' {
+            # Minimal-difference partner of the first case -- identical fixture, HasCpcEnterprise
+            # flipped -- so the pair proves the guard, not the fixture.
+            $ctx = New-B256Ctx -Sku 'SPE_E3'
+            $r = @(Invoke-Scenarios -Scenarios @($script:b256) -Context $ctx -TenantContext $script:b256Tenant |
+                   Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2))
+            $r[0].Text | Should -Not -Match 'Cloud PC'
+        }
+    }
+}
