@@ -171,9 +171,11 @@
         # (UserContext.psm1:258 -- Windows/Mac/Linux set Desktop, Web sets Web, iOS/Android set
         # Mobile, Chrome OS sets none). So a Chrome-OS-only Teams user arrives here with all
         # three flags $false and is offered a plan that drops the Teams client they demonstrably
-        # use. Gating on the string closes that instance AND future-proofs the gate: a new
-        # platform column would land in TeamsPlatStr on day one, whether or not anyone remembers
-        # to wire it to a boolean.
+        # use. Gating on the string closes that instance for every platform UserContext parses,
+        # without depending on which boolean each column maps to. (Not future-proof against a
+        # NEW report column -- UserContext.psm1:252-259 hard-codes the seven platform columns,
+        # so an eighth would need wiring there before it could reach TeamsPlatStr or any flag;
+        # cubic #158 round 4.)
         #
         # The root-cause question -- should 'Used Chrome OS' set TeamsUsesDesktop the way
         # 'Used Linux' does? -- is deliberately NOT decided here. That flag is rendered text in
