@@ -111,6 +111,49 @@
 
         if ($annualSave -le 0) { return $null }
 
+        # BF-020: Windows 365 Enterprise (Cloud PC) requires Intune + Entra ID P1 + Windows
+        # 10/11 Enterprise (150-CloudPcUtilization.ps1:52-71). Microsoft 365 E3 bundles the
+        # first two; Office 365 E1 bundles neither -- so for an E3-family Cloud PC holder this
+        # downgrade does not merely cost features, it breaks the Cloud PC assignment, and the
+        # delta above is not recoverable spend at all (OutputWriter SUMS every fired Tier-2
+        # rec's Savings).
+        #
+        # Deliberately NOT a blanket `if ($ctx.HasCpcEnterprise) { return $null }`: Office 365
+        # E3 (ENTERPRISEPACK and its no-Teams twins) bundles neither prerequisite, so a Cloud
+        # PC holder on that family necessarily sources them from some other SKU this downgrade
+        # never touches -- blocking them would silently delete a valid finding for roughly a
+        # third of the trigger set. Test-SkuBundlesCpcPrereq (Helpers, shared with the sibling
+        # downgrade scenarios) answers exactly "does the HELD suite supply them itself",
+        # held-first with a canonical fallback and failing CLOSED on an unknown spelling.
+        #
+        # Placed AFTER the deference block above on purpose: a seat already claimed by
+        # SUITE_INVERSION / E3_TO_BP / a Tier-1 removal must not collect a noise card about an
+        # E1 downgrade nobody proposed. Placed after the price guard for the same reason -- an
+        # unpriced pair has no figure worth discussing.
+        #
+        # A card, never a silent `return $null`: most other scenarios have already returned
+        # null for this population, so a silent drop leaves the row with NO assessment (the
+        # BF-026 failure class). Shape follows 215-WindowsLicenseWaste.ps1:43-66 -- Review +
+        # Savings=0 with the conditional figure retained in prose.
+        #
+        # ctx.HasCpcEnterprise is a MEASURED licence fact (UserContext.psm1 via
+        # Test-CpcEnterpriseSku), so this card STATES the determination rather than hedging it
+        # as unverifiable.
+        #
+        # The engine stamps Tag = E3_TO_E1, which is LOAD-BEARING and not merely convenient:
+        # 256-ExoOnlyDowngrade.ps1:55 defers unconditionally on E3_TO_E1, so this block card
+        # also correctly stops 256 offering the same Cloud PC holder a standalone Exchange
+        # plan -- a swap that strips the very same prerequisites.
+        if ($ctx.HasCpcEnterprise -and (Test-SkuBundlesCpcPrereq -Sku $userE3 -SkuData $tenant.SkuData)) {
+            $cpcE1Name = Resolve-SkuFriendlyName $e1Sku
+            $rec = [Recommendation]::new()
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop). This account also holds Windows 365 Enterprise (Cloud PC), and $e3Name supplies its Microsoft Intune and Entra ID P1 prerequisites, which $cpcE1Name does not include -- acting on this downgrade would break the Cloud PC assignment. Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately. If the Cloud PC dependency is ruled out, the downgrade would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr (before any compliance add-on netting)."
+            $rec.Savings = 0
+            $rec.Confidence = 'Review'
+            $rec.Tier = 2
+            return $rec
+        }
+
         # Compliance/management add-on netting. Two suite families need it, for different reasons:
         #  - SPE_E3 / MICROSOFT365_E3 (Microsoft 365 E3) bundle Entra ID P1, Intune, MDO P1
         #    (Defender for Office 365) and AIP P1 -- none of which are in Office 365 E1

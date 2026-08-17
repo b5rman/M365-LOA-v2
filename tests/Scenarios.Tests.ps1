@@ -32868,3 +32868,130 @@ Describe 'cubic #157 -- a guest Review verdict always states its cause' {
         $rec.Text | Should -Match 'shows activity in the period'
     }
 }
+
+# ============================================================
+# BF-020 -- a downgrade must never quote a saving that breaks the user's Cloud PC
+#
+# Windows 365 Enterprise has three licensing prerequisites (150-CloudPcUtilization.ps1:52-71):
+# Intune, Entra ID P1, and Windows 10/11 Enterprise. 255 (E3 -> Office 365 E1) and 265
+# (F3 -> F1) both proposed swaps that can strip them, and neither read ctx.HasCpcEnterprise.
+#
+# The two scenarios are blocked on DIFFERENT legs, which is the whole point of these tests:
+#   255 -- the Intune/Entra leg. Microsoft 365 E3 bundles both; Office 365 E1 bundles neither.
+#          But Office 365 E3 (ENTERPRISEPACK) bundles neither either, so an O365-family Cloud
+#          PC holder necessarily sources them elsewhere and the downgrade strips nothing --
+#          a blanket block would silently delete a valid finding for a third of the trigger set.
+#   265 -- the Windows leg. Verified in M365SkuData.json: SPE_F1.planCapabilities
+#          .WindowsEnterprise is TRUE while M365_F1's is FALSE, and BOTH carry INTUNE_A +
+#          AAD_PREMIUM, so the Intune/Entra prerequisites SURVIVE an F3 -> F1 swap and
+#          Test-SkuBundlesCpcPrereq (which answers exactly that question) is the wrong
+#          discriminator there. Office 365 F3 (DESKLESSPACK) has no Windows entitlement at
+#          all, so it is not blocked.
+#
+# Both cards are savings-0 Review cards rather than a silent `return $null`: for this
+# population most other scenarios have already returned null, so dropping the finding leaves
+# the row with NO assessment at all (the BF-026 failure class). Card shape follows
+# 215-WindowsLicenseWaste.ps1:43-66 -- Review + Savings=0 + the conditional figure retained
+# in prose.
+# ============================================================
+Describe 'BF-020 -- E3 and F3 downgrades never quote a saving that breaks a Cloud PC' {
+    BeforeAll {
+        $script:b20Tenant = New-TestTenantContext
+        $script:b20s255 = $script:allScenarios | Where-Object { $_.Tag -eq 'E3_TO_E1' }
+        $script:b20s265 = $script:allScenarios | Where-Object { $_.Tag -eq 'F3_TO_F1' }
+        $script:b20s255 | Should -Not -BeNullOrEmpty
+        $script:b20s265 | Should -Not -BeNullOrEmpty
+
+        # 255's qualifying shape (same as the BF-024 fixture): web/mobile only, small
+        # measured mailbox, no archive/hold -- books the full delta today.
+        function script:New-B20E3Ctx {
+            param([string]$Sku, [bool]$Cpc)
+            $c = New-BaseUserContext
+            $c.SkuList = @($Sku)
+            $c.UsesDesktop = $false; $c.UsesWeb = $true
+            $c.MailboxSizeMB = 500; $c.ArchiveStatus = 'None'; $c.HasArchiveMailbox = $false
+            $c.EmailTotal = 40
+            $c.HasCpcEnterprise = $Cpc
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            return $c
+        }
+
+        # 265's qualifying shape: zero email (send/receive AND read) and zero OneDrive,
+        # zero SharePoint so the confident Medium branch is the one under test.
+        function script:New-B20F3Ctx {
+            param([string]$Sku, [bool]$Cpc)
+            $c = New-BaseUserContext
+            $c.SkuList = @($Sku)
+            $c.EmailTotal = 0; $c.EmailRead = 0; $c.ODTotal = 0; $c.SPTotal = 0
+            $c.TeamsTotal = 10; $c.TeamsChatMsg = 10
+            $c.HasCpcEnterprise = $Cpc
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            return $c
+        }
+    }
+
+    Context '255-E3ToE1Downgrade -- the Intune / Entra ID P1 leg' {
+        It 'A Microsoft 365 E3 Cloud PC holder gets a savings-0 Review card naming the broken prerequisite' {
+            $res = @(Invoke-Scenarios -Scenarios @($script:b20s255) -Context (New-B20E3Ctx 'SPE_E3' $true) -TenantContext $script:b20Tenant)
+            $recs = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })
+            $recs.Count | Should -Be 1 -Because 'the finding must stay visible -- a silent drop leaves this row with no assessment at all'
+            $recs[0].Savings | Should -Be 0 -Because 'OutputWriter sums Tier-2 savings; a delta that breaks the Cloud PC is not recoverable spend'
+            $recs[0].Confidence | Should -Be 'Review'
+            $recs[0].Tier | Should -Be 2
+            $recs[0].Text | Should -Match 'Cloud PC'
+            $recs[0].Text | Should -Match 'Entra ID P1'
+            $recs[0].Text | Should -Match 'free up to approximately' -Because '215''s shape keeps the conditional figure visible in prose'
+        }
+
+        It 'An Office 365 E3 Cloud PC holder is NOT blocked -- ENTERPRISEPACK bundles neither prerequisite' {
+            # Pins the family split. ENTERPRISEPACK's suiteIncludes carries no INTUNE_A and no
+            # AAD_PREMIUM, so this account sources the Cloud PC prerequisites from some other
+            # SKU the downgrade never touches. A blanket `if ($ctx.HasCpcEnterprise)` block
+            # would delete this valid finding.
+            $res = @(Invoke-Scenarios -Scenarios @($script:b20s255) -Context (New-B20E3Ctx 'ENTERPRISEPACK' $true) -TenantContext $script:b20Tenant)
+            $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -BeGreaterThan 0
+            $rec.Text | Should -Not -Match 'break the Cloud PC'
+        }
+
+        It 'REGRESSION pair: the same E3 fixture WITHOUT a Cloud PC still books the full delta' {
+            # Minimal-difference partner of the first case -- identical fixture, HasCpcEnterprise
+            # flipped -- so the pair proves the guard, not the fixture.
+            $res = @(Invoke-Scenarios -Scenarios @($script:b20s255) -Context (New-B20E3Ctx 'SPE_E3' $false) -TenantContext $script:b20Tenant)
+            $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2))
+            $rec.Text | Should -Not -Match 'Cloud PC'
+        }
+    }
+
+    Context '265-F3ToF1Downgrade -- the Windows 10/11 Enterprise leg' {
+        It 'A Microsoft 365 F3 Cloud PC holder gets a savings-0 Review card naming the Windows entitlement' {
+            $res = @(Invoke-Scenarios -Scenarios @($script:b20s265) -Context (New-B20F3Ctx 'SPE_F1' $true) -TenantContext $script:b20Tenant)
+            $recs = @($res | Where-Object { $_.Tag -eq 'F3_TO_F1' })
+            $recs.Count | Should -Be 1
+            $recs[0].Savings | Should -Be 0
+            $recs[0].Confidence | Should -Be 'Review'
+            $recs[0].Tier | Should -Be 2
+            $recs[0].Text | Should -Match 'Windows 10/11 Enterprise'
+            $recs[0].Text | Should -Match 'Cloud PC'
+        }
+
+        It 'An Office 365 F3 Cloud PC holder is NOT blocked -- DESKLESSPACK carries no Windows entitlement' {
+            $res = @(Invoke-Scenarios -Scenarios @($script:b20s265) -Context (New-B20F3Ctx 'DESKLESSPACK' $true) -TenantContext $script:b20Tenant)
+            $rec = @($res | Where-Object { $_.Tag -eq 'F3_TO_F1' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -BeGreaterThan 0
+            $rec.Text | Should -Not -Match 'Cloud PC'
+        }
+
+        It 'REGRESSION pair: the same F3 fixture WITHOUT a Cloud PC still books the full delta' {
+            $res = @(Invoke-Scenarios -Scenarios @($script:b20s265) -Context (New-B20F3Ctx 'SPE_F1' $false) -TenantContext $script:b20Tenant)
+            $rec = @($res | Where-Object { $_.Tag -eq 'F3_TO_F1' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_F1') - (Get-SkuMonthlyPrice 'M365_F1')) * 12, 2))
+            $rec.Text | Should -Not -Match 'Cloud PC'
+        }
+    }
+}
