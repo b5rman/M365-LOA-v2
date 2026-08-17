@@ -3206,6 +3206,17 @@ function Test-SkuGrantsMailbox {
         $true (mailbox assumed), and only a determined negative or a total absence of
         evidence reads $false.
 
+        The Exchange Online Archiving add-ons (EXCHANGEARCHIVE / EXCHANGEARCHIVE_ADDON)
+        reach the prefix test and read $true DELIBERATELY (cubic #159 R2, declined
+        2026-08-17): EOA grants no PRIMARY mailbox, but an EOA-only holder is the
+        cross-premises shape -- on-premises primary mailbox plus a HOLD-CAPABLE cloud
+        archive the licence itself proves exists -- and this helper's only reachable
+        effect for that population is Test-HasMailboxEvidence's hold-hedge gating, where
+        $false would silently drop the hedge on an EXO-unverified run (every other
+        evidence leg reads empty for an on-premises mailbox). The mailbox-class card
+        consumers (170/210/280 via HasExchangeEntitlement) already exclude EOA-only
+        holders through the four-token AND-shape, so the $true costs nothing there.
+
         No canonical hop on the suiteIncludes leg, deliberately (contrast
         Test-SkuBundlesCpcPrereq): a spelling that reaches step 2 at all has no capability
         profile even after the alias hop, and Build-UserContext expands EffectiveSkuSet from
