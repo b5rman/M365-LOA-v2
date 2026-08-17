@@ -2543,6 +2543,16 @@ function Get-AvailableDataTokens {
           whether the m365AppDetail/emailAppUsage reports specifically were measured,
           so a failed download hedges the one claim that report backs instead of
           being read as a confirmed zero.
+        - 'TeamsDeviceData' (BF-109) is the same shape for the teamsDeviceUsage
+          report. It answers "did the report download", which is NOT the same
+          question as UserContext's per-user 'TeamsDeviceUsage' missing-data token
+          ("does THIS user have a row"): a zero-Teams user legitimately has no
+          device row, so per-user absence with a loaded report is a measured zero
+          (the quiet-tenant convention), not missing data. Consumed by
+          256-ExoOnlyDowngrade (report-level suppression -- its whole premise is
+          "nothing but email", which requires knowing the Teams clients were absent)
+          and by 090-TeamsUnbundling/091-TeamsStandaloneShelfware (text hedge on
+          their "0 Teams activity" claim). Not a DependsOn gate.
         Without -ReportLoadStatus (legacy callers/tests), falls back to the old
         rows-present heuristic on the lookups. A WARN is logged whenever a token
         is withheld. Always returns a [string[]] array (never a scalar string) --
@@ -2600,6 +2610,16 @@ function Get-AvailableDataTokens {
         } else {
             Write-Log "Email app usage report unavailable -- EmailAppUsageData withheld (205-ExchangeKiosk will hedge rather than assert unmeasured zero client usage)" -Level WARN
         }
+        # TeamsDeviceData (BF-109): mirrors the two tokens above -- report-level, never a
+        # DependsOn gate. 256-ExoOnlyDowngrade suppresses entirely when it is withheld (its
+        # email-only premise rests on the Teams clients being KNOWN absent); 090/091 keep
+        # firing but hedge their "0 Teams activity" sentence, since their primary evidence
+        # (the teamsActivity counters) is ActivityData-gated and measured either way.
+        if ($ReportLoadStatus['teamsDeviceUsage'] -eq $true) {
+            [void]$tokens.Add('TeamsDeviceData')
+        } else {
+            Write-Log "Teams device usage report unavailable -- TeamsDeviceData withheld (256-ExoOnlyDowngrade will not fire; 090/091 will hedge rather than assert unmeasured zero Teams client usage)" -Level WARN
+        }
     } else {
         # Legacy fallback: no download status supplied, infer from lookup row counts
         $activityRows = 0
@@ -2627,6 +2647,11 @@ function Get-AvailableDataTokens {
         }
         if ($Lookups -and $Lookups['EmailApp'] -and $Lookups['EmailApp'].Count -gt 0) {
             [void]$tokens.Add('EmailAppUsageData')
+        }
+        # BF-109: same rows-present heuristic as its two siblings above. Build-ReportLookups
+        # keys the teamsDeviceUsage lookup 'TeamsDevice' (GraphCollection.psm1).
+        if ($Lookups -and $Lookups['TeamsDevice'] -and $Lookups['TeamsDevice'].Count -gt 0) {
+            [void]$tokens.Add('TeamsDeviceData')
         }
     }
 

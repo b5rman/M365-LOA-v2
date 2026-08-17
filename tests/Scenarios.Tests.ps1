@@ -19,7 +19,12 @@ BeforeAll {
             # the new unmeasured-data hedge explicitly build an AvailableData array without
             # them (or a bespoke $tenant that omits the key -- $tenant.AvailableData -contains
             # 'X' is $false either way).
-            AvailableData        = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData')
+            # BF-109: 'TeamsDeviceData' joins the default fixture for the same reason the two
+            # RC2 tokens above did -- 256-ExoOnlyDowngrade suppresses without it and 090/091
+            # hedge without it, so every pre-existing test that predates the token keeps its
+            # "the teamsDeviceUsage report downloaded" behavior. Tests targeting the withheld
+            # state build an AvailableData array without it.
+            AvailableData        = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
             ReportPeriod         = 'D90'
             InactiveSignInDays   = 30
             MdoCoverageChecked   = $true
@@ -18975,7 +18980,10 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             # Regression for the else-branch euro-formatting bug flagged in the plan: the annual
             # cost must render as 104.40 (8.70 * 12), not a string repeated 12 times.
             $tenantNoAct = New-TestTenantContext
-            $tenantNoAct.AvailableData = @('SignInData', 'ActivityData', 'CopilotData')
+            # 'TeamsDeviceData' kept (BF-109): this test is about the ACTIVATIONS report being
+            # unavailable -- withholding the Teams device report too would make 256 suppress
+            # outright and the assertions below would never be reached.
+            $tenantNoAct.AvailableData = @('SignInData', 'ActivityData', 'CopilotData', 'TeamsDeviceData')
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('STANDARDPACK')
             $ctx.ActiveUser = 'row'
@@ -28212,7 +28220,13 @@ Describe 'Same-seat fix -- 090-TeamsUnbundling defers to 080-FrontlinePipeline (
             $ctx.TeamsTotal = 0
             $ctx.HasAnyActivity = $true
             $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
-            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+            # BF-057: TeamsUsesWeb flipped $true -> $false. 090's widened gate now reads every
+            # Teams client signal, so a Teams web-client user is (correctly) not a zero-Teams
+            # candidate at all and this fixture could no longer exercise the deference it is
+            # about. 080's own $hasWebMobile leg (080:115) is satisfied by UsesWeb above, so
+            # FRONTLINE still fires unchanged -- the fixture now describes an Office-web-only
+            # user with no Teams footprint, which is the population both scenarios contest.
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $false
             $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
             $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 200
             $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
@@ -34009,30 +34023,47 @@ Describe '256-ExoOnlyDowngrade -- unmeasured Teams clients and an unpriceable MD
         }
     }
 
-    Context 'Finding 6 -- the Teams device-usage report is a SUPPRESSION input' {
-        It 'Does not fire at all when teamsDeviceUsage was not collected (unmeasured is not zero)' {
-            # BF-021 widened the email-only gate to read TeamsUses{Desktop,Web,Mobile}, but a
-            # failed teamsDeviceUsage download leaves all three $false for EVERY user -- so the
-            # widened gate silently reverts to reading them as confirmed zeros and offers a
-            # Teams lurker a plan that drops Teams. The premise "nothing but email" requires
-            # KNOWING the Teams clients were absent (RC2).
+    Context 'Finding 6 / BF-109 -- the Teams device-usage report is a REPORT-LEVEL suppression input' {
+        # PR #158 shipped this guard keyed on the PER-USER 'TeamsDeviceUsage' missing-data
+        # token (UserContext.psm1:278), which is stamped whenever THAT USER has no
+        # teamsDeviceUsage row -- 2,071 of 3,420 rows on the 20260814 reference run. A
+        # zero-Teams user legitimately has no device row, so per-user absence on a LOADED
+        # report is a measured zero, and the guard silenced the scenario for ~60% of the
+        # tenant including precisely its own target population. BF-109 re-keys it on the
+        # report-level 'TeamsDeviceData' token (Helpers.psm1 Get-AvailableDataTokens), which
+        # is the only signal that distinguishes "the download failed" from "this user is
+        # silent in a report we read".
+        It 'Does not fire at all when the teamsDeviceUsage REPORT was not collected (unmeasured is not zero)' {
             $ctx = New-P158GateCtx
-            $ctx.MissingDataSources = @('TeamsDeviceUsage')
-            $r = @(Invoke-Scenarios -Scenarios @($script:p158b256) -Context $ctx -TenantContext (New-TestTenantContext) |
+            $tenant = New-TestTenantContext
+            $tenant.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData')
+            $r = @(Invoke-Scenarios -Scenarios @($script:p158b256) -Context $ctx -TenantContext $tenant |
                    Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
             $r.Count | Should -Be 0 -Because 'suppression mirrors DependsOn gating -- no card at all, rather than a card on an unread input'
         }
 
-        It 'Suppresses even alongside other missing sources, and only on THIS token' {
+        It 'BF-109: per-user row absence on a LOADED report is a measured zero -- the card still fires' {
+            # The regression this bug was: this exact ctx (the scenario''s own target shape --
+            # zero Teams anything) carries the per-user token BY CONSTRUCTION on every real
+            # run, because a user with no Teams activity has no teamsDeviceUsage row.
             $ctx = New-P158GateCtx
-            $ctx.MissingDataSources = @('MailboxUsage', 'TeamsDeviceUsage')
-            @(Invoke-Scenarios -Scenarios @($script:p158b256) -Context $ctx -TenantContext (New-TestTenantContext) |
-              Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0
-            # An unrelated missing source must NOT suppress -- otherwise the guard is a blanket
-            # kill switch rather than the targeted read it claims to be.
+            $ctx.MissingDataSources = @('TeamsDeviceUsage')
+            $r = @(Invoke-Scenarios -Scenarios @($script:p158b256) -Context $ctx -TenantContext (New-TestTenantContext) |
+                   Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1 -Because 'the report was read; this user''s silence in it is an answer, not missing data'
+            $r[0].Savings | Should -BeGreaterThan 0
+            # And the per-user token must not suppress alongside other per-user tokens either.
             $ctx2 = New-P158GateCtx
-            $ctx2.MissingDataSources = @('EmailAppUsage')
+            $ctx2.MissingDataSources = @('MailboxUsage', 'TeamsDeviceUsage')
             @(Invoke-Scenarios -Scenarios @($script:p158b256) -Context $ctx2 -TenantContext (New-TestTenantContext) |
+              Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 1
+        }
+
+        It 'The report-level guard is targeted, not a blanket kill switch (an unrelated withheld token still fires)' {
+            $ctx = New-P158GateCtx
+            $tenant = New-TestTenantContext
+            $tenant.AvailableData = @('SignInData', 'ActivityData', 'TeamsDeviceData')  # no ActivationsData/CopilotData/app-usage
+            @(Invoke-Scenarios -Scenarios @($script:p158b256) -Context $ctx -TenantContext $tenant |
               Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 1
         }
 
@@ -34044,7 +34075,18 @@ Describe '256-ExoOnlyDowngrade -- unmeasured Teams clients and an unpriceable MD
             $r[0].Savings | Should -BeGreaterThan 0
         }
 
-        It 'A null MissingDataSources is treated as nothing missing, and MUST NOT THROW' {
+        It 'A tenant context with no AvailableData key at all suppresses, and MUST NOT THROW' {
+            # Fail-closed: the whole premise of this scenario is that the Teams clients were
+            # KNOWN absent, so an unanswerable question must not read as a clear.
+            $ctx = New-P158GateCtx
+            $tenant = New-TestTenantContext
+            $tenant.Remove('AvailableData')
+            { & $script:p158b256.Evaluate $ctx @{} $tenant } | Should -Not -Throw
+            @(& $script:p158b256.Evaluate $ctx @{} $tenant | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count |
+                Should -Be 0
+        }
+
+        It 'A null MissingDataSources is still handled without throwing' {
             $ctx = New-P158GateCtx
             $ctx.MissingDataSources = $null
             { Invoke-Scenarios -Scenarios @($script:p158b256) -Context $ctx -TenantContext (New-TestTenantContext) } |
@@ -34406,5 +34448,313 @@ Describe 'BF-047b -- Microsoft 365 F1 grants no mailbox, so a co-held Exchange K
         $claims = Get-BF47bKioskClaim 'SPE_F1'
         $claims.Count | Should -Be 1 -Because 'without this, the four assertions above would pass even if 070 had stopped flagging duplicates altogether'
         $claims[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'EXCHANGEDESKLESS') * 12, 2))
+    }
+}
+
+# ============================================================
+# BF-057 -- 090/091/180 stop asserting "0 Teams activity" from a metric that measures only
+# part of Teams; BF-109 -- the Teams device report signal is report-level, not per-user
+#
+# TeamsTotal sums FOUR counters (UserContext.psm1:193 = chat + private chat + calls +
+# meetings ATTENDED). It excludes TeamsMeetingsOrganized and reads nothing at all from the
+# teamsDeviceUsage report, so a Teams lurker, a meetings organizer and a Chrome-OS-only user
+# all read as totally silent. 090 and 091 both gated on it ALONE and then offered, in 090's
+# case, a SKU swap that strips the Teams client, and in 091's, a Tier-1 removal of the
+# account's only Teams licence. 256-ExoOnlyDowngrade already carries the correct expression
+# (256:184-188); this brings its two siblings onto it.
+#
+# 180 is deliberately NOT gate-widened: every $noVoiceMap target KEEPS Teams and strips only
+# Audio Conferencing, so Teams client evidence does not contradict its recommendation and a
+# device-signal gate there would suppress correct findings. Its two real defects are the
+# proxy branch (which must treat organizing a meeting as usage, matching sibling 250:97 --
+# organizing is what consumes dial-in) and the "No Teams activity at all" sentence.
+# ============================================================
+Describe 'BF-057 -- every Teams signal reaches the zero-Teams gates (090/091), and 180 says only what it measured' {
+    BeforeAll {
+        $script:bf57s090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $script:bf57s091 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }
+        $script:bf57s145 = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+        $script:bf57s180 = $script:allScenarios | Where-Object { $_.Tag -eq 'E5_VOICE' }
+        $script:bf57s090 | Should -Not -BeNullOrEmpty
+        $script:bf57s091 | Should -Not -BeNullOrEmpty
+        $script:bf57s145 | Should -Not -BeNullOrEmpty
+        $script:bf57s180 | Should -Not -BeNullOrEmpty
+        $script:bf57Tenant = New-TestTenantContext
+
+        # 090's qualifying shape: a Teams-bundling suite with a priced no-Teams target.
+        function script:New-Bf57090Ctx {
+            $c = New-BaseUserContext
+            $c.SkuList = @('STANDARDPACK')
+            $c.HasTeamsEntitlement = $true
+            $c.TeamsTotal = 0
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            return $c
+        }
+
+        # 091's qualifying shape: standalone Teams, nothing bundled in use.
+        function script:New-Bf57091Ctx {
+            $c = New-BaseUserContext
+            $c.SkuList = @('Microsoft_Teams_EEA_New')
+            $c.TeamsTotal = 0
+            $c.EmailTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0; $c.UsesWeb = $false
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            return $c
+        }
+    }
+
+    Context '090 -- the gate reads every Teams signal' {
+        It 'Suppresses on a Teams CLIENT signal the activity counters cannot see (the lurker)' {
+            foreach ($flag in @('TeamsUsesDesktop', 'TeamsUsesWeb', 'TeamsUsesMobile')) {
+                $ctx = New-Bf57090Ctx
+                $ctx.$flag = $true
+                $r = @(Invoke-Scenarios -Scenarios @($script:bf57s090) -Context $ctx -TenantContext $script:bf57Tenant |
+                       Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+                $r.Count | Should -Be 0 -Because "$flag is real Teams client usage, and the remedy strips the Teams client"
+            }
+        }
+
+        It 'Suppresses for a Chrome-OS-only Teams user, who sets NO TeamsUses* boolean (BF-060)' {
+            # UserContext.psm1:258 -- 'Used Chrome OS' reaches TeamsPlatStr and nothing else,
+            # which is why the term reads the platform STRING rather than more booleans.
+            $ctx = New-Bf57090Ctx
+            $ctx.TeamsPlatStr = 'ChromeOS'
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $false; $ctx.TeamsUsesMobile = $false
+            $r = @(Invoke-Scenarios -Scenarios @($script:bf57s090) -Context $ctx -TenantContext $script:bf57Tenant |
+                   Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+            $r.Count | Should -Be 0
+        }
+
+        It 'Suppresses for a meetings ORGANIZER (TeamsTotal excludes that counter)' {
+            $ctx = New-Bf57090Ctx
+            $ctx.TeamsMeetingsOrganized = 3
+            $r = @(Invoke-Scenarios -Scenarios @($script:bf57s090) -Context $ctx -TenantContext $script:bf57Tenant |
+                   Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+            $r.Count | Should -Be 0
+        }
+
+        It 'REGRESSION: a genuinely silent user still books the full no-Teams delta' {
+            $ctx = New-Bf57090Ctx
+            $r = @(Invoke-Scenarios -Scenarios @($script:bf57s090) -Context $ctx -TenantContext $script:bf57Tenant |
+                   Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+            $r.Count | Should -Be 1 -Because 'the widening must not suppress the population this scenario exists for'
+            $r[0].Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'STANDARDPACK') - (Get-SkuMonthlyPrice 'Office_365_E1_(no_Teams)')) * 12, 2))
+            $r[0].Tier | Should -Be 2
+            $r[0].Confidence | Should -Be 'Medium'
+        }
+    }
+
+    Context '090 -- the "0 Teams activity" claim is hedged when the device report was not collected' {
+        It 'Appends the corroboration caveat when TeamsDeviceData is withheld, without touching the money' {
+            $ctx = New-Bf57090Ctx
+            $tenant = New-TestTenantContext
+            $tenant.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData')
+            $r = @(Invoke-Scenarios -Scenarios @($script:bf57s090) -Context $ctx -TenantContext $tenant |
+                   Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+            $r.Count | Should -Be 1 -Because 'the primary evidence (teamsActivity) is measured -- this is a disclosure, not a suppression'
+            $r[0].Text | Should -Match 'Teams device usage report was not collected'
+            $r[0].Text | Should -Match 'could not be corroborated'
+            $r[0].Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'STANDARDPACK') - (Get-SkuMonthlyPrice 'Office_365_E1_(no_Teams)')) * 12, 2))
+            $r[0].Confidence | Should -Be 'Medium' -Because 'Confidence is evidence strength for the claim the card makes; the counters are still measured'
+            $r[0].Tier | Should -Be 2
+        }
+
+        It 'Omits the caveat entirely when the report WAS collected (minimal-difference partner)' {
+            $ctx = New-Bf57090Ctx
+            $r = @(Invoke-Scenarios -Scenarios @($script:bf57s090) -Context $ctx -TenantContext $script:bf57Tenant |
+                   Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -Not -Match 'Teams device usage report'
+            $r[0].Text | Should -Not -Match 'corroborated'
+        }
+
+        It 'The savings-0 branch carries the caveat too (SPE_E5_CALLINGMINUTES has no no-Teams target)' {
+            $ctx = New-Bf57090Ctx
+            $ctx.SkuList = @('SPE_E5_CALLINGMINUTES')
+            $tenant = New-TestTenantContext
+            $tenant.AvailableData = @('SignInData', 'ActivityData')
+            $r = @(Invoke-Scenarios -Scenarios @($script:bf57s090) -Context $ctx -TenantContext $tenant |
+                   Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            $r[0].Text | Should -Match 'Teams device usage report was not collected'
+        }
+
+        It 'The caveat is one sentence starting with a capital letter (dashboards split prose on sentence boundaries)' {
+            # A lowercase-initial sentence is silently glued onto the previous bullet by both
+            # dashboards' (?<=[.!?])\s+(?=[A-Z0-9]) splitter -- the PR #107 class.
+            $ctx = New-Bf57090Ctx
+            $tenant = New-TestTenantContext
+            $tenant.AvailableData = @('SignInData', 'ActivityData')
+            $r = @(Invoke-Scenarios -Scenarios @($script:bf57s090) -Context $ctx -TenantContext $tenant |
+                   Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+            $r[0].Text | Should -Match '\. The Teams device usage report was not collected'
+        }
+    }
+
+    Context '091 -- the same gate, at Tier-1 stakes' {
+        It 'Suppresses the Tier-1 reclaim on a Teams CLIENT signal (removal would take their only Teams licence)' {
+            foreach ($flag in @('TeamsUsesDesktop', 'TeamsUsesWeb', 'TeamsUsesMobile')) {
+                $ctx = New-Bf57091Ctx
+                $ctx.$flag = $true
+                $r = @(Invoke-Scenarios -Scenarios @($script:bf57s091) -Context $ctx -TenantContext $script:bf57Tenant |
+                       Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' })
+                $r.Count | Should -Be 0 -Because "$flag is real Teams client usage"
+            }
+        }
+
+        It 'Suppresses for a Chrome-OS-only user and for a meetings organizer' {
+            $ctxChrome = New-Bf57091Ctx
+            $ctxChrome.TeamsPlatStr = 'ChromeOS'
+            @(Invoke-Scenarios -Scenarios @($script:bf57s091) -Context $ctxChrome -TenantContext $script:bf57Tenant |
+              Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }).Count | Should -Be 0
+            $ctxOrg = New-Bf57091Ctx
+            $ctxOrg.TeamsMeetingsOrganized = 2
+            @(Invoke-Scenarios -Scenarios @($script:bf57s091) -Context $ctxOrg -TenantContext $script:bf57Tenant |
+              Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }).Count | Should -Be 0
+        }
+
+        It 'REGRESSION: a genuinely silent standalone-Teams holder still books the Tier-1 reclaim' {
+            $ctx = New-Bf57091Ctx
+            $r = @(Invoke-Scenarios -Scenarios @($script:bf57s091) -Context $ctx -TenantContext $script:bf57Tenant |
+                   Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' })
+            $r.Count | Should -Be 1
+            $r[0].Tier | Should -Be 1
+            $r[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'Microsoft_Teams_EEA_New') * 12, 2))
+            $r[0].Text | Should -Not -Match 'Teams device usage report'
+        }
+
+        It 'Hedges the "0 Teams activity" claim when TeamsDeviceData is withheld, money untouched' {
+            $ctx = New-Bf57091Ctx
+            $tenant = New-TestTenantContext
+            $tenant.AvailableData = @('SignInData', 'ActivityData')
+            $r = @(Invoke-Scenarios -Scenarios @($script:bf57s091) -Context $ctx -TenantContext $tenant |
+                   Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' })
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -Match '\. The Teams device usage report was not collected'
+            $r[0].Text | Should -Match 'before reclaiming'
+            $r[0].Tier | Should -Be 1
+            $r[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'Microsoft_Teams_EEA_New') * 12, 2))
+            $r[0].Confidence | Should -Be 'Medium'
+        }
+
+        It 'The bundled-workloads-active branch carries the caveat too (it makes the same claim)' {
+            $ctx = New-Bf57091Ctx
+            $ctx.EmailTotal = 40
+            $tenant = New-TestTenantContext
+            $tenant.AvailableData = @('SignInData', 'ActivityData')
+            $r = @(Invoke-Scenarios -Scenarios @($script:bf57s091) -Context $ctx -TenantContext $tenant |
+                   Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            $r[0].Text | Should -Match 'Teams device usage report was not collected'
+        }
+    }
+
+    Context '180 -- proxy evidence includes organizing meetings; the gate is deliberately NOT widened' {
+        It 'Suppresses on the PROXY path when the user organized meetings (matches sibling 250:97)' {
+            # Organizing a meeting is what consumes Audio Conferencing dial-in -- the one
+            # capability this swap removes. 250 proposes the same swap and already reads it.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5')
+            $ctx.TeamsCalls = 0
+            $ctx.TeamsMeetingsOrganized = 4
+            $tenant = New-TestTenantContext          # no PstnData -> non-authoritative proxy
+            @(Invoke-Scenarios -Scenarios @($script:bf57s180) -Context $ctx -TenantContext $tenant |
+              Where-Object { $_.Tag -eq 'E5_VOICE' }).Count | Should -Be 0
+        }
+
+        It 'MINIMAL-DIFFERENCE partner: the identical fixture with 0 organized meetings still fires' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5')
+            $ctx.TeamsCalls = 0
+            $ctx.TeamsMeetingsOrganized = 0
+            $tenant = New-TestTenantContext
+            $r = @(Invoke-Scenarios -Scenarios @($script:bf57s180) -Context $ctx -TenantContext $tenant |
+                   Where-Object { $_.Tag -eq 'E5_VOICE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+        }
+
+        It 'The AUTHORITATIVE path is NOT overridden by the proxy term -- a confirmed zero stays a finding' {
+            # getPstnCalls folds Audio Conferencing dial-in rows in (Test-HasPstnEvidence's
+            # contract), so measured data must not be second-guessed by a weaker signal.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5')
+            $ctx.TeamsCalls = 0
+            $ctx.TeamsMeetingsOrganized = 4
+            $tenant = New-TestTenantContext
+            $tenant.AvailableData = @('ActivityData', 'PstnData')
+            $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0 } }
+            $r = @(Invoke-Scenarios -Scenarios @($script:bf57s180) -Context $ctx -TenantContext $tenant |
+                   Where-Object { $_.Tag -eq 'E5_VOICE' })
+            $r.Count | Should -Be 1
+            $r[0].Confidence | Should -Be 'Medium'
+        }
+
+        It 'A Teams device signal does NOT suppress 180 -- its target keeps Teams and strips only Audio Conferencing' {
+            # Pins the REFUTATION recorded in BF-057's verification pass: copying 090's
+            # widened gate into 180 would delete correct findings.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5')
+            $ctx.TeamsCalls = 0
+            $ctx.TeamsUsesDesktop = $true; $ctx.TeamsPlatStr = 'Windows'
+            $tenant = New-TestTenantContext
+            $r = @(Invoke-Scenarios -Scenarios @($script:bf57s180) -Context $ctx -TenantContext $tenant |
+                   Where-Object { $_.Tag -eq 'E5_VOICE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+        }
+
+        It 'Never claims "No Teams activity at all" -- it names the counters that were actually read' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5')
+            $ctx.TeamsCalls = 0; $ctx.TeamsMeetings = 0; $ctx.TeamsChatMsg = 0; $ctx.TeamsTotal = 0
+            $tenant = New-TestTenantContext
+            $r = @(Invoke-Scenarios -Scenarios @($script:bf57s180) -Context $ctx -TenantContext $tenant |
+                   Where-Object { $_.Tag -eq 'E5_VOICE' })
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -Not -Match 'No Teams activity at all'
+            $r[0].Text | Should -Match 'No Teams chats, calls or meetings attended were recorded in the report period'
+        }
+    }
+
+    Context 'Release path -- 090 firing less must not leave a seat unassessed' {
+        It 'A Business Standard seat with device-only Teams evidence: 090 goes silent and 145 assesses it instead' {
+            # 090 stamps Metadata.FlaggedSkus, which 145/190/255/260 consume for their
+            # SKU-precise defers -- so 090 firing less RELEASES seats to them. 145's own gates
+            # are about Office DESKTOP usage, not Teams, so this seat is still assessable, and
+            # a Teams web-client user must not be handed a no-Teams SKU by 090 to begin with.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('M365_BUSINESS_STANDARD')
+            $ctx.HasTeamsEntitlement = $true
+            $ctx.TeamsTotal = 0
+            $ctx.TeamsUsesDesktop = $true; $ctx.TeamsPlatStr = 'Windows'
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.ActiveUser = 'row'
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:bf57s090, $script:bf57s145) -Context $ctx -TenantContext $script:bf57Tenant
+            @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }).Count |
+                Should -Be 0 -Because 'the user demonstrably runs the Teams desktop client'
+            $bd = @($results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' })
+            $bd.Count | Should -Be 1 -Because '145 defers to TEAMS_UNBUNDLING; with 090 silent the seat must still get an assessment'
+            $bd[0].Savings | Should -BeGreaterThan 0
+        }
+
+        It 'CONTROL: the same seat WITHOUT the Teams device signal keeps 090 as the claimant and 145 defers' {
+            # Proves the pair above turns on the device evidence, not on the fixture.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('M365_BUSINESS_STANDARD')
+            $ctx.HasTeamsEntitlement = $true
+            $ctx.TeamsTotal = 0
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.ActiveUser = 'row'
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:bf57s090, $script:bf57s145) -Context $ctx -TenantContext $script:bf57Tenant
+            $tu = @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+            $tu.Count | Should -Be 1
+            $tu[0].Savings | Should -BeGreaterThan 0
+            @($results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }).Count |
+                Should -Be 0 -Because '145 defers to a savings-bearing TEAMS_UNBUNDLING on the same seat'
+        }
     }
 }
