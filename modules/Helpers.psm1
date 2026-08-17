@@ -2767,6 +2767,84 @@ function Resolve-SkuCanonicalBase {
     return $Sku
 }
 
+function Test-SkuBundlesCpcPrereq {
+    <#
+    .SYNOPSIS
+        Returns $true when the HELD suite itself supplies the Windows 365 Enterprise
+        (Cloud PC) prerequisites -- i.e. downgrading off it would strip them.
+    .DESCRIPTION
+        Single source of truth for the Cloud PC prerequisite read shared by the
+        downgrade scenarios (255-E3ToE1Downgrade, 256-ExoOnlyDowngrade,
+        265-F3ToF1Downgrade). A downgrade must be blocked with a Savings=0 review
+        card when the source suite is the thing providing the prerequisites and the
+        target does not.
+
+        The prerequisite set is 150-CloudPcUtilization.ps1:52-57's: Intune + Entra ID
+        P1 (+ Windows Enterprise). This helper answers the narrower, discriminating
+        half of that -- does the suite's own suiteIncludes carry INTUNE_A or
+        AAD_PREMIUM -- keying on the SAME two tokens 150 does, so the two reads
+        cannot drift apart. Verified against M365SkuData.json: SPE_E3 /
+        MICROSOFT365_E3 / the M365 no-Teams variants / EDU A3 all carry both, while
+        ENTERPRISEPACK / O365_w/o_Teams_Bundle_E3 / Office_365_E3_(no_Teams) carry
+        neither (an Office-365-family holder with a Cloud PC necessarily sources the
+        prerequisites from some other SKU, which the downgrade does not touch).
+
+        A shared helper rather than two private copies on purpose: a re-inlined copy
+        of a shared read is the drift class that produced past money bugs (see
+        Test-SkuClaimedByPrior, whose three re-inlined copies hid BF-008 entirely).
+
+        HELD-FIRST, canonical fallback (the PR #153 rule): capability reads stay on
+        the HELD spelling's own suiteIncludes entry, because spellings sharing a
+        canonical base do NOT necessarily share its bundle (M365EDU_A3_* alias to
+        SPE_E3 yet omit ATP_ENTERPRISE). Only when the held spelling has NO entry of
+        its own does this fall back to Resolve-SkuCanonicalBase's canonical -- which
+        recovers the entry-less HUB/EEA/unattended spellings for free.
+
+        FAILS CLOSED to $true: when neither the held spelling nor the canonical has a
+        suiteIncludes entry -- or the SKU/catalogue is blank -- "unknown" must not
+        read as "bundles nothing". Consumers use $true to BLOCK a money-bearing
+        downgrade behind a review card, so $true is the safe direction: the worst
+        case is a card asking a human to check, whereas a wrong $false quotes a
+        saving that breaks the user's Cloud PC.
+    .OUTPUTS
+        System.Boolean
+    #>
+    param(
+        # NOT Mandatory, and empty/null explicitly allowed -- same reasoning as
+        # Resolve-SkuCanonicalBase above: a Mandatory [string] rejects '' and $null at bind
+        # time with a terminating error, and ScenarioEngine SWALLOWS exceptions thrown inside
+        # an Evaluate block, so one blank SkuList entry would silently delete the whole
+        # assessment for that user rather than failing loudly.
+        [AllowEmptyString()] [AllowNull()] [string]$Sku,
+        $SkuData
+    )
+    # -- Cloud PC Enterprise prerequisite tokens, kept identical to 150-CloudPcUtilization.ps1:52-53 --
+    $cpcPrereqPlans = @('INTUNE_A', 'AAD_PREMIUM')
+
+    if ([string]::IsNullOrWhiteSpace($Sku)) { return $true }
+    if ($null -eq $SkuData -or -not $SkuData.ContainsKey('SuiteIncludes') -or
+        $null -eq $SkuData.SuiteIncludes) { return $true }
+
+    $suiteIncludes = $SkuData.SuiteIncludes
+    # Held spelling first; only an ABSENT entry falls back to the canonical base.
+    $entry = $null
+    if ($suiteIncludes.ContainsKey($Sku)) {
+        $entry = $suiteIncludes[$Sku]
+    } else {
+        $canonical = Resolve-SkuCanonicalBase -Sku $Sku -SkuData $SkuData
+        if ($canonical -ne $Sku -and $suiteIncludes.ContainsKey($canonical)) {
+            $entry = $suiteIncludes[$canonical]
+        }
+    }
+    # Neither spelling is in the catalogue -- fail closed rather than assert a negative.
+    if ($null -eq $entry) { return $true }
+
+    foreach ($plan in $cpcPrereqPlans) {
+        if ($entry -contains $plan) { return $true }
+    }
+    return $false
+}
+
 function Get-DuplicateNameLookup {
     <#
     .SYNOPSIS
@@ -3360,6 +3438,7 @@ Export-ModuleMember -Function @(
     'Test-DisabledForRemoval',
     'Test-SkuClaimedByPrior',
     'Test-SkuBundlesEntraP2',
+    'Test-SkuBundlesCpcPrereq',
     'Test-FullCostRemovalClaimed',
     'Test-AnyFullRemovalClaimed',
     'Test-ExoDataVerified',

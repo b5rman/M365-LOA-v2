@@ -4340,6 +4340,177 @@ Describe 'Resolve-SkuCanonicalBase tolerates blank SkuList entries (self-review 
     }
 }
 
+Describe 'Test-SkuBundlesCpcPrereq (shared Cloud PC prerequisite read for 255/256/265)' {
+    # 150-CloudPcUtilization.ps1:52-57 defines the Windows 365 Enterprise prerequisites as
+    # Intune + Entra ID P1 (+ Windows Enterprise). For a DOWNGRADE scenario the discriminating
+    # question is narrower: does the HELD source suite supply those prerequisites itself? If it
+    # does, moving the user to a target that lacks them breaks their Cloud PC, and the downgrade
+    # must be blocked with a Savings=0 review card. Two scenarios need the identical read, so it
+    # lives here rather than as two private copies (the Test-SkuClaimedByPrior drift lesson).
+    BeforeAll {
+        Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
+        $script:cpcSkuData = & (Get-Module Helpers) { $script:SkuData }
+    }
+
+    It 'SPE_E3 bundles Intune and Entra ID P1 in its own entry -- downgrading off it strips Cloud PC prerequisites' {
+        Test-SkuBundlesCpcPrereq -Sku 'SPE_E3' -SkuData $script:cpcSkuData | Should -BeTrue
+    }
+
+    It 'MICROSOFT365_E3 carries both tokens in its OWN suiteIncludes entry -- no alias hop needed to prove it' {
+        # Verified directly against M365SkuData.json: the modern M365 E3 spelling has its own
+        # suiteIncludes entry carrying INTUNE_A and AAD_PREMIUM, so the held-first read settles
+        # it and the canonical fallback never runs for this SKU.
+        Test-SkuBundlesCpcPrereq -Sku 'MICROSOFT365_E3' -SkuData $script:cpcSkuData | Should -BeTrue
+    }
+
+    It 'ENTERPRISEPACK (Office 365 E3) bundles neither -- the user sources prerequisites elsewhere, so a downgrade strips nothing' {
+        Test-SkuBundlesCpcPrereq -Sku 'ENTERPRISEPACK' -SkuData $script:cpcSkuData | Should -BeFalse
+    }
+
+    It 'Office_365_E3_(no_Teams) has its OWN entry carrying neither token -- the no-Teams O365 E3 variant behaves like ENTERPRISEPACK' {
+        # Spelling verified against M365SkuData.json suiteIncludes, not assumed from the brief.
+        Test-SkuBundlesCpcPrereq -Sku 'Office_365_E3_(no_Teams)' -SkuData $script:cpcSkuData | Should -BeFalse
+    }
+
+    It 'SPB (Business Premium) bundles Intune + Entra ID P1, so it is a Cloud PC prerequisite source too' {
+        Test-SkuBundlesCpcPrereq -Sku 'SPB' -SkuData $script:cpcSkuData | Should -BeTrue
+    }
+
+    It 'The HUB M3 spelling has NO suiteIncludes entry and reads TRUE through the CANONICAL FALLBACK to SPE_E3' {
+        # Verified: 'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB' (spaces inside "w/o Teams
+        # Bundle", underscores elsewhere) is a planCapabilityAliases key with no suiteIncludes
+        # entry of its own, and its canonical base SPE_E3 carries both tokens. So the fallback
+        # -- not the fail-closed default -- is what produces $true here. The negative-through-
+        # fallback case below is what proves the hop actually runs.
+        Test-SkuBundlesCpcPrereq -Sku 'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB' -SkuData $script:cpcSkuData |
+            Should -BeTrue
+    }
+
+    It 'Office_365_E1_(no_Teams) has no own entry and reads FALSE via the canonical hop to STANDARDPACK -- proves the fallback runs' {
+        # THE discriminating case for the fallback. Every other entry-less spelling in the
+        # catalogue aliases to a base that DOES bundle the prerequisites, so deleting the hop
+        # would be masked by the fail-closed default ($true either way). This one aliases to
+        # STANDARDPACK, which carries neither token, so a missing hop flips the answer.
+        Test-SkuBundlesCpcPrereq -Sku 'Office_365_E1_(no_Teams)' -SkuData $script:cpcSkuData | Should -BeFalse
+    }
+
+    It 'An unknown SKU fails CLOSED to $true -- "no catalogue entry" must never read as "bundles nothing"' {
+        # Consumers use $true to BLOCK a money-bearing downgrade behind a Savings=0 review card.
+        # $true is therefore the safe direction: the worst case is a card asking a human to check.
+        Test-SkuBundlesCpcPrereq -Sku 'TOTALLY_UNKNOWN_SKU_XYZ' -SkuData $script:cpcSkuData | Should -BeTrue
+    }
+
+    It 'A blank or null SKU fails closed to $true and MUST NOT THROW (ScenarioEngine swallows Evaluate exceptions)' {
+        # The PR #146 landmine: a [Parameter(Mandatory)] [string] REJECTS '' and $null at bind
+        # time with a terminating error, and ScenarioEngine swallows anything thrown inside an
+        # Evaluate block -- so one blank SkuList entry would silently delete the user's WHOLE
+        # assessment instead of failing loudly. Mirrors Resolve-SkuCanonicalBase's param shape.
+        { Test-SkuBundlesCpcPrereq -Sku '' -SkuData $script:cpcSkuData } | Should -Not -Throw
+        { Test-SkuBundlesCpcPrereq -Sku $null -SkuData $script:cpcSkuData } | Should -Not -Throw
+        { Test-SkuBundlesCpcPrereq -Sku '   ' -SkuData $script:cpcSkuData } | Should -Not -Throw
+        Test-SkuBundlesCpcPrereq -Sku '' -SkuData $script:cpcSkuData | Should -BeTrue
+        Test-SkuBundlesCpcPrereq -Sku $null -SkuData $script:cpcSkuData | Should -BeTrue
+        Test-SkuBundlesCpcPrereq -Sku '   ' -SkuData $script:cpcSkuData | Should -BeTrue
+    }
+
+    It 'A null or shapeless SkuData fails closed to $true rather than throwing' {
+        { Test-SkuBundlesCpcPrereq -Sku 'SPE_E3' -SkuData $null } | Should -Not -Throw
+        Test-SkuBundlesCpcPrereq -Sku 'SPE_E3' -SkuData $null | Should -BeTrue
+        Test-SkuBundlesCpcPrereq -Sku 'SPE_E3' -SkuData @{} | Should -BeTrue
+        Test-SkuBundlesCpcPrereq -Sku 'SPE_E3' -SkuData @{ SuiteIncludes = $null } | Should -BeTrue
+    }
+
+    It 'MECHANISM: the HELD spelling wins over its canonical when the two disagree' {
+        # Deliberately SYNTHETIC SkuData, not the real catalogue -- this pins ORDERING, which
+        # is a mechanism, not a catalogue fact (the house "real catalogue" rule governs the
+        # latter). It has to be synthetic because no real SKU currently disagrees with its
+        # canonical on these two tokens; the drift guard below is what watches for that.
+        # The ordering matters because spellings sharing a canonical base do NOT necessarily
+        # share its bundle -- M365EDU_A3_* alias to SPE_E3 yet omit ATP_ENTERPRISE, the
+        # documented PR #153 case. Reading the canonical first would answer for the wrong SKU.
+        $synth = @{
+            SuiteIncludes = @{
+                'HELD_SPELLING'   = @('EXCHANGE_S_ENTERPRISE')          # no prerequisites
+                'CANONICAL_BASE'  = @('INTUNE_A', 'AAD_PREMIUM')        # both prerequisites
+            }
+            PlanCapabilityAliases = @{ 'HELD_SPELLING' = 'CANONICAL_BASE' }
+        }
+        Test-SkuBundlesCpcPrereq -Sku 'HELD_SPELLING' -SkuData $synth |
+            Should -BeFalse -Because 'the held spelling has its own entry, so the canonical must never be consulted'
+        # Mirror direction, so the assertion above cannot pass by always returning $false.
+        $synthMirror = @{
+            SuiteIncludes = @{
+                'HELD_SPELLING'  = @('INTUNE_A')
+                'CANONICAL_BASE' = @('EXCHANGE_S_ENTERPRISE')
+            }
+            PlanCapabilityAliases = @{ 'HELD_SPELLING' = 'CANONICAL_BASE' }
+        }
+        Test-SkuBundlesCpcPrereq -Sku 'HELD_SPELLING' -SkuData $synthMirror | Should -BeTrue
+    }
+
+    It 'DRIFT GUARD: no catalogue SKU currently disagrees with its canonical on these two tokens' {
+        # Today held-first and canonical-first would return the same answer for every real SKU,
+        # so the ordering is behaviourally unfalsifiable on real data (the mechanism test above
+        # is synthetic for exactly that reason). If a future M365SkuData.json edit introduces a
+        # spelling whose own entry disagrees with its base -- the way EDU A3 already does for
+        # ATP_ENTERPRISE -- this fires, so whoever makes that edit has to confirm deliberately
+        # that held-first still gives the right answer for a Cloud PC guard.
+        $si = $script:cpcSkuData.SuiteIncludes
+        $al = $script:cpcSkuData.PlanCapabilityAliases
+        $al | Should -Not -BeNullOrEmpty -Because 'a vacuous pass would hide the drift this guards'
+        $hasPrereq = {
+            param($n)
+            if (-not $si.ContainsKey($n)) { return $null }
+            [bool](($si[$n] -contains 'INTUNE_A') -or ($si[$n] -contains 'AAD_PREMIUM'))
+        }
+        $checked = 0
+        $disagree = @()
+        foreach ($alias in $al.Keys) {
+            $held = & $hasPrereq $alias
+            if ($null -eq $held) { continue }   # entry-less spellings take the fallback by design
+            $canon = & $hasPrereq ([string]$al[$alias])
+            if ($null -eq $canon) { continue }
+            $checked++
+            if ($held -ne $canon) { $disagree += "$alias (held=$held) -> $($al[$alias]) (canonical=$canon)" }
+        }
+        $checked | Should -BeGreaterThan 0 -Because 'a zero-comparison guard would pass vacuously'
+        $disagree.Count | Should -Be 0 -Because "held-first now changes the answer for: $($disagree -join '; ')"
+    }
+
+    It 'Reads BOTH tokens independently -- an Intune-only suite and an Entra-P1-only suite each qualify' {
+        # Real catalogue entries chosen because they carry exactly ONE of the two tokens, so
+        # neither token read can be deleted or mistyped without a test going red. MEETING_ROOM
+        # (Teams Rooms Pro) carries INTUNE_A and no AAD_PREMIUM; ENTRA_SUITE is the mirror.
+        Test-SkuBundlesCpcPrereq -Sku 'MEETING_ROOM' -SkuData $script:cpcSkuData | Should -BeTrue
+        Test-SkuBundlesCpcPrereq -Sku 'ENTRA_SUITE'  -SkuData $script:cpcSkuData | Should -BeTrue
+    }
+
+    It 'NON-VACUITY: the loaded catalogue really carries the tokens these cases assert on' {
+        # Positive control (PR #152 idiom): if Initialize-SkuData silently loaded nothing, every
+        # membership test above would fail closed to $true and the ENTERPRISEPACK/Office_365_E3
+        # cases would be the only thing standing -- assert the underlying data directly so a
+        # broken load cannot green-wash the outcome cases.
+        $si = $script:cpcSkuData.SuiteIncludes
+        $si | Should -Not -BeNullOrEmpty -Because 'a vacuous pass would hide a broken catalogue load'
+        $si.ContainsKey('SPE_E3') | Should -BeTrue
+        $si['SPE_E3'] | Should -Contain 'INTUNE_A'
+        $si['SPE_E3'] | Should -Contain 'AAD_PREMIUM'
+        $si.ContainsKey('ENTERPRISEPACK') | Should -BeTrue
+        $si['ENTERPRISEPACK'] | Should -Not -Contain 'INTUNE_A'
+        $si['ENTERPRISEPACK'] | Should -Not -Contain 'AAD_PREMIUM'
+        # And the entry-less spellings really are entry-less -- otherwise the two fallback
+        # cases above would be silently testing the held-first path instead.
+        $si.ContainsKey('O365_w/o Teams Bundle_M3_(500_seats_min)_HUB') | Should -BeFalse
+        $si.ContainsKey('Office_365_E1_(no_Teams)') | Should -BeFalse
+        $script:cpcSkuData.PlanCapabilityAliases['Office_365_E1_(no_Teams)'] | Should -Be 'STANDARDPACK'
+    }
+
+    It 'Is exported from the module (consumers are separate scenario files)' {
+        (Get-Command -Module Helpers -Name 'Test-SkuBundlesCpcPrereq' -ErrorAction SilentlyContinue) |
+            Should -Not -BeNullOrEmpty
+    }
+}
+
 Describe 'Console progress policy -- the Graph SDK must not pin a banner to the console' {
     # The Graph SDK emits a Write-Progress record per request (activity
     # WriteRequestProgressActivity, "Graph Request completed. (Number of bytes processed: N)")
