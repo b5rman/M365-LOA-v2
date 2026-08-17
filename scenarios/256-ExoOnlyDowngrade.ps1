@@ -163,9 +163,26 @@
         #  - TeamsMeetingsOrganized is NOT one of TeamsTotal's four summands
         #    (UserContext.psm1:193 = chat + private chat + calls + meetings ATTENDED), so a
         #    user whose only Teams footprint is organizing meetings read as zero.
+        #
+        # PR #158 (cubic round 3) -- a THIRD hole in the same gate, and the reason the term
+        # below reads the platform STRING rather than more booleans: TeamsPlatStr is the union
+        # of every platform column the teamsDeviceUsage report carries, and ChromeOS is the one
+        # platform that adds itself to that string while setting NO TeamsUses* boolean
+        # (UserContext.psm1:258 -- Windows/Mac/Linux set Desktop, Web sets Web, iOS/Android set
+        # Mobile, Chrome OS sets none). So a Chrome-OS-only Teams user arrives here with all
+        # three flags $false and is offered a plan that drops the Teams client they demonstrably
+        # use. Gating on the string closes that instance AND future-proofs the gate: a new
+        # platform column would land in TeamsPlatStr on day one, whether or not anyone remembers
+        # to wire it to a boolean.
+        #
+        # The root-cause question -- should 'Used Chrome OS' set TeamsUsesDesktop the way
+        # 'Used Linux' does? -- is deliberately NOT decided here. That flag is rendered text in
+        # 040/081/145 among others, so flipping it would move customer-facing wording well
+        # outside this scenario. Filed as tracker item BF-060.
         if ($ctx.TeamsTotal -gt 0 -or $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or
             $ctx.SPTotal -gt 0 -or $ctx.ODTotal -gt 0 -or
             $ctx.TeamsUsesDesktop -or $ctx.TeamsUsesWeb -or $ctx.TeamsUsesMobile -or
+            ($ctx.TeamsPlatStr -and $ctx.TeamsPlatStr -ne '') -or
             $ctx.TeamsMeetingsOrganized -gt 0) { return $null }
         if ($ctx.EmailTotal -le 0) { return $null }
 

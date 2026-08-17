@@ -33822,4 +33822,35 @@ Describe '256-ExoOnlyDowngrade -- unmeasured Teams clients and an unpriceable MD
             $r[0].Text | Should -Not -Match 'netted out of the figure as a precaution' -Because 'a measured dependency is not a precaution'
         }
     }
+
+    Context 'Finding, round 3 -- a Teams platform that sets no boolean (ChromeOS)' {
+        It 'Does not fire for a Chrome-OS-only Teams user' {
+            # UserContext.psm1:258 adds "ChromeOS" to TeamsPlatStr but -- alone among the seven
+            # platform columns -- sets NO TeamsUses* boolean (Windows/Mac/Linux set Desktop, Web
+            # sets Web, iOS/Android set Mobile). So a Chrome-OS-only Teams user reaches this gate
+            # with all three flags $false and TeamsTotal 0, and BF-021's boolean-only widening
+            # cannot see them: they get offered a standalone Exchange plan that drops the Teams
+            # client they demonstrably use.
+            $ctx = New-P158GateCtx
+            $ctx.TeamsPlatStr = 'ChromeOS'
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $false; $ctx.TeamsUsesMobile = $false
+            $ctx.TeamsTotal = 0
+            $r = @(Invoke-Scenarios -Scenarios @($script:p158b256) -Context $ctx -TenantContext (New-TestTenantContext) |
+                   Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 0 -Because 'ANY non-empty Teams platform string is real client usage, whatever boolean it happens to set'
+        }
+
+        It 'REGRESSION: an empty platform string is still a genuine email-only user and books the delta' {
+            # Minimal-difference partner of the case above -- identical fixture, platform string
+            # empty. Without this the new term could be a blanket kill switch and still pass.
+            $ctx = New-P158GateCtx
+            $ctx.TeamsPlatStr = ''
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $false; $ctx.TeamsUsesMobile = $false
+            $ctx.TeamsTotal = 0
+            $r = @(Invoke-Scenarios -Scenarios @($script:p158b256) -Context $ctx -TenantContext (New-TestTenantContext) |
+                   Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+        }
+    }
 }
