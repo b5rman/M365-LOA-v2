@@ -33,7 +33,13 @@
         # commercial M365 E5, and EDU SKUs are typically absent from M365SkuPricing.csv entirely
         # (Get-SkuMonthlyPrice would return 0 for the A3 side, producing a spurious/meaningless
         # delta). Exclude EDU SKUs from the E3-suite match rather than building an A3->A5 path.
-        $e3Suites = @($tenant.SkuData.E3Suites | Where-Object { $_ -notlike 'M365EDU_*' })
+        #
+        # BF-090: the Unattended-License E3 spelling is excluded on the same line, matching the
+        # permanent exclusion 255/256/270/271 already carry. Unattended Apps automation is
+        # invisible to the usage reports these scenarios reason from, so inviting a
+        # consolidation for a licence whose usage cannot be observed is a premise the rest of
+        # the repo has already settled against. A map entry would have left the card firing.
+        $e3Suites = @($tenant.SkuData.E3Suites | Where-Object { $_ -notlike 'M365EDU_*' -and $_ -notmatch 'Unattended_License' })
         $e5AddOns = $tenant.SkuData.E5AddOns
         $hasE3 = $ctx.SkuList | Where-Object { $_ -in $e3Suites } | Select-Object -First 1
         if (-not $hasE3) { return $null }
@@ -79,19 +85,38 @@
         # VARIANT, not a hardcoded commercial M365 E5. An Office 365 E3 (ENTERPRISEPACK) holder
         # consolidates to Office 365 E5 (ENTERPRISEPREMIUM); the no-Teams M365 variant to its
         # no-Teams M365 E5 counterpart; the EEA no-Teams Office 365 E3 variants to the no-Teams
-        # Office 365 E5. That no-Teams O365 E5 SKU is unpriced, so those holders fall into the
-        # price-guard below (a Review note naming the correct no-Teams target) -- we must NOT point
-        # a customer who deliberately unbundled Teams at a with-Teams suite (ENTERPRISEPREMIUM),
-        # which would silently reverse the unbundling (self-review 2026-07-10).
+        # Office 365 E5 -- we must NOT point a customer who deliberately unbundled Teams at a
+        # with-Teams suite (ENTERPRISEPREMIUM), which would silently reverse the unbundling
+        # (self-review 2026-07-10).
+        #
+        # CAND-2 comment correction: this block used to state that the no-Teams Office 365 E5
+        # target is unpriced, so its holders always land in the price guard. Stale --
+        # Office_365_w/o_Teams_Bundle_E5 is priced (35.71), so the two E3 spellings pointing at
+        # it DO reach the money branch. The behaviour was already right; only the comment misled.
+        #
+        # BF-090: the HUB M3 spelling gets its own entry, mapped to the channel-preserving HUB
+        # M5 twin. Without it the unmapped fallback below named the with-Teams SPE_E5
+        # ("Microsoft 365 E5") to a holder who deliberately unbundled Teams and buys on the
+        # 500-seat HUB channel. Note the SPELLING TRAP: the M3 family uses SPACES
+        # ("O365_w/o Teams Bundle_M3_..."), the M5 family uses UNDERSCORES
+        # ("O365_w/o_Teams_Bundle_M5_..."), so copying one pattern onto the other ships a
+        # silently dead map key -- both literals are pinned against SkuData in the tests.
+        # Both HUB spellings are unpriced, so the price guard below still owns the outcome and
+        # this entry only corrects the product NAME the Review card prints.
         $e5TargetMap = @{
             'SPE_E3'                      = 'SPE_E5'
             'MICROSOFT365_E3'             = 'SPE_E5'
             'Microsoft_365_E3_(no_Teams)' = 'Microsoft_365_E5_(no_Teams)'
             'O365_w/o Teams Bundle_M3'    = 'Microsoft_365_E5_(no_Teams)'
+            'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB' = 'O365_w/o_Teams_Bundle_M5_(500_seats_min)_HUB'
             'ENTERPRISEPACK'              = 'ENTERPRISEPREMIUM'
             'O365_w/o_Teams_Bundle_E3'    = 'Office_365_w/o_Teams_Bundle_E5'
             'Office_365_E3_(no_Teams)'    = 'Office_365_w/o_Teams_Bundle_E5'
         }
+        # With the EDU and Unattended exclusions above, every remaining E3Suites spelling now has
+        # a map entry, so this fallback is unreachable on current catalogue data -- a drift-guard
+        # test enumerates E3Suites and fails if a new spelling ever lands on it, because the
+        # fallback names a WITH-Teams suite and a no-Teams spelling must never reach it.
         $e5Target = if ($e5TargetMap.ContainsKey($hasE3)) { $e5TargetMap[$hasE3] } else { 'SPE_E5' }
 
         # Cubic (PR #83 round 2, P1): the E5 family has many spellings (calling-minutes,

@@ -27,8 +27,19 @@
 
         # DR-010 (PR-2 Task 18): the three no-Teams/EEA E5 spellings that still bundle
         # MCOMEETADV join the trigger list.
+        #
+        # BF-072: the 500-seat HUB twin of O365_w/o_Teams_Bundle_M5 joins them. 230 and 285
+        # already carry it; this file and 250 did not, so a HUB-M5-only holder produced no
+        # card from either. Its MCOMEETADV content is an INFERENCE, not a measurement -- the
+        # spelling has no suiteIncludes row -- but it aliases to SPE_E5 and its non-HUB twin
+        # carries MCOMEETADV + MCOEV with TEAMS1 absent, so the inference is sound and it is
+        # the same treatment the already-listed HUB without-AC spelling gets.
+        # NO EURO MOVES: both HUB spellings are unpriced, so the price guard below still
+        # returns null for them. The point is cross-file consistency and a hole that closes
+        # itself the day the catalogue carries verified CSP figures for the HUB channel.
         $e5VoiceSkus = @("SPE_E5","MICROSOFT365_E5","ENTERPRISEPREMIUM",
                          "Microsoft_365_E5_(no_Teams)","O365_w/o_Teams_Bundle_M5",
+                         "O365_w/o_Teams_Bundle_M5_(500_seats_min)_HUB",
                          "Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes")
         # BF-046: the former $e5NoVoiceSkus list was assigned and never read anywhere in the
         # repo -- both of its literals live on as values in $noVoiceMap below, which is the
@@ -67,12 +78,21 @@
             'MICROSOFT365_E5'   = 'SPE_E5_NOPSTNCONF'
             'Microsoft_365_E5_(no_Teams)' = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
             'O365_w/o_Teams_Bundle_M5'    = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
+            'O365_w/o_Teams_Bundle_M5_(500_seats_min)_HUB' = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing_(500_seats_min)_HUB'
         }
         # cubic PR #95 P2 (same class as 250): on a multi-E5 co-hold, prefer a candidate
         # with a swap target -- a bare first-match could pick the unmapped
         # with-Calling-Minutes spelling and silently suppress a real E5 Voice finding.
+        #
+        # BF-072 extends that preference by one tier, and it is not cosmetic: the HUB entry
+        # added above is MAPPED but its target is UNPRICED, so a mapped-only preference would
+        # let a HUB co-hold win the pick from a genuinely swappable SPE_E5 and re-open the
+        # very P2 bug the tier below was written to close. Prefer a candidate whose target is
+        # actually priced, then any mapped candidate, then the first candidate. Every target
+        # mapped before this change is priced, so tiers 1 and 2 select identically today.
         $e5VoiceCandidates = @($ctx.SkuList | Where-Object { $_ -in $e5VoiceSkus })
-        $e5Sku = $e5VoiceCandidates | Where-Object { $noVoiceMap.ContainsKey($_) } | Select-Object -First 1
+        $e5Sku = $e5VoiceCandidates | Where-Object { $noVoiceMap.ContainsKey($_) -and (Get-SkuMonthlyPrice $noVoiceMap[$_]) -gt 0 } | Select-Object -First 1
+        if (-not $e5Sku) { $e5Sku = $e5VoiceCandidates | Where-Object { $noVoiceMap.ContainsKey($_) } | Select-Object -First 1 }
         if (-not $e5Sku) { $e5Sku = $e5VoiceCandidates | Select-Object -First 1 }
         $e5Price = Get-SkuMonthlyPrice $e5Sku
         $noVoiceSku = if ($noVoiceMap.ContainsKey($e5Sku)) { $noVoiceMap[$e5Sku] } else { $null }

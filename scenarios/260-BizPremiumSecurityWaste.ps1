@@ -95,8 +95,47 @@
             $frontlineClaimed -or $teamsUnbundlingClaimed260) { return $null }
 
         $premPrice = Get-SkuMonthlyPrice $userBizPrem
-        $stdPrice  = Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM'  # Business Standard
-        if ($stdPrice -eq 0) { $stdPrice = Get-SkuMonthlyPrice 'M365_BUSINESS_STANDARD' }
+
+        # BF-069: the Business Standard target was a hardcoded WITH-Teams literal while the
+        # SOURCE price already came from the held spelling, so a no-Teams Business Premium
+        # holder was quoted 16.28 - 12.74 = EUR 42.48/yr against a product that re-bundles
+        # Teams, when the correct no-Teams Standard (10.83) gives EUR 65.40/yr -- an
+        # UNDERSTATEMENT of EUR 22.92 per user per year on top of naming the wrong edition.
+        # 145-BusinessDowngrade's RC4 fix is the precedent; this uses the shared name-based
+        # predicate for consistency with BF-108/BF-091's consumers in the same batch.
+        #
+        # Family-matched rather than one literal: the EEA-named source keeps the EEA-named
+        # target and the M365-named source keeps the M365-named target, so the card never
+        # pairs "Business Premium EEA (no Teams)" with a differently-branded Standard. All
+        # three no-Teams Standard spellings price identically (10.83), so the choice moves no
+        # money -- only the printed name. Any future no-Teams SPB spelling falls to the
+        # M365-named default rather than silently reverting to the with-Teams product.
+        $stdNoTeamsMap260 = @{
+            'Office_365_w/o_Teams_Bundle_Business_Premium' = 'Office_365_w/o_Teams_Bundle_Business_Standard'
+            'Microsoft_365_Business_Premium_(no_Teams)'    = 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS'
+        }
+        if (Test-SkuIsNoTeams -Sku $userBizPrem -SkuData $tenant.SkuData) {
+            $stdSku260 = if ($stdNoTeamsMap260.ContainsKey($userBizPrem)) { $stdNoTeamsMap260[$userBizPrem] } else { 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS' }
+        } else {
+            $stdSku260 = 'O365_BUSINESS_PREMIUM'   # the historic String ID for Business STANDARD
+        }
+        $stdPrice = Get-SkuMonthlyPrice $stdSku260
+        if ($stdPrice -eq 0 -and $stdSku260 -eq 'O365_BUSINESS_PREMIUM') {
+            $stdSku260 = 'M365_BUSINESS_STANDARD'
+            $stdPrice = Get-SkuMonthlyPrice $stdSku260
+        }
+        # Price guard (R9) -- MANDATORY here, not optional. This scenario had none: the
+        # pre-existing fallback above only fires for the one with-Teams literal, and the
+        # $annualSave -le 0 test below only catches the NEGATIVE direction. An unpriced target
+        # makes $delta equal $premPrice, so the card would book the ENTIRE Business Premium
+        # cost as a saving. Every variant target is priced today, so this is defensive.
+        $stdName260 = Resolve-SkuFriendlyName $stdSku260
+        if ($stdPrice -le 0) {
+            $rec = [Recommendation]::new()
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found. A downgrade to $stdName260 may be worth considering, but that edition is not in the current price catalogue, so the saving could not be quantified. Review once current pricing is confirmed."
+            $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+            return $rec
+        }
         $delta = $premPrice - $stdPrice
         $annualSave = [math]::Round($delta * 12, 2)
 
@@ -116,7 +155,7 @@
         $compAddon = $netInfo.MonthlyAddon
         $netAnnualSave = [math]::Max([decimal]0, [math]::Round(($delta - $compAddon) * 12, 2))
         $complianceNote = if ($compAddon -gt 0) {
-            " This user appears to depend on $($netInfo.DepParts -join ' and '), which Business Standard does not include; the replacement add-on cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of the savings figure below."
+            " This user appears to depend on $($netInfo.DepParts -join ' and '), which $stdName260 does not include; the replacement add-on cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of the savings figure below."
         } else { "" }
 
         # Batch 2 (co-held disclosure): the Defender/Purview Suite *for Business* add-ons
@@ -136,7 +175,7 @@
         $spbBaseNote = if ($spbBaseDependents.Count -gt 0) {
             $spbReqVerb = if ($spbBaseDependents.Count -gt 1) { 'require' } else { 'requires' }
             $spbAddonRef = if ($spbBaseDependents.Count -gt 1) { 'those add-ons' } else { 'that add-on' }
-            " Note: the co-held $($spbBaseDependents -join ' and ') $spbReqVerb the Business Premium base license and cannot remain on Business Standard -- this downgrade is only viable after deciding whether to remove or replace $spbAddonRef."
+            " Note: the co-held $($spbBaseDependents -join ' and ') $spbReqVerb the Business Premium base license and cannot remain on $stdName260 -- this downgrade is only viable after deciding whether to remove or replace $spbAddonRef."
         } else { "" }
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
@@ -160,7 +199,7 @@
         }
 
         $rec = [Recommendation]::new()
-        $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found.$caStatusNote If the security and device management features are not planned, Business Standard may provide sufficient functionality.$complianceNote$spbBaseNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
+        $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found.$caStatusNote If the security and device management features are not planned, $stdName260 may provide sufficient functionality.$complianceNote$spbBaseNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
         # Batch 2 judgment call (flagged in the PR body): a downgrade that would break a
         # co-held add-on's licensing prerequisite needs a human decision on the pair.
         $rec.Savings = $netAnnualSave; $rec.Confidence = if ($compAddon -gt 0 -or $spbBaseDependents.Count -gt 0) { 'Review' } else { 'Medium' }; $rec.Tier = 2

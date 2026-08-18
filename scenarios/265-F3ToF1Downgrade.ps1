@@ -69,6 +69,14 @@
         if ($annualSave -le 0) { return $null }
 
         $f3Name = Resolve-SkuFriendlyName $userF3
+        # BF-092: the target's customer-facing NAME follows the resolved $f1Sku, never a
+        # hardcoded "Microsoft 365 F1" literal. The arithmetic has been variant-aware since
+        # BF-028, but the main rec still named the with-Teams product, so a no-Teams F3
+        # holder read a figure computed against Microsoft 365 F1 EEA (no Teams) beside advice
+        # naming Microsoft 365 F1 -- the printed name understates the saving and silently
+        # re-bundles Teams. Resolve-SkuFriendlyName 'M365_F1' returns the exact former
+        # literal, so every with-Teams path stays byte-identical.
+        $f1Name = Resolve-SkuFriendlyName $f1Sku
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
 
         # BF-020: Windows 365 Enterprise (Cloud PC) requires Intune + Entra ID P1 + Windows
@@ -116,9 +124,8 @@
             $f3CpcBlocks = -not (Get-CpcPrereqSurvivors -SkuList $ctx.SkuList -RemovedSku $userF3 -SkuData $tenant.SkuData).Windows
         }
         if ($f3CpcBlocks) {
-            $cpcF1Name = Resolve-SkuFriendlyName $f1Sku
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2'))/mo) but shows zero email activity and zero OneDrive usage in the last $rpDays days. This account also holds Windows 365 Enterprise (Cloud PC), and $f3Name includes the Windows 10/11 Enterprise entitlement that is one of its prerequisites, which $cpcF1Name does not -- acting on this downgrade would break the Cloud PC assignment. Review whether the Cloud PC is still required, or whether Windows 10/11 Enterprise would be sourced separately. If the Cloud PC dependency is ruled out, the downgrade would free approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr."
+            $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2'))/mo) but shows zero email activity and zero OneDrive usage in the last $rpDays days. This account also holds Windows 365 Enterprise (Cloud PC), and $f3Name includes the Windows 10/11 Enterprise entitlement that is one of its prerequisites, which $f1Name does not -- acting on this downgrade would break the Cloud PC assignment. Review whether the Cloud PC is still required, or whether Windows 10/11 Enterprise would be sourced separately. If the Cloud PC dependency is ruled out, the downgrade would free approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr."
             $rec.Savings = 0
             $rec.Confidence = 'Review'
             $rec.Tier = 2
@@ -169,7 +176,7 @@
         }
 
         $rec = [Recommendation]::new()
-        $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2'))/mo) which includes Exchange Kiosk (2 GB email) and OneDrive Kiosk (2 GB), but shows zero email activity and zero OneDrive usage in the last $rpDays days.$f3ActivityNote Microsoft 365 F1 provides calendar-only Exchange access without email (OneDrive stays at the same 2 GB Kiosk allowance as F3) at a lower cost -- a downgrade may be worth considering if email is not needed.$downgradeImpactNote $closingSentence"
+        $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2'))/mo) which includes Exchange Kiosk (2 GB email) and OneDrive Kiosk (2 GB), but shows zero email activity and zero OneDrive usage in the last $rpDays days.$f3ActivityNote $f1Name provides calendar-only Exchange access without email (OneDrive stays at the same 2 GB Kiosk allowance as F3) at a lower cost -- a downgrade may be worth considering if email is not needed.$downgradeImpactNote $closingSentence"
         $rec.Savings = $bookedSavings; $rec.Confidence = $confidence; $rec.Tier = 2
         return $rec
     }

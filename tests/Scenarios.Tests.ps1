@@ -2540,8 +2540,13 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario080) -Context $ctx -TenantContext $script:tenant
         $rec = $results | Where-Object { $_.Tag -eq 'FRONTLINE' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match ([regex]::Escape('M365 E3 avoids'))
-        Assert-FullNameBeforeAbbreviation -Text $rec.Text -FullName 'M365 E3' -Abbreviation 'E3'
+        # BF-091 (batch C2) renamed this from the "M365 E3" short form to the catalogue
+        # friendly name, because the target SKU is now variant-resolved and its name must come
+        # from Resolve-SkuFriendlyName (R10) rather than a literal -- the short form was also
+        # the only place in this file that disagreed with $f3FriendlyName's full-name style.
+        # Same product, same money; the with-Teams SPE_E3 target itself is unchanged.
+        $rec.Text | Should -Match ([regex]::Escape('Microsoft 365 E3 avoids'))
+        Assert-FullNameBeforeAbbreviation -Text $rec.Text -FullName 'Microsoft 365 E3' -Abbreviation 'E3'
         $rec.Tier | Should -Be 2
         $rec.Confidence | Should -Be 'Medium'
         $rec.Savings | Should -BeGreaterThan 0
@@ -37991,5 +37996,807 @@ Describe 'cubic PR #165 -- 130 keeps the part of its figure 120 never claimed' {
         $sum = (@($results | Where-Object { $_.Tier -le 2 } | Measure-Object -Property Savings -Sum).Sum)
         $wholeStackVsPlan1 = [math]::Round(($ctx.MonthlyCost - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2)
         $sum | Should -Be $wholeStackVsPlan1 -Because 'the two cards partition one figure rather than overlapping'
+    }
+}
+
+# ============================================================
+# Round-2 batch C, wave C1 -- zero-money target-naming and trigger corrections
+#
+# BF-092 (255 / 265): the ARITHMETIC has been variant-aware since BF-024/BF-028, but the
+#   customer-facing prose still named the with-Teams product. A no-Teams holder read a figure
+#   computed against the no-Teams target beside advice naming the with-Teams one; acting on the
+#   printed name understates the saving AND silently re-bundles Teams.
+# BF-090 (085): HUB M3 and the Unattended E3 spelling fell to an unmapped else-branch default of
+#   SPE_E5 and printed "Microsoft 365 E5" to a deliberately Teams-unbundled holder. REFUTED as
+#   money -- both spellings are unpriced, so the price guard owns the outcome at Savings=0/Review
+#   either way. Structure and naming only.
+# BF-072 (180 / 250): the 500-seat HUB M5 spelling was missing from both triggers while 230/285
+#   already carried it. ZERO money -- both HUB spellings are unpriced.
+#
+# THE REFERENCE RUN IS NOT AN ORACLE FOR ANY OF THIS. The 2026-08-14 reference CSV holds no
+# no-Teams/EEA Enterprise spelling at all and zero FRONTLINE / E5_VOICE / AUDIO_CONF_SHELFWARE
+# rows; its single E3_TO_E1 row is a with-Teams ENTERPRISEPACK source that is named correctly
+# today. Unit tests are the only gate.
+# ============================================================
+Describe 'Batch C1 -- BF-092: 255 and 265 name the target they actually priced' {
+    BeforeAll {
+        $script:c1Tenant = New-TestTenantContext
+        $script:c1s255 = $script:allScenarios | Where-Object { $_.Tag -eq 'E3_TO_E1' }
+        $script:c1s265 = $script:allScenarios | Where-Object { $_.Tag -eq 'F3_TO_F1' }
+        $script:c1s255 | Should -Not -BeNullOrEmpty
+        $script:c1s265 | Should -Not -BeNullOrEmpty
+
+        # Mirrors the BF-024 fixture: web/mobile only, small measured mailbox, no archive.
+        function script:New-C1E3Ctx {
+            param([string]$Sku)
+            $c = New-BaseUserContext
+            $c.SkuList = @($Sku)
+            $c.UsesDesktop = $false; $c.UsesWeb = $true
+            $c.MailboxSizeMB = 500; $c.ArchiveStatus = 'None'; $c.HasArchiveMailbox = $false
+            $c.EmailTotal = 40; $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            return $c
+        }
+        function script:New-C1F3Ctx {
+            param([string]$Sku)
+            $c = New-BaseUserContext
+            $c.SkuList = @($Sku)
+            $c.EmailTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+            $c.TeamsTotal = 10; $c.TeamsChatMsg = 10
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            return $c
+        }
+        # "The with-Teams product name never appears on a no-Teams card." Strips every
+        # occurrence of the VARIANT name first, so what is left can only be a bare mention of
+        # the with-Teams product -- a plain -Not -Match on the with-Teams literal would pass
+        # vacuously, since it is a PREFIX of the variant name.
+        function script:Assert-NoBareWithTeamsName {
+            param([string]$Text, [string]$VariantName, [string]$WithTeamsName)
+            $VariantName | Should -Match ([regex]::Escape($WithTeamsName)) -Because 'this assertion is only meaningful when the with-Teams name is a prefix of the variant name'
+            $stripped = $Text.Replace($VariantName, '')
+            $stripped | Should -Not -Match ([regex]::Escape($WithTeamsName)) -Because "a no-Teams holder must never be pointed at $WithTeamsName"
+        }
+    }
+
+    Context '255 -- every prose site follows the resolved E1 target SKU' {
+        It 'Main savings branch names Office 365 E1 (no Teams) and books the no-Teams delta' {
+            $res = Invoke-Scenarios -Scenarios @($script:c1s255) -Context (New-C1E3Ctx 'Microsoft_365_E3_(no_Teams)') -TenantContext $script:c1Tenant
+            $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Office 365 E1 \(no Teams\) provides web/mobile access'
+            Assert-NoBareWithTeamsName -Text $rec.Text -VariantName 'Office 365 E1 (no Teams)' -WithTeamsName 'Office 365 E1'
+            # Derivation, never a hardcoded float: the figure was already right, the NAME was not.
+            $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'Microsoft_365_E3_(no_Teams)') - (Get-SkuMonthlyPrice 'Office_365_E1_(no_Teams)')) * 12, 2))
+        }
+        It 'REGRESSION: the with-Teams SPE_E3 main branch sentence is byte-stable' {
+            $res = Invoke-Scenarios -Scenarios @($script:c1s255) -Context (New-C1E3Ctx 'SPE_E3') -TenantContext $script:c1Tenant
+            $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $rec.Text.Contains('Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost.') |
+                Should -BeTrue -Because 'Resolve-SkuFriendlyName STANDARDPACK returns the exact former literal'
+            $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2))
+        }
+        It 'M365-family compliance note (netted) names the no-Teams target' {
+            $c = New-C1E3Ctx 'Microsoft_365_E3_(no_Teams)'
+            $c.CaPolicies = 'Require MFA'; $c.MdoCoverageNonBuiltIn = $true
+            $res = Invoke-Scenarios -Scenarios @($script:c1s255) -Context $c -TenantContext $script:c1Tenant
+            $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $rec.Text | Should -Match 'none of which are in Office 365 E1 \(no Teams\)\. This user appears to depend on'
+            Assert-NoBareWithTeamsName -Text $rec.Text -VariantName 'Office 365 E1 (no Teams)' -WithTeamsName 'Office 365 E1'
+        }
+        It 'M365-family compliance note (un-netted) names the no-Teams target' {
+            $res = Invoke-Scenarios -Scenarios @($script:c1s255) -Context (New-C1E3Ctx 'Microsoft_365_E3_(no_Teams)') -TenantContext $script:c1Tenant
+            $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $rec.Text | Should -Match 'none of which are in Office 365 E1 \(no Teams\)\.'
+            $rec.Text | Should -Not -Match 'has been netted out'
+        }
+        It 'ENTERPRISEPACK-family compliance note (netted) names the no-Teams target' {
+            $c = New-C1E3Ctx 'Office_365_E3_(no_Teams)'
+            $c.MdoCoverageNonBuiltIn = $true
+            $res = Invoke-Scenarios -Scenarios @($script:c1s255) -Context $c -TenantContext $script:c1Tenant
+            $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $rec.Text | Should -Match 'which Office 365 E1 \(no Teams\) does not\. The replacement MDO P1 add-on cost'
+            Assert-NoBareWithTeamsName -Text $rec.Text -VariantName 'Office 365 E1 (no Teams)' -WithTeamsName 'Office 365 E1'
+        }
+        It 'ENTERPRISEPACK-family compliance note (un-netted) names the no-Teams target' {
+            $res = Invoke-Scenarios -Scenarios @($script:c1s255) -Context (New-C1E3Ctx 'Office_365_E3_(no_Teams)') -TenantContext $script:c1Tenant
+            $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $rec.Text | Should -Match 'which Office 365 E1 \(no Teams\) does not\.'
+            $rec.Text | Should -Not -Match 'The replacement MDO P1 add-on cost'
+        }
+        It 'REGRESSION: the with-Teams ENTERPRISEPACK compliance sentence is byte-stable' {
+            $res = Invoke-Scenarios -Scenarios @($script:c1s255) -Context (New-C1E3Ctx 'ENTERPRISEPACK') -TenantContext $script:c1Tenant
+            $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $rec.Text.Contains('includes Defender for Office 365 (MDO P1), which Office 365 E1 does not.') | Should -BeTrue
+        }
+        It 'Mailbox-size-unmeasured branch names the no-Teams target and drops the clumsy possessive' {
+            $c = New-C1E3Ctx 'Microsoft_365_E3_(no_Teams)'
+            $c.MailboxSizeMB = $null
+            $res = Invoke-Scenarios -Scenarios @($script:c1s255) -Context $c -TenantContext $script:c1Tenant
+            $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $rec.Savings | Should -Be 0
+            $rec.Text | Should -Match 'If mailbox size is confirmed under 50 GB, Office 365 E1 \(no Teams\) provides'
+            Assert-NoBareWithTeamsName -Text $rec.Text -VariantName 'Office 365 E1 (no Teams)' -WithTeamsName 'Office 365 E1'
+        }
+        It 'EXO-unverified branch names the no-Teams target' {
+            $t = New-TestTenantContext; $t.ExoConnected = $false
+            $res = Invoke-Scenarios -Scenarios @($script:c1s255) -Context (New-C1E3Ctx 'Microsoft_365_E3_(no_Teams)') -TenantContext $t
+            $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $rec.Savings | Should -Be 0
+            $rec.Text | Should -Match 'If clear, Office 365 E1 \(no Teams\) provides web/mobile access'
+            Assert-NoBareWithTeamsName -Text $rec.Text -VariantName 'Office 365 E1 (no Teams)' -WithTeamsName 'Office 365 E1'
+        }
+        It 'Cloud PC block card names the no-Teams target (the former cpcE1Name site, now the shared e1Name)' {
+            $c = New-C1E3Ctx 'Microsoft_365_E3_(no_Teams)'
+            $c.HasCpcEnterprise = $true
+            $res = Invoke-Scenarios -Scenarios @($script:c1s255) -Context $c -TenantContext $script:c1Tenant
+            $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $rec.Savings | Should -Be 0
+            $rec.Text | Should -Match 'which Office 365 E1 \(no Teams\) does not include'
+        }
+        It 'No executable line in 255 still hardcodes the with-Teams product name' {
+            # Source-scan drift guard: comments may (and do) discuss "Office 365 E1"; no
+            # executable line may. Non-vacuity is asserted first so a mistyped path cannot
+            # silently scan nothing.
+            $lines = @(Get-Content "$script:scenarioDir\255-E3ToE1Downgrade.ps1")
+            $lines.Count | Should -BeGreaterThan 400 -Because 'the guard must actually have read the file'
+            $offenders = @($lines | Where-Object { $_ -match 'Office 365 E1' -and $_ -notmatch '^\s*#' })
+            $offenders.Count | Should -Be 0 -Because "these lines still hardcode the target name: $($offenders -join ' ~~ ')"
+        }
+    }
+
+    Context '265 -- the main rec follows the resolved F1 target SKU' {
+        It 'A no-Teams F3 holder is offered Microsoft 365 F1 EEA (no Teams) by name' {
+            $res = Invoke-Scenarios -Scenarios @($script:c1s265) -Context (New-C1F3Ctx 'Microsoft_365_F3_EEA_(no_Teams)') -TenantContext $script:c1Tenant
+            $rec = @($res | Where-Object { $_.Tag -eq 'F3_TO_F1' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Microsoft 365 F1 EEA \(no Teams\) provides calendar-only Exchange access'
+            Assert-NoBareWithTeamsName -Text $rec.Text -VariantName 'Microsoft 365 F1 EEA (no Teams)' -WithTeamsName 'Microsoft 365 F1'
+            $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'Microsoft_365_F3_EEA_(no_Teams)') - (Get-SkuMonthlyPrice 'Microsoft_365_F1_EEA_(no_Teams)')) * 12, 2))
+        }
+        It 'REGRESSION: the with-Teams DESKLESSPACK sentence is byte-stable' {
+            $res = Invoke-Scenarios -Scenarios @($script:c1s265) -Context (New-C1F3Ctx 'DESKLESSPACK') -TenantContext $script:c1Tenant
+            $rec = @($res | Where-Object { $_.Tag -eq 'F3_TO_F1' })[0]
+            $rec.Text.Contains('Microsoft 365 F1 provides calendar-only Exchange access without email') | Should -BeTrue
+            $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'DESKLESSPACK') - (Get-SkuMonthlyPrice 'M365_F1')) * 12, 2))
+        }
+        It 'Cloud PC block card names the no-Teams target' {
+            $c = New-C1F3Ctx 'Microsoft_365_F3_EEA_(no_Teams)'
+            $c.HasCpcEnterprise = $true
+            $res = Invoke-Scenarios -Scenarios @($script:c1s265) -Context $c -TenantContext $script:c1Tenant
+            $rec = @($res | Where-Object { $_.Tag -eq 'F3_TO_F1' })[0]
+            $rec.Savings | Should -Be 0
+            $rec.Text | Should -Match 'which Microsoft 365 F1 EEA \(no Teams\) does not'
+        }
+        It 'No executable line in 265 still hardcodes the with-Teams product name' {
+            $lines = @(Get-Content "$script:scenarioDir\265-F3ToF1Downgrade.ps1")
+            $lines.Count | Should -BeGreaterThan 100 -Because 'the guard must actually have read the file'
+            $offenders = @($lines | Where-Object { $_ -match 'Microsoft 365 F1' -and $_ -notmatch '^\s*#' })
+            $offenders.Count | Should -Be 0 -Because "these lines still hardcode the target name: $($offenders -join ' ~~ ')"
+        }
+    }
+}
+
+Describe 'Batch C1 -- BF-090: 085 never names a with-Teams E5 to a Teams-unbundled holder' {
+    BeforeAll {
+        $script:c1s085 = $script:allScenarios | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $script:c1t085 = New-TestTenantContext
+        $script:c1s085 | Should -Not -BeNullOrEmpty
+    }
+
+    It 'The Unattended_License E3 spelling is excluded outright (usage is unobservable by design)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_E3_EEA_(no_Teams)_Unattended_License', 'POWER_BI_PRO')
+        $results = Invoke-Scenarios -Scenarios @($script:c1s085) -Context $ctx -TenantContext $script:c1t085
+        @($results | Where-Object { $_.Tag -in @('SUITE_INVERSION', 'E5_CONSOLIDATION') }).Count |
+            Should -Be 0 -Because '255/256/270/271 all exclude this spelling for the same reason'
+    }
+
+    It 'The HUB M3 spelling gets its channel-preserving HUB M5 target, never the with-Teams Microsoft 365 E5' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_w/o Teams Bundle_M3_(500_seats_min)_HUB', 'POWER_BI_PRO')
+        $results = Invoke-Scenarios -Scenarios @($script:c1s085) -Context $ctx -TenantContext $script:c1t085
+        $rec = @($results | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'O365_w/o_Teams_Bundle_M5_(500_seats_min)_HUB')))
+        # REFUTED as money: both HUB spellings are unpriced, so the price guard owns the
+        # outcome and only the printed NAME moved.
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'not in the price catalogue'
+    }
+
+    It 'The HUB M3 card never prints the with-Teams Microsoft 365 E5 name' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_w/o Teams Bundle_M3_(500_seats_min)_HUB', 'POWER_BI_PRO')
+        $results = Invoke-Scenarios -Scenarios @($script:c1s085) -Context $ctx -TenantContext $script:c1t085
+        $rec = @($results | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' })[0]
+        # Strip both catalogue names that legitimately CONTAIN "Microsoft 365 E5" before
+        # testing for a bare mention -- otherwise the assertion passes vacuously.
+        $stripped = $rec.Text.Replace((Resolve-SkuFriendlyName 'O365_w/o_Teams_Bundle_M5_(500_seats_min)_HUB'), '').Replace((Resolve-SkuFriendlyName 'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB'), '')
+        $stripped | Should -Not -Match 'Microsoft 365 E5'
+    }
+
+    It 'DRIFT GUARD: every E3Suites spelling surviving the EDU and Unattended filters has an explicit target-map entry' {
+        # The unmapped fallback names a WITH-Teams suite, so a no-Teams spelling reaching it is
+        # exactly the BF-090 defect. Map keys are read from the SOURCE rather than hand-typed,
+        # because the M3 family uses SPACES and the M5 family UNDERSCORES -- a key copied from
+        # the wrong family is silently dead.
+        $src = Get-Content "$script:scenarioDir\085-SuiteInversion.ps1" -Raw
+        $src.Length | Should -BeGreaterThan 5000 -Because 'the guard must actually have read the file'
+        $block = [regex]::Match($src, '(?s)\$e5TargetMap\s*=\s*@\{(.*?)\r?\n\s*\}')
+        $block.Success | Should -BeTrue
+        $mapKeys = @([regex]::Matches($block.Groups[1].Value, "(?m)^\s*'([^']+)'\s*=") | ForEach-Object { $_.Groups[1].Value })
+        $mapKeys.Count | Should -BeGreaterThan 6
+        $survivors = @($script:c1t085.SkuData.E3Suites | Where-Object { $_ -notlike 'M365EDU_*' -and $_ -notmatch 'Unattended_License' })
+        $survivors.Count | Should -BeGreaterThan 6
+        foreach ($s in $survivors) {
+            $mapKeys | Should -Contain $s -Because "$s would otherwise fall to the with-Teams SPE_E5 fallback"
+        }
+    }
+}
+
+Describe 'Batch C1 -- BF-072: 180 and 250 recognise the HUB M5 spelling (no euro moves)' {
+    BeforeAll {
+        $script:c1s180 = $script:allScenarios | Where-Object { $_.Tag -eq 'E5_VOICE' }
+        $script:c1s250 = $script:allScenarios | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        $script:c1tBF072 = New-TestTenantContext
+        $script:c1hubM5 = 'O365_w/o_Teams_Bundle_M5_(500_seats_min)_HUB'
+        # 180 books its delta ONLY on the authoritative-PSTN arm (BF-085: the VoIP-proxy arm
+        # keeps the figure in prose at Savings=0), so the savings assertions below need a
+        # confirmed-zero PSTN profile. 250's proxy arm still books, which is why its own
+        # regressions run on the default fixture.
+        function script:New-C1PstnZeroTenant {
+            param([string]$Upn)
+            $t = New-TestTenantContext
+            $t.AvailableData = @('SignInData','ActivityData','ActivationsData','CopilotData','M365AppUsageData','EmailAppUsageData','TeamsDeviceData','PstnData')
+            $t.PstnCallProfile = @{ $Upn = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0; Conference = 0; DirectRouting = 0 } }
+            $t.PstnDirectRoutingLoaded = $true
+            return $t
+        }
+    }
+
+    It 'PREMISE: both HUB spellings are unpriced, which is why this item cannot move money' {
+        (Get-SkuMonthlyPrice $script:c1hubM5) | Should -Be 0
+        (Get-SkuMonthlyPrice 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing_(500_seats_min)_HUB') | Should -Be 0
+    }
+
+    It '250 now emits its informational card for a HUB M5 holder (previously silent)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @($script:c1hubM5)
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:c1s250) -Context $ctx -TenantContext $script:c1tBF072
+        $rec = @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0 -Because 'no savings path may open -- the HUB target is unpriced'
+        $rec.Text | Should -Not -Match 'Potential annual savings'
+        $rec.Text | Should -Not -Match 'EUR\s*0\.00'
+    }
+
+    It 'SOURCE PIN: 180 carries the HUB M5 spelling in BOTH its trigger list and its target map' {
+        # 180 emits nothing for this spelling either way (its target is unpriced), so the list
+        # membership has NO behavioural signature today -- which is precisely the zero-money
+        # finding. A source pin is therefore the only honest instrument; 250's equivalent IS
+        # behaviourally pinned by the informational-card test below.
+        $src = Get-Content "$script:scenarioDir\180-E5VoiceShelfware.ps1" -Raw
+        $src.Length | Should -BeGreaterThan 3000 -Because 'the guard must actually have read the file'
+        $trigger = [regex]::Match($src, '(?s)\$e5VoiceSkus\s*=\s*@\((.*?)\)\r?\n')
+        $trigger.Success | Should -BeTrue
+        $trigger.Groups[1].Value | Should -Match ([regex]::Escape($script:c1hubM5))
+        $map = [regex]::Match($src, '(?s)\$noVoiceMap\s*=\s*@\{(.*?)\r?\n\s*\}')
+        $map.Success | Should -BeTrue
+        $map.Groups[1].Value | Should -Match ([regex]::Escape($script:c1hubM5))
+        # And it must point at the HUB without-AC twin, never at SPE_E5_NOPSTNCONF, which
+        # re-bundles Teams (the RC4 rule both files already carry in prose).
+        $map.Groups[1].Value | Should -Match ([regex]::Escape("$($script:c1hubM5)' = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing_(500_seats_min)_HUB"))
+    }
+
+    It '180 stays SILENT for a HUB M5 holder -- its price guard owns the outcome' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @($script:c1hubM5)
+        $ctx.TeamsCalls = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:c1s180) -Context $ctx -TenantContext $script:c1tBF072
+        @($results | Where-Object { $_.Tag -eq 'E5_VOICE' }).Count |
+            Should -Be 0 -Because 'the mapped HUB target is unpriced, so no delta may be booked'
+    }
+
+    It 'P2 REGRESSION: a HUB M5 co-hold must not steal the pick from a swappable SPE_E5 (180)' {
+        # The HUB entry is MAPPED but its target is UNPRICED. A mapped-only preference would
+        # let it win the first-match and silently suppress a real E5 Voice finding -- exactly
+        # the cubic PR #95 P2 bug. SkuList deliberately puts the HUB spelling FIRST.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @($script:c1hubM5, 'SPE_E5')
+        $ctx.TeamsCalls = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:c1s180) -Context $ctx -TenantContext (New-C1PstnZeroTenant $ctx.UPN)
+        $rec = @($results | Where-Object { $_.Tag -eq 'E5_VOICE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E5') - (Get-SkuMonthlyPrice 'SPE_E5_NOPSTNCONF')) * 12, 2))
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'SPE_E5')))
+    }
+
+    It 'P2 REGRESSION: a HUB M5 co-hold must not degrade a real SPE_E5 saving to informational (250)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @($script:c1hubM5, 'SPE_E5')
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:c1s250) -Context $ctx -TenantContext $script:c1tBF072
+        $rec = @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E5') - (Get-SkuMonthlyPrice 'SPE_E5_NOPSTNCONF')) * 12, 2))
+    }
+
+    It 'REGRESSION: the plain SPE_E5 swap figure is unchanged in 180' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5'); $ctx.TeamsCalls = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:c1s180) -Context $ctx -TenantContext (New-C1PstnZeroTenant $ctx.UPN)
+        $rec = @($results | Where-Object { $_.Tag -eq 'E5_VOICE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E5') - (Get-SkuMonthlyPrice 'SPE_E5_NOPSTNCONF')) * 12, 2))
+    }
+
+    It 'REGRESSION: the plain SPE_E5 swap figure is unchanged in 250' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E5'); $ctx.TeamsCalls = 0
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @($script:c1s250) -Context $ctx -TenantContext $script:c1tBF072
+        $rec = @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E5') - (Get-SkuMonthlyPrice 'SPE_E5_NOPSTNCONF')) * 12, 2))
+    }
+
+    It 'CAND-4 IS NOT ZERO-MONEY: a HUB M5 holder co-holding Intune Suite now takes the savings-bearing E5 leg in 232' {
+        # Measured, not assumed: before the M365E5FamilySkus addition this shape matched
+        # NEITHER the E5 leg nor the E3/EMS leg, so 232 emitted no Check-3 card at all. The
+        # capability claim rests on the alias to SPE_E5, exactly as it already did for the HUB
+        # without-AC spelling that was already in the list.
+        $s232 = $script:allScenarios | Where-Object { $_.Tag -eq 'ENTRA_SUITE_OVERLAP' }
+        $s232 | Should -Not -BeNullOrEmpty
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @($script:c1hubM5, 'Microsoft_Intune_Suite')
+        $results = & $s232.Evaluate $ctx @{} $script:c1tBF072
+        $r = @($results | Where-Object { $_.Tag -eq 'INTUNE_SUITE_OVERLAP' })
+        $r.Count | Should -Be 1
+        $r[0].Savings | Should -BeGreaterThan 0
+        $r[0].Text | Should -Match 'Microsoft Tunnel'
+    }
+}
+
+# ============================================================
+# Round-2 batch C, wave C2 -- VARIANT-AWARE TARGETS on the right-sizers
+#
+# BF-108 (080): the F3/F1 downgrade targets were hardcoded with-Teams literals.
+# BF-091 (080 + 050): the non-F right-size targets (E1 / Business Basic / E3) likewise.
+# BF-069 (260): the Business Standard downgrade target likewise.
+#
+# In every case the SOURCE price is read from the held spelling while the TARGET was a fixed
+# with-Teams product, so a customer who deliberately unbundled Teams was quoted a delta
+# against a product that re-bundles it -- and, since every no-Teams edition is cheaper than
+# its with-Teams twin, the quoted figure also UNDERSTATED the real saving. These fixes book
+# the corrected deltas; every expected figure below is derived from Get-SkuMonthlyPrice, never
+# hardcoded.
+#
+# THE REFERENCE RUN IS NOT AN ORACLE FOR ANY OF THIS: the 2026-08-14 CSV carries zero
+# no-Teams/EEA Enterprise spellings and zero FRONTLINE / BIZ_PREMIUM_WASTE rows. Unit tests
+# are the only gate.
+# ============================================================
+Describe 'Batch C2 -- Test-SkuIsNoTeams (the shared name-based Teams-position predicate)' {
+    BeforeAll {
+        $script:c2Sku = $script:minimalSkuData
+    }
+
+    It 'Answers TRUE from the partnumber for both no-Teams spelling forms' {
+        Test-SkuIsNoTeams -Sku 'Microsoft_365_E3_(no_Teams)' -SkuData $script:c2Sku | Should -BeTrue
+        Test-SkuIsNoTeams -Sku 'O365_w/o Teams Bundle_M3'    -SkuData $script:c2Sku | Should -BeTrue -Because 'the w/o form and the SPACE-separated M3 spelling must both match'
+        Test-SkuIsNoTeams -Sku 'O365_w/o_Teams_Bundle_M5'    -SkuData $script:c2Sku | Should -BeTrue -Because 'the UNDERSCORE-separated M5 spelling must match too'
+    }
+
+    It 'Answers FALSE for with-Teams spellings' {
+        foreach ($s in @('SPE_E3', 'SPE_E5', 'ENTERPRISEPACK', 'SPB', 'O365_BUSINESS_ESSENTIALS', 'SPE_F1', 'M365_F1', 'STANDARDPACK')) {
+            Test-SkuIsNoTeams -Sku $s -SkuData $script:c2Sku | Should -BeFalse -Because $s
+        }
+    }
+
+    It 'R7 PIN: DEVELOPERPACK_E5 answers FALSE -- the single reason this predicate is NAME-based' {
+        # Microsoft Learn's licensing-service-plan-reference row for DEVELOPERPACK_E5 (GUID
+        # c42b9cae-ea4f-4ab7-9717-81576235ccac) lists TEAMS1/TEAMS/MCOSTANDARD/MCOEV, so the
+        # catalogue's missing TEAMS1 is a DATA BUG, not a Teams-unbundled edition. The three
+        # facts below are what make it dangerous: it is priced, it is in premiumSuites (so it
+        # reaches 080's standard branch), and its catalogue entry lacks TEAMS1 -- a
+        # suiteIncludes TEAMS1 read would therefore aim a real with-Teams holder at the EEA
+        # no-Teams F3 and OVERSTATE with the wrong product.
+        Test-SkuIsNoTeams -Sku 'DEVELOPERPACK_E5' -SkuData $script:c2Sku | Should -BeFalse
+        (Get-SkuMonthlyPrice 'DEVELOPERPACK_E5') | Should -BeGreaterThan 0
+        $script:c2Sku.PremiumSuites | Should -Contain 'DEVELOPERPACK_E5'
+        @($script:c2Sku.SuiteIncludes['DEVELOPERPACK_E5']) | Should -Not -Contain 'TEAMS1' -Because 'this is the catalogue data bug the name predicate routes around (CAND-5)'
+    }
+
+    It 'Falls back to the catalogue FRIENDLY NAME when the partnumber is silent' {
+        # MEASURED: on the current catalogue NO partnumber is silent while its friendly name
+        # says no-Teams -- every no-Teams edition spells it in the partnumber too. The leg is
+        # therefore dead on real data today and is exercised synthetically; it is kept because
+        # it is part of the algorithm proven in TargetLicense's Test-TlNoTeams, and because a
+        # partnumber that spells the variant only in its display name is exactly the kind of
+        # catalogue addition this predicate must survive.
+        $nameOnly = @($script:c2Sku.FriendlyNames.Keys | Where-Object {
+            $pn = ($_ -replace '[_ ]', '').ToLowerInvariant()
+            $fn = (([string]$script:c2Sku.FriendlyNames[$_]) -replace '[_ ]', '').ToLowerInvariant()
+            (-not ($pn -match 'noteams' -or $pn -match 'w/oteams')) -and ($fn -match 'noteams' -or $fn -match 'w/oteams')
+        })
+        $nameOnly.Count | Should -Be 0 -Because 'if the catalogue ever grows such a spelling, drop the synthetic below and drive this off it instead'
+        $fake = @{ FriendlyNames = @{ 'SOME_OPAQUE_PARTNUMBER' = 'Contoso Suite (no Teams)' }; SuiteIncludes = @{} }
+        Test-SkuIsNoTeams -Sku 'SOME_OPAQUE_PARTNUMBER' -SkuData $fake | Should -BeTrue
+    }
+
+    It 'Fails toward with-Teams on null, empty and whitespace input' {
+        Test-SkuIsNoTeams -Sku $null -SkuData $script:c2Sku | Should -BeFalse
+        Test-SkuIsNoTeams -Sku ''    -SkuData $script:c2Sku | Should -BeFalse
+        Test-SkuIsNoTeams -Sku '   ' -SkuData $script:c2Sku | Should -BeFalse
+    }
+
+    It 'Works with no -SkuData argument (module-scope catalogue)' {
+        Test-SkuIsNoTeams -Sku 'Microsoft_365_E3_(no_Teams)' | Should -BeTrue
+        Test-SkuIsNoTeams -Sku 'SPE_E3' | Should -BeFalse
+    }
+
+    It 'CORROBORATION LEG: a catalogue entry carrying TEAMS1 overrides a no-Teams NAME' {
+        # Synthetic, because the leg is a verified no-op on real data (see the invariant test
+        # below). It exists so a future catalogue disagreement fails toward with-Teams -- the
+        # dearer target -- instead of silently flipping a swap target.
+        $fake = @{
+            FriendlyNames = @{ 'FAKE_(no_Teams)' = 'Fake (no Teams)' }
+            SuiteIncludes = @{ 'FAKE_(no_Teams)' = @('EXCHANGE_S_ENTERPRISE', 'TEAMS1') }
+        }
+        Test-SkuIsNoTeams -Sku 'FAKE_(no_Teams)' -SkuData $fake | Should -BeFalse
+        $fake.SuiteIncludes['FAKE_(no_Teams)'] = @('EXCHANGE_S_ENTERPRISE')
+        Test-SkuIsNoTeams -Sku 'FAKE_(no_Teams)' -SkuData $fake | Should -BeTrue
+    }
+
+    It 'R8 DATA INVARIANT: no catalogue SKU carries TEAMS1 while its name says no-Teams' {
+        # This is what makes the name predicate safe: it is never contradicted by the
+        # catalogue. If a future edit breaks it, the corroboration leg above will start
+        # answering FALSE for that spelling -- conservative, but the disagreement must surface.
+        $contradictions = @($script:c2Sku.SuiteIncludes.Keys | Where-Object {
+            $pn = ($_ -replace '[_ ]', '').ToLowerInvariant()
+            $fnRaw = if ($script:c2Sku.FriendlyNames.ContainsKey($_)) { [string]$script:c2Sku.FriendlyNames[$_] } else { '' }
+            $fn = ($fnRaw -replace '[_ ]', '').ToLowerInvariant()
+            (($pn -match 'noteams' -or $pn -match 'w/oteams') -or ($fn -match 'noteams' -or $fn -match 'w/oteams')) -and
+            (@($script:c2Sku.SuiteIncludes[$_]) -contains 'TEAMS1')
+        })
+        $script:c2Sku.SuiteIncludes.Keys.Count | Should -BeGreaterThan 50 -Because 'the sweep must actually have data to sweep'
+        $contradictions.Count | Should -Be 0 -Because "these spellings carry TEAMS1 while their name says no-Teams: $($contradictions -join ', ')"
+    }
+
+    It 'LOCKSTEP GUARD: 080, 050 and 260 consult the shared predicate and never re-inline a TEAMS1 read' {
+        # The re-inlined private copy is the drift that hid BF-008 (and, in this batch, would
+        # reintroduce the DEVELOPERPACK_E5 mis-target). suiteIncludes reads for OTHER plans
+        # (080's AAD_PREMIUM / ATP_ENTERPRISE compliance netting) are legitimate and untouched
+        # -- only the TEAMS1 token is banned on these three files' code lines.
+        foreach ($f in @('080-FrontlinePipeline.ps1', '050-NoActivity.ps1', '260-BizPremiumSecurityWaste.ps1')) {
+            $lines = @(Get-Content "$script:scenarioDir\$f")
+            $lines.Count | Should -BeGreaterThan 100 -Because "the guard must actually have read $f"
+            @($lines | Where-Object { $_ -match 'Test-SkuIsNoTeams' -and $_ -notmatch '^\s*#' }).Count |
+                Should -BeGreaterThan 0 -Because "$f must resolve the Teams position through the shared helper"
+            $inlined = @($lines | Where-Object { $_ -match "TEAMS1" -and $_ -notmatch '^\s*#' })
+            $inlined.Count | Should -Be 0 -Because "$f must not re-inline a TEAMS1 read: $($inlined -join ' ~~ ')"
+        }
+    }
+}
+
+Describe 'Batch C2 -- BF-108 / BF-091: 080 targets follow the source Teams position' {
+    BeforeAll {
+        $script:c2s080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $script:c2t080 = New-TestTenantContext
+        $script:c2s080 | Should -Not -BeNullOrEmpty
+
+        # Fixture warnings from the plan, all load-bearing: M365App and ActiveUser must be
+        # non-null objects; GUARD 4 needs CONCRETE sub-2048 storage figures (leaving them null
+        # falls into the storage-unmeasured hedge, which emits FRONTLINE_BLOCKED at Savings=0);
+        # no desktop usage but some web/mobile usage; and no BusinessStandardSkus member in
+        # SkuList (BF-026's guard returns null before GUARD 0).
+        function script:New-C2FrontlineCtx {
+            param([string]$Sku, [decimal]$Monthly = 0)
+            $c = New-BaseUserContext
+            $c.SkuList = @($Sku)
+            $c.HasAnyActivity = $true
+            $c.UsesDesktop = $false; $c.UsesWeb = $true; $c.UsesMobile = $false
+            $c.TeamsUsesDesktop = $false; $c.TeamsUsesWeb = $true
+            $c.HasArchiveMailbox = $false
+            $c.MailboxSizeMB = 500; $c.ODStorageMB = 200
+            $c.EmailTotal = 30; $c.ODTotal = 5; $c.SPTotal = 5
+            $c.M365App = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            return $c
+        }
+    }
+
+    Context 'Standard F3 / F1 branch (BF-108)' {
+        It 'A no-Teams M365 E3 holder is offered the no-Teams F3 with the corrected delta' {
+            $res = Invoke-Scenarios -Scenarios @($script:c2s080) -Context (New-C2FrontlineCtx 'Microsoft_365_E3_(no_Teams)') -TenantContext $script:c2t080
+            $rec = @($res | Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_365_F3_EEA_(no_Teams)')))
+            $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'Microsoft_365_E3_(no_Teams)') - (Get-SkuMonthlyPrice 'Microsoft_365_F3_EEA_(no_Teams)')) * 12, 2))
+        }
+        It 'REGRESSION: a with-Teams SPE_E3 holder still gets Microsoft 365 F3 and the unchanged figure' {
+            $res = Invoke-Scenarios -Scenarios @($script:c2s080) -Context (New-C2FrontlineCtx 'SPE_E3') -TenantContext $script:c2t080
+            $rec = @($res | Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'no Teams'
+            $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'SPE_F1')) * 12, 2))
+        }
+        It 'R7 REGRESSION PIN: DEVELOPERPACK_E5 gets the WITH-Teams F3 -- a suiteIncludes TEAMS1 read would overstate here' {
+            $res = Invoke-Scenarios -Scenarios @($script:c2s080) -Context (New-C2FrontlineCtx 'DEVELOPERPACK_E5') -TenantContext $script:c2t080
+            $rec = @($res | Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'no Teams'
+            $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'DEVELOPERPACK_E5') - (Get-SkuMonthlyPrice 'SPE_F1')) * 12, 2))
+        }
+        It 'F1 leg: a no-Teams source with no mail/OneDrive/SharePoint gets the no-Teams F1' {
+            $c = New-C2FrontlineCtx 'Microsoft_365_E3_(no_Teams)'
+            $c.EmailTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+            $c.MailboxSizeMB = 1
+            $c.Email = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            $c.OneDrive = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            $res = Invoke-Scenarios -Scenarios @($script:c2s080) -Context $c -TenantContext $script:c2t080
+            $rec = @($res | Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_365_F1_EEA_(no_Teams)')))
+            $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'Microsoft_365_E3_(no_Teams)') - (Get-SkuMonthlyPrice 'Microsoft_365_F1_EEA_(no_Teams)')) * 12, 2))
+        }
+        It 'PRICE GUARD: an unpriced variant target books NOTHING and names the real target' {
+            $orig = $script:minimalSkuData.MonthlyPrices['Microsoft_365_F3_EEA_(no_Teams)']
+            try {
+                $script:minimalSkuData.MonthlyPrices['Microsoft_365_F3_EEA_(no_Teams)'] = 0
+                $res = Invoke-Scenarios -Scenarios @($script:c2s080) -Context (New-C2FrontlineCtx 'Microsoft_365_E3_(no_Teams)') -TenantContext $script:c2t080
+                $rec = @($res | Where-Object { $_.Tag -in @('FRONTLINE', 'FRONTLINE_BLOCKED') })[0]
+                $rec | Should -Not -BeNullOrEmpty
+                $rec.Tag | Should -Be 'FRONTLINE_BLOCKED'
+                $rec.Savings | Should -Be 0 -Because 'a delta against a zero price would book the entire suite cost'
+                $rec.Confidence | Should -Be 'Review'
+                $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_365_F3_EEA_(no_Teams)')))
+                $rec.Text | Should -Not -Match 'Potential savings'
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['Microsoft_365_F3_EEA_(no_Teams)'] = $orig
+            }
+        }
+    }
+
+    Context 'GUARD 1 archive rescue and GUARD 3 Cloud PC (BF-091)' {
+        It 'Enterprise-family rescue: a no-Teams source is rescued onto Office 365 E1 (no Teams)' {
+            $c = New-C2FrontlineCtx 'Microsoft_365_E5_(no_Teams)'
+            $c.HasArchiveMailbox = $true
+            $res = Invoke-Scenarios -Scenarios @($script:c2s080) -Context $c -TenantContext $script:c2t080
+            $rec = @($res | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Office_365_E1_(no_Teams)')))
+            $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'Microsoft_365_E5_(no_Teams)') - (Get-SkuMonthlyPrice 'Office_365_E1_(no_Teams)')) * 12, 2))
+        }
+        It 'REGRESSION: a with-Teams source is still rescued onto Office 365 E1 with the unchanged figure' {
+            $c = New-C2FrontlineCtx 'SPE_E5'
+            $c.HasArchiveMailbox = $true
+            $res = Invoke-Scenarios -Scenarios @($script:c2s080) -Context $c -TenantContext $script:c2t080
+            $rec = @($res | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'no Teams'
+            $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E5') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2))
+        }
+        It 'Business-family rescue: a no-Teams source under the 250-seat gate lands on Business Basic EEA (no Teams)' {
+            $t = New-TestTenantContext
+            $t.TenantFamily = 'Business'; $t.CombinedArbitrageSeats = 40
+            $c = New-C2FrontlineCtx 'Microsoft_365_Business_Premium_(no_Teams)'
+            $c.HasArchiveMailbox = $true
+            $res = Invoke-Scenarios -Scenarios @($script:c2s080) -Context $c -TenantContext $t
+            $rec = @($res | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_365_Business_Basic_EEA_(no_Teams)')))
+            $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'Microsoft_365_Business_Premium_(no_Teams)') - (Get-SkuMonthlyPrice 'Microsoft_365_Business_Basic_EEA_(no_Teams)')) * 12, 2))
+        }
+        It 'GUARD 3: a no-Teams source with a Cloud PC is aimed at Microsoft 365 E3 (no Teams)' {
+            $c = New-C2FrontlineCtx 'Microsoft_365_E5_(no_Teams)'
+            $c.HasCpcEnterprise = $true
+            $c.SkuList = @('Microsoft_365_E5_(no_Teams)', 'CPC_E_4_16')
+            $res = Invoke-Scenarios -Scenarios @($script:c2s080) -Context $c -TenantContext $script:c2t080
+            $rec = @($res | Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_365_E3_(no_Teams)')))
+            $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'Microsoft_365_E5_(no_Teams)') - (Get-SkuMonthlyPrice 'Microsoft_365_E3_(no_Teams)')) * 12, 2))
+        }
+        It 'REGRESSION: GUARD 3 on a with-Teams SPE_E5 still books the SPE_E3 delta' {
+            $c = New-C2FrontlineCtx 'SPE_E5'
+            $c.HasCpcEnterprise = $true
+            $c.SkuList = @('SPE_E5', 'CPC_E_4_16')
+            $res = Invoke-Scenarios -Scenarios @($script:c2s080) -Context $c -TenantContext $script:c2t080
+            $rec = @($res | Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+            $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E5') - (Get-SkuMonthlyPrice 'SPE_E3')) * 12, 2))
+        }
+    }
+
+    Context 'CAND-1 -- the Windows Enterprise caveat is no longer alias-blind' {
+        It 'The caveat now renders for a no-Teams M365 E3 source (the regex missed every variant spelling)' {
+            $res = Invoke-Scenarios -Scenarios @($script:c2s080) -Context (New-C2FrontlineCtx 'Microsoft_365_E3_(no_Teams)') -TenantContext $script:c2t080
+            $rec = @($res | Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+            $rec.Text | Should -Match 'full Windows Enterprise E3 license'
+        }
+        It 'REGRESSION: it still renders for SPE_E3 and still does NOT for the O365 family' {
+            $withTeams = @(Invoke-Scenarios -Scenarios @($script:c2s080) -Context (New-C2FrontlineCtx 'SPE_E3') -TenantContext $script:c2t080 | Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+            $withTeams.Text | Should -Match 'full Windows Enterprise E3 license'
+            $o365 = @(Invoke-Scenarios -Scenarios @($script:c2s080) -Context (New-C2FrontlineCtx 'ENTERPRISEPACK') -TenantContext $script:c2t080 | Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+            $o365 | Should -Not -BeNullOrEmpty
+            $o365.Text | Should -Not -Match 'full Windows Enterprise E3 license' -Because 'Office 365 E3 bundles no Windows entitlement, so the comparison would be meaningless'
+        }
+        It 'DEVELOPERPACK_E5 is excluded even though it aliases to SPE_E5 -- its own name says "without Windows"' {
+            $rec = @(Invoke-Scenarios -Scenarios @($script:c2s080) -Context (New-C2FrontlineCtx 'DEVELOPERPACK_E5') -TenantContext $script:c2t080 | Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'full Windows Enterprise E3 license'
+        }
+    }
+}
+
+Describe 'Batch C2 -- BF-091: 050 right-size targets follow the held suite Teams position' {
+    BeforeAll {
+        $script:c2s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $script:c2t050 = New-TestTenantContext
+        $script:c2s050 | Should -Not -BeNullOrEmpty
+
+        # Fixture warnings from the plan: 050 skips an identity-only or all-free stack, needs a
+        # licensed+enabled non-shared non-room account with AnnualCost > 0, zero workload
+        # activity, no human Teams signal, and either a Cloud PC (E3 leg) or a recent sign-in
+        # (E1 leg). The E1 leg is additionally blocked by hold / archive / over-quota.
+        function script:New-C2NoActCtx {
+            param([string]$Sku, [decimal]$Monthly)
+            $c = New-BaseUserContext
+            $c.SkuList = @($Sku)
+            $c.MonthlyCost = $Monthly
+            $c.AnnualCost = [math]::Round($Monthly * 12, 2)
+            $c.HasAnyActivity = $false
+            $c.EmailTotal = 0; $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+            $c.TeamsCalls = 0; $c.TeamsPrivateMsg = 0; $c.TeamsMeetingsOrganized = 0
+            $c.DaysSinceSignIn = 5
+            $c.MailboxSizeMB = 500; $c.ArchiveStatus = 'None'; $c.HasArchiveMailbox = $false
+            # LOAD-BEARING: 050's E1 leg tests `$ctx.CaPolicies -ne ''`, and a NULL CaPolicies
+            # satisfies that -- so a default fixture silently nets an Entra ID P1 add-on
+            # (6.41/mo) into every figure. Set it explicitly so the assertions below measure
+            # the target swap and nothing else.
+            $c.CaPolicies = ''
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            return $c
+        }
+    }
+
+    It 'Cloud PC leg: a no-Teams E5 holder is right-sized onto Microsoft 365 E3 (no Teams)' {
+        $mo = Get-SkuMonthlyPrice 'Microsoft_365_E5_(no_Teams)'
+        $c = New-C2NoActCtx 'Microsoft_365_E5_(no_Teams)' $mo
+        $c.HasCpcEnterprise = $true
+        $res = Invoke-Scenarios -Scenarios @($script:c2s050) -Context $c -TenantContext $script:c2t050
+        $rec = @($res | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_365_E3_(no_Teams)')))
+        $expected = [math]::Round(($mo - (Get-SkuMonthlyPrice 'Microsoft_365_E3_(no_Teams)')) * 12, 2)
+        $rec.Savings | Should -Be $expected
+        # NoActRightsizeSave is OutputWriter's exact-figure hatch and REPLACES the row total,
+        # so this target change moves the whole reported saving for the row.
+        $rec.Metadata['NoActRightsizeSave'] | Should -Be $expected
+    }
+
+    It 'REGRESSION: a with-Teams SPE_E5 Cloud PC holder still books the SPE_E3 delta' {
+        $mo = Get-SkuMonthlyPrice 'SPE_E5'
+        $c = New-C2NoActCtx 'SPE_E5' $mo
+        $c.HasCpcEnterprise = $true
+        $res = Invoke-Scenarios -Scenarios @($script:c2s050) -Context $c -TenantContext $script:c2t050
+        $rec = @($res | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+        $rec.Text | Should -Not -Match 'no Teams'
+        $rec.Savings | Should -Be ([math]::Round(($mo - (Get-SkuMonthlyPrice 'SPE_E3')) * 12, 2))
+    }
+
+    It 'E1 leg: a no-Teams E3 holder with a recent sign-in is right-sized onto Office 365 E1 (no Teams)' {
+        $mo = Get-SkuMonthlyPrice 'Microsoft_365_E3_(no_Teams)'
+        $c = New-C2NoActCtx 'Microsoft_365_E3_(no_Teams)' $mo
+        $res = Invoke-Scenarios -Scenarios @($script:c2s050) -Context $c -TenantContext $script:c2t050
+        $rec = @($res | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Office_365_E1_(no_Teams)')))
+        $rec.Savings | Should -Be ([math]::Round(($mo - (Get-SkuMonthlyPrice 'Office_365_E1_(no_Teams)')) * 12, 2))
+    }
+
+    It 'REGRESSION: a with-Teams SPE_E3 holder still books the STANDARDPACK delta' {
+        $mo = Get-SkuMonthlyPrice 'SPE_E3'
+        $c = New-C2NoActCtx 'SPE_E3' $mo
+        $res = Invoke-Scenarios -Scenarios @($script:c2s050) -Context $c -TenantContext $script:c2t050
+        $rec = @($res | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+        $rec.Text | Should -Not -Match 'no Teams'
+        $rec.Savings | Should -Be ([math]::Round(($mo - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2))
+    }
+
+    It 'The blocked-downgrade card names the variant target too' {
+        $mo = Get-SkuMonthlyPrice 'Microsoft_365_E3_(no_Teams)'
+        $c = New-C2NoActCtx 'Microsoft_365_E3_(no_Teams)' $mo
+        $c.IsLitigationHold = $true
+        $res = Invoke-Scenarios -Scenarios @($script:c2s050) -Context $c -TenantContext $script:c2t050
+        $rec = @($res | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+        $rec.Savings | Should -Be 0
+        $rec.Text | Should -Match ([regex]::Escape("A downgrade to $(Resolve-SkuFriendlyName 'Office_365_E1_(no_Teams)') is not viable"))
+    }
+
+    It 'No premium base in the stack keeps the with-Teams target (unknown must not enlarge the figure)' {
+        # An add-on-only paid stack: no member of the premium set, so no Teams position can be
+        # read. The dearer with-Teams target is kept, which is the conservative answer.
+        $mo = Get-SkuMonthlyPrice 'VISIOCLIENT'
+        $c = New-C2NoActCtx 'VISIOCLIENT' $mo
+        $c.MonthlyCost = 40; $c.AnnualCost = 480
+        $res = Invoke-Scenarios -Scenarios @($script:c2s050) -Context $c -TenantContext $script:c2t050
+        $rec = @($res | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'no Teams'
+        $rec.Savings | Should -Be ([math]::Round((40 - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2))
+    }
+}
+
+Describe 'Batch C2 -- BF-069: 260 Business Standard target follows the source Teams position' {
+    BeforeAll {
+        $script:c2s260 = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }
+        $script:c2t260 = New-TestTenantContext
+        $script:c2t260.ManagedDevicesLoaded = $true
+        $script:c2s260 | Should -Not -BeNullOrEmpty
+
+        function script:New-C2SpbCtx {
+            param([string]$Sku)
+            $c = New-BaseUserContext
+            $c.SkuList = @($Sku)
+            $c.MatchedScopedCaPolicy = $false
+            $c.ManagedDeviceCount = 0
+            return $c
+        }
+    }
+
+    It 'The EEA no-Teams Business Premium holder is offered the EEA no-Teams Standard, with the corrected delta' {
+        $res = Invoke-Scenarios -Scenarios @($script:c2s260) -Context (New-C2SpbCtx 'Office_365_w/o_Teams_Bundle_Business_Premium') -TenantContext $script:c2t260
+        $rec = @($res | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Savings -gt 0 })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Office_365_w/o_Teams_Bundle_Business_Standard')))
+        $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'Office_365_w/o_Teams_Bundle_Business_Premium') - (Get-SkuMonthlyPrice 'Office_365_w/o_Teams_Bundle_Business_Standard')) * 12, 2))
+    }
+
+    It 'The M365-named no-Teams Business Premium holder is offered the M365-named no-Teams Standard' {
+        $res = Invoke-Scenarios -Scenarios @($script:c2s260) -Context (New-C2SpbCtx 'Microsoft_365_Business_Premium_(no_Teams)') -TenantContext $script:c2t260
+        $rec = @($res | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Savings -gt 0 })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS')))
+        $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'Microsoft_365_Business_Premium_(no_Teams)') - (Get-SkuMonthlyPrice 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS')) * 12, 2))
+    }
+
+    It 'THE MONEY: the no-Teams route books more than the old with-Teams target would have' {
+        # 16.28 - 12.74 = EUR 42.48/yr under the old hardcoded target; 16.28 - 10.83 = EUR
+        # 65.40/yr against the correct one. Derived, not hardcoded, so a price sweep recomputes.
+        $old = [math]::Round(((Get-SkuMonthlyPrice 'Office_365_w/o_Teams_Bundle_Business_Premium') - (Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM')) * 12, 2)
+        $new = [math]::Round(((Get-SkuMonthlyPrice 'Office_365_w/o_Teams_Bundle_Business_Premium') - (Get-SkuMonthlyPrice 'Office_365_w/o_Teams_Bundle_Business_Standard')) * 12, 2)
+        $new | Should -BeGreaterThan $old
+        $res = Invoke-Scenarios -Scenarios @($script:c2s260) -Context (New-C2SpbCtx 'Office_365_w/o_Teams_Bundle_Business_Premium') -TenantContext $script:c2t260
+        (@($res | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Savings -gt 0 })[0]).Savings | Should -Be $new
+    }
+
+    It 'REGRESSION: the with-Teams SPB holder keeps the Business Standard target and figure' {
+        $res = Invoke-Scenarios -Scenarios @($script:c2s260) -Context (New-C2SpbCtx 'SPB') -TenantContext $script:c2t260
+        $rec = @($res | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Savings -gt 0 })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'no Teams'
+        $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM')) * 12, 2))
+    }
+
+    It 'PRICE GUARD: an unpriced Standard target books NOTHING (this scenario had no guard at all)' {
+        # Without R9 the whole Business Premium cost would be booked as the saving: the
+        # pre-existing fallback only covers the one with-Teams literal, and the annualSave
+        # test only catches the negative direction.
+        $orig = $script:minimalSkuData.MonthlyPrices['MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS']
+        try {
+            $script:minimalSkuData.MonthlyPrices['MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS'] = 0
+            $res = Invoke-Scenarios -Scenarios @($script:c2s260) -Context (New-C2SpbCtx 'Microsoft_365_Business_Premium_(no_Teams)') -TenantContext $script:c2t260
+            $rec = @($res | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Match 'not in the current price catalogue'
+        } finally {
+            $script:minimalSkuData.MonthlyPrices['MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS'] = $orig
+        }
     }
 }

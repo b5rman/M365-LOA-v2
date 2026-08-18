@@ -136,6 +136,17 @@
         $delta = $e3Price - $e1Price
         $annualSave = [math]::Round($delta * 12, 2)
         $e3Name = Resolve-SkuFriendlyName $userE3
+        # BF-092: the target's customer-facing NAME follows the resolved $e1Sku, never a
+        # hardcoded "Office 365 E1" literal. The arithmetic has been variant-aware since
+        # BF-024, but seven prose sites still named the with-Teams product, so a no-Teams E3
+        # holder read a figure computed against Office 365 E1 (no Teams) beside advice naming
+        # Office 365 E1 -- acting on the printed name both understates the saving and
+        # silently re-bundles Teams for a tenant that deliberately unbundled it.
+        # Assigned HERE (rather than further down, where it used to sit just above $mbxNote)
+        # so the compliance notes and the Cloud PC block can share the one resolution.
+        # Resolve-SkuFriendlyName 'STANDARDPACK' returns the exact former literal, so every
+        # with-Teams path stays byte-identical.
+        $e1Name = Resolve-SkuFriendlyName $e1Sku
 
         if ($annualSave -le 0) { return $null }
 
@@ -190,7 +201,6 @@
             $cpcAllPrereqsSurvive = $cpcSurvivors.Intune -and $cpcSurvivors.Entra -and $cpcSurvivors.Windows
         }
         if ($cpcSourceSupplies -and -not $cpcAllPrereqsSurvive) {
-            $cpcE1Name = Resolve-SkuFriendlyName $e1Sku
             # PR #158 (cubic finding 5) -- say exactly what is known, no more and no less.
             # (a) COMPLETENESS: the card named Intune and Entra ID P1 only, but for this
             #     population the suite typically supplies the Windows entitlement too (its
@@ -226,7 +236,7 @@
                 " The licensing data available to this audit holds no bundle detail for this spelling, so the dependency could not be confirmed and is assumed as a precaution."
             }
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop). This account also holds Windows 365 Enterprise (Cloud PC), and $e3Name $cpcSupplyVerb its $cpcPrereqList, which $cpcE1Name does not include -- acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately. If the Cloud PC dependency is ruled out, the downgrade would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr (before any compliance add-on netting)."
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop). This account also holds Windows 365 Enterprise (Cloud PC), and $e3Name $cpcSupplyVerb its $cpcPrereqList, which $e1Name does not include -- acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately. If the Cloud PC dependency is ruled out, the downgrade would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr (before any compliance add-on netting)."
             $rec.Savings = 0
             $rec.Confidence = 'Review'
             $rec.Tier = 2
@@ -365,9 +375,9 @@
                 default { ($srcCapNames[0..($srcCapNames.Count - 2)] -join ', ') + ', and ' + $srcCapNames[-1] }
             }
             if ($compAddon -gt 0) {
-                $complianceNote = " Note: $e3Name also includes $srcCapList -- none of which are in Office 365 E1. This user appears to depend on $($depParts -join ' and '); compliance add-on cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of the savings figure below.$intuneFinding$caUnknownNote$aipAsk"
+                $complianceNote = " Note: $e3Name also includes $srcCapList -- none of which are in $e1Name. This user appears to depend on $($depParts -join ' and '); compliance add-on cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of the savings figure below.$intuneFinding$caUnknownNote$aipAsk"
             } else {
-                $complianceNote = " Note: $e3Name also includes $srcCapList -- none of which are in Office 365 E1.$negFinding$intuneFinding$caUnknownNote$aipAsk"
+                $complianceNote = " Note: $e3Name also includes $srcCapList -- none of which are in $e1Name.$negFinding$intuneFinding$caUnknownNote$aipAsk"
             }
         } elseif ($userE3Family -eq 'ENTERPRISEPACK' -and $ctx.MdoCoverageNonBuiltIn -and $srcBundlesMdo) {
             $netInfo = Get-ComplianceNettingAddon -AddCaLeg $false -AddMdoLeg $true
@@ -377,9 +387,9 @@
             # the reason it could not be made) instead of asking the reader to check. It used
             # to ask on this branch immediately after asserting the user IS in MDO scope,
             # contradicting itself in one sentence.
-            $complianceNote = " Note: $e3Name includes Defender for Office 365 (MDO P1), which Office 365 E1 does not. The replacement MDO P1 add-on cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of the savings figure below.$(Get-MdoDependencyFinding -Ctx $ctx -Tenant $tenant)$entraP1Note"
+            $complianceNote = " Note: $e3Name includes Defender for Office 365 (MDO P1), which $e1Name does not. The replacement MDO P1 add-on cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of the savings figure below.$(Get-MdoDependencyFinding -Ctx $ctx -Tenant $tenant)$entraP1Note"
         } elseif ($userE3Family -eq 'ENTERPRISEPACK') {
-            $complianceNote = " Note: $e3Name includes Defender for Office 365 (MDO P1), which Office 365 E1 does not.$(Get-MdoDependencyFinding -Ctx $ctx -Tenant $tenant)$entraP1Note"
+            $complianceNote = " Note: $e3Name includes Defender for Office 365 (MDO P1), which $e1Name does not.$(Get-MdoDependencyFinding -Ctx $ctx -Tenant $tenant)$entraP1Note"
         }
 
         # NOTE: the zero MUST be typed [decimal] -- with a bare int 0 the .NET binder can pick
@@ -388,15 +398,9 @@
         # identical NOTE.
         $netAnnualSave = [math]::Max([decimal]0, [math]::Round(($delta - $compAddon) * 12, 2))
 
-        # Task C9 fix wave 1 (FIX 1): $e1Name resolves the E1 target's friendly name via
-        # Resolve-SkuFriendlyName (never a hardcoded literal, mirroring FIX 2's principle) --
-        # hoisted here (was previously assigned much further down, just above the Copilot
-        # note) so the measured-mailbox branch of $mbxNote below can introduce "Office 365
-        # E1" by full name before the bare "E1" abbreviation, matching the unmeasured-
-        # mailbox sibling branch's existing style ("under Office 365 E1's 50 GB quota") --
-        # the one first-mention violation the earlier item-14 sweep missed, since its grep
-        # for the literal "50 GB limit" didn't match this branch's "50 GB E1 limit" order.
-        $e1Name = Resolve-SkuFriendlyName $e1Sku
+        # $e1Name (resolved just below $e3Name above -- BF-092 moved it up so the compliance
+        # notes share the one resolution) is what the measured-mailbox branch of $mbxNote
+        # below uses to introduce the target by full name before the bare "E1" abbreviation.
 
         # The hold/archive question is CLOSED, not open, when the recipient sweep determined
         # this account has no Exchange Online mailbox (PR #125). Refines the existing
@@ -493,7 +497,7 @@
             } else {
                 "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote, and no archive is in use."
             }
-            $rec.Text = "$lead$e1ActNote Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Desktop app access and Plan 2 features may not be needed for this user.$complianceNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2')).$copilotNote255"
+            $rec.Text = "$lead$e1ActNote $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Desktop app access and Plan 2 features may not be needed for this user.$complianceNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2')).$copilotNote255"
             $rec.Savings = $netAnnualSave
         } elseif ($exoDataVerified255 -or $holdAnswered255) {
             # Code-review follow-up (cubic): reached only when EXO IS verified (mailbox
@@ -508,10 +512,10 @@
             # EXO-unverified branch below -- $mailboxSizeUnknown is ALSO true whenever EXO
             # itself is unverified (a null size with no verified data at all), and that
             # broader, genuinely-unmeasured case must keep the original wording.
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$e1ActNote If mailbox size is confirmed under Office 365 E1's 50 GB quota, E1 provides web/mobile access, Exchange Plan 1, and SharePoint Plan 1 at a lower cost, freeing approximately $([char]0x20AC)$($netAnnualSave.ToString('N2'))/yr.$complianceNote"
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$e1ActNote If mailbox size is confirmed under 50 GB, $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost, freeing approximately $([char]0x20AC)$($netAnnualSave.ToString('N2'))/yr.$complianceNote"
             $rec.Savings = 0
         } else {
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$e1ActNote Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading. If clear, Office 365 E1 provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost, freeing approximately $([char]0x20AC)$($netAnnualSave.ToString('N2'))/yr.$complianceNote"
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$e1ActNote Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading. If clear, $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost, freeing approximately $([char]0x20AC)$($netAnnualSave.ToString('N2'))/yr.$complianceNote"
             $rec.Savings = 0
         }
         $rec.Confidence = if ($compAddon -gt 0 -or $mailboxSizeUnknown -or -not ($exoDataVerified255 -or $holdAnswered255)) { 'Review' } else { 'Medium' }

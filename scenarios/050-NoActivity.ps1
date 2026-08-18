@@ -234,12 +234,52 @@
 
             $rec = [Recommendation]::new()
             $e1ReviewOnly = $false
+            # BF-091: both right-size targets below (M365 E3 on the Cloud PC leg, Office 365 E1
+            # on the other) were hardcoded WITH-Teams literals, so a customer who deliberately
+            # unbundled Teams was quoted a delta against a product that re-bundles it -- and,
+            # since every no-Teams edition is cheaper, the quoted figure UNDERSTATED the saving.
+            #
+            # This scenario has no held-base concept of its own: it books a WHOLE-STACK collapse
+            # ($ctx.MonthlyCost - target), never identifying which suite the user holds. So the
+            # source's Teams position is derived the same way 080-FrontlinePipeline finds its
+            # own subject -- Get-PremiumSuiteSet + Test-IsPremiumSuite, first match -- and then
+            # read by the shared name-based predicate. NAME-based, not a suiteIncludes TEAMS1
+            # read, for exactly the reason 080 documents: this source set is OPEN and admits
+            # DEVELOPERPACK_E5, whose catalogue entry is missing TEAMS1 in error.
+            #
+            # An add-on-only stack finds no base, Test-SkuIsNoTeams answers $false for a null
+            # SKU, and the with-Teams (DEARER) target is kept -- unknown must never be the
+            # value that lets a larger figure through (the BF-066 rule). Purely additive: a
+            # user with no premium suite gets byte-identical output.
+            #
+            # MONEY NOTE: the Cloud PC leg stamps Metadata['NoActRightsizeSave'], which is
+            # OutputWriter's exact-figure hatch and REPLACES the row total -- a target change
+            # here moves the whole reported saving for the row, not one card's contribution.
+            # Guarded on the catalogue being present: this scenario is reachable with an
+            # entirely absent $tenant.SkuData (its own FreeSkuSet fallback above exists for
+            # exactly that), and Invoke-Scenarios SWALLOWS an Evaluate that throws -- an
+            # unguarded call here would silently delete the whole NO_ACTIVITY finding rather
+            # than fail loudly. No catalogue means no base, which means the with-Teams
+            # (dearer) target, which is the conservative answer.
+            $noActBaseSku = $null
+            $noActSkuData = if ($tenant) { $tenant.SkuData } else { $null }
+            if ($noActSkuData) {
+                $noActPremiumSet = Get-PremiumSuiteSet -SkuData $noActSkuData -IncludeBusinessFamily
+                $noActBaseSku = $ctx.SkuList | Where-Object { Test-IsPremiumSuite -Sku $_ -Set $noActPremiumSet -SkuData $noActSkuData } | Select-Object -First 1
+            }
+            $noActNoTeams = Test-SkuIsNoTeams -Sku $noActBaseSku -SkuData $noActSkuData
             if ($ctx.HasCpcEnterprise) {
-                # CPC Enterprise: recommend E3 (minimum suite with all CPC prerequisites)
-                $e3Price = Get-SkuMonthlyPrice "SPE_E3"
-                $netSave = [math]::Round(($ctx.MonthlyCost - $e3Price) * 12, 2)
+                # CPC Enterprise: recommend E3 (minimum suite with all CPC prerequisites).
+                # Microsoft_365_E3_(no_Teams) carries INTUNE_A + AAD_PREMIUM + ATP_ENTERPRISE,
+                # byte-identical to SPE_E3, so the Cloud PC prerequisite claim survives the swap.
+                $e3TargetSku = if ($noActNoTeams) { 'Microsoft_365_E3_(no_Teams)' } else { 'SPE_E3' }
+                $e3TargetName = Resolve-SkuFriendlyName $e3TargetSku
+                $e3Price = Get-SkuMonthlyPrice $e3TargetSku
+                # Price guard (R9): an unpriced target makes $netSave the whole stack cost.
+                # Falls to the else arm below, whose wording states no figure at all.
+                $netSave = if ($e3Price -gt 0) { [math]::Round(($ctx.MonthlyCost - $e3Price) * 12, 2) } else { [decimal]0 }
                 if ($netSave -gt 0) {
-                    $rec.Text = "No M365 workload activity detected but recent sign-in ($activityStr). Current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo, meets Cloud PC prerequisites).$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$($netSave.ToString('N2'))/yr."
+                    $rec.Text = "No M365 workload activity detected but recent sign-in ($activityStr). Current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider $e3TargetName ($([char]0x20AC)$($e3Price.ToString('N2'))/mo, meets Cloud PC prerequisites).$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$($netSave.ToString('N2'))/yr."
                     $rec.Savings = $netSave
                     $rec.Metadata['NoActRightsizeSave'] = $netSave
                 } else {
@@ -260,8 +300,15 @@
                 # HasArchiveMailbox could miss an active archive the EXO-sourced field already
                 # confirms. Mirrors the two-field check 130-LegacyServiceAccount's sibling fix
                 # already uses in this same PR.
+                # BF-091: variant-aware E1 target (see $noActNoTeams above). The quota read
+                # follows the RESOLVED target rather than staying pinned to the literal (R3) --
+                # numerically identical today, since neither E1 spelling has a
+                # mailboxQuotaOverrideGB entry, but a divergence must not be able to appear
+                # silently between the quota this branch tests and the plan it names.
+                $e1TargetSku = if ($noActNoTeams) { 'Office_365_E1_(no_Teams)' } else { 'STANDARDPACK' }
+                $e1TargetName = Resolve-SkuFriendlyName $e1TargetSku
                 $hasArchive = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active')
-                $e1QuotaMB = (Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @('STANDARDPACK')) * 1024
+                $e1QuotaMB = (Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @($e1TargetSku)) * 1024
                 $mailboxOverE1Quota = ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt $e1QuotaMB)
                 $e1Blocked = ($ctx.IsLitigationHold -or $hasArchive -or $mailboxOverE1Quota)
 
@@ -277,16 +324,16 @@
                 # branch below needs the identical check.
                 if ($e1Blocked) {
                     $blockers = [System.Collections.Generic.List[string]]::new()
-                    if ($ctx.IsLitigationHold) { $blockers.Add("the mailbox is on litigation hold (Office 365 E1 does not support Litigation Hold without a separate Exchange Online Archiving add-on)") }
-                    if ($hasArchive) { $blockers.Add("an active archive mailbox is provisioned (Office 365 E1's archive is bounded, not the auto-expanding archive the current suite may provide)") }
-                    if ($mailboxOverE1Quota) { $blockers.Add("the primary mailbox ($([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB) exceeds Office 365 E1's $([math]::Round($e1QuotaMB / 1024, 1)) GB quota") }
-                    $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). A downgrade to Office 365 E1 is not viable: $($blockers -join '; '). Review whether resolving the blocker(s) first, or a hold/archive-capable target (e.g. the current-tier suite), would open a downgrade path.$storageWarning$powerPlatNote$copilotNote"
+                    if ($ctx.IsLitigationHold) { $blockers.Add("the mailbox is on litigation hold ($e1TargetName does not support Litigation Hold without a separate Exchange Online Archiving add-on)") }
+                    if ($hasArchive) { $blockers.Add("an active archive mailbox is provisioned (the archive in $e1TargetName is bounded, not the auto-expanding archive the current suite may provide)") }
+                    if ($mailboxOverE1Quota) { $blockers.Add("the primary mailbox ($([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB) exceeds the $([math]::Round($e1QuotaMB / 1024, 1)) GB quota in $e1TargetName") }
+                    $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). A downgrade to $e1TargetName is not viable: $($blockers -join '; '). Review whether resolving the blocker(s) first, or a hold/archive-capable target (e.g. the current-tier suite), would open a downgrade path.$storageWarning$powerPlatNote$copilotNote"
                     $rec.Savings = 0
                     $rec.Metadata['NoActRightsizeSave'] = [decimal]0
                     $e1ReviewOnly = $true
                 } else {
                     # Standard path: suggest E1 with compliance add-on costs
-                    $e1Price = Get-SkuMonthlyPrice "STANDARDPACK"
+                    $e1Price = Get-SkuMonthlyPrice $e1TargetSku
                     $compAddon = [decimal]0
                     $noActCompNote = ""
                     $needsP1 = ($ctx.CaPolicies -ne '')
@@ -309,7 +356,10 @@
                         $addonPrices = @($p1PriceNote, $mdoPriceNote | Where-Object { $_ }) -join ' and '
                         $noActCompNote = " Note: user is covered by $($compParts -join ' and ') - $addonPrices add-ons are required for compliance."
                     }
-                    $netSave = [math]::Round(($ctx.MonthlyCost - $e1Price - $compAddon) * 12, 2)
+                    # Price guard (R9): an unpriced target computes the delta against 0 and
+                    # books the whole stack. Zeroing it routes to the no-figure "may warrant
+                    # further review" arm below rather than quoting a fabricated saving.
+                    $netSave = if ($e1Price -gt 0) { [math]::Round(($ctx.MonthlyCost - $e1Price - $compAddon) * 12, 2) } else { [decimal]0 }
                     # Task B3 parity review (2026-07-20): NOT consolidated onto the shared
                     # Get-HoldDisclosure helper -- this E1-downgrade sub-path ZEROES Savings
                     # on an unverified EXO connection (RC2/finding #43 twin, below), unlike
@@ -341,14 +391,14 @@
                         # requires -not $exoDataVerified050), so reusing it here needs no
                         # separate variable and stays byte-identical for the pure-verified case.
                         if ($exoDataVerified050 -or $holdAnswered050) {
-                            $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider replacing with Office 365 E1 ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$([math]::Round($ctx.MonthlyCost - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
+                            $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider replacing with $e1TargetName ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$([math]::Round($ctx.MonthlyCost - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
                             $rec.Savings = $netSave
                         } else {
                             # RC2 (finding #43 twin): hold status unconfirmed -- keep the euro
                             # figure in prose as a conditional, zero the actual Savings (matches
                             # 120-ExoRightSizing's RC2 fix for the identical EXO-not-connected gap).
                             $e1ReviewOnly = $true
-                            $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider replacing with Office 365 E1 ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote If clear, would free approximately $([char]0x20AC)$([math]::Round($ctx.MonthlyCost - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
+                            $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider replacing with $e1TargetName ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote If clear, would free approximately $([char]0x20AC)$([math]::Round($ctx.MonthlyCost - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
                             $rec.Savings = 0
                         }
                         $rec.Metadata['NoActRightsizeSave'] = $rec.Savings

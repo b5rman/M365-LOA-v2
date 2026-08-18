@@ -114,8 +114,11 @@
                 " The Teams desktop client is unaffected by this downgrade -- $(Resolve-SkuFriendlyName $basicSku) still includes it."
             } else { "" }
 
-            # Price-guard (repo convention 106/232/026): the EEA no-Teams Standard variants have
-            # no price row -- surface a Review note rather than a garbage delta off a 0 price.
+            # Price-guard (repo convention 106/232/026): surface a Review note naming the real
+            # target rather than a garbage delta off a 0 price.
+            # CAND-3 comment correction (batch C2): this used to say the EEA no-Teams Standard
+            # variants have no price row. Stale -- all three are priced at 10.83, so this
+            # branch is no longer reachable for them and the guard is now purely defensive.
             if ($stdPrice -le 0 -or $basicPrice -le 0) {
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'BIZ_BASIC_REVIEW'

@@ -284,11 +284,20 @@ Describe 'Packaging 2026 -- suite data flip (Microsoft December 2025 announcemen
                            'Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes',
                            'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing',
                            'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing_(500_seats_min)_HUB',
+                           'O365_w/o_Teams_Bundle_M5_(500_seats_min)_HUB',
                            'Microsoft_365_E5_without_Audio_Conferencing')) {
             $script:pkgSku.M365E5FamilySkus | Should -Contain $sku -Because $sku
         }
         # O365 E5 (no Intune bundle) must NOT be in this list -- it's the M365-family list.
         $script:pkgSku.M365E5FamilySkus | Should -Not -Contain 'ENTERPRISEPREMIUM'
+        # CAND-4 (batch C1): the HUB M5 spelling was present in $pbiProBearingSuites and
+        # missing here, one file over. Pinning the two lists against each other for the HUB
+        # spellings keeps that asymmetry from reappearing.
+        foreach ($hub in @('O365_w/o_Teams_Bundle_M5_(500_seats_min)_HUB',
+                           'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing_(500_seats_min)_HUB')) {
+            $script:pkgSku.PbiProBearingSuites | Should -Contain $hub -Because "$hub anchors the cross-list pin"
+            $script:pkgSku.M365E5FamilySkus     | Should -Contain $hub -Because "$hub must not be present in only one of the two lists"
+        }
     }
 }
 
