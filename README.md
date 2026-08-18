@@ -643,7 +643,7 @@ the corrections protect EEA, HUB-channel, and no-Teams tenants.
   actually priced; HUB-channel editions joined the voice and audio-conferencing reviews'
   recognition lists.
 
-- **Test coverage**: 4,276 -> 4,360 Pester tests.
+- **Test coverage**: 4,276 -> 4,361 Pester tests.
 
 ### v0.9.126 -- One seat's saving is booked once, across every overlapping assessment
 

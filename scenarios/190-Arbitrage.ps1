@@ -119,8 +119,15 @@
             -not ($teamsUnbundlingClaimedSkus -contains $_)
         })
         $e1TargetOf = { param($s) if (Test-SkuIsNoTeams -Sku $s -SkuData $tenant.SkuData) { 'Microsoft_365_Business_Basic_EEA_(no_Teams)' } else { 'O365_BUSINESS_ESSENTIALS' } }
+        # cubic round 3: rank FULLY-priced candidates only (source AND resolved target) --
+        # an unpriced target makes the delta expression equal the whole source price, and
+        # with adverse future prices that candidate could out-rank a fully-priced sibling
+        # and turn its valid saving into a Review/0 card (the C1 priced-preferred idiom in
+        # 180/250, applied here). The fallback draws from ALL unclaimed candidates only
+        # when no fully-priced one exists, so the price guard below still names the
+        # unpriced product instead of a silent drop.
         $e1Sku = @($e1Unclaimed190 |
-            Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 } |
+            Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 -and (Get-SkuMonthlyPrice (& $e1TargetOf $_)) -gt 0 } |
             Sort-Object @{ Expression = { [decimal](Get-SkuMonthlyPrice $_) - [decimal](Get-SkuMonthlyPrice (& $e1TargetOf $_)) } }, @{ Expression = { $_ } }) |
             Select-Object -First 1
         if (-not $e1Sku) { $e1Sku = @($e1Unclaimed190 | Sort-Object) | Select-Object -First 1 }

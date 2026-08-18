@@ -11251,6 +11251,30 @@ Describe 'Round-2 batch C wave C3 (BF-071) -- E1 / Business Basic spellings' {
             $rec[0].Tier | Should -Be 2
         }
 
+        It 'cubic R3 (PR #166): an unpriced-target candidate cannot out-rank a fully-priced sibling into a Review/0 card' {
+            # Adverse-price shape (unreachable on the live table, where every unpriced-target
+            # delta sorts last anyway): the no-Teams E1 is repriced cheap AND its Basic
+            # target unpriced, so its raw delta (1.50 - 0) would out-rank STANDARDPACK's
+            # (8.70 - 6.37 = 2.33) and the branch would emit a Review/0 card while a valid
+            # priced saving exists. The fully-priced ranking filter hands the pick to
+            # STANDARDPACK at its own derived delta. Prices restored in finally.
+            $origSrc = $script:minimalSkuData.MonthlyPrices['Office_365_E1_(no_Teams)']
+            $origTgt = $script:minimalSkuData.MonthlyPrices['Microsoft_365_Business_Basic_EEA_(no_Teams)']
+            try {
+                $script:minimalSkuData.MonthlyPrices['Office_365_E1_(no_Teams)'] = 1.50
+                $script:minimalSkuData.MonthlyPrices['Microsoft_365_Business_Basic_EEA_(no_Teams)'] = 0
+                $ctx = New-C3Ctx -SkuList @('Office_365_E1_(no_Teams)', 'STANDARDPACK')
+                $results = Invoke-Scenarios -Scenarios @($script:scenario190) -Context $ctx -TenantContext $script:c3Tenant
+                $rec = @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' })
+                $rec.Count | Should -Be 1 -Because 'the fully-priced candidate must keep its saving'
+                $rec[0].Savings | Should -Be (Get-C3Annual -Source 'STANDARDPACK' -Target 'O365_BUSINESS_ESSENTIALS')
+                $rec[0].Confidence | Should -Be 'Medium' -Because 'this is the priced booking, not the unpriced Review card'
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['Office_365_E1_(no_Teams)'] = $origSrc
+                $script:minimalSkuData.MonthlyPrices['Microsoft_365_Business_Basic_EEA_(no_Teams)'] = $origTgt
+            }
+        }
+
         It 'cubic R2 (PR #166): a prior claim on one E1 seat hands the pick to the OTHER, unclaimed seat' {
             # Dual-hold where the ranked winner (the no-Teams E1, smallest delta) is claimed
             # by a prior savings-bearing FRONTLINE_DOWNGRADE: the branch must fire on the
