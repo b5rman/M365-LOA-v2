@@ -132,8 +132,13 @@
 
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
         $savingsLine = if ($exoPrice -gt 0) { " Potential annual savings: $eur$($exoAnnual.ToString('N2'))" } else { "" }
+        # BF-046: the /mo parenthetical was unconditional, so an unpriced SKU opened the card
+        # with a fabricated "(EUR 0.00/mo)" and then said, in the same sentence, that the SKU is
+        # "not in the current price list" ($priceGuardNote). Omit the figure when there is none
+        # -- 091:76's idiom, and the same convention $savingsLine above already follows.
+        $exoPriceParen = if ($exoPrice -gt 0) { " ($eur$($exoPrice.ToString('N2'))/mo)" } else { "" }
         $rec = [Recommendation]::new()
-        $rec.Text = "Standalone $exoName ($eur$($exoPrice.ToString('N2'))/mo) with zero email activity (no sends, receives, or reads) in the last $rpDays days. As this is a standalone email license with no other workloads, the license may no longer be needed. $considerSentence Removing the license outright starts Microsoft's 30-day grace period, after which the mailbox content is permanently deleted and cannot be recovered.$policyWarning$otherSkuNote$priceGuardNote$exoUnverifiedNote$archiveNote$savingsLine"
+        $rec.Text = "Standalone $exoName$exoPriceParen with zero email activity (no sends, receives, or reads) in the last $rpDays days. As this is a standalone email license with no other workloads, the license may no longer be needed. $considerSentence Removing the license outright starts Microsoft's 30-day grace period, after which the mailbox content is permanently deleted and cannot be recovered.$policyWarning$otherSkuNote$priceGuardNote$exoUnverifiedNote$archiveNote$savingsLine"
         $rec.Savings = $exoAnnual; $rec.Confidence = $confidence; $rec.Tier = $tier
         return $rec
     }

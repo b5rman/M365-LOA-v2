@@ -619,6 +619,10 @@ $preDuplicateNames = Get-DuplicateNameLookup -LkpUserObj $SkuInventoryData.LkpUs
 
 $userRows = [System.Collections.Generic.List[PSCustomObject]]::new()
 $userCount = 0; $recCount = 0; $userFailCount = 0; $userSkipCount = 0
+# BF-046: scope the scenario-error accumulator to THIS run by construction rather than relying
+# on the module having just been imported (see ScenarioEngine.psm1's own note). Rolled up after
+# the loop below, alongside $userFailCount.
+Reset-ScenarioErrorTotal
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 # UTC to match Build-UserContext's RoundtripKind (Kind=Utc) parse of Graph timestamps --
 # a local 'now' would inflate DaysSinceSignIn/etc. by the machine's UTC offset.
@@ -709,6 +713,16 @@ foreach ($upn in $allUPNs) {
 if ($userFailCount -gt 0) {
     Write-Log "Per-user analysis: $userFailCount of $userCount user(s) failed and were skipped -- see WARN entries above." -Level WARN
     Write-Host "  WARNING: $userFailCount user(s) failed analysis and were skipped (details in log)." -ForegroundColor Yellow
+}
+# BF-046: a scenario whose Evaluate throws is caught per-scenario inside Invoke-Scenarios (the
+# user keeps every OTHER scenario's findings, which is why it is not a per-user failure), but
+# until now that only ever produced scattered per-user ERROR lines. On a large tenant a
+# systematically broken scenario is thousands of them and no summary -- exactly the "looks
+# green from the console" failure mode the $userFailCount rollup above exists to prevent.
+$scenarioErrorTotal = Get-ScenarioErrorTotal
+if ($scenarioErrorTotal -gt 0) {
+    Write-Log "Scenario evaluation: $scenarioErrorTotal scenario evaluation(s) threw across $userCount user(s) and were skipped -- see ERROR entries above. Affected users kept their remaining findings." -Level WARN
+    Write-Host "  WARNING: $scenarioErrorTotal scenario evaluation(s) failed and were skipped (details in log)." -ForegroundColor Yellow
 }
 # Catastrophic-failure guard: if EVERY user threw (e.g. a renamed Build-UserContext
 # param or a missing UserContext property), the per-user catch would silently swallow

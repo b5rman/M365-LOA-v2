@@ -274,3 +274,75 @@ Describe 'Get-PrimaryCategory' {
         Get-PrimaryCategory -Results $null | Should -Be ''
     }
 }
+
+# ============================================================
+# BF-046 -- run-level scenario-error rollup.
+# Invoke-Scenarios has always counted evaluation failures PER USER and logged each at ERROR,
+# but that per-user count is discarded when the function returns. On a 3,000-user tenant a
+# systematically broken scenario therefore produced 3,000 scattered ERROR lines and no single
+# statement that anything was wrong -- the same failure mode the orchestrator's $userFailCount
+# rollup already guards against for per-user failures. The mechanism under test is the
+# ACCUMULATION ACROSS CALLS, which is precisely what the per-user counter cannot do.
+# ============================================================
+Describe 'BF-046 -- run-level scenario error accumulator' {
+    BeforeAll {
+        $script:bf46Throw = @{
+            Tag = 'BF46_THROW'; Category = 'Throw'; Tier = 1; Confidence = 'High'; Priority = 5
+            DependsOn = @(); _SourceFile = 'test-bf46-throw.ps1'
+            Evaluate = { throw 'Intentional BF-046 test error' }
+        }
+        $script:bf46Fire = @{
+            Tag = 'BF46_FIRED'; Category = 'Fired'; Tier = 2; Confidence = 'High'; Priority = 10
+            DependsOn = @(); _SourceFile = 'test-bf46-fire.ps1'
+            Evaluate = {
+                param($ctx, $pr, $t)
+                $rec = [Recommendation]::new(); $rec.Tag = 'BF46_FIRED'; $rec.Text = 'fired'; $rec.Tier = 2
+                return $rec
+            }
+        }
+        function script:New-Bf46Ctx {
+            param([string]$Upn)
+            $c = [UserContext]::new(); $c.UPN = $Upn; $c.AnnualCost = 100
+            return $c
+        }
+    }
+
+    BeforeEach { Reset-ScenarioErrorTotal }
+
+    It 'Starts at zero after a reset and stays there when every scenario evaluates cleanly' {
+        Get-ScenarioErrorTotal | Should -Be 0
+        $null = Invoke-Scenarios -Scenarios @($script:bf46Fire) -Context (New-Bf46Ctx 'clean@contoso.com')
+        Get-ScenarioErrorTotal | Should -Be 0 -Because 'a rollup that counts on a clean run would cry wolf on every audit'
+    }
+
+    It 'Counts a scenario evaluation failure' {
+        $results = Invoke-Scenarios -Scenarios @($script:bf46Throw, $script:bf46Fire) -Context (New-Bf46Ctx 'u1@contoso.com') -WarningAction SilentlyContinue
+        Get-ScenarioErrorTotal | Should -Be 1
+        # The failure is still per-SCENARIO, not per-user: the user keeps everything else.
+        @($results).Count | Should -Be 1
+        $results[0].Tag | Should -Be 'BF46_FIRED'
+    }
+
+    It 'ACCUMULATES ACROSS USERS -- the whole point, and the thing the per-user counter cannot do' {
+        foreach ($u in @('a@contoso.com', 'b@contoso.com', 'c@contoso.com')) {
+            $null = Invoke-Scenarios -Scenarios @($script:bf46Throw) -Context (New-Bf46Ctx $u) -WarningAction SilentlyContinue
+        }
+        Get-ScenarioErrorTotal | Should -Be 3
+    }
+
+    It 'Reset-ScenarioErrorTotal scopes the count to one run' {
+        $null = Invoke-Scenarios -Scenarios @($script:bf46Throw) -Context (New-Bf46Ctx 'prev@contoso.com') -WarningAction SilentlyContinue
+        Get-ScenarioErrorTotal | Should -Be 1
+        Reset-ScenarioErrorTotal
+        Get-ScenarioErrorTotal | Should -Be 0 -Because 'a previous run must not inflate the next one'
+    }
+
+    It 'Leaves Invoke-Scenarios'' return contract untouched -- still a bare [Recommendation] array' {
+        # The counter is module state precisely so no caller has to change. If this ever became
+        # a second return value or a [ref] out-param, every one of the ~70 existing call sites
+        # (orchestrator + scenario tests) would silently start seeing a different shape.
+        $results = Invoke-Scenarios -Scenarios @($script:bf46Throw, $script:bf46Fire) -Context (New-Bf46Ctx 'shape@contoso.com') -WarningAction SilentlyContinue
+        @($results).Count | Should -Be 1
+        $results[0] | Should -BeOfType ([Recommendation])
+    }
+}

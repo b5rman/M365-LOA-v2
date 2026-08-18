@@ -564,3 +564,45 @@ Describe 'M365-LOA-v08.ps1 stale-[UserContext]-class probe stays in step with th
         $script:probeList | Should -Contain 'HasCrossPremisesArchive'
     }
 }
+
+Describe 'BF-046 -- run-level scenario-error rollup (orchestrator wiring, source-shape assertions)' {
+    # The accumulator itself is exercised behaviourally in ScenarioEngine.Tests.ps1. What
+    # cannot be executed here is the orchestrator's own wiring -- it is top-level code in a
+    # script requiring a live Graph/EXO connection -- so it is pinned by source shape, this
+    # file's established convention.
+
+    It 'Resets the accumulator before the per-user loop, so the count is scoped to one run' {
+        $script:orchestratorSource | Should -Match 'Reset-ScenarioErrorTotal'
+        $resetIdx = $script:orchestratorSource.IndexOf('Reset-ScenarioErrorTotal')
+        $loopIdx  = $script:orchestratorSource.IndexOf('foreach ($upn in $allUPNs)')
+        $resetIdx | Should -BeGreaterThan -1
+        $loopIdx  | Should -BeGreaterThan $resetIdx -Because 'resetting inside or after the loop would zero or mis-scope the count'
+    }
+
+    It 'Emits a WARN log line AND a console line after the loop when the count is non-zero' {
+        $script:orchestratorSource | Should -Match '\$scenarioErrorTotal\s*=\s*Get-ScenarioErrorTotal'
+        $script:orchestratorSource | Should -Match 'if\s*\(\$scenarioErrorTotal\s+-gt\s+0\)\s*\{'
+        $script:orchestratorSource | Should -Match 'Write-Log\s+"Scenario evaluation:[^"]*"\s+-Level WARN'
+        $script:orchestratorSource | Should -Match 'Write-Host\s+"\s+WARNING: \$scenarioErrorTotal scenario evaluation\(s\) failed'
+    }
+
+    It 'Rolls up AFTER the per-user loop and mirrors the existing $userFailCount rollup, without reusing its wording' {
+        $loopIdx     = $script:orchestratorSource.IndexOf('foreach ($upn in $allUPNs)')
+        $userFailIdx = $script:orchestratorSource.IndexOf('Per-user analysis: $userFailCount')
+        $rollupIdx   = $script:orchestratorSource.IndexOf('$scenarioErrorTotal = Get-ScenarioErrorTotal')
+        $userFailIdx | Should -BeGreaterThan $loopIdx
+        $rollupIdx   | Should -BeGreaterThan $userFailIdx
+        # Distinct messages: a scenario failure and a user failure are different events, and a
+        # shared string would make them indistinguishable in the log.
+        $script:orchestratorSource.Substring($rollupIdx, 400) | Should -Not -Match 'Per-user analysis:'
+    }
+
+    It 'Does not turn a scenario failure into a per-user failure (the catastrophic-user guard is untouched)' {
+        # A scenario that throws is caught inside Invoke-Scenarios and the user keeps every
+        # other finding, so it must never feed $userFailCount or the abort guard built on it.
+        $script:orchestratorSource | Should -Match 'userFailCount -gt 0 -and \$userRows\.Count -eq 0'
+        $abortIdx = $script:orchestratorSource.IndexOf('$userFailCount -gt 0 -and $userRows.Count -eq 0')
+        $abortIdx | Should -BeGreaterThan -1
+        $script:orchestratorSource.Substring([math]::Max(0, $abortIdx - 200), 400) | Should -Not -Match 'scenarioErrorTotal'
+    }
+}

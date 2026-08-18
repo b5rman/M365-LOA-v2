@@ -30,7 +30,9 @@
         $e5VoiceSkus = @("SPE_E5","MICROSOFT365_E5","ENTERPRISEPREMIUM",
                          "Microsoft_365_E5_(no_Teams)","O365_w/o_Teams_Bundle_M5",
                          "Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes")
-        $e5NoVoiceSkus = @("SPE_E5_NOPSTNCONF","ENTERPRISEPREMIUM_NOPSTNCONF")
+        # BF-046: the former $e5NoVoiceSkus list was assigned and never read anywhere in the
+        # repo -- both of its literals live on as values in $noVoiceMap below, which is the
+        # real (and variant-aware) swap-target source.
         $hasE5Voice = @($ctx.SkuList | Where-Object { $_ -in $e5VoiceSkus }).Count -gt 0
         if (-not $hasE5Voice) { return $null }
 
