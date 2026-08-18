@@ -154,6 +154,159 @@
             $results.Add($rec)
         }
 
+        # -- BF-056: significant stored data on a LOW-activity (not zero-activity) account --
+        # Coverage gap, not a false claim: 050-NoActivity's COLD_STORAGE branch owns "lots of
+        # data, ZERO activity" and nothing owned "lots of data, barely touched". A 15 GB mailbox
+        # on an account whose only signal is organizing a few meetings is a real data-hygiene
+        # observation, and before this branch nobody reported it (BF-056, owner-decided 2026-08-17:
+        # here rather than in 050, whose zero-activity top gate would need restructuring and whose
+        # Priority 50 would let a savings-0 hygiene card steal the primary slot).
+        #
+        # PLACED LAST ON PURPOSE. OutputWriter's Get-WinningRecommendation is
+        # first-encountered-wins on a Priority tie, so the quota-ceiling branches above keep the
+        # primary slot whenever both fire on one user -- a real quota ceiling outranks a hygiene
+        # observation.
+        #
+        # (a) ACTIVITY CONJUNCT -- the literal complement of 050's own COLD_STORAGE gate
+        #     (`if ($ctx.HasAnyActivity -or $hasHumanTeams050)`, 050:72): 050 fires that branch
+        #     only INSIDE the else, i.e. on `-not (HasAnyActivity -or humanTeams)`. Expressing
+        #     this one as the positive form makes the two disjoint BY CONSTRUCTION rather than by
+        #     two hand-tuned predicates that could drift into a gap or an overlap; the
+        #     disjointness is test-pinned in both directions. It is also the ONLY formulation
+        #     that covers BF-056's motivating repro (TeamsMeetingsOrganized=6 as the sole signal):
+        #     TeamsMeetingsOrganized is NOT one of TeamsTotal's summands (UserContext.psm1:193),
+        #     so all four workload counters read 0 there and any counter-sum predicate would miss
+        #     exactly the population this branch exists for.
+        #     KEEP IN LOCKSTEP WITH 050:72. BF-073 (folding EmailRead into the activity picture)
+        #     must widen BOTH sites or it opens a gap (a user neither reports) or an overlap (both
+        #     do, with contradictory openings). EmailRead is deliberately NOT read here today.
+        # (b) SIZE BARS -- 050:429's verbatim >10 GB mailbox / >50 GB OneDrive, so the two cards
+        #     describe the same population of "large" from opposite sides of the activity line.
+        #     Deliberately NOT a second near-quota warning: the branches above already own
+        #     "approaching the plan ceiling", and these bars sit far below every one of them.
+        #     The `$null -ne` guards are copied verbatim from 050 too, but be honest about what
+        #     they do: MUTATION-VERIFIED to be BELT-AND-BRACES, not the load-bearing defence.
+        #     PowerShell already evaluates `$null -gt 10240` as $false, so removing either guard
+        #     changes no observable behaviour today (both removals were tried; every test stayed
+        #     green). They stay for shape-parity with 050:429 and because they state the intent
+        #     the comparison only implies -- do NOT "simplify" them away on the strength of a
+        #     green suite, and do not assume a test would catch it.
+        #     No missing-data-token hedge is needed here (contrast the RC2 idiom elsewhere): a
+        #     token hedge matters when a null is read as "small enough to proceed", and this
+        #     predicate structurally cannot do that -- an unmeasured size fails the gate outright
+        #     rather than reading as small. What IS behaviourally load-bearing is the same guard
+        #     on the size-part lines below: without it a card fired on the OneDrive bar alone
+        #     would print "mailbox 0 GB" for a mailbox nobody measured (pinned by test).
+        # (c) LOW BARS -- 040-Dormant's Option-A literals (040:244-248), hardcoded for the same
+        #     two reasons 040 states there: $Thresholds lives in the orchestrator and is NOT a
+        #     $TenantContext key, and ctx.*Intensity is not populated by the scenario fixtures.
+        #     `-lt` mirrors 040's `-ge` boundary exactly, so a workload sitting AT its Low bar is
+        #     "not low" in both files. DELIBERATE ASYMMETRY vs 040: 040 folds the human-Teams
+        #     signal INTO its clearlyActive test, this file keeps it out of $bf056AllLow and uses
+        #     it only in the activity conjunct. The two are asking different questions -- 040 asks
+        #     "is this user active enough that the card is noise", this branch asks "is the data
+        #     barely touched" and separately "is the account in use at all". Folding human-Teams
+        #     into the low test would exclude the exact repro this branch exists for (organized
+        #     meetings as the sole signal), so it must stay on the other side.
+        #
+        # The gate's two size conditions and the two $bf056SizeParts conditions below are
+        # intentionally IDENTICAL, which is what guarantees the rendered size list is never empty.
+        # Edit them as a pair: relaxing only the gate would print a card whose subject
+        # ("Significant stored data ... :") has nothing after the colon.
+        #
+        # Confidence is 'Review', deliberately diverging from this scenario's High default: every
+        # branch above states a measured fact against a published quota, while this one is an
+        # advisory read of a usage pattern. Tier 2 is STATED rather than inherited: the scenario
+        # default is already 2 (170:4), so this is defensive explicitness, not a correction of it
+        # -- it stops a future branch edit drifting to Tier 1, which WOULD trip OutputWriter's
+        # full-AnnualCost override and book the whole licence against a Savings=0 hygiene card.
+        $bf056HumanTeams = Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized
+        $bf056BigData    = ($null -ne $mbSizeMB    -and $mbSizeMB    -gt 10240) -or
+                           ($null -ne $odStorageMB -and $odStorageMB -gt 51200)
+        $bf056AllLow     = ([int]$ctx.EmailSend + [int]$ctx.EmailReceive) -lt 50 -and
+                           [int]$ctx.TeamsTotal -lt 20 -and [int]$ctx.ODTotal -lt 10 -and [int]$ctx.SPTotal -lt 10
+        if ($bf056BigData -and $bf056AllLow -and ($ctx.HasAnyActivity -or $bf056HumanTeams)) {
+            $bf056SizeParts = [System.Collections.Generic.List[string]]::new()
+            if ($null -ne $mbSizeMB -and $mbSizeMB -gt 10240) { [void]$bf056SizeParts.Add("mailbox $([math]::Round($mbSizeMB / 1024, 1)) GB") }
+            if ($null -ne $odStorageMB -and $odStorageMB -gt 51200) { [void]$bf056SizeParts.Add("OneDrive $([math]::Round($odStorageMB / 1024, 1)) GB") }
+
+            # Evidence is built from the parts that ACTUALLY exist (the $odCtxParts idiom above):
+            # name what was measured, never assert a bare zero for a counter (the BF-057 rule).
+            $bf056ActParts = [System.Collections.Generic.List[string]]::new()
+            # Cites the SAME quantity the gate tested (EmailSend + EmailReceive), not
+            # ctx.EmailTotal. The two are equal by construction in production
+            # (UserContext.psm1:178 defines EmailTotal as exactly that sum), so this changes
+            # no real output -- but citing the other one would let a card print a figure that
+            # contradicts the "below 50" claim standing next to it if they ever diverged. A
+            # card whose job is to state measured activity should quote the number it gated on.
+            $bf056EmailCount = [int]$ctx.EmailSend + [int]$ctx.EmailReceive
+            if ($bf056EmailCount -gt 0) { [void]$bf056ActParts.Add("$bf056EmailCount emails sent or received") }
+            if ($ctx.TeamsTotal -gt 0) { [void]$bf056ActParts.Add("$($ctx.TeamsTotal) Teams chat, call, and meeting actions") }
+            if ($ctx.ODTotal -gt 0)    { [void]$bf056ActParts.Add("$($ctx.ODTotal) OneDrive actions") }
+            if ($ctx.SPTotal -gt 0)    { [void]$bf056ActParts.Add("$($ctx.SPTotal) SharePoint actions") }
+            if ($bf056ActParts.Count -eq 0) {
+                # Reachable with all four counters at 0: the activity conjunct also accepts an
+                # organized Teams meeting (not a TeamsTotal summand) and the client-platform
+                # flags that feed ctx.HasAnyActivity. Cite whichever of those was recorded so the
+                # card always names its own evidence rather than leaving the reader to guess.
+                if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$bf056ActParts.Add("$($ctx.TeamsMeetingsOrganized) Teams meeting(s) organized") }
+                if ($ctx.TeamsPlatStr) { [void]$bf056ActParts.Add("Teams client platforms: $($ctx.TeamsPlatStr)") }
+                $bf056AppPlat = [System.Collections.Generic.List[string]]::new()
+                if ($ctx.UsesDesktop) { [void]$bf056AppPlat.Add('desktop') }
+                if ($ctx.UsesWeb)     { [void]$bf056AppPlat.Add('web') }
+                if ($ctx.UsesMobile)  { [void]$bf056AppPlat.Add('mobile') }
+                if ($bf056AppPlat.Count -gt 0) { [void]$bf056ActParts.Add("Microsoft 365 Apps used on $($bf056AppPlat -join ', ')") }
+            }
+            $bf056ActNote = if ($bf056ActParts.Count -gt 0) { " Measured activity in the report period: $($bf056ActParts -join '; ')." } else { "" }
+
+            # "The account is in use" is an assertion about a PERSON, and one input to
+            # ctx.HasAnyActivity does not support it: ODTotal sums ODViewed + ODSynced +
+            # ODShared, and ODSynced is exactly the passive background-sync counter 050's own
+            # BACKGROUND_SYNC branch reads as abandoned-device evidence. A powered-on machine
+            # produces it with nobody at the keyboard. 050 does not always intercept such a
+            # user first -- its BACKGROUND_SYNC branch additionally requires AnnualCost -gt 0
+            # AND a non-null ActiveUser row -- so this branch can and does see the shape.
+            # When the evidence reduces to sync traffic alone, the card must name the signal
+            # instead of asserting a human.
+            # STRICTER than 050's own $isPassiveSyncOnly in four deliberate ways, because
+            # here the flag decides whether to make a positive claim rather than whether to
+            # reclaim: SPTotal (not SPViewed alone -- an SP share or page edit is human
+            # evidence too), the TeamsUses* client booleans, TeamsPlatStr (BF-060: a
+            # ChromeOS Teams client sets the platform STRING and no boolean, and someone
+            # opening Teams anywhere IS the person this sentence is about), and EmailRead --
+            # reading mail is measured human activity, and it is a SEPARATE field, not one of
+            # EmailTotal's summands (UserContext.psm1:177 vs :178), so $bf056EmailCount alone
+            # would miss a reader whose sync client is also running. Any one keeps the
+            # standard wording.
+            # SCOPE: this flag selects WORDING inside a card that has already decided to fire.
+            # It is 170-local and touches neither the activity conjunct nor the Low bars, so
+            # reading EmailRead here creates NO lockstep obligation with 050:72 -- the BF-073
+            # question of whether EmailRead belongs in the ACTIVITY GATE is untouched and still
+            # has to widen both sites together if it is ever answered yes.
+            $bf056SyncOnly = ([int]$ctx.ODSynced -gt 0 -and [int]$ctx.ODViewed -eq 0 -and [int]$ctx.ODShared -eq 0 -and
+                              $bf056EmailCount -eq 0 -and [int]$ctx.EmailRead -eq 0 -and
+                              [int]$ctx.TeamsTotal -eq 0 -and [int]$ctx.SPTotal -eq 0 -and
+                              -not $bf056HumanTeams -and
+                              -not $ctx.UsesDesktop -and -not $ctx.UsesWeb -and -not $ctx.UsesMobile -and
+                              -not $ctx.TeamsUsesDesktop -and -not $ctx.TeamsUsesWeb -and -not $ctx.TeamsUsesMobile -and
+                              -not $ctx.TeamsPlatStr)
+            # The sync-only wording REPLACES both standard sentences rather than prefixing
+            # them: it redirects the reader to establish that a person is there at all
+            # "before treating this as a data-hygiene question", so following it with the
+            # data-hygiene ask would undercut the very ordering it just set out.
+            $bf056Closing = if ($bf056SyncOnly) {
+                "The only measured activity is OneDrive sync traffic, which a powered-on device generates without a person -- confirming the account is genuinely in use may be worth doing before treating this as a data-hygiene question."
+            } else {
+                "The account is in use, so this is a data-hygiene observation rather than a licensing finding. It may be worth confirming that the stored data is still required and that the storage profile is intentional."
+            }
+
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'STORAGE_WARNING'; $rec.Category = 'Storage Warning'
+            $rec.Text = "Significant stored data on an account with low measured activity: $($bf056SizeParts -join ', ').$bf056ActNote All measured workloads sit below this tool's Low-activity thresholds (Exchange 50, Teams 20, OneDrive 10, SharePoint 10). $bf056Closing"
+            $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+            $results.Add($rec)
+        }
+
         if ($results.Count -eq 0) { return $null }
         return $results.ToArray()
     }

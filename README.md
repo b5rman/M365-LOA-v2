@@ -617,7 +617,28 @@ App registration\
 
 ## Version
 
-Current: **v0.9.123**
+Current: **v0.9.124**
+
+### v0.9.124 -- A new observation: significant stored data on a barely-used account
+
+One user on the reference assessment run gains this card; everything else is unchanged.
+
+- **Accounts holding significant data with very low measured activity now get a data-hygiene
+  observation.** Previously an account had to be completely inactive (covered by the
+  cold-storage review) or pressing against a plan's storage ceiling (covered by the quota
+  warnings) to be noticed -- a 15 GB mailbox or a 60 GB OneDrive on an account someone barely
+  touches fell between the two. The new assessment names the measured activity against the
+  tool's own low-activity thresholds, books no savings, and advises confirming the stored
+  data is still required -- never removal.
+- The card is structurally exclusive with the cold-storage review (zero-activity accounts stay
+  there), always yields the primary slot to a real quota warning on the same account, and
+  inherits the storage reviews' existing deference to removal and shared-mailbox assessments.
+- Where the only measured signal is OneDrive sync traffic -- which a powered-on device
+  generates without a person -- the card says so honestly instead of asserting the account is
+  in use.
+- The report guide's Storage Warning descriptions now cover both card kinds.
+
+- **Test coverage**: 4,092 -> 4,114 Pester tests.
 
 ### v0.9.123 -- An unmeasured signal is named as unmeasured, plus six housekeeping corrections
 
@@ -638,7 +659,7 @@ No output changes on the reference assessment run; text-accuracy and robustness 
 - Assorted dead code removed (an unused licence list, an unreachable text branch, a duplicated
   list entry).
 
-- **Test coverage**: 4,074 -> 4,090 Pester tests.
+- **Test coverage**: 4,074 -> 4,092 Pester tests.
 
 ### v0.9.122 -- Chromebook Teams users are no longer invisible to the activity model
 
