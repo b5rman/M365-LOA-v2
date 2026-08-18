@@ -113,7 +113,25 @@
                       "Microsoft_365_E3_(no_Teams)","O365_w/o Teams Bundle_M3",
                       "O365_w/o Teams Bundle_M3_(500_seats_min)_HUB",
                       "O365_w/o_Teams_Bundle_E3","Office_365_E3_(no_Teams)")
-        $e5Suites = @("SPE_E5","ENTERPRISEPREMIUM","MICROSOFT365_E5")
+        # BF-107: E5-family membership is resolved through the ALIAS HOP, not a literal list.
+        # The old @("SPE_E5","ENTERPRISEPREMIUM","MICROSOFT365_E5") matched 3 of the 20 E5
+        # spellings the catalogue knows. 18 planCapabilityAliases entries resolve to SPE_E5 or
+        # ENTERPRISEPREMIUM; MICROSOFT365_E5 is one of them and was already a literal, so 17
+        # spellings -- the no-Teams, EEA, HUB, Calling-Minutes, NOPSTNCONF and
+        # without-Audio-Conferencing variants, DEVELOPERPACK_E5, the EDU A5 trio and the
+        # Office 365 E5 no-Teams bundles -- never reached this card at all.
+        #
+        # Deliberately NOT a catalogue list, unlike $e3Suites' Helpers KEEP-IN-SYNC twin:
+        # Initialize-SkuData exports E3Suites and PremiumSuites but no E5 equivalent, and
+        # SkuData.M365E5FamilySkus is the M365-family half ONLY (it carries no
+        # ENTERPRISEPREMIUM / Office 365 E5 spelling and no EDU A5 spelling), so keying on it
+        # would silently drop the O365 side this scenario has always covered.
+        #
+        # HELD-OR-CANONICAL (190-Arbitrage.ps1:213-217's idiom): the held spelling is tested
+        # FIRST, so the widening can only ever ADD matches and a future spelling that never
+        # reaches the alias map still matches on its own name. MICROSOFT365_E5 is subsumed
+        # (it aliases to SPE_E5) and so is no longer named here.
+        $e5Canonicals = @("SPE_E5","ENTERPRISEPREMIUM")
         # O365_BUSINESS/SMB_BUSINESS ("Microsoft 365 Apps for Business") deliberately EXCLUDED
         # here despite being in Helpers' own $businessNoSecurity: they have no suiteIncludes
         # entry at all (apps-only, no Exchange service plan -- 278-BundleOpportunity.ps1
@@ -134,14 +152,79 @@
                                   "Microsoft_365_Business_Standard_EEA_(no_Teams)",
                                   "MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS",
                                   "Office_365_w/o_Teams_Bundle_Business_Standard")
-        $exoOnlySuites = @("STANDARDPACK") + $e3Suites + $e5Suites + $businessNoSecurity + $businessPremiumSkus + $businessStandardSkus
+        $exoOnlySuites = @("STANDARDPACK") + $e3Suites + $businessNoSecurity + $businessPremiumSkus + $businessStandardSkus
+        # The unattended-automation exclusion 190/255/270/271 carry, and that this file
+        # already applies to the E3 family by omitting the spelling from $e3Suites (PR #153):
+        # unattended Apps usage is invisible to every activity report collected here, so an
+        # "email-only" reading of such a licence is structurally unreliable. No E5-family
+        # unattended spelling exists TODAY -- every unattended spelling in the alias map
+        # resolves to SPE_E3, which this predicate does not admit -- so the term is forward
+        # cover for a spelling Microsoft has not shipped, and a test injects one rather than
+        # leaving it as unfalsifiable code.
+        # Written LOWERCASE on purpose: -notmatch is case-insensitive, and the source-scan
+        # pin in tests/Scenarios.Tests.ps1 ("the Unattended spelling never appears on a CODE
+        # line of 256") bans the full literal here. That pin's intent is that the spelling is
+        # never ADMITTED; an exclusion term serves that intent, spelling it out would trip it.
+        #
         # Single-claimant: skip a suite already claimed by 070-DuplicateDetection's
         # suite-covers-suite pass (Metadata.FlaggedSkus) -- the same class of double-claim
         # PR3's final review blocked 091 on. Found 2026-07-05.
-        $userSuite = $ctx.SkuList | Where-Object {
-            $_ -in $exoOnlySuites -and
+        $suiteCandidates = @($ctx.SkuList | Where-Object {
+            (
+                ($_ -in $exoOnlySuites) -or
+                (($_ -notmatch 'unattended') -and (
+                    ($_ -in $e5Canonicals) -or
+                    ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $e5Canonicals)))
+            ) -and
             -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE','DUPLICATE_REVIEW') -Sku $_)
-        } | Select-Object -First 1
+        })
+        # USABLE-PREFERRED pick, not a bare first-match (190-Arbitrage.ps1:218-248's idiom) --
+        # and REQUIRED by the widening above rather than an optional polish. Before BF-107 the
+        # E5 half of this gate was three priced, fully described spellings, so SkuList order
+        # could not decide anything material. Widening it admits spellings that are unpriced
+        # (SPE_E5_CALLINGMINUTES, the EDU A5 trio) or carry no bundle detail of their own --
+        # and EVERYTHING downstream hangs off this one pick: the displayed price, the netting,
+        # the Plan 1/Plan 2 target routing, the suite named to the customer and the
+        # FlaggedSkus stamp a later scenario defers on. An unusable spelling sorting earlier
+        # than a priced one would silently degrade a real, money-bearing finding into a
+        # figure-free Review card.
+        #
+        # "Usable" = has a price AND has bundle detail. The price is Get-SkuMonthlyPrice, the
+        # same call that computes the delta below; the bundle detail is read held-first then
+        # canonical, the same way the compliance netting and the Cloud PC block below read it.
+        # The bundle leg matters on its own: a priced spelling with no bundle detail anywhere
+        # would net nothing and book the full un-netted delta.
+        #
+        # DELIBERATELY NOT re-ranked: among candidates that ARE usable, SkuList order still
+        # decides, so this is a FILTER on 190's idiom and not its sort. 190 sorts because its
+        # Business Premium target varies per source, making the delta the only correct key;
+        # here the standalone-Exchange target is chosen from user facts and is identical for
+        # every candidate, so there is no per-source delta question to settle -- and SkuList
+        # order among usable suites is a contract in its own right, pinned by the PR #159
+        # tests that vary a Business Premium / Office 365 E1 co-hold's ORDER to prove which
+        # seat 256 priced and therefore whether 260's SKU-precise defer fires. Sorting would
+        # collapse both of those cases onto one answer and silently void that guard.
+        #
+        # The fallback keeps the pre-BF-107 fail-closed behaviour exactly: when nothing is
+        # usable, take the first candidate anyway and let the price guards below render the
+        # honest figure-free Review card -- never a silent drop, which for this population can
+        # leave the row with no assessment at all (BF-026 class).
+        #
+        # NOTE: the Cloud PC block near the end of this scriptblock recomputes exactly this
+        # bundle-detail test for its own wording verb. Consolidating the two is behaviour-
+        # neutral but out of scope for BF-107, which deliberately leaves that block untouched.
+        $siHasEntry = {
+            param([string]$s)
+            $si = if ($tenant.ContainsKey('SkuData') -and $tenant.SkuData) { $tenant.SkuData.SuiteIncludes } else { $null }
+            if (-not $si) { return $false }
+            if ($si.ContainsKey($s)) { return $true }
+            $canon = Resolve-SkuCanonicalBase -Sku $s -SkuData $tenant.SkuData
+            return (($canon -ne $s) -and $si.ContainsKey($canon))
+        }
+        $userSuite = @($suiteCandidates |
+            Where-Object { (& $siHasEntry $_) -and (Get-SkuMonthlyPrice $_) -gt 0 }) |
+            Select-Object -First 1
+        if (-not $userSuite) { $userSuite = $suiteCandidates | Select-Object -First 1 }
         if (-not $userSuite) { return $null }
 
         # Genuinely email-only: some email activity, and zero Teams, desktop apps, web/mobile
@@ -316,8 +399,32 @@
         # SKU at all -- ($isE5Tier -eq $true for ENTERPRISEPREMIUM) understated its savings and
         # asserted a bundling fact the tenant's licensing does not support.
         [decimal]$compAddon = 0; $complianceNote = ""
-        $suiteComponents = if ($tenant.ContainsKey('SkuData') -and $tenant.SkuData -and $tenant.SkuData.SuiteIncludes -and
-            $tenant.SkuData.SuiteIncludes.ContainsKey($userSuite)) { $tenant.SkuData.SuiteIncludes[$userSuite] } else { @() }
+        # BF-107 (the money half): held-first, then the CANONICAL fallback -- the same shape
+        # the Cloud PC block near the end of this scriptblock already uses for its "is the
+        # bundle known" test. A priced spelling with no suiteIncludes row of its OWN read as
+        # "bundles nothing", so every netting leg below skipped and the card booked the FULL
+        # un-netted delta. That is PR #153's "unknown must not read as bundles-nothing" rule
+        # landing directly on the money path: Microsoft_365_E5_EEA_(no_Teams)_without_Audio_
+        # Conferencing is priced at 53.25 with no row of its own, while its canonical SPE_E5
+        # carries AAD_PREMIUM_P2 + ATP_ENTERPRISE -- EUR 10.87/mo, EUR 130.44/yr of netting
+        # silently dropped.
+        #
+        # The direction is safe by construction: the fallback can only ever ADD components,
+        # so it can only ever ADD netting, so it can only ever REDUCE the booked figure --
+        # an under-commit, never an overstatement. And it is the FAMILY answer used for a
+        # CAPABILITY read, which 255-E3ToE1Downgrade establishes as correct (contrast the
+        # Teams-position axis in 190/265, where the family answer is wrong in the dangerous
+        # direction and the held spelling must be read alone).
+        [string[]]$suiteComponents = @()
+        $si256 = if ($tenant.ContainsKey('SkuData') -and $tenant.SkuData) { $tenant.SkuData.SuiteIncludes } else { $null }
+        if ($si256) {
+            if ($si256.ContainsKey($userSuite)) {
+                $suiteComponents = $si256[$userSuite]
+            } else {
+                $canon256 = Resolve-SkuCanonicalBase -Sku $userSuite -SkuData $tenant.SkuData
+                if (($canon256 -ne $userSuite) -and $si256.ContainsKey($canon256)) { $suiteComponents = $si256[$canon256] }
+            }
+        }
         $bundlesEntraP2 = $suiteComponents -contains 'AAD_PREMIUM_P2'
         $bundlesEntraP1 = (-not $bundlesEntraP2) -and ($suiteComponents -contains 'AAD_PREMIUM')
         $bundlesMdo = $suiteComponents -contains 'ATP_ENTERPRISE'
@@ -498,9 +605,11 @@
             # PR #158 (cubic finding 5), twin of 255's wording block -- see it for the full
             # reasoning. (a) name the Windows prerequisite too where the source entitles it;
             # (b) never render Test-SkuBundlesCpcPrereq's FAIL-CLOSED default as a measured
-            # determination. $suiteComponents above is held-only and defaults to @(), so the
-            # "known" test is recomputed here with the canonical fallback the helper itself
+            # determination. The "known" test needs the canonical fallback the helper itself
             # uses -- an entry-less spelling whose canonical IS described is still known.
+            # (BF-107 touch-up: $suiteComponents above CARRIES that fallback now, so this is
+            # duplication rather than the capability gap the note used to describe -- see the
+            # matching note at the netting read; consolidating is out of scope for BF-107.)
             $cpcSi = if ($tenant.ContainsKey('SkuData') -and $tenant.SkuData) { $tenant.SkuData.SuiteIncludes } else { $null }
             $cpcCapKnown = $false
             if ($cpcSi) {

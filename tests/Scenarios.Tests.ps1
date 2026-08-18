@@ -19459,11 +19459,14 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             # 090's Savings=0 branch fires when the held SKU has no no-Teams map entry or the
             # delta is not positive. SPE_E5_CALLINGMINUTES (PR-2 Task 17) is in 090's
             # $teamsBundledSkus but deliberately has NO map entry (no no-Teams-with-Calling-
-            # Minutes variant exists -> Savings=0 informational branch), and is NOT in 256's
-            # own suite gate ($e5Suites there = SPE_E5/ENTERPRISEPREMIUM/MICROSOFT365_E5).
+            # Minutes variant exists -> Savings=0 informational branch).
             # 090 evaluates only the FIRST matched SKU in SkuList order, so a Calling-Minutes
             # + SPE_E3 co-hold drives 090 down the Savings=0 branch while 256 keys on the
-            # SPE_E3. (This test previously used Microsoft_365_E3_Extra_Features, whose 090
+            # SPE_E3. BF-107 UPDATE: the Calling-Minutes spelling IS in 256's suite gate now
+            # (it aliases to SPE_E5, and the gate is the alias hop rather than the old
+            # 3-literal $e5Suites list) -- 256 still prices off the SPE_E3 because its pick is
+            # USABLE-PREFERRED and the Calling-Minutes spelling has no price row, which is
+            # exactly what keeps this test's `Savings -gt 0` assertion meaningful. (This test previously used Microsoft_365_E3_Extra_Features, whose 090
             # trigger entry was removed by the adversarial-review fix -- Learn shows that SKU
             # bundles no TEAMS1 at all.)
             $scenario090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
@@ -35513,5 +35516,275 @@ Describe 'ChromeOS-only Teams users reach the right scenarios (BF-060)' {
         $rec = $results | Where-Object { $_.Tag -eq 'GUEST_REVIEW' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'Teams client platforms: ChromeOS' -Because 'the line was computed from TeamsPlatStr but gated on the booleans, so it was suppressed for the only population it described'
+    }
+}
+
+# ============================================================
+# BF-107 -- 256-ExoOnlyDowngrade's E5 trigger, in three lockstep parts. The gate was the
+# 3-literal @("SPE_E5","ENTERPRISEPREMIUM","MICROSOFT365_E5"); 17 further spellings resolve
+# to SPE_E5/ENTERPRISEPREMIUM through planCapabilityAliases and never reached the card
+# (18 alias entries resolve to an E5 canonical base, one of which -- MICROSOFT365_E5 -- was
+# already a literal).
+#   Part 1  membership becomes held-OR-canonical (the alias hop -- there is no E5Suites
+#           catalogue key to key on, and M365E5FamilySkus is the M365-family half only)
+#   Part 2  the pick becomes USABLE-PREFERRED, because the widening admits unpriced and
+#           bundle-detail-less spellings that everything downstream hangs off
+#   Part 3  the netting read gains the canonical fallback -- without it a priced spelling
+#           with no bundle row of its own reads as "bundles nothing" and books the full
+#           un-netted delta (PR #153's rule, landing on the money path)
+# All three or the money is wrong, so each part has its own discriminating test below.
+# ============================================================
+Describe 'BF-107 -- 256-ExoOnlyDowngrade E5 family: alias hop, usable-preferred pick, canonical netting' {
+    BeforeAll {
+        $script:bf107s256   = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }
+        $script:bf107Prices = $script:minimalSkuData.MonthlyPrices
+        $script:bf107Si     = $script:minimalSkuData.SuiteIncludes
+    }
+
+    # Real catalogue throughout (New-TestTenantContext carries Initialize-SkuData's own
+    # SkuData) -- every euro figure below is derived from the live price rows, never typed
+    # in, so a CSP price sweep recomputes them instead of reddening the suite.
+    function script:New-Bf107Ctx {
+        param([string[]]$Skus)
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = $Skus
+        $ctx.ActiveUser = 'row'
+        $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+        $ctx.SPTotal = 0; $ctx.ODTotal = 0
+        $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+        $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false; $ctx.ArchiveStatus = 'None'
+        $ctx.MailboxSizeMB = 1000
+        return $ctx
+    }
+    function script:Invoke-Bf107 {
+        param($Ctx, $Tenant)
+        if (-not $Tenant) { $Tenant = New-TestTenantContext }
+        return @(Invoke-Scenarios -Scenarios @($script:bf107s256) -Context $Ctx -TenantContext $Tenant |
+            Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+    }
+
+    It 'PART 1: fires for an email-only Microsoft_365_E5_(no_Teams) holder, netting off its OWN bundle row' {
+        $sku = 'Microsoft_365_E5_(no_Teams)'
+        # Premises asserted, so the arithmetic is not a magic number and so this test stays
+        # about Part 1: the spelling is priced AND has a bundle row of its own, which is what
+        # keeps Part 3's canonical fallback out of the picture here.
+        $script:bf107Prices[$sku] | Should -BeGreaterThan 0
+        $script:bf107Si.ContainsKey($sku) | Should -BeTrue
+        $script:bf107Si[$sku] | Should -Contain 'AAD_PREMIUM_P2'
+        $script:bf107Si[$sku] | Should -Contain 'ATP_ENTERPRISE'
+
+        $ctx = New-Bf107Ctx @($sku)
+        $ctx.CaPolicies = 'Require MFA for all users'
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $r = Invoke-Bf107 $ctx
+        $r.Count | Should -Be 1 -Because 'the no-Teams spelling is a genuine Microsoft 365 E5 (SPE_E5 per planCapabilityAliases) and the 3-literal gate never saw it'
+        $r[0].Confidence | Should -Be 'Medium'
+        $expected = [math]::Round((($script:bf107Prices[$sku] - $script:bf107Prices['EXCHANGESTANDARD']) -
+                                   ($script:bf107Prices['AAD_PREMIUM_P2'] + $script:bf107Prices['ATP_ENTERPRISE'])) * 12, 2)
+        $r[0].Savings | Should -Be $expected
+    }
+
+    It 'PART 1: the O365-E5 side, an EDU A5 spelling and the no-Teams bundles all reach the card' {
+        # A literal list is what this replaces, so the coverage claim is made against the
+        # spellings such a list would have had to enumerate one by one.
+        foreach ($sku in @('ENTERPRISEPREMIUM_NOPSTNCONF', 'Office_365_w/o_Teams_Bundle_E5',
+                           'O365_w/o_Teams_Bundle_M5', 'M365EDU_A5_FACULTY', 'DEVELOPERPACK_E5')) {
+            (Resolve-SkuCanonicalBase -Sku $sku -SkuData $script:minimalSkuData) |
+                Should -BeIn @('SPE_E5', 'ENTERPRISEPREMIUM') -Because "$sku must genuinely be E5-family for this row to mean anything"
+            (Invoke-Bf107 (New-Bf107Ctx @($sku))).Count |
+                Should -Be 1 -Because "$sku resolves to an E5 canonical base and belongs in the suite gate"
+        }
+    }
+
+    It 'PART 1: the dropped MICROSOFT365_E5 literal is subsumed by the hop, not lost' {
+        (Resolve-SkuCanonicalBase -Sku 'MICROSOFT365_E5' -SkuData $script:minimalSkuData) | Should -Be 'SPE_E5'
+        $r = Invoke-Bf107 (New-Bf107Ctx @('MICROSOFT365_E5'))
+        $r.Count | Should -Be 1
+        $r[0].Savings | Should -Be ([math]::Round(($script:bf107Prices['MICROSOFT365_E5'] - $script:bf107Prices['EXCHANGESTANDARD']) * 12, 2))
+    }
+
+    It 'PART 1: an UNPRICED E5 spelling fires the honest Review/Savings=0 card, with no false EUR 0.00' {
+        $sku = 'SPE_E5_CALLINGMINUTES'
+        (Get-SkuMonthlyPrice $sku) | Should -Be 0 -Because 'this test is about the unpriced path -- a CSP sweep adding the row must fail it loudly, not silently change what it proves'
+        $r = Invoke-Bf107 (New-Bf107Ctx @($sku))
+        $r.Count | Should -Be 1 -Because 'a silent drop can leave the row with no assessment at all (BF-026 class)'
+        $r[0].Savings | Should -Be 0
+        $r[0].Confidence | Should -Be 'Review'
+        $r[0].Text | Should -Not -Match '0[.,]00' -Because "250's price-guard convention: never render a factually false EUR 0.00"
+    }
+
+    It 'PART 2: an unpriced E5 spelling ahead of a priced E3 does not steal the pick (cross-family)' {
+        # Non-vacuity first: before Part 1 the Calling-Minutes spelling was not a candidate at
+        # all, so this fixture would have passed for the wrong reason.
+        (Invoke-Bf107 (New-Bf107Ctx @('SPE_E5_CALLINGMINUTES'))).Count |
+            Should -Be 1 -Because 'the unpriced spelling must genuinely be a candidate, or the pick below is not being exercised'
+        $r = Invoke-Bf107 (New-Bf107Ctx @('SPE_E5_CALLINGMINUTES', 'SPE_E3'))
+        $r.Count | Should -Be 1
+        $expected = [math]::Round(($script:bf107Prices['SPE_E3'] - $script:bf107Prices['EXCHANGESTANDARD']) * 12, 2)
+        $r[0].Savings | Should -Be $expected -Because 'the priced, described SPE_E3 is the only usable candidate -- a bare first-match books nothing'
+        $r[0].Text | Should -Not -Match 'Calling Minutes'
+        $r[0].Metadata['FlaggedSkus'] | Should -Contain 'SPE_E3' -Because 'the claim a later scenario defers on must name the suite actually priced'
+    }
+
+    It 'PART 2: the priced E5 spelling wins over the unpriced one that sorts first (same family)' {
+        $r = Invoke-Bf107 (New-Bf107Ctx @('SPE_E5_CALLINGMINUTES', 'SPE_E5'))
+        $r.Count | Should -Be 1
+        $r[0].Savings | Should -Be ([math]::Round(($script:bf107Prices['SPE_E5'] - $script:bf107Prices['EXCHANGESTANDARD']) * 12, 2))
+        $r[0].Text | Should -Not -Match 'Calling Minutes'
+        $r[0].Metadata['FlaggedSkus'] | Should -Contain 'SPE_E5'
+    }
+
+    It 'PART 2 is a FILTER, not a re-ranking: among two USABLE candidates SkuList order still decides' {
+        # The scope line of the change, pinned in the direction it must not drift. Sorting the
+        # usable set (190's idiom, correct there because its target varies per source) would
+        # collapse the PR #159 pair of Business Premium / Office 365 E1 co-hold tests -- which
+        # vary SkuList ORDER precisely to prove which seat 256 priced, and therefore whether
+        # 260's SKU-precise defer fires -- onto a single answer, voiding that guard silently.
+        $script:bf107Prices['STANDARDPACK'] | Should -BeLessThan $script:bf107Prices['SPE_E5'] `
+            -Because 'the two candidates must differ in price, or an accidental sort would be invisible here'
+        foreach ($order in @(@('SPE_E5', 'STANDARDPACK'), @('STANDARDPACK', 'SPE_E5'))) {
+            $r = Invoke-Bf107 (New-Bf107Ctx $order)
+            $r.Count | Should -Be 1
+            $expected = [math]::Round(($script:bf107Prices[$order[0]] - $script:bf107Prices['EXCHANGESTANDARD']) * 12, 2)
+            $r[0].Savings | Should -Be $expected -Because "the first USABLE candidate in SkuList order ($($order -join ' + ')) is the one priced"
+            $r[0].Metadata['FlaggedSkus'] | Should -Contain $order[0]
+        }
+    }
+
+    It 'PART 3 MONEY PIN: a priced spelling with no bundle row of its own nets through the canonical' {
+        $sku = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
+        # The exact shape Part 3 exists for, asserted rather than assumed.
+        $script:bf107Prices[$sku] | Should -BeGreaterThan 0
+        $script:bf107Si.ContainsKey($sku) | Should -BeFalse -Because 'a held-only bundle read is what makes this spelling look like it bundles nothing'
+        $canon = Resolve-SkuCanonicalBase -Sku $sku -SkuData $script:minimalSkuData
+        $canon | Should -Be 'SPE_E5'
+        $script:bf107Si[$canon] | Should -Contain 'AAD_PREMIUM_P2'
+        $script:bf107Si[$canon] | Should -Contain 'ATP_ENTERPRISE'
+
+        $ctx = New-Bf107Ctx @($sku)
+        $ctx.CaPolicies = 'Require MFA for all users'
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $r = Invoke-Bf107 $ctx
+        $r.Count | Should -Be 1
+        $gross  = [math]::Round(($script:bf107Prices[$sku] - $script:bf107Prices['EXCHANGESTANDARD']) * 12, 2)
+        $netted = [math]::Round((($script:bf107Prices[$sku] - $script:bf107Prices['EXCHANGESTANDARD']) -
+                                 ($script:bf107Prices['AAD_PREMIUM_P2'] + $script:bf107Prices['ATP_ENTERPRISE'])) * 12, 2)
+        $netted | Should -BeLessThan $gross -Because 'a netting that moved no money would make this pin vacuous'
+        $r[0].Savings | Should -Be $netted
+        $r[0].Savings | Should -Not -Be $gross -Because 'the un-netted delta is exactly what a held-only bundle read books'
+        $r[0].Text | Should -Match 'has been netted out' -Because 'the customer must be able to account for the reduction'
+    }
+
+    It 'PART 3: the canonical fallback only ever ADDS netting -- it never raises a booked figure' {
+        # Direction guard for the fallback: same fixture, netting dependencies absent, so the
+        # fallback has nothing to add and the figure must equal the plain delta.
+        $sku = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
+        $r = Invoke-Bf107 (New-Bf107Ctx @($sku))
+        $r.Count | Should -Be 1
+        $r[0].Savings | Should -Be ([math]::Round(($script:bf107Prices[$sku] - $script:bf107Prices['EXCHANGESTANDARD']) * 12, 2))
+    }
+
+    It 'FORWARD COVER: an E5-family spelling naming unattended automation is excluded (injected alias + control)' {
+        # No such spelling exists today -- every unattended spelling in the catalogue resolves
+        # to SPE_E3, which the E5 predicate does not admit -- so the guard is exercised by
+        # injecting one rather than shipped as code no test can falsify (PR #153's own lesson
+        # about unfalsifiable hops). The control differs from the subject ONLY in the word the
+        # guard keys on, which is what isolates the exclusion as the cause.
+        $aliases = @{}
+        foreach ($k in $script:minimalSkuData.PlanCapabilityAliases.Keys) {
+            $aliases[$k] = $script:minimalSkuData.PlanCapabilityAliases[$k]
+        }
+        $aliases['Microsoft_365_E5_Fixture_Unattended_License'] = 'SPE_E5'
+        $aliases['Microsoft_365_E5_Fixture_Attended_License']   = 'SPE_E5'
+        $clone = @{}
+        foreach ($k in $script:minimalSkuData.Keys) { $clone[$k] = $script:minimalSkuData[$k] }
+        $clone['PlanCapabilityAliases'] = $aliases
+        $tenant = New-TestTenantContext
+        $tenant.SkuData = $clone
+
+        (Invoke-Bf107 (New-Bf107Ctx @('Microsoft_365_E5_Fixture_Attended_License')) $tenant).Count |
+            Should -Be 1 -Because 'the injected alias must actually resolve, or the exclusion below proves nothing'
+        (Invoke-Bf107 (New-Bf107Ctx @('Microsoft_365_E5_Fixture_Unattended_License')) $tenant).Count |
+            Should -Be 0 -Because 'unattended Apps automation is invisible to every activity report collected here, so an email-only reading of it is structurally unreliable (PR #153)'
+    }
+    It 'PART 2: a candidate usable ONLY through the canonical fallback still wins its SkuList position' {
+        # Makes $siHasEntry's canonical leg OUTCOME-DETERMINING rather than merely exercised:
+        # the first-listed spelling is priced but has no bundle row of its own, so a held-only
+        # "usable" test reads it as unusable and prices the E3 sitting behind it instead --
+        # a different suite, a different figure and a different FlaggedSkus stamp.
+        $canonOnly = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
+        $script:bf107Si.ContainsKey($canonOnly) | Should -BeFalse -Because 'the whole point is a spelling with no row of its own'
+        $script:bf107Prices[$canonOnly] | Should -BeGreaterThan 0 -Because 'an unpriced candidate would fail the usable test for the OTHER reason'
+        $script:bf107Si.ContainsKey('SPE_E3') | Should -BeTrue
+        $script:bf107Prices['SPE_E3'] | Should -BeGreaterThan 0
+        $script:bf107Prices[$canonOnly] | Should -Not -Be $script:bf107Prices['SPE_E3'] `
+            -Because 'the two candidates must yield different figures, or the assertion below cannot tell them apart'
+
+        $r = Invoke-Bf107 (New-Bf107Ctx @($canonOnly, 'SPE_E3'))
+        $r.Count | Should -Be 1
+        $r[0].Savings | Should -Be ([math]::Round(($script:bf107Prices[$canonOnly] - $script:bf107Prices['EXCHANGESTANDARD']) * 12, 2)) `
+            -Because 'the canonical fallback is what makes the first-listed spelling usable at all'
+        $r[0].Metadata['FlaggedSkus'] | Should -Contain $canonOnly
+    }
+
+    It 'PART 3: the OWN bundle row WINS over the canonical when the two disagree (held-first, not canonical-first)' {
+        # Unfalsifiable against the live catalogue on its own: every E5-family spelling that HAS
+        # a row of its own agrees with its canonical on all three netted components, so a
+        # canonical-FIRST read -- or one that ignored the own row entirely -- passes every other
+        # test here. Inject the disagreement instead: the synthetic own row carries MDO but NOT
+        # Entra ID P2, while its canonical SPE_E5 carries both, and the netted figure the card
+        # discloses says which row was actually read.
+        #
+        # Sub-maps are CLONED, never mutated in place: SkuData is the module-scope object every
+        # other test in this file shares, so editing SuiteIncludes/MonthlyPrices would leak.
+        # The synthetic spellings are deliberately left unpriced for the same reason (adding a
+        # price means mutating the shared MonthlyPrices map) -- the rec lands on the Review arm,
+        # which still renders $complianceNote, and the netting is read off that.
+        $aliases = @{}
+        foreach ($k in $script:minimalSkuData.PlanCapabilityAliases.Keys) {
+            $aliases[$k] = $script:minimalSkuData.PlanCapabilityAliases[$k]
+        }
+        $si = @{}
+        foreach ($k in $script:minimalSkuData.SuiteIncludes.Keys) {
+            $si[$k] = $script:minimalSkuData.SuiteIncludes[$k]
+        }
+        $ownRowSku    = 'Microsoft_365_E5_Fixture_With_Own_Row'
+        $aliasOnlySku = 'Microsoft_365_E5_Fixture_Alias_Only'
+        $aliases[$ownRowSku]    = 'SPE_E5'
+        $aliases[$aliasOnlySku] = 'SPE_E5'
+        $si[$ownRowSku] = @('EXCHANGESTANDARD', 'ATP_ENTERPRISE', 'TEAMS1')
+        $clone = @{}
+        foreach ($k in $script:minimalSkuData.Keys) { $clone[$k] = $script:minimalSkuData[$k] }
+        $clone['PlanCapabilityAliases'] = $aliases
+        $clone['SuiteIncludes']         = $si
+        $tenant = New-TestTenantContext
+        $tenant.SkuData = $clone
+
+        # The disagreement, asserted in both directions before it is relied on.
+        $si[$ownRowSku] | Should -Not -Contain 'AAD_PREMIUM_P2'
+        $si[$ownRowSku] | Should -Contain 'ATP_ENTERPRISE'
+        $script:bf107Si['SPE_E5'] | Should -Contain 'AAD_PREMIUM_P2'
+        $ownRowAddon = [decimal]$script:bf107Prices['ATP_ENTERPRISE']
+        $canonAddon  = [decimal]$script:bf107Prices['ATP_ENTERPRISE'] + [decimal]$script:bf107Prices['AAD_PREMIUM_P2']
+        $ownRowAddon | Should -Not -Be $canonAddon -Because 'the two rows must net differently, or nothing here discriminates'
+
+        $ctx = New-Bf107Ctx @($ownRowSku)
+        $ctx.CaPolicies = 'Require MFA for all users'
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $r = Invoke-Bf107 $ctx $tenant
+        $r.Count | Should -Be 1
+        $r[0].Text | Should -Match ([regex]::Escape($ownRowAddon.ToString('N2'))) -Because 'the netting must come from the row the tenant actually holds'
+        $r[0].Text | Should -Not -Match ([regex]::Escape($canonAddon.ToString('N2'))) -Because 'a canonical-first read nets an Entra ID P2 this spelling does not bundle'
+        $r[0].Text | Should -Not -Match 'Conditional Access' -Because 'the own row carries no Entra SKU, so no CA dependency can be claimed for it'
+
+        # Control: same fixture, same canonical, but NO row of its own -- proves the canonical
+        # answer genuinely differs and that the fallback is what supplies it.
+        $ctx2 = New-Bf107Ctx @($aliasOnlySku)
+        $ctx2.CaPolicies = 'Require MFA for all users'
+        $ctx2.MdoCoverageNonBuiltIn = $true
+        $r2 = Invoke-Bf107 $ctx2 $tenant
+        $r2.Count | Should -Be 1
+        $r2[0].Text | Should -Match ([regex]::Escape($canonAddon.ToString('N2')))
+        $r2[0].Text | Should -Match 'Conditional Access'
     }
 }
