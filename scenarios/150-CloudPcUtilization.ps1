@@ -99,8 +99,24 @@
         if ($cpcDaysLkp -and $cpcDaysLkp.ContainsKey($upn) -and $cpcDaysLkp[$upn] -lt 14) {
             $cpcRecentConnection = $true
         } elseif (-not $cpcDaysLkp -or -not $cpcDaysLkp.ContainsKey($upn)) {
-            # Fallback: Entra sign-in when CPC-specific data is missing
-            if ($ctx.SignInDataLoaded -and $null -ne $ctx.DaysSinceSignIn -and $ctx.DaysSinceSignIn -ne '' -and [int]$ctx.DaysSinceSignIn -lt 14) {
+            # Fallback: Entra sign-in when CPC-specific data is missing.
+            #
+            # BF-075: an Entra sign-in is a proxy for a Cloud PC connection, never proof of
+            # one -- Outlook on a laptop yesterday sets DaysSinceSignIn to 1 while the Cloud PC
+            # sits untouched. That proxy is acceptable while the connection question is merely
+            # UNMEASURED, but CpcNeverSignedIn is a measured POSITIVE answer to it: Graph
+            # reported the Cloud PC has never been connected to since provisioning. This flag
+            # is precisely reachable here, not theoretical -- SkuInventory.psm1:293-311 fills
+            # LkpCloudPcDaysSinceSignIn only from a LastActiveTime, which a never-connected
+            # Cloud PC does not have, while LkpCloudPcNeverSignedIn is populated independently.
+            # So the never-signed-in seat is exactly the seat that lands in this fallback, and
+            # the proxy was suppressing every utilization rec AND the DATA_GAP notice for it.
+            #
+            # Positive-form and fail-open by construction: CpcNeverSignedIn defaults to $false
+            # when the lookup has no entry (UserContext.psm1:637), so an account with no Cloud
+            # PC signal at all keeps today's behaviour exactly. Only a measured 'never
+            # connected' disarms the proxy.
+            if ($ctx.SignInDataLoaded -and -not $ctx.CpcNeverSignedIn -and $null -ne $ctx.DaysSinceSignIn -and $ctx.DaysSinceSignIn -ne '' -and [int]$ctx.DaysSinceSignIn -lt 14) {
                 $cpcRecentConnection = $true
             }
         }
@@ -181,7 +197,13 @@
                         $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) has 0 connected hours in the Cloud PC connection report's recent window and no recent sign-in activity.$cpcNeverNote$cpcActivityStr The Cloud PC license may be a candidate for removal or reassignment. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))."
                     } else {
                         $rec.Tag = 'CPC_LOW_USAGE'; $rec.Confidence = 'Medium'
-                        $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) has 0 connected hours in the Cloud PC connection report's recent window, but $cpcActivityClaim.$cpcActivityStr Consider whether the Cloud PC is still needed. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))."
+                        # BF-075: $cpcNeverNote is rendered here as well as on the dormant arm
+                        # above. This arm is precisely the one the BF-075 fix makes reachable --
+                        # a user active in Entra whose Cloud PC has never been connected to --
+                        # and omitting the strongest evidence the card now has would leave the
+                        # reader with '0 connected hours' and no explanation of why. Additive:
+                        # the note is empty for every account without the flag.
+                        $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) has 0 connected hours in the Cloud PC connection report's recent window, but $cpcActivityClaim.$cpcNeverNote$cpcActivityStr Consider whether the Cloud PC is still needed. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))."
                     }
                     $results.Add($rec)
                 } elseif ($cpcHours -lt 10) {

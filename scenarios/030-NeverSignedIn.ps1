@@ -109,6 +109,23 @@
         # an unregistered device produces -- gates the verdict-Automation branch below on
         # the absence of direct human-interaction evidence (see Test-HasHumanTeamsSignal).
         $hasHumanTeamsSignal = Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized
+        # BF-110: this file read no Teams CLIENT signal at all -- TeamsUsesDesktop/Web/Mobile
+        # come from the teamsDeviceUsage report, a DIFFERENT report from the teamsActivity
+        # counters TeamsTotal sums, so a Teams lurker (client open, reads channels, posts
+        # nothing, joins no meeting) has every device flag true and TeamsTotal 0. 030 was out
+        # of step with its own context object here: UserContext.psm1's HasAnyActivity already
+        # reads those three booleans. PR #161 widened rather than narrowed the gap by routing
+        # ChromeOS onto TeamsUsesWeb -- the Uses* booleans below cover only the five Office
+        # desktop/web/mobile apps and never Teams.
+        #
+        # Same expression as 090:10 / 091:45-48 (PR #160), TeamsPlatStr included: it is the
+        # structural guard for any future platform column wired up without its own boolean,
+        # not dead code. TeamsTotal and TeamsMeetingsOrganized are deliberately NOT folded in
+        # here -- each consumer below already handles them (via $hasHumanTeamsSignal or its
+        # own TeamsTotal term), and keeping this flag to the client axis alone is what makes
+        # each call site readable as 'the axis 030 could not see'.
+        $hasTeamsClientUse030 = ($ctx.TeamsUsesDesktop -or $ctx.TeamsUsesWeb -or $ctx.TeamsUsesMobile -or
+                                 ($ctx.TeamsPlatStr -and $ctx.TeamsPlatStr -ne ''))
 
         # Task C10 (PR C, 2026-07-24, item 29): identity-class SKUs (Entra P1/P2, EMS, ITP
         # -- Helpers.psm1 Test-IdentityOnlyLicenseStack, single source of truth extracted
@@ -156,9 +173,17 @@
         # cubic r2: hoisted above the verdict-Automation branch (previously computed only
         # in the activity branch below) so the Automation branch's $rcvEligible and this
         # branch's checks below share one computation instead of two hand-maintained copies.
+        # BF-110: the Teams-client axis belongs in this shape gate. The shape asserts a
+        # mailbox that only RECEIVES and has no other workload use, and every consumer says so
+        # in prose (:393 renders "no other workload activity" verbatim) -- an open Teams client
+        # falsifies that, and :351 books it at Tier 1 / full AnnualCost. Unlike EmailRead (which
+        # a delegate-read shared mailbox produces BY DESIGN, so it must stay out of this gate),
+        # a Teams client session means a human signed into THIS account: converting it to an
+        # unlicensed shared mailbox would take that Teams client away.
         $isReceiveOnlyShape = ($ctx.EmailSend -eq 0 -and [int]$ctx.EmailReceive -gt 0 -and
                                $ctx.TeamsTotal -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and
                                -not $ctx.UsesDesktop -and -not $ctx.UsesWeb -and -not $ctx.UsesMobile -and
+                               -not $hasTeamsClientUse030 -and
                                $ctx.MailboxType -eq 'UserMailbox' -and
                                -not $ctx.IsAdmin -and
                                -not $ctx.IsLitigationHold)
@@ -245,7 +270,11 @@
             $rec.Tier       = 1
             $results.Add($rec)
         } elseif ($ctx.EmailSend -gt 0 -or $ctx.EmailReceive -gt 0 -or $ctx.TeamsTotal -gt 0 -or $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0 -or
-                 $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or $hasHumanTeamsSignal) {
+                 $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or $hasHumanTeamsSignal -or $hasTeamsClientUse030) {
+            # BF-110: $hasTeamsClientUse030 is added for the same reason $hasHumanTeamsSignal
+            # was -- without it, an account whose only signal is a Teams client fell through to
+            # the final else branch, which asserts "genuinely never signed in" and books the
+            # full AnnualCost at Tier 1 / High against evidence of a live Teams session.
             # cubic P1: $hasHumanTeamsSignal is added because TeamsMeetingsOrganized is NOT
             # one of TeamsTotal's summands (UserContext.psm1) -- without it, an account whose
             # ONLY signal is an organized-but-unattended meeting fell through to the final
@@ -274,6 +303,26 @@
             if ($ctx.UsesDesktop) { [void]$activityDetails.Add("desktop app usage") }
             if ($ctx.UsesWeb) { [void]$activityDetails.Add("web app usage") }
             if ($ctx.UsesMobile) { [void]$activityDetails.Add("mobile app usage") }
+            # BF-110: name the Teams client too. Uses*/UsesDesktop above cover only the five
+            # Office apps, so an account admitted by the Teams-client term in this branch's own
+            # gate would otherwise render an activity list that never mentions why it is here.
+            # Sourced from the platform string when it has one (it names the actual platforms),
+            # falling back to the booleans -- 040:495's $staleChannels carries the same
+            # per-channel-source convention.
+            if ($hasTeamsClientUse030) {
+                $teamsClientDetail030 = if ($ctx.TeamsPlatStr -and $ctx.TeamsPlatStr -ne '') {
+                    "Teams client usage: $($ctx.TeamsPlatStr)"
+                } else {
+                    $tcPlats030 = [System.Collections.Generic.List[string]]::new()
+                    if ($ctx.TeamsUsesDesktop) { [void]$tcPlats030.Add('desktop') }
+                    if ($ctx.TeamsUsesWeb)     { [void]$tcPlats030.Add('web') }
+                    if ($ctx.TeamsUsesMobile)  { [void]$tcPlats030.Add('mobile') }
+                    # '/' not ', ' -- this string is itself spliced into the comma-joined
+                    # $activityStr below, so a nested comma would read as another finding.
+                    "Teams client usage: $($tcPlats030 -join '/')"
+                }
+                [void]$activityDetails.Add($teamsClientDetail030)
+            }
             # TeamsMeetingsOrganized isn't part of TeamsTotal (cubic P1) -- name it
             # explicitly, since it can be the ONLY activity signal an account has.
             if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$activityDetails.Add("organized Teams meetings") }

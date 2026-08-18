@@ -97,11 +97,47 @@
         # whether that specific report actually downloaded.
         $emailAppMeasured = $tenant -and ($tenant.AvailableData -contains 'EmailAppUsageData')
 
+        # BF-086: hoisted above the text block. It used to be computed at the bottom, which
+        # made the correct fix impossible: appending a zeroing after the text was built would
+        # leave 'Savings: EUR 1,77/mo (EUR 21,24/yr)' asserted as fact in the sentence
+        # immediately before the note saying the check could not be made -- the BF-046 defect
+        # class. The text arm and the money must be chosen together.
+        $hold205 = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
+
+        # BF-086 (the money change): the hold guard (:15) and the archive guard (:25) both read
+        # EXO-sourced fields that UserContext defaults to the 'not blocked' value, so on a run
+        # where Exchange Online data is unavailable for this account BOTH pass VACUOUSLY and
+        # this scenario booked the full Kiosk delta anyway, demoting Confidence only.
+        #
+        # The discriminator is 025-NonHumanPremium:112-127 (BF-014, PR #144), which states the
+        # rule explicitly: ZERO the figure when the proposed TARGET has no hold/archive rights,
+        # and keep the savings with a Confidence demotion only when the target preserves them
+        # (025's own target, Exchange Online Plan 2, is the SKU 010/020 name as hold-preserving).
+        # This scenario's target is Exchange Online Kiosk, which by :12-14 and :22-24 above
+        # supports NEITHER. 205 was simply not in PR #144's eight-file scope, so it was never
+        # re-examined under the rule -- a gap, not a reversal. 130-LegacyServiceAccount, the
+        # scenario that COPIED 205's three guards, already implements this (130:155 gates its
+        # Kiosk option on $exoDataVerified130, 130:194-196 zeroes).
+        #
+        # PR #131's Option A is not at risk: Get-HoldDisclosure's no-cloud-mailbox suppression
+        # leg returns Demote = $false, so a determined on-premises account books its savings
+        # here by construction. Its HasCrossPremisesArchive leg returns $true and SHOULD zero:
+        # Kiosk has no archive at all.
         $rec = [Recommendation]::new()
-        if ($emailAppMeasured) {
+        if ($emailAppMeasured -and -not $hold205.Demote) {
             $rec.Text = "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo) but uses OWA only, $storageDisplay storage (< 2 GB)$emailVolume, web-only access -- no Outlook desktop client observed in the report period. Exchange Kiosk ($([char]0x20AC)$($exoKioskPrice.ToString('N2'))/mo) may be a better fit. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$kioskCompNote"
             $rec.Savings = $annSavings
             $rec.Confidence = 'Medium'
+        } elseif ($emailAppMeasured) {
+            # Client usage IS measured, but hold/archive state is not -- so the OWA-only
+            # premise can be asserted while the figure stays conditional. Same two-arm
+            # text/savings shape as 120-ExoRightSizing:141-163 and 130:79-86, whose 'If clear,
+            # would free approximately' phrasing this borrows: the euro figure stays visible in
+            # prose as a conditional, out of the savings column. $hold205.Suffix below names
+            # what could not be confirmed.
+            $rec.Text = "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo) but uses OWA only, $storageDisplay storage (< 2 GB)$emailVolume, web-only access -- no Outlook desktop client observed in the report period. If hold and archive state are clear, Exchange Kiosk ($([char]0x20AC)$($exoKioskPrice.ToString('N2'))/mo) would free approximately $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$kioskCompNote"
+            $rec.Savings = 0
+            $rec.Confidence = 'Review'
         } else {
             $rec.Text = "Has Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo), $storageDisplay storage (< 2 GB)$emailVolume. Desktop/mobile client usage could not be measured this run (the email app usage report was unavailable) -- verify no Outlook desktop or mobile client is in use before downgrading. If confirmed OWA-only, Exchange Kiosk ($([char]0x20AC)$($exoKioskPrice.ToString('N2'))/mo) would free approximately $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$kioskCompNote"
             $rec.Savings = 0
@@ -109,23 +145,31 @@
         }
 
         # Deep-review Task 5 (DR-005), migrated onto the shared Get-HoldDisclosure helper
-        # (Task B3, PR #93 tracked follow-up, 2026-07-20): both the litigation-hold guard
-        # (:15) and the archive guard (:25) above read $ctx.IsLitigationHold/
-        # $ctx.HasArchiveMailbox/$ctx.ArchiveStatus as confirmed-false to even reach this
-        # point -- but on a run where Exchange Online was not connected, UserContext.psm1
-        # defaults those fields to false/absent (the "not blocked" default), not a
-        # confirmed clean read. Same money/hold policy as 030/040/050: Savings stays
-        # whatever the client-usage branch above already booked, Confidence demotes to
-        # Review. The helper's own confirmed-hold CAUTION branch can never fire here --
-        # a confirmed-true hold already returned $null at the litigation-hold guard (:15)
-        # before this point is reached -- so only its unverified-EXO NOTE is reachable.
-        # Exchange Online Kiosk supports neither holds NOR archives (unlike the helper's
-        # hold-only scope), so the archive half of this scenario's own disclosure is kept
-        # as a supplemental sentence alongside the helper's Suffix, per the judgment rule
-        # to preserve extra scenario-specific information.
-        $hold205 = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
+        # (Task B3, PR #93 tracked follow-up, 2026-07-20). The helper's own confirmed-hold
+        # CAUTION branch can never fire here -- a confirmed-true hold already returned $null at
+        # the litigation-hold guard (:15) before this point is reached -- so only its
+        # unverified-EXO NOTE and its cross-premises-archive NOTE are reachable. Exchange
+        # Online Kiosk supports neither holds NOR archives (unlike the helper's hold-only
+        # scope), so the archive half of this scenario's own disclosure is kept as a
+        # supplemental sentence alongside the helper's Suffix.
+        #
+        # BF-086 also corrected the verb mismatch this pairing produced: the shared Suffix ends
+        # 'before removing the license' (its callers are removal scenarios) while this card
+        # proposes a plan change, so the supplemental sentence now names the action instead of
+        # simply repeating a different one. The DR-005 note that used to sit here said Savings
+        # stays and only Confidence demotes; that is no longer this scenario's policy -- see
+        # the BF-014 target-rights argument above the text arms.
+        # Keyed on the STATE that produces the helper's cross-premises leg, not on its
+        # wording: an account whose primary mailbox is not in Exchange Online but which holds
+        # a cloud archive gets a suffix that already NAMES the archive, so the unverified
+        # wording would contradict it. Every other demoting path genuinely could not read it.
+        $archiveSuppl205 = if ($ctx.HasCrossPremisesArchive -and (Test-NoCloudMailbox -Ctx $ctx)) {
+            " Exchange Online Kiosk supports neither holds nor archives, so confirm that archive can be released before switching plans."
+        } else {
+            " Archive status also could not be verified this run. The action considered here is a plan downgrade rather than a license removal, but Exchange Online Kiosk supports neither holds nor archives, so confirm both before switching plans."
+        }
         if ($hold205.Demote) {
-            $rec.Text += "$($hold205.Suffix) Archive status also could not be verified this run -- Exchange Online Kiosk supports neither holds nor archives; confirm both before downgrading."
+            $rec.Text += "$($hold205.Suffix)$archiveSuppl205"
             $rec.Confidence = 'Review'
         }
 

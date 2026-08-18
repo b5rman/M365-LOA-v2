@@ -117,7 +117,29 @@
 
         # Over-licensed archive (small mailbox, no archive provisioned)
         if ($ctx.HasExchangeEntitlement -and -not $ctx.EffectiveSkuSet.Contains("EXCHANGEENTERPRISE")) {
-            if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 25600 -and $ctx.MailboxHasArchive -notin @('True','Yes')) {
+            # BF-088: this gate read only the GRAPH half of the archive pair. Field semantics
+            # (Classes.psm1:144-147, UserContext.psm1:227-228 and :373): MailboxHasArchive is
+            # the MailboxUsage report string, HasArchiveMailbox is derived from it, and
+            # ArchiveStatus is the INDEPENDENT EXO-sourced field -- so the old
+            # `MailboxHasArchive -notin @('True','Yes')` was exactly `-not HasArchiveMailbox`
+            # and never consulted EXO at all. A mailbox with an EXO-confirmed provisioned
+            # archive therefore got a HIGH-confidence card saying 'no archive has been
+            # provisioned ... removing the add-on is an option' -- and on a Plan-1-tier mailbox
+            # the Exchange Online Archiving add-on is what provisions that archive, so this is
+            # data-loss advice, not just a wrong euro.
+            #
+            # The two-field form is the house idiom at 030:176, 040:501, 190:134, 205:25 and
+            # 275:154; this was the sole holdout. AutoExpandingArchive is deliberately not part
+            # of the pair. The check belongs in THIS gate rather than in the three-state hold
+            # block below, and must not be hoisted above the REDUNDANT_ARCHIVE branch: that
+            # branch is about redundancy with Plan 2's native archive, not about provisioning,
+            # so a provisioned archive is expected there and must still fire.
+            #
+            # Composition with the RC3 hold block below is clean: ArchiveStatus = 'Active'
+            # implies EXO was connected, so its state 1 (unverified EXO) cannot be the reason
+            # this branch was reached.
+            $archiveProvisioned210 = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active')
+            if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 25600 -and -not $archiveProvisioned210) {
                 $eoaCost = [math]::Round((Get-SkuMonthlyPrice $eoaSku) * 12, 2)
                 # Ceiling text: this branch's EXCHANGESTANDARD-tier population covers both
                 # standalone EXO Plan 1/O365 E1 (50 GB) and Business Basic/Standard/Premium

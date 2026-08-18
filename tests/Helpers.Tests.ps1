@@ -5516,3 +5516,44 @@ Describe 'Get-PriorClaimedSkus (BF-101) -- which SKUs on this seat are already s
             Should -Not -BeNullOrEmpty
     }
 }
+
+# ============================================================
+# Round-2 batch D wave D1 -- BF-111
+# ============================================================
+Describe 'BF-111 -- Test-IdentityOnlyLicenseStack recognises Entra ID Governance P2' {
+    # ENTRA_ID_GOVERNANCE_P2 was the one identity SKU missing from the helper's list. It is a
+    # real, independently-held partnumber (060-AdminReview.ps1:43-44 already classes it with
+    # AAD_PREMIUM_P2 / ENTRA_SUITE / ENTRA_ID_GOVERNANCE as identity/PIM-class, and
+    # 200-EntraP2Downgrade treats it as a P2-prerequisite holder), and like every other member
+    # it grants no Exchange/Teams/OneDrive/SharePoint workload. The omission made the helper's
+    # four consumers (030:135, 040:151, 050:59, 280:82) read a Governance-P2-only seat's
+    # expected zero workload activity as waste.
+    BeforeAll {
+        $script:govP2Free = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    }
+
+    It 'Reads a Governance-P2-only stack as identity-only' {
+        (Test-IdentityOnlyLicenseStack -SkuList @('ENTRA_ID_GOVERNANCE_P2') -FreeSkuSet $script:govP2Free) | Should -BeTrue
+    }
+
+    It 'Reads Governance P2 alongside another identity SKU as identity-only' {
+        (Test-IdentityOnlyLicenseStack -SkuList @('AAD_PREMIUM_P2','ENTRA_ID_GOVERNANCE_P2') -FreeSkuSet $script:govP2Free) | Should -BeTrue
+    }
+
+    It 'NON-VACUITY CONTROL: a workload SKU beside Governance P2 is still NOT identity-only' {
+        # Without this the positives above would also pass a broken helper that returned $true
+        # for everything.
+        (Test-IdentityOnlyLicenseStack -SkuList @('ENTRA_ID_GOVERNANCE_P2','STANDARDPACK') -FreeSkuSet $script:govP2Free) | Should -BeFalse
+    }
+
+    It 'DRIFT GUARD: every SKU 060-AdminReview treats as identity/PIM-class and that this helper claims to cover is present' {
+        # Not a blanket comparison against 060's list -- that list is deliberately wider (it
+        # includes Intune, RMS, Defender add-ons and the viral/free SKUs, none of which are
+        # identity-class for this helper's purpose). This pins the four Entra names only, which
+        # is the family the helper's own synopsis enumerates.
+        foreach ($sku in @('AAD_PREMIUM','AAD_PREMIUM_P2','ENTRA_ID_GOVERNANCE','ENTRA_ID_GOVERNANCE_P2','ENTRA_SUITE')) {
+            (Test-IdentityOnlyLicenseStack -SkuList @($sku) -FreeSkuSet $script:govP2Free) |
+                Should -BeTrue -Because "$sku is an Entra identity SKU that grants no M365 workload"
+        }
+    }
+}

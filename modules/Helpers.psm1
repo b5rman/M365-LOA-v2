@@ -1237,8 +1237,18 @@ function Test-IdentityOnlyLicenseStack {
         bool
     #>
     param([string[]]$SkuList, [System.Collections.Generic.HashSet[string]]$FreeSkuSet)
+    # BF-111: ENTRA_ID_GOVERNANCE_P2 belongs on this list and was missing from it. It is a
+    # real, independently-held identity SKU (060-AdminReview.ps1 already classes it with
+    # AAD_PREMIUM_P2 / ENTRA_SUITE / ENTRA_ID_GOVERNANCE as identity/PIM-class, and
+    # 200-EntraP2Downgrade treats it as a P2-prerequisite holder), and like every other
+    # entry here it grants no Exchange/Teams/OneDrive/SharePoint workload -- so a seat
+    # holding only Governance P2 has zero workload activity as its EXPECTED state, not as a
+    # waste signal. Omitting it let 030/040/050/280's suppression gates read that seat as
+    # unused and offer a FALSE reclaim. Added as a literal rather than via an alias hop:
+    # every other member here is a literal too, the map is not consulted by this helper's
+    # four consumers, and a hop would widen four gates at once on unexamined spellings.
     $identitySkus = [System.Collections.Generic.HashSet[string]]::new(
-        [string[]]@('AAD_PREMIUM','AAD_PREMIUM_P2','ENTRA_ID_GOVERNANCE','ENTRA_SUITE',
+        [string[]]@('AAD_PREMIUM','AAD_PREMIUM_P2','ENTRA_ID_GOVERNANCE','ENTRA_ID_GOVERNANCE_P2','ENTRA_SUITE',
                     'EMS','EMSPREMIUM','IDENTITY_THREAT_PROTECTION','IDENTITY_THREAT_PROTECTION_FOR_EMS_E5'),
         [StringComparer]::OrdinalIgnoreCase)
     # Deliberately a STATEMENT-form if/else, not `$free = if (...) {...} else {...}` --

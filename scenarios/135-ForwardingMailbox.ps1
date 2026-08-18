@@ -73,13 +73,53 @@
         if (-not $isExternalFwd) { $recConfidence = 'Review' }
         $internalFwdClause = 'The target is another recipient inside your tenant, so the free Mail Contact conversion does not apply -- review whether this mailbox is still needed rather than treating it as a direct reclaim.'
 
+        # BF-074: TeamsMeetingsOrganized is NOT one of TeamsTotal's four summands
+        # (UserContext.psm1:193 = chat + private chat + calls + meetings ATTENDED), so an
+        # account whose live human signal is an organized meeting registers nowhere in this
+        # file's counters. Test-HasHumanTeamsSignal is the repo's single source of truth for
+        # 'signals only a human participant produces'; its calls and private-chat terms ARE
+        # TeamsTotal summands, so what it genuinely ADDS here is the organized-meeting axis.
+        $humanTeams135 = Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized
+        $humanTeamsParts135 = [System.Collections.Generic.List[string]]::new()
+        if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$humanTeamsParts135.Add("$($ctx.TeamsMeetingsOrganized) organized Teams meetings") }
+        if ($ctx.TeamsCalls -gt 0)             { [void]$humanTeamsParts135.Add("$($ctx.TeamsCalls) Teams calls") }
+        if ($ctx.TeamsPrivateMsg -gt 0)        { [void]$humanTeamsParts135.Add("$($ctx.TeamsPrivateMsg) private Teams chat messages") }
         $signInDataAvailable = ($tenant -and $tenant.ContainsKey('AvailableData') -and $tenant.AvailableData -contains 'SignInData')
         if ($signInDataAvailable -and ($ctx.IsDormant -or ($ctx.LastSignIn -eq "" -and $ctx.EmailTotal -eq 0))) {
             $daysPart = if ($ctx.DaysSinceSignIn -ne '' -and $null -ne $ctx.DaysSinceSignIn) { "for $($ctx.DaysSinceSignIn) days" } else { 'on record' }
+            # BF-074: this branch had NO activity check of any kind and booked the account's
+            # whole licence stack. The comment that used to sit at the low-email branch below
+            # justified that as 'dormancy is a whole-account absence signal, consistent with
+            # 030/040' -- which is no longer true: 040 gates its own dormancy reclaim on
+            # exactly this signal (040:65-72, the cubic P1 it fixed for itself), and on the
+            # reference tenant it declines to reclaim EVERY dormant seat with an organized
+            # meeting. Because 040 then emits no Tier-1 rec at all, OutputWriter's Tier-1
+            # MAX-replace never engages and this Tier-2 full-cost booking survived as the sole
+            # claim on the row.
+            #
+            # ZERO, never return $null: 256-ExoOnlyDowngrade:57 and 140-SecurityGap:46 both
+            # defer on the PRESENCE of the FORWARDING_MAILBOX tag, so suppressing the rec would
+            # silently disengage two deferences and let those scenarios newly fire on a
+            # forward-only mailbox. Zeroing keeps the tag and follows this file's own RC1
+            # precedent in the low-email branch below (zero, demote to Review, reword).
+            #
+            # TeamsUses* is deliberately NOT swept in: PR #161 made ChromeOS set TeamsUsesWeb,
+            # so folding the client booleans in here would widen this gate onto a
+            # newly-populated field and suppress savings on web-client users. Defensible (040
+            # does include them) but a separate and larger decision than this fix.
+            $dormantSavings135 = $reclaimSavings
+            $dormantConfidence135 = $recConfidence
+            $forwardOnlyClause135 = ' This mailbox appears to exist only to forward email.'
             $actionClause = if ($isExternalFwd) { 'Converting to a free Mail Contact or shared mailbox is an option.' } else { $internalFwdClause }
+            if ($humanTeams135) {
+                $dormantSavings135 = [decimal]0
+                $dormantConfidence135 = 'Review'
+                $forwardOnlyClause135 = ''
+                $actionClause = "This account also shows live Teams participation ($($humanTeamsParts135 -join ', ')), which an interactive sign-in record does not capture -- the license is serving more than the forwarding mailbox, so its full cost is not booked as reclaimable. Converting to a free Mail Contact would remove the mailbox and the license outright, which that activity argues against. Review whether the forwarding rule itself is still needed and whether the activity profile suggests right-sizing instead."
+            }
             $rec = [Recommendation]::new()
-            $rec.Text = "Mailbox auto-forwards all mail to $fwdTargetDisplay ($fwdMode) with no interactive sign-in $daysPart. This mailbox appears to exist only to forward email. $actionClause$compWarning$holdWarning"
-            $rec.Savings = $reclaimSavings; $rec.Confidence = $recConfidence; $rec.Tier = 2
+            $rec.Text = "Mailbox auto-forwards all mail to $fwdTargetDisplay ($fwdMode) with no interactive sign-in $daysPart.$forwardOnlyClause135 $actionClause$compWarning$holdWarning"
+            $rec.Savings = $dormantSavings135; $rec.Confidence = $dormantConfidence135; $rec.Tier = 2
             return $rec
         }
 
@@ -90,10 +130,19 @@
             # intensity thresholds would keep booking full cost for a 19-Teams-action user),
             # the license is serving more than the forwarding mailbox: Savings 0, Review, and
             # the clause names the counters while keeping the Mail Contact option visible.
-            # The dormant branch above is deliberately NOT gated -- dormancy is a whole-account
-            # absence signal (consistent with 030/040). 256-ExoOnlyDowngrade's deference to
-            # 135 is unaffected: a user this gate demotes has non-email activity and could
+            # BF-074 rewrote the sentence that used to sit here. It claimed the dormant branch
+            # above was deliberately ungated because 'dormancy is a whole-account absence
+            # signal (consistent with 030/040)' -- 040 no longer treats it that way, and that
+            # branch is now gated on $humanTeams135. 256-ExoOnlyDowngrade's deference to 135 is
+            # unaffected either way: a user this gate demotes has non-email activity and could
             # never reach 256's email-only gate anyway.
+            #
+            # This gate is deliberately NOT widened with TeamsMeetingsOrganized. The tracker
+            # asked for both branches, but measured across all 3420 rows of the reference run:
+            # 572 rows have MeetingsOrganized > 0 and NOT ONE of them has TeamsTotal == 0 -- an
+            # organizer always registers attendance, so $hasOtherWorkloadActivity below already
+            # fires on 572 of 572 and the extra term is a no-op that would only add a redundant
+            # counter to the evidence sentence.
             # TeamsChatMsg is deliberately NOT listed separately -- it is a component of
             # TeamsTotal (UserContext.psm1 sums chat+private+calls+meetings), so listing both
             # would present the same events twice as independent evidence (self-review

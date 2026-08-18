@@ -153,7 +153,48 @@
         # migrated), but the specific conversion claim must not be asserted.
         $archiveActive = $ctx.HasArchiveMailbox -or ($ctx.ArchiveStatus -eq 'Active')
         $archiveNote = ""
-        $considerSentence = "Consider whether this mailbox serves a purpose (e.g., forwarding, shared access) before acting -- it may be a candidate for conversion to a free shared mailbox (under 50 GB) rather than outright removal, preserving the primary SMTP address and aliases."
+        # BF-099: the '(under 50 GB)' qualifier was asserted with NO size gate anywhere in this
+        # file -- an 87.9 GB mailbox and a mailbox whose size was never measured both got the
+        # free-conversion claim as fact. Microsoft's shared-mailbox ceiling is 50 GB without a
+        # licence, so above it the conversion is not free at all and needs Exchange Online
+        # Plan 2 (or an E3/E5 suite): 020-SharedMailbox:113-125 carries the Learn citation and
+        # the reason Business Basic/Standard/Premium do NOT raise it for a SHARED mailbox.
+        #
+        # TEXT AND CONFIDENCE ONLY -- Savings is deliberately NOT touched, and this is the
+        # opposite of the blocked-variant idiom 030/040 use for the same claim. This rec is
+        # Tier 1 whenever the Exchange SKU is the sole paid SKU (:97 above), and
+        # OutputWriter.psm1:120-131 reads a Tier-1 Savings of 0 as UNSET and falls back to the
+        # full AnnualCost -- so zeroing here would INCREASE the booked figure on exactly the
+        # rows it meant to hedge. 030/040's idiom is safe there only because those recs are
+        # Tier 2. Removal itself remains a valid both-options path either way; only the
+        # CONVERSION claim is wrong, which is the same reasoning the archive branch below
+        # already applies (and which tests pin).
+        #
+        # RC2 token-form predicate for the unmeasured arm (081:158's shape, twin at 256:405): a
+        # null size WITHOUT the MailboxUsage token is a measured absence, not an unmeasured
+        # one, and must keep today's wording -- that is the shape of every pre-existing fixture
+        # in this file. On the reference run 3346 of 3420 rows carry that token against 4 rows
+        # at or above 50 GB, so the unmeasured arm is the load-bearing half of this fix.
+        #
+        # Confidence demotes on the OVERSIZE arm only, matching the archive branch below: there
+        # a stated option is contradicted by a measured fact. The unmeasured arm changes only
+        # what is claimed about a secondary option -- the finding's own premise (zero email
+        # activity) is Graph-measured and unchanged -- so per the repo's evidence-strength
+        # definition of Confidence it is reworded, not demoted.
+        $mbxSizeMeasured275 = ($null -ne $ctx.MailboxSizeMB) -or -not (@($ctx.MissingDataSources) -contains 'MailboxUsage')
+        $mbxOversize275 = ($null -ne $ctx.MailboxSizeMB) -and ([decimal]$ctx.MailboxSizeMB -ge 51200)
+        # Statement-form if/elseif/else, not an if used as a tail expression: the oversize arm
+        # also has to move $confidence, and mixing an assignment into an expression-position
+        # branch is the shape Helpers.psm1's Test-IdentityOnlyLicenseStack documents as a
+        # pipeline-capture trap.
+        if ($mbxOversize275) {
+            $considerSentence = "Consider whether this mailbox serves a purpose (e.g., forwarding, shared access) before acting. At $([math]::Round([decimal]$ctx.MailboxSizeMB / 1024, 1)) GB it is over the 50 GB ceiling for an unlicensed shared mailbox, so conversion would still require Exchange Online Plan 2 (or an E3/E5 suite) rather than being free."
+            $confidence = 'Review'
+        } elseif (-not $mbxSizeMeasured275) {
+            $considerSentence = "Consider whether this mailbox serves a purpose (e.g., forwarding, shared access) before acting -- it may be a candidate for conversion to a shared mailbox rather than outright removal, preserving the primary SMTP address and aliases. Mailbox size could not be measured this run, so confirm it is under the 50 GB ceiling before treating that conversion as free."
+        } else {
+            $considerSentence = "Consider whether this mailbox serves a purpose (e.g., forwarding, shared access) before acting -- it may be a candidate for conversion to a free shared mailbox (under 50 GB) rather than outright removal, preserving the primary SMTP address and aliases."
+        }
         if ($exoVerified -and $archiveActive) {
             $confidence = 'Review'
             $considerSentence = "Consider whether this mailbox serves a purpose (e.g., forwarding, shared access) before acting."

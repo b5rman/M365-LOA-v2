@@ -428,7 +428,18 @@
                 $rec2.Tier       = 1
             }
             $results.Add($rec2)
-        } elseif (-not $hasSubTag -and $isServiceAccountByPattern -and $noHumanInteraction -and $ctx.NiSignatureVerdict -ne 'UserDevice') {
+        # BF-103: the UPN pattern at :46 matches 'admin_' / '_admin@', so an administrator
+        # whose account follows the recommended adm* naming convention matched HERE first and
+        # was told to convert to a Workload Identity -- advice that is wrong for a human
+        # administrator, and which suppressed the DORMANT_ADMIN branch immediately below
+        # (this elseif sets $hasSubTag, and that branch requires -not $hasSubTag). The two
+        # branches book the same full AnnualCost, so no figure moves; what changes is that a
+        # dormant admin now gets the access-control review its own branch was written for.
+        # Deliberately guards ONLY the naming-pattern path: the Directory Synchronization
+        # Accounts role in the same predicate is a genuine service identity, but an account
+        # holding it is not an IsAdmin human either, so the single -not $ctx.IsAdmin term is
+        # the whole fix rather than a split of the pattern expression.
+        } elseif (-not $hasSubTag -and $isServiceAccountByPattern -and -not $ctx.IsAdmin -and $noHumanInteraction -and $ctx.NiSignatureVerdict -ne 'UserDevice') {
             $hasSubTag = $true
             $patternSignal = if ($ctx.AdminRoles -match 'Directory Synchronization Accounts') { "Directory Synchronization Accounts role" } else { "service account UPN pattern" }
             $rec2 = [Recommendation]::new()
