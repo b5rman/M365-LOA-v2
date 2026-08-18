@@ -41907,3 +41907,307 @@ Describe 'Wave 2 / BF-067 NO-OP EVIDENCE -- the dropped term against the REAL em
         @($r250 | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 1
     }
 }
+
+# ============================================================
+# Wave 3 -- BF-076 (SPE_E3_RPA1 is not a Copilot add-on, and the Copilot pick is
+# priced-preferred) and BF-097 (room handling in 025/026 was inverted)
+# ============================================================
+
+Describe 'Wave 3 / BF-076 -- an E3 Unattended suite is never priced as a Copilot add-on' {
+    BeforeAll {
+        $script:w3s100 = $script:allScenarios | Where-Object { $_.Tag -eq 'COPILOT' }
+        $script:w3s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $script:w3Tenant = New-TestTenantContext
+
+        # Local fixtures: this Describe must pass in isolation under the mutation
+        # harness's -FullNameFilter runs, where helpers parked in an earlier Describe's
+        # BeforeAll are not in scope.
+        function script:New-W3IdleCtx {
+            param([string[]]$SkuList)
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'w3-copilot@contoso.com'
+            $ctx.SkuList = $SkuList
+            $ctx.HasAnyActivity = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.CopilotUsage = $null
+            [decimal]$m = 0; foreach ($s in $SkuList) { $m += Get-SkuMonthlyPrice $s }
+            $ctx.MonthlyCost = $m
+            $ctx.AnnualCost = [math]::Round($m * 12, 2)
+            return $ctx
+        }
+        function script:New-W3FlatRemovalCtx {
+            param([string[]]$SkuList)
+            $ctx = New-W3IdleCtx -SkuList $SkuList
+            $ctx.IsDormant = $false
+            $ctx.DaysSinceSignIn = 45   # >= 30, avoids 050's recent-sign-in right-size branch
+            $ctx.HasCpcEnterprise = $false
+            $ctx.CpcStatus = ''
+            $ctx.MailboxSizeMB = 500
+            return $ctx
+        }
+    }
+
+    It '100 produces no Copilot finding at all for an SPE_E3_RPA1 holder (it is an E3 suite, not an add-on)' {
+        # Before the fix this seat took one of two wrong paths depending on the co-held
+        # base: COPILOT_RECLAIM booking EUR 1008.00/yr at Confidence High, or (holding it
+        # alone) COPILOT_PREREQUISITE asserting "no qualifying base license detected"
+        # about a full E3 suite. 025-NonHumanPremium owns this SKU.
+        $ctx = New-W3IdleCtx -SkuList @('EXCHANGESTANDARD', 'SPE_E3_RPA1')
+        $results = @(Invoke-Scenarios -Scenarios @($script:w3s100) -Context $ctx -TenantContext $script:w3Tenant)
+        @($results | Where-Object { $_.Tag -like 'COPILOT*' -or $_.Tag -like 'AI_*' }) | Should -BeNullOrEmpty
+    }
+
+    It 'CONTROL: the same context holding a real Microsoft_365_Copilot still reclaims, at that add-on price' {
+        # Non-vacuity for the test above -- proves 100 fires on this fixture shape at all.
+        $ctx = New-W3IdleCtx -SkuList @('EXCHANGESTANDARD', 'Microsoft_365_Copilot')
+        $results = @(Invoke-Scenarios -Scenarios @($script:w3s100) -Context $ctx -TenantContext $script:w3Tenant)
+        $rec = $results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'Microsoft_365_Copilot') * 12, 2))
+    }
+
+    It 'A genuine Copilot reclaim on an RPA1 co-hold is priced at the Copilot add-on, never at the E3 suite' {
+        # The money shape: EUR 312.00/yr, not EUR 1008.00/yr -- a EUR 696.00 per-seat
+        # overstatement when SkuList order happened to put the suite first.
+        $ctx = New-W3IdleCtx -SkuList @('SPE_E3_RPA1', 'Microsoft_365_Copilot', 'EXCHANGESTANDARD')
+        $results = @(Invoke-Scenarios -Scenarios @($script:w3s100) -Context $ctx -TenantContext $script:w3Tenant)
+        $rec = $results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'Microsoft_365_Copilot') * 12, 2))
+        $rec.Savings | Should -Not -Be ([math]::Round((Get-SkuMonthlyPrice 'SPE_E3_RPA1') * 12, 2))
+    }
+
+    It 'BF-076b: the Copilot pick is priced-preferred -- an unpriced spelling first in SkuList never sets the figure' {
+        # MICROSOFT_COPILOT is on the canonical productivity list but has no
+        # M365SkuPricing.csv row. Under the old bare first-match this card reached
+        # COPILOT_RECLAIM quoting EUR 0.00/mo and booking EUR 0.00 at Confidence High.
+        $ctx = New-W3IdleCtx -SkuList @('EXCHANGESTANDARD', 'MICROSOFT_COPILOT', 'Microsoft_365_Copilot')
+        $results = @(Invoke-Scenarios -Scenarios @($script:w3s100) -Context $ctx -TenantContext $script:w3Tenant)
+        $rec = $results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'Microsoft_365_Copilot') * 12, 2))
+        $rec.Savings | Should -BeGreaterThan 0
+    }
+
+    It 'BF-076b: among priced candidates the pick is cheapest-first (under-commit), not SkuList order' {
+        # Both catalogue Copilot spellings are priced identically (26.00), so the ordering
+        # rule is pinned against an injected list instead -- the same "the list is read,
+        # not hand-picked" idiom Helpers.Tests.ps1 uses for this function's sibling. The
+        # dearer SKU is placed FIRST in SkuList, so a bare first-match and a
+        # price-descending sort both book the larger figure.
+        $skuData = $script:minimalSkuData.Clone()
+        $skuData['CopilotProductivitySkus'] = @('Microsoft_365_Copilot', 'Microsoft_Copilot_for_Sales')
+        $tenant = New-TestTenantContext
+        $tenant.SkuData = $skuData
+        $cheap = Get-SkuMonthlyPrice 'Microsoft_Copilot_for_Sales'
+        $dear = Get-SkuMonthlyPrice 'Microsoft_365_Copilot'
+        $cheap | Should -BeLessThan $dear -Because 'the fixture is only discriminating if the two candidates differ in price'
+        $ctx = New-W3IdleCtx -SkuList @('EXCHANGESTANDARD', 'Microsoft_365_Copilot', 'Microsoft_Copilot_for_Sales')
+        $results = @(Invoke-Scenarios -Scenarios @($script:w3s100) -Context $ctx -TenantContext $tenant)
+        $rec = $results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be ([math]::Round($cheap * 12, 2))
+    }
+
+    It '050 no longer calls an SPE_E3_RPA1 holder a Copilot licence holder, and no longer demotes on it' {
+        $ctx = New-W3FlatRemovalCtx -SkuList @('SPE_E3_RPA1')
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Copilot Chat Last Activity Date' = '2025-03-22' }
+        $results = @(Invoke-Scenarios -Scenarios @($script:w3s050) -Context $ctx -TenantContext $script:w3Tenant)
+        $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'Copilot'
+        $rec.Confidence | Should -Be 'High' -Because 'the Copilot note was the only thing demoting this reading, and it was about a SKU that is not Copilot'
+    }
+
+    It 'CONTROL: 050 still surfaces measured Copilot activity for a real Copilot holder, and still demotes' {
+        $ctx = New-W3FlatRemovalCtx -SkuList @('SPE_E3', 'Microsoft_365_Copilot')
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Copilot Chat Last Activity Date' = '2025-03-22' }
+        $results = @(Invoke-Scenarios -Scenarios @($script:w3s050) -Context $ctx -TenantContext $script:w3Tenant)
+        $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Copilot usage report shows recent activity'
+        $rec.Confidence | Should -Be 'Review'
+    }
+
+    It 'BF-076b: the canonical lists keep precedence over the -match COPILOT residual' {
+        # Restructuring the pick into "priced-preferred WITHIN one candidate set" must not
+        # quietly union the two sets. Microsoft_Copilot_for_Sales is a separate product on
+        # neither canonical list, and it is priced BELOW Microsoft_365_Copilot -- so a union
+        # plus cheapest-first would quote a different product's price on this card. The
+        # residual stays what it always was: a fallback for spellings the lists do not know.
+        (Get-SkuMonthlyPrice 'Microsoft_Copilot_for_Sales') | Should -BeLessThan (Get-SkuMonthlyPrice 'Microsoft_365_Copilot') -Because 'the fixture only discriminates while the residual candidate is the cheaper one'
+        $ctx = New-W3IdleCtx -SkuList @('EXCHANGESTANDARD', 'Microsoft_365_Copilot', 'Microsoft_Copilot_for_Sales')
+        $results = @(Invoke-Scenarios -Scenarios @($script:w3s100) -Context $ctx -TenantContext $script:w3Tenant)
+        $rec = $results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'Microsoft_365_Copilot') * 12, 2))
+    }
+}
+
+Describe 'Wave 3 / BF-097 -- 025 assesses disabled rooms and hands Teams Rooms devices to 160' {
+    BeforeAll {
+        $script:w3s025 = $script:allScenarios | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+        $script:w3s026 = $script:allScenarios | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }
+        $script:w3s160 = $script:allScenarios | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+        $script:w3rTenant = New-TestTenantContext
+
+        function script:New-W3RoomCtx {
+            param([string[]]$SkuList, [bool]$Enabled = $false)
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'w3-room@contoso.com'
+            $ctx.IsRoomOrEquipment = $true
+            $ctx.MailboxType = 'RoomMailbox'
+            $ctx.IsAccountEnabled = $Enabled
+            $ctx.SkuList = $SkuList
+            [decimal]$m = 0; foreach ($s in $SkuList) { $m += Get-SkuMonthlyPrice $s }
+            $ctx.MonthlyCost = $m
+            $ctx.AnnualCost = [math]::Round($m * 12, 2)
+            return $ctx
+        }
+    }
+
+    It 'LEG A: a DISABLED room holding a premium suite now gets 025 Exchange Plan 2 assessment' {
+        # A booking-only room is sign-in-disabled by design, so the old
+        # "-not IsAccountEnabled -> return null" gate killed this scenario for exactly the
+        # population it exists for. Nothing else covered them: 010 skips rooms and 160
+        # books Savings=0 for a room whose only SKU is a premium suite.
+        $ctx = New-W3RoomCtx -SkuList @('SPE_E5')
+        $results = @(Invoke-Scenarios -Scenarios @($script:w3s025) -Context $ctx -TenantContext $script:w3rTenant)
+        $rec = $results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E5') - (Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE')) * 12, 2))
+    }
+
+    It 'LEG A: a DISABLED shared mailbox is still skipped -- 010 owns that population' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'w3-disabled-shared@contoso.com'
+        $ctx.IsSharedMailbox = $true
+        $ctx.IsAccountEnabled = $false
+        $ctx.SkuList = @('SPE_E5')
+        $ctx.MonthlyCost = Get-SkuMonthlyPrice 'SPE_E5'
+        $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
+        $results = @(Invoke-Scenarios -Scenarios @($script:w3s025) -Context $ctx -TenantContext $script:w3rTenant)
+        @($results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }) | Should -BeNullOrEmpty
+    }
+
+    It 'LEG A twin: 026 assesses a disabled room interactive add-on' {
+        $ctx = New-W3RoomCtx -SkuList @('SPE_E5', 'Microsoft_365_Copilot')
+        $results = @(Invoke-Scenarios -Scenarios @($script:w3s026) -Context $ctx -TenantContext $script:w3rTenant)
+        @($results | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' -and $_.Metadata.FlaggedSkus -contains 'Microsoft_365_Copilot' }).Count | Should -Be 1
+    }
+
+    It 'LEG B: a room that also holds a Teams Rooms licence is handed to 160, not assessed here' {
+        # 025 prices the WHOLE account, so firing here books the Rooms licence as
+        # recoverable and its disclosure sentence says the Rooms licence is assumed
+        # removed -- advice that takes the device offline.
+        $ctx = New-W3RoomCtx -SkuList @('SPE_E5', 'Microsoft_Teams_Rooms_Pro') -Enabled $true
+        $results = @(Invoke-Scenarios -Scenarios @($script:w3s025) -Context $ctx -TenantContext $script:w3rTenant)
+        @($results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }) | Should -BeNullOrEmpty
+    }
+
+    It 'LEG B: the hand-off predicate is 160 own list -- MCOCAP counts as a Teams Rooms licence too' {
+        $ctx = New-W3RoomCtx -SkuList @('SPE_E5', 'MCOCAP') -Enabled $true
+        $results = @(Invoke-Scenarios -Scenarios @($script:w3s025) -Context $ctx -TenantContext $script:w3rTenant)
+        @($results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }) | Should -BeNullOrEmpty
+    }
+
+    It 'LEG B, chained: 160 takes the seat, keeps the Rooms licence and books only the suite' {
+        # EUR 732.48 (the E5 alone), against the EUR 1066.08 whole-account figure 025 was
+        # booking -- a EUR 333.60 overstatement per device.
+        $ctx = New-W3RoomCtx -SkuList @('SPE_E5', 'Microsoft_Teams_Rooms_Pro') -Enabled $true
+        $results = @(Invoke-Scenarios -Scenarios @($script:w3s025, $script:w3s160) -Context $ctx -TenantContext $script:w3rTenant)
+        $rec = $results | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'SPE_E5') * 12, 2))
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'SPE_E5')))
+        $rec.Text | Should -Not -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_Teams_Rooms_Pro')))
+    }
+
+    It 'LEG B does not over-reach: a room with only a premium suite is still assessed here' {
+        $ctx = New-W3RoomCtx -SkuList @('SPE_E5') -Enabled $true
+        $results = @(Invoke-Scenarios -Scenarios @($script:w3s025) -Context $ctx -TenantContext $script:w3rTenant)
+        @($results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }).Count | Should -Be 1
+    }
+
+    It 'LEG B does not over-reach: a partnumber that merely contains Teams is not a Teams Rooms licence' {
+        # Microsoft_365_E5_(no_Teams) would be swallowed by a lazily widened predicate.
+        $ctx = New-W3RoomCtx -SkuList @('Microsoft_365_E5_(no_Teams)') -Enabled $true
+        $results = @(Invoke-Scenarios -Scenarios @($script:w3s025) -Context $ctx -TenantContext $script:w3rTenant)
+        @($results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }).Count | Should -Be 1
+    }
+
+    It 'LEG B is gated on room/equipment: a SHARED mailbox holding MCOCAP is still assessed here (160 would refuse it)' {
+        # 160 returns null for anything that is not room/equipment, so a hand-off wider
+        # than its accept predicate would leave this seat with no assessment at all.
+        # 105-TeamsPhone can propose MCOCAP for exactly this population.
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'w3-shared-mcocap@contoso.com'
+        $ctx.IsSharedMailbox = $true
+        $ctx.SkuList = @('SPE_E5', 'MCOCAP')
+        $ctx.MonthlyCost = (Get-SkuMonthlyPrice 'SPE_E5') + (Get-SkuMonthlyPrice 'MCOCAP')
+        $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
+        $results = @(Invoke-Scenarios -Scenarios @($script:w3s025, $script:w3s160) -Context $ctx -TenantContext $script:w3rTenant)
+        @($results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }).Count | Should -Be 1
+        @($results | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }) | Should -BeNullOrEmpty
+    }
+
+    It 'BOTH LEGS TOGETHER: the population leg A newly admits is exactly the one leg B protects' {
+        # Leg A on its own WIDENS the destructive card rather than fixing anything: before it,
+        # a disabled booking room holding a premium suite alongside a Teams Rooms licence died
+        # at the enabled-account gate; with leg A and without leg B it would newly receive
+        # 025's whole-account card, whose disclosure sentence tells the reader the Rooms
+        # licence is assumed removed. That is why the two legs ship in one commit, and this is
+        # the fixture that proves the pair holds -- disabled AND carrying a Rooms licence.
+        $ctx = New-W3RoomCtx -SkuList @('SPE_E5', 'MCOCAP')   # -Enabled defaults to $false
+        $ctx.IsAccountEnabled | Should -BeFalse -Because 'the whole point of this fixture is the disabled room that leg A newly admits'
+        $results = @(Invoke-Scenarios -Scenarios @($script:w3s025, $script:w3s160) -Context $ctx -TenantContext $script:w3rTenant)
+        @($results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }) | Should -BeNullOrEmpty
+        $rec = $results | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+        $rec | Should -Not -BeNullOrEmpty -Because 'the seat must land somewhere -- neither scenario may drop it'
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'SPE_E5') * 12, 2))
+    }
+
+    It 'LEG B money: the whole-account figure is EUR 333.60 above what the seat can actually release' {
+        # 025's formula is (MonthlyCost - Exchange Plan 2) * 12 over the WHOLE account, so on
+        # a Teams Rooms device it consumed the Rooms licence's euros too. 160 keeps that
+        # licence and books only the suite. Both figures are derived from the catalogue here;
+        # the literal below is a derivation control, not the source of either number.
+        $e5       = Get-SkuMonthlyPrice 'SPE_E5'
+        $roomsPro = Get-SkuMonthlyPrice 'Microsoft_Teams_Rooms_Pro'
+        $exo2     = Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE'
+        $wholeAccount = [math]::Round((($e5 + $roomsPro) - $exo2) * 12, 2)   # 025's old booking
+        $suiteOnly    = [math]::Round($e5 * 12, 2)                           # what 160 books
+        [math]::Round($wholeAccount - $suiteOnly, 2) | Should -Be 333.60 -Because 'derivation control: these catalogue prices must still produce the documented per-device overstatement'
+
+        $ctx = New-W3RoomCtx -SkuList @('SPE_E5', 'Microsoft_Teams_Rooms_Pro') -Enabled $true
+        $results = @(Invoke-Scenarios -Scenarios @($script:w3s025, $script:w3s160) -Context $ctx -TenantContext $script:w3rTenant)
+        [decimal]$booked = 0; foreach ($r in $results) { $booked += [decimal]$r.Savings }
+        [math]::Round($booked, 2) | Should -Be $suiteOnly
+        [math]::Round($booked, 2) | Should -Not -Be $wholeAccount
+    }
+
+    It 'DRIFT GUARD: 025 hand-off pattern list is set-identical to 160 own list (source scan)' {
+        # A hand-off predicate must be exactly equal to the receiver's accept predicate: any
+        # pattern 025 carries that 160 does not would silently delete the seat's assessment
+        # (025 stands down, 160 refuses it), and any pattern 160 carries that 025 does not
+        # leaves the destructive whole-account card reachable. The behavioural tests above
+        # only exercise two of the four patterns, so the set equality is pinned at the source.
+        $src025 = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\025-NonHumanPremium.ps1" -Raw
+        $src160 = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\160-RoomEquipment.ps1" -Raw
+        $src025.Length | Should -BeGreaterThan 3000 -Because 'non-vacuity: 025 must actually have been read'
+        $src160.Length | Should -BeGreaterThan 3000 -Because 'non-vacuity: 160 must actually have been read'
+
+        $rx = '(?m)^\s*\$roomSkuPatterns(?:025)?\s*=\s*@\(([^)]*)\)'
+        $m025 = [regex]::Match($src025, $rx)
+        $m160 = [regex]::Match($src160, $rx)
+        $m025.Success | Should -BeTrue -Because 'non-vacuity: the 025 declaration must have been located'
+        $m160.Success | Should -BeTrue -Because 'non-vacuity: the 160 declaration must have been located'
+
+        $parse = { param($t) @($t -split ',' | ForEach-Object { $_.Trim().Trim('"').Trim("'") } | Where-Object { $_ }) }
+        $list025 = @(& $parse $m025.Groups[1].Value)
+        $list160 = @(& $parse $m160.Groups[1].Value)
+        $list160.Count | Should -BeGreaterThan 1 -Because 'non-vacuity: a single-element or empty parse would make the comparison meaningless'
+        $list160 | Should -Contain 'Microsoft_Teams_Rooms' -Because 'non-vacuity anchor: the parse must yield real partnumber patterns'
+        (($list025 | Sort-Object) -join '|') | Should -Be (($list160 | Sort-Object) -join '|')
+    }
+}

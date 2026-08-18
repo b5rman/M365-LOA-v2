@@ -10,7 +10,17 @@
 
         # Only for shared mailboxes and room/equipment
         if (-not $ctx.IsSharedMailbox -and -not $ctx.IsRoomOrEquipment) { return $null }
-        if (-not $ctx.IsAccountEnabled) { return $null }
+        # BF-097 leg A: a booking-only room or equipment mailbox is sign-in-DISABLED by
+        # design ("Room mailboxes don't have accounts associated by default" --
+        # learn.microsoft.com/microsoftteams/rooms/create-resource-account; enabling one
+        # takes an explicit New-Mailbox -Room -EnableRoomMailboxAccount $true), while a
+        # Teams Rooms DEVICE account is enabled because the device signs in with it. This
+        # gate therefore killed the whole scenario for the majority of the room population
+        # it exists to assess, and nothing else covered them: 010 early-returns on
+        # IsRoomOrEquipment, and 160 books Savings=0 for a room whose only SKUs are a
+        # premium suite. Disabled SHARED mailboxes still exit here -- 010 owns those
+        # (DISABLED_SHARED_MAILBOX), which is what this gate was written for.
+        if (-not $ctx.IsAccountEnabled -and -not $ctx.IsRoomOrEquipment) { return $null }
         if ($ctx.AnnualCost -le 0) { return $null }
 
         # Skip if shared mailbox was already handled by 020-SharedMailbox / 010-DisabledAccount:
@@ -52,6 +62,28 @@
         [void]$premiumSet.Add('SPE_E3_RPA1')
         $matchedPremium = @($ctx.SkuList | Where-Object { Test-IsPremiumSuite -Sku $_ -Set $premiumSet -SkuData $tenant.SkuData })
         if ($matchedPremium.Count -eq 0) { return $null }
+
+        # BF-097 leg B: a resource account that also holds a Teams Rooms SKU is a Teams
+        # Rooms DEVICE, and 160-RoomEquipment (Priority 160) is the scenario that knows it
+        # -- it keeps the Rooms licence and prices only the non-room SKUs. This scenario's
+        # savings are a WHOLE-ACCOUNT aggregate (see the note below), so firing here books
+        # the Rooms licence as recoverable too and its disclosure sentence tells the reader
+        # the Rooms licence is assumed removed -- advice that would take the device offline
+        # (Learn lists a licensed resource account as a Teams Rooms sign-in prerequisite)
+        # on top of overstating the reclaim. Handing the seat over also un-blocks 160,
+        # which returns $null whenever NON_HUMAN_PREMIUM fired.
+        #
+        # The pattern list is 160's own ($roomSkuPatterns, matched the same -match way):
+        # a hand-off predicate must never be wider than the receiver's accept predicate.
+        # For the same reason the hand-off is gated on IsRoomOrEquipment -- 160 returns
+        # $null for a shared mailbox, so a shared mailbox holding a Teams-Shared-Devices
+        # SKU (MCOCAP, which 105 can propose for exactly that population) must keep being
+        # assessed here rather than falling into a gap between the two scenarios.
+        $roomSkuPatterns025 = @("MEETING_ROOM","MTR_PREM","MCOCAP","Microsoft_Teams_Rooms")
+        if ($ctx.IsRoomOrEquipment -and
+            @($ctx.SkuList | Where-Object { $_sku = $_; @($roomSkuPatterns025 | Where-Object { $_sku -match $_ }).Count -gt 0 }).Count -gt 0) {
+            return $null
+        }
 
         $premiumNames = ($matchedPremium | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
         $nhType = if ($ctx.IsSharedMailbox) { "Shared Mailbox" } else { $ctx.MailboxType }
