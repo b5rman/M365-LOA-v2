@@ -51,9 +51,27 @@
         # same add-on euros a second time on a room that has NO premium suite (025 absent, so its
         # NON_HUMAN_PREMIUM defer above does not suppress 160). Only remove the flagged add-on
         # from the sum -- 160 must still flag any other non-room SKU on the account.
+        #
+        # BF-098: 070-DuplicateDetection joins that list. 070 has no room/shared gate at all --
+        # its only account-shape guard is Test-DisabledForRemoval, which is false for rooms
+        # because 010:21 early-returns on IsRoomOrEquipment before emitting anything -- so it
+        # DOES fire on resource accounts, stamps Metadata.FlaggedSkus (070:193) and books the
+        # flagged SKU's full cost. Without this term the same euros were booked twice, both
+        # Tier 2, summed at OutputWriter.psm1:89 (measured: +100 pct of that SKU).
+        #
+        # PRESENCE-BASED ON PURPOSE, not savings-aware -- class (c) by the opposite argument to
+        # the always-zero tags elsewhere in this batch: BOTH 070 branches always book money by
+        # construction (070:70 filters price <= 0, so dupAnnualWaste > 0 is guaranteed), which
+        # makes a `Savings -gt 0` filter here a guard that can never change the outcome.
+        #
+        # Design note (unchanged, established convention): $userNonRoomSkus feeds both the sum
+        # AND $nonRoomFriendly, so an excluded SKU also leaves the named list, and a room whose
+        # only non-room SKU is already claimed emits nothing at all -- pinned for the 026 case
+        # at Scenarios.Tests.ps1:22576-22579.
         $userNonRoomSkus = @($ctx.SkuList | Where-Object {
             (-not (& $isRoomOrSizeJustifiedSku $_)) -and
-            (-not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('NON_HUMAN_ADDON') -Sku $_))
+            (-not (Test-SkuClaimedByPrior -PriorResults $priorResults `
+                    -Tags @('NON_HUMAN_ADDON', 'DUPLICATE', 'DUPLICATE_REVIEW') -Sku $_))
         })
 
         if ($userNonRoomSkus.Count -gt 0 -and $userRoomSkus.Count -gt 0) {
@@ -64,6 +82,12 @@
             if ($nonRoomAnnual -gt 0) {
                 $rec.Text = "$($ctx.MailboxType) - resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal. Potential annual savings: $([char]0x20AC)$($nonRoomAnnual.ToString('N2'))"
                 $rec.Savings = $nonRoomAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
+                # BF-098: name every licence whose euros this figure consumes, so a later
+                # scenario proposing its own action on one of them can defer SKU-precisely.
+                # INSIDE the savings-bearing branch only -- 085:266-272's explicit convention:
+                # never stamp on a Savings=0 branch, because a claim with no money behind it
+                # would delete another scenario's real finding.
+                $rec.Metadata.FlaggedSkus = [string[]]$userNonRoomSkus
             } else {
                 $rec.Text = "$($ctx.MailboxType) - resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal (no pricing data available for these SKUs -- verify cost before acting)."
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2

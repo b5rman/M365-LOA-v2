@@ -176,12 +176,28 @@
         $o365E3Skus = @("ENTERPRISEPACK","O365_w/o_Teams_Bundle_E3","Office_365_E3_(no_Teams)")
         $o365E5Skus = @("ENTERPRISEPREMIUM","ENTERPRISEPREMIUM_NOPSTNCONF","Office_365_w/o_Teams_Bundle_E5","Office_365_E5_EEA_(no_Teams)_without_Audio_Conferencing")
 
+        # BF-084a: the Windows leg of each stack is an ALLOW-LIST, not a bare literal, and the
+        # spelling that actually matched is threaded through the price, the stack membership and
+        # the FlaggedSkus stamp below. Today each list holds exactly one member, so this is
+        # behaviour-neutral by construction (a test pins that); it exists because the literal was
+        # repeated at four sites per branch, and a widened trigger would then have quoted one
+        # spelling's price for a seat holding another, stamped a licence the seat does not hold,
+        # and -- via Get-BundleScopeNotes' `$heldSku -in $StackMembers` skip -- named the actually
+        # held Windows licence as "remaining separate cost" on a card that had just consolidated
+        # it away. WIDENING THESE LISTS IS A SEPARATE, OWNER-GATED DECISION (BF-084b): four of the
+        # five Windows spellings are deliberately hedged at Savings=0/Review by
+        # 215-WindowsLicenseWaste (215:112 VDA channel, 215:123 WIN_ENT_E5 product terms), and 215
+        # defers to a savings-bearing BUNDLE -- so admitting one here would suppress exactly the
+        # hedge it exists to protect.
+        $winE3Skus = @("WIN10_PRO_ENT_SUB")
+        $winE5Skus = @("WIN10_VDA_E5")
+
         $hasO365E3 = @($ctx.SkuList | Where-Object { $_ -in $o365E3Skus }).Count -gt 0
         $hasEmsE3  = @($ctx.SkuList | Where-Object { $_ -eq "EMS" }).Count -gt 0
-        $hasWinE3  = @($ctx.SkuList | Where-Object { $_ -eq "WIN10_PRO_ENT_SUB" }).Count -gt 0
+        $hasWinE3  = @($ctx.SkuList | Where-Object { $_ -in $winE3Skus }).Count -gt 0
         $hasO365E5 = @($ctx.SkuList | Where-Object { $_ -in $o365E5Skus }).Count -gt 0
         $hasEmsE5  = @($ctx.SkuList | Where-Object { $_ -eq "EMSPREMIUM" }).Count -gt 0
-        $hasWinE5  = @($ctx.SkuList | Where-Object { $_ -eq "WIN10_VDA_E5" }).Count -gt 0
+        $hasWinE5  = @($ctx.SkuList | Where-Object { $_ -in $winE5Skus }).Count -gt 0
 
         if ($hasO365E3 -and $hasEmsE3 -and $hasWinE3) {
             # The E3 branch had the SAME order dependence as the E5 branch below, unflagged and
@@ -208,7 +224,21 @@
             # deleted an unclaimed, legitimately profitable E5 consolidation for a holder of
             # BOTH complete a-la-carte trios).
             $e3SeatClaimed185 = $claimedSuiteSkus185 -contains $o365E3Sku
-            $alaCarte = (Get-SkuMonthlyPrice $o365E3Sku) + (Get-SkuMonthlyPrice "EMS") + (Get-SkuMonthlyPrice "WIN10_PRO_ENT_SUB")
+            # BF-084a: same deterministic priced-preferred pick as $o365E3Sku above -- cheapest
+            # priced spelling first (under-commit, this repo's standing preference when a figure
+            # is ambiguous) with an explicit partnumber tie-break, because Sort-Object is NOT
+            # stable in PowerShell. The unpriced fallback is deliberate and mirrors the E3 suite
+            # pick rather than the E5 branch's `no priced candidate, no recommendation`: the
+            # trigger above guarantees at least one held candidate, so $winE3Sku can never be
+            # $null here (a $null would silently put $null into $stackMembers185 and the
+            # FlaggedSkus stamp). If BF-084b ever widens the list, revisit whether an unpriced
+            # spelling should instead skip the branch -- see the 185:320-328 lesson.
+            $winE3Sku = @($ctx.SkuList |
+                Where-Object { $_ -in $winE3Skus -and (Get-SkuMonthlyPrice $_) -gt 0 } |
+                Sort-Object @{ Expression = { [decimal](Get-SkuMonthlyPrice $_) } }, @{ Expression = { $_ } }) |
+                Select-Object -First 1
+            if (-not $winE3Sku) { $winE3Sku = @($ctx.SkuList | Where-Object { $_ -in $winE3Skus } | Sort-Object) | Select-Object -First 1 }
+            $alaCarte = (Get-SkuMonthlyPrice $o365E3Sku) + (Get-SkuMonthlyPrice "EMS") + (Get-SkuMonthlyPrice $winE3Sku)
             # RC4: a no-Teams (EEA-unbundled) Office 365 E3 stack consolidates to the no-Teams
             # Microsoft 365 E3, not the with-Teams SPE_E3 -- comparing to the pricier with-Teams
             # bundle understated the delta AND silently changed the user's Teams position.
@@ -240,7 +270,7 @@
             # DUPLICATE_REVIEW pass is silently dropped from both lists (its euros are
             # already spoken for on that card). (Finding 7: classification now lives in
             # the single shared Get-BundleScopeNotes function above.)
-            $stackMembers185 = @($o365E3Sku, 'EMS', 'WIN10_PRO_ENT_SUB')
+            $stackMembers185 = @($o365E3Sku, 'EMS', $winE3Sku)
             $notes185 = Get-BundleScopeNotes -SkuList $ctx.SkuList -SkuData $tenant.SkuData -PriorResults $priorResults -StackMembers $stackMembers185 -BundleSku $bundleSku
             $delta = [math]::Round($alaCarte - $bundleCost, 2)
             # $bundleCost guard: a missing bundle price (returns 0) would make delta equal the
@@ -329,7 +359,13 @@
             # BF-104: an earlier scenario already priced a replacement for THIS Office 365 E5
             # seat (see the collection block above).
             if ($claimedSuiteSkus185 -contains $o365E5Sku) { return $null }
-            $alaCarte = (Get-SkuMonthlyPrice $o365E5Sku) + (Get-SkuMonthlyPrice "EMSPREMIUM") + (Get-SkuMonthlyPrice "WIN10_VDA_E5")
+            # BF-084a -- see the E3 branch's identical pick for the full reasoning.
+            $winE5Sku = @($ctx.SkuList |
+                Where-Object { $_ -in $winE5Skus -and (Get-SkuMonthlyPrice $_) -gt 0 } |
+                Sort-Object @{ Expression = { [decimal](Get-SkuMonthlyPrice $_) } }, @{ Expression = { $_ } }) |
+                Select-Object -First 1
+            if (-not $winE5Sku) { $winE5Sku = @($ctx.SkuList | Where-Object { $_ -in $winE5Skus } | Sort-Object) | Select-Object -First 1 }
+            $alaCarte = (Get-SkuMonthlyPrice $o365E5Sku) + (Get-SkuMonthlyPrice "EMSPREMIUM") + (Get-SkuMonthlyPrice $winE5Sku)
             # Default to SPE_E5 so an unmapped future spelling degrades to today's behaviour
             # rather than to a zero price (which would book the stack's full cost as savings).
             $bundleSku = if ($e5BundleMap.ContainsKey($o365E5Sku)) { $e5BundleMap[$o365E5Sku] } else { 'SPE_E5' }
@@ -360,7 +396,7 @@
             # and the two viral plans) that Microsoft_365_E5_(no_Teams) does not, so the wrong
             # target made the co-held/superseded disclosure claim the no-Teams bundle absorbs
             # things it does not.
-            $stackMembers185 = @($o365E5Sku, 'EMSPREMIUM', 'WIN10_VDA_E5')
+            $stackMembers185 = @($o365E5Sku, 'EMSPREMIUM', $winE5Sku)
             $notes185 = Get-BundleScopeNotes -SkuList $ctx.SkuList -SkuData $tenant.SkuData -PriorResults $priorResults -StackMembers $stackMembers185 -BundleSku $bundleSku
             $delta = [math]::Round($alaCarte - $bundleCost, 2)
             if ($bundleCost -gt 0 -and $delta -gt 0) {
