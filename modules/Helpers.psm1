@@ -2345,6 +2345,15 @@ function Initialize-SkuData {
         "Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes",
         "Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing",
         "Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing_(500_seats_min)_HUB",
+        # CAND-4 (BF-072's sibling asymmetry): the 500-seat HUB twin of
+        # O365_w/o_Teams_Bundle_M5 was present in $pbiProBearingSuites but missing here,
+        # one file over. NOT zero-money, unlike BF-072's own 180/250 additions: this list
+        # drives 232's Check 3, where an Intune Suite co-hold beside a HUB M5 previously
+        # matched NEITHER the E5 leg nor the E3/EMS leg and produced no card at all. It now
+        # takes the E5 leg and books the held Intune Suite's own annual price. The capability
+        # claim rests on the alias to SPE_E5, exactly as it already does for the HUB
+        # without-AC spelling on the line above -- neither has a suiteIncludes row.
+        "O365_w/o_Teams_Bundle_M5_(500_seats_min)_HUB",
         "Microsoft_365_E5_without_Audio_Conferencing"
     )
 
@@ -2763,6 +2772,92 @@ function Get-PriorClaimedSkus {
         }
     }
     return , [string[]]$claimed.ToArray()
+}
+
+function Test-SkuIsNoTeams {
+    <#
+    .SYNOPSIS
+        Round-2 batch C (BF-108 / BF-091 / BF-069): single source of truth for "is this HELD
+        spelling a Teams-unbundled edition?" -- the predicate a swap scenario must consult
+        before it picks a target, so a customer who deliberately unbundled Teams is never
+        pointed at a with-Teams product (the RC4 defect class).
+    .DESCRIPTION
+        NAME-BASED, and that is a deliberate choice over the suiteIncludes TEAMS1 read that
+        085/145/180/250/255/265 use. Those files each drive off a CLOSED, audited literal list
+        where every member has been checked to carry an accurate suiteIncludes entry. 080 and
+        050 do not: their source set is Get-PremiumSuiteSet, an OPEN set, and it admits
+        DEVELOPERPACK_E5 -- priced at 55.20, a member of premiumSuites, and carrying a
+        catalogue entry that is a strict 25-of-33 subset of SPE_E5's with TEAMS1 MISSING.
+        Microsoft Learn's licensing-service-plan-reference row for that product (GUID
+        c42b9cae-ea4f-4ab7-9717-81576235ccac) lists TEAMS1, TEAMS, MCOSTANDARD and MCOEV, so
+        the absence is a catalogue data bug, not a Teams-unbundled edition. A TEAMS1 read in
+        080 would therefore aim a real with-Teams holder at Microsoft_365_F3_EEA_(no_Teams)
+        and OVERSTATE the saving with the wrong product -- strictly worse than the bug being
+        fixed. The name predicate does not have that failure mode, and it is the ONLY signal
+        available for the nine spellings that carry no suiteIncludes entry at all (both HUB
+        M3/M5 spellings, the EEA E5 without-Audio-Conferencing pair, Office_365_E1_(no_Teams),
+        Office_365_w/o_Teams_Bundle_E1, and the Unattended E3 spelling among them).
+
+        The algorithm is the one already proven in modules/TargetLicense.psm1's Test-TlNoTeams
+        (strip [_ ], lowercase, match 'noteams' or 'w/oteams'; partnumber first, catalogue
+        friendly name second). That copy is DELIBERATELY NOT consolidated onto this one:
+        TargetLicense carries its own pinned money contracts and 215 tests, and the
+        corroboration leg below would change its answers for the fourteen no-TEAMS1 entries.
+        Tracked separately.
+
+        CORROBORATION LEG: when the held spelling HAS its own suiteIncludes entry and that
+        entry carries TEAMS1, the catalogue overrides the name and the answer is $false. It
+        can only ever make the answer MORE conservative (with-Teams targets are the dearer
+        ones, so "unknown" never lets a larger figure through -- the BF-066 rule). Measured
+        across the whole catalogue it is a verified no-op today: zero SKUs carry TEAMS1 while
+        their partnumber or friendly name says no-Teams. It exists so a future catalogue
+        disagreement fails toward with-Teams instead of silently flipping a swap target.
+
+        FEED IT THE HELD SPELLING. Passing a canonical is a contract violation: alias
+        resolution collapses every no-Teams spelling onto its WITH-Teams canonical, so a
+        genuine no-Teams holder would come back $false.
+    .PARAMETER Sku
+        The HELD partnumber. Null/empty answers $false (fail toward with-Teams). Deliberately
+        not Mandatory and empty-allowed: callers pipe raw SkuList entries in, and
+        Invoke-Scenarios swallows an Evaluate that throws, so a blank entry must not silently
+        delete a whole assessment.
+    .PARAMETER SkuData
+        Optional catalogue. Defaults to the module-scope catalogue Initialize-SkuData built,
+        which is the same hashtable scenarios receive as $tenant.SkuData.
+    #>
+    param(
+        [AllowNull()][AllowEmptyString()][string]$Sku,
+        $SkuData
+    )
+    if ([string]::IsNullOrWhiteSpace($Sku)) { return $false }
+    if ($null -eq $SkuData) { $SkuData = $script:SkuData }
+    $clean = $Sku -replace '[\u200B\uFEFF]', ''
+
+    $nameSaysNoTeams = $false
+    $norm = ($clean -replace '[_ ]', '').ToLowerInvariant()
+    if ($norm -match 'noteams' -or $norm -match 'w/oteams') {
+        $nameSaysNoTeams = $true
+    } else {
+        # Read the friendly name from the SUPPLIED catalogue when it has one, so -SkuData means
+        # the same thing on both legs; otherwise Resolve-SkuFriendlyName, which falls back to
+        # the partnumber for an unknown SKU (harmless -- the partnumber was tested above).
+        $fn = ''
+        if ($null -ne $SkuData -and $SkuData.ContainsKey('FriendlyNames') -and
+            $null -ne $SkuData.FriendlyNames -and $SkuData.FriendlyNames.ContainsKey($clean)) {
+            $fn = [string]$SkuData.FriendlyNames[$clean]
+        } else {
+            $fn = Resolve-SkuFriendlyName $clean
+        }
+        $fnorm = ($fn -replace '[_ ]', '').ToLowerInvariant()
+        $nameSaysNoTeams = ($fnorm -match 'noteams' -or $fnorm -match 'w/oteams')
+    }
+    if (-not $nameSaysNoTeams) { return $false }
+
+    if ($null -ne $SkuData -and $SkuData.ContainsKey('SuiteIncludes')) {
+        $si = $SkuData.SuiteIncludes
+        if ($null -ne $si -and $si.ContainsKey($clean) -and (@($si[$clean]) -contains 'TEAMS1')) { return $false }
+    }
+    return $true
 }
 
 function Test-SkuBundlesEntraP2 {
@@ -3817,6 +3912,7 @@ Export-ModuleMember -Function @(
     'Test-SkuClaimedByPrior',
     'Get-PriorClaimedSkus',
     'Test-SkuBundlesEntraP2',
+    'Test-SkuIsNoTeams',
     'Test-SkuBundlesCpcPrereq',
     'Test-SkuGrantsMailbox',
     'Test-SkuEntitlesWindowsEnterprise',

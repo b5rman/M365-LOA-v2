@@ -21,8 +21,17 @@
         # Only E5 suites with Audio Conferencing included. DR-010 (PR-2 Task 18): the three
         # no-Teams/EEA E5 spellings that still bundle MCOMEETADV added -- the
         # "without_Audio_Conferencing" variants stay excluded (nothing to right-size).
+        #
+        # BF-072: the 500-seat HUB twin of O365_w/o_Teams_Bundle_M5 joins the list. 230 and
+        # 285 already carry it; this file and 180 did not, so a HUB-M5-only holder produced
+        # no card from either. Its MCOMEETADV content is an INFERENCE, not a measurement (the
+        # spelling has no suiteIncludes row) but it aliases to SPE_E5 and its non-HUB twin
+        # carries MCOMEETADV + MCOEV with TEAMS1 absent. NO EURO MOVES: both HUB spellings
+        # are unpriced, so the savings branch's own price guard routes them to the
+        # informational Savings=0 card.
         $e5Suites = @('SPE_E5','MICROSOFT365_E5','ENTERPRISEPREMIUM',
                       'Microsoft_365_E5_(no_Teams)','O365_w/o_Teams_Bundle_M5',
+                      'O365_w/o_Teams_Bundle_M5_(500_seats_min)_HUB',
                       'Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes')
         # DR-010: no-Teams bases map to their own no-Teams without-AC twin (RC4 class --
         # SPE_E5_NOPSTNCONF would silently re-bundle Teams). The with-Calling-Minutes
@@ -31,12 +40,21 @@
         # (Hoisted above the SKU pick for the cubic P2 mapped-preferred selection.)
         $noAudioMap = @{ 'ENTERPRISEPREMIUM' = 'ENTERPRISEPREMIUM_NOPSTNCONF'; 'SPE_E5' = 'SPE_E5_NOPSTNCONF'; 'MICROSOFT365_E5' = 'SPE_E5_NOPSTNCONF'
                          'Microsoft_365_E5_(no_Teams)' = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
-                         'O365_w/o_Teams_Bundle_M5'    = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing' }
+                         'O365_w/o_Teams_Bundle_M5'    = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
+                         'O365_w/o_Teams_Bundle_M5_(500_seats_min)_HUB' = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing_(500_seats_min)_HUB' }
         # cubic PR #95 P2: on a multi-E5 co-hold, prefer a candidate with a downgrade
         # target -- a bare first-match could pick the unmapped with-Calling-Minutes
         # spelling and degrade a real savings finding to the informational branch.
+        #
+        # BF-072 extends that preference by one tier, and it is not cosmetic: the HUB entry
+        # added above is MAPPED but its target is UNPRICED, so a mapped-only preference would
+        # let a HUB co-hold win the pick from a genuinely swappable SPE_E5 and re-open the
+        # very P2 bug the tier below was written to close. Prefer a candidate whose target is
+        # actually priced, then any mapped candidate, then the first candidate. Every target
+        # mapped before this change is priced, so tiers 1 and 2 select identically today.
         $e5Candidates = @($ctx.SkuList | Where-Object { $_ -in $e5Suites })
-        $userE5 = $e5Candidates | Where-Object { $noAudioMap.ContainsKey($_) } | Select-Object -First 1
+        $userE5 = $e5Candidates | Where-Object { $noAudioMap.ContainsKey($_) -and (Get-SkuMonthlyPrice $noAudioMap[$_]) -gt 0 } | Select-Object -First 1
+        if (-not $userE5) { $userE5 = $e5Candidates | Where-Object { $noAudioMap.ContainsKey($_) } | Select-Object -First 1 }
         if (-not $userE5) { $userE5 = $e5Candidates | Select-Object -First 1 }
         if (-not $userE5) { return $null }
 

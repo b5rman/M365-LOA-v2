@@ -124,6 +124,23 @@
         $currentSuiteName = Resolve-SkuFriendlyName $userPremiumSku
         $currentPrice = Get-SkuMonthlyPrice $userPremiumSku
 
+        # BF-108 / BF-091: every downgrade target in this file was a hardcoded WITH-Teams
+        # literal (SPE_F1, M365_F1, SPE_E3, STANDARDPACK, O365_BUSINESS_ESSENTIALS), while the
+        # SOURCE price is read from the held spelling. A customer who deliberately unbundled
+        # Teams was therefore quoted a delta against a product that re-bundles it -- the RC4
+        # defect class -- and, because every no-Teams edition is cheaper than its with-Teams
+        # twin, the quoted figure also UNDERSTATED the real saving.
+        #
+        # NAME-BASED, via the shared Helpers export, and NOT the suiteIncludes TEAMS1 read the
+        # closed-list scenarios (085/145/180/250/255/265) use. This scenario's source set is
+        # Get-PremiumSuiteSet -- an OPEN set -- and it admits DEVELOPERPACK_E5, which is priced
+        # (55.20), is a premiumSuites member, and carries a catalogue entry missing TEAMS1 even
+        # though Microsoft Learn lists TEAMS1/TEAMS/MCOSTANDARD/MCOEV for that product. A TEAMS1
+        # read here would aim a genuine with-Teams holder at the EEA no-Teams F3 and OVERSTATE
+        # by EUR 11.64/yr with the wrong product -- strictly worse than the bug being fixed.
+        # See Test-SkuIsNoTeams's own docstring for the full evidence.
+        $srcNoTeams080 = Test-SkuIsNoTeams -Sku $userPremiumSku -SkuData $tenant.SkuData
+
         # Final whole-branch review FIX 3: this scenario's F-series downgrade target is
         # SPE_F1 (see :201 below), NOT the Office 365 F3 (DESKLESSPACK) spelling -- the two
         # products carry different entitlements (SPE_F1's suiteIncludes carries AAD_PREMIUM
@@ -131,7 +148,14 @@
         # that ambiguous, in particular on GUARD3's licensing-prerequisites claim, which is
         # true only for SPE_F1. Resolved once here (never hand-written) and reused wherever
         # "F3" needs a full-name antecedent before any bare abbreviation.
-        $f3FriendlyName = Resolve-SkuFriendlyName "SPE_F1"
+        #
+        # BF-108: the antecedent must name the target this run will actually propose, so it
+        # follows $srcNoTeams080 rather than the SPE_F1 literal. Price-guarded at the point of
+        # use (the standard branch below); the guards that only NAME it are unaffected by a
+        # missing price row.
+        $f3TargetSku = if ($srcNoTeams080) { 'Microsoft_365_F3_EEA_(no_Teams)' } else { 'SPE_F1' }
+        $f1TargetSku = if ($srcNoTeams080) { 'Microsoft_365_F1_EEA_(no_Teams)' } else { 'M365_F1' }
+        $f3FriendlyName = Resolve-SkuFriendlyName $f3TargetSku
 
         # A co-held standalone Apps SKU independently entitles desktop Office regardless of
         # what happens to $userPremiumSku -- the "F3 deactivates Office" warnings below must
@@ -198,14 +222,31 @@
                 # always-available Enterprise-family E1 target instead (seat-cap protection
                 # sweep, 2026-07-12).
                 $combinedArbitrageSeats = Get-CombinedArbitrageSeats -Tenant $tenant
+                # BF-091: the rescue target follows the source's Teams position (see
+                # $srcNoTeams080 above). Both no-Teams spellings are priced -- Business Basic
+                # EEA (no Teams) 4.90 vs 6.37, Office 365 E1 (no Teams) 5.88 vs 8.70 -- so the
+                # old literals understated the rescue delta by EUR 17.64/yr and EUR 33.84/yr
+                # respectively while naming a product that re-bundles Teams.
                 if ($tenantFamily -ne 'Enterprise' -and $combinedArbitrageSeats -le 250) {
-                    $rescueSku = "O365_BUSINESS_ESSENTIALS"
+                    $rescueSku = if ($srcNoTeams080) { "Microsoft_365_Business_Basic_EEA_(no_Teams)" } else { "O365_BUSINESS_ESSENTIALS" }
                 } else {
-                    $rescueSku = "STANDARDPACK"
+                    $rescueSku = if ($srcNoTeams080) { "Office_365_E1_(no_Teams)" } else { "STANDARDPACK" }
                 }
                 # Friendly name resolved from M365SkuData.json (single source of truth).
                 $rescueTarget = Resolve-SkuFriendlyName $rescueSku
                 $rescuePrice = Get-SkuMonthlyPrice $rescueSku
+                # Price guard (R9, repo convention 106/232/026). An unpriced target makes
+                # $netSave the WHOLE current suite cost, so this cannot be left to the
+                # $netSave -gt 0 test below -- and the existing negative-delta arm blames the
+                # CURRENT SKU's price, which would be a false diagnosis here. Both variant
+                # targets are priced today, so this is a defensive guard, not a live path.
+                if ($rescuePrice -le 0) {
+                    $rec = [Recommendation]::new()
+                    $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
+                    $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable, and the alternative target $rescueTarget has no price in the current catalogue -- the saving cannot be quantified. Review once current pricing for that edition is confirmed."
+                    $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                    return $rec
+                }
                 # Primary-mailbox quota of the rescue TARGET (not the current suite):
                 # Business Basic carries a 100 GB override since summer 2026; E1 has none.
                 $rescueQuotaGB = Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @($rescueSku)
@@ -296,8 +337,15 @@
 
         # -- GUARD 3: CPC Enterprise -> recommend E3 instead of F3 --
         if ($ctx.HasCpcEnterprise) {
-            $e3Price = Get-SkuMonthlyPrice "SPE_E3"
-            $e3Save = [math]::Round(($currentPrice - $e3Price) * 12, 2)
+            # BF-091: variant-aware E3 target (see $srcNoTeams080). Microsoft_365_E3_(no_Teams)
+            # carries INTUNE_A + AAD_PREMIUM + ATP_ENTERPRISE, byte-identical to SPE_E3, and
+            # resolves to the same canonical -- so the Cloud PC prerequisite claim below holds
+            # for both, and only the price (36.43 vs 39.67) and the printed name change.
+            $e3TargetSku = if ($srcNoTeams080) { 'Microsoft_365_E3_(no_Teams)' } else { 'SPE_E3' }
+            $e3TargetName = Resolve-SkuFriendlyName $e3TargetSku
+            $e3Price = Get-SkuMonthlyPrice $e3TargetSku
+            # Price guard (R9): an unpriced target makes $e3Save the whole current suite cost.
+            $e3Save = if ($e3Price -gt 0) { [math]::Round(($currentPrice - $e3Price) * 12, 2) } else { [decimal]0 }
             if ($e3Save -gt 0) {
                 $cpcSkuName = ($ctx.SkuList | Where-Object { Test-CpcEnterpriseSku $_ } | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
                 $rec = [Recommendation]::new()
@@ -317,12 +365,25 @@
                 # (DESKLESSPACK, which bundles none of the three). The second "F3" mention
                 # (in "avoids F3's 2 GB storage caps") stays bare -- the full name is now
                 # established earlier in this same card.
-                $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User also has a Cloud PC Enterprise license ($cpcSkuName) -- $f3FriendlyName technically meets Windows 365's licensing prerequisites (Windows Enterprise, Intune, and Entra ID P1 are included), but M365 E3 avoids F3's 2 GB storage caps and frontline-eligibility terms that a Cloud PC user would likely exceed. M365 E3 ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) may be a better fit. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $e3Price, 2).ToString('N2'))/mo ($([char]0x20AC)$($e3Save.ToString('N2'))/yr)."
+                $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User also has a Cloud PC Enterprise license ($cpcSkuName) -- $f3FriendlyName technically meets Windows 365's licensing prerequisites (Windows Enterprise, Intune, and Entra ID P1 are included), but $e3TargetName avoids F3's 2 GB storage caps and frontline-eligibility terms that a Cloud PC user would likely exceed. $e3TargetName ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) may be a better fit. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $e3Price, 2).ToString('N2'))/mo ($([char]0x20AC)$($e3Save.ToString('N2'))/yr)."
                 $rec.Savings = $e3Save; $rec.Confidence = 'Medium'; $rec.Tier = 2
                 if (-not ($exoDataVerified080 -or $holdAnswered080)) {
                     $rec.Text += " Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading."
                     $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
                 }
+                return $rec
+            }
+            # Post-review fix (batch C independent review, MEDIUM): an UNPRICED variant
+            # target must not silently drop the finding -- every sibling price guard in
+            # this batch emits a Review/0 card naming the product instead (R9, and the
+            # standard branch's own comment below: "never a silent drop"). A PRICED but
+            # non-positive delta still returns null, matching 081's inversion convention.
+            if ($e3Price -le 0) {
+                $rec = [Recommendation]::new()
+                $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
+                $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
+                $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps, and also holds a Cloud PC Enterprise license -- the right-sized alternative for a Cloud PC user is $e3TargetName, which has no price in the current catalogue, so the saving from a move could not be quantified. Review once current pricing for that edition is confirmed."
+                $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                 return $rec
             }
             return $null
@@ -352,14 +413,35 @@
         }
 
         # -- Standard F3/F1 recommendation --
-        $targetName = "M365 F3"
-        $targetPrice = Get-SkuMonthlyPrice "SPE_F1"
+        # BF-108: both target SKUs follow the source's Teams position ($f3TargetSku /
+        # $f1TargetSku, resolved once above), and the customer-facing name comes from
+        # Resolve-SkuFriendlyName rather than a bare literal (R10). That also retires the
+        # "M365 F3" / "M365 F1" short forms this branch alone used, which disagreed with
+        # $f3FriendlyName ("Microsoft 365 F3") in the sibling guards of the same file.
+        $targetSku = $f3TargetSku
+        $targetPrice = Get-SkuMonthlyPrice $targetSku
         # Check if F1 suffices (no mailbox, no OneDrive needed)
         $isF1Target = $false
         if ($ctx.EmailTotal -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 5 -and $ctx.Email -and $ctx.OneDrive) {
-            $targetName = "M365 F1"
-            $targetPrice = Get-SkuMonthlyPrice "M365_F1"
+            $targetSku = $f1TargetSku
+            $targetPrice = Get-SkuMonthlyPrice $targetSku
             $isF1Target = $true
+        }
+        $targetName = Resolve-SkuFriendlyName $targetSku
+        # Price guard (R9). Without it an unpriced target computes the delta against 0 and
+        # books the ENTIRE current suite cost as a saving -- the `$savings -le 0` test below
+        # cannot catch that, because the figure is large and positive. A Review card naming
+        # the real (unpriced) target, never a silent drop and never the with-Teams fallback:
+        # pointing a Teams-unbundled customer at a Teams-bundling product is the defect this
+        # whole change exists to remove. Both variant targets are priced today (8.12 / 2.27),
+        # so this is defensive.
+        if ($targetPrice -le 0) {
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
+            $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
+            $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. The matching Frontline edition for this licence, $targetName, has no price in the current catalogue, so the saving from a downgrade could not be quantified. Review once current pricing for that edition is confirmed."
+            $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+            return $rec
         }
 
         # F3/F1 lack Microsoft Defender for Office 365 (Plan 1); every E3/E5-family suite and
@@ -405,7 +487,20 @@
         # excludes a handful of Software Assurance benefits (verified via Microsoft
         # Learn "Windows Commercial Licensing overview": MDOP, Windows LTSC Enterprise,
         # Windows Autopatch).
-        if (-not $isF1Target -and $userPremiumSku -match '^(SPE_E[35]|MICROSOFT365_E[35])') {
+        # CAND-1 (adopted with BF-108): the membership test was applied to the RAW held
+        # partnumber, so this caveat was silently omitted for every no-Teams / HUB M365 E3/E5
+        # spelling -- the exact population this change now retargets. Held-OR-canonical so the
+        # test can only ever ADD holders (PR #153's R1), while the O365 family (ENTERPRISEPACK
+        # canonical) and Business Premium (SPB) stay correctly excluded: neither bundles
+        # Windows Enterprise, so the caveat's comparison would be meaningless for them.
+        # DEVELOPERPACK_E5 is excluded explicitly even though it aliases to SPE_E5 -- its own
+        # product name is "Microsoft 365 E5 Developer (without Windows and Audio
+        # Conferencing)", so claiming a Windows Enterprise comparison for it would be false.
+        $srcCanon080 = Resolve-SkuCanonicalBase -Sku $userPremiumSku -SkuData $tenant.SkuData
+        $srcIsM365E3E5 = ($userPremiumSku -notmatch '(?i)developerpack') -and
+                         (($userPremiumSku -match '^(SPE_E[35]|MICROSOFT365_E[35])') -or
+                          ($srcCanon080 -match '^(SPE_E[35]|MICROSOFT365_E[35])'))
+        if (-not $isF1Target -and $srcIsM365E3E5) {
             $notes.Add("Windows: F3 includes a full Windows Enterprise E3 license for dedicated devices (same OS features and most use rights as E3/E5), but excludes a few Software Assurance benefits -- Microsoft Desktop Optimization Pack (MDOP), Windows LTSC Enterprise, and Windows Autopatch")
         }
         # Viva Insights limitation

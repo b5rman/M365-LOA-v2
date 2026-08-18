@@ -38,11 +38,24 @@
         #    sources map to no-Teams F3/F1 spellings and are price-guarded per candidate (E1-no-Teams
         #    -> F3-no-Teams is a price increase -> caught by the price guard below). Business STANDARD
         #    is excluded (080 owns it via -IncludeBusinessFamily; 145 owns its Basic downgrade). --
+        #
+        # -- BF-071: the map held only 4 of the 8 partnumbers that PlanCapabilityAliases resolves to
+        #    STANDARDPACK or O365_BUSINESS_ESSENTIALS, so four spellings of licences this scenario
+        #    already assesses were silently skipped. The map stays EXPLICIT rather than becoming an
+        #    alias hop plus a name-based target pick: each entry states the Teams position of its own
+        #    target, which is the auditable form, and a source-scan drift guard now derives the
+        #    required key set from the catalogue so a future spelling cannot go missing quietly.
+        #    No-Teams sources keep no-Teams targets; the two with-Teams Basic spellings price
+        #    identically to O365_BUSINESS_ESSENTIALS (6.37) and take the same targets. --
         $sourceMap = @{
             'STANDARDPACK'                                = @{ F3 = 'DESKLESSPACK';                     F1 = 'M365_F1' }
             'Office_365_E1_(no_Teams)'                    = @{ F3 = 'Office_365_F3_EEA_(no_Teams)';     F1 = 'Microsoft_365_F1_EEA_(no_Teams)' }
+            'Office_365_w/o_Teams_Bundle_E1'              = @{ F3 = 'Office_365_F3_EEA_(no_Teams)';     F1 = 'Microsoft_365_F1_EEA_(no_Teams)' }
             'O365_BUSINESS_ESSENTIALS'                    = @{ F3 = 'DESKLESSPACK';                     F1 = 'M365_F1' }
+            'M365_BUSINESS_BASIC'                         = @{ F3 = 'DESKLESSPACK';                     F1 = 'M365_F1' }
+            'SMB_BUSINESS_ESSENTIALS'                     = @{ F3 = 'DESKLESSPACK';                     F1 = 'M365_F1' }
             'Microsoft_365_Business_Basic_EEA_(no_Teams)' = @{ F3 = 'Microsoft_365_F3_EEA_(no_Teams)'; F1 = 'Microsoft_365_F1_EEA_(no_Teams)' }
+            'Microsoft_365_Business_Basic_(no Teams)'     = @{ F3 = 'Microsoft_365_F3_EEA_(no_Teams)'; F1 = 'Microsoft_365_F1_EEA_(no_Teams)' }
         }
         $sourceSku = $ctx.SkuList | Where-Object { $sourceMap.ContainsKey($_) } | Select-Object -First 1
         if (-not $sourceSku) { return $null }
