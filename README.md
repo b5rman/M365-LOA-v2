@@ -617,7 +617,34 @@ App registration\
 
 ## Version
 
-Current: **v0.9.127**
+Current: **v0.9.128**
+
+### v0.9.128 -- Assessments read the evidence they claim to read
+
+Measured change on the reference assessment run: one full-removal card (EUR 104.40) steps down
+to a review, one Frontline figure (EUR 60.24) gains a verification hedge, and 37 forwarding
+assessments no longer book a conditional EUR 3,964.44 over organized-meeting evidence.
+
+- **A mailbox someone reads is no longer treated as a zero-activity mailbox.** The
+  never-signed-in, dormancy, no-activity, and standalone-Teams reviews now count mailbox read
+  activity as human evidence before proposing full removal -- while the shared-mailbox
+  conversion assessments deliberately keep ignoring reads, because a mailbox read by delegates
+  is exactly what a shared-mailbox candidate looks like. Each gate's choice is documented and
+  pinned by tests in both directions.
+- **Evidence that was never collected is no longer asserted as absent.** The forwarding review
+  no longer books a full reclaim over a user who organizes meetings; the Cloud PC review no
+  longer counts a directory sign-in as a Cloud PC connection; the Frontline reviews hedge when
+  OneDrive size was not measured; the Exchange Kiosk review no longer books its saving when
+  hold and archive were never checked; the archive review reads the archive's actual status.
+- **Bundled security components are netted even for editions the catalogue lists without their
+  own component breakdown** -- one Frontline rescue path overstated by EUR 97.68 per user per
+  year for such editions; it now inherits the base edition's breakdown.
+- **A licence already scheduled for reclaim no longer accrues a compliance-licence price**
+  on the Intune enrollment-gap review; the gap itself stays visible with the reasoning stated.
+- The shared-mailbox conversion offer on inactive Exchange accounts now names its size
+  conditions instead of offering an unconditional free conversion.
+
+- **Test coverage**: 4,363 -> 4,442 Pester tests.
 
 ### v0.9.127 -- Teams-free editions are right-sized onto Teams-free targets
 

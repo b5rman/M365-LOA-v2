@@ -87,7 +87,12 @@
         #    rights. Surface (do NOT silently drop) as a blocked Review/Savings=0 -- the finding stays
         #    visible; the 190-Arbitrage deference is savings-aware, so a Savings=0 block here never
         #    suppresses that scenario's valid E1->Basic downgrade. --
-        if ($ctx.HasArchiveMailbox -or $ctx.IsLitigationHold) {
+        # BF-062: two-field archive check (255:51 is the canonical spelling; nine other sites
+        # already carry it). HasArchiveMailbox comes from the Graph MailboxUsage string,
+        # ArchiveStatus from EXO -- independent sources, so either alone can be the only one
+        # populated, and the EXO-unverified hedge further down cannot catch the miss (it fires
+        # only when ArchiveStatus was never collected in the first place).
+        if ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active' -or $ctx.IsLitigationHold) {
             $blocker = if ($ctx.IsLitigationHold) { 'a litigation hold' } else { 'an active archive mailbox' }
             $rec = [Recommendation]::new()
             $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) and uses web/mobile apps only, which would otherwise suit a Frontline (F3/F1) plan -- but this account has $blocker, and Frontline plans provide only a 2 GB kiosk mailbox with no archive or hold rights. A Frontline downgrade is not a safe target here; review whether the hold or archive is still required before considering any change."
@@ -112,7 +117,12 @@
         # -- F1 vs F3 target selection (mirrors 080:70-76). F1 has NO mailbox rights, so it is only
         #    appropriate for a user with zero mailbox/OneDrive/SharePoint usage, an effectively empty
         #    mailbox, and existing Exchange + OneDrive entitlement. --
-        $isF1 = ($ctx.EmailTotal -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and
+        # BF-063: EmailRead joins the zero-email test (twin of 080's). EmailTotal is Send +
+        # Receive only (UserContext.psm1:178); EmailRead is a separate field (:177). F1 is
+        # calendar-only, so selecting it for a mailbox somebody is opening removes the mailbox
+        # from a demonstrable reader -- and both F1 texts below assert "no mailbox, OneDrive or
+        # SharePoint activity", which a read falsifies. A read falls back to F3, which has one.
+        $isF1 = ($ctx.EmailTotal -eq 0 -and [int]$ctx.EmailRead -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and
                  $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 5 -and $ctx.Email -and $ctx.OneDrive)
 
         $targetSku   = if ($isF1) { $f1Target } else { $f3Target }
@@ -167,11 +177,35 @@
         #    must not intercept the determined leg below. Cross-premises-archive holders keep
         #    hedging (Test-HoldQuestionAnswered is false for them -- F3 carries no archive at
         #    all, so their question stays genuinely live). --
+        #    BF-087: the SAME hole exists on the OneDrive half of that storage gate, and 080
+        #    already closed it ($odUnmeasured080, 080:183 -> its combined hedge). Both legs of
+        #    081's gate are `$null -ne`-guarded, so a null ODStorageMB passes as "under 2 GB"
+        #    exactly as a null mailbox size does. Same RC2 token form: null WITH the
+        #    'OneDriveUsage' token is unmeasured, null WITHOUT it is measured-absent.
+        #    The two hedges carry DELIBERATELY ASYMMETRIC exemptions, and this is the load-
+        #    bearing part of the fix. The mailbox leg exempts $holdAnswered081 because the 2 GB
+        #    EXCHANGE kiosk ceiling concerns a mailbox Exchange Online does not host for such an
+        #    account -- the question is answered-inapplicable. That reasoning is mailbox-specific:
+        #    an account with no cloud mailbox still HAS a OneDrive, and F3/F1 still cap it at
+        #    2 GB, so exempting the OneDrive leg would reinstate an unverified-ceiling claim on
+        #    precisely the hybrid population PR #132 was written for. No -not $isF1 on the OD leg
+        #    either: F1's own gate requires zero OneDrive ACTIVITY, which is not a measured SIZE,
+        #    and F1's OneDrive is the same 2 GB kiosk.
         $holdAnswered081 = Test-HoldQuestionAnswered -Ctx $ctx
         $mailboxMeasured = ($null -ne $ctx.MailboxSizeMB) -or -not (@($ctx.MissingDataSources) -contains 'MailboxUsage')
-        if (-not $mailboxMeasured -and -not $isF1 -and -not $holdAnswered081) {
+        $mbxHedge081 = (-not $mailboxMeasured) -and (-not $isF1) -and (-not $holdAnswered081)
+        $odHedge081  = ($null -eq $ctx.ODStorageMB) -and (@($ctx.MissingDataSources) -contains 'OneDriveUsage')
+        if ($mbxHedge081 -or $odHedge081) {
+            # Names only what was actually unmeasured (080:403-406's $unmeasuredParts idiom) --
+            # a card claiming the mailbox could not be measured when it was, or vice versa, is
+            # its own false statement.
+            $unmeasuredParts081 = [System.Collections.Generic.List[string]]::new()
+            if ($mbxHedge081) { [void]$unmeasuredParts081.Add('mailbox size') }
+            if ($odHedge081)  { [void]$unmeasuredParts081.Add('OneDrive size') }
+            $unmeasuredList081 = $unmeasuredParts081 -join ' and '
+            $confirmClause081 = if ($unmeasuredParts081.Count -gt 1) { 'confirm both are under 2 GB' } else { "confirm the $unmeasuredList081 is under 2 GB" }
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) and uses web/mobile apps only, otherwise a candidate for $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo).$activityNote The mailbox size could not be measured this run, so the 2 GB Frontline kiosk ceiling cannot be verified -- confirm the mailbox is under 2 GB before considering any change. A confirmed downgrade would reduce spend by $([char]0x20AC)$($delta.ToString('N2'))/yr."
+            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) and uses web/mobile apps only, otherwise a candidate for $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo).$activityNote The $unmeasuredList081 could not be measured this run, so the 2 GB Frontline kiosk ceiling cannot be verified -- $confirmClause081 before considering any change. A confirmed downgrade would reduce spend by $([char]0x20AC)$($delta.ToString('N2'))/yr."
             $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku) }
             return $rec

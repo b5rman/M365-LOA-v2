@@ -34365,13 +34365,21 @@ Describe 'BF-040 -- 080 keeps live-use frontline workers, and the dormancy defer
 #
 # That combination is unreachable today, for TWO independent structural reasons, both
 # verified rather than assumed:
-#   1. 040's $sharedMbxShape (:494) requires -not $hasInteractiveActivity, and
-#      $hasInteractiveActivity (:55-58) is an OR that INCLUDES UsesWeb / UsesMobile /
-#      TeamsUsesWeb / TeamsUsesMobile. 080's own $hasWebMobile gate requires at least ONE
-#      of that exact same four-flag set. The two cannot both hold.
-#   2. 040:72 forces $hasInteractiveActivity = $true whenever there is a human Teams
+#   1. 040's $sharedMbxShape requires -not $hasInteractiveActivityExclReads, and that flag
+#      is an OR that INCLUDES UsesWeb / UsesMobile / TeamsUsesWeb / TeamsUsesMobile. 080's
+#      own $hasWebMobile gate requires at least ONE of that exact same four-flag set. The
+#      two cannot both hold.
+#   2. 040 forces $hasInteractiveActivityExclReads = $true whenever there is a human Teams
 #      signal -- which is precisely the evidence BF-040 uses to let a dormant user through
 #      080's new gate.
+#
+# REBASELINED by BF-073 (2026-08-18): 040 now carries TWO activity flags, and the one this
+# invariant rests on is the READ-BLIND $hasInteractiveActivityExclReads -- $sharedMbxShape
+# keys on it precisely so a delegate-read mailbox stays a conversion candidate. The four
+# flags and the human-Teams promotion are unchanged; only the variable name moved. The pin
+# below now also asserts WHICH flag the shape gate consumes, because pointing it at the
+# read-inclusive $hasInteractiveActivity would silently delete the conversion finding this
+# whole split exists to protect.
 #
 # NO DEFER IS ADDED. A guard that cannot fire is the dead-code class this very batch
 # removed from 080 (BF-045) and declined to introduce in 226 (BF-035); adding one here
@@ -34426,11 +34434,17 @@ Describe 'Batch C+ review MEDIUM-2 -- 040 SHARED_MBX_CANDIDATE and 080 FRONTLINE
         $s080.Length | Should -BeGreaterThan 2000 -Because 'non-vacuity: a scan that read nothing would pass'
         foreach ($flag in @('UsesMobile', 'UsesWeb', 'TeamsUsesMobile', 'TeamsUsesWeb')) {
             $s080 | Should -Match "hasWebMobile[\s\S]{0,200}ctx\.$flag" -Because "080's frontline gate must still key on $flag"
-            $s040 | Should -Match "hasInteractiveActivity\s*=[\s\S]{0,300}ctx\.$flag" -Because "040's activity test must still include $flag"
+            $s040 | Should -Match "hasInteractiveActivityExclReads\s*=[\s\S]{0,300}ctx\.$flag" -Because "040's read-blind activity test must still include $flag"
         }
-        # And the human-Teams belt-and-braces: 040 promotes hasInteractiveActivity on that
+        # And the human-Teams belt-and-braces: 040 promotes the read-blind flag on that
         # signal, which is exactly what BF-040 lets through 080's dormant gate.
-        $s040 | Should -Match 'if \(\$hasHumanTeamsSignal\) \{ \$hasInteractiveActivity = \$true \}'
+        $s040 | Should -Match 'if \(\$hasHumanTeamsSignal\) \{ \$hasInteractiveActivityExclReads = \$true \}'
+        # BF-073: the shape gate must consume the READ-BLIND flag. If it is ever repointed at
+        # $hasInteractiveActivity (which now folds in EmailRead), a delegate-read distribution
+        # mailbox stops being a conversion candidate -- a correct finding deleted, which is the
+        # larger of the two errors BF-073 had to choose between.
+        $s040 | Should -Match '\$sharedMbxShape\s*=\s*\(-not \$hasSubTag -and -not \$hasInteractiveActivityExclReads' `
+            -Because 'the shared-mailbox conversion shape is decided read-blind by design'
     }
 }
 
@@ -39843,5 +39857,750 @@ Describe 'BF-099 -- 275 does not promise a free shared-mailbox conversion it can
         $rec.Text | Should -Match 'An active archive mailbox requires the license to be retained'
         $rec.Text | Should -Not -Match 'free shared mailbox'
         $rec.Confidence | Should -Be 'Review'
+    }
+}
+
+# ============================================================
+# BATCH D WAVE 2 -- the gates that claim "no activity" now read the mail-read counter,
+# and the ones that decide "shared-mailbox conversion candidate" deliberately do not.
+#
+# BF-073. EmailRead is a SEPARATE UserContext field (UserContext.psm1:177); EmailTotal is
+# Send + Receive only (:178), and ctx.HasAnyActivity (:644-647) sums EmailTotal/TeamsTotal/
+# ODTotal/SPTotal plus the device-usage flags -- so nothing in 030/040/050/091 could see a
+# mail read before this batch.
+#
+# NON-VACUITY WARNING, and it is the whole reason every test below is a PAIR:
+# New-BaseUserContext leaves EmailRead at 0, so EVERY pre-existing test in this file is
+# already the negative. A positive-only test would prove nothing about the new term. Each
+# positive is therefore paired with the identical fixture at EmailRead = 0.
+# ============================================================
+Describe 'BF-073 -- mail reads are activity in the gates that assert there is none' {
+    BeforeAll {
+        $script:d2s030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        $script:d2s040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:d2s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $script:d2s091 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }
+        $script:d2Tenant = New-TestTenantContext
+
+        function script:New-D2NeverSignedInCtx {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'reader@contoso.com'
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.HasAnyActivity = $false
+            $ctx.AnnualCost = 400; $ctx.MonthlyCost = [math]::Round(400 / 12, 2)
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            return $ctx
+        }
+
+        function script:New-D2DormantCtx {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.LastSignIn = '2024-01-01'; $ctx.DaysSinceSignIn = 400
+            $ctx.HasAnyActivity = $false
+            $ctx.AnnualCost = 400; $ctx.MonthlyCost = [math]::Round(400 / 12, 2)
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            return $ctx
+        }
+    }
+
+    Context '030-NeverSignedIn -- the activity elseif' {
+        It 'A never-signed-in account whose mailbox is being READ no longer books the full-cost "genuinely never signed in" claim' {
+            $ctx = New-D2NeverSignedInCtx
+            $ctx.EmailRead = 15
+            $results = @(Invoke-Scenarios -Scenarios @($script:d2s030) -Context $ctx -TenantContext $script:d2Tenant)
+            $rec = @($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' })[0]
+            $rec | Should -Not -BeNullOrEmpty -Because 'the finding is not dropped -- it is re-routed to the hedged arm'
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Match 'mailbox read activity' -Because 'a card must name the evidence that admitted it'
+            $rec.Text | Should -Not -Match 'genuinely never signed in'
+            $rec.Text | Should -Not -Match '\(\)' -Because 'an empty activity list renders a literal "()" -- the RC7 ordinal-17 defect'
+        }
+
+        It 'NON-VACUITY CONTROL: the identical account with EmailRead = 0 still books the full Tier-1 reclaim' {
+            $ctx = New-D2NeverSignedInCtx
+            $ctx.EmailRead = 0
+            $results = @(Invoke-Scenarios -Scenarios @($script:d2s030) -Context $ctx -TenantContext $script:d2Tenant)
+            $rec = @($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be $ctx.AnnualCost
+            $rec.Tier | Should -Be 1
+        }
+    }
+
+    Context '040-Dormant -- the dormancy routing gate, and the shape gate it must NOT touch' {
+        It 'A dormant account whose mailbox is being READ is routed to STALE_SIGNIN instead of the full-cost DORMANT reclaim' {
+            $ctx = New-D2DormantCtx
+            $ctx.EmailRead = 15
+            $results = @(Invoke-Scenarios -Scenarios @($script:d2s040) -Context $ctx -TenantContext $script:d2Tenant)
+            @($results | Where-Object { $_.Tag -eq 'DORMANT' }) | Should -BeNullOrEmpty
+            @($results | Where-Object { $_.Tag -in @('AUTOMATION_ACCOUNT', 'DORMANT_ADMIN') }) | Should -BeNullOrEmpty `
+                -Because 'the three Tier-1 sub-tags all fire on $noHumanInteraction, which the read now falsifies'
+            $stale = @($results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' })[0]
+            $stale | Should -Not -BeNullOrEmpty
+            $stale.Savings | Should -Be 0
+            $stale.Tier | Should -Be 2
+            $stale.Text | Should -Match 'mailbox read activity'
+        }
+
+        It 'NON-VACUITY CONTROL: the identical account with EmailRead = 0 still books the full Tier-1 DORMANT reclaim' {
+            $ctx = New-D2DormantCtx
+            $ctx.EmailRead = 0
+            $results = @(Invoke-Scenarios -Scenarios @($script:d2s040) -Context $ctx -TenantContext $script:d2Tenant)
+            $dormant = @($results | Where-Object { $_.Tag -eq 'DORMANT' })[0]
+            $dormant | Should -Not -BeNullOrEmpty
+            $dormant.Savings | Should -Be $ctx.AnnualCost
+            $dormant.Tier | Should -Be 1
+        }
+
+        It 'PRESERVATION CONTROL: a delegate-read distribution mailbox still fires SHARED_MBX_CANDIDATE (the shape gate stays read-blind)' {
+            # The twin of 030's preservation control, and the reason 040 carries TWO activity
+            # flags. The reference run's single account of this shape reads 1,972 of its 1,982
+            # received messages and is a CORRECT finding: a shared mailbox is read by delegates
+            # by design. Folding EmailRead into $sharedMbxShape would delete it.
+            $ctx = New-D2DormantCtx
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 1982; $ctx.EmailRead = 1972
+            $ctx.MailboxSizeMB = 4096
+            $results = @(Invoke-Scenarios -Scenarios @($script:d2s040) -Context $ctx -TenantContext $script:d2Tenant)
+            $shared = @($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' })[0]
+            $shared | Should -Not -BeNullOrEmpty -Because 'delegate reads are evidence FOR the conversion, not against it'
+            $shared.Savings | Should -BeGreaterThan 0
+        }
+    }
+
+    Context '050-NoActivity -- the zero-activity gate and the abandoned-device branch' {
+        It 'An account whose only signal is a mail read is no longer assessed as having zero workload activity' {
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
+            $ctx.LastSignIn = '2025-03-01'; $ctx.DaysSinceSignIn = 10
+            $ctx.AnnualCost = 400; $ctx.MonthlyCost = [math]::Round(400 / 12, 2)
+            $ctx.EmailRead = 15
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = @(Invoke-Scenarios -Scenarios @($script:d2s050) -Context $ctx -TenantContext $script:d2Tenant)
+            @($results | Where-Object { $_.Tag -in @('NO_ACTIVITY', 'COLD_STORAGE', 'BACKGROUND_SYNC') }) | Should -BeNullOrEmpty
+        }
+
+        It 'NON-VACUITY CONTROL: the identical account with EmailRead = 0 still fires NO_ACTIVITY' {
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
+            $ctx.LastSignIn = '2025-03-01'; $ctx.DaysSinceSignIn = 10
+            $ctx.AnnualCost = 400; $ctx.MonthlyCost = [math]::Round(400 / 12, 2)
+            $ctx.EmailRead = 0
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = @(Invoke-Scenarios -Scenarios @($script:d2s050) -Context $ctx -TenantContext $script:d2Tenant)
+            @($results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'A syncing OneDrive plus a mail read is not an abandoned device -- BACKGROUND_SYNC does not fire' {
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $true
+            $ctx.ODSynced = 5; $ctx.ODViewed = 0; $ctx.ODShared = 0
+            $ctx.EmailTotal = 0; $ctx.TeamsTotal = 0; $ctx.SPViewed = 0
+            $ctx.EmailRead = 12
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.AnnualCost = 400
+            $results = @(Invoke-Scenarios -Scenarios @($script:d2s050) -Context $ctx -TenantContext (New-TestTenantContext))
+            @($results | Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' }) | Should -BeNullOrEmpty `
+                -Because 'the branch claims the device is abandoned and books full AnnualCost at Tier 1'
+        }
+
+        It 'NON-VACUITY CONTROL: the identical sync-only account with EmailRead = 0 still fires BACKGROUND_SYNC at full cost' {
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $true
+            $ctx.ODSynced = 5; $ctx.ODViewed = 0; $ctx.ODShared = 0
+            $ctx.EmailTotal = 0; $ctx.TeamsTotal = 0; $ctx.SPViewed = 0
+            $ctx.EmailRead = 0
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.AnnualCost = 400
+            $results = @(Invoke-Scenarios -Scenarios @($script:d2s050) -Context $ctx -TenantContext (New-TestTenantContext))
+            $sync = @($results | Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' })[0]
+            $sync | Should -Not -BeNullOrEmpty
+            $sync.Savings | Should -Be 400
+        }
+    }
+
+    Context '091-TeamsStandaloneShelfware -- the bundled-workload check (Tier-1 trap)' {
+        It 'A read of the bundled Kiosk mailbox routes to the EXISTING Tier-2 branch rather than the full reclaim' {
+            # TRAP: this must NOT be fixed by zeroing Savings on the Tier-1 rec --
+            # OutputWriter treats a Tier-1 Savings of 0 as unset and falls back to the full
+            # AnnualCost. Routing into the existing else is the free, correct fix.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('Microsoft_Teams_Enterprise_New')
+            $ctx.TeamsTotal = 0; $ctx.EmailTotal = 0; $ctx.UsesWeb = $false; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.EmailRead = 9
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = @(Invoke-Scenarios -Scenarios @($script:d2s091) -Context $ctx -TenantContext $script:d2Tenant)
+            $rec = @($results | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Tier | Should -Be 2
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Match 'shows activity'
+            $rec.Text | Should -Not -Match 'no use of the bundled'
+        }
+
+        It 'NON-VACUITY CONTROL: the identical holder with EmailRead = 0 still books the Tier-1 reclaim' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('Microsoft_Teams_Enterprise_New')
+            $ctx.TeamsTotal = 0; $ctx.EmailTotal = 0; $ctx.UsesWeb = $false; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.EmailRead = 0
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = @(Invoke-Scenarios -Scenarios @($script:d2s091) -Context $ctx -TenantContext $script:d2Tenant)
+            $rec = @($results | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Tier | Should -Be 1
+            $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'Microsoft_Teams_Enterprise_New') * 12, 2))
+        }
+    }
+}
+
+# ============================================================
+# BF-073 lockstep -- 050:72 and 170's BF-056 activity conjunct are literal complements.
+# Widening one alone opens a GAP (a large-data reader nobody reports) or an OVERLAP (two
+# cards opening with contradictory claims about the same account). The BF-056 Describe
+# above pins the pre-existing shapes; this one pins the shape the new term introduces.
+# ============================================================
+Describe 'BF-073 lockstep -- the 050/170 partition still holds with mail reads in both gates' {
+    BeforeAll {
+        $script:d2Pair = @($script:allScenarios |
+            Where-Object { $_.Tag -in @('NO_ACTIVITY', 'STORAGE_WARNING') } | Sort-Object Priority)
+        $script:d2PairTenant = New-TestTenantContext
+    }
+
+    It 'Sanity: the pair really is 050 then 170 (a mis-resolved scenario would make every assertion vacuous)' {
+        $script:d2Pair.Count | Should -Be 2
+        $script:d2Pair[0].Tag | Should -Be 'NO_ACTIVITY'
+        $script:d2Pair[1].Tag | Should -Be 'STORAGE_WARNING'
+    }
+
+    It 'Mail-reads-only + 15 GB mailbox: 170 reports it, 050 stays silent -- neither a gap nor an overlap' {
+        $ctx = New-BaseUserContext
+        $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
+        $ctx.EmailRead = 25
+        $ctx.MailboxSizeMB = 15000
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = @(Invoke-Scenarios -Scenarios $script:d2Pair -Context $ctx -TenantContext $script:d2PairTenant)
+
+        @($results | Where-Object { $_.Tag -eq 'STORAGE_WARNING' }).Count | Should -Be 1 `
+            -Because 'widening 050 alone would leave this account reported by nobody'
+        @($results | Where-Object { $_.Tag -eq 'COLD_STORAGE' }).Count | Should -Be 0
+        @($results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }).Count | Should -Be 0
+        $rec = @($results | Where-Object { $_.Tag -eq 'STORAGE_WARNING' })[0]
+        $rec.Text | Should -Match '25 messages read' -Because 'the card must name the evidence that admitted it'
+        $rec.Savings | Should -Be 0
+        $rec.Tier | Should -Be 2
+    }
+
+    It 'The two tags never co-occur on a mail-reading account, in either direction' {
+        foreach ($reads in @(0, 25)) {
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
+            $ctx.HasCpcEnterprise = $true; $ctx.SkuList = @('SPE_E5'); $ctx.AnnualCost = 700
+            $ctx.MonthlyCost = [math]::Round(700 / 12, 2)
+            $ctx.EmailRead = $reads
+            $ctx.MailboxSizeMB = 15000
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = @(Invoke-Scenarios -Scenarios $script:d2Pair -Context $ctx -TenantContext $script:d2PairTenant)
+            $tags = @($results | ForEach-Object { $_.Tag })
+            (($tags -contains 'COLD_STORAGE') -and ($tags -contains 'STORAGE_WARNING')) | Should -BeFalse `
+                -Because "EmailRead=$reads must land on exactly one side of the activity line, never both"
+            (($tags -contains 'COLD_STORAGE') -or ($tags -contains 'STORAGE_WARNING')) | Should -BeTrue `
+                -Because "EmailRead=$reads must land on exactly one side of the activity line, never neither"
+        }
+    }
+}
+
+# ============================================================
+# BF-062 -- 080 / 081 archive gates read only the Graph-sourced HasArchiveMailbox.
+# ArchiveStatus is the INDEPENDENT EXO-sourced field; the house two-field check is live at
+# nine other sites and 255:51 is its canonical spelling. Neither file has a downstream
+# catch: their EXO hedges fire only when EXO was NOT verified, and ArchiveStatus is
+# populated only when it WAS.
+#
+# Reference-run reachability is 0 rows (no row has ArchiveStatus='Active' while
+# HasArchiveMailbox is not True). The justification is the 5-row coverage asymmetry proving
+# the two fields populate independently -- so these are fixture-and-mutation tests by
+# necessity, exactly as the plan states.
+# ============================================================
+Describe 'BF-062 -- 080 and 081 honour the two-field archive check' {
+    BeforeAll {
+        $script:d2b62s080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $script:d2b62s081 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' }
+    }
+
+    It '080: an EXO-confirmed archive (ArchiveStatus Active, Graph field blank) takes GUARD 1 instead of the plain F3 downgrade' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.HasAnyActivity = $true
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+        $ctx.HasArchiveMailbox = $false; $ctx.ArchiveStatus = 'Active'
+        # 500 MB, not 5000: the control below must reach the STANDARD branch, whose GUARD 4
+        # storage gate blocks anything over the 2 GB kiosk ceiling. Both halves of the pair
+        # use the same size so the archive field is the only difference between them.
+        $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 200
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $entTenant = New-TestTenantContext; $entTenant.TenantFamily = 'Enterprise'
+        $results = @(Invoke-Scenarios -Scenarios @($script:d2b62s080) -Context $ctx -TenantContext $entTenant)
+        $rec = @($results | Where-Object { $_.Tag -in @('FRONTLINE_RESCUE', 'FRONTLINE_BLOCKED') })[0]
+        $rec | Should -Not -BeNullOrEmpty -Because 'F3 Kiosk carries zero archive rights, whichever field reported the archive'
+        @($results | Where-Object { $_.Tag -eq 'FRONTLINE' }) | Should -BeNullOrEmpty
+        $rec.Text | Should -Match 'archive mailbox'
+    }
+
+    It 'NON-VACUITY CONTROL: with NO archive on either field the same seat still takes the plain F3 downgrade' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.HasAnyActivity = $true
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+        $ctx.HasArchiveMailbox = $false; $ctx.ArchiveStatus = 'None'
+        $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 200
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $entTenant = New-TestTenantContext; $entTenant.TenantFamily = 'Enterprise'
+        $results = @(Invoke-Scenarios -Scenarios @($script:d2b62s080) -Context $ctx -TenantContext $entTenant)
+        @($results | Where-Object { $_.Tag -eq 'FRONTLINE' }) | Should -Not -BeNullOrEmpty
+        @($results | Where-Object { $_.Tag -in @('FRONTLINE_RESCUE', 'FRONTLINE_BLOCKED') }) | Should -BeNullOrEmpty
+    }
+
+    It '081: an EXO-confirmed archive (ArchiveStatus Active, Graph field blank) blocks the Frontline downgrade at Review/Savings=0' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.UsesWeb = $true; $ctx.EmailTotal = 10; $ctx.MailboxSizeMB = 500
+        $ctx.HasArchiveMailbox = $false; $ctx.ArchiveStatus = 'Active'
+        $results = @(Invoke-Scenarios -Scenarios @($script:d2b62s081) -Context $ctx -TenantContext (New-TestTenantContext))
+        $rec = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'archive mailbox'
+    }
+
+    It 'NON-VACUITY CONTROL: 081 with no archive on either field still books the downgrade delta' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('STANDARDPACK')
+        $ctx.UsesWeb = $true; $ctx.EmailTotal = 10; $ctx.MailboxSizeMB = 500
+        $ctx.HasArchiveMailbox = $false; $ctx.ArchiveStatus = 'None'
+        $results = @(Invoke-Scenarios -Scenarios @($script:d2b62s081) -Context $ctx -TenantContext (New-TestTenantContext))
+        $rec = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Confidence | Should -Be 'Medium'
+    }
+}
+
+# ============================================================
+# BF-063 -- the F1 legs of 080 / 081 select a CALENDAR-ONLY target on a zero-email test
+# that never consulted EmailRead. Acting on the card removes the mailbox of somebody
+# demonstrably reading mail. The fix re-targets to F3 (which has a mailbox), so the money
+# MOVES: F1 is cheaper, hence the larger delta. Every figure below is derived from
+# Get-SkuMonthlyPrice -- a hardcoded number would green-wash a price-row change.
+# ============================================================
+Describe 'BF-063 -- a mailbox being read never gets a calendar-only F1 target' {
+    BeforeAll {
+        $script:d2b63s080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $script:d2b63s081 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' }
+
+        function script:New-D2F1Ctx080 {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.HasAnyActivity = $true
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+            $ctx.EmailTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.MailboxSizeMB = 1; $ctx.ODStorageMB = 10
+            $ctx.Email = $true; $ctx.OneDrive = $true
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            return $ctx
+        }
+
+        function script:New-D2F1Ctx081 {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK')
+            $ctx.UsesWeb = $true
+            $ctx.EmailTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.MailboxSizeMB = 1; $ctx.ODStorageMB = 10
+            $ctx.Email = $true; $ctx.OneDrive = $true
+            return $ctx
+        }
+    }
+
+    It '080: an F1-shaped seat with mail reads is re-targeted to F3, and the booked figure is the F3 delta' {
+        $ctx = New-D2F1Ctx080
+        $ctx.EmailRead = 4
+        $results = @(Invoke-Scenarios -Scenarios @($script:d2b63s080) -Context $ctx -TenantContext (New-TestTenantContext))
+        $rec = @($results | Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $src = Get-SkuMonthlyPrice 'SPE_E3'; $f3 = Get-SkuMonthlyPrice 'SPE_F1'; $f1 = Get-SkuMonthlyPrice 'M365_F1'
+        $rec.Savings | Should -Be ([math]::Round(($src - $f3) * 12, 2))
+        $rec.Savings | Should -Not -Be ([math]::Round(($src - $f1) * 12, 2)) -Because 'the F1 figure is the overstatement this fix removes'
+        $rec.Text | Should -Not -Match 'NO mailbox rights'
+    }
+
+    It 'NON-VACUITY CONTROL: 080 with EmailRead = 0 still selects F1 and books the larger F1 delta' {
+        $ctx = New-D2F1Ctx080
+        $ctx.EmailRead = 0
+        $results = @(Invoke-Scenarios -Scenarios @($script:d2b63s080) -Context $ctx -TenantContext (New-TestTenantContext))
+        $rec = @($results | Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $src = Get-SkuMonthlyPrice 'SPE_E3'; $f1 = Get-SkuMonthlyPrice 'M365_F1'
+        $rec.Savings | Should -Be ([math]::Round(($src - $f1) * 12, 2))
+        $rec.Text | Should -Match 'NO mailbox rights'
+    }
+
+    It '081: an F1-shaped seat with mail reads is re-targeted to F3, and the booked figure is the F3 delta' {
+        $ctx = New-D2F1Ctx081
+        $ctx.EmailRead = 4
+        $results = @(Invoke-Scenarios -Scenarios @($script:d2b63s081) -Context $ctx -TenantContext (New-TestTenantContext))
+        $rec = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $src = Get-SkuMonthlyPrice 'STANDARDPACK'; $f3 = Get-SkuMonthlyPrice 'DESKLESSPACK'; $f1 = Get-SkuMonthlyPrice 'M365_F1'
+        $rec.Savings | Should -Be ([math]::Round(($src - $f3) * 12, 2))
+        $rec.Savings | Should -Not -Be ([math]::Round(($src - $f1) * 12, 2))
+        $rec.Text | Should -Not -Match 'no mailbox, OneDrive or SharePoint activity'
+    }
+
+    It 'NON-VACUITY CONTROL: 081 with EmailRead = 0 still selects F1 and books the larger F1 delta' {
+        $ctx = New-D2F1Ctx081
+        $ctx.EmailRead = 0
+        $results = @(Invoke-Scenarios -Scenarios @($script:d2b63s081) -Context $ctx -TenantContext (New-TestTenantContext))
+        $rec = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $src = Get-SkuMonthlyPrice 'STANDARDPACK'; $f1 = Get-SkuMonthlyPrice 'M365_F1'
+        $rec.Savings | Should -Be ([math]::Round(($src - $f1) * 12, 2))
+        $rec.Text | Should -Match 'no mailbox, OneDrive or SharePoint activity'
+    }
+}
+
+# ============================================================
+# BF-087 -- 081 booked the Frontline delta with the OneDrive half of the 2 GB kiosk ceiling
+# never verified. Both legs of its storage gate are `$null -ne`-guarded, so a null
+# ODStorageMB passes as "under 2 GB" exactly as a null mailbox size does; 080 already
+# carries the OneDrive hedge ($odUnmeasured080).
+#
+# THE ONLY ITEM IN THIS WAVE WITH LIVE REFERENCE-RUN MONEY: one row (STANDARDPACK, mailbox
+# measured, OneDrive blank, 'OneDriveUsage' in Missing Data Sources) booked EUR 60.24.
+#
+# The exemptions are DELIBERATELY ASYMMETRIC and that is what the last test pins: the
+# mailbox hedge exempts a determined no-cloud-mailbox account because the EXCHANGE kiosk
+# ceiling concerns a mailbox EXO does not host -- but such an account still HAS a OneDrive,
+# and F3/F1 still cap it at 2 GB.
+# ============================================================
+Describe 'BF-087 -- 081 does not book a kiosk downgrade on an unmeasured OneDrive' {
+    BeforeAll {
+        $script:d2b87s081 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' }
+
+        function script:New-D2OdCtx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK')
+            $ctx.UsesWeb = $true; $ctx.EmailTotal = 10
+            $ctx.MailboxSizeMB = 16.4
+            return $ctx
+        }
+    }
+
+    It 'A null OneDrive size WITH the OneDriveUsage token hedges to Review/Savings=0 and names the unverifiable ceiling' {
+        $ctx = New-D2OdCtx
+        $ctx.ODStorageMB = $null
+        $ctx.MissingDataSources = @('OneDriveUsage')
+        $results = @(Invoke-Scenarios -Scenarios @($script:d2b87s081) -Context $ctx -TenantContext (New-TestTenantContext))
+        $rec = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Tier | Should -Be 2
+        $rec.Text | Should -Match 'OneDrive size could not be measured'
+        $rec.Text | Should -Match '2 GB Frontline kiosk ceiling cannot be verified'
+    }
+
+    It 'NEGATIVE (a): a MEASURED OneDrive size with no token still books the delta' {
+        $ctx = New-D2OdCtx
+        $ctx.ODStorageMB = 100
+        $results = @(Invoke-Scenarios -Scenarios @($script:d2b87s081) -Context $ctx -TenantContext (New-TestTenantContext))
+        $rec = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Confidence | Should -Be 'Medium'
+    }
+
+    It 'NEGATIVE (b): a null OneDrive size WITHOUT the token is measured-absent and still books the delta (the RC2 token contract)' {
+        # This is the shape of every pre-existing 081 fixture -- New-BaseUserContext sets
+        # neither field -- so without this pin the hedge would silently swallow them.
+        $ctx = New-D2OdCtx
+        $ctx.ODStorageMB = $null
+        $ctx.MissingDataSources = @()
+        $results = @(Invoke-Scenarios -Scenarios @($script:d2b87s081) -Context $ctx -TenantContext (New-TestTenantContext))
+        $rec = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Confidence | Should -Be 'Medium'
+    }
+
+    It 'NEGATIVE (c): a determined no-cloud-mailbox account STILL hedges on the OneDrive leg (the PR #132 exemption is deliberately not copied)' {
+        # The mailbox leg exempts this account -- MailboxUsage has no row for a mailbox EXO
+        # does not host, so null size + token is its NORMAL state. The OneDrive leg must not
+        # inherit that exemption: the account still has a OneDrive and F3 still caps it at
+        # 2 GB. On the reference run 4 of the 6 rows of this tag are exactly this population.
+        $ctx = New-D2OdCtx
+        $ctx.MailboxSizeMB = $null
+        $ctx.ODStorageMB = $null
+        $ctx.MailboxLocation = 'OnPremises'
+        $ctx.HasCrossPremisesArchive = $false
+        $ctx.MissingDataSources = @('MailboxUsage', 'OneDriveUsage')
+        $results = @(Invoke-Scenarios -Scenarios @($script:d2b87s081) -Context $ctx -TenantContext (New-TestTenantContext))
+        $rec = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'OneDrive size could not be measured'
+        $rec.Text | Should -Not -Match 'mailbox size could not be measured' -Because 'the mailbox question is answered-inapplicable for this account'
+    }
+}
+
+# ============================================================
+# BF-102 / BF-119 -- 080's RESCUE netting read suiteIncludes on the HELD spelling only,
+# while the gate that admits a SKU to this scenario (Test-IsPremiumSuite) alias-resolves.
+# Nine spellings therefore reached the netting with an EMPTY component list and both legs
+# read false on a suite that genuinely bundles Entra P1 + MDO P1. One of them is PRICED --
+# Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing at EUR 53.25 -- so it reaches
+# the money: EUR 97.68/yr/user of overstatement.
+#
+# CORRECTED PREMISE: the tracker filed BF-119 as a SECOND site ("080's other netting read
+# at :221"). It is the same line -- pre-batch-C 080:221 IS $rescueSuiteIncludes. One fix
+# closes both IDs. 080's standard F3/F1 branch nets off EffectiveSkuSet, not suiteIncludes,
+# and is deliberately out of scope (the plan says so explicitly).
+# ============================================================
+Describe 'BF-102 / BF-119 -- unknown suite components fall back to the canonical family, never to "bundles nothing"' {
+    BeforeAll {
+        $script:d2b102s080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+
+        function script:New-D2RescueCtx {
+            param([string]$Sku)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @($Sku)
+            $ctx.HasAnyActivity = $true
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+            $ctx.HasArchiveMailbox = $true
+            $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
+            $ctx.CaPolicies = 'Require MFA'; $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM'); [void]$ctx.EffectiveSkuSet.Add('ATP_ENTERPRISE')
+            return $ctx
+        }
+    }
+
+    It 'DATA PIN: the priced alias-only spelling really has no suiteIncludes row of its own, and its canonical family does' {
+        # Without this, the behavioural test below could pass for the wrong reason -- e.g. if
+        # a catalogue sweep gave the spelling its own row, the fallback would never execute.
+        $sd = $script:minimalSkuData
+        $held = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
+        $sd.SuiteIncludes.ContainsKey($held) | Should -BeFalse
+        (Get-SkuMonthlyPrice $held) | Should -BeGreaterThan 0 -Because 'an unpriced spelling could never book money'
+        $canon = Resolve-SkuCanonicalBase -Sku $held -SkuData $sd
+        $canon | Should -Be 'SPE_E5'
+        $sd.SuiteIncludes.ContainsKey($canon) | Should -BeTrue
+        @($sd.SuiteIncludes[$canon]) | Should -Contain 'AAD_PREMIUM'
+        @($sd.SuiteIncludes[$canon]) | Should -Contain 'ATP_ENTERPRISE'
+    }
+
+    It 'DRIFT GUARD: every SKU that passes 080 premium-suite gate has its own suiteIncludes row or a canonical family that does' {
+        # Fails loudly when a new spelling lands with neither, instead of silently netting
+        # nothing and overstating the saving.
+        $sd = $script:minimalSkuData
+        $set = Get-PremiumSuiteSet -SkuData $sd -IncludeBusinessFamily
+        $candidates = @(@($sd.SuiteIncludes.Keys) + @($sd.PlanCapabilityAliases.Keys) | Sort-Object -Unique)
+        $candidates.Count | Should -BeGreaterThan 50 -Because 'non-vacuity: a scan that read nothing would pass'
+        $orphans = @()
+        $fellBack = 0
+        foreach ($sku in $candidates) {
+            if (-not (Test-IsPremiumSuite -Sku $sku -Set $set -SkuData $sd)) { continue }
+            if ($sd.SuiteIncludes.ContainsKey($sku)) { continue }
+            $canon = Resolve-SkuCanonicalBase -Sku $sku -SkuData $sd
+            if ($sd.SuiteIncludes.ContainsKey($canon)) { $fellBack++ } else { $orphans += $sku }
+        }
+        $fellBack | Should -BeGreaterThan 0 -Because 'non-vacuity: the fallback path must actually be exercised by real catalogue data'
+        $orphans -join ', ' | Should -BeNullOrEmpty -Because 'a premium suite with no resolvable bundle would net nothing and overstate'
+    }
+
+    It 'MONEY: the alias-only priced E5 spelling nets both compliance legs off its canonical family bundle' {
+        $held = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
+        $ctx = New-D2RescueCtx -Sku $held
+        $entTenant = New-TestTenantContext; $entTenant.TenantFamily = 'Enterprise'
+        $results = @(Invoke-Scenarios -Scenarios @($script:d2b102s080) -Context $ctx -TenantContext $entTenant)
+        $rec = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $cur = Get-SkuMonthlyPrice $held
+        $rescue = Get-SkuMonthlyPrice 'Office_365_E1_(no_Teams)'
+        $comp = (Get-SkuMonthlyPrice 'AAD_PREMIUM') + (Get-SkuMonthlyPrice 'ATP_ENTERPRISE')
+        $rec.Savings | Should -Be ([math]::Round(($cur - $rescue - $comp) * 12, 2))
+        $rec.Savings | Should -BeLessThan ([math]::Round(($cur - $rescue) * 12, 2)) `
+            -Because 'the un-netted figure is exactly the overstatement this fix removes'
+        ([math]::Round(($cur - $rescue) * 12, 2) - $rec.Savings) | Should -Be ([math]::Round($comp * 12, 2))
+        $rec.Text | Should -Match 'compliance add-ons'
+    }
+
+    It 'ORDERING: the held spelling still wins over its family when it HAS a row (never canonicalise first)' {
+        # The fallback must fire ONLY on a missing row. Spellings that share a canonical base
+        # do not all share its capabilities -- M365EDU_A3_FACULTY aliases to SPE_E3 and carries
+        # AAD_PREMIUM WITHOUT ATP_ENTERPRISE -- so canonicalising FIRST would net a leg the held
+        # suite never bundled, understating the saving and claiming a bundle the customer has
+        # not got. Neither EDU spelling is priced, so the real catalogue cannot express this on
+        # the money path; the fixture below gives the priced alias-only spelling a row of its
+        # OWN that deliberately disagrees with its family, on a LOCAL copy of SuiteIncludes so
+        # no other test is affected. Mutation-verified: an ENTERPRISEPACK-based version of this
+        # test did NOT discriminate (its canonical base is itself, so both orderings agree).
+        $held = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
+        $sdCopy = @{}
+        foreach ($k in $script:minimalSkuData.Keys) { $sdCopy[$k] = $script:minimalSkuData[$k] }
+        $siCopy = @{}
+        foreach ($k in $script:minimalSkuData.SuiteIncludes.Keys) { $siCopy[$k] = $script:minimalSkuData.SuiteIncludes[$k] }
+        # Own row: Entra P1 yes, MDO P1 no -- the exact shape the EDU A3 spellings have.
+        $siCopy[$held] = @('EXCHANGE_S_ENTERPRISE', 'AAD_PREMIUM')
+        $sdCopy.SuiteIncludes = $siCopy
+        @($script:minimalSkuData.SuiteIncludes['SPE_E5']) | Should -Contain 'ATP_ENTERPRISE' `
+            -Because 'non-vacuity: the family row must disagree with the held row, or the orderings coincide'
+
+        $ctx = New-D2RescueCtx -Sku $held
+        $entTenant = New-TestTenantContext; $entTenant.TenantFamily = 'Enterprise'; $entTenant.SkuData = $sdCopy
+        $results = @(Invoke-Scenarios -Scenarios @($script:d2b102s080) -Context $ctx -TenantContext $entTenant)
+        $rec = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $cur = Get-SkuMonthlyPrice $held
+        $rescue = Get-SkuMonthlyPrice 'Office_365_E1_(no_Teams)'
+        $caOnly = Get-SkuMonthlyPrice 'AAD_PREMIUM'
+        $bothLegs = $caOnly + (Get-SkuMonthlyPrice 'ATP_ENTERPRISE')
+        $caOnly | Should -Not -Be $bothLegs -Because 'non-vacuity: the two orderings must produce different money'
+        $rec.Savings | Should -Be ([math]::Round(($cur - $rescue - $caOnly) * 12, 2)) `
+            -Because 'the HELD row says no MDO P1 -- resolving the family first would net it anyway'
+        $rec.Savings | Should -Not -Be ([math]::Round(($cur - $rescue - $bothLegs) * 12, 2))
+    }
+}
+
+# ============================================================
+# BF-102 (a) -- the two unmeasured-signal halves, each following the remedy the repo has
+# already settled for that signal. NEITHER routes the card to Savings = 0: the tracker's
+# prescribed "Review and Savings=0" was REFUTED by the verification pass because it
+# contradicts 255, 256 and 260.
+#
+#   CA fetch failure -> HEDGE IN TEXT, KEEP THE MONEY (200 states it, 260's BF-038 is the
+#     reference implementation, 255:345 / 256:509 carry the sentence verbatim).
+#   MDO policy collection failure -> NET IT AS A PRECAUTION AND STATE THE BASIS (owner
+#     decision, Bruno 2026-08-17, 256:501-543).
+#
+# MdoCoverageChecked is a DIFFERENT signal from Test-ExoDataVerified: EXO can connect and
+# the mailbox sweep populate while the policy fetch fails, so the existing EXO zeroing
+# never engages and the figure is overstated by the whole MDO P1 replacement cost.
+# ============================================================
+Describe 'BF-102 (a) -- unmeasured CA and MDO signals in 050 and 080' {
+    BeforeAll {
+        $script:d2b102aS050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $script:d2b102aS080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+
+        function script:New-D2E1RightSizeCtx {
+            # 050's CPC/E1 right-size path: zero workload activity but a recent sign-in.
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
+            $ctx.LastSignIn = '2025-03-01'; $ctx.DaysSinceSignIn = 5
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.AnnualCost = 476.04; $ctx.MonthlyCost = [math]::Round(476.04 / 12, 2)
+            $ctx.MailboxSizeMB = 500
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            return $ctx
+        }
+    }
+
+    It '050: a failed CA collection keeps the money and discloses the gap' {
+        $ctx = New-D2E1RightSizeCtx
+        $baseTenant = New-TestTenantContext
+        $baseResults = @(Invoke-Scenarios -Scenarios @($script:d2b102aS050) -Context $ctx -TenantContext $baseTenant)
+        $baseRec = @($baseResults | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+        $baseRec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the fixture must reach the right-size path'
+
+        $caTenant = New-TestTenantContext; $caTenant.CaDataLoaded = $false
+        $caResults = @(Invoke-Scenarios -Scenarios @($script:d2b102aS050) -Context $ctx -TenantContext $caTenant)
+        $caRec = @($caResults | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+        $caRec | Should -Not -BeNullOrEmpty
+        $caRec.Savings | Should -Be $baseRec.Savings -Because 'the ENTRA-FETCH convention keeps the money -- zeroing here would contradict 255/256/260'
+        $caRec.Text | Should -Match 'Conditional Access policies could not be collected this run, so CA dependency could not be checked\.'
+        $baseRec.Text | Should -Not -Match 'could not be collected this run' -Because 'the default fixture must stay byte-identical'
+    }
+
+    It '050: a failed MDO policy collection nets the replacement cost as a precaution and says so' {
+        $ctx = New-D2E1RightSizeCtx
+        $baseTenant = New-TestTenantContext
+        $baseRec = @(@(Invoke-Scenarios -Scenarios @($script:d2b102aS050) -Context $ctx -TenantContext $baseTenant) |
+            Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+
+        $mdoTenant = New-TestTenantContext; $mdoTenant.MdoCoverageChecked = $false
+        $mdoRec = @(@(Invoke-Scenarios -Scenarios @($script:d2b102aS050) -Context $ctx -TenantContext $mdoTenant) |
+            Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+        $mdoRec | Should -Not -BeNullOrEmpty
+        $mdo = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
+        $mdo | Should -BeGreaterThan 0 -Because 'non-vacuity: an unpriced row would net nothing'
+        $mdoRec.Savings | Should -Be ([math]::Round($baseRec.Savings - ($mdo * 12), 2))
+        $mdoRec.Text | Should -Match 'netted out as a precaution rather than on confirmed coverage'
+        $mdoRec.Text | Should -Not -Match '0 MDO polic' -Because 'a precautionary netting has no measured coverage to count'
+    }
+
+    It '080 RESCUE: a failed CA collection keeps the money and discloses the gap' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.HasAnyActivity = $true
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+        $ctx.HasArchiveMailbox = $true; $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.CaPolicies = 'Require MFA'; $ctx.MdoCoverageNonBuiltIn = $true
+        [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM'); [void]$ctx.EffectiveSkuSet.Add('ATP_ENTERPRISE')
+
+        $entTenant = New-TestTenantContext; $entTenant.TenantFamily = 'Enterprise'
+        $baseRec = @(@(Invoke-Scenarios -Scenarios @($script:d2b102aS080) -Context $ctx -TenantContext $entTenant) |
+            Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' })[0]
+        $baseRec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the fixture must reach the RESCUE branch'
+
+        $caTenant = New-TestTenantContext; $caTenant.TenantFamily = 'Enterprise'; $caTenant.CaDataLoaded = $false
+        $caRec = @(@(Invoke-Scenarios -Scenarios @($script:d2b102aS080) -Context $ctx -TenantContext $caTenant) |
+            Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' })[0]
+        $caRec | Should -Not -BeNullOrEmpty
+        $caRec.Savings | Should -Be $baseRec.Savings
+        $caRec.Text | Should -Match 'Conditional Access policies could not be collected this run, so CA dependency could not be checked\.'
+        $baseRec.Text | Should -Not -Match 'could not be collected this run'
+    }
+
+    It '080 RESCUE: a failed MDO policy collection nets the replacement cost as a precaution and says so' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.HasAnyActivity = $true
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+        $ctx.HasArchiveMailbox = $true; $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.CaPolicies = ''; $ctx.MdoCoverageNonBuiltIn = $false   # MDO reads false BECAUSE the fetch failed
+
+        $entTenant = New-TestTenantContext; $entTenant.TenantFamily = 'Enterprise'
+        $baseRec = @(@(Invoke-Scenarios -Scenarios @($script:d2b102aS080) -Context $ctx -TenantContext $entTenant) |
+            Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' })[0]
+        $baseRec | Should -Not -BeNullOrEmpty
+        $baseRec.Text | Should -Not -Match 'precaution' -Because 'the default fixture must stay byte-identical'
+
+        $mdoTenant = New-TestTenantContext; $mdoTenant.TenantFamily = 'Enterprise'; $mdoTenant.MdoCoverageChecked = $false
+        $mdoRec = @(@(Invoke-Scenarios -Scenarios @($script:d2b102aS080) -Context $ctx -TenantContext $mdoTenant) |
+            Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' })[0]
+        $mdoRec | Should -Not -BeNullOrEmpty
+        $mdo = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
+        $mdoRec.Savings | Should -Be ([math]::Round($baseRec.Savings - ($mdo * 12), 2))
+        $mdoRec.Text | Should -Match 'netted out as a precaution rather than on confirmed coverage'
     }
 }

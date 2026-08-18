@@ -269,8 +269,17 @@
             $rec.Confidence = if ($hold030Pattern.Demote) { 'Review' } else { 'Medium' }
             $rec.Tier       = 1
             $results.Add($rec)
-        } elseif ($ctx.EmailSend -gt 0 -or $ctx.EmailReceive -gt 0 -or $ctx.TeamsTotal -gt 0 -or $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0 -or
+        } elseif ($ctx.EmailSend -gt 0 -or $ctx.EmailReceive -gt 0 -or [int]$ctx.EmailRead -gt 0 -or $ctx.TeamsTotal -gt 0 -or $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0 -or
                  $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or $hasHumanTeamsSignal -or $hasTeamsClientUse030) {
+            # BF-073: EmailRead is added on the same reasoning, and ONLY here. It is a separate
+            # field from EmailTotal's Send + Receive sum (UserContext.psm1:177 vs :178), so an
+            # account whose mailbox is demonstrably being opened -- but which neither sent nor
+            # received in the window -- fell through to the else branch's "genuinely never signed
+            # in" claim at Tier 1 / full AnnualCost / High. The receive-only shape gate above
+            # deliberately does NOT read it: that gate decides whether this is a delegate-served
+            # endpoint, and such a mailbox is read BY DESIGN, so a read there is evidence FOR the
+            # conversion rather than against it (a real reference-run account reads 1,972 of its
+            # 1,982 received messages and is a correct SHARED_MBX_CANDIDATE).
             # BF-110: $hasTeamsClientUse030 is added for the same reason $hasHumanTeamsSignal
             # was -- without it, an account whose only signal is a Teams client fell through to
             # the final else branch, which asserts "genuinely never signed in" and books the
@@ -296,7 +305,15 @@
             # qualified purely on workload counters (the real-tenant sample this was caught
             # on: 9 emails sent, 248 received, Teams/OneDrive/SharePoint all 0) rendered a
             # literal empty "()" here instead of naming what was actually observed.
-            if ($ctx.EmailSend -gt 0 -or $ctx.EmailReceive -gt 0) { [void]$activityDetails.Add("email activity") }
+            if ($ctx.EmailSend -gt 0 -or $ctx.EmailReceive -gt 0) {
+                [void]$activityDetails.Add("email activity")
+            } elseif ([int]$ctx.EmailRead -gt 0) {
+                # BF-073: an account admitted by the read term alone has nothing to say in this
+                # list otherwise, and an empty list renders a literal "()" (the RC7 ordinal-17
+                # defect this list was rebuilt to fix). elseif, not a second entry: when mail was
+                # also sent or received, "email activity" already covers the reads.
+                [void]$activityDetails.Add("mailbox read activity")
+            }
             if ($ctx.TeamsTotal -gt 0) { [void]$activityDetails.Add("Teams activity") }
             if ($ctx.ODTotal -gt 0) { [void]$activityDetails.Add("OneDrive activity") }
             if ($ctx.SPTotal -gt 0) { [void]$activityDetails.Add("SharePoint activity") }
@@ -336,8 +353,10 @@
             # (UserContext.psm1's HasAnyActivity sums EmailTotal/TeamsTotal/ODTotal/SPTotal/
             # Uses*/TeamsUses*). $hasHumanTeamsSignal itself is true via TeamsCalls or
             # TeamsPrivateMsg only when TeamsTotal>0 (both are TeamsTotal summands), which
-            # also forces HasAnyActivity=true. The ONLY way to reach this branch with
-            # HasAnyActivity still false is TeamsMeetingsOrganized>0 alone (deliberately NOT
+            # also forces HasAnyActivity=true. The ways to reach this branch with
+            # HasAnyActivity still false are all signals HasAnyActivity structurally cannot see:
+            # BF-073's EmailRead (a separate field from EmailTotal's Send+Receive sum), BF-110's
+            # Teams platform STRING with no matching boolean, and TeamsMeetingsOrganized>0 alone (deliberately NOT
             # a TeamsTotal summand) -- and that is exactly the case the old
             # "-not HasAnyActivity" guard let through: $activityStr above would already be
             # naming "organized Teams meetings" as the detected activity, so "no M365

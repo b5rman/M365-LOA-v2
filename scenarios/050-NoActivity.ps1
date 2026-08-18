@@ -68,17 +68,34 @@
         # this way; this file had no such check anywhere.
         $hasHumanTeams050 = Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized
 
+        # BF-073: EmailRead is a SEPARATE UserContext field (UserContext.psm1:177), not one of
+        # EmailTotal's summands (:178 = Send + Receive), so ctx.HasAnyActivity never sees it.
+        # This gate decides whether the account shows NO workload activity at all, and every
+        # branch on its else-side asserts exactly that in prose while booking Tier-1 money --
+        # a mailbox somebody is OPENING falsifies the claim. Same class as the gates 275:39 and
+        # 265:31 already carry. Deliberately NOT added to the shared-mailbox-shape gates in
+        # 030/040: a delegate-served mailbox is READ by design, so a read there is evidence FOR
+        # the conversion, not against it (the split is what BF-073 turns on).
+        # KEEP IN LOCKSTEP WITH 170:228 -- that branch's activity conjunct is written as this
+        # gate's literal complement and the disjointness is test-pinned in both directions.
+        $hasMailReads050 = [int]$ctx.EmailRead -gt 0
+
         # Check for any workload activity
-        if ($ctx.HasAnyActivity -or $hasHumanTeams050) {
+        if ($ctx.HasAnyActivity -or $hasHumanTeams050 -or $hasMailReads050) {
             # -- Passive OneDrive Sync detection ("Ghost in the Machine") --
             # Sync client on abandoned device syncs in background - user looks "active" but isn't
             # BF-048: the human-Teams exclusion is load-bearing HERE too, not only on the gate
             # above. TeamsTotal excludes organized meetings, so without it a meeting organizer
             # who also has a syncing OneDrive would satisfy every clause and be reported as an
             # abandoned device -- swapping one false claim for another.
+            # BF-073: the mail-read exclusion is load-bearing here for the same reason. This
+            # branch claims the device is ABANDONED and books full AnnualCost at Tier 1; opening
+            # mail is a human action, so a reader with a syncing OneDrive would otherwise satisfy
+            # every clause. 170:287's sibling wording predicate already reads EmailRead on
+            # exactly this reasoning ("reading mail is measured human activity").
             $isPassiveSyncOnly = ($ctx.ODSynced -gt 0 -and $ctx.ODViewed -eq 0 -and $ctx.ODShared -eq 0 -and
                 $ctx.EmailTotal -eq 0 -and $ctx.TeamsTotal -eq 0 -and $ctx.SPViewed -eq 0 -and
-                -not $hasHumanTeams050 -and
+                -not $hasHumanTeams050 -and -not $hasMailReads050 -and
                 -not $ctx.UsesDesktop -and -not $ctx.UsesWeb -and -not $ctx.UsesMobile)
             if ($isPassiveSyncOnly -and $ctx.AnnualCost -gt 0 -and $ctx.ActiveUser) {
                 # BF-006: the flat-removal branch below already calls Get-HoldDisclosure --
@@ -337,7 +354,19 @@
                     $compAddon = [decimal]0
                     $noActCompNote = ""
                     $needsP1 = ($ctx.CaPolicies -ne '')
-                    $needsMdo = $ctx.MdoCoverageNonBuiltIn
+                    # BF-102 (a), MDO half: ctx.MdoCoverageNonBuiltIn is EXO-sourced and reads
+                    # false for EVERY user when the MDO POLICY collection failed -- a DIFFERENT
+                    # signal from Test-ExoDataVerified, which answers only whether MAILBOX data
+                    # loaded. EXO can connect and the mailbox sweep populate (so $exoDataVerified050
+                    # is true and this branch books its savings) while the policy fetch failed,
+                    # leaving the MDO leg silently un-netted and the figure overstated by the whole
+                    # MDO P1 replacement cost. Owner decision (Bruno, 2026-08-17; 256:501-543 is the
+                    # reference): net it as a PRECAUTION and state the basis -- do not route the
+                    # card to Savings 0. Default $true keeps every existing fixture byte-identical
+                    # (020:195's back-compat gate).
+                    $mdoChecked050 = if ($tenant -and $tenant.ContainsKey('MdoCoverageChecked')) { [bool]$tenant.MdoCoverageChecked } else { $true }
+                    $needsMdoMeasured = [bool]$ctx.MdoCoverageNonBuiltIn
+                    $needsMdo = $needsMdoMeasured -or -not $mdoChecked050
                     if ($needsP1) { $compAddon += Get-SkuMonthlyPrice "AAD_PREMIUM" }
                     if ($needsMdo) { $compAddon += Get-SkuMonthlyPrice "ATP_ENTERPRISE" }
                     if ($compAddon -gt 0) {
@@ -346,15 +375,44 @@
                         # Microsoft's free automatic preset and creates no licensing dependency,
                         # so counting it overstated the MDO policy figure on this card. ';\s*' +
                         # Trim because the coverage string is joined with "; ". Gated on
-                        # $needsMdo (= MdoCoverageNonBuiltIn), so the count cannot reach 0 here.
-                        $mdoCount = if ($needsMdo) { @($ctx.MdoPolicyCoverage -split ';\s*' | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne 'BuiltInProtection' -and $_ -ne 'Built-in Protection' }).Count } else { 0 }
+                        # $needsMdoMeasured, NOT on $needsMdo: a precautionary netting has no
+                        # measured coverage behind it, and a card that printed "covered by 0 MDO
+                        # policies" while asserting a dependency is the exact false-confirmation
+                        # class this codebase bans (Get-MdoDependencyFinding's own rule).
+                        $mdoCount = if ($needsMdoMeasured) { @($ctx.MdoPolicyCoverage -split ';\s*' | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne 'BuiltInProtection' -and $_ -ne 'Built-in Protection' }).Count } else { 0 }
                         $compParts = @()
                         if ($needsP1) { $compParts += "$caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' })" }
-                        if ($needsMdo) { $compParts += "$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })" }
+                        if ($needsMdoMeasured) { $compParts += "$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })" }
                         $p1PriceNote = if ($needsP1) { "Entra ID P1 ($([char]0x20AC)$((Get-SkuMonthlyPrice 'AAD_PREMIUM').ToString('N2'))/mo)" } else { "" }
                         $mdoPriceNote = if ($needsMdo) { "MDO P1 ($([char]0x20AC)$((Get-SkuMonthlyPrice 'ATP_ENTERPRISE').ToString('N2'))/mo)" } else { "" }
                         $addonPrices = @($p1PriceNote, $mdoPriceNote | Where-Object { $_ }) -join ' and '
-                        $noActCompNote = " Note: user is covered by $($compParts -join ' and ') - $addonPrices add-ons are required for compliance."
+                        # The "covered by" clause states MEASURED coverage, so it is dropped
+                        # entirely when the only leg netted is the precautionary one -- otherwise
+                        # the sentence would open with an empty list.
+                        $noActCompNote = if ($compParts.Count -gt 0) {
+                            " Note: user is covered by $($compParts -join ' and ') - $addonPrices add-ons are required for compliance."
+                        } else {
+                            " Note: $addonPrices add-on cost has been netted out of the savings figure below."
+                        }
+                    }
+                    # Derived from the amount ACTUALLY netted, never from the branch alone (256's
+                    # rule): an unpriced ATP_ENTERPRISE row would add nothing, and narrating a
+                    # precaution that moved no money is the same class of false statement.
+                    if ($needsMdo -and -not $needsMdoMeasured -and (Get-SkuMonthlyPrice 'ATP_ENTERPRISE') -gt 0) {
+                        $noActCompNote += " Defender for Office 365 policy coverage could not be evaluated this run, so the MDO P1 replacement cost has been netted out as a precaution rather than on confirmed coverage."
+                    }
+                    # BF-102 (a), CA half: a failed Entra CA fetch empties ctx.CaPolicies for
+                    # EVERY user, so the CA leg skips silently and the note it would have produced
+                    # never renders. ENTRA-FETCH convention, NOT the EXO one: HEDGE IN TEXT, KEEP
+                    # THE MONEY (200-EntraP2Downgrade states it; 260's BF-038 is the reference
+                    # implementation; 255:345 and 256:509 carry this sentence verbatim). A failed
+                    # CA fetch is a one-run hiccup on a signal re-checked every run, so zeroing
+                    # here would contradict 255/256/260. Outside the $compAddon guard by design --
+                    # the point is that the netting did not happen. Capitalised: both dashboards
+                    # split prose into bullets on (?<=[.!?])\s+(?=[A-Z0-9]).
+                    $caLoaded050 = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
+                    if (-not $caLoaded050) {
+                        $noActCompNote += " Conditional Access policies could not be collected this run, so CA dependency could not be checked."
                     }
                     # Price guard (R9): an unpriced target computes the delta against 0 and
                     # books the whole stack. Zeroing it routes to the no-figure "may warrant
