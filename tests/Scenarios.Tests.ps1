@@ -9469,6 +9469,9 @@ Describe 'Scenario evaluation -- 170-StorageWarnings' {
             $ctx = New-BaseUserContext
             $ctx.MailboxSizeMB = 15000
             $ctx.ODSynced = 5; $ctx.ODViewed = 0; $ctx.ODShared = 0; $ctx.ODTotal = 5
+            # Stated, not inherited: EmailRead is load-bearing for the sync-only predicate,
+            # so this fixture must show that it really is zero here.
+            $ctx.EmailRead = 0
             $ctx.HasAnyActivity = $true
             $results = Invoke-Scenarios -Scenarios @($script:scenario170) -Context $ctx -TenantContext $script:tenant
             $rec = @($results | Where-Object { $_.Tag -eq 'STORAGE_WARNING' })
@@ -9516,6 +9519,24 @@ Describe 'Scenario evaluation -- 170-StorageWarnings' {
             $ctx.MailboxSizeMB = 15000
             $ctx.ODSynced = 5; $ctx.ODViewed = 0; $ctx.ODShared = 0; $ctx.ODTotal = 5
             $ctx.TeamsUsesWeb = $true
+            $ctx.HasAnyActivity = $true
+            $results = Invoke-Scenarios -Scenarios @($script:scenario170) -Context $ctx -TenantContext $script:tenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'STORAGE_WARNING' })
+            $rec.Count | Should -Be 1
+            $rec[0].Text | Should -Match 'The account is in use'
+            $rec[0].Text | Should -Not -Match 'sync traffic'
+        }
+
+        It 'Keeps the standard in-use wording when the mailbox was READ alongside the sync traffic' {
+            # EmailRead is a SEPARATE UserContext field, not one of EmailTotal's summands
+            # (UserContext.psm1:177 vs :178), so the gated EmailSend+EmailReceive count reads 0
+            # for someone who only READS mail. Reading mail is measured human activity, so
+            # "the only measured activity is OneDrive sync traffic" would be a false claim.
+            $ctx = New-BaseUserContext
+            $ctx.MailboxSizeMB = 15000
+            $ctx.ODSynced = 5; $ctx.ODViewed = 0; $ctx.ODShared = 0; $ctx.ODTotal = 5
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 0; $ctx.EmailTotal = 0
+            $ctx.EmailRead = 14
             $ctx.HasAnyActivity = $true
             $results = Invoke-Scenarios -Scenarios @($script:scenario170) -Context $ctx -TenantContext $script:tenant
             $rec = @($results | Where-Object { $_.Tag -eq 'STORAGE_WARNING' })

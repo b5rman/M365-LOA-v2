@@ -216,9 +216,10 @@
         #
         # Confidence is 'Review', deliberately diverging from this scenario's High default: every
         # branch above states a measured fact against a published quota, while this one is an
-        # advisory read of a usage pattern. Tier is set EXPLICITLY to 2 (not left to the scenario
-        # default) because Tier 1 would trip OutputWriter's full-AnnualCost override and book the
-        # whole licence against a Savings=0 hygiene card.
+        # advisory read of a usage pattern. Tier 2 is STATED rather than inherited: the scenario
+        # default is already 2 (170:4), so this is defensive explicitness, not a correction of it
+        # -- it stops a future branch edit drifting to Tier 1, which WOULD trip OutputWriter's
+        # full-AnnualCost override and book the whole licence against a Savings=0 hygiene card.
         $bf056HumanTeams = Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized
         $bf056BigData    = ($null -ne $mbSizeMB    -and $mbSizeMB    -gt 10240) -or
                            ($null -ne $odStorageMB -and $odStorageMB -gt 51200)
@@ -267,15 +268,24 @@
             # AND a non-null ActiveUser row -- so this branch can and does see the shape.
             # When the evidence reduces to sync traffic alone, the card must name the signal
             # instead of asserting a human.
-            # STRICTER than 050's own $isPassiveSyncOnly in three deliberate ways, because
+            # STRICTER than 050's own $isPassiveSyncOnly in four deliberate ways, because
             # here the flag decides whether to make a positive claim rather than whether to
             # reclaim: SPTotal (not SPViewed alone -- an SP share or page edit is human
-            # evidence too), the TeamsUses* client booleans, and TeamsPlatStr (BF-060: a
+            # evidence too), the TeamsUses* client booleans, TeamsPlatStr (BF-060: a
             # ChromeOS Teams client sets the platform STRING and no boolean, and someone
-            # opening Teams anywhere IS the person this sentence is about). Any one of those
-            # keeps the standard wording.
+            # opening Teams anywhere IS the person this sentence is about), and EmailRead --
+            # reading mail is measured human activity, and it is a SEPARATE field, not one of
+            # EmailTotal's summands (UserContext.psm1:177 vs :178), so $bf056EmailCount alone
+            # would miss a reader whose sync client is also running. Any one keeps the
+            # standard wording.
+            # SCOPE: this flag selects WORDING inside a card that has already decided to fire.
+            # It is 170-local and touches neither the activity conjunct nor the Low bars, so
+            # reading EmailRead here creates NO lockstep obligation with 050:72 -- the BF-073
+            # question of whether EmailRead belongs in the ACTIVITY GATE is untouched and still
+            # has to widen both sites together if it is ever answered yes.
             $bf056SyncOnly = ([int]$ctx.ODSynced -gt 0 -and [int]$ctx.ODViewed -eq 0 -and [int]$ctx.ODShared -eq 0 -and
-                              $bf056EmailCount -eq 0 -and [int]$ctx.TeamsTotal -eq 0 -and [int]$ctx.SPTotal -eq 0 -and
+                              $bf056EmailCount -eq 0 -and [int]$ctx.EmailRead -eq 0 -and
+                              [int]$ctx.TeamsTotal -eq 0 -and [int]$ctx.SPTotal -eq 0 -and
                               -not $bf056HumanTeams -and
                               -not $ctx.UsesDesktop -and -not $ctx.UsesWeb -and -not $ctx.UsesMobile -and
                               -not $ctx.TeamsUsesDesktop -and -not $ctx.TeamsUsesWeb -and -not $ctx.TeamsUsesMobile -and
