@@ -97,12 +97,57 @@
             if ($ctx.TeamsCalls -gt 0 -or $ctx.TeamsMeetingsOrganized -gt 0) { return $null }
         }
 
+        # BF-082 (same-seat class a): 020-SharedMailbox prices the WHOLE account -- its
+        # netted MDO-in-scope branch books (AnnualCost - MDO P1) on the very E5 suite this
+        # no-Audio-Conferencing swap right-sizes -- so both being Tier 2 makes OutputWriter
+        # SUM a swap delta on top of a figure that already removed the licence.
+        # SAVINGS-AWARE: SHARED_MAILBOX_HOLD / SHARED_MAILBOX_RETAIN are separate,
+        # always-Savings=0 keys; a mailbox whose licence must be retained still has a live
+        # Audio Conferencing question. Tag-keyed by necessity (020 stamps no FlaggedSkus).
+        #
+        # Its NON_HUMAN_PREMIUM sibling below deliberately stays PRESENCE-based, diverging
+        # from the tracker's "make both savings-aware" note: that one is a class-c
+        # advice-void case, not a double-count one. 025 fires only for a shared mailbox /
+        # room / equipment account, and Audio Conferencing dial-in is a capability such an
+        # account cannot use in the first place, so the finding is void at any savings level
+        # -- exactly as 060's Test-DisabledForRemoval guard is presence-based because 010
+        # implies the account is disabled at any savings level (PR #151 precedent).
+        if ($priorResults.ContainsKey('SHARED_MAILBOX') -and
+            (@($priorResults['SHARED_MAILBOX'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+
         # Suppress when contradictory scenarios already fired (mirrors 180-E5VoiceShelfware --
         # TEAMS_UNBUNDLING swaps to a Teams-less E5 variant, NON_HUMAN_PREMIUM targets a
         # non-suite mailbox license; both are mutually exclusive SKU-swap targets for the
         # same license as the Audio Conferencing no-PSTN swap below).
         if ($priorResults.ContainsKey('NON_HUMAN_PREMIUM')) { return $null }
         if ($priorResults.ContainsKey('TEAMS_UNBUNDLING')) { return $null }
+
+        # BF-104: 185-BundleConsolidation (Priority 185, runs first) proposes replacing this
+        # user's Office 365 E5 with a unified Microsoft 365 E5 bundle, while this scenario
+        # proposes swapping the same E5 for its no-Audio-Conferencing twin. One seat, two
+        # different destination SKUs, two cards that read as contradictory advice.
+        #
+        # TEXT COHERENCE ONLY -- this moves no money, and saying so is the point. 185's E5
+        # branch selects ENTERPRISEPREMIUM for exactly this population, and
+        # M365SkuPricing.csv prices ENTERPRISEPREMIUM and its ENTERPRISEPREMIUM_NOPSTNCONF
+        # twin identically at 43.49, so this scenario's own delta is 0 there and it emits the
+        # informational Savings=0 variant. The guard exists so the customer is not handed two
+        # incompatible suite swaps for one licence, not to protect euros.
+        #
+        # SAVINGS-AWARE anyway, matching the SHARED_MAILBOX guard above and the standing
+        # idiom (215:26-28), so a future Savings=0 BUNDLE hedge could never suppress this.
+        #
+        # SKU-PRECISE (cubic PR #165): 185 stamps Metadata.FlaggedSkus naming the three
+        # licences its figure consumes, and a seat can hold this scenario's E5 alongside a
+        # SEPARATE complete E3 trio (Office 365 E3 + EMS + Windows E3) that 185 books first.
+        # A BUNDLE card about that E3 seat says nothing about this E5's Audio Conferencing
+        # entitlement, so match 185's own stamp against the E5 selected at :39 rather than
+        # treating every positive BUNDLE card as covering this licence.
+        $bundleClaimedSkus250 = if ($priorResults.ContainsKey('BUNDLE')) {
+            @($priorResults['BUNDLE'] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+        } else { @() }
+        if ($bundleClaimedSkus250 -contains $userE5) { return $null }
 
         # Suppress if already flagged for Tier 1 removal or E5 Voice already covers this
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or

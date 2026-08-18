@@ -44,6 +44,36 @@
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
 
+        # BF-100 (same-seat class a): 120-ExoRightSizing (Priority 120, runs first) proposes
+        # downgrading this very standalone Exchange licence from Plan 2 to Plan 1, while this
+        # card proposes removing it outright. One licence, two mutually exclusive routes --
+        # and both are Tier 2 whenever this card is not the sole-paid-SKU Tier-1 shape, so
+        # OutputWriter SUMS them. Measured on a standalone EXCHANGEENTERPRISE seat with a
+        # co-held paid SKU: EUR 40.80 (120) + EUR 82.80 (this) = EUR 123.60 booked against an
+        # EUR 82.80 licence.
+        #
+        # SKU-PRECISE since cubic PR #165, which found the hole the earlier tag-keyed form
+        # left: a seat holding standalone Plan 1 AND standalone Plan 2 reaches BOTH scenarios
+        # (EXCHANGESTANDARD has no suiteIncludes entry, so it does not trip 120's
+        # "no suite bundling Exchange" gate, and Plan 2 is excluded from this scenario's own
+        # $hasSuiteWithExo test for the same reason), and with Plan 1 first in SkuList this
+        # card is about the Plan 1 while 120's is about the Plan 2 -- two different licences.
+        # 120 now stamps the Plan 2 spelling(s) it priced (120:74), so the claim is tested
+        # against the SKU selected above rather than assumed to cover it.
+        #
+        # SAVINGS-AWARE per cross-cutting rule 1: 120's data-absent EXO PLAN 2 REVIEW branch
+        # and its EXO-unverified branch both book 0 and claim nothing, so the removal question
+        # stays live for those seats.
+        #
+        # Direction: this defers to the SMALLER figure, which is the single-claimant
+        # convention's under-commit direction and is also forced by priority order (120 runs
+        # first and cannot see a finding this scenario has not produced yet).
+        $exoRightsizeClaimedSkus275 = if ($priorResults.ContainsKey('EXO_RIGHTSIZE')) {
+            @($priorResults['EXO_RIGHTSIZE'] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+        } else { @() }
+        if ($exoRightsizeClaimedSkus275 -contains $userExo) { return $null }
+
         # Defer to 070-DuplicateDetection when it already claimed this user's standalone EXO SKU
         # via its single-claimant Metadata.FlaggedSkus mechanism (mirrors 205-ExchangeKiosk's
         # deference check) -- prevents the same SKU being double-counted as both DUPLICATE
@@ -138,6 +168,13 @@
         # -- 091:76's idiom, and the same convention $savingsLine above already follows.
         $exoPriceParen = if ($exoPrice -gt 0) { " ($eur$($exoPrice.ToString('N2'))/mo)" } else { "" }
         $rec = [Recommendation]::new()
+        # Single-claimant metadata (cubic PR #165): this scenario prices the FIRST standalone
+        # Exchange plan in SkuList order, so a seat holding both Plan 1 and Plan 2 gets a card
+        # about one of them only. Name it, so 278-BundleOpportunity's Plan 1 consolidation can
+        # test the SKU rather than the bare EXO_SHELFWARE tag. Stamped on the single rec exit
+        # -- the price-guarded and EXO-unverified variants book 0, and every consumer filters
+        # on Savings before trusting a stamp.
+        $rec.Metadata.FlaggedSkus = [string[]]@($userExo)
         $rec.Text = "Standalone $exoName$exoPriceParen with zero email activity (no sends, receives, or reads) in the last $rpDays days. As this is a standalone email license with no other workloads, the license may no longer be needed. $considerSentence Removing the license outright starts Microsoft's 30-day grace period, after which the mailbox content is permanently deleted and cannot be recovered.$policyWarning$otherSkuNote$priceGuardNote$exoUnverifiedNote$archiveNote$savingsLine"
         $rec.Savings = $exoAnnual; $rec.Confidence = $confidence; $rec.Tier = $tier
         return $rec

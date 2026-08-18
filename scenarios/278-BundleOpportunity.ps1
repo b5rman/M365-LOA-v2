@@ -98,7 +98,48 @@
 
         # -- Path 2: Exchange Plan 1 + Apps -> Business Standard --
         $hasExoPlan1 = @($ctx.SkuList | Where-Object { $_ -eq "EXCHANGESTANDARD" }).Count -gt 0
-        if ($hasExoPlan1 -and -not $hasKiosk) {
+
+        # BF-100 (same-seat class a): two earlier scenarios already claim the EXCHANGESTANDARD
+        # licence this path folds into Business Standard -- 275-StandaloneExoShelfware
+        # (EXO_SHELFWARE, removing it outright on zero email activity) and 205-ExchangeKiosk
+        # (EXO_KIOSK, downgrading it to Kiosk). All three are Tier 2, so OutputWriter sums
+        # them; measured on an EXCHANGESTANDARD + OFFICESUBSCRIPTION seat with zero email:
+        # EUR 21.24 (205) + EUR 42.00 (275) + EUR 83.16 (this) = EUR 146.40 booked against an
+        # EUR 175.20 stack, describing three incompatible futures for one mailbox.
+        #
+        # ONE combined check because the remedy is identical either way: whichever of the two
+        # took the licence, this consolidation must not re-book it. They are NOT mutually
+        # exclusive producers -- that was assumed during planning and measured false: 205 has
+        # no email-activity gate, so a zero-email OWA-only Plan 1 holder under 1843 MB fires
+        # BOTH. The -or therefore does real work on both operands, not just one.
+        #
+        # Path 1 (Kiosk + Apps) deliberately gets no such guard: it requires EXCHANGEDESKLESS,
+        # which 275 does not recognise as a standalone EXO plan (its list is Plan 1/Plan 2
+        # only) and which 205 targets as its downgrade DESTINATION rather than its source.
+        #
+        # SKU-PRECISE since cubic PR #165, which found the hole the earlier tag-keyed form
+        # left: 275 prices the FIRST standalone Exchange plan in SkuList order, so on a seat
+        # holding both Plan 1 and Plan 2 its card can be about the Plan 2 while this path
+        # consolidates the Plan 1 -- a claim on a different licence, and the tag-wide form
+        # deleted this finding for it. Both producers now name their subject licence (275:167,
+        # 205:139), so the claim is matched against EXCHANGESTANDARD, which is the only
+        # licence this path prices.
+        #
+        # Savings-aware per cross-cutting rule 1: 205's unmeasured-email-app branch and 275's
+        # price-guarded branch both book 0, which claims nothing and leaves this consolidation
+        # genuinely available.
+        #
+        # Written as an explicit foreach, not a nested Where-Object: the outer filter would
+        # bind $_ to the tag while the inner one rebinds it to the rec, which is the kind of
+        # $_ shadowing that reads as correct and is one edit away from silently inverting.
+        $exoPlan1Claimed278 = $false
+        foreach ($_exoTag in @('EXO_SHELFWARE', 'EXO_KIOSK')) {
+            if (-not $priorResults.ContainsKey($_exoTag)) { continue }
+            $_exoClaimedSkus = @($priorResults[$_exoTag] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+            if ($_exoClaimedSkus -contains 'EXCHANGESTANDARD') { $exoPlan1Claimed278 = $true }
+        }
+        if ($hasExoPlan1 -and -not $hasKiosk -and -not $exoPlan1Claimed278) {
             $exoP1Price = Get-SkuMonthlyPrice "EXCHANGESTANDARD"
             $appCost = Get-SkuMonthlyPrice $appSku
             $combined = $exoP1Price + $appCost

@@ -108,6 +108,10 @@
             $voiceCtx = if ($voiceCtxParts.Count -gt 0) { " Other Teams activity: $($voiceCtxParts -join ', ')." } else { "" }
             $verifyNote = ""
             $confidence = 'Medium'
+            # BF-085 (twin of 105's second half): the money follows the evidence. The PSTN
+            # log confirmed zero dial-in here, so the delta is bookable.
+            $bookedSavings = $annSavings
+            $savingsClaim = "Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
         } else {
             $voiceCtx = if ($voiceCtxParts.Count -gt 0) {
                 " Other Teams activity: $($voiceCtxParts -join ', ') -- this does not confirm whether Audio Conferencing dial-in was used."
@@ -140,11 +144,19 @@
                 " PSTN call records were not available; this finding is based on the Teams VoIP/video call count as a proxy for Audio Conferencing usage -- verify actual dial-in conferencing usage before switching."
             }
             $confidence = 'Review'
+            # BF-085: this arm's own verify note says the finding rests on a VoIP/video call
+            # count that cannot establish Audio Conferencing dial-in either way, so the swap
+            # delta is not a claim the audit can stand behind -- book nothing and keep the
+            # figure in prose as the conditional it always was (the 215-WindowsLicenseWaste
+            # RC1 / 265-F3ToF1 RC1 wording precedent). Confidence stays Review and the
+            # verify note is untouched.
+            $bookedSavings = [decimal]0
+            $savingsClaim = "A confirmed downgrade would reduce spend by $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
         }
 
         $rec = [Recommendation]::new()
-        $rec.Text = "Has $(Resolve-SkuFriendlyName $e5Sku) ($([char]0x20AC)$($e5Price.ToString('N2'))/mo) but $usageClaim.$voiceCtx The No-PSTN variant ($([char]0x20AC)$($noVoicePrice.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$verifyNote"
-        $rec.Savings = $annSavings; $rec.Confidence = $confidence; $rec.Tier = 2
+        $rec.Text = "Has $(Resolve-SkuFriendlyName $e5Sku) ($([char]0x20AC)$($e5Price.ToString('N2'))/mo) but $usageClaim.$voiceCtx The No-PSTN variant ($([char]0x20AC)$($noVoicePrice.ToString('N2'))/mo) may be worth considering. $savingsClaim$verifyNote"
+        $rec.Savings = $bookedSavings; $rec.Confidence = $confidence; $rec.Tier = 2
         return $rec
     }
 }

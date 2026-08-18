@@ -98,6 +98,34 @@
             if ($fdHasSavings) { return $null }
         }
 
+        # BF-104: 185-BundleConsolidation (Priority 185, runs first) proposes folding this
+        # user's Office 365 suite + EMS + Windows stack into a unified Microsoft 365 bundle;
+        # this scenario proposes replacing the same suite with a standalone Exchange Online
+        # plan. Two different destination SKUs for one seat, both Tier 2, so OutputWriter
+        # SUMS them -- and the two cards give the reader opposite advice about the suite.
+        #
+        # LOAD-BEARING, not belt-and-braces: ENTERPRISEPACK and ENTERPRISEPREMIUM are in
+        # this scenario's own suite gate as well as 185's a-la-carte triggers, and the
+        # interceptors this scenario already leans on do not cover the shape -- 090's
+        # TEAMS_UNBUNDLING needs HasTeamsEntitlement (false whenever the Teams plan is
+        # disabled, the same hole the E5_VOICE defer above exists for) and 080's storage
+        # guard excludes any mailbox over 2 GB.
+        #
+        # SAVINGS-AWARE, mirroring the TEAMS_UNBUNDLING/AUDIO_CONF_SHELFWARE idioms above.
+        #
+        # SKU-PRECISE, and therefore EVALUATED BELOW rather than here (cubic PR #165): 185
+        # stamps Metadata.FlaggedSkus naming the three licences its figure consumes, and this
+        # scenario's own suite pick is a per-seat decision made further down. A seat holding
+        # two qualifying suites -- one folded into a bundle by 185, one still on this
+        # scenario's standalone-Exchange path -- must keep the second finding. The claimed
+        # set is collected here, where the sibling tag guards live; the test that uses it sits
+        # immediately after $userSuite is resolved, since there is nothing to compare against
+        # until then.
+        $bundleClaimedSkus256 = if ($priorResults.ContainsKey('BUNDLE')) {
+            @($priorResults['BUNDLE'] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+        } else { @() }
+
         # Suite gate -- E1/E3/E5/Business Basic/Standard/Premium families. F-series
         # deliberately excluded (already has its own cheaper bundled Exchange Kiosk tier).
         # Lists copied verbatim 2026-07-05 from modules/Helpers.psm1 $e3Suites/
@@ -235,6 +263,11 @@
             Select-Object -First 1
         if (-not $userSuite) { $userSuite = $suiteCandidates | Select-Object -First 1 }
         if (-not $userSuite) { return $null }
+        # BF-104 (see the $bundleClaimedSkus256 collection block above for the full rationale):
+        # defer only when 185 booked a bundle consolidation for THE SUITE THIS SCENARIO PRICED.
+        # Placed here because the pick is what the claim has to be compared against -- the
+        # earlier, tag-wide form deleted this card for a seat whose OTHER suite 185 claimed.
+        if ($bundleClaimedSkus256 -contains $userSuite) { return $null }
         # BF-107 (cubic P2): the fail-closed fallback above can hand back a PRICED candidate
         # whose bundle composition is unestablishable -- no suiteIncludes row of its own AND
         # none via its canonical. The netting below then finds nothing to net (every

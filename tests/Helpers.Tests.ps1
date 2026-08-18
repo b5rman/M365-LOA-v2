@@ -5393,3 +5393,117 @@ Context 'Console noise: module imports must not print an "unapproved verbs" warn
     }
 }
 }
+
+Describe 'Get-PriorClaimedSkus (BF-101) -- which SKUs on this seat are already spoken for' {
+    BeforeAll {
+        # Deliberately PSCustomObject, not [Recommendation]: this file does not import
+        # Classes.psm1, and the helper is duck-typed on .Savings/.Metadata by design so it can
+        # be fed either a real rec or a scenario test's stub.
+        function script:New-ClaimRec {
+            param([decimal]$Savings, [string[]]$FlaggedSkus, [switch]$NoMetadata, [switch]$NoKey)
+            $meta = if ($NoKey) { @{ SomethingElse = 1 } } else { @{ FlaggedSkus = [string[]]$FlaggedSkus } }
+            [PSCustomObject]@{ Savings = $Savings; Metadata = $(if ($NoMetadata) { $null } else { $meta }) }
+        }
+    }
+
+    It 'Unions the FlaggedSkus of every savings-bearing prior across all tags' {
+        $prior = @{
+            INACTIVE_ADDON = @((New-ClaimRec -Savings 156.00 -FlaggedSkus @('VISIOCLIENT')))
+            DUPLICATE      = @((New-ClaimRec -Savings 88.80 -FlaggedSkus @('TEAMS1', 'POWER_BI_PRO')))
+        }
+        $claimed = Get-PriorClaimedSkus -PriorResults $prior
+        $claimed | Should -HaveCount 3
+        $claimed | Should -Contain 'VISIOCLIENT'
+        $claimed | Should -Contain 'TEAMS1'
+        $claimed | Should -Contain 'POWER_BI_PRO'
+    }
+
+    It 'A Savings=0 stamp is NOT a claim (the 080 FRONTLINE_BLOCKED shape)' {
+        # This is the whole reason the helper exists rather than an inline union. 080 stamps
+        # FlaggedSkus on a blocked card that books nothing; counting it would shrink a
+        # downstream figure because an earlier card said "we could not quantify this".
+        $prior = @{
+            FRONTLINE      = @((New-ClaimRec -Savings 0 -FlaggedSkus @('SPE_E3')))
+            INACTIVE_ADDON = @((New-ClaimRec -Savings 156.00 -FlaggedSkus @('VISIOCLIENT')))
+        }
+        $claimed = Get-PriorClaimedSkus -PriorResults $prior
+        $claimed | Should -Be @('VISIOCLIENT')
+        $claimed | Should -Not -Contain 'SPE_E3'
+    }
+
+    It 'Negative savings are not a claim either' {
+        # Assigned, not @()-wrapped around the call -- see the consumption-contract test below.
+        $prior = @{ X = @((New-ClaimRec -Savings -10 -FlaggedSkus @('SPE_E3'))) }
+        $claimed = Get-PriorClaimedSkus -PriorResults $prior
+        $claimed.Count | Should -Be 0
+    }
+
+    It 'De-duplicates case-insensitively and keeps first-seen order' {
+        $prior = @{ A = @(
+            (New-ClaimRec -Savings 10 -FlaggedSkus @('VISIOCLIENT', 'SPE_E3')),
+            (New-ClaimRec -Savings 10 -FlaggedSkus @('visioclient'))
+        ) }
+        $claimed = Get-PriorClaimedSkus -PriorResults $prior
+        $claimed | Should -HaveCount 2
+        $claimed[0] | Should -Be 'VISIOCLIENT'
+        $claimed[1] | Should -Be 'SPE_E3'
+    }
+
+    It 'A single claimed SKU survives as an array, not an unwrapped string' {
+        # The leading-comma return contract: a caller doing `| Where-Object { $_ -in ... }`
+        # must not be handed a bare string that iterates as one item by accident.
+        $prior = @{ A = @((New-ClaimRec -Savings 10 -FlaggedSkus @('VISIOCLIENT'))) }
+        $claimed = Get-PriorClaimedSkus -PriorResults $prior
+        , $claimed | Should -BeOfType [string[]]
+        $claimed.Count | Should -Be 1
+    }
+
+    It 'CONSUMPTION CONTRACT: assign before filtering -- piping the return value nests it' {
+        # Found the hard way while wiring 125: the leading-comma return protects a 1-element
+        # result from unwrapping to a bare string, but it also means PIPING the call hands the
+        # pipeline ONE object (the whole array). A filter like `| Where-Object { $_ -in $list }`
+        # then compares an ARRAY against the list, which coerces true for a 1-element claim and
+        # false for a 2-element one -- so the netting silently worked on one claim and silently
+        # vanished on two. Same trap the repo documents for Get-TargetStackDisplay. This pins
+        # both halves of the contract so the next caller sees it.
+        $prior = @{ A = @([PSCustomObject]@{ Savings = 10; Metadata = @{ FlaggedSkus = [string[]]@('SPE_E3', 'VISIOCLIENT') } }) }
+
+        # WRONG: piped directly -- the pipeline sees a single array object.
+        @(Get-PriorClaimedSkus -PriorResults $prior | Where-Object { $_ -is [string] }) |
+            Should -HaveCount 0 -Because 'the leading-comma return is not unrolled by a pipeline'
+
+        # RIGHT: assigned first, then filtered.
+        $claimed = Get-PriorClaimedSkus -PriorResults $prior
+        @($claimed | Where-Object { $_ -is [string] }) |
+            Should -HaveCount 2 -Because 'assignment unwraps the protective wrapper'
+    }
+
+    It 'Ignores recs with no Metadata, no FlaggedSkus key, or blank entries' {
+        $prior = @{
+            A = @((New-ClaimRec -Savings 10 -NoMetadata))
+            B = @((New-ClaimRec -Savings 10 -NoKey))
+            C = @((New-ClaimRec -Savings 10 -FlaggedSkus @('', '   ')))
+            D = @($null)
+        }
+        $claimed = Get-PriorClaimedSkus -PriorResults $prior
+        $claimed.Count | Should -Be 0
+    }
+
+    It 'An empty or null prior-results bag returns an empty array, never $null' {
+        # The empty case is where "never $null" earns its keep: a caller doing
+        # `$x.Count` or `foreach ($s in $x)` must not blow up on a seat with no prior claims.
+        $fromEmpty = Get-PriorClaimedSkus -PriorResults @{}
+        $null -eq $fromEmpty | Should -BeFalse
+        $fromEmpty.Count | Should -Be 0
+        , $fromEmpty | Should -BeOfType [string[]]
+
+        $fromNull = Get-PriorClaimedSkus -PriorResults $null
+        $null -eq $fromNull | Should -BeFalse
+        $fromNull.Count | Should -Be 0
+    }
+
+    It 'Is exported from the module (the consumer is a separate scenario file)' {
+        (Get-Command -Module Helpers -Name 'Get-PriorClaimedSkus' -ErrorAction SilentlyContinue) |
+            Should -Not -BeNullOrEmpty
+    }
+}

@@ -52,6 +52,24 @@
             $priorResults.ContainsKey('BACKGROUND_SYNC') -or $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or
             $priorResults.ContainsKey('CALLING_PLAN_SHELFWARE')) { return $null }
 
+        # BF-079 (same-seat class a, twin of 105's own BF-106 guard): 020-SharedMailbox and
+        # 025-NonHumanPremium price the WHOLE account -- 020's netted swap books
+        # (AnnualCost - MDO P1), 025's books (MonthlyCost - EXO Plan 2) * 12 and its
+        # disclosure note even names the other priced SKUs the figure assumes go with it --
+        # so this plan's euros already sit inside their claim. Both are Tier 2, so
+        # OutputWriter SUMS a downgrade delta on top of a whole-account figure that already
+        # removed the plan. Both legs are genuinely reachable: 020 fires for a shared
+        # mailbox, 025 for a room/equipment account holding a premium suite, and either can
+        # hold a calling plan. SAVINGS-AWARE -- a retain-only prior (SHARED_MAILBOX_HOLD /
+        # SHARED_MAILBOX_RETAIN are separate, always-Savings=0 tag keys) claims no euros and
+        # must leave this downgrade live. Tag-keyed rather than SKU-precise by necessity:
+        # neither producer stamps Metadata.FlaggedSkus, and a whole-account claim has no
+        # single SKU to key on.
+        foreach ($claimTag in @('SHARED_MAILBOX', 'NON_HUMAN_PREMIUM')) {
+            if ($priorResults.ContainsKey($claimTag) -and
+                (@($priorResults[$claimTag] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+        }
+
         # Per-user PSTN profile (keyed by UPN). Absent => no PSTN calls at all => that is
         # 105's calling-plan-shelfware territory, not a rightsize; defer.
         $profile = $null

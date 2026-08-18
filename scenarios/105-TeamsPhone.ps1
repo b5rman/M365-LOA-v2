@@ -224,7 +224,16 @@
             $callBasis = 'Teams calls'
         }
 
-        if ($userCallingPlanSkus.Count -gt 0 -and $noPstnCalls -and -not $suppressCallingPlanShelfware) {
+        # BF-106 (same-seat class a): 020-SharedMailbox and 025-NonHumanPremium both price
+        # the WHOLE account -- 020's netted swap books (AnnualCost - MDO P1) and 025 books
+        # (MonthlyCost - EXO Plan 2) * 12 -- so the calling plan's own euros are already
+        # inside their figure. Both scenarios are Tier 2, so OutputWriter SUMS this rec on
+        # top of theirs and the same plan is paid for twice in the savings column. Reuses
+        # the SAVINGS-AWARE variables the MCOEV branch above already computes (:35-38): a
+        # blocked prior (SHARED_MAILBOX_HOLD / SHARED_MAILBOX_RETAIN are separate tag keys,
+        # always Savings=0) claims nothing and must leave this finding live.
+        if ($userCallingPlanSkus.Count -gt 0 -and $noPstnCalls -and -not $suppressCallingPlanShelfware -and
+            -not $sharedMailboxClaimed -and -not $nonHumanPremiumClaimed) {
             # Teams activity context: is the user active in Teams but just not calling?
             $cpCtxParts = [System.Collections.Generic.List[string]]::new()
             if ($ctx.TeamsMeetings -gt 0) { [void]$cpCtxParts.Add("$($ctx.TeamsMeetings) meetings") }
@@ -261,11 +270,21 @@
                     if ($pstnAvailable) {
                         $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) ($([char]0x20AC)$($cpPrice.ToString('N2'))/mo) assigned but 0 $callBasis in $pstnWindowLabel.$cpDrNote$cpCtxNote Annual cost: $([char]0x20AC)$($cpAnnual.ToString('N2'))."
                         $rec.Confidence = 'High'
+                        $rec.Savings = $cpAnnual
                     } else {
                         $rec.Text = "$(Resolve-SkuFriendlyName $cpSku) ($([char]0x20AC)$($cpPrice.ToString('N2'))/mo) assigned but 0 $callBasis in the last $rpDays days.$cpDrNote$cpCtxNote The PSTN call log could not confirm PSTN inactivity for this user this run (unavailable or truncated) -- 0 Teams (VoIP/video) calls is a fallback proxy, not confirmed PSTN inactivity; verify actual calling-plan usage before removing. Annual cost: $([char]0x20AC)$($cpAnnual.ToString('N2'))."
                         $rec.Confidence = 'Review'
+                        # BF-106 (second half): the Savings assignment used to sit outside this
+                        # if/else and booked $cpAnnual on BOTH arms. This arm's own text says
+                        # the PSTN log could not confirm inactivity and asks the reader to
+                        # verify before removing -- booking the full reclaim anyway puts money
+                        # the tool cannot stand behind into the savings column (the same
+                        # unconfirmed-premise rule 215-WindowsLicenseWaste's RC1 fix applied).
+                        # The annual COST stays in the prose above: it is a fact about the
+                        # licence, not a claim about what removing it would recover.
+                        $rec.Savings = [decimal]0
                     }
-                    $rec.Savings = $cpAnnual; $rec.Tier = 2
+                    $rec.Tier = 2
                     # Single-claimant hygiene (2026-07-20 deep review Slice 1, latent-only --
                     # no other scenario reads TEAMS_PHONE/CALLING_PLAN_SHELFWARE via
                     # Test-SkuClaimedByPrior today): name the SKU this per-SKU rec claimed,

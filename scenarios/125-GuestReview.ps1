@@ -99,6 +99,66 @@
             $currentMonthly = [math]::Round($ctx.AnnualCost / 12, 2)
             $savings = [math]::Round($ctx.AnnualCost - $altAnnual, 2)
 
+            # BF-101 (same-seat class a, SUBTRACTION -- not deference): this branch's figure is
+            # the WHOLE account (ctx.AnnualCost) minus the replacement stack, so any earlier
+            # scenario that already booked one of the guest's individual licences is inside
+            # this number too. Measured: a guest on SPE_E3 + VISIOCLIENT (EUR 632.04/yr) with a
+            # mailbox drew EUR 104.40 from 095-Shelfware's Visio claim AND EUR 590.04 here --
+            # EUR 694.44 booked against a EUR 632.04 stack, i.e. more than the account costs.
+            #
+            # DEFERRING WOULD BE WRONG. The guest finding is not an alternative treatment of
+            # the Visio licence; it is a real, independent finding about the OTHER licences on
+            # the seat, and suppressing it would delete the larger part of the truth to fix
+            # the smaller. So the baseline is netted instead: subtract what is already claimed,
+            # keep the card, and disclose the netting.
+            #
+            # Priced at the claimed SKU's OWN full price, deliberately NOT at the prior rec's
+            # booked Savings. The prior's figure may be a delta against a different baseline
+            # (095 books a downgrade delta, 025 books a whole-account delta), so it is not a
+            # per-SKU quantity at all -- whereas a SKU's list price is a fact. This
+            # under-commits when the prior only claimed part of a licence, which is the
+            # single-claimant convention's intended direction.
+            #
+            # INTERSECTED WITH ctx.SkuList: a prior claim naming a SKU this guest does not
+            # hold says nothing about this guest's cost, and pricing it would shrink the
+            # residual by euros the seat never paid.
+            #
+            # ASSIGN FIRST, THEN FILTER -- do NOT pipe the helper's output directly. It returns
+            # with the leading-comma idiom (`return ,[string[]]...`) so a single claimed SKU
+            # survives as an array instead of unwrapping to a bare string; piping that return
+            # value hands the pipeline ONE object (the inner array), and `$_ -in $ctx.SkuList`
+            # then compares an array against the list -- which silently matches for a 1-element
+            # claim and silently fails for a 2-element one. Same trap the repo already documents
+            # for Get-TargetStackDisplay ("consume BARE, never @()-wrap"). Assignment unwraps the
+            # protective wrapper, after which the pipeline sees the individual SKU strings.
+            $guestAllClaimed = Get-PriorClaimedSkus -PriorResults $priorResults
+            $guestClaimedSkus = @($guestAllClaimed | Where-Object { $_ -in $ctx.SkuList })
+            [decimal]$guestClaimedMonthly = 0
+            foreach ($_gSku in $guestClaimedSkus) { $guestClaimedMonthly += (Get-SkuMonthlyPrice $_gSku) }
+            $priorClaimedCost = [math]::Round($guestClaimedMonthly * 12, 2)
+            # Max floor: a claimed stack priced at or above the account's recorded AnnualCost
+            # (rounding, a stale price row, a SKU priced differently to what this seat pays)
+            # reads as "nothing left to claim" rather than as a negative baseline.
+            #
+            # DEFENSIVE ONLY -- measured non-discriminating, and said plainly rather than left
+            # as an unfalsifiable guard. Removing the Max changes no observable behaviour today
+            # (mutation-probed: the whole BF-101 Describe stays green), because the only
+            # consumer of $guestResidual is $nettedSavings and the branch below gates on
+            # `-gt 0`, so a negative residual and a zero one select the same branch and neither
+            # figure is ever rendered. It is kept because it makes the intended range explicit
+            # for the next person who renders or reuses this value, at which point a negative
+            # would become customer-visible. Same posture as this repo's other landmine-only
+            # arithmetic pins (232's Step-Up gate).
+            $guestResidual = [math]::Max([decimal]0, $ctx.AnnualCost - $priorClaimedCost)
+            $nettedSavings = [math]::Round($guestResidual - $altAnnual, 2)
+            # Disclosure fires on the netting having actually bitten, not on the mere presence
+            # of a claim -- an unpriced claimed SKU changes no figure and warrants no sentence.
+            $guestNettedNote = if ($priorClaimedCost -gt 0) {
+                $guestClaimedNames = ($guestClaimedSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
+                $guestClaimedPlural = if ($guestClaimedSkus.Count -eq 1) { "a separate assessment of that license" } else { "separate assessments of those licenses" }
+                " The figure above excludes $guestClaimedNames, whose cost is already carried by $guestClaimedPlural -- counting it here as well would book the same euros twice."
+            } else { "" }
+
             # RC1: every branch below is a replace/right-size assessment, which is the repo's
             # Tier-2 definition -- at Tier 1, OutputWriter's D5 rule books full AnnualCost for
             # the Savings=0 branches (0 reads as unset there) and would supersede co-fired
@@ -114,20 +174,31 @@
                 $rec.Savings = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier = 2
-            } elseif ($savings -gt 0 -and $altParts.Count -gt 0) {
+            } elseif ($nettedSavings -gt 0 -and $altParts.Count -gt 0) {
+                # BF-101: the discriminator and the booked figure both read $nettedSavings.
+                # The Tier-1 branch below deliberately keeps the un-netted $savings -- see the
+                # note there.
                 $altStack = $altParts -join ' + '
                 $rec.Text = "External/guest user holding a paid license ($E$($currentMonthly.ToString('N2'))/mo, $E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                     "To maintain policy compliance at lower cost, review whether replacing with: $altStack = $E$($altMonthly.ToString('N2'))/mo ($E$($altAnnual.ToString('N2'))/yr) is appropriate. " +
-                    "Potential savings: $E$($savings.ToString('N2'))/yr. " +
+                    "Potential savings: $E$($nettedSavings.ToString('N2'))/yr.$guestNettedNote " +
                     "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license."
-                $rec.Savings = $savings
+                $rec.Savings = $nettedSavings
                 $rec.Confidence = 'Review'
                 $rec.Tier = 2
             } elseif ($altParts.Count -eq 0 -and $savings -gt 0) {
                 # All detected dependencies are already covered at no extra per-guest cost
                 # (B2B tenant coverage / entitlements already in place, no mailbox) -- the
                 # paid license may be removable outright rather than swapped.
+                #
+                # BF-101 deliberately does NOT net this branch. It is Tier 1, where
+                # OutputWriter's D5 rule makes the largest Tier-1 figure REPLACE the row's
+                # Tier<=2 sum rather than add to it -- so a prior claim on one of these
+                # licences is already absorbed by the replace, and subtracting it here as well
+                # would remove the same euros twice. Its reachability is also unaffected by
+                # the netting: it requires $altParts.Count -eq 0, which the netted branch
+                # above excludes outright, so the two can never contend for the same guest.
                 $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                     "The detected policy dependencies appear to be covered without this license (B2B coverage or existing entitlements) -- review whether the license can be removed. " +
@@ -137,10 +208,24 @@
                 $rec.Confidence = 'Review'
                 $rec.Tier = 1
             } else {
-                # Alternative stack is not cheaper (unlikely but handle gracefully)
+                # Alternative stack is not cheaper (unlikely but handle gracefully).
+                #
+                # BF-101: this branch is now reachable for a SECOND, materially different
+                # reason -- the alternative stack IS cheaper than the licence, but the part of
+                # the licence not already claimed elsewhere no longer covers it. Saying "a
+                # lower-cost alternative may exist" there would be misleading in both
+                # directions: it understates what was found (the swap is real) and hides why
+                # nothing is booked (the euros belong to another card). $savings distinguishes
+                # the two cases exactly -- it is the un-netted figure, so it stays positive
+                # precisely when the netting, not the pricing, is what closed this branch.
+                $guestSwapOutclaimed = ($savings -gt 0 -and $altParts.Count -gt 0)
                 $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
-                    "A lower-cost alternative may exist for the required policy coverage."
+                    $(if ($guestSwapOutclaimed) {
+                        "A lower-cost replacement stack ($($altParts -join ' + ') = $E$($altMonthly.ToString('N2'))/mo) would cover the required policy coverage, but this account's licenses are already covered by separate assessments of their own, so no additional savings are counted here -- review those alongside this one before deciding."
+                    } else {
+                        "A lower-cost alternative may exist for the required policy coverage."
+                    })
                 $rec.Savings = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier = 2

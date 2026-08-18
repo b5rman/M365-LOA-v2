@@ -37,20 +37,46 @@
         # ENTRA_ID_GOVERNANCE, ENTRA_ID_GOVERNANCE_P2 -- see M365SkuData.json), so $hasEntraGov
         # above is true for a user who only ever bought Suite. Check 1 flags a redundant DUAL
         # purchase, so it must look only at the raw SkuList, not the suite-expanded set.
-        $hasStandaloneEntraGov = @($ctx.SkuList | Where-Object { $_ -in @('ENTRA_ID_GOVERNANCE', 'Microsoft_Entra_ID_Governance') }).Count -gt 0
+        #
+        # BF-081: bind the HELD spelling rather than discarding it into a bare boolean. Both
+        # the price lookup and the single-claimant guard below need to know WHICH of the two
+        # Governance partnumbers this user actually holds -- 070-DuplicateDetection stamps
+        # Metadata.FlaggedSkus with the held spelling, so a guard hardcoded to the short form
+        # would silently miss every long-form ('Microsoft_Entra_ID_Governance') holder.
+        $heldGovSku = @($ctx.SkuList | Where-Object { $_ -in @('ENTRA_ID_GOVERNANCE', 'Microsoft_Entra_ID_Governance') }) | Select-Object -First 1
+        $hasStandaloneEntraGov = $null -ne $heldGovSku
         $hasEntraP2 = @($ctx.SkuList | Where-Object { $_ -eq 'AAD_PREMIUM_P2' }).Count -gt 0
         $hasIntuneSuite = ($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('INTUNE_SUITE')) -or
             @($ctx.SkuList | Where-Object { $_ -in @('INTUNE_SUITE', 'Microsoft_Intune_Suite') -or $_ -match '^INTUNE_SUITE' }).Count -gt 0
 
         # Check 1: Entra Governance + Entra Suite = redundant (Suite includes Governance)
-        if ($hasEntraSuite -and $hasStandaloneEntraGov) {
-            $govPrice = [math]::Round((Get-SkuMonthlyPrice "ENTRA_ID_GOVERNANCE") * 12, 2)
+        #
+        # BF-081 (same-seat class b): 070-DuplicateDetection (Priority 70, runs first) already
+        # covers this exact pair -- Entra Suite's suiteIncludes carries ENTRA_ID_GOVERNANCE, so
+        # its Pass 1 flags the long-form standalone, and its component pass flags the short-form
+        # one. Both were MEASURED claiming the full EUR 73.20 while this check booked the same
+        # EUR 73.20 again: EUR 146.40 against a EUR 73.20 licence, with two cards giving the
+        # same advice. SKU-precise (Test-SkuClaimedByPrior on the HELD spelling), so a 070 claim
+        # on some other redundant licence leaves this finding intact.
+        $entraGovClaimed = $hasStandaloneEntraGov -and
+            (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $heldGovSku)
+        if ($hasEntraSuite -and $hasStandaloneEntraGov -and -not $entraGovClaimed) {
+            # Price off the HELD partnumber, falling back to the internal short-form row when
+            # the held spelling has none -- Check 3's own held-literal rule (:177-180 below),
+            # so an unpriced long-form spelling degrades to the known row instead of to zero.
+            $govMonthly = Get-SkuMonthlyPrice $heldGovSku
+            if ($govMonthly -le 0) { $govMonthly = Get-SkuMonthlyPrice "ENTRA_ID_GOVERNANCE" }
+            $govPrice = [math]::Round($govMonthly * 12, 2)
             # Price guard scoped to this check only -- checks 2 and 3 below must still run
             if ($govPrice -gt 0) {
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'ENTRA_SUITE_OVERLAP'
                 $rec.Text = "User has both Entra Suite and standalone Entra ID Governance. Entra Suite natively includes Governance -- the standalone license is redundant. Annual overlap cost: $([char]0x20AC)$($govPrice.ToString('N2'))"
                 $rec.Savings = $govPrice; $rec.Confidence = 'High'; $rec.Tier = 2
+                # Producer contract (cross-cutting rule): a scenario that prices ONE named SKU
+                # out of the user's stack must say which, so later single-claimant guards can
+                # be SKU-precise about it instead of keying on this scenario's tag.
+                $rec.Metadata = @{ FlaggedSkus = [string[]]@($heldGovSku) }
                 $results.Add($rec)
             }
         }

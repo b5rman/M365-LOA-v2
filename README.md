@@ -617,7 +617,35 @@ App registration\
 
 ## Version
 
-Current: **v0.9.125**
+Current: **v0.9.126**
+
+### v0.9.126 -- One seat's saving is booked once, across every overlapping assessment
+
+No measured change on the reference assessment run (the affected licence combinations do not
+occur in it); the corrections protect tenants where two assessments used to price the same
+licence twice.
+
+- **Sixteen corrections ensure that when two assessments could each propose a replacement for
+  the same licence, only one books the saving.** The telephony, Exchange right-sizing, archive,
+  bundle-consolidation, suite-inversion, security-consolidation, legacy-protocol, standalone-
+  Exchange, and bundle-opportunity reviews now stand down -- or keep their card with the figure
+  explicitly carried by the owning assessment -- when an earlier assessment already priced that
+  seat. Measured examples before the fix: one shared Plan 2 mailbox was booked twice for a
+  combined figure close to double its licence cost, and one guest account's combined figure
+  exceeded the total cost of every licence it holds.
+- **Guest assessments now subtract, rather than double-count, licences another assessment
+  already claimed** -- the netted figure excludes those licences' cost and the card says so.
+- **Proxy evidence no longer books telephony savings.** The Teams Phone and E5 voice reviews
+  book a figure only from authoritative call-log evidence; where only indirect activity data
+  is available, the figure appears as advisory context instead.
+- Where a card is kept alongside a deferral, it is because its content is genuinely distinct
+  (for example, the legacy-protocol review keeps its security observations while the licence
+  figure moves to the Exchange right-sizing assessment).
+- The consolidation review's Office 365 E3 pick is no longer order-dependent between multiple
+  held editions, and its Business Standard/Premium alternatives respect each edition's own
+  Teams position.
+
+- **Test coverage**: 4,131 -> 4,276 Pester tests.
 
 ### v0.9.125 -- The email-only review recognises every Microsoft 365 E5 edition
 
@@ -639,7 +667,7 @@ corrections protect E5 tenants on regional, channel, and no-Teams editions.
   Microsoft's own prerequisite-inclusion list -- and that fact is now pinned by a test so a
   future catalogue change cannot silently invalidate it.
 
-- **Test coverage**: 4,115 -> 4,128 Pester tests.
+- **Test coverage**: 4,115 -> 4,131 Pester tests.
 
 ### v0.9.124 -- A new observation: significant stored data on a barely-used account
 

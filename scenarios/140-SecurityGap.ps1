@@ -225,6 +225,36 @@
         # savings=0 variant) is deliberately NOT deferred to: it is a no-savings
         # consolidation note, and the mini-suite arbitrage remains the actionable
         # savings option alongside it (both-options directive).
+        # BF-083 (same-seat class a): 080-FrontlinePipeline (Priority 80, runs first) prices
+        # replacing this user's E3-family base with F3/F1 -- or with an E1/Business Basic
+        # FRONTLINE_RESCUE -- while this arbitrage prices consolidating the add-ons that sit
+        # ON TOP of that base into a Defender/Entra mini-suite. Both are Tier 2 and
+        # OutputWriter SUMS them, so one seat books two overlapping stacks; worse, the
+        # arbitrage's own premise is a Microsoft 365 E3 base that 080's card proposes to
+        # take away. SAVINGS-AWARE, matching the SUITE_INVERSION rationale beside it: a
+        # Savings=0 080 hedge (FRONTLINE_BLOCKED is not even in this list) is not a claim on
+        # the seat and must leave the arbitrage live.
+        #
+        # SCOPED TO THIS GATE ONLY, never to the early-return block at the top of the file.
+        # SECURITY_GAP is a coverage finding with no savings of its own -- it tells a user
+        # what protection they lack, which stays true whichever base licence they end up on
+        # -- and it is this scenario's high-population output (222 users on the reference
+        # run). Hoisting the guard would silently delete all of them.
+        #
+        # SKU-PRECISE (cubic PR #165), and the test therefore sits below, next to the base
+        # this arbitrage actually depends on: 080 stamps Metadata.FlaggedSkus naming the ONE
+        # premium suite it priced, and a seat can hold two (e.g. Business Premium plus an
+        # E3). The premise this guard protects is "the base my mini-suite attaches to is
+        # being replaced" -- a positive 080 claim on some OTHER suite leaves that premise
+        # intact, and suppressing here would delete a real consolidation. Collected at the
+        # gate, applied at the arm.
+        $frontlineClaimedSkus140 = @()
+        foreach ($frontKey140 in @('FRONTLINE', 'FRONTLINE_RESCUE')) {
+            if ($priorResults.ContainsKey($frontKey140)) {
+                $frontlineClaimedSkus140 += @($priorResults[$frontKey140] | Where-Object { $_.Savings -gt 0 } |
+                    ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+            }
+        }
         if ($userAddOns.Count -ge 2 -and -not $ownsCoveringSuite -and -not $priorResults.ContainsKey('SUITE_INVERSION')) {
             # Microsoft 365 E3 family only. The E3 "Microsoft Defender Suite" add-on
             # (IDENTITY_THREAT_PROTECTION) requires Microsoft 365 E3 as its base --
@@ -266,7 +296,10 @@
                 'O365_w/o Teams Bundle_M3', 'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB',
                 'SPE_E3_RPA1'
             )
-            $isE3 = @($ctx.SkuList | Where-Object { $_ -in $e3DefenderSuiteBases }).Count -gt 0
+            # Held members kept (not just a boolean): the BF-083 guard below has to know
+            # WHICH base this arm rests on before it can ask whether 080 claimed that base.
+            $e3BasesHeld140 = @($ctx.SkuList | Where-Object { $_ -in $e3DefenderSuiteBases })
+            $isE3 = $e3BasesHeld140.Count -gt 0
             # BF-053: this was a bare `-contains 'SPB'` while :22 above already answers the
             # SAME question from $businessPremiumSkus. The two disagreed, so a no-Teams
             # Business Premium holder passed $onBusinessPrem, got $suiteSku = $null here, and
@@ -278,10 +311,11 @@
             # M365SkuData.json and aliased to SPB. Resolving held-OR-canonical picks it up for
             # free and makes this arm consistent with the $isFSeries arm below, instead of
             # trading one incomplete literal list for another.
-            $isSPB = @($ctx.SkuList | Where-Object {
+            $spbBasesHeld140 = @($ctx.SkuList | Where-Object {
                 ($_ -in $businessPremiumSkus) -or
                 ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $businessPremiumSkus)
-            }).Count -gt 0
+            })
+            $isSPB = $spbBasesHeld140.Count -gt 0
             # F-series leg (PR2): the F5 Security Add-on attaches to Microsoft 365 F1
             # and F3 bases -- verified 2026-07-04 against Microsoft's licensing news
             # ("new F5 Security and Compliance offer") and the Teams add-on licensing
@@ -299,21 +333,34 @@
             # for free rather than needing a special case: Office_365_F3_EEA_(no_Teams)
             # resolves to DESKLESSPACK, which is not in this list.
             $fSeriesBases = @('SPE_F1', 'M365_F1', 'M365_F1_COMM')
-            $isFSeries = @($ctx.SkuList | Where-Object {
+            $fBasesHeld140 = @($ctx.SkuList | Where-Object {
                 ($_ -in $fSeriesBases) -or
                 ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $fSeriesBases)
-            }).Count -gt 0
+            })
+            $isFSeries = $fBasesHeld140.Count -gt 0
             $suiteSku = $null
             $suiteName = $null
+            $armBasesHeld140 = @()
             if ($isE3) {
                 $suiteSku  = 'IDENTITY_THREAT_PROTECTION'
                 $suiteName = 'Microsoft Defender Suite (E3 base)'
+                $armBasesHeld140 = $e3BasesHeld140
             } elseif ($isSPB) {
                 $suiteSku  = 'M365_DEFENDER_SUITE_BUSINESS'
                 $suiteName = 'Defender Suite for Business Premium'
+                $armBasesHeld140 = $spbBasesHeld140
             } elseif ($isFSeries) {
                 $suiteSku  = 'SPE_F5_SEC'
                 $suiteName = "$(Resolve-SkuFriendlyName 'SPE_F5_SEC') (F1/F3 base)"
+                $armBasesHeld140 = $fBasesHeld140
+            }
+            # BF-083, SKU-precise half (collection block at the gate above carries the
+            # reasoning): stand down only when 080 priced a replacement for the very base
+            # this arm's mini-suite attaches to. The arms are checked in the same
+            # E3 -> Business Premium -> F-series order that selected $suiteSku, so the
+            # comparison is always against the base actually in play.
+            if ($suiteSku -and @($armBasesHeld140 | Where-Object { $frontlineClaimedSkus140 -contains $_ }).Count -gt 0) {
+                $suiteSku = $null
             }
             if ($suiteSku) {
                 # Suite-vs-stack capability map (internal tracking -- not user-visible text).

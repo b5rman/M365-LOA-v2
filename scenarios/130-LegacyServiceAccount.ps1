@@ -30,9 +30,47 @@
         # DEVICE_ACCOUNT / NO_ACTIVITY / BACKGROUND_SYNC deliberately absent: 130's own
         # EmailTotal>0 / EmailApp gates make those populations unreachable here.
         if ($priorResults.ContainsKey('ONBOARDING_WATCH') -or $priorResults.ContainsKey('SHARED_MBX_CANDIDATE')) { return $null }
-        foreach ($_sigTag in @('NEVER_SIGNED_IN', 'AUTOMATION_ACCOUNT', 'DORMANT', 'STALE_SIGNIN')) {
+        # BF-065 (same-seat class a, RETURN-NULL half): FRONTLINE / FRONTLINE_RESCUE (080)
+        # and TEAMS_UNBUNDLING (090) each propose a DIFFERENT replacement product for the
+        # very licence this scenario proposes swapping for an Exchange plan -- a Frontline
+        # SKU, an E1/Business Basic rescue, or the no-Teams twin of the held suite. All
+        # three are Tier 2 alongside this one, so OutputWriter SUMS them: a measured
+        # ENTERPRISEPACK seat collected 090's EUR 93.48 on top of this card's EUR 235.20,
+        # EUR 328.68 booked against a EUR 277.20 licence. Only one replacement can happen,
+        # so only one may book. Deferring (rather than netting) is right here because the
+        # advice itself is mutually exclusive -- you cannot move this seat to Frontline AND
+        # to a standalone Exchange plan.
+        #
+        # Tag-keyed by necessity: 090 prices the FIRST mapped suite it finds and 080 the
+        # first premium suite, neither of which is necessarily the whole stack this
+        # scenario's own figure is derived from, so there is no single SKU to key on.
+        # SAVINGS-AWARE per cross-cutting rule 1: a FRONTLINE_BLOCKED / hedged Review card
+        # books nothing and RETAINS the licence, which leaves this downgrade genuinely
+        # live. (FRONTLINE_BLOCKED is therefore deliberately absent from the list -- the
+        # Savings filter already excludes it, and naming it would imply it could suppress.)
+        foreach ($_sigTag in @('NEVER_SIGNED_IN', 'AUTOMATION_ACCOUNT', 'DORMANT', 'STALE_SIGNIN',
+                               'FRONTLINE', 'FRONTLINE_RESCUE', 'TEAMS_UNBUNDLING')) {
             if ($priorResults.ContainsKey($_sigTag) -and @($priorResults[$_sigTag] | Where-Object { $_.Savings -gt 0 }).Count -gt 0) { return $null }
         }
+
+        # BF-065 (same-seat class a, ZERO-AND-DEMOTE half): 120-ExoRightSizing (Priority
+        # 120, runs first) targets the SAME Exchange Online Plan 1 this scenario's unblocked
+        # branch targets, and the two gates are EXACT COMPLEMENTS -- 120 requires
+        # (size < 46080 MB) -and (-not IsLitigationHold) -and (-not AutoExpandingArchive),
+        # while this file's $plan1Blocked is the negation of precisely those three. So
+        # whenever 120 books, this scenario is on its unblocked branch quoting the same
+        # target, and on a standalone Plan 2 seat the two figures are BYTE-IDENTICAL:
+        # measured EUR 40.80 each, EUR 81.60 booked against an EUR 82.80 licence.
+        #
+        # NOT a return-null, unlike the tags above: the two cards are complementary in
+        # CONTENT, not alternatives. 120 owns the mailbox-size/quota argument; this one owns
+        # the legacy-protocol / OAuth exposure narrative and the CA/MDO entitlement-gap
+        # disclosure below, none of which 120 states. Dropping the card would lose a real
+        # security finding to fix a money bug. So the card stays and only the arithmetic and
+        # confidence move -- the 232:154-164 (BF-016) idiom, same as 145 <-> 195.
+        $lsaExoRightsizeClaimed = $priorResults.ContainsKey('EXO_RIGHTSIZE') -and
+            (@($priorResults['EXO_RIGHTSIZE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+
         if ($ctx.EmailTotal -eq 0) { return $null }
         if (-not $ctx.EmailApp) { return $null }
         if ($ctx.AnnualCost -le 50) { return $null }
@@ -223,6 +261,46 @@
         # NOTE: zero MUST be [decimal] -- a bare int 0 lets the .NET binder pick
         # Math.Max(int, int) and silently truncate the decimal result to a whole euro.
         $rec.Savings = [math]::Max([decimal]0, $lsaSavings); $rec.Confidence = $lsaConfidence; $rec.Tier = 2
+
+        # BF-065 zero-and-demote (see the $lsaExoRightsizeClaimed comment above for why this
+        # is a demotion and not a suppression). Applied AFTER the Savings/Confidence
+        # assignment above so it wins regardless of which branch built the card, and worded
+        # to state what this assessment still contributes rather than implying it was wrong.
+        # Sentence starts with a capital: both dashboards split prose into bullets on
+        # (?<=[.!?])\s+(?=[A-Z0-9]), so a lowercase-initial sentence is silently glued onto
+        # the previous bullet (the PR #107 class).
+        if ($lsaExoRightsizeClaimed) {
+            # RESIDUAL, not a flat zero (cubic PR #165). $lsaSavings compares the account's
+            # WHOLE stack against the single Exchange target, while 120 books only the Plan 2
+            # -> Plan 1 delta. On a standalone Plan 2 seat the two are the same number and the
+            # residual is exactly 0 (measured: EUR 40.80 each), which is the shape this guard
+            # was built for. But a legacy-protocol account can also hold priced SKUs that do
+            # not bundle Exchange -- 120's own $noSuiteWithExo gate admits every add-on with
+            # no suiteIncludes entry -- and there a flat zero silently discarded the part of
+            # the figure 120 never claimed, understating the row.
+            #
+            # Subtracting the prior's BOOKED figure (not a re-derived price) is exact here
+            # because both sides compute against the same Exchange Plan 1 price row, so what
+            # remains is precisely the rest of the stack. Max over the positive claims rather
+            # than a sum: 120 emits at most one rec, and taking the largest can only shrink
+            # what is left, which is the single-claimant convention's under-commit direction.
+            [decimal]$lsaExoClaimed = 0
+            foreach ($_lsaPrior in @($priorResults['EXO_RIGHTSIZE'] | Where-Object { $_.Savings -gt 0 })) {
+                if ([decimal]$_lsaPrior.Savings -gt $lsaExoClaimed) { $lsaExoClaimed = [decimal]$_lsaPrior.Savings }
+            }
+            $lsaResidual = [math]::Max([decimal]0, [decimal]$rec.Savings - $lsaExoClaimed)
+            $rec.Savings = $lsaResidual
+            $rec.Confidence = 'Review'
+            # Two wordings, because "the two describe one change" is only TRUE when nothing is
+            # left over. Sentences start with a capital: both dashboards split prose into
+            # bullets on (?<=[.!?])\s+(?=[A-Z0-9]), so a lowercase-initial sentence is silently
+            # glued onto the previous bullet (the PR #107 class).
+            if ($lsaResidual -gt 0) {
+                $rec.Text += " A separate Exchange right-sizing assessment already carries this license's move to Exchange Online Plan 1, so that part of the figure above is not counted twice -- only the $([char]0x20AC)$($lsaResidual.ToString('N2'))/yr of other licensing on this account is counted here, and this assessment covers the legacy-protocol exposure that the other does not."
+            } else {
+                $rec.Text += " A separate Exchange right-sizing assessment already carries this license's move to Exchange Online Plan 1, so no savings are counted here -- the two describe one change, and this assessment covers the legacy-protocol exposure that the other does not."
+            }
+        }
         return $rec
     }
 }

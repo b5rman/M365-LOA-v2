@@ -141,9 +141,21 @@
         }
 
         # -- Business Premium Inversion (Standard + Security/Compliance Add-ons) --
-        $bizStdSkus = @("M365_BUSINESS_STANDARD","MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS",
-                        "Microsoft_365_Business_Standard_EEA_(no_Teams)","Office_365_w/o_Teams_Bundle_Business_Standard",
-                        "O365_BUSINESS_PREMIUM")
+        # BF-066: this local list was missing SMB_BUSINESS_PREMIUM -- Microsoft's String ID for
+        # "Microsoft 365 Business Standard - Prepaid Legacy", a genuine Business Standard
+        # edition that 090-TeamsUnbundling's trigger and SkuData.BusinessStandardSkus both
+        # carry. A prepaid-legacy Standard holder stacking Intune/Entra add-ons therefore got
+        # no inversion finding at all. Read the catalogue's own list rather than growing the
+        # literal again (the drift is what caused the gap); the literal survives only as the
+        # no-SkuData fallback and is now a superset-free copy of the catalogue, pinned by a
+        # drift-guard test.
+        $bizStdSkus = if ($tenant.SkuData -and $tenant.SkuData.BusinessStandardSkus) {
+            @($tenant.SkuData.BusinessStandardSkus)
+        } else {
+            @("M365_BUSINESS_STANDARD","MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS",
+              "Microsoft_365_Business_Standard_EEA_(no_Teams)","Office_365_w/o_Teams_Bundle_Business_Standard",
+              "O365_BUSINESS_PREMIUM","SMB_BUSINESS_PREMIUM")
+        }
         $hasBizStd = @($ctx.SkuList | Where-Object { $_ -in $bizStdSkus }).Count -gt 0
         if ($hasBizStd) {
             $bizSecAddons = @("M365_DEFENDER_SUITE_BUSINESS","M365_PURVIEW_SUITE_BUSINESS",
@@ -161,7 +173,41 @@
                 # with coverage-alias resolution -- same idiom as the FRANKENSTEIN_FRONTLINE branch
                 # above); name any uncovered bundle as cost that remains separate on top of SPB.
                 $suiteIncludesB = if ($tenant.SkuData -and $tenant.SkuData.SuiteIncludes) { $tenant.SkuData.SuiteIncludes } else { @{} }
-                $spbComponentsB = if ($suiteIncludesB.ContainsKey('SPB')) { $suiteIncludesB['SPB'] } else { , @() }
+
+                # BF-066 (variant-aware target): $bizStdSkus admits three no-Teams Business
+                # Standard spellings, and this comparison used to price every one of them
+                # against the WITH-Teams SPB -- overstating the target's cost and, worse,
+                # aiming a customer who deliberately unbundled Teams at a suite that
+                # re-bundles it. That is the RC4 defect class already fixed in 085/145/180/250.
+                #
+                # Read the Teams position from the HELD spelling's own SuiteIncludes, never
+                # from its canonical base: all three no-Teams Standard spellings alias to
+                # O365_BUSINESS_PREMIUM, which HAS TEAMS1, so canonicalising first would
+                # classify a partnumber literally named (no Teams) as a with-Teams SKU.
+                # An unknown spelling (no SuiteIncludes entry) keeps the with-Teams SPB target,
+                # which is the dearer of the two and therefore under-commits the saving --
+                # "unknown" must never be the value that lets a larger figure through.
+                $stdSourceHasTeams195 = $true
+                if ($suiteIncludesB.ContainsKey($stdSku)) { $stdSourceHasTeams195 = (@($suiteIncludesB[$stdSku]) -contains 'TEAMS1') }
+                $bpTargetSku195  = if ($stdSourceHasTeams195) { 'SPB' } else { 'Microsoft_365_Business_Premium_(no_Teams)' }
+                # Keep the established "M365 Business Premium" wording on the with-Teams path
+                # (unchanged for every holder of a Teams-bundled Standard) and name the real
+                # product on the no-Teams path.
+                $bpTargetName195 = if ($stdSourceHasTeams195) { 'M365 Business Premium' } else { Resolve-SkuFriendlyName $bpTargetSku195 }
+                $bpTeamsNote195  = if ($stdSourceHasTeams195) { "" } else {
+                    " The no-Teams edition of Business Premium is used as the comparison target, so the current Teams position is preserved."
+                }
+                # The covered/uncovered split follows the RESOLVED target rather than a hardcoded
+                # SPB, so the coverage claim can never describe a suite the customer is not being
+                # pointed at. Verified against M365SkuData.json: for all eight add-ons in
+                # $bizSecAddons the classification is identical between SPB and both no-Teams
+                # Business Premium spellings, so today this is a price-only change -- the
+                # structure is what stops that agreement being assumed rather than read.
+                # A target with no SuiteIncludes entry falls back to SPB's set rather than to an
+                # empty one: "unknown" must not read as "bundles nothing", which would drop every
+                # add-on out of the consolidatable total and silently delete the finding.
+                $spbComponentsB = if ($suiteIncludesB.ContainsKey($bpTargetSku195)) { $suiteIncludesB[$bpTargetSku195] }
+                                  elseif ($suiteIncludesB.ContainsKey('SPB')) { $suiteIncludesB['SPB'] } else { , @() }
                 $aliasesB = if ($tenant.SkuData -and $tenant.SkuData.SkuCoverageAliases) { $tenant.SkuData.SkuCoverageAliases } else { @{} }
                 $uncoveredBizAddons = @($userBizAddons | Where-Object {
                     $sku = $_
@@ -173,7 +219,9 @@
                 [decimal]$addonTotal = 0
                 foreach ($addon in $coveredBizAddons) { $addonTotal += Get-SkuMonthlyPrice $addon }
                 $totalAlaCartePrice = [math]::Round($stdPrice + $addonTotal, 2)
-                $bpInvPrice = Get-SkuMonthlyPrice "SPB"
+                # Price-guarded below by the existing `-and $bpInvPrice -gt 0` gate: an unpriced
+                # target would otherwise book the whole a-la-carte stack as savings.
+                $bpInvPrice = Get-SkuMonthlyPrice $bpTargetSku195
                 # 2026-07-16: fork labeling vs 145-BusinessDowngrade (Priority 145, runs
                 # first, so its tag is already in $priorResults here at Priority 195).
                 # BIZ_DOWNGRADE proposes Standard->Basic (cost reduction); this consolidation
@@ -187,6 +235,32 @@
                 $securityForkNote = if ($priorResults.ContainsKey('SECURITY_GAP')) {
                     " This consolidation also closes the endpoint and email protection gap assessed separately for this user (Business Premium adds Defender for Business and Defender for Office 365 P1)."
                 } else { "" }
+                # BF-066 (same-seat class a): 090-TeamsUnbundling (Priority 90, runs first)
+                # prices swapping this same Business Standard seat for its no-Teams twin --
+                # M365_BUSINESS_STANDARD, O365_BUSINESS_PREMIUM, SMB_BUSINESS_ESSENTIALS and
+                # SMB_BUSINESS_PREMIUM are all in its trigger list -- while this card prices
+                # consolidating the seat UP into Business Premium. Two different destination
+                # SKUs for one licence, both Tier 2, so OutputWriter SUMS them.
+                #
+                # Same ZERO-AND-DEMOTE treatment as the BIZ_DOWNGRADE fork below rather than a
+                # return: both remain genuine alternatives the reader should see, so the card
+                # stays in full and only stops claiming euros the other route already claimed.
+                # SAVINGS-AWARE: 090 also emits Savings=0 cards (unpriced or unmapped no-Teams
+                # target), which are hedges, not claims on the seat.
+                #
+                # SKU-PRECISE (cubic PR #165): 090 stamps Metadata.FlaggedSkus naming the ONE
+                # suite it priced (its first match in SkuList order), and this card is about
+                # the Business Standard picked at :166. When another Teams-bundled suite sorts
+                # ahead of Business Standard, 090's claim is about that other seat and must
+                # not zero this consolidation -- match the stamp, not the tag. Same idiom as
+                # 145-BusinessDowngrade.ps1:141-144, which consumes 090's stamp for the same
+                # $stdSku question.
+                $teamsUnbundlingClaimed195 = $priorResults.ContainsKey('TEAMS_UNBUNDLING') -and
+                    ((@($priorResults['TEAMS_UNBUNDLING'] | Where-Object { $_.Savings -gt 0 } |
+                        ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })) -contains $stdSku)
+                $teamsUnbundlingForkNote195 = if ($teamsUnbundlingClaimed195) {
+                    " This consolidation assumes the separately-assessed switch to the no-Teams edition of the current plan is not taken; if that route is chosen instead, this comparison no longer applies."
+                } else { "" }
                 if ($totalAlaCartePrice -gt $bpInvPrice -and $bpInvPrice -gt 0) {
                     $bpInvSavings = [math]::Round(($totalAlaCartePrice - $bpInvPrice) * 12, 2)
                     $addonNames = ($coveredBizAddons | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ' + '
@@ -197,9 +271,9 @@
                         foreach ($u in $uncoveredBizAddons) { $uncoveredTotal += Get-SkuMonthlyPrice $u }
                         $uncoveredTotal = [math]::Round($uncoveredTotal, 2)
                         $uncoveredNames = ($uncoveredBizAddons | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ' + '
-                        $rec.Text = "Business Standard ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) + $addonNames = $([char]0x20AC)$($totalAlaCartePrice.ToString('N2'))/mo of Business-Premium-covered licensing. M365 Business Premium ($([char]0x20AC)$($bpInvPrice.ToString('N2'))/mo) natively includes Intune and Entra ID P1 -- consolidating those may be worth considering. Note: the higher-tier E5-grade $uncoveredNames ($([char]0x20AC)$($uncoveredTotal.ToString('N2'))/mo) is a separate product NOT included in Business Premium and would remain as an add-on cost on top of it. Potential savings on the covered portion: $([char]0x20AC)$(([math]::Round($totalAlaCartePrice - $bpInvPrice, 2)).ToString('N2'))/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2'))/yr).$downgradeForkNote$securityForkNote"
+                        $rec.Text = "Business Standard ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) + $addonNames = $([char]0x20AC)$($totalAlaCartePrice.ToString('N2'))/mo of Business-Premium-covered licensing. $bpTargetName195 ($([char]0x20AC)$($bpInvPrice.ToString('N2'))/mo) natively includes Intune and Entra ID P1 -- consolidating those may be worth considering. Note: the higher-tier E5-grade $uncoveredNames ($([char]0x20AC)$($uncoveredTotal.ToString('N2'))/mo) is a separate product NOT included in Business Premium and would remain as an add-on cost on top of it. Potential savings on the covered portion: $([char]0x20AC)$(([math]::Round($totalAlaCartePrice - $bpInvPrice, 2)).ToString('N2'))/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2'))/yr).$bpTeamsNote195$downgradeForkNote$securityForkNote$teamsUnbundlingForkNote195"
                     } else {
-                        $rec.Text = "Business Standard ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) + $addonNames = $([char]0x20AC)$($totalAlaCartePrice.ToString('N2'))/mo. M365 Business Premium ($([char]0x20AC)$($bpInvPrice.ToString('N2'))/mo) natively includes Intune, Entra ID P1 and Defender for Business -- consolidating may be worth considering. Potential savings: $([char]0x20AC)$(([math]::Round($totalAlaCartePrice - $bpInvPrice, 2)).ToString('N2'))/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2'))/yr).$downgradeForkNote$securityForkNote"
+                        $rec.Text = "Business Standard ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) + $addonNames = $([char]0x20AC)$($totalAlaCartePrice.ToString('N2'))/mo. $bpTargetName195 ($([char]0x20AC)$($bpInvPrice.ToString('N2'))/mo) natively includes Intune, Entra ID P1 and Defender for Business -- consolidating may be worth considering. Potential savings: $([char]0x20AC)$(([math]::Round($totalAlaCartePrice - $bpInvPrice, 2)).ToString('N2'))/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2'))/yr).$bpTeamsNote195$downgradeForkNote$securityForkNote$teamsUnbundlingForkNote195"
                     }
                     # $downgradeForkNote (built above) already tells the reader this comparison
                     # is void if the separately-assessed Business Basic downgrade is taken --
@@ -215,7 +289,9 @@
                     # hedge, not a claim on the seat.
                     $bizDowngradeClaimed = $priorResults.ContainsKey('BIZ_DOWNGRADE') -and
                         (@($priorResults['BIZ_DOWNGRADE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
-                    $rec.Savings = if ($bizDowngradeClaimed) { 0 } else { $bpInvSavings }
+                    # BF-066: TEAMS_UNBUNDLING joins the same fork (see its note above) --
+                    # identical treatment, identical reason.
+                    $rec.Savings = if ($bizDowngradeClaimed -or $teamsUnbundlingClaimed195) { 0 } else { $bpInvSavings }
                     # Confidence follows the same fork (cubic, PR #128). Normally this repo
                     # treats Confidence as EVIDENCE STRENGTH, not amount -- so a note that
                     # merely adds context must NOT demote. This case is different in kind: the
@@ -225,7 +301,7 @@
                     # sentence reads as three things disagreeing; Review says "read this
                     # alongside the other card", which is exactly the intent. High is retained
                     # whenever this consolidation IS the active savings route.
-                    $rec.Confidence = if ($bizDowngradeClaimed) { 'Review' } else { 'High' }
+                    $rec.Confidence = if ($bizDowngradeClaimed -or $teamsUnbundlingClaimed195) { 'Review' } else { 'High' }
                     $rec.Tier = 2
                     $results.Add($rec)
                 }
@@ -233,26 +309,118 @@
         }
 
         # -- Business Basic + Apps for Business -> Business Standard --
+        # BF-066: the Basic trigger was three raw literals, so the two EEA/no-Teams Business
+        # Basic spellings (both aliasing to O365_BUSINESS_ESSENTIALS) never matched -- the
+        # standing held-OR-canonical rule. Held-OR-canonical, never canonical-only, so a
+        # spelling absent from the alias map still matches on its own name and the widening
+        # can only ADD holders.
+        #
+        # The variant-aware target below lands in the SAME change by necessity: widening a
+        # swap scenario's trigger without following the Teams position on its target is the
+        # RC4 defect class (085/145/180/250), and here it would aim a no-Teams Basic holder
+        # at the with-Teams Business Standard -- re-bundling Teams AND understating the target
+        # price by EUR 1.91/mo.
         $bizBasicSkus = @("O365_BUSINESS_ESSENTIALS","SMB_BUSINESS_ESSENTIALS","M365_BUSINESS_BASIC")
         $bizAppsSkus = @("O365_BUSINESS","SMB_BUSINESS")
-        $hasBizBasic = @($ctx.SkuList | Where-Object { $_ -in $bizBasicSkus }).Count -gt 0
+        $bizBasicHeld = @($ctx.SkuList | Where-Object {
+            ($_ -in $bizBasicSkus) -or
+            ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $bizBasicSkus)
+        })
+        $hasBizBasic = $bizBasicHeld.Count -gt 0
+        # Teams position read from the HELD Basic spelling's own SuiteIncludes, never from its
+        # canonical base -- both no-Teams Basic spellings alias to O365_BUSINESS_ESSENTIALS,
+        # which HAS TEAMS1, so canonicalising first would defeat the check outright. An
+        # unknown spelling keeps the with-Teams target, the dearer of the two (12.74 vs
+        # 10.83), which under-commits the saving.
+        #
+        # Hoisted into a scriptblock (cubic PR #165) so the candidate PICK below and the
+        # pricing further down resolve the target the same way, from one definition.
+        $suiteIncludesBI = if ($tenant.SkuData -and $tenant.SkuData.SuiteIncludes) { $tenant.SkuData.SuiteIncludes } else { @{} }
+        $biHasTeams = {
+            param([string]$s)
+            if ($suiteIncludesBI.ContainsKey($s)) { return (@($suiteIncludesBI[$s]) -contains 'TEAMS1') }
+            return $true
+        }.GetNewClosure()
+        $biTargetOf = {
+            param([string]$s)
+            if (& $biHasTeams $s) { 'M365_BUSINESS_STANDARD' } else { 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS' }
+        }.GetNewClosure()
         $hasBizApps = @($ctx.SkuList | Where-Object { $_ -in $bizAppsSkus }).Count -gt 0
+        # Declared before the gate so the emit block below can read them unconditionally
+        # (PowerShell has no block scope, but an unassigned read under Set-StrictMode throws).
+        $basicSku = $null
+        $appsSku = $null
         if ($hasBizBasic -and $hasBizApps) {
-            $basicSku = ($ctx.SkuList | Where-Object { $_ -in $bizBasicSkus } | Select-Object -First 1)
+            # DETERMINISTIC pick (cubic PR #165), not a bare first-match: a seat holding a
+            # with-Teams AND a no-Teams Business Basic had the source, the proposed Standard
+            # edition, the Teams position and the money all decided by the order Graph
+            # returned its licences -- both spellings are priced, so both paths are live
+            # (6.37 -> 12.74 = EUR 62.16/yr vs 4.90 -> 10.83 = EUR 67.44/yr on a shared
+            # 11.55 Apps price). Ranked by the computed DELTA, the same idiom 185's E3/E5
+            # branches use, so the smaller saving wins -- this repo's standing direction when
+            # a figure is ambiguous. The Apps price is identical across candidates, so it
+            # cancels from the ordering. Sort-Object is NOT stable in PowerShell, hence the
+            # explicit partnumber tie-break.
+            #
+            # Unpriced candidates are filtered out and NOT re-admitted by a fallback (185's
+            # E5 branch, cubic PR #154 r3): with a 0.00 source price the combined figure is
+            # just the Apps price, which still clears the no-Teams Standard target -- so a
+            # card WOULD ship, computed from a price nobody has. No priced Basic, no card.
+            $basicSku = @($bizBasicHeld |
+                Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 } |
+                Sort-Object @{ Expression = { [decimal](Get-SkuMonthlyPrice $_) - [decimal](Get-SkuMonthlyPrice (& $biTargetOf $_)) } }, @{ Expression = { $_ } }) |
+                Select-Object -First 1
             $appsSku = ($ctx.SkuList | Where-Object { $_ -in $bizAppsSkus } | Select-Object -First 1)
+
+            # Single-claimant vs 070-DuplicateDetection (Priority 70, runs first): its
+            # suite-covers-suite pass flags a Business Basic held under a Business Standard as
+            # redundant at FULL cost and stamps Metadata.FlaggedSkus. Booking a consolidation
+            # delta on the same Basic here counts overlapping euros with contradictory advice
+            # (remove-as-duplicate vs fold-into-Standard).
+            #
+            # $basicSku-guarded: the priced filter above can now leave the pick null, and
+            # Test-SkuClaimedByPrior's -Sku is a Mandatory [string] -- binding $null to it
+            # throws a ParameterBindingValidationException, which ScenarioEngine SWALLOWS,
+            # deleting this scenario's whole assessment for the user rather than skipping one
+            # branch. Unreachable with today's catalogue (every Business Basic spelling is
+            # priced) and cheap insurance against the day one is not.
+            if ($basicSku -and (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE','DUPLICATE_REVIEW') -Sku $basicSku)) { $basicSku = $null }
+
+            # A SEPARATE condition from the 070 defer above, answering a different question.
+            # The 070 check asks "have these euros already been booked elsewhere?"; this one
+            # asks "is the advice even coherent?" -- telling a customer to consolidate INTO a
+            # Business Standard they already hold is a no-op recommendation regardless of who
+            # claimed what. Neither implies the other: 070 can stay silent on a co-held
+            # Standard (its coverage pass is data-driven and can decline the pair, or it can be
+            # suppressed upstream), and 070 can equally claim the Basic on a user who holds no
+            # Standard at all.
+            $alreadyHoldsStd195 = @($ctx.SkuList | Where-Object { $_ -in $bizStdSkus }).Count -gt 0
+            if ($alreadyHoldsStd195) { $basicSku = $null }
+        }
+        if ($basicSku -and $appsSku) {
             $basicPrice = Get-SkuMonthlyPrice $basicSku
             $appsPrice = Get-SkuMonthlyPrice $appsSku
             $combinedBI = $basicPrice + $appsPrice
+            # Teams position and target resolved through the shared $biHasTeams/$biTargetOf
+            # scriptblocks defined above the pick, so the candidate ranking and the pricing
+            # below can never disagree about which Standard edition a given Basic maps to.
+            $basicHasTeamsBI = & $biHasTeams $basicSku
             # M365_BUSINESS_STANDARD is the current Business Standard partnumber;
-            # O365_BUSINESS_PREMIUM is the prepaid-legacy alias kept as fallback.
-            $bizStdPrBI = Get-SkuMonthlyPrice "M365_BUSINESS_STANDARD"
-            if ($bizStdPrBI -le 0) { $bizStdPrBI = Get-SkuMonthlyPrice "O365_BUSINESS_PREMIUM" }
+            # O365_BUSINESS_PREMIUM is the prepaid-legacy alias kept as fallback. The no-Teams
+            # side has a single priced spelling and therefore no fallback -- if it ever loses
+            # its price row the `-gt 0` guard below suppresses the finding rather than quoting
+            # a target price nobody has.
+            $bizStdTargetBI = & $biTargetOf $basicSku
+            $bizStdPrBI = Get-SkuMonthlyPrice $bizStdTargetBI
+            if ($basicHasTeamsBI -and $bizStdPrBI -le 0) { $bizStdPrBI = Get-SkuMonthlyPrice "O365_BUSINESS_PREMIUM" }
             if ($bizStdPrBI -gt 0 -and $combinedBI -gt $bizStdPrBI) {
                 $savingsBI = [math]::Round($combinedBI - $bizStdPrBI, 2)
                 $annSavingsBI = [math]::Round($savingsBI * 12, 2)
+                $stdNameBI = if ($basicHasTeamsBI) { 'Business Standard' } else { Resolve-SkuFriendlyName $bizStdTargetBI }
+                $teamsNoteBI = if ($basicHasTeamsBI) { "" } else { " The no-Teams edition is used as the comparison target, so the current Teams position is preserved." }
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'FRANKENSTEIN_BUNDLE'
-                $rec.Text = "Basic + Apps = $([char]0x20AC)$($combinedBI.ToString('N2'))/mo combined. Business Standard ($([char]0x20AC)$($bizStdPrBI.ToString('N2'))/mo) includes both at a lower price. Potential annual savings: $([char]0x20AC)$($annSavingsBI.ToString('N2'))/yr. Note: Business SKUs limited to 300 seats."
+                $rec.Text = "Basic + Apps = $([char]0x20AC)$($combinedBI.ToString('N2'))/mo combined. $stdNameBI ($([char]0x20AC)$($bizStdPrBI.ToString('N2'))/mo) includes both at a lower price. Potential annual savings: $([char]0x20AC)$($annSavingsBI.ToString('N2'))/yr.$teamsNoteBI Note: Business SKUs limited to 300 seats."
                 $rec.Savings = $annSavingsBI; $rec.Confidence = 'High'; $rec.Tier = 2
                 $results.Add($rec)
             }

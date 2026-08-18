@@ -29,6 +29,33 @@
         # unpriced too, so the card this now lets through books EUR 0 either way. No money
         # moves in the one case the two forms disagree.
         if (Test-AnyFullRemovalClaimed $priorResults) { return $null }
+
+        # BF-080 (same-seat class a): 020-SharedMailbox and 025-NonHumanPremium both price
+        # the WHOLE account -- 020's netted branch books (AnnualCost - MDO P1), 025's books
+        # (MonthlyCost - EXO Plan 2) * 12 and names the other priced SKUs it assumes go with
+        # it -- so a standalone Archiving add-on on that seat is already inside their figure.
+        # Both are Tier 2, so OutputWriter SUMS this add-on's euros on top. Both legs are
+        # reachable and neither is redundant: 020 never fires for a room or equipment
+        # mailbox, and 025 never fires without a premium suite. SAVINGS-AWARE --
+        # SHARED_MAILBOX_HOLD / SHARED_MAILBOX_RETAIN are separate, always-Savings=0 keys,
+        # and on a retained licence a redundant archive add-on is still genuinely
+        # reclaimable (the same reasoning the DISABLED-account note above records).
+        #
+        # Placed ahead of BOTH branches for the reason the $eoaSku 070 guard below already
+        # records: a Business Premium holder fails hasExoPlan2 and lands on
+        # OVER_LICENSED_ARCHIVE, which carries the identical exposure.
+        #
+        # Deliberately NOT folded into Test-AnyFullRemovalClaimed (three reasons): that
+        # helper is consumed by 110/170 as well, where a retained shared mailbox is exactly
+        # the population those cards are FOR; its documented contract is dormancy plus 050's
+        # flat removal, not whole-account right-sizes; and it is presence-based on tags whose
+        # savings semantics differ from these two. Also NOT a blanket IsSharedMailbox return:
+        # a shared mailbox with no prior claim still has a real redundant-archive finding.
+        foreach ($claimTag in @('SHARED_MAILBOX', 'NON_HUMAN_PREMIUM')) {
+            if ($priorResults.ContainsKey($claimTag) -and
+                (@($priorResults[$claimTag] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+        }
+
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         # Real Graph skuPartNumber IDs for the standalone Exchange Online Archiving add-on

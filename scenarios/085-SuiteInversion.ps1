@@ -37,6 +37,30 @@
         $e5AddOns = $tenant.SkuData.E5AddOns
         $hasE3 = $ctx.SkuList | Where-Object { $_ -in $e3Suites } | Select-Object -First 1
         if (-not $hasE3) { return $null }
+
+        # BF-077 (same-seat class a): 080-FrontlinePipeline (Priority 80, runs first) prices a
+        # DOWNGRADE of this very E3 seat -- F3/F1, or an E1/Business Basic FRONTLINE_RESCUE --
+        # while this scenario prices an UPGRADE of the same seat to E5. Opposite directions on
+        # one licence, both Tier 2, so OutputWriter SUMS them and the report shows a seat being
+        # simultaneously right-sized down and consolidated up.
+        #
+        # SAVINGS-AWARE (cross-cutting rule 1): 080 stamps FlaggedSkus on FRONTLINE_BLOCKED
+        # too, and those cards are always Savings=0 hedges rather than claims on the seat --
+        # the `Savings -gt 0` filter drops them for free, which is why FRONTLINE_BLOCKED needs
+        # no separate mention here.
+        #
+        # SKU-PRECISE against the base this scenario actually picked, mirroring
+        # 090-TeamsUnbundling.ps1:156-163: both scenarios scan SkuList independently and emit
+        # at most one rec, so on a two-suite co-hold they can land on DIFFERENT seats, and a
+        # positive 080 claim about the other suite must not delete this finding.
+        $frontlineClaimedSkus085 = @()
+        foreach ($frontKey085 in @('FRONTLINE', 'FRONTLINE_RESCUE')) {
+            if ($priorResults.ContainsKey($frontKey085)) {
+                $frontlineClaimedSkus085 += @($priorResults[$frontKey085] | Where-Object { $_.Savings -gt 0 } |
+                    ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+            }
+        }
+        if ($frontlineClaimedSkus085 -contains $hasE3) { return $null }
         $matchedAddons = @($ctx.SkuList | Where-Object { $_ -in $e5AddOns })
         # Cubic (PR #83 round 4, P1): single-claimant rule. An add-on whose euros an earlier
         # scenario already claimed via Metadata.FlaggedSkus (070's duplicate-coverage pass --
@@ -220,7 +244,24 @@
             # add-on's euros as INACTIVE_ADDON shelfware. Deliberately set ONLY on this
             # savings-bearing branch -- the E5_CONSOLIDATION branches below never book real
             # savings for these add-ons and must not claim them away from a real reclaim.
-            $rec.Metadata = @{ FlaggedSkus = [string[]]$absorbedAddons }
+            #
+            # THE BASE IS NAMED TOO (cubic PR #165). $delta above is (base + absorbed add-ons)
+            # - E5, so the base licence's euros are inside this figure exactly as the add-ons'
+            # are, and acting on this card replaces the base outright -- the same relationship
+            # 185-BundleConsolidation already stamps for all three of its stack members. Until
+            # now the stamp named only the add-ons, so 090-TeamsUnbundling had nothing
+            # base-shaped to match and had to defer on the bare tag, deleting its own
+            # no-Teams saving on a seat whose OTHER suite this card claimed.
+            #
+            # Blast radius, measured rather than assumed: the only Test-SkuClaimedByPrior
+            # caller that lists SUITE_INVERSION is 095-Shelfware (095:63), and it asks only
+            # about $expensiveStandalone add-on partnumbers -- no suite base can ever be the
+            # -Sku argument there, so the widening is inert for it. The set-valued
+            # Get-PriorClaimedSkus (125-GuestReview's netting) does see the extra entry and
+            # will subtract the base's list price from a guest's residual baseline; that is
+            # the same treatment 185's stack members already get there, and 125:115-120
+            # documents the resulting under-commit as the intended direction.
+            $rec.Metadata = @{ FlaggedSkus = [string[]](@($absorbedAddons) + @($hasE3)) }
         } else {
             $rec.Tag = 'E5_CONSOLIDATION'
             $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus $($absorbedAddons.Count) add-on(s) ($addonFriendly) that $e5Name already bundles, at $([char]0x20AC)$($currentCombined.ToString('N2'))/mo. $e5Name is $([char]0x20AC)$($e5Cost.ToString('N2'))/mo -- not cheaper, but review whether $consolidationPhrase would simplify management.$uncoveredNote$supersededNote"

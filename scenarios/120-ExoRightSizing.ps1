@@ -13,7 +13,14 @@
 
         # Detect EXO Plan 2 SKU
         $exoPlan2Skus = @("EXCHANGEENTERPRISE","EXCHANGE_S_ENTERPRISE")
-        $hasExoPlan2 = @($ctx.SkuList | Where-Object { $_ -in $exoPlan2Skus }).Count -gt 0
+        # Held spellings kept, not just a boolean: this scenario stamps them as
+        # Metadata.FlaggedSkus on its rec below so later scenarios can defer SKU-precisely
+        # (275-StandaloneExoShelfware). EVERY held Plan 2 spelling is named rather than the
+        # first match -- the card's subject is "the Plan 2 entitlement on this seat", and a
+        # consumer testing the spelling IT selected must not miss because the two files
+        # reached for different partnumbers for the same plan.
+        $exoPlan2Held = @($ctx.SkuList | Where-Object { $_ -in $exoPlan2Skus })
+        $hasExoPlan2 = $exoPlan2Held.Count -gt 0
         if (-not $hasExoPlan2) { return $null }
 
         # Suppress when a Tier-1 removal/dormancy rec already covers this user -- right-sizing
@@ -23,6 +30,28 @@
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
+
+        # BF-064 (same-seat class a): 020-SharedMailbox (Priority 20) prices the WHOLE
+        # account -- its netted MDO-in-scope branch books (AnnualCost - MDO P1) and its
+        # oversize/archive branches retain the licence -- so a standalone Plan 2 held by a
+        # shared mailbox is already inside 020's figure. Both are Tier 2, so OutputWriter
+        # SUMS this Plan-2 -> Plan-1 delta on top of it and the same mailbox pays twice.
+        # SAVINGS-AWARE: SHARED_MAILBOX_HOLD / SHARED_MAILBOX_RETAIN are separate,
+        # always-Savings=0 tag keys, so a retain-only mailbox claims nothing and the
+        # right-size question is still live for it. Tag-keyed by necessity (020 stamps no
+        # Metadata.FlaggedSkus, and a whole-account claim names no single SKU).
+        #
+        # Placed at the TOP, ahead of the data-absent EXO PLAN 2 REVIEW branch below as well
+        # as the priced one: asking the reader to go collect mailbox data for a seat whose
+        # licence another card already claims is the same contradiction, just without euros.
+        #
+        # NON_HUMAN_PREMIUM is deliberately NOT checked: 025-NonHumanPremium fires only for
+        # an account holding a PREMIUM USER SUITE (E3/E5/Business Premium), while this
+        # scenario requires the mailbox to hold NO suite carrying Exchange at all (the
+        # $noSuiteWithExo guard below). The two populations cannot intersect, so the check
+        # would be dead code.
+        if ($priorResults.ContainsKey('SHARED_MAILBOX') -and
+            (@($priorResults['SHARED_MAILBOX'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
 
         # Guard: must not have a productivity suite that already includes Exchange.
         # EXCHANGEENTERPRISE / EXCHANGE_S_ENTERPRISE are themselves registered as keys
@@ -116,6 +145,16 @@
                 }
 
                 $rec = [Recommendation]::new()
+                # Single-claimant metadata (cubic PR #165): name the Plan 2 licence this
+                # figure is computed from, so 275-StandaloneExoShelfware can test the SKU IT
+                # selected instead of deferring on the bare EXO_RIGHTSIZE tag. That mattered
+                # for a seat holding standalone Plan 1 AND Plan 2: 275 prices the Plan 1
+                # (its own first match) while this card prices the Plan 2, two different
+                # licences, and the tag-wide form deleted the Plan 1 finding outright.
+                # Stamped on both sub-branches below -- the EXO-unverified one books 0, and
+                # every consumer filters on Savings before trusting a stamp, so a hedge
+                # claims nothing either way.
+                $rec.Metadata.FlaggedSkus = [string[]]$exoPlan2Held
                 if ($exoDataVerified -or $holdAnswered120) {
                     # Coordinator catch (mirrors Task 2's fix in 255's $mbxNote three-way
                     # branch): the determined state must drop the mailbox-size clause

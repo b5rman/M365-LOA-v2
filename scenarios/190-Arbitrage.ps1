@@ -103,6 +103,34 @@
         # (F3/F1 from 080 AND E1 from here) with double-claimed savings.
         $frontlineClaimed = $priorResults.ContainsKey('FRONTLINE') -or $priorResults.ContainsKey('FRONTLINE_RESCUE') -or
             $priorResults.ContainsKey('FRONTLINE_BLOCKED')
+        # BF-104: 185-BundleConsolidation (Priority 185, runs first) proposes folding this
+        # user's ENTERPRISEPACK + EMS + Windows E3 stack UP into a unified Microsoft 365 E3
+        # bundle; this branch proposes moving the same seat DOWN to Office 365 E1. Opposite
+        # directions on one licence, both Tier 2, summed by OutputWriter.
+        #
+        # SCOPED TO THIS BRANCH DELIBERATELY. The E1->Basic leg above starts from
+        # STANDARDPACK and the E3->BP leg below from SPE_E3/MICROSOFT365_E3, and 185 skips
+        # any holder of a unified M365 suite outright -- neither can co-occur with a BUNDLE
+        # card, so a guard there would be unfalsifiable. The live window here is narrow but
+        # real: $frontlineClaimed just above already suppresses this branch whenever 080
+        # fired, so what reaches both scenarios is the shape 080 itself rejects -- chiefly a
+        # Teams-desktop user (080:113 returns on TeamsUsesDesktop, this branch tests only
+        # UsesDesktop) or a mailbox over 080's 2 GB storage guard.
+        #
+        # SAVINGS-AWARE, the standing idiom (215:26-28 for this exact tag).
+        #
+        # SKU-PRECISE (cubic PR #165): 185 stamps Metadata.FlaggedSkus naming the three
+        # licences its figure consumes, and a seat holding ENTERPRISEPACK can carry an
+        # INDEPENDENT complete trio that 185 books instead -- its E5 branch (Office 365 E5 +
+        # EMS E5 + Windows E5), or an E3 trio whose source is one of the no-Teams spellings
+        # rather than this branch's ENTERPRISEPACK. A claim on another seat must not delete
+        # this downgrade, so match 185's own stamp against this branch's fixed subject SKU --
+        # the same shape as $teamsUnbundlingClaimedSkus already used on the gate line below.
+        $bundleClaimedSkus190 = if ($priorResults.ContainsKey('BUNDLE')) {
+            @($priorResults['BUNDLE'] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+        } else { @() }
+        $bundleClaimed190 = $bundleClaimedSkus190 -contains 'ENTERPRISEPACK'
         # No active archive (E1 has limited archive vs E3/E5 Plan 2's auto-expanding
         # up to 1.5 TB) -- mirrors 255-E3ToE1Downgrade's guard. Priority 190 runs
         # before 255, and 255 defers to an already-fired E3_TO_E1, so this scenario
@@ -114,7 +142,7 @@
         # RC3: E1 (STANDARDPACK) carries no EXCHANGEENTERPRISE/EXCHANGE_ARCHIVE entitlement,
         # which is what authorizes Litigation/In-Place Hold -- downgrading a hold-bound
         # mailbox to E1 would break the hold. Mirrors the ArchiveStatus guard just above.
-        if ($hasO365E3 -and -not $frontlineClaimed -and -not ($teamsUnbundlingClaimedSkus -contains 'ENTERPRISEPACK') -and -not ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active') -and -not $ctx.IsLitigationHold -and -not $ctx.UsesDesktop -and ($ctx.UsesWeb -or $ctx.UsesMobile) -and $ctx.M365App -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin)) {
+        if ($hasO365E3 -and -not $frontlineClaimed -and -not $bundleClaimed190 -and -not ($teamsUnbundlingClaimedSkus -contains 'ENTERPRISEPACK') -and -not ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active') -and -not $ctx.IsLitigationHold -and -not $ctx.UsesDesktop -and ($ctx.UsesWeb -or $ctx.UsesMobile) -and $ctx.M365App -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin)) {
             if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 45000) {
                 $o365E3Price = Get-SkuMonthlyPrice "ENTERPRISEPACK"
                 $o365E1Price = Get-SkuMonthlyPrice "STANDARDPACK"
