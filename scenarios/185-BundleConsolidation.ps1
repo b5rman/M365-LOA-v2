@@ -187,11 +187,13 @@
                 Select-Object -First 1
             if (-not $o365E3Sku) { $o365E3Sku = @($e3Candidates185 | Sort-Object) | Select-Object -First 1 }
             # BF-104: an earlier scenario already priced a replacement for THIS Office 365 E3
-            # seat (see the collection block above). `return $null` rather than a fall-through
-            # to the E5 branch below, matching this branch's existing exit semantics -- it
-            # already `return $rec`s on success, so a holder of BOTH complete a-la-carte trios
-            # never reaches the E5 branch today either.
-            if ($claimedSuiteSkus185 -contains $o365E3Sku) { return $null }
+            # seat (see the collection block above). Skip THIS branch's card only, via the
+            # flag folded into the delta guard below -- the claim covers the E3 seat, not the
+            # independent E5 trio, and the pre-existing delta-failure path already falls
+            # through to the E5 branch (post-review fix: an early `return $null` here also
+            # deleted an unclaimed, legitimately profitable E5 consolidation for a holder of
+            # BOTH complete a-la-carte trios).
+            $e3SeatClaimed185 = $claimedSuiteSkus185 -contains $o365E3Sku
             $alaCarte = (Get-SkuMonthlyPrice $o365E3Sku) + (Get-SkuMonthlyPrice "EMS") + (Get-SkuMonthlyPrice "WIN10_PRO_ENT_SUB")
             # RC4: a no-Teams (EEA-unbundled) Office 365 E3 stack consolidates to the no-Teams
             # Microsoft 365 E3, not the with-Teams SPE_E3 -- comparing to the pricier with-Teams
@@ -218,7 +220,7 @@
             $delta = [math]::Round($alaCarte - $bundleCost, 2)
             # $bundleCost guard: a missing bundle price (returns 0) would make delta equal the
             # full a-la-carte cost and inflate savings by 100%.
-            if ($bundleCost -gt 0 -and $delta -gt 0) {
+            if (-not $e3SeatClaimed185 -and $bundleCost -gt 0 -and $delta -gt 0) {
                 $annSave = [math]::Round($delta * 12, 2)
                 $rec = [Recommendation]::new()
                 if ($isNoTeamsE3) {

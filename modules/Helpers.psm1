@@ -2703,6 +2703,68 @@ function Test-SkuClaimedByPrior {
     return $false
 }
 
+function Get-PriorClaimedSkus {
+    <#
+    .SYNOPSIS
+        Returns the union of Metadata.FlaggedSkus across every prior recommendation
+        that actually BOOKS euros -- i.e. which SKUs on this seat an earlier
+        scenario has already claimed.
+    .DESCRIPTION
+        The set-valued sibling of Test-SkuClaimedByPrior. That helper answers "is
+        THIS one SKU spoken for?", which is what a scenario calls when it intends to
+        defer wholesale. This one answers "WHICH SKUs on this seat are spoken for?",
+        and exists for the SUBTRACTION case: a scenario whose figure is derived from
+        the account's WHOLE stack (125-GuestReview's alt-stack swap) cannot defer --
+        its finding is still real and its card must still be shown -- but it must not
+        re-book euros another card has already taken. Netting the claimed SKUs out of
+        the baseline keeps the card AND keeps the row's arithmetic honest.
+
+        SAVINGS -gt 0 IS THE CLAIM TEST, and it is the whole reason this is a helper
+        rather than an inline union. A stamp on a rec that books nothing is NOT a
+        claim: 080-FrontlinePipeline stamps FlaggedSkus on its FRONTLINE_BLOCKED card
+        at Savings = 0, and several scenarios stamp the same way on a price-guarded or
+        hedged Review card. Counting those as claims would silently SHRINK a
+        downstream figure because an earlier card said "we could not quantify this"
+        -- the opposite of what a blocked card means. (Cross-cutting rule 1 of the
+        batch-B plan; the same filter every FlaggedSkus-keyed defer in this repo
+        applies before trusting a stamp.)
+
+        Callers MUST intersect the result with the SKUs the user actually HOLDS
+        before pricing it: a prior claim naming a SKU outside this account's stack
+        says nothing about this account's cost, and pricing it would shrink the
+        residual by euros the seat never paid.
+    .OUTPUTS
+        System.String[] -- distinct (case-insensitive), in first-seen order. Empty
+        array when nothing is claimed; the leading-comma return keeps a 1-element
+        result an array instead of unwrapping to a bare string.
+    #>
+    param(
+        # AllowNull, and the guard below fails OPEN to "nothing is claimed" -- the same
+        # reasoning Resolve-SkuCanonicalBase's param carries. This helper is called from
+        # inside a scenario Evaluate block, and ScenarioEngine SWALLOWS exceptions thrown
+        # there: a null $priorResults reaching a Mandatory-without-AllowNull param would
+        # throw, and the whole assessment for that user would silently vanish rather than
+        # merely skipping the netting. Claiming nothing is the conservative failure -- it
+        # leaves the un-netted figure, which is the pre-existing behaviour.
+        [Parameter(Mandatory)] [AllowNull()] $PriorResults
+    )
+    if (-not $PriorResults) { return , [string[]]@() }
+    $claimed = [System.Collections.Generic.List[string]]::new()
+    $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($tag in @($PriorResults.Keys)) {
+        foreach ($rec in $PriorResults[$tag]) {
+            if ($null -eq $rec) { continue }
+            if (-not ($rec.Savings -gt 0)) { continue }
+            if (-not ($rec.Metadata -and $rec.Metadata.ContainsKey('FlaggedSkus'))) { continue }
+            foreach ($s in ([string[]]$rec.Metadata['FlaggedSkus'])) {
+                if ([string]::IsNullOrWhiteSpace($s)) { continue }
+                if ($seen.Add($s)) { [void]$claimed.Add($s) }
+            }
+        }
+    }
+    return , [string[]]$claimed.ToArray()
+}
+
 function Test-SkuBundlesEntraP2 {
     <#
     .SYNOPSIS
@@ -3753,6 +3815,7 @@ Export-ModuleMember -Function @(
     'Get-AvailableDataTokens',
     'Test-DisabledForRemoval',
     'Test-SkuClaimedByPrior',
+    'Get-PriorClaimedSkus',
     'Test-SkuBundlesEntraP2',
     'Test-SkuBundlesCpcPrereq',
     'Test-SkuGrantsMailbox',

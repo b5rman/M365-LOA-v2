@@ -44,6 +44,30 @@
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
 
+        # BF-100 (same-seat class a): 120-ExoRightSizing (Priority 120, runs first) proposes
+        # downgrading this very standalone Exchange licence from Plan 2 to Plan 1, while this
+        # card proposes removing it outright. One licence, two mutually exclusive routes --
+        # and both are Tier 2 whenever this card is not the sole-paid-SKU Tier-1 shape, so
+        # OutputWriter SUMS them. Measured on a standalone EXCHANGEENTERPRISE seat with a
+        # co-held paid SKU: EUR 40.80 (120) + EUR 82.80 (this) = EUR 123.60 booked against an
+        # EUR 82.80 licence.
+        #
+        # TAG-KEYED BY NECESSITY, not by preference: 120 stamps no Metadata.FlaggedSkus, so
+        # there is no SKU-precise claim to test. It is nonetheless safe to key on the tag
+        # here, because 120 fires ONLY on a standalone EXCHANGEENTERPRISE/EXCHANGE_S_ENTERPRISE
+        # holder with no suite bundling Exchange -- which is a subset of this scenario's own
+        # trigger, so the tag cannot arrive from an unrelated licence on the same seat.
+        #
+        # SAVINGS-AWARE per cross-cutting rule 1: 120's data-absent EXO PLAN 2 REVIEW branch
+        # and its EXO-unverified branch both book 0 and claim nothing, so the removal question
+        # stays live for those seats.
+        #
+        # Direction: this defers to the SMALLER figure, which is the single-claimant
+        # convention's under-commit direction and is also forced by priority order (120 runs
+        # first and cannot see a finding this scenario has not produced yet).
+        if ($priorResults.ContainsKey('EXO_RIGHTSIZE') -and
+            (@($priorResults['EXO_RIGHTSIZE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+
         # Defer to 070-DuplicateDetection when it already claimed this user's standalone EXO SKU
         # via its single-claimant Metadata.FlaggedSkus mechanism (mirrors 205-ExchangeKiosk's
         # deference check) -- prevents the same SKU being double-counted as both DUPLICATE
