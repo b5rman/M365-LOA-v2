@@ -373,6 +373,19 @@
                 }
                 return $rec
             }
+            # Post-review fix (batch C independent review, MEDIUM): an UNPRICED variant
+            # target must not silently drop the finding -- every sibling price guard in
+            # this batch emits a Review/0 card naming the product instead (R9, and the
+            # standard branch's own comment below: "never a silent drop"). A PRICED but
+            # non-positive delta still returns null, matching 081's inversion convention.
+            if ($e3Price -le 0) {
+                $rec = [Recommendation]::new()
+                $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
+                $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
+                $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps, and also holds a Cloud PC Enterprise license -- the right-sized alternative for a Cloud PC user is $e3TargetName, which has no price in the current catalogue, so the saving from a move could not be quantified. Review once current pricing for that edition is confirmed."
+                $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                return $rec
+            }
             return $null
         }
 

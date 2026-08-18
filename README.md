@@ -617,7 +617,33 @@ App registration\
 
 ## Version
 
-Current: **v0.9.126**
+Current: **v0.9.127**
+
+### v0.9.127 -- Teams-free editions are right-sized onto Teams-free targets
+
+No measured change on the reference assessment run (it holds no Teams-unbundled editions);
+the corrections protect EEA, HUB-channel, and no-Teams tenants.
+
+- **Every right-sizing assessment now aims a Teams-free edition at the matching Teams-free
+  target.** The Frontline, no-activity, Business Premium, and E1-to-Basic reviews previously
+  proposed the with-Teams product for holders of a no-Teams edition -- silently reversing the
+  customer's Teams unbundling and, in each case, understating the saving (between EUR 5.52 and
+  EUR 38.88 per user per year depending on the assessment).
+- **Edition detection is name-based, deliberately.** One catalogued developer edition would be
+  misclassified by a component-based check (its catalogue entry omits a Teams component the
+  real product includes, per Microsoft's own documentation); the name-based check is verified
+  against the whole catalogue and pinned by tests so a future catalogue change fails loudly.
+- **The E1-to-Basic review prices the edition actually held** rather than the with-Teams list
+  price -- a naive widening would have booked 2.4x the true saving for a no-Teams E1 holder.
+- Where a matching Teams-free target has no price in the current list, the assessment names the
+  target and asks for pricing confirmation instead of quoting a figure -- including one silent
+  gap on the Cloud PC path that the independent review reproduced and which is now covered by a
+  dedicated test.
+- Swap texts across the E3-to-E1 and F3-to-F1 reviews now always name the edition that was
+  actually priced; HUB-channel editions joined the voice and audio-conferencing reviews'
+  recognition lists.
+
+- **Test coverage**: 4,276 -> 4,357 Pester tests.
 
 ### v0.9.126 -- One seat's saving is booked once, across every overlapping assessment
 

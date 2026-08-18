@@ -53,8 +53,19 @@
         # user, so defer this E1->Basic leg to avoid a double claim on the same seat. SAVINGS-AWARE: a
         # Savings=0 081 block (archive/hold/oversize/price-inversion Review card) must NOT suppress the
         # still-valid E1->Basic downgrade. Dictionary indexer throws on a missing key -> guard first.
-        $frontlineDowngradeClaimed = $priorResults.ContainsKey('FRONTLINE_DOWNGRADE') -and
-            (@($priorResults['FRONTLINE_DOWNGRADE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+        #
+        # SKU-PRECISE (BF-071), the same shape as $teamsUnbundlingClaimedSkus below and
+        # $bundleClaimedSkus190 further down. 081's source map covers Business Basic spellings that
+        # this E1 leg does not, so on a seat holding BOTH an E1 and a Business Basic licence 081 can
+        # book its saving against the BASIC seat -- different euros, which must not delete this E1
+        # downgrade. Matching spelling-for-spelling is exactly safe here because this leg's predicate
+        # is a strict SUBSET of 081's map keys and both scans take the first match over the same
+        # $ctx.SkuList, so whenever 081 did claim an E1 seat it claimed the very spelling this leg
+        # would pick. 081 stamps Metadata.FlaggedSkus on all four of its exits.
+        $frontlineDowngradeClaimedSkus = if ($priorResults.ContainsKey('FRONTLINE_DOWNGRADE')) {
+            @($priorResults['FRONTLINE_DOWNGRADE'] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+        } else { @() }
 
         # 090-TeamsUnbundling (Priority 90, runs first) may already have proposed a
         # no-Teams swap for the SAME seat -- both mutually exclusive Tier-2 downgrades
@@ -62,7 +73,7 @@
         # only the first matched SKU in ctx.SkuList and returns AT MOST ONE rec per user,
         # so "did 090 already claim this seat" is a single user-level question that every
         # branch below (E1->Basic, O365 E3->E1, E3->BP) can share. SAVINGS-AWARE, same
-        # idiom as $frontlineDowngradeClaimed above. SKU-PRECISE (code-review follow-up,
+        # idiom as $frontlineDowngradeClaimedSkus above. SKU-PRECISE (code-review follow-up,
         # cubic PR #142): a user can hold TWO different Teams-bundled suites -- 090 emits
         # at most one rec, about its own first-matched SKU, which may not be the SKU any
         # given branch below targets. Collect 090's claimed SKU(s) via its own
@@ -74,21 +85,64 @@
         } else { @() }
 
         # -- E1 -> Business Basic --
-        $hasE1 = @($ctx.SkuList | Where-Object { $_ -eq "STANDARDPACK" }).Count -gt 0 -and
-                 -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags $dupTags -Sku 'STANDARDPACK')
-        if ($hasE1 -and -not $frontlineDowngradeClaimed -and -not ($teamsUnbundlingClaimedSkus -contains 'STANDARDPACK') -and $e1ToBasicEligible -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin) -and $tenantFamily -ne 'Enterprise') {
+        # BF-071: the trigger was the bare literal "STANDARDPACK", so neither Teams-unbundled
+        # Office 365 E1 spelling (Office_365_E1_(no_Teams), Office_365_w/o_Teams_Bundle_E1 -- both
+        # 5.88) qualified at all. Held-OR-canonical membership through PlanCapabilityAliases, so the
+        # test can only widen and a spelling absent from the alias map still matches its own literal.
+        # $e1Sku keeps the HELD spelling, which everything downstream keys on.
+        #
+        # THE HELD SPELLING IS THE MONEY FIX, not a cosmetic one. The source price was hardcoded to
+        # STANDARDPACK's 8.70: widening the trigger without threading $e1Sku into Get-SkuMonthlyPrice
+        # would price a 5.88 licence at 8.70 and book EUR 27.96/yr for a user paying 5.88, where the
+        # truth is EUR 11.76 -- a 2.4x overstatement on a card also naming the wrong product.
+        $e1Skus = @('STANDARDPACK')
+        $e1Sku = $ctx.SkuList | Where-Object {
+            ($_ -in $e1Skus) -or ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $e1Skus)
+        } | Select-Object -First 1
+        # Single-claimant guards re-keyed to $e1Sku (BF-071). Left on the STANDARDPACK literal they
+        # would silently stop protecting the whole newly-eligible population against 070's and 090's
+        # claims on the very same seat -- a double-claim regression no existing test would catch.
+        $hasE1 = $null -ne $e1Sku -and
+                 -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags $dupTags -Sku $e1Sku)
+        if ($hasE1 -and -not ($frontlineDowngradeClaimedSkus -contains $e1Sku) -and -not ($teamsUnbundlingClaimedSkus -contains $e1Sku) -and $e1ToBasicEligible -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin) -and $tenantFamily -ne 'Enterprise') {
             $enterpriseAddOns = @($ctx.SkuList | Where-Object { $_ -in $e5AddOns })
             if ($enterpriseAddOns.Count -eq 0) {
-                $e1Price = Get-SkuMonthlyPrice "STANDARDPACK"
-                $bbPrice = Get-SkuMonthlyPrice "O365_BUSINESS_ESSENTIALS"
-                $e1Savings = [math]::Round($e1Price - $bbPrice, 2)
-                $e1AnnSave = [math]::Round($e1Savings * 12, 2)
-                if ($e1Savings -gt 0) {
+                # Variant-aware target (BF-071 / the RC4 rule): a Teams-unbundled E1 holder must be
+                # pointed at Teams-unbundled Business Basic, never at the with-Teams
+                # O365_BUSINESS_ESSENTIALS -- that would misstate the delta AND silently re-bundle
+                # Teams for a customer who deliberately removed it. Spelling matches 145's own
+                # no-Teams downgrade target.
+                #
+                # Test-SkuIsNoTeams, NOT the SuiteIncludes TEAMS1 read that 265 uses: neither
+                # no-Teams E1 spelling has a SuiteIncludes entry at all, so that idiom is
+                # structurally dead for exactly the population this fix targets.
+                $e1NoTeams = Test-SkuIsNoTeams -Sku $e1Sku -SkuData $tenant.SkuData
+                $bbSku = if ($e1NoTeams) { 'Microsoft_365_Business_Basic_EEA_(no_Teams)' } else { 'O365_BUSINESS_ESSENTIALS' }
+                $e1Name = Resolve-SkuFriendlyName $e1Sku
+                $bbName = Resolve-SkuFriendlyName $bbSku
+                $e1Price = Get-SkuMonthlyPrice $e1Sku
+                $bbPrice = Get-SkuMonthlyPrice $bbSku
+                if ($e1Price -le 0 -or $bbPrice -le 0) {
+                    # Price guard (repo convention 095/106/145/232): an unpriced side is UNKNOWN, not
+                    # known-worthless, so the finding stays visible at Review/Savings=0 naming the
+                    # product instead of booking a delta measured against a missing price -- an
+                    # unpriced TARGET would otherwise book the entire source licence as a saving.
+                    $unpricedName = if ($e1Price -le 0) { $e1Name } else { $bbName }
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'E1_TO_BASIC'
-                    $rec.Text = "Has Office 365 E1 ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) but tenant is under the 300-seat Business cap ($businessFamilyInfo). M365 Business Basic ($([char]0x20AC)$($bbPrice.ToString('N2'))/mo) offers identical web/mobile capabilities at a lower price. Potential savings: $([char]0x20AC)$($e1Savings.ToString('N2'))/mo ($([char]0x20AC)$($e1AnnSave.ToString('N2'))/yr)."
-                    $rec.Savings = $e1AnnSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
+                    $rec.Text = "Holds $e1Name and the tenant is under the 300-seat Business cap ($businessFamilyInfo), so a move to $bbName may be worth reviewing -- it offers the same web and mobile capabilities. No saving is stated here because $unpricedName is not in the current price list; confirm the current rates before treating this as a cost reduction."
+                    $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                     $results.Add($rec)
+                } else {
+                    $e1Savings = [math]::Round($e1Price - $bbPrice, 2)
+                    $e1AnnSave = [math]::Round($e1Savings * 12, 2)
+                    if ($e1Savings -gt 0) {
+                        $rec = [Recommendation]::new()
+                        $rec.Tag = 'E1_TO_BASIC'
+                        $rec.Text = "Has $e1Name ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) but tenant is under the 300-seat Business cap ($businessFamilyInfo). $bbName ($([char]0x20AC)$($bbPrice.ToString('N2'))/mo) offers identical web/mobile capabilities at a lower price. Potential savings: $([char]0x20AC)$($e1Savings.ToString('N2'))/mo ($([char]0x20AC)$($e1AnnSave.ToString('N2'))/yr)."
+                        $rec.Savings = $e1AnnSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
+                        $results.Add($rec)
+                    }
                 }
             }
         }

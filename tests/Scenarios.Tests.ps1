@@ -11195,6 +11195,253 @@ Describe 'Scenario evaluation -- 081-BusinessToFrontline' {
 }
 
 # ============================================================
+# Round-2 batch C wave C3 -- BF-071 (190 E1->Basic + 081 sourceMap alias-blind)
+# ============================================================
+Describe 'Round-2 batch C wave C3 (BF-071) -- E1 / Business Basic spellings' {
+    BeforeAll {
+        $script:scenario190 = $script:allScenarios | Where-Object { $_.Tag -eq 'ARBITRAGE' }
+        $script:scenario081 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' }
+        $script:c3Tenant = New-TestTenantContext
+        $script:c3Tenant.TenantFamily = 'Business'
+        $script:c3Tenant.E1ToBasicEligible = $true
+        $script:c3Tenant.BusinessFamilySeatInfo = '120/300'
+
+        # EVERY euro figure below is derived from the live price table -- never hand-typed -- so a
+        # catalogue price change moves expectation and behaviour together. Initialize-SkuData
+        # returns the module-scoped $script:SkuData object itself, so this IS the table
+        # Get-SkuMonthlyPrice reads inside the scenario.
+        $script:c3P = $script:minimalSkuData.MonthlyPrices
+
+        # The scenario's own arithmetic, reproduced once: round the monthly delta, then annualise.
+        function script:Get-C3Annual {
+            param([string]$Source, [string]$Target)
+            $m = [math]::Round($script:c3P[$Source] - $script:c3P[$Target], 2)
+            return [math]::Round($m * 12, 2)
+        }
+
+        function script:New-C3Ctx {
+            param([string[]]$SkuList)
+            $c = New-BaseUserContext
+            $c.SkuList = $SkuList
+            $c.IsAdmin = $false; $c.IsLowPrivAdmin = $false
+            return $c
+        }
+
+        # 081's F1 shape: zero email/OneDrive/SharePoint, an effectively empty mailbox and both
+        # entitlements. Used for the no-Teams sources whose F3 target price-inverts (their F3 leg
+        # is silent by design), so each map entry is still exercised end to end.
+        function script:New-C3F1Ctx {
+            param([string[]]$SkuList)
+            $c = New-C3Ctx -SkuList $SkuList
+            $c.UsesWeb = $true
+            $c.EmailTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+            $c.MailboxSizeMB = 1; $c.Email = $true; $c.OneDrive = $true
+            return $c
+        }
+    }
+
+    Context '190 E1_TO_BASIC -- the HELD spelling drives both the price and the target' {
+        It 'Control: STANDARDPACK still books the with-Teams Business Basic delta (money byte-stable)' {
+            $ctx = New-C3Ctx -SkuList @('STANDARDPACK')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario190) -Context $ctx -TenantContext $script:c3Tenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' })
+            $rec.Count | Should -Be 1
+            $rec[0].Savings | Should -Be (Get-C3Annual -Source 'STANDARDPACK' -Target 'O365_BUSINESS_ESSENTIALS')
+            $rec[0].Confidence | Should -Be 'Medium'
+            $rec[0].Tier | Should -Be 2
+        }
+
+        It 'Office 365 E1 (no Teams) fires against the no-Teams Business Basic target at its OWN price' {
+            $ctx = New-C3Ctx -SkuList @('Office_365_E1_(no_Teams)')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario190) -Context $ctx -TenantContext $script:c3Tenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' })
+            $rec.Count | Should -Be 1 -Because 'the trigger is now held-OR-canonical, so every E1 spelling qualifies'
+            $rec[0].Savings | Should -Be (Get-C3Annual -Source 'Office_365_E1_(no_Teams)' -Target 'Microsoft_365_Business_Basic_EEA_(no_Teams)')
+            $rec[0].Text | Should -Match ([regex]::Escape($script:c3P['Office_365_E1_(no_Teams)'].ToString('N2'))) -Because 'the card must quote the price of the licence the user actually holds'
+            $rec[0].Text | Should -Match 'no Teams' -Because 'the target named must follow the source Teams position'
+        }
+
+        It 'Office 365 E1 EEA (no Teams) fires against the no-Teams Business Basic target at its OWN price' {
+            $ctx = New-C3Ctx -SkuList @('Office_365_w/o_Teams_Bundle_E1')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario190) -Context $ctx -TenantContext $script:c3Tenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' })
+            $rec.Count | Should -Be 1
+            $rec[0].Savings | Should -Be (Get-C3Annual -Source 'Office_365_w/o_Teams_Bundle_E1' -Target 'Microsoft_365_Business_Basic_EEA_(no_Teams)')
+            $rec[0].Text | Should -Match 'no Teams'
+        }
+
+        It 'A no-Teams E1 holder is NEVER booked the hardcoded-STANDARDPACK figure (the 2.4x overstate)' {
+            # The trap this wave exists to avoid: widening the trigger while leaving the source
+            # price on the STANDARDPACK literal prices a 5.88 licence at 8.70 and books
+            # 8.70 - 6.37 for a user who pays 5.88. Both wrong figures are asserted absent.
+            $naiveBoth   = Get-C3Annual -Source 'STANDARDPACK'             -Target 'O365_BUSINESS_ESSENTIALS'
+            $naiveTarget = Get-C3Annual -Source 'Office_365_E1_(no_Teams)' -Target 'O365_BUSINESS_ESSENTIALS'
+            $ctx = New-C3Ctx -SkuList @('Office_365_E1_(no_Teams)')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario190) -Context $ctx -TenantContext $script:c3Tenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' })
+            $rec.Count | Should -Be 1
+            $rec[0].Savings | Should -Not -Be $naiveBoth -Because 'the hardcoded source price would overstate by 2.4x'
+            $rec[0].Savings | Should -Not -Be $naiveTarget -Because 'a with-Teams target would misstate the delta and silently re-bundle Teams'
+        }
+
+        It 'An unpriced target books NO saving -- Review/0 naming the product, never the whole source licence' {
+            # Unreachable on the shipped catalogue (both Basic variants are priced); the guard
+            # exists so a dropped price row cannot turn the entire source cost into a saving.
+            $target = 'Microsoft_365_Business_Basic_EEA_(no_Teams)'
+            $original = $script:c3P[$target]
+            try {
+                $script:c3P[$target] = [decimal]0
+                $ctx = New-C3Ctx -SkuList @('Office_365_E1_(no_Teams)')
+                $results = Invoke-Scenarios -Scenarios @($script:scenario190) -Context $ctx -TenantContext $script:c3Tenant
+                $rec = @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' })
+                $rec.Count | Should -Be 1 -Because 'an unpriced target is unknown, not known-worthless -- the finding stays visible'
+                $rec[0].Savings | Should -Be 0
+                $rec[0].Confidence | Should -Be 'Review'
+                $rec[0].Text | Should -Match 'not in the current price list'
+                $rec[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName $target)))
+            } finally {
+                $script:c3P[$target] = $original
+            }
+        }
+    }
+
+    Context '190 E1_TO_BASIC -- single-claimant guards re-keyed to the held spelling' {
+        It '070 DUPLICATE on the HELD no-Teams spelling suppresses the downgrade' {
+            $claim = New-B2wClaim -Tag 'DUPLICATE' -Sku 'Office_365_E1_(no_Teams)' -Savings 100
+            $ctx = New-C3Ctx -SkuList @('Office_365_E1_(no_Teams)')
+            $results = Invoke-Scenarios -Scenarios @($claim, $script:scenario190) -Context $ctx -TenantContext $script:c3Tenant
+            @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' }).Count | Should -Be 0 -Because 'the guard must key on the spelling the user holds'
+        }
+
+        It '070 DUPLICATE on a DIFFERENT E1 spelling leaves the downgrade alive (SKU precision)' {
+            $claim = New-B2wClaim -Tag 'DUPLICATE' -Sku 'STANDARDPACK' -Savings 100
+            $ctx = New-C3Ctx -SkuList @('Office_365_E1_(no_Teams)')
+            $results = Invoke-Scenarios -Scenarios @($claim, $script:scenario190) -Context $ctx -TenantContext $script:c3Tenant
+            @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' }).Count | Should -Be 1 -Because 'a claim naming a licence this seat does not hold says nothing about this seat'
+        }
+
+        It '090 TEAMS_UNBUNDLING on the HELD no-Teams spelling suppresses the downgrade' {
+            $claim = New-B2wClaim -Tag 'TEAMS_UNBUNDLING' -Sku 'Office_365_E1_(no_Teams)' -Savings 50
+            $ctx = New-C3Ctx -SkuList @('Office_365_E1_(no_Teams)')
+            $results = Invoke-Scenarios -Scenarios @($claim, $script:scenario190) -Context $ctx -TenantContext $script:c3Tenant
+            @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' }).Count | Should -Be 0
+        }
+
+        It '090 TEAMS_UNBUNDLING on a DIFFERENT spelling leaves the downgrade alive' {
+            $claim = New-B2wClaim -Tag 'TEAMS_UNBUNDLING' -Sku 'STANDARDPACK' -Savings 50
+            $ctx = New-C3Ctx -SkuList @('Office_365_E1_(no_Teams)')
+            $results = Invoke-Scenarios -Scenarios @($claim, $script:scenario190) -Context $ctx -TenantContext $script:c3Tenant
+            @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' }).Count | Should -Be 1
+        }
+
+        It '081 FRONTLINE_DOWNGRADE on the HELD spelling suppresses the downgrade (savings-aware AND SKU-precise)' {
+            $claim = New-B2wClaim -Tag 'FRONTLINE_DOWNGRADE' -Sku 'Office_365_E1_(no_Teams)' -Savings 43.32
+            $ctx = New-C3Ctx -SkuList @('Office_365_E1_(no_Teams)')
+            $results = Invoke-Scenarios -Scenarios @($claim, $script:scenario190) -Context $ctx -TenantContext $script:c3Tenant
+            @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' }).Count | Should -Be 0
+        }
+
+        It '081 FRONTLINE_DOWNGRADE booked at Savings=0 leaves the downgrade alive (savings-awareness preserved)' {
+            $claim = New-B2wClaim -Tag 'FRONTLINE_DOWNGRADE' -Sku 'Office_365_E1_(no_Teams)' -Savings 0
+            $ctx = New-C3Ctx -SkuList @('Office_365_E1_(no_Teams)')
+            $results = Invoke-Scenarios -Scenarios @($claim, $script:scenario190) -Context $ctx -TenantContext $script:c3Tenant
+            @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' }).Count | Should -Be 1
+        }
+
+        It '081 FRONTLINE_DOWNGRADE booked against a DIFFERENT seat leaves the E1 downgrade alive' {
+            # 081 also assesses Business Basic, which this leg does not, so a two-licence holder
+            # can have 081 claim the Basic seat -- different euros, and deleting the E1 finding
+            # would lose a real saving.
+            $claim = New-B2wClaim -Tag 'FRONTLINE_DOWNGRADE' -Sku 'M365_BUSINESS_BASIC' -Savings 43.68
+            $ctx = New-C3Ctx -SkuList @('M365_BUSINESS_BASIC', 'STANDARDPACK')
+            $results = Invoke-Scenarios -Scenarios @($claim, $script:scenario190) -Context $ctx -TenantContext $script:c3Tenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' })
+            $rec.Count | Should -Be 1
+            $rec[0].Savings | Should -Be (Get-C3Annual -Source 'STANDARDPACK' -Target 'O365_BUSINESS_ESSENTIALS')
+        }
+    }
+
+    Context '081 sourceMap -- every catalogue spelling of E1 / Business Basic is a source' {
+        It 'Drift guard: the map covers every partnumber the catalogue resolves to E1 or Business Basic' {
+            $aliases = $script:minimalSkuData.PlanCapabilityAliases
+            $canonicals = @('STANDARDPACK', 'O365_BUSINESS_ESSENTIALS')
+            $required = [System.Collections.Generic.List[string]]::new()
+            foreach ($c in $canonicals) { [void]$required.Add($c) }
+            foreach ($k in $aliases.Keys) {
+                if ([string]$aliases[$k] -in $canonicals) { [void]$required.Add([string]$k) }
+            }
+            # Non-vacuity: the derivation must actually have found the alias spellings, otherwise
+            # this guard would pass against an empty requirement set.
+            $required.Count | Should -BeGreaterOrEqual 8 -Because 'the catalogue carries the two canonicals plus at least six alias spellings'
+
+            $src = Get-Content -Raw -Path "$($script:scenarioDir)\081-BusinessToFrontline.ps1"
+            $mapMatch = [regex]::Match($src, '\$sourceMap = @\{(?<body>.*?)\r?\n        \}', 'Singleline')
+            $mapMatch.Success | Should -BeTrue -Because 'the source scan must actually find the map'
+            $keys = @([regex]::Matches($mapMatch.Groups['body'].Value, "(?m)^\s*'(?<k>[^']+)'\s*=") | ForEach-Object { $_.Groups['k'].Value })
+            $keys.Count | Should -BeGreaterOrEqual 8 -Because 'the scan must actually find map keys'
+
+            foreach ($r in $required) {
+                $keys | Should -Contain $r -Because "081 assesses this licence family, so the $r spelling needs its own family-matched F3/F1 target"
+            }
+        }
+
+        It 'Microsoft 365 Business Basic (M365_BUSINESS_BASIC spelling) gets the with-Teams Frontline target' {
+            $ctx = New-C3F1Ctx -SkuList @('M365_BUSINESS_BASIC')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:c3Tenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' })
+            $rec.Count | Should -Be 1
+            $rec[0].Savings | Should -Be (Get-C3Annual -Source 'M365_BUSINESS_BASIC' -Target 'M365_F1')
+        }
+
+        It 'Microsoft 365 Business Basic (SMB_BUSINESS_ESSENTIALS spelling) gets the with-Teams Frontline target' {
+            $ctx = New-C3F1Ctx -SkuList @('SMB_BUSINESS_ESSENTIALS')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:c3Tenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' })
+            $rec.Count | Should -Be 1
+            $rec[0].Savings | Should -Be (Get-C3Annual -Source 'SMB_BUSINESS_ESSENTIALS' -Target 'M365_F1')
+        }
+
+        It 'Microsoft 365 Business Basic (no Teams) gets the NO-TEAMS Frontline target' {
+            $ctx = New-C3F1Ctx -SkuList @('Microsoft_365_Business_Basic_(no Teams)')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:c3Tenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' })
+            $rec.Count | Should -Be 1
+            $rec[0].Savings | Should -Be (Get-C3Annual -Source 'Microsoft_365_Business_Basic_(no Teams)' -Target 'Microsoft_365_F1_EEA_(no_Teams)')
+            $rec[0].Savings | Should -Not -Be (Get-C3Annual -Source 'Microsoft_365_Business_Basic_(no Teams)' -Target 'M365_F1') -Because 'a no-Teams source must not be pointed at a with-Teams target'
+        }
+
+        It 'Office 365 E1 EEA (no Teams) gets the NO-TEAMS Frontline target' {
+            $ctx = New-C3F1Ctx -SkuList @('Office_365_w/o_Teams_Bundle_E1')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:c3Tenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' })
+            $rec.Count | Should -Be 1
+            $rec[0].Savings | Should -Be (Get-C3Annual -Source 'Office_365_w/o_Teams_Bundle_E1' -Target 'Microsoft_365_F1_EEA_(no_Teams)')
+            $rec[0].Savings | Should -Not -Be (Get-C3Annual -Source 'Office_365_w/o_Teams_Bundle_E1' -Target 'M365_F1')
+        }
+    }
+
+    Context '081 and 190 partition holds for the widened spellings' {
+        It 'Same seat: 081 books the Frontline saving and 190 stands down' {
+            $ctx = New-C3F1Ctx -SkuList @('Office_365_E1_(no_Teams)')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario081, $script:scenario190) -Context $ctx -TenantContext $script:c3Tenant
+            @($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' }).Count | Should -Be 1
+            @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' }).Count | Should -Be 0 -Because 'one seat, one saving'
+        }
+
+        It 'Two seats: 081 books the Business Basic seat and 190 still books the separate E1 seat' {
+            $ctx = New-C3F1Ctx -SkuList @('M365_BUSINESS_BASIC', 'STANDARDPACK')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario081, $script:scenario190) -Context $ctx -TenantContext $script:c3Tenant
+            $fd = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' })
+            $e1 = @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' })
+            $fd.Count | Should -Be 1
+            $fd[0].Metadata.FlaggedSkus | Should -Contain 'M365_BUSINESS_BASIC' -Because '081 scans SkuList in order and claims the Basic seat here'
+            $e1.Count | Should -Be 1 -Because 'the E1 licence is a different seat with its own euros'
+            $e1[0].Savings | Should -Be (Get-C3Annual -Source 'STANDARDPACK' -Target 'O365_BUSINESS_ESSENTIALS')
+        }
+    }
+}
+
+# ============================================================
 # 270-StaleActivation
 # ============================================================
 Describe 'Scenario evaluation -- 270-StaleActivation' {
@@ -38608,6 +38855,29 @@ Describe 'Batch C2 -- BF-108 / BF-091: 080 targets follow the source Teams posit
             $res = Invoke-Scenarios -Scenarios @($script:c2s080) -Context $c -TenantContext $script:c2t080
             $rec = @($res | Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
             $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E5') - (Get-SkuMonthlyPrice 'SPE_E3')) * 12, 2))
+        }
+        It 'GUARD 3 price guard: an unpriced variant E3 target emits a FRONTLINE_BLOCKED Review card, never a silent drop (post-review fix)' {
+            # The batch-C independent review REPRODUCED a silent drop here: zeroing the
+            # variant target's price made GUARD 3 fall through to its bare return $null
+            # while every sibling price guard in this batch emits a Review/0 card naming
+            # the product (the standard branch's own "never a silent drop" comment).
+            # $script:minimalSkuData.MonthlyPrices is the SAME hashtable Get-SkuMonthlyPrice
+            # reads, so the mutation is visible to the scenario; restored in finally.
+            $originalPrice = $script:minimalSkuData.MonthlyPrices['Microsoft_365_E3_(no_Teams)']
+            try {
+                $script:minimalSkuData.MonthlyPrices['Microsoft_365_E3_(no_Teams)'] = 0
+                $c = New-C2FrontlineCtx 'Microsoft_365_E5_(no_Teams)'
+                $c.HasCpcEnterprise = $true
+                $c.SkuList = @('Microsoft_365_E5_(no_Teams)', 'CPC_E_4_16')
+                $res = Invoke-Scenarios -Scenarios @($script:c2s080) -Context $c -TenantContext $script:c2t080
+                $rec = @($res | Where-Object { $_.Tag -eq 'FRONTLINE_BLOCKED' })[0]
+                $rec | Should -Not -BeNullOrEmpty -Because 'an unpriced target must produce a Review card, not silence'
+                $rec.Savings | Should -Be 0
+                $rec.Confidence | Should -Be 'Review'
+                $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_365_E3_(no_Teams)')))
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['Microsoft_365_E3_(no_Teams)'] = $originalPrice
+            }
         }
     }
 
