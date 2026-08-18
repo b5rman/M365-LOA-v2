@@ -74,21 +74,29 @@
         # are Tier 2, and OutputWriter SUMS them -- so one seat books an upgrade delta and an
         # unbundling delta at once, on two mutually exclusive destination SKUs.
         #
-        # TAG-KEYED DELIBERATELY, unlike the SKU-precise FRONTLINE guard further down. 085
-        # stamps Metadata.FlaggedSkus with the absorbed ADD-ONS, never with the E3 base, so
-        # there is nothing base-shaped to match against. Widening 085's stamp to include the
-        # base is NOT the fix: five other scenarios (095/100/175/240/091) test that same
-        # stamp through Test-SkuClaimedByPrior, and adding the base would silently widen
-        # every one of their deference checks.
+        # SKU-PRECISE since cubic PR #165, like the FRONTLINE guard further down -- and the
+        # TEST therefore lives with that guard, below $tuSku, because there is nothing to
+        # compare a claim against until this scenario has picked its own suite. The claimed
+        # set is collected here, where the sibling tag guards live.
+        #
+        # 085 now stamps its BASE alongside the absorbed add-ons (085:247 carries the
+        # reasoning and the measured blast radius). Before that it stamped add-ons only, and
+        # the earlier tag-wide form of this guard deleted a real no-Teams saving whenever 085
+        # claimed a DIFFERENT suite on the same seat -- both scenarios scan SkuList
+        # independently and emit at most one rec, so on a two-suite co-hold they land on
+        # different seats (085 picks the first E3Suites member, which includes no-Teams
+        # spellings this scenario's trigger list does not carry at all).
         #
         # SAVINGS-AWARE, and E5_CONSOLIDATION is deliberately absent from the tag list: it is
         # 085's always-Savings=0 variant (the add-ons do not exceed E5's price, so the note
         # is about single-SKU tidiness, not money) and it must keep co-firing with a real
         # no-Teams saving -- the reference run carries exactly that pair on a live seat at
-        # EUR 93.48. A blanket ContainsKey here would have deleted it.
-        $suiteInversionClaimed090 = $priorResults.ContainsKey('SUITE_INVERSION') -and
-            (@($priorResults['SUITE_INVERSION'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
-        if ($suiteInversionClaimed090) { return $null }
+        # EUR 93.48. A blanket ContainsKey here would have deleted it. It also stamps no
+        # FlaggedSkus at all, so the SKU test below would drop it regardless.
+        $suiteInversionClaimedSkus090 = if ($priorResults.ContainsKey('SUITE_INVERSION')) {
+            @($priorResults['SUITE_INVERSION'] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+        } else { @() }
 
         # MICROSOFT365_E5 added 2026-07-12 (external-review money batch): the modern E5
         # partnumber was the ONE E5 spelling missing here while 250-AudioConfShelfware and
@@ -184,6 +192,13 @@
             }
         }
         if ($frontlineClaimedSkus -contains $tuSku) { return $null }
+
+        # BF-078, SKU-precise half (see the $suiteInversionClaimedSkus090 collection block
+        # above): 085-SuiteInversion prices consolidating a base + its paid add-ons INTO an
+        # E5 suite. When that base IS the suite this scenario would swap for its no-Teams
+        # twin, the two are mutually exclusive replacements for one licence and OutputWriter
+        # would sum them; when it is a different suite on the same seat, this finding stands.
+        if ($suiteInversionClaimedSkus090 -contains $tuSku) { return $null }
 
         # RC6 ord 30: TeamsTotal (chat + private chat + 1:1 VoIP/video calls + meetings)
         # structurally excludes PSTN calling, so on Teams-Phone-bearing suites a user whose

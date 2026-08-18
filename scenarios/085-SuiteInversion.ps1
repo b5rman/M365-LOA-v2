@@ -244,7 +244,24 @@
             # add-on's euros as INACTIVE_ADDON shelfware. Deliberately set ONLY on this
             # savings-bearing branch -- the E5_CONSOLIDATION branches below never book real
             # savings for these add-ons and must not claim them away from a real reclaim.
-            $rec.Metadata = @{ FlaggedSkus = [string[]]$absorbedAddons }
+            #
+            # THE BASE IS NAMED TOO (cubic PR #165). $delta above is (base + absorbed add-ons)
+            # - E5, so the base licence's euros are inside this figure exactly as the add-ons'
+            # are, and acting on this card replaces the base outright -- the same relationship
+            # 185-BundleConsolidation already stamps for all three of its stack members. Until
+            # now the stamp named only the add-ons, so 090-TeamsUnbundling had nothing
+            # base-shaped to match and had to defer on the bare tag, deleting its own
+            # no-Teams saving on a seat whose OTHER suite this card claimed.
+            #
+            # Blast radius, measured rather than assumed: the only Test-SkuClaimedByPrior
+            # caller that lists SUITE_INVERSION is 095-Shelfware (095:63), and it asks only
+            # about $expensiveStandalone add-on partnumbers -- no suite base can ever be the
+            # -Sku argument there, so the widening is inert for it. The set-valued
+            # Get-PriorClaimedSkus (125-GuestReview's netting) does see the extra entry and
+            # will subtract the base's list price from a guest's residual baseline; that is
+            # the same treatment 185's stack members already get there, and 125:115-120
+            # documents the resulting under-commit as the intended direction.
+            $rec.Metadata = @{ FlaggedSkus = [string[]](@($absorbedAddons) + @($hasE3)) }
         } else {
             $rec.Tag = 'E5_CONSOLIDATION'
             $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus $($absorbedAddons.Count) add-on(s) ($addonFriendly) that $e5Name already bundles, at $([char]0x20AC)$($currentCombined.ToString('N2'))/mo. $e5Name is $([char]0x20AC)$($e5Cost.ToString('N2'))/mo -- not cheaper, but review whether $consolidationPhrase would simplify management.$uncoveredNote$supersededNote"

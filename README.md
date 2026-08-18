@@ -645,7 +645,7 @@ licence twice.
   held editions, and its Business Standard/Premium alternatives respect each edition's own
   Teams position.
 
-- **Test coverage**: 4,131 -> 4,242 Pester tests.
+- **Test coverage**: 4,131 -> 4,276 Pester tests.
 
 ### v0.9.125 -- The email-only review recognises every Microsoft 365 E5 edition
 

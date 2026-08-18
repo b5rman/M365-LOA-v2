@@ -118,8 +118,19 @@
         # UsesDesktop) or a mailbox over 080's 2 GB storage guard.
         #
         # SAVINGS-AWARE, the standing idiom (215:26-28 for this exact tag).
-        $bundleClaimed190 = $priorResults.ContainsKey('BUNDLE') -and
-            (@($priorResults['BUNDLE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+        #
+        # SKU-PRECISE (cubic PR #165): 185 stamps Metadata.FlaggedSkus naming the three
+        # licences its figure consumes, and a seat holding ENTERPRISEPACK can carry an
+        # INDEPENDENT complete trio that 185 books instead -- its E5 branch (Office 365 E5 +
+        # EMS E5 + Windows E5), or an E3 trio whose source is one of the no-Teams spellings
+        # rather than this branch's ENTERPRISEPACK. A claim on another seat must not delete
+        # this downgrade, so match 185's own stamp against this branch's fixed subject SKU --
+        # the same shape as $teamsUnbundlingClaimedSkus already used on the gate line below.
+        $bundleClaimedSkus190 = if ($priorResults.ContainsKey('BUNDLE')) {
+            @($priorResults['BUNDLE'] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+        } else { @() }
+        $bundleClaimed190 = $bundleClaimedSkus190 -contains 'ENTERPRISEPACK'
         # No active archive (E1 has limited archive vs E3/E5 Plan 2's auto-expanding
         # up to 1.5 TB) -- mirrors 255-E3ToE1Downgrade's guard. Priority 190 runs
         # before 255, and 255 defers to an already-fired E3_TO_E1, so this scenario

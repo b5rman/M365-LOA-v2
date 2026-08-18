@@ -13,7 +13,14 @@
 
         # Detect EXO Plan 2 SKU
         $exoPlan2Skus = @("EXCHANGEENTERPRISE","EXCHANGE_S_ENTERPRISE")
-        $hasExoPlan2 = @($ctx.SkuList | Where-Object { $_ -in $exoPlan2Skus }).Count -gt 0
+        # Held spellings kept, not just a boolean: this scenario stamps them as
+        # Metadata.FlaggedSkus on its rec below so later scenarios can defer SKU-precisely
+        # (275-StandaloneExoShelfware). EVERY held Plan 2 spelling is named rather than the
+        # first match -- the card's subject is "the Plan 2 entitlement on this seat", and a
+        # consumer testing the spelling IT selected must not miss because the two files
+        # reached for different partnumbers for the same plan.
+        $exoPlan2Held = @($ctx.SkuList | Where-Object { $_ -in $exoPlan2Skus })
+        $hasExoPlan2 = $exoPlan2Held.Count -gt 0
         if (-not $hasExoPlan2) { return $null }
 
         # Suppress when a Tier-1 removal/dormancy rec already covers this user -- right-sizing
@@ -138,6 +145,16 @@
                 }
 
                 $rec = [Recommendation]::new()
+                # Single-claimant metadata (cubic PR #165): name the Plan 2 licence this
+                # figure is computed from, so 275-StandaloneExoShelfware can test the SKU IT
+                # selected instead of deferring on the bare EXO_RIGHTSIZE tag. That mattered
+                # for a seat holding standalone Plan 1 AND Plan 2: 275 prices the Plan 1
+                # (its own first match) while this card prices the Plan 2, two different
+                # licences, and the tag-wide form deleted the Plan 1 finding outright.
+                # Stamped on both sub-branches below -- the EXO-unverified one books 0, and
+                # every consumer filters on Savings before trusting a stamp, so a hedge
+                # claims nothing either way.
+                $rec.Metadata.FlaggedSkus = [string[]]$exoPlan2Held
                 if ($exoDataVerified -or $holdAnswered120) {
                     # Coordinator catch (mirrors Task 2's fix in 255's $mbxNote three-way
                     # branch): the determined state must drop the mailbox-size clause

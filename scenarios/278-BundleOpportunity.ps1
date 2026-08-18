@@ -117,8 +117,15 @@
         # which 275 does not recognise as a standalone EXO plan (its list is Plan 1/Plan 2
         # only) and which 205 targets as its downgrade DESTINATION rather than its source.
         #
-        # Tag-keyed by necessity (neither 205 nor 275 stamps Metadata.FlaggedSkus) and
-        # savings-aware per cross-cutting rule 1: 205's unmeasured-email-app branch and 275's
+        # SKU-PRECISE since cubic PR #165, which found the hole the earlier tag-keyed form
+        # left: 275 prices the FIRST standalone Exchange plan in SkuList order, so on a seat
+        # holding both Plan 1 and Plan 2 its card can be about the Plan 2 while this path
+        # consolidates the Plan 1 -- a claim on a different licence, and the tag-wide form
+        # deleted this finding for it. Both producers now name their subject licence (275:167,
+        # 205:139), so the claim is matched against EXCHANGESTANDARD, which is the only
+        # licence this path prices.
+        #
+        # Savings-aware per cross-cutting rule 1: 205's unmeasured-email-app branch and 275's
         # price-guarded branch both book 0, which claims nothing and leaves this consolidation
         # genuinely available.
         #
@@ -127,10 +134,10 @@
         # $_ shadowing that reads as correct and is one edit away from silently inverting.
         $exoPlan1Claimed278 = $false
         foreach ($_exoTag in @('EXO_SHELFWARE', 'EXO_KIOSK')) {
-            if ($priorResults.ContainsKey($_exoTag) -and
-                (@($priorResults[$_exoTag] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) {
-                $exoPlan1Claimed278 = $true
-            }
+            if (-not $priorResults.ContainsKey($_exoTag)) { continue }
+            $_exoClaimedSkus = @($priorResults[$_exoTag] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+            if ($_exoClaimedSkus -contains 'EXCHANGESTANDARD') { $exoPlan1Claimed278 = $true }
         }
         if ($hasExoPlan1 -and -not $hasKiosk -and -not $exoPlan1Claimed278) {
             $exoP1Price = Get-SkuMonthlyPrice "EXCHANGESTANDARD"

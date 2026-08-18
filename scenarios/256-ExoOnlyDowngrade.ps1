@@ -112,10 +112,19 @@
         # guard excludes any mailbox over 2 GB.
         #
         # SAVINGS-AWARE, mirroring the TEAMS_UNBUNDLING/AUDIO_CONF_SHELFWARE idioms above.
-        if ($priorResults.ContainsKey('BUNDLE')) {
-            $bundleHasSavings256 = @($priorResults['BUNDLE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0
-            if ($bundleHasSavings256) { return $null }
-        }
+        #
+        # SKU-PRECISE, and therefore EVALUATED BELOW rather than here (cubic PR #165): 185
+        # stamps Metadata.FlaggedSkus naming the three licences its figure consumes, and this
+        # scenario's own suite pick is a per-seat decision made further down. A seat holding
+        # two qualifying suites -- one folded into a bundle by 185, one still on this
+        # scenario's standalone-Exchange path -- must keep the second finding. The claimed
+        # set is collected here, where the sibling tag guards live; the test that uses it sits
+        # immediately after $userSuite is resolved, since there is nothing to compare against
+        # until then.
+        $bundleClaimedSkus256 = if ($priorResults.ContainsKey('BUNDLE')) {
+            @($priorResults['BUNDLE'] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+        } else { @() }
 
         # Suite gate -- E1/E3/E5/Business Basic/Standard/Premium families. F-series
         # deliberately excluded (already has its own cheaper bundled Exchange Kiosk tier).
@@ -254,6 +263,11 @@
             Select-Object -First 1
         if (-not $userSuite) { $userSuite = $suiteCandidates | Select-Object -First 1 }
         if (-not $userSuite) { return $null }
+        # BF-104 (see the $bundleClaimedSkus256 collection block above for the full rationale):
+        # defer only when 185 booked a bundle consolidation for THE SUITE THIS SCENARIO PRICED.
+        # Placed here because the pick is what the claim has to be compared against -- the
+        # earlier, tag-wide form deleted this card for a seat whose OTHER suite 185 claimed.
+        if ($bundleClaimedSkus256 -contains $userSuite) { return $null }
         # BF-107 (cubic P2): the fail-closed fallback above can hand back a PRICED candidate
         # whose bundle composition is unestablishable -- no suiteIncludes row of its own AND
         # none via its canonical. The netting below then finds nothing to net (every

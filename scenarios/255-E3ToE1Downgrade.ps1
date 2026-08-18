@@ -103,8 +103,17 @@
         # SAVINGS-AWARE, the standing idiom (215-WindowsLicenseWaste.ps1:26-28 for this exact
         # tag): 185 emits no Savings=0 card today, but a hedge must never suppress a live
         # alternative and the filter costs nothing. ContainsKey first -- the indexer throws.
+        #
+        # SKU-PRECISE (cubic PR #165): 185 stamps Metadata.FlaggedSkus naming the three
+        # licences its figure consumes -- the Office 365 suite it priced, plus EMS and
+        # Windows -- and a seat can carry an E3 licence alongside a SEPARATE complete
+        # a-la-carte trio that 185 books instead (its E5 branch, or an E3 trio built from a
+        # different E3 spelling than the one picked here). A positive BUNDLE claim about
+        # another seat must not delete this downgrade, so match 185's own stamp against the
+        # E3 this scenario priced -- byte-identical idiom to the TEAMS_UNBUNDLING guard above.
         $bundleClaimed255 = $priorResults.ContainsKey('BUNDLE') -and
-            (@($priorResults['BUNDLE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+            ((@($priorResults['BUNDLE'] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })) -contains $userE3)
         if ($bundleClaimed255) { return $null }
 
         # BF-024 (variant-aware target): widening the trigger to the no-Teams E3 spellings is

@@ -136,8 +136,18 @@
         #
         # SAVINGS-AWARE anyway, matching the SHARED_MAILBOX guard above and the standing
         # idiom (215:26-28), so a future Savings=0 BUNDLE hedge could never suppress this.
-        if ($priorResults.ContainsKey('BUNDLE') -and
-            (@($priorResults['BUNDLE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+        #
+        # SKU-PRECISE (cubic PR #165): 185 stamps Metadata.FlaggedSkus naming the three
+        # licences its figure consumes, and a seat can hold this scenario's E5 alongside a
+        # SEPARATE complete E3 trio (Office 365 E3 + EMS + Windows E3) that 185 books first.
+        # A BUNDLE card about that E3 seat says nothing about this E5's Audio Conferencing
+        # entitlement, so match 185's own stamp against the E5 selected at :39 rather than
+        # treating every positive BUNDLE card as covering this licence.
+        $bundleClaimedSkus250 = if ($priorResults.ContainsKey('BUNDLE')) {
+            @($priorResults['BUNDLE'] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+        } else { @() }
+        if ($bundleClaimedSkus250 -contains $userE5) { return $null }
 
         # Suppress if already flagged for Tier 1 removal or E5 Voice already covers this
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or

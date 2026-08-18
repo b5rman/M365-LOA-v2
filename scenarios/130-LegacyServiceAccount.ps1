@@ -270,9 +270,36 @@
         # (?<=[.!?])\s+(?=[A-Z0-9]), so a lowercase-initial sentence is silently glued onto
         # the previous bullet (the PR #107 class).
         if ($lsaExoRightsizeClaimed) {
-            $rec.Savings = 0
+            # RESIDUAL, not a flat zero (cubic PR #165). $lsaSavings compares the account's
+            # WHOLE stack against the single Exchange target, while 120 books only the Plan 2
+            # -> Plan 1 delta. On a standalone Plan 2 seat the two are the same number and the
+            # residual is exactly 0 (measured: EUR 40.80 each), which is the shape this guard
+            # was built for. But a legacy-protocol account can also hold priced SKUs that do
+            # not bundle Exchange -- 120's own $noSuiteWithExo gate admits every add-on with
+            # no suiteIncludes entry -- and there a flat zero silently discarded the part of
+            # the figure 120 never claimed, understating the row.
+            #
+            # Subtracting the prior's BOOKED figure (not a re-derived price) is exact here
+            # because both sides compute against the same Exchange Plan 1 price row, so what
+            # remains is precisely the rest of the stack. Max over the positive claims rather
+            # than a sum: 120 emits at most one rec, and taking the largest can only shrink
+            # what is left, which is the single-claimant convention's under-commit direction.
+            [decimal]$lsaExoClaimed = 0
+            foreach ($_lsaPrior in @($priorResults['EXO_RIGHTSIZE'] | Where-Object { $_.Savings -gt 0 })) {
+                if ([decimal]$_lsaPrior.Savings -gt $lsaExoClaimed) { $lsaExoClaimed = [decimal]$_lsaPrior.Savings }
+            }
+            $lsaResidual = [math]::Max([decimal]0, [decimal]$rec.Savings - $lsaExoClaimed)
+            $rec.Savings = $lsaResidual
             $rec.Confidence = 'Review'
-            $rec.Text += " A separate Exchange right-sizing assessment already carries this license's move to Exchange Online Plan 1, so no savings are counted here -- the two describe one change, and this assessment covers the legacy-protocol exposure that the other does not."
+            # Two wordings, because "the two describe one change" is only TRUE when nothing is
+            # left over. Sentences start with a capital: both dashboards split prose into
+            # bullets on (?<=[.!?])\s+(?=[A-Z0-9]), so a lowercase-initial sentence is silently
+            # glued onto the previous bullet (the PR #107 class).
+            if ($lsaResidual -gt 0) {
+                $rec.Text += " A separate Exchange right-sizing assessment already carries this license's move to Exchange Online Plan 1, so that part of the figure above is not counted twice -- only the $([char]0x20AC)$($lsaResidual.ToString('N2'))/yr of other licensing on this account is counted here, and this assessment covers the legacy-protocol exposure that the other does not."
+            } else {
+                $rec.Text += " A separate Exchange right-sizing assessment already carries this license's move to Exchange Online Plan 1, so no savings are counted here -- the two describe one change, and this assessment covers the legacy-protocol exposure that the other does not."
+            }
         }
         return $rec
     }

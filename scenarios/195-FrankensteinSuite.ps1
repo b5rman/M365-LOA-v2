@@ -247,8 +247,17 @@
                 # stays in full and only stops claiming euros the other route already claimed.
                 # SAVINGS-AWARE: 090 also emits Savings=0 cards (unpriced or unmapped no-Teams
                 # target), which are hedges, not claims on the seat.
+                #
+                # SKU-PRECISE (cubic PR #165): 090 stamps Metadata.FlaggedSkus naming the ONE
+                # suite it priced (its first match in SkuList order), and this card is about
+                # the Business Standard picked at :166. When another Teams-bundled suite sorts
+                # ahead of Business Standard, 090's claim is about that other seat and must
+                # not zero this consolidation -- match the stamp, not the tag. Same idiom as
+                # 145-BusinessDowngrade.ps1:141-144, which consumes 090's stamp for the same
+                # $stdSku question.
                 $teamsUnbundlingClaimed195 = $priorResults.ContainsKey('TEAMS_UNBUNDLING') -and
-                    (@($priorResults['TEAMS_UNBUNDLING'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+                    ((@($priorResults['TEAMS_UNBUNDLING'] | Where-Object { $_.Savings -gt 0 } |
+                        ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })) -contains $stdSku)
                 $teamsUnbundlingForkNote195 = if ($teamsUnbundlingClaimed195) {
                     " This consolidation assumes the separately-assessed switch to the no-Teams edition of the current plan is not taken; if that route is chosen instead, this comparison no longer applies."
                 } else { "" }
@@ -318,13 +327,49 @@
             ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $bizBasicSkus)
         })
         $hasBizBasic = $bizBasicHeld.Count -gt 0
+        # Teams position read from the HELD Basic spelling's own SuiteIncludes, never from its
+        # canonical base -- both no-Teams Basic spellings alias to O365_BUSINESS_ESSENTIALS,
+        # which HAS TEAMS1, so canonicalising first would defeat the check outright. An
+        # unknown spelling keeps the with-Teams target, the dearer of the two (12.74 vs
+        # 10.83), which under-commits the saving.
+        #
+        # Hoisted into a scriptblock (cubic PR #165) so the candidate PICK below and the
+        # pricing further down resolve the target the same way, from one definition.
+        $suiteIncludesBI = if ($tenant.SkuData -and $tenant.SkuData.SuiteIncludes) { $tenant.SkuData.SuiteIncludes } else { @{} }
+        $biHasTeams = {
+            param([string]$s)
+            if ($suiteIncludesBI.ContainsKey($s)) { return (@($suiteIncludesBI[$s]) -contains 'TEAMS1') }
+            return $true
+        }.GetNewClosure()
+        $biTargetOf = {
+            param([string]$s)
+            if (& $biHasTeams $s) { 'M365_BUSINESS_STANDARD' } else { 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS' }
+        }.GetNewClosure()
         $hasBizApps = @($ctx.SkuList | Where-Object { $_ -in $bizAppsSkus }).Count -gt 0
         # Declared before the gate so the emit block below can read them unconditionally
         # (PowerShell has no block scope, but an unassigned read under Set-StrictMode throws).
         $basicSku = $null
         $appsSku = $null
         if ($hasBizBasic -and $hasBizApps) {
-            $basicSku = $bizBasicHeld | Select-Object -First 1
+            # DETERMINISTIC pick (cubic PR #165), not a bare first-match: a seat holding a
+            # with-Teams AND a no-Teams Business Basic had the source, the proposed Standard
+            # edition, the Teams position and the money all decided by the order Graph
+            # returned its licences -- both spellings are priced, so both paths are live
+            # (6.37 -> 12.74 = EUR 62.16/yr vs 4.90 -> 10.83 = EUR 67.44/yr on a shared
+            # 11.55 Apps price). Ranked by the computed DELTA, the same idiom 185's E3/E5
+            # branches use, so the smaller saving wins -- this repo's standing direction when
+            # a figure is ambiguous. The Apps price is identical across candidates, so it
+            # cancels from the ordering. Sort-Object is NOT stable in PowerShell, hence the
+            # explicit partnumber tie-break.
+            #
+            # Unpriced candidates are filtered out and NOT re-admitted by a fallback (185's
+            # E5 branch, cubic PR #154 r3): with a 0.00 source price the combined figure is
+            # just the Apps price, which still clears the no-Teams Standard target -- so a
+            # card WOULD ship, computed from a price nobody has. No priced Basic, no card.
+            $basicSku = @($bizBasicHeld |
+                Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 } |
+                Sort-Object @{ Expression = { [decimal](Get-SkuMonthlyPrice $_) - [decimal](Get-SkuMonthlyPrice (& $biTargetOf $_)) } }, @{ Expression = { $_ } }) |
+                Select-Object -First 1
             $appsSku = ($ctx.SkuList | Where-Object { $_ -in $bizAppsSkus } | Select-Object -First 1)
 
             # Single-claimant vs 070-DuplicateDetection (Priority 70, runs first): its
@@ -332,7 +377,14 @@
             # redundant at FULL cost and stamps Metadata.FlaggedSkus. Booking a consolidation
             # delta on the same Basic here counts overlapping euros with contradictory advice
             # (remove-as-duplicate vs fold-into-Standard).
-            if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE','DUPLICATE_REVIEW') -Sku $basicSku) { $basicSku = $null }
+            #
+            # $basicSku-guarded: the priced filter above can now leave the pick null, and
+            # Test-SkuClaimedByPrior's -Sku is a Mandatory [string] -- binding $null to it
+            # throws a ParameterBindingValidationException, which ScenarioEngine SWALLOWS,
+            # deleting this scenario's whole assessment for the user rather than skipping one
+            # branch. Unreachable with today's catalogue (every Business Basic spelling is
+            # priced) and cheap insurance against the day one is not.
+            if ($basicSku -and (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE','DUPLICATE_REVIEW') -Sku $basicSku)) { $basicSku = $null }
 
             # A SEPARATE condition from the 070 defer above, answering a different question.
             # The 070 check asks "have these euros already been booked elsewhere?"; this one
@@ -349,20 +401,16 @@
             $basicPrice = Get-SkuMonthlyPrice $basicSku
             $appsPrice = Get-SkuMonthlyPrice $appsSku
             $combinedBI = $basicPrice + $appsPrice
-            # Teams position read from the HELD Basic spelling's own SuiteIncludes, never from
-            # its canonical base -- both no-Teams Basic spellings alias to
-            # O365_BUSINESS_ESSENTIALS, which HAS TEAMS1, so canonicalising first would defeat
-            # the check outright. An unknown spelling keeps the with-Teams target, the dearer
-            # of the two (12.74 vs 10.83), which under-commits the saving.
-            $suiteIncludesBI = if ($tenant.SkuData -and $tenant.SkuData.SuiteIncludes) { $tenant.SkuData.SuiteIncludes } else { @{} }
-            $basicHasTeamsBI = $true
-            if ($suiteIncludesBI.ContainsKey($basicSku)) { $basicHasTeamsBI = (@($suiteIncludesBI[$basicSku]) -contains 'TEAMS1') }
+            # Teams position and target resolved through the shared $biHasTeams/$biTargetOf
+            # scriptblocks defined above the pick, so the candidate ranking and the pricing
+            # below can never disagree about which Standard edition a given Basic maps to.
+            $basicHasTeamsBI = & $biHasTeams $basicSku
             # M365_BUSINESS_STANDARD is the current Business Standard partnumber;
             # O365_BUSINESS_PREMIUM is the prepaid-legacy alias kept as fallback. The no-Teams
             # side has a single priced spelling and therefore no fallback -- if it ever loses
             # its price row the `-gt 0` guard below suppresses the finding rather than quoting
             # a target price nobody has.
-            $bizStdTargetBI = if ($basicHasTeamsBI) { 'M365_BUSINESS_STANDARD' } else { 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS' }
+            $bizStdTargetBI = & $biTargetOf $basicSku
             $bizStdPrBI = Get-SkuMonthlyPrice $bizStdTargetBI
             if ($basicHasTeamsBI -and $bizStdPrBI -le 0) { $bizStdPrBI = Get-SkuMonthlyPrice "O365_BUSINESS_PREMIUM" }
             if ($bizStdPrBI -gt 0 -and $combinedBI -gt $bizStdPrBI) {

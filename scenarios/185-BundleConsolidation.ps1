@@ -108,6 +108,20 @@
         # (b) cost the customer a real finding -- someone holding a no-Teams M365 E3 AND the
         # separate O365 E3 + EMS + Windows trio still has a genuine consolidation to make on
         # that trio, and the duplicate suite is already 070-DuplicateDetection's territory.
+        #
+        # The VARIANT target spellings (Microsoft_365_E3_(no_Teams), SPE_E5_NOPSTNCONF, the
+        # two no-Teams M365 E5 spellings) are deliberately NOT added here -- cubic PR #165
+        # asked for exactly that, and it would over-suppress. Measured against
+        # M365SkuData.json rather than argued: a seat holding Microsoft_365_E3_(no_Teams)
+        # beside the with-Teams ENTERPRISEPACK trio is NOT a settled double-claim -- the
+        # no-Teams bundle does not cover ENTERPRISEPACK (TEAMS1 and TEAMS_EXPLORATORY are
+        # missing), so 070-DuplicateDetection's suite-covers-suite pass does not claim that
+        # source, and a pinned test (Scenarios.Tests.ps1, "Cubic (PR #83, Finding 2)")
+        # asserts the BUNDLE rec still fires for that exact shape. What IS wrong is narrower
+        # and is fixed where it happens: recommending a consolidation INTO a bundle the seat
+        # ALREADY holds. Each branch below tests its own RESOLVED target for that, which
+        # covers every spelling the maps can produce -- E3 as well as E5, and without a
+        # second literal list to drift out of step with $e3TargetOf / $e5BundleMap.
         $hasUnifiedM365 = @($ctx.SkuList | Where-Object { $_ -in @("SPE_E3","SPE_E5","MICROSOFT365_E3","MICROSOFT365_E5","Microsoft_365_E3_Extra_Features") }).Count -gt 0
         if ($hasUnifiedM365) { return $null }
         if ($priorResults.ContainsKey('SUITE_INVERSION') -or $priorResults.ContainsKey('E5_CONSOLIDATION')) { return $null }
@@ -200,6 +214,17 @@
             # bundle understated the delta AND silently changed the user's Teams position.
             $isNoTeamsE3 = $o365E3Sku -in @('O365_w/o_Teams_Bundle_E3', 'Office_365_E3_(no_Teams)')
             $bundleSku = if ($isNoTeamsE3) { 'Microsoft_365_E3_(no_Teams)' } else { 'SPE_E3' }
+            # cubic PR #165: never advise consolidating INTO a bundle this seat already holds.
+            # The guard at the top of the file catches the four commercial spellings only, so
+            # a no-Teams M365 E3 holder with a no-Teams O365 E3 trio was told to buy a second
+            # unit of the licence already on the account -- and there the duplicate IS a
+            # settled double-claim, since Microsoft_365_E3_(no_Teams) fully covers both
+            # O365_w/o_Teams_Bundle_E3 and EMS (verified against M365SkuData.json), which is
+            # 070-DuplicateDetection's full-cost claim. Folded into the emit guard rather than
+            # returned early, for the same reason $e3SeatClaimed185 is: an early return here
+            # also deletes an unclaimed, legitimately profitable E5 consolidation on a holder
+            # of both complete trios.
+            $e3TargetHeld185 = $ctx.SkuList -contains $bundleSku
             $bundleCost = Get-SkuMonthlyPrice $bundleSku
             # Batch 2 (co-held disclosure): the stack arithmetic above covers exactly the
             # three named licenses -- any other paid SKU this user holds survives the
@@ -220,7 +245,7 @@
             $delta = [math]::Round($alaCarte - $bundleCost, 2)
             # $bundleCost guard: a missing bundle price (returns 0) would make delta equal the
             # full a-la-carte cost and inflate savings by 100%.
-            if (-not $e3SeatClaimed185 -and $bundleCost -gt 0 -and $delta -gt 0) {
+            if (-not $e3SeatClaimed185 -and -not $e3TargetHeld185 -and $bundleCost -gt 0 -and $delta -gt 0) {
                 $annSave = [math]::Round($delta * 12, 2)
                 $rec = [Recommendation]::new()
                 if ($isNoTeamsE3) {
@@ -308,6 +333,14 @@
             # Default to SPE_E5 so an unmapped future spelling degrades to today's behaviour
             # rather than to a zero price (which would book the stack's full cost as savings).
             $bundleSku = if ($e5BundleMap.ContainsKey($o365E5Sku)) { $e5BundleMap[$o365E5Sku] } else { 'SPE_E5' }
+            # cubic PR #165 -- see the E3 branch's identical check for the reasoning. An
+            # early return is right HERE (unlike there): this is the last branch, so there is
+            # no later consolidation left to protect. Reachable in both directions: a held
+            # SPE_E5_NOPSTNCONF beside an ENTERPRISEPREMIUM_NOPSTNCONF trio is also a settled
+            # 070 double-claim (that target fully covers both the source and EMSPREMIUM),
+            # while a held Microsoft_365_E5_(no_Teams) is not (070 finds uncovered plans) --
+            # but pointing a seat at a bundle it already owns is incoherent advice either way.
+            if ($ctx.SkuList -contains $bundleSku) { return $null }
             $bundleCost = Get-SkuMonthlyPrice $bundleSku
             # Batch 2 (co-held disclosure): the stack arithmetic above covers exactly the
             # three named licenses -- any other paid SKU this user holds survives the
