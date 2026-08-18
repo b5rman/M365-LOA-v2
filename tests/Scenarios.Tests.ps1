@@ -7486,14 +7486,56 @@ Describe 'BF-023 (VoIP half) -- 285-PurviewUnderutilized: unverified VoIP proxy 
         $results = Invoke-Scenarios -Scenarios @($script:bf23v285) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match ([regex]::Escape(' No E5-exclusive workload usage detected (no Risk-based CA).'))
+        $rec.Text | Should -Match ([regex]::Escape(' No E5-exclusive workload usage was found among the signals this run could measure (no Risk-based CA).'))
         $rec.Text | Should -Match 'could not be measured on this run, so telephony is neither confirmed nor excluded as an E5 justification'
         $rec.Text | Should -Not -Match 'no PSTN/Teams Phone calling' -Because 'this run never measured PSTN calling for anyone'
         $rec.Text | Should -Not -Match 'VoIP' -Because 'the proxy is empty here, so there is no proxy figure to disclose'
+        # PR #162 (cubic): the opener must not lead with a blanket absence claim that the very
+        # next sentence disclaims -- it is scoped to what this run could actually measure.
+        $rec.Text | Should -Not -Match 'No E5-exclusive workload usage detected' -Because 'a blanket "detected" negative contradicts the unmeasured-telephony sentence that follows it'
         # Advisory posture unchanged -- BF-061 is text only.
         $rec.Savings | Should -Be 0
         $rec.Confidence | Should -Be 'Review'
         $rec.Tier | Should -Be 3
+    }
+
+    # ------------------------------------------------------------
+    # PR #162 (cubic) -- the state-C arm's Risk-based CA fragment is itself gated on whether
+    # CA was measured. BF-061 justified keeping "(no Risk-based CA)" on the grounds that CA
+    # "IS measured per user either way"; it is not. UserContext stamps the 'EntraCA' token
+    # when EntraData.CaDataLoaded is $false, and on such a run ctx.RiskPolicies is empty for
+    # EVERY user -- so the parenthetical would be unmeasured-as-zero, the exact class BF-061
+    # was fixing. (The proxy-present and authoritative-zero arms carry the same overclaim on
+    # a CA-failed run; deliberately out of scope here, filed as BF-112 in
+    # BUGS/bugfix-round2.md.)
+    # ------------------------------------------------------------
+    It 'PR #162 state C: with the EntraCA token present the negative names Risk-based CA as UNMEASURED, never as absent' {
+        $ctx = New-Bf23VoipCtx -TeamsCalls 0
+        $ctx.MissingDataSources = [string[]]@('EntraCA')
+        $tenant = New-TestTenantContext   # no PstnData token -> telephony unmeasured too
+        $tenant.ComplianceData = New-Bf23VoipComplianceData
+        $results = Invoke-Scenarios -Scenarios @($script:bf23v285) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match ([regex]::Escape('(Risk-based CA was not measured on this run)'))
+        $rec.Text | Should -Not -Match 'no Risk-based CA' -Because 'the CA fetch failed, so an empty RiskPolicies is unmeasured, not a measured zero'
+        # The telephony half is unchanged by the CA gate.
+        $rec.Text | Should -Match 'could not be measured on this run, so telephony is neither confirmed nor excluded as an E5 justification'
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+    }
+
+    It 'PR #162 state C non-vacuity: WITHOUT the EntraCA token the measured "(no Risk-based CA)" negative stands' {
+        # Same fixture minus the token -- proves the test above measures the token gate and not
+        # some other difference, and that a genuinely measured zero still gets stated as one.
+        $ctx = New-Bf23VoipCtx -TeamsCalls 0
+        $tenant = New-TestTenantContext
+        $tenant.ComplianceData = New-Bf23VoipComplianceData
+        $results = Invoke-Scenarios -Scenarios @($script:bf23v285) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match ([regex]::Escape('(no Risk-based CA)'))
+        $rec.Text | Should -Not -Match 'Risk-based CA was not measured'
     }
 
     It 'BF-061 PATH 1 de-dup: a PURVIEW_UNDERUTILIZED card states the VoIP proxy count exactly once' {
@@ -12077,9 +12119,16 @@ Describe 'Scenario evaluation -- 280-UsageObservations FreeSkuSet fallback' {
 
     # ------------------------------------------------------------
     # BF-046 -- 280's inline identity-class SKU list replaced by Helpers.psm1's
-    # Test-IdentityOnlyLicenseStack (the copy 030/040/050 already share). Two population
-    # deltas follow from the swap and are pinned here; the money column is untouched
-    # (every 280 tag is Savings=0).
+    # Test-IdentityOnlyLicenseStack (the copy 030/040/050 already share). The swap is
+    # DRY-ONLY: the population is identical either side of it (the money column is untouched
+    # regardless -- every 280 tag is Savings=0). These four tests pin that equivalence, one
+    # pair per arm of the two-arm predicate, each pair being its own non-vacuity control.
+    #
+    # PR #162 (cubic): an earlier draft of this PR ALSO dropped the PIM gate, on the
+    # 030/040/050 rationale that an identity license grants no workloads so zero activity is
+    # expected. That rationale does not transfer -- 280 fires on activity PRESENCE, so the
+    # suppressed population was exactly the one worth observing. The gate is restored and the
+    # two "now suppressed" tests below are now pins of the PRESERVED behaviour.
     # ------------------------------------------------------------
     Context 'BF-046 -- identity-only suppression sourced from the shared helper' {
         function script:New-Bf46Ctx280 {
@@ -12096,28 +12145,33 @@ Describe 'Scenario evaluation -- 280-UsageObservations FreeSkuSet fallback' {
             return $ctx
         }
 
-        It 'Delta 1 (intended correction): an identity-only holder with NO admin role and NO PIM assignment is now suppressed' {
-            # The old inline condition required IsAdmin or a PIM role on top of the identity-only
-            # stack, so a plain Entra ID P1 holder fell through and collected per-workload
-            # observations about Exchange/Teams/OneDrive/SharePoint -- workloads that license
-            # does not grant at all. AAD_PREMIUM is paid, identity-class, and (verified) neither
-            # a suiteIncludes key nor free, so it reaches the guard.
+        It 'Paid-identity arm (preserved): an identity-only holder with NO admin role and NO PIM assignment still gets their observations' {
+            # PR #162 (cubic): 280 fires on the PRESENCE of measured workload activity. A user
+            # showing real Exchange/Teams/OneDrive/SharePoint traffic while holding only
+            # identity licenses is the shape this scenario exists to surface -- the paid-identity
+            # + free-SKU stack 040:132-134 documents -- so the suppression stays PIM-gated,
+            # byte-for-byte the population the pre-BF-046 inline condition had. AAD_PREMIUM is
+            # paid, identity-class, and (verified) neither a suiteIncludes key nor free, so it
+            # reaches the guard and the helper arm evaluates $true here: only the PIM gate keeps
+            # this user's card alive.
             $ctx = New-Bf46Ctx280 -SkuList @('AAD_PREMIUM')
-            $tenant = New-TestTenantContext
-            $results = Invoke-Scenarios -Scenarios @($script:scenario280fallback) -Context $ctx -TenantContext $tenant
-            @($results | Where-Object { $_.Category -eq 'Usage Observation' }).Count | Should -Be 0
-        }
-
-        It 'Delta 1 non-vacuity: the same fixture on a paid NON-identity SKU still fires' {
-            # Proves the suppression above comes from the identity-class test and not from some
-            # other gate silently emptying this fixture.
-            $ctx = New-Bf46Ctx280 -SkuList @('EXCHANGESTANDARD')
             $tenant = New-TestTenantContext
             $results = Invoke-Scenarios -Scenarios @($script:scenario280fallback) -Context $ctx -TenantContext $tenant
             @($results | Where-Object { $_.Tag -eq 'NO_APP_CLIENT' }).Count | Should -Be 1
         }
 
-        It 'Delta 2 (preserved): an all-FREE stack held by a PIM-eligible user stays suppressed' {
+        It 'Paid-identity arm non-vacuity: the SAME identity-only stack WITH a PIM role is suppressed' {
+            # Only the PIM role differs from the test above, so the pair proves both halves of
+            # the paid-identity arm: that the helper's identity-class test is live (this one
+            # would fire without it) and that the role gate is what lets the roleless holder
+            # through (the one above would be suppressed without it).
+            $ctx = New-Bf46Ctx280 -SkuList @('AAD_PREMIUM') -PimEligibleRoles 'Global Reader'
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:scenario280fallback) -Context $ctx -TenantContext $tenant
+            @($results | Where-Object { $_.Category -eq 'Usage Observation' }).Count | Should -Be 0
+        }
+
+        It 'All-free arm (preserved): an all-FREE stack held by a PIM-eligible user stays suppressed' {
             # Test-IdentityOnlyLicenseStack returns $false on an all-free stack by design (its
             # own .DESCRIPTION: there is no PAID identity license to name), where the old inline
             # condition returned $true for a role holder. 280 keeps that suppression through an
@@ -12129,7 +12183,7 @@ Describe 'Scenario evaluation -- 280-UsageObservations FreeSkuSet fallback' {
             @($results | Where-Object { $_.Category -eq 'Usage Observation' }).Count | Should -Be 0
         }
 
-        It 'Delta 2 non-vacuity: the same all-FREE stack WITHOUT a PIM role still fires (unchanged either side of the swap)' {
+        It 'All-free arm non-vacuity: the same all-FREE stack WITHOUT a PIM role still fires (unchanged either side of the swap)' {
             # The free-only fallback is PIM-gated, exactly as the inline condition was. Without a
             # role, neither the old code nor the new suppresses -- so this fixture proves the
             # previous test is measuring the PIM gate and not a dead branch.

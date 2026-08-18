@@ -44,31 +44,43 @@
         # Identity-only license suppression.
         # BF-046: the 8-literal identity-class list here was a verbatim second copy of the one
         # inside Helpers.psm1's Test-IdentityOnlyLicenseStack (already the single source of
-        # truth for 030/040/050) -- sourced from the helper now so the two cannot drift. Two
-        # deliberate population deltas, both pinned by tests:
-        #   1. The `$ctx.IsAdmin` disjunct in the old condition was DEAD: the IsAdmin guard
-        #      near the top of this scenario already returned $null for every admin before
-        #      execution could reach here. Dropped rather than carried forward.
-        #   2. The helper does not require a role, so an identity-only holder with no admin
-        #      role and no PIM assignment -- who the old condition let through -- is now
-        #      suppressed. That is the intended correction: an Entra-ID-P1-only user has no
-        #      Exchange/Teams/OneDrive/SharePoint entitlement at all, so a per-workload usage
-        #      observation about those workloads says nothing actionable for them whether or
-        #      not they also hold a role.
+        # truth for 030/040/050) -- sourced from the helper now so the two cannot drift. The
+        # consolidation is DRY-ONLY: the resulting population is identical to the inline
+        # version's, with one dead disjunct dropped:
+        #   The `$ctx.IsAdmin` disjunct in the old condition was DEAD -- the IsAdmin guard
+        #   near the top of this scenario already returned $null for every admin before
+        #   execution could reach here. Dropped rather than carried forward.
+        # The suppression stays PIM-GATED, which a first draft of this change removed on the
+        # 030/040/050 rationale ("an identity license grants no workloads, so zero activity is
+        # the expected state"). That rationale does NOT transfer here (cubic, PR #162): those
+        # three scenarios fire on the ABSENCE of activity, where an identity-only stack
+        # explains the zeros; 280 fires on the PRESENCE of measured workload activity, and a
+        # user showing real Exchange/Teams/OneDrive/SharePoint traffic while holding only
+        # identity licenses is precisely the shape worth observing -- the paid-identity +
+        # free-SKU stack 040:132-134 documents. Suppressing it deleted the one population this
+        # scenario exists for. (The BF-046 tracker's sub-item (a) -- "050 dropped that admin
+        # gate", read as an instruction to drop the role gate here -- is REFUTED by that
+        # analysis and annotated as such in BUGS/DEEP-REVIEW.md.)
         # HashSet fallback via New-Object, not [Type]::new() -- see 100-CopilotAdoption.ps1's
         # CopilotQualifyingSkus fallback for the PowerShell 7.6.2 quirk this avoids.
         $freeSkuSet = if ($tenant -and $tenant.SkuData) { $tenant.SkuData.FreeSkuSet } else { New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase) }
         # The helper returns $false on an all-free/empty stack (documented in its own
         # .DESCRIPTION -- there is no PAID identity license to name), where the old inline
-        # condition returned $true for a PIM-role holder. That edge is REACHABLE from here
-        # (ctx.IsLicensed is true for a user holding only free SKUs, and a free SKU that is not
-        # a suiteIncludes key clears the suite gate above), so the suppression is preserved
-        # explicitly rather than silently dropped -- 050-NoActivity pairs the same helper with
-        # its own free-only fallback for exactly this reason. The role gate stays PIM-only here,
-        # which is delta 1 again, not a third change.
+        # condition's `$paidNonIdentitySkus.Count -eq 0` returned $true. That edge is REACHABLE
+        # from here (ctx.IsLicensed is true for a user holding only free SKUs, and a free SKU
+        # that is not a suiteIncludes key clears the suite gate above), so it is preserved
+        # explicitly via $noPaidSkus rather than silently dropped -- 050-NoActivity pairs the
+        # same helper with its own free-only fallback for exactly this reason.
+        # The two arms together reproduce the old `$paidNonIdentitySkus.Count -eq 0` (every held
+        # SKU is identity-class or free), and the PIM gate applies to both, exactly as it did
+        # inline. Each arm is separately load-bearing and separately pinned. The equivalence is
+        # exact for any SkuList of non-empty strings, which is the only shape reachable here --
+        # Build-UserContext (UserContext.psm1:485-486) already filters blank/sentinel entries out of
+        # ctx.SkuList, and a blank entry is the one input on which the helper's own truthy
+        # filter and $noPaidSkus would disagree.
         $noPaidSkus = @($ctx.SkuList | Where-Object { -not $freeSkuSet.Contains($_) }).Count -eq 0
-        $isIdentityOnly = (Test-IdentityOnlyLicenseStack -SkuList $ctx.SkuList -FreeSkuSet $freeSkuSet) -or
-                          ($noPaidSkus -and ($ctx.PimEligibleRoles -or $ctx.PimActiveRoles))
+        $isIdentityOnly = ((Test-IdentityOnlyLicenseStack -SkuList $ctx.SkuList -FreeSkuSet $freeSkuSet) -or $noPaidSkus) -and
+                          ($ctx.PimEligibleRoles -or $ctx.PimActiveRoles)
         if ($isIdentityOnly) { return $null }
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()

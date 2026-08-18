@@ -13,6 +13,8 @@ using module .\Classes.psm1
 # Held as module state rather than a new return value or a [ref] out-param specifically so
 # Invoke-Scenarios' return contract stays an array of [Recommendation] and nothing about its
 # ~70 existing call sites (orchestrator + every scenario test) has to change.
+# Plain int, not thread-safe BY DESIGN: the orchestrator's per-user loop is a sequential
+# foreach. If that loop is ever parallelized, this needs [System.Threading.Interlocked].
 $script:ScenarioErrorTotal = 0
 
 function Get-ScenarioErrorTotal {

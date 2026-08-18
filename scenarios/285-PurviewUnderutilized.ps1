@@ -477,18 +477,35 @@
                 # that reach here: reaching this branch means $e5Workloads is empty, so an
                 # authoritative reading is a genuine measured zero (the original sentence, kept
                 # byte-identical) while a non-authoritative one measured nothing (name telephony
-                # as unmeasured and claim only the Risk-based CA negative, which IS measured per
-                # user either way). DECLINED as out of proportion to the finding: the 180-style
+                # as unmeasured and claim only the negatives this run can actually stand
+                # behind). DECLINED as out of proportion to the finding: the 180-style
                 # two-state provenance split of the unmeasured arm (log never collected vs
                 # collected-but-truncated) -- the reader's action is "check telephony" in both,
                 # so the extra state buys no decision. Sentences start capitalised: both
                 # dashboards split prose into bullets on (?<=[.!?])\s+(?=[A-Z0-9]).
+                # PR #162 (cubic, two findings on the state-C arm above):
+                #   (a) its opener still led with a BLANKET "No E5-exclusive workload usage
+                #       detected", which the very next sentence disclaims -- the claim is now
+                #       scoped to the signals this run could actually measure.
+                #   (b) BF-061 assumed Risk-based CA "IS measured per user either way". It is
+                #       not: on a run where the CA fetch failed, UserContext stamps the
+                #       'EntraCA' missing-data token and ctx.RiskPolicies is empty for EVERY
+                #       user, so "(no Risk-based CA)" would be unmeasured-as-zero -- the exact
+                #       class BF-061 set out to fix. Gated on the token here. The two sibling
+                #       arms carry the same overclaim on a CA-failed run and are deliberately
+                #       LEFT ALONE (they are pinned byte-identical, and the fix belongs with
+                #       its own evidence) -- filed as BF-112 in BUGS/bugfix-round2.md.
+                $riskCaNegative = if (@($ctx.MissingDataSources) -contains 'EntraCA') {
+                    " (Risk-based CA was not measured on this run)"
+                } else {
+                    " (no Risk-based CA)"
+                }
                 $callingNegative = if ($voipProxyCalls -gt 0) {
                     " No confirmed E5-exclusive workload usage was found for this user (no Risk-based CA).$voipProxyNote"
                 } elseif ($pstnEvidence.Authoritative) {
                     " No E5-exclusive workload usage detected (no PSTN/Teams Phone calling or Audio Conferencing dial-in, no Risk-based CA)."
                 } else {
-                    " No E5-exclusive workload usage detected (no Risk-based CA). PSTN/Teams Phone calling and Audio Conferencing dial-in could not be measured on this run, so telephony is neither confirmed nor excluded as an E5 justification."
+                    " No E5-exclusive workload usage was found among the signals this run could measure$riskCaNegative. PSTN/Teams Phone calling and Audio Conferencing dial-in could not be measured on this run, so telephony is neither confirmed nor excluded as an E5 justification."
                 }
 
                 $rec = [Recommendation]::new()
