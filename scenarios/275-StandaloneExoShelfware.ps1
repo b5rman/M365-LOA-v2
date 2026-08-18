@@ -187,8 +187,13 @@
         # also has to move $confidence, and mixing an assignment into an expression-position
         # branch is the shape Helpers.psm1's Test-IdentityOnlyLicenseStack documents as a
         # pipeline-capture trap.
+        # "at or above", not "over": the gate is -ge 51200, so a mailbox sitting exactly on
+        # 51200 MB renders "At 50 GB" and "over the 50 GB ceiling" in the same sentence, which
+        # contradicts itself. The BF-029 exceeds/approaches class -- the displayed measurement
+        # and the threshold word must agree at the boundary, and 50 GB exactly is still not a
+        # free conversion (Microsoft's cap is the ceiling, not the first megabyte past it).
         if ($mbxOversize275) {
-            $considerSentence = "Consider whether this mailbox serves a purpose (e.g., forwarding, shared access) before acting. At $([math]::Round([decimal]$ctx.MailboxSizeMB / 1024, 1)) GB it is over the 50 GB ceiling for an unlicensed shared mailbox, so conversion would still require Exchange Online Plan 2 (or an E3/E5 suite) rather than being free."
+            $considerSentence = "Consider whether this mailbox serves a purpose (e.g., forwarding, shared access) before acting. At $([math]::Round([decimal]$ctx.MailboxSizeMB / 1024, 1)) GB it is at or above the 50 GB ceiling for an unlicensed shared mailbox, so conversion would still require Exchange Online Plan 2 (or an E3/E5 suite) rather than being free."
             $confidence = 'Review'
         } elseif (-not $mbxSizeMeasured275) {
             $considerSentence = "Consider whether this mailbox serves a purpose (e.g., forwarding, shared access) before acting -- it may be a candidate for conversion to a shared mailbox rather than outright removal, preserving the primary SMTP address and aliases. Mailbox size could not be measured this run, so confirm it is under the 50 GB ceiling before treating that conversion as free."

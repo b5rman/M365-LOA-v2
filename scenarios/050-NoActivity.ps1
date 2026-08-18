@@ -366,7 +366,25 @@
                     # (020:195's back-compat gate).
                     $mdoChecked050 = if ($tenant -and $tenant.ContainsKey('MdoCoverageChecked')) { [bool]$tenant.MdoCoverageChecked } else { $true }
                     $needsMdoMeasured = [bool]$ctx.MdoCoverageNonBuiltIn
-                    $needsMdo = $needsMdoMeasured -or -not $mdoChecked050
+                    # BF-102 (cubic r1, P2): the PRECAUTIONARY leg needs the entitlement gate the
+                    # measured leg gets for free. Netting MDO P1 out answers "what does this user
+                    # LOSE by moving to E1", so it is only owed by a user who HAS MDO today --
+                    # subtracting it from a licence that never bundled ATP_ENTERPRISE understates
+                    # the saving on every such user whenever the MDO policy fetch fails, which is
+                    # tenant-wide. The sibling this mirrors is 080:529
+                    # ($ctx.EffectiveSkuSet.Contains('ATP_ENTERPRISE'), RC5's "TIGHT entitlement
+                    # gate"); EffectiveSkuSet is the right source here because this branch
+                    # downgrades the whole stack to E1 rather than one named suite, and it is
+                    # already how :225 answers the same question a few lines up.
+                    # ATP_ENTERPRISE only, matching that sibling exactly -- THREAT_INTELLIGENCE
+                    # (MDO P2) is deliberately not added, since the netted price is the MDO P1
+                    # replacement and widening the entitlement test without widening the price
+                    # is the mismatch this gate exists to prevent.
+                    # The MEASURED leg is deliberately left as it was: it is pre-existing
+                    # behaviour on live rows, out of scope for a review fix, and unlike the
+                    # precautionary leg it at least rests on observed policy coverage.
+                    $providesMdo050 = [bool]($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('ATP_ENTERPRISE'))
+                    $needsMdo = $needsMdoMeasured -or ((-not $mdoChecked050) -and $providesMdo050)
                     if ($needsP1) { $compAddon += Get-SkuMonthlyPrice "AAD_PREMIUM" }
                     if ($needsMdo) { $compAddon += Get-SkuMonthlyPrice "ATP_ENTERPRISE" }
                     if ($compAddon -gt 0) {

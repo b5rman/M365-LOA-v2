@@ -88,7 +88,8 @@
         # STALE_SIGNIN at Savings 0, or on no card at all when $clearlyActive).
         # $clearlyActive (:244) deliberately keeps its own read-blind Low bars: it decides whether
         # the hygiene card is noise for a demonstrably busy user, not whether the account is used.
-        $hasInteractiveActivity = $hasInteractiveActivityExclReads -or ([int]$ctx.EmailRead -gt 0)
+        $hasMailReads040 = ([int]$ctx.EmailRead -gt 0)
+        $hasInteractiveActivity = $hasInteractiveActivityExclReads -or $hasMailReads040
         # Initialize $baseRec so the post-sub-tag fallback at the end of this scenario
         # has a defined variable in either branch (STALE_SIGNIN never assigns it).
         $baseRec = $null
@@ -213,12 +214,27 @@
             # BF-073: same reasoning one line up -- mail reads are now one of the signals that
             # routes an account into this branch, and they can be the only one it has, so the
             # card must be able to name them rather than assert activity it never identifies.
-            if ([int]$ctx.EmailRead -gt 0) { [void]$activityDetails.Add("mailbox read activity") }
+            if ($hasMailReads040) { [void]$activityDetails.Add("mailbox read activity") }
             # Channels join on ';' -- each entry now carries its own ':' source list.
             # $rpDays / $wlSummary are hoisted above this branch (run-review item D).
             $activityStr = if ($activityDetails.Count -gt 0) { " ($($activityDetails -join '; '))" } else { "" }
 
-            if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal) {
+            # BF-073 (cubic r1, P1): the mail-read term belongs in this gate, not only in the
+            # branch-selecting flag above. BF-073 admitted reads as evidence that an account is
+            # in use -- and then this branch discarded that evidence and booked the full
+            # AnnualCost at Tier 1 anyway, on a card whose whole claim is that the account is a
+            # machine. A dormant non-admin with EmailRead > 0, an 'Automation' NI verdict and no
+            # human Teams signal is exactly the shape that reached it.
+            # Gated identically to $hasHumanTeamsSignal, and for the identical reason: opening
+            # mail is a human action the automation verdict cannot explain away. The whole
+            # branch is gated (not just its non-admin leg) because the admin leg asserts the
+            # same "consistent with an automation or service account" reading, which a read
+            # falsifies whether or not money moves.
+            # Falling through lands on STALE_SIGNIN -- Tier 2, Savings 0 -- whose $activityStr
+            # already names "mailbox read activity" (BF-073 added it above), so the read is
+            # both the reason the card changed and visible on the card. $clearlyActive stays
+            # read-blind by design, so a read-only account is not suppressed there either.
+            if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal -and -not $hasMailReads040) {
                 # NI sign-in log evidence says this "working" account is a machine, not a
                 # human riding background token refreshes -- the exact real-tenant case
                 # STALE_SIGNIN was built to describe (interactive-quiet but workload-active)

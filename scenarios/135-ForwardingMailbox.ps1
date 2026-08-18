@@ -107,15 +107,47 @@
             # so folding the client booleans in here would widen this gate onto a
             # newly-populated field and suppress savings on web-client users. Defensible (040
             # does include them) but a separate and larger decision than this fix.
+            # BF-073 (cubic r1, P1): mail reads join the human-evidence gate BF-074 built here.
+            # EmailRead is a separate UserContext field from EmailTotal's Send + Receive sum
+            # (UserContext.psm1:177 vs :178), and this branch's own entry condition can be met
+            # with EmailTotal 0 -- so a forward-only mailbox somebody is demonstrably OPENING
+            # had no term anywhere in this file and booked the entire external reclaim. Same
+            # reasoning BF-073 applied in 040/050: receiving is done TO a mailbox, opening a
+            # message is something a person does.
+            $hasMailReads135 = ([int]$ctx.EmailRead -gt 0)
+            $dormantEvidenceParts135 = [System.Collections.Generic.List[string]]::new()
+            foreach ($tp135 in $humanTeamsParts135) { [void]$dormantEvidenceParts135.Add($tp135) }
+            if ($hasMailReads135) { [void]$dormantEvidenceParts135.Add("$([int]$ctx.EmailRead) messages read in the mailbox") }
+            # cubic r1 P2: name WHEN the counters occurred. "live ... participation" reads as
+            # current or sign-in-window activity, but every counter here comes from the M365
+            # activity reports for the selected reporting period (team-feedback precedent on
+            # reporting-period wording). The kind list is built from what actually fired so the
+            # lead-in never announces evidence the parenthetical does not contain.
+            $evidenceKinds135 = [System.Collections.Generic.List[string]]::new()
+            if ($humanTeams135)   { [void]$evidenceKinds135.Add('Teams participation') }
+            if ($hasMailReads135) { [void]$evidenceKinds135.Add('mailbox read activity') }
+
             $dormantSavings135 = $reclaimSavings
             $dormantConfidence135 = $recConfidence
             $forwardOnlyClause135 = ' This mailbox appears to exist only to forward email.'
             $actionClause = if ($isExternalFwd) { 'Converting to a free Mail Contact or shared mailbox is an option.' } else { $internalFwdClause }
-            if ($humanTeams135) {
+            if ($humanTeams135 -or $hasMailReads135) {
                 $dormantSavings135 = [decimal]0
                 $dormantConfidence135 = 'Review'
                 $forwardOnlyClause135 = ''
-                $actionClause = "This account also shows live Teams participation ($($humanTeamsParts135 -join ', ')), which an interactive sign-in record does not capture -- the license is serving more than the forwarding mailbox, so its full cost is not booked as reclaimable. Converting to a free Mail Contact would remove the mailbox and the license outright, which that activity argues against. Review whether the forwarding rule itself is still needed and whether the activity profile suggests right-sizing instead."
+                # cubic r1 P2: the override used to state the Mail Contact conversion
+                # unconditionally, so an INTERNAL forward lost $internalFwdClause and was told
+                # about a conversion that does not apply to an in-tenant target at all (the
+                # BF-046 within-card contradiction class). Keyed on $isExternalFwd like every
+                # other action sentence in this file. No money moves either way here --
+                # $reclaimSavings is already 0 for an internal target -- but the card stops
+                # contradicting its own premise.
+                $inUseAction135 = if ($isExternalFwd) {
+                    'Converting to a free Mail Contact would remove the mailbox and the license outright, which that activity argues against.'
+                } else {
+                    'The target is another recipient inside your tenant, so the free Mail Contact conversion does not apply here in any case.'
+                }
+                $actionClause = "This account also shows $($evidenceKinds135 -join ' and ') in the selected M365 reporting period ($($dormantEvidenceParts135 -join ', ')), which an interactive sign-in record does not capture -- the license is serving more than the forwarding mailbox, so its full cost is not booked as reclaimable. $inUseAction135 Review whether the forwarding rule itself is still needed and whether the activity profile suggests right-sizing instead."
             }
             $rec = [Recommendation]::new()
             $rec.Text = "Mailbox auto-forwards all mail to $fwdTargetDisplay ($fwdMode) with no interactive sign-in $daysPart.$forwardOnlyClause135 $actionClause$compWarning$holdWarning"

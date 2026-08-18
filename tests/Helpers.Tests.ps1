@@ -5557,3 +5557,123 @@ Describe 'BF-111 -- Test-IdentityOnlyLicenseStack recognises Entra ID Governance
         }
     }
 }
+
+# ============================================================
+# cubic PR #167 round 1 -- BF-111's spelling class, completed.
+#
+# The review asked for two spellings. One is real and is added; the other does not exist in
+# the catalogue at all and is declined here in code, so the evidence outlives the PR thread.
+# The rest of this Describe exists because a half-closed spelling class is the drift the
+# repo bans: the list already claimed to cover Entra ID Governance, Governance P2 and the
+# Entra Suite, and Microsoft ships each of those under more than one partnumber.
+#
+# Widening this list widens a SUPPRESSION gate in four scenarios (030/040/050/280), so the
+# error it can cause is a DELETED finding, not merely a wrong one. That is why the scope is
+# spellings of products ALREADY on the list -- a different spelling of a product this list
+# already asserts is identity-only cannot be less identity-only -- and why the sovereign and
+# EDU variants of the OTHER members are deliberately left out for their own decision.
+# ============================================================
+Describe 'cubic PR #167 r1 -- BF-111 spelling class: every catalogue spelling of the listed Entra products' {
+    BeforeAll {
+        $script:c1SkuData = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue
+        $script:c1Free = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $script:c1Added = @(
+            'ENTRA_ID_GOVERNANCE_FLW',
+            'ENTRA_ID_GOVERNANCE_P2_FLW',
+            'Microsoft_Entra_ID_Governance',
+            'ENTRA_SUITE_FLW',
+            'Microsoft_Entra_Suite'
+        )
+    }
+
+    It 'Each newly recognised spelling reads a single-SKU stack as identity-only' {
+        foreach ($sku in $script:c1Added) {
+            (Test-IdentityOnlyLicenseStack -SkuList @($sku) -FreeSkuSet $script:c1Free) |
+                Should -BeTrue -Because "$sku grants no Exchange/Teams/OneDrive/SharePoint workload"
+        }
+    }
+
+    It 'NON-VACUITY CONTROL: each one beside a workload SKU is still NOT identity-only' {
+        # Without this the positives above would also pass a helper that returned $true for
+        # anything at all.
+        foreach ($sku in $script:c1Added) {
+            (Test-IdentityOnlyLicenseStack -SkuList @($sku, 'STANDARDPACK') -FreeSkuSet $script:c1Free) |
+                Should -BeFalse -Because "$sku beside Office 365 E1 is a mixed stack"
+        }
+    }
+
+    It 'CATALOGUE PIN: every added spelling is a real partnumber, not an invented one' {
+        # The SKU-naming rule: Learn and the shipped catalogue are the only sources. A literal
+        # list is only as trustworthy as the evidence that each literal exists.
+        foreach ($sku in $script:c1Added) {
+            $script:c1SkuData.FriendlyNames.ContainsKey($sku) |
+                Should -BeTrue -Because "$sku must exist in M365SkuData.json to belong on the list"
+        }
+    }
+
+    It 'DECLINED HALF: the long-form Governance P2 spelling the review asked for does not exist anywhere in the catalogue' {
+        # cubic's first comment proposed 'Microsoft_Entra_ID_Governance_P2'. Microsoft ships a
+        # long-form spelling of Governance (Microsoft_Entra_ID_Governance) and a short-form
+        # spelling of Governance P2 (ENTRA_ID_GOVERNANCE_P2), but not the combination -- so
+        # adding it would have been an invented partnumber. Asserted against every section a
+        # partnumber can appear in, so a future catalogue addition flips this test rather than
+        # silently leaving the gap open.
+        $absent = 'Microsoft_Entra_ID_Governance_P2'
+        $script:c1SkuData.FriendlyNames.ContainsKey($absent) | Should -BeFalse
+        $script:c1SkuData.SuiteIncludes.ContainsKey($absent) | Should -BeFalse
+        $script:c1SkuData.PlanCapabilityAliases.ContainsKey($absent) | Should -BeFalse
+        # Non-vacuity: the same three probes must find the spelling that IS real.
+        $script:c1SkuData.FriendlyNames.ContainsKey('Microsoft_Entra_ID_Governance') | Should -BeTrue
+    }
+
+    It 'MECHANISM PIN: canonicalising first would have moved none of them -- the alias map has no Governance or Entra Suite entry' {
+        # The review offered "or canonicalize the SKU before this membership test" as an
+        # alternative to literals. It is not one: planCapabilityAliases carries no entry for
+        # any spelling in this family, so an alias hop resolves each to itself and changes
+        # nothing. This is the measured basis for keeping BF-111's literal-list decision.
+        foreach ($sku in $script:c1Added) {
+            (Resolve-SkuCanonicalBase -Sku $sku -SkuData $script:c1SkuData) |
+                Should -Be $sku -Because "$sku has no alias entry, so a hop is a no-op for it"
+        }
+        # Non-vacuity: the hop demonstrably DOES move a SKU that has an alias entry, so the
+        # assertions above are testing a real mechanism rather than a broken resolver.
+        (Resolve-SkuCanonicalBase -Sku 'Microsoft_365_E3_(no_Teams)' -SkuData $script:c1SkuData) |
+            Should -Not -Be 'Microsoft_365_E3_(no_Teams)'
+    }
+
+    It 'LIVE-GAP PIN: an unpriced spelling counts as PAID, so each addition really does change the gate' {
+        # The additions would be dead weight if these spellings were treated as free, because
+        # the helper only inspects PAID SkuList entries. They are not: SkuInventory.psm1:135-138
+        # builds FreeSkuSet exclusively from pricing rows whose value is 0, so a partnumber with
+        # NO pricing row is never in it. Rebuilt here exactly that way rather than asserted.
+        $freeLikeInventory = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($k in $script:c1SkuData.MonthlyPrices.Keys) {
+            if ([decimal]$script:c1SkuData.MonthlyPrices[$k] -eq 0) { [void]$freeLikeInventory.Add($k) }
+        }
+        $freeLikeInventory.Count | Should -BeGreaterThan 0 -Because 'non-vacuity: a set built from nothing would pass trivially'
+        foreach ($sku in $script:c1Added) {
+            $freeLikeInventory.Contains($sku) |
+                Should -BeFalse -Because "$sku is not zero-priced, so it reaches the identity test as a paid SKU"
+            # And with that realistic free set, the helper still reads the seat as identity-only.
+            (Test-IdentityOnlyLicenseStack -SkuList @($sku) -FreeSkuSet $freeLikeInventory) | Should -BeTrue
+        }
+    }
+
+    It 'DELIBERATE EXCLUSION: the Entra Suite Step-Up add-on is priced 0.00, so it never reaches this test' {
+        # Recorded rather than assumed: it is the one spelling in this family that genuinely
+        # would be dead weight on the list, because a zero-priced SKU is filtered out before
+        # the membership check ever runs.
+        $stepUp = 'Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2'
+        $script:c1SkuData.FriendlyNames.ContainsKey($stepUp) | Should -BeTrue -Because 'non-vacuity: the spelling must exist'
+        [decimal](Get-SkuMonthlyPrice $stepUp) | Should -Be 0
+    }
+
+    It 'The pre-existing members are untouched, and a free-only or empty stack is still not identity-only' {
+        foreach ($sku in @('AAD_PREMIUM','AAD_PREMIUM_P2','ENTRA_ID_GOVERNANCE','ENTRA_ID_GOVERNANCE_P2','ENTRA_SUITE','EMS','EMSPREMIUM','IDENTITY_THREAT_PROTECTION','IDENTITY_THREAT_PROTECTION_FOR_EMS_E5')) {
+            (Test-IdentityOnlyLicenseStack -SkuList @($sku) -FreeSkuSet $script:c1Free) | Should -BeTrue -Because "$sku is a pre-existing member"
+        }
+        $freeSet = [System.Collections.Generic.HashSet[string]]::new([string[]]@('FLOW_FREE'), [StringComparer]::OrdinalIgnoreCase)
+        (Test-IdentityOnlyLicenseStack -SkuList @('FLOW_FREE') -FreeSkuSet $freeSet) | Should -BeFalse
+        (Test-IdentityOnlyLicenseStack -SkuList @() -FreeSkuSet $script:c1Free) | Should -BeFalse
+    }
+}

@@ -280,14 +280,31 @@
                 # carrying AAD_PREMIUM WITHOUT ATP_ENTERPRISE. Idiom copied back from
                 # 255-E3ToE1Downgrade:270-276, which cites THIS branch as its own precedent.
                 $rescueSuiteMap = if ($tenant.SkuData -and $tenant.SkuData.SuiteIncludes) { $tenant.SkuData.SuiteIncludes } else { $null }
+                $rescueFamily = if ($rescueSuiteMap) { Resolve-SkuCanonicalBase -Sku $userPremiumSku -SkuData $tenant.SkuData } else { $userPremiumSku }
                 $rescueSuiteIncludes = @(
                     if ($rescueSuiteMap -and $rescueSuiteMap.ContainsKey($userPremiumSku)) {
                         $rescueSuiteMap[$userPremiumSku]
                     } elseif ($rescueSuiteMap) {
-                        $rescueFamily = Resolve-SkuCanonicalBase -Sku $userPremiumSku -SkuData $tenant.SkuData
                         if ($rescueFamily -ne $userPremiumSku -and $rescueSuiteMap.ContainsKey($rescueFamily)) { $rescueSuiteMap[$rescueFamily] }
                     }
                 )
+                # BF-102 / BF-119 (cubic r1, P1): the held-then-canonical read above still has a
+                # residual -- when NEITHER spelling has a row, it produces an empty list, and an
+                # empty list is indistinguishable from a suite that genuinely bundles nothing.
+                # Both netting legs then read false and the GROSS delta is booked, which is the
+                # overstating direction and precisely the failure mode the fallback was added to
+                # close. Carrying the unknown explicitly is 256-ExoOnlyDowngrade's $suiteBundleKnown
+                # idiom (256:292/:723/:743, PR #164): a priced suite whose bundle detail cannot be
+                # established routes to the Review / Savings 0 arm and says why, rather than
+                # quoting a figure that silently assumes no add-on has to be replaced.
+                #
+                # No live blast radius, stated as a measurement rather than a hope: all nine
+                # premium-suite spellings with no row of their own resolve through the canonical
+                # fallback today, so nothing in the real catalogue reaches this state. It is a
+                # structural guard for the spelling that has not shipped yet, and it is pinned by
+                # a synthetic-catalogue test because the real one cannot reach it.
+                $rescueBundleKnown = [bool]($rescueSuiteMap -and
+                                            ($rescueSuiteMap.ContainsKey($userPremiumSku) -or $rescueSuiteMap.ContainsKey($rescueFamily)))
                 # BF-102 (a), MDO half: ctx.MdoCoverageNonBuiltIn is EXO-sourced and reads false
                 # for EVERY user when the MDO POLICY collection failed -- a DIFFERENT signal from
                 # Test-ExoDataVerified, which only answers whether mailbox data loaded. EXO can
@@ -332,7 +349,11 @@
                     $complianceNote = " Note: compliance add-ons ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) factored in for CA/MDO policy coverage."
                 }
                 $complianceNote += "$mdoBasisNote080$caUnknownNote080"
-                if ($netSave -gt 0) {
+                # $rescueBundleKnown joins the confident arm's gate rather than zeroing after the
+                # fact: the else arm already IS the "review this, no figure" shape, so an unknown
+                # bundle reuses one code path for one meaning (256:723's rule) instead of a
+                # confident text promising a saving the rec then does not book.
+                if ($netSave -gt 0 -and $rescueBundleKnown) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
                     # Code-review follow-up (cubic, PR #142): downstream same-seat defers
@@ -354,7 +375,15 @@
                     # add-ons at EUR 0.00/mo would be misleading.
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
-                    if ($compAddon -gt 0) {
+                    if (-not $rescueBundleKnown) {
+                        # Checked FIRST: with no bundle detail, $compAddon is 0 because no leg
+                        # could fire, so the pricing-blame text below would name the wrong cause
+                        # entirely -- the price is fine, the catalogue entry is what is missing.
+                        # Cause-neutral wording ("the licensing data available to this audit"),
+                        # copied from 256:743-745, since a spelling being absent from the
+                        # catalogue is the observable fact whatever the reason for it.
+                        $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable, and $rescueTarget would otherwise be the rescue target. The licensing data available to this audit holds no bundle detail for this licence edition, so any identity or security add-ons it includes could not be netted out and no savings figure is stated here."
+                    } elseif ($compAddon -gt 0) {
                         # BF-102: the same basis/disclosure sentences belong here -- this arm
                         # blames the compliance add-ons for negating the benefit, so it must say
                         # when one of them was netted as a precaution rather than on measured

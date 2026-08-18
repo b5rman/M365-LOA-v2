@@ -258,8 +258,15 @@
                     $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) is provisioned but no connection data was returned for this user, and there is no recent sign-in activity.$cpcNeverNote$cpcActivityStr The license may be a candidate for removal or reassignment. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))."
                 } else {
                     # RC6 ord 53: same evidence-gated claim as the CPC_LOW_USAGE branch above.
+                    # BF-075 (cubic r1): $cpcNeverNote belongs on this arm too. The BF-075 guard
+                    # is what routes a never-connected Cloud PC held by an Entra-active user here
+                    # rather than into the dormant arm, so this is the arm most likely to carry
+                    # the flag -- and without the note the card says only "no connection data was
+                    # returned", which reads as a collection gap when the audit in fact has a
+                    # measured answer. Same splice position as the three sibling arms; additive,
+                    # empty for every account without the flag.
                     $rec.Tag = 'CPC_LOW_USAGE'; $rec.Confidence = 'Medium'
-                    $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) is provisioned but no connection data was returned for this user, and $cpcActivityClaim.$cpcActivityStr Consider whether the Cloud PC assignment is still needed. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))."
+                    $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) is provisioned but no connection data was returned for this user, and $cpcActivityClaim.$cpcNeverNote$cpcActivityStr Consider whether the Cloud PC assignment is still needed. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))."
                 }
                 $results.Add($rec)
             }

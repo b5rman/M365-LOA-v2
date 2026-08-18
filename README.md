@@ -644,7 +644,7 @@ assessments no longer book a conditional EUR 3,964.44 over organized-meeting evi
 - The shared-mailbox conversion offer on inactive Exchange accounts now names its size
   conditions instead of offering an unconditional free conversion.
 
-- **Test coverage**: 4,363 -> 4,442 Pester tests.
+- **Test coverage**: 4,363 -> 4,476 Pester tests.
 
 ### v0.9.127 -- Teams-free editions are right-sized onto Teams-free targets
 
