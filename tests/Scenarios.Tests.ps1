@@ -9330,6 +9330,321 @@ Describe 'Scenario evaluation -- 170-StorageWarnings' {
             ($script:__r170 | Where-Object { $_.Tag -eq 'ONEDRIVE_STORAGE' }) | Should -BeNullOrEmpty
         }
     }
+
+    # ========================================================================
+    # BF-056 -- significant stored data on a LOW-activity (not zero-activity) account.
+    # New STORAGE_WARNING branch: 050-NoActivity's COLD_STORAGE owns "large data, ZERO
+    # activity"; nothing owned "large data, barely touched". Savings=0 / Tier 2 /
+    # Confidence Review, and it is placed LAST in the scenario so a real quota-ceiling
+    # card keeps the primary slot on a tie (pinned below).
+    # ========================================================================
+    Context 'BF-056 -- large data on a low-activity account' {
+        BeforeAll {
+            # Low but NON-ZERO on three workloads, every one under its Low bar
+            # (Exchange 50 / Teams 20 / OneDrive 10 / SharePoint 10), HasAnyActivity true
+            # so the activity conjunct is satisfied by ordinary workload use.
+            function script:New-Bf056LowActCtx {
+                $c = New-BaseUserContext
+                $c.EmailSend = 6; $c.EmailReceive = 6; $c.EmailTotal = 12
+                $c.TeamsTotal = 3; $c.ODTotal = 2; $c.SPTotal = 0
+                $c.HasAnyActivity = $true
+                return $c
+            }
+        }
+
+        It 'Fires via the mailbox bar (>10 GB) with Savings 0, Tier 2 and Confidence Review' {
+            $ctx = New-Bf056LowActCtx
+            $ctx.MailboxSizeMB = 15000
+            $results = Invoke-Scenarios -Scenarios @($script:scenario170) -Context $ctx -TenantContext $script:tenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'STORAGE_WARNING' })
+            $rec.Count | Should -Be 1
+            $rec[0].Savings | Should -Be 0
+            # Tier 2 is set EXPLICITLY in the branch: a Tier-1 rec with Savings 0 reads as
+            # UNSET to OutputWriter's D5 rule, which falls back to the full AnnualCost and
+            # lets the MAX-over-Tier-1 replace the summed total (the BF-033 trap).
+            $rec[0].Tier | Should -Be 2
+            $rec[0].Confidence | Should -Be 'Review'
+            $rec[0].Category | Should -Be 'Storage Warning'
+            $rec[0].Text | Should -Match '14\.6 GB'
+        }
+
+        It 'Fires via the OneDrive bar (>50 GB) on the same activity profile' {
+            $ctx = New-Bf056LowActCtx
+            $ctx.ODStorageMB = 62000
+            $results = Invoke-Scenarios -Scenarios @($script:scenario170) -Context $ctx -TenantContext $script:tenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'STORAGE_WARNING' })
+            $rec.Count | Should -Be 1
+            $rec[0].Savings | Should -Be 0
+            $rec[0].Text | Should -Match 'OneDrive 60\.5 GB'
+        }
+
+        It 'Does NOT fire exactly AT either size bar -- both comparisons are strictly greater-than' {
+            $ctx = New-Bf056LowActCtx
+            $ctx.MailboxSizeMB = 10240
+            $ctx.ODStorageMB = 51200
+            $results = Invoke-Scenarios -Scenarios @($script:scenario170) -Context $ctx -TenantContext $script:tenant
+            @($results | Where-Object { $_.Tag -eq 'STORAGE_WARNING' }).Count | Should -Be 0 -Because 'the bars are 050:429 verbatim (-gt 10240 / -gt 51200), not -ge'
+        }
+
+        It 'Does NOT fire when any single workload reaches its Low bar' {
+            # One case per workload: that workload sits exactly AT the bar (so `-lt` is
+            # false and the account is no longer "low"), every other workload stays below.
+            $cases = @(
+                @{ Name = 'Exchange 50';   Apply = { param($c) $c.EmailSend = 25; $c.EmailReceive = 25; $c.EmailTotal = 50 } }
+                @{ Name = 'Teams 20';      Apply = { param($c) $c.TeamsTotal = 20 } }
+                @{ Name = 'OneDrive 10';   Apply = { param($c) $c.ODTotal = 10 } }
+                @{ Name = 'SharePoint 10'; Apply = { param($c) $c.SPTotal = 10 } }
+            )
+            foreach ($case in $cases) {
+                $ctx = New-Bf056LowActCtx
+                $ctx.MailboxSizeMB = 15000
+                & $case.Apply $ctx
+                $results = Invoke-Scenarios -Scenarios @($script:scenario170) -Context $ctx -TenantContext $script:tenant
+                @($results | Where-Object { $_.Tag -eq 'STORAGE_WARNING' }).Count | Should -Be 0 -Because "$($case.Name) at its Low bar means the account is no longer barely-used"
+            }
+        }
+
+        It 'Does not throw and does not fire when both sizes are null (unmeasured storage)' {
+            $ctx = New-Bf056LowActCtx
+            $ctx.MailboxSizeMB = $null
+            $ctx.ODStorageMB = $null
+            { $script:__bf056r = Invoke-Scenarios -Scenarios @($script:scenario170) -Context $ctx -TenantContext $script:tenant } | Should -Not -Throw
+            @($script:__bf056r | Where-Object { $_.Tag -eq 'STORAGE_WARNING' }).Count | Should -Be 0
+        }
+
+        It 'Does not fire on an UNMEASURED mailbox size (null + the MailboxUsage missing-data token)' {
+            # Pins the OUTCOME (an unmeasured size never fires the card), not the mechanism:
+            # mutation testing showed the gate's `$null -ne` guard is redundant, because
+            # PowerShell already evaluates `$null -gt 10240` as $false. This test is still the
+            # real contract -- it fails if the branch is ever restructured to coerce a missing
+            # size to 0 and proceed. No RC2-style token hedge is needed because an unmeasured
+            # size is never read as "small enough to proceed", only as "not large".
+            $ctx = New-Bf056LowActCtx
+            $ctx.MailboxSizeMB = $null
+            $ctx.MissingDataSources = @('MailboxUsage')
+            $ctx.MissingDataSourcesStr = 'MailboxUsage'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario170) -Context $ctx -TenantContext $script:tenant
+            @($results | Where-Object { $_.Tag -eq 'STORAGE_WARNING' }).Count | Should -Be 0
+        }
+
+        It 'Names only the MEASURED size when the other one is unmeasured (never a "0 GB" claim)' {
+            # Mixed shape: OneDrive is measured and over its bar, the mailbox is unmeasured.
+            # The card must fire on the OneDrive evidence alone and must not manufacture a
+            # mailbox figure out of the null -- asserting a bare zero for something that was
+            # never measured is the BF-057 defect class.
+            $ctx = New-Bf056LowActCtx
+            $ctx.MailboxSizeMB = $null
+            $ctx.MissingDataSources = @('MailboxUsage')
+            $ctx.MissingDataSourcesStr = 'MailboxUsage'
+            $ctx.ODStorageMB = 62000
+            $results = Invoke-Scenarios -Scenarios @($script:scenario170) -Context $ctx -TenantContext $script:tenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'STORAGE_WARNING' })
+            $rec.Count | Should -Be 1
+            $rec[0].Text | Should -Match 'OneDrive 60\.5 GB'
+            $rec[0].Text | Should -Not -Match '(?i)mailbox'
+        }
+
+        It 'Quotes the same email figure it gated on, so the card can never contradict its own "below 50" claim' {
+            # Self-consistency pin. UserContext.psm1:178 defines EmailTotal as
+            # EmailSend + EmailReceive, so these agree in production and this fixture is
+            # deliberately impossible -- the point is that the branch must read the gated
+            # quantity, not a separately-derived total that could drift away from it.
+            $ctx = New-Bf056LowActCtx
+            $ctx.MailboxSizeMB = 15000
+            $ctx.EmailSend = 6; $ctx.EmailReceive = 6
+            $ctx.EmailTotal = 900
+            $results = Invoke-Scenarios -Scenarios @($script:scenario170) -Context $ctx -TenantContext $script:tenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'STORAGE_WARNING' })
+            $rec.Count | Should -Be 1
+            $rec[0].Text | Should -Match '12 emails sent or received'
+            $rec[0].Text | Should -Not -Match '900 emails' -Because 'quoting a figure above the 50 bar would contradict the very next sentence'
+        }
+
+        It 'Names OneDrive sync traffic honestly instead of asserting a person is there (sync-only shape)' {
+            # ODTotal sums ODViewed + ODSynced + ODShared, and ODSynced is the passive
+            # background-sync counter 050's own BACKGROUND_SYNC branch reads as
+            # abandoned-device evidence. That branch does NOT always intercept first -- it
+            # additionally requires AnnualCost -gt 0 and a non-null ActiveUser row -- so this
+            # card genuinely sees the shape, and must not assert a human on sync traffic alone.
+            $ctx = New-BaseUserContext
+            $ctx.MailboxSizeMB = 15000
+            $ctx.ODSynced = 5; $ctx.ODViewed = 0; $ctx.ODShared = 0; $ctx.ODTotal = 5
+            $ctx.HasAnyActivity = $true
+            $results = Invoke-Scenarios -Scenarios @($script:scenario170) -Context $ctx -TenantContext $script:tenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'STORAGE_WARNING' })
+            $rec.Count | Should -Be 1
+            $rec[0].Text | Should -Match 'only measured activity is OneDrive sync traffic'
+            $rec[0].Text | Should -Not -Match 'account is in use'
+            $rec[0].Text | Should -Not -Match 'data-hygiene observation rather than a licensing finding'
+        }
+
+        It 'Keeps the standard in-use wording once a human OneDrive signal exists (control)' {
+            $ctx = New-BaseUserContext
+            $ctx.MailboxSizeMB = 15000
+            $ctx.ODSynced = 5; $ctx.ODViewed = 2; $ctx.ODShared = 0; $ctx.ODTotal = 7
+            $ctx.HasAnyActivity = $true
+            $results = Invoke-Scenarios -Scenarios @($script:scenario170) -Context $ctx -TenantContext $script:tenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'STORAGE_WARNING' })
+            $rec.Count | Should -Be 1
+            $rec[0].Text | Should -Match 'The account is in use'
+            $rec[0].Text | Should -Not -Match 'sync traffic'
+        }
+
+        It 'Keeps the standard in-use wording when only a Teams client PLATFORM was recorded (BF-060 ChromeOS)' {
+            # Deliberately stricter than 050's own $isPassiveSyncOnly, which checks neither
+            # TeamsPlatStr nor the TeamsUses* booleans. A ChromeOS Teams client sets the
+            # platform STRING and no boolean (BF-060), and somebody opening Teams anywhere is
+            # exactly the person the standard sentence is about -- so this must NOT be
+            # downgraded to the sync-only wording.
+            $ctx = New-BaseUserContext
+            $ctx.MailboxSizeMB = 15000
+            $ctx.ODSynced = 5; $ctx.ODViewed = 0; $ctx.ODShared = 0; $ctx.ODTotal = 5
+            $ctx.TeamsPlatStr = 'ChromeOS'
+            $ctx.HasAnyActivity = $true
+            $results = Invoke-Scenarios -Scenarios @($script:scenario170) -Context $ctx -TenantContext $script:tenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'STORAGE_WARNING' })
+            $rec.Count | Should -Be 1
+            $rec[0].Text | Should -Match 'The account is in use'
+            $rec[0].Text | Should -Not -Match 'sync traffic'
+        }
+
+        It 'Keeps the standard in-use wording when a Teams client BOOLEAN is set (sync-only predicate reads TeamsUses* too)' {
+            # Companion to the ChromeOS case: the boolean leg and the platform-string leg are
+            # separate inputs, and 050's own $isPassiveSyncOnly checks neither. Without this
+            # test the TeamsUses* terms in the predicate would be unfalsifiable.
+            $ctx = New-BaseUserContext
+            $ctx.MailboxSizeMB = 15000
+            $ctx.ODSynced = 5; $ctx.ODViewed = 0; $ctx.ODShared = 0; $ctx.ODTotal = 5
+            $ctx.TeamsUsesWeb = $true
+            $ctx.HasAnyActivity = $true
+            $results = Invoke-Scenarios -Scenarios @($script:scenario170) -Context $ctx -TenantContext $script:tenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'STORAGE_WARNING' })
+            $rec.Count | Should -Be 1
+            $rec[0].Text | Should -Match 'The account is in use'
+            $rec[0].Text | Should -Not -Match 'sync traffic'
+        }
+
+        It 'States the MEASURED activity and carries no zero-activity, removal, or conversion wording' {
+            $ctx = New-Bf056LowActCtx
+            $ctx.MailboxSizeMB = 15000
+            $results = Invoke-Scenarios -Scenarios @($script:scenario170) -Context $ctx -TenantContext $script:tenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'STORAGE_WARNING' })
+            $rec.Count | Should -Be 1
+            $txt = $rec[0].Text
+            # Wording contract (BUGS/DEEP-REVIEW.md BF-056): state the measured activity,
+            # never a bare "0 activity" claim, and no removal/deletion/conversion advice --
+            # the account is IN USE. Hold-neutral verbs only.
+            $txt | Should -Not -Match '0 activity'
+            $txt | Should -Not -Match '(?i)remov'
+            $txt | Should -Not -Match '(?i)convert'
+            $txt | Should -Not -Match '(?i)clean up'
+            $txt | Should -Not -Match '(?i)delete'
+            $txt | Should -Match 'Measured activity in the report period:'
+            $txt | Should -Match '12 emails sent or received'
+            $txt | Should -Match '(?i)still required'
+        }
+
+        It 'Co-exists with a real quota card and never takes the primary slot from it' {
+            # Plan 2 ceiling (92160 MB) AND the BF-056 bar (10240 MB) both trip. Both cards
+            # must survive, and the quota card must come FIRST: OutputWriter's
+            # Get-WinningRecommendation is first-encountered-wins on a Priority tie, so
+            # branch ORDER inside this scenario is what decides the primary category.
+            $ctx = New-Bf056LowActCtx
+            $ctx.MailboxSizeMB = 93000
+            [void]$ctx.EffectiveSkuSet.Add('EXCHANGEENTERPRISE')
+            $results = @(Invoke-Scenarios -Scenarios @($script:scenario170) -Context $ctx -TenantContext $script:tenant)
+            @($results | Where-Object { $_.Tag -eq 'MAILBOX_STORAGE' }).Count | Should -Be 1
+            @($results | Where-Object { $_.Tag -eq 'STORAGE_WARNING' }).Count | Should -Be 1
+            $results[0].Tag | Should -Be 'MAILBOX_STORAGE' -Because 'the BF-056 hygiene branch is placed LAST so a real quota ceiling wins the primary slot'
+        }
+    }
+}
+
+# ============================================================
+# BF-056 -- 050 COLD_STORAGE and 170 STORAGE_WARNING partition the "large data"
+# population on the activity line, and must never both fire on one user.
+#
+# 170's activity conjunct is written as the LITERAL COMPLEMENT of 050's own gate
+# (`if ($ctx.HasAnyActivity -or $hasHumanTeams050)`, 050:72 -- COLD_STORAGE lives in
+# that if's else-side), so disjointness holds BY CONSTRUCTION rather than by two
+# hand-tuned predicates. This Describe pins both directions, because a future widening
+# of one gate alone (BF-073's EmailRead is the queued candidate) would silently open
+# either a gap (nobody reports the user) or an overlap (two cards with contradictory
+# opening claims about the same account).
+# ============================================================
+Describe 'BF-056 -- COLD_STORAGE / STORAGE_WARNING disjointness across 050 and 170' {
+    BeforeAll {
+        # Both scenarios in ONE run, in real Priority order, so priorResults deference
+        # behaves exactly as it does in the orchestrator.
+        $script:bf056Pair = @($script:allScenarios |
+            Where-Object { $_.Tag -in @('NO_ACTIVITY', 'STORAGE_WARNING') } | Sort-Object Priority)
+        $script:bf056Tenant = New-TestTenantContext
+    }
+
+    It 'Sanity: the pair really is 050 then 170 (a mis-resolved scenario would make every assertion vacuous)' {
+        $script:bf056Pair.Count | Should -Be 2
+        $script:bf056Pair[0].Tag | Should -Be 'NO_ACTIVITY'
+        $script:bf056Pair[1].Tag | Should -Be 'STORAGE_WARNING'
+    }
+
+    It 'Zero activity + 15 GB mailbox: 050 reports COLD_STORAGE, 170 stays silent' {
+        # Deliberately the CPC-Enterprise/E3 RIGHT-SIZE shape, not a flat removal: a
+        # right-size NO_ACTIVITY stamps Metadata.NoActRightsizeSave, so
+        # Test-AnyFullRemovalClaimed reads FALSE and 170's removal-deference is NOT what
+        # keeps it quiet here. The activity conjunct is left as the only suppressor, which
+        # is what makes this assertion able to fail if that conjunct is ever dropped.
+        $ctx = New-BaseUserContext
+        $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
+        $ctx.DaysSinceSignIn = 15; $ctx.LastSignIn = '2025-03-16'
+        $ctx.SkuList = @('SPE_E5'); $ctx.AnnualCost = 700; $ctx.MonthlyCost = [math]::Round(700 / 12, 2)
+        $ctx.HasCpcEnterprise = $true
+        $ctx.MailboxSizeMB = 15000
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = @(Invoke-Scenarios -Scenarios $script:bf056Pair -Context $ctx -TenantContext $script:bf056Tenant)
+
+        $noAct = @($results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        $noAct.Count | Should -Be 1
+        $noAct[0].Metadata['NoActRightsizeSave'] | Should -BeGreaterThan 0 -Because 'this fixture must stay on the right-size path, or the removal-deference would mask the conjunct and make the pin vacuous'
+
+        @($results | Where-Object { $_.Tag -eq 'COLD_STORAGE' }).Count | Should -Be 1
+        @($results | Where-Object { $_.Tag -eq 'STORAGE_WARNING' }).Count | Should -Be 0 -Because 'zero-activity large data is 050 territory'
+    }
+
+    It 'Organized-meetings-only + 15 GB mailbox (the BF-056 repro): 170 reports it, 050 stays silent' {
+        # TeamsMeetingsOrganized is NOT one of TeamsTotal's summands (UserContext.psm1:193),
+        # so all four workload counters read 0 while the account is demonstrably in use.
+        # Before this branch existed the repro produced NO card at all -- that gap is the
+        # whole reason BF-056 was raised, and a counter-sum activity predicate would
+        # reintroduce it.
+        $ctx = New-BaseUserContext
+        $ctx.HasAnyActivity = $false
+        $ctx.TeamsMeetingsOrganized = 6
+        $ctx.MailboxSizeMB = 15000
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = @(Invoke-Scenarios -Scenarios $script:bf056Pair -Context $ctx -TenantContext $script:bf056Tenant)
+
+        @($results | Where-Object { $_.Tag -eq 'STORAGE_WARNING' }).Count | Should -Be 1
+        @($results | Where-Object { $_.Tag -eq 'COLD_STORAGE' }).Count | Should -Be 0 -Because '050 correctly refuses this population -- its cards open with a zero-activity claim'
+        @($results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }).Count | Should -Be 0
+    }
+
+    It 'The two tags never co-occur, in either direction' {
+        $shapes = @(
+            @{ Name = 'zero activity';        Apply = { param($c) $c.HasAnyActivity = $false; $c.HasCpcEnterprise = $true; $c.SkuList = @('SPE_E5'); $c.AnnualCost = 700 } }
+            @{ Name = 'organized meetings';   Apply = { param($c) $c.HasAnyActivity = $false; $c.TeamsMeetingsOrganized = 6 } }
+            @{ Name = 'low but real traffic'; Apply = { param($c) $c.HasAnyActivity = $true; $c.EmailSend = 6; $c.EmailReceive = 6; $c.EmailTotal = 12; $c.TeamsTotal = 3 } }
+        )
+        foreach ($shape in $shapes) {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $false
+            $ctx.MailboxSizeMB = 15000
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            & $shape.Apply $ctx
+            $results = @(Invoke-Scenarios -Scenarios $script:bf056Pair -Context $ctx -TenantContext $script:bf056Tenant)
+            $tags = @($results | ForEach-Object { $_.Tag })
+            (($tags -contains 'COLD_STORAGE') -and ($tags -contains 'STORAGE_WARNING')) | Should -BeFalse -Because "'$($shape.Name)' must land on exactly one side of the activity line, never both"
+        }
+    }
 }
 
 # ============================================================
@@ -31079,6 +31394,14 @@ Describe 'Removal-claimed contradictions' {
             # Pester's Discovery phase reads back as $null inside an It at Run time, which
             # silently turns every `-in $script:rcStorageTags` filter into a match-nothing.
             $script:rcStorageTags = @('STORAGE_WARNING', 'MAILBOX_STORAGE', 'ONEDRIVE_STORAGE')
+            # LOAD-BEARING IN TWO DIMENSIONS since BF-056. (1) 48000 MB is inside the
+            # 46080-51199 MB band described above -- that is what the near-quota assertions
+            # need. (2) This context inherits New-BaseUserContext's ZERO activity, and
+            # 48000 MB is also over BF-056's own >10 GB bar, so the new low-activity branch
+            # would fire here too were it not for its activity conjunct. The `-Be 0`
+            # assertions below therefore depend on this fixture staying activity-free:
+            # giving it any workload traffic would make them fail for a reason that has
+            # nothing to do with the removal-deference they exist to test.
             function script:New-RcStorageCtx {
                 $c = New-BaseUserContext
                 [void]$c.EffectiveSkuSet.Add('EXCHANGESTANDARD')
@@ -31115,6 +31438,44 @@ Describe 'Removal-claimed contradictions' {
                 $res = Invoke-Scenarios -Scenarios @((New-ClaimStub $t -Tier 2 -Savings 0), $script:rcS170) -Context (New-RcStorageCtx) -TenantContext $script:rcTenant
                 @($res | Where-Object { $_.Tag -in $script:rcStorageTags }).Count | Should -BeGreaterThan 0 -Because "a Savings=0 $t retains the licence, so the quota warning is still actionable"
             }
+        }
+    }
+
+    Context 'BF-056 -- the low-activity large-data card inherits the same deference' {
+        # The BF-056 branch sits BELOW 170's shared gate stack, so it must observe the
+        # identical claims: "confirm the stored data is still required" is advice about a
+        # mailbox that is being KEPT, and reads as noise on a seat another scenario has
+        # already claimed for full removal. Same contract as BF-042 above, exercised on a
+        # LOW-ACTIVITY context (New-RcStorageCtx is deliberately activity-free, so it can
+        # only ever reach the quota branches).
+        BeforeAll {
+            $script:rc056S170 = $script:allScenarios | Where-Object { $_.Tag -eq 'STORAGE_WARNING' }
+            function script:New-Rc056LowActCtx {
+                $c = New-BaseUserContext
+                $c.MailboxSizeMB = 15000
+                $c.EmailSend = 6; $c.EmailReceive = 6; $c.EmailTotal = 12
+                $c.TeamsTotal = 3; $c.ODTotal = 2
+                $c.HasAnyActivity = $true
+                return $c
+            }
+        }
+        It 'Fires when nothing has claimed the seat (baseline -- without this the suppression pins are vacuous)' {
+            $res = Invoke-Scenarios -Scenarios @($script:rc056S170) -Context (New-Rc056LowActCtx) -TenantContext $script:rcTenant
+            @($res | Where-Object { $_.Tag -eq 'STORAGE_WARNING' }).Count | Should -Be 1
+        }
+        It 'Does NOT fire once the account is claimed for full removal' {
+            foreach ($t in 'DISABLED_ACCOUNT', 'DORMANT', 'NO_ACTIVITY', 'BACKGROUND_SYNC') {
+                $res = Invoke-Scenarios -Scenarios @((New-ClaimStub $t), $script:rc056S170) -Context (New-Rc056LowActCtx) -TenantContext $script:rcTenant
+                @($res | Where-Object { $_.Tag -eq 'STORAGE_WARNING' }).Count | Should -Be 0 -Because "a keep-the-data card on a seat being reclaimed under $t is noise"
+            }
+        }
+        It 'Does NOT fire when 020 booked a savings-bearing SHARED_MAILBOX removal' {
+            $res = Invoke-Scenarios -Scenarios @((New-ClaimStub 'SHARED_MAILBOX' -Tier 1), $script:rc056S170) -Context (New-Rc056LowActCtx) -TenantContext $script:rcTenant
+            @($res | Where-Object { $_.Tag -eq 'STORAGE_WARNING' }).Count | Should -Be 0
+        }
+        It 'STILL fires on a RETAINED (Tier 2 / Savings 0) shared mailbox -- the licence and the data both stay' {
+            $res = Invoke-Scenarios -Scenarios @((New-ClaimStub 'SHARED_MAILBOX_RETAIN' -Tier 2 -Savings 0), $script:rc056S170) -Context (New-Rc056LowActCtx) -TenantContext $script:rcTenant
+            @($res | Where-Object { $_.Tag -eq 'STORAGE_WARNING' }).Count | Should -Be 1
         }
     }
 }
