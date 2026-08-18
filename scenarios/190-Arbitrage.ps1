@@ -106,18 +106,26 @@
         # ascending, so the SMALLEST delta wins: the single-claimant under-commit
         # direction); unpriced candidates keep the sorted-first fallback so the price
         # guard below still names them instead of a silent drop.
+        #
+        # cubic round 2: the single-claimant filters run per CANDIDATE, before ranking --
+        # a prior claim on one E1 seat must hand the pick to the OTHER, unclaimed seat,
+        # not suppress the whole branch (claims are per-seat; 185's branch-skip is the
+        # same shape). The fallback also draws from unclaimed candidates only, so a
+        # claimed seat can never be resurrected by the unpriced path. All-claimed ->
+        # $e1Sku stays null and the branch is correctly silent.
+        $e1Unclaimed190 = @($e1Candidates190 | Where-Object {
+            -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags $dupTags -Sku $_) -and
+            -not ($frontlineDowngradeClaimedSkus -contains $_) -and
+            -not ($teamsUnbundlingClaimedSkus -contains $_)
+        })
         $e1TargetOf = { param($s) if (Test-SkuIsNoTeams -Sku $s -SkuData $tenant.SkuData) { 'Microsoft_365_Business_Basic_EEA_(no_Teams)' } else { 'O365_BUSINESS_ESSENTIALS' } }
-        $e1Sku = @($e1Candidates190 |
+        $e1Sku = @($e1Unclaimed190 |
             Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 } |
             Sort-Object @{ Expression = { [decimal](Get-SkuMonthlyPrice $_) - [decimal](Get-SkuMonthlyPrice (& $e1TargetOf $_)) } }, @{ Expression = { $_ } }) |
             Select-Object -First 1
-        if (-not $e1Sku) { $e1Sku = @($e1Candidates190 | Sort-Object) | Select-Object -First 1 }
-        # Single-claimant guards re-keyed to $e1Sku (BF-071). Left on the STANDARDPACK literal they
-        # would silently stop protecting the whole newly-eligible population against 070's and 090's
-        # claims on the very same seat -- a double-claim regression no existing test would catch.
-        $hasE1 = $null -ne $e1Sku -and
-                 -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags $dupTags -Sku $e1Sku)
-        if ($hasE1 -and -not ($frontlineDowngradeClaimedSkus -contains $e1Sku) -and -not ($teamsUnbundlingClaimedSkus -contains $e1Sku) -and $e1ToBasicEligible -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin) -and $tenantFamily -ne 'Enterprise') {
+        if (-not $e1Sku) { $e1Sku = @($e1Unclaimed190 | Sort-Object) | Select-Object -First 1 }
+        $hasE1 = $null -ne $e1Sku
+        if ($hasE1 -and $e1ToBasicEligible -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin) -and $tenantFamily -ne 'Enterprise') {
             $enterpriseAddOns = @($ctx.SkuList | Where-Object { $_ -in $e5AddOns })
             if ($enterpriseAddOns.Count -eq 0) {
                 # Variant-aware target (BF-071 / the RC4 rule): a Teams-unbundled E1 holder must be

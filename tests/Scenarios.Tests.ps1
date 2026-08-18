@@ -11251,6 +11251,48 @@ Describe 'Round-2 batch C wave C3 (BF-071) -- E1 / Business Basic spellings' {
             $rec[0].Tier | Should -Be 2
         }
 
+        It 'cubic R2 (PR #166): a prior claim on one E1 seat hands the pick to the OTHER, unclaimed seat' {
+            # Dual-hold where the ranked winner (the no-Teams E1, smallest delta) is claimed
+            # by a prior savings-bearing FRONTLINE_DOWNGRADE: the branch must fire on the
+            # unclaimed STANDARDPACK seat at ITS OWN delta, not go silent (claims are
+            # per-seat). The whole-branch-kill mutant reverts exactly this.
+            $claim = @{
+                Tag = 'FRONTLINE_DOWNGRADE'; Category = 'Frontline Downgrade'; Priority = 81
+                Tier = 2; Confidence = 'Medium'; DependsOn = @()
+                Evaluate = {
+                    param($ctx, $priorResults, $tenant)
+                    $r = [Recommendation]::new()
+                    $r.Tag = 'FRONTLINE_DOWNGRADE'; $r.Savings = 43.32; $r.Tier = 2
+                    $r.Text = 'Stub claim on the no-Teams E1 seat.'
+                    $r.Metadata.FlaggedSkus = [string[]]@('Office_365_E1_(no_Teams)')
+                    return $r
+                }
+            }
+            $ctx = New-C3Ctx -SkuList @('Office_365_E1_(no_Teams)', 'STANDARDPACK')
+            $results = Invoke-Scenarios -Scenarios @($claim, $script:scenario190) -Context $ctx -TenantContext $script:c3Tenant
+            $rec = @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' })
+            $rec.Count | Should -Be 1 -Because 'the unclaimed E1 seat must keep its own finding'
+            $rec[0].Savings | Should -Be (Get-C3Annual -Source 'STANDARDPACK' -Target 'O365_BUSINESS_ESSENTIALS')
+        }
+
+        It 'cubic R2 control: a claim on the ONLY held E1 spelling still suppresses the branch' {
+            $claim = @{
+                Tag = 'FRONTLINE_DOWNGRADE'; Category = 'Frontline Downgrade'; Priority = 81
+                Tier = 2; Confidence = 'Medium'; DependsOn = @()
+                Evaluate = {
+                    param($ctx, $priorResults, $tenant)
+                    $r = [Recommendation]::new()
+                    $r.Tag = 'FRONTLINE_DOWNGRADE'; $r.Savings = 43.32; $r.Tier = 2
+                    $r.Text = 'Stub claim on the sole E1 seat.'
+                    $r.Metadata.FlaggedSkus = [string[]]@('STANDARDPACK')
+                    return $r
+                }
+            }
+            $ctx = New-C3Ctx -SkuList @('STANDARDPACK')
+            $results = Invoke-Scenarios -Scenarios @($claim, $script:scenario190) -Context $ctx -TenantContext $script:c3Tenant
+            @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' }).Count | Should -Be 0 -Because 'a claimed sole seat books once -- the single-claimant rule'
+        }
+
         It 'cubic (PR #166): a dual with-Teams + no-Teams E1 holder gets a deterministic, SMALLEST-delta pick regardless of SkuList order' {
             # Deltas from the live table: STANDARDPACK -> O365_BUSINESS_ESSENTIALS vs the
             # no-Teams E1 -> no-Teams Basic. The pick is delta-ranked ascending (185/195's
