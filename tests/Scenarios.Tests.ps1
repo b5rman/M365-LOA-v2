@@ -11251,6 +11251,26 @@ Describe 'Round-2 batch C wave C3 (BF-071) -- E1 / Business Basic spellings' {
             $rec[0].Tier | Should -Be 2
         }
 
+        It 'cubic (PR #166): a dual with-Teams + no-Teams E1 holder gets a deterministic, SMALLEST-delta pick regardless of SkuList order' {
+            # Deltas from the live table: STANDARDPACK -> O365_BUSINESS_ESSENTIALS vs the
+            # no-Teams E1 -> no-Teams Basic. The pick is delta-ranked ascending (185/195's
+            # idiom), so the smaller delta wins in BOTH orders -- the under-commit direction.
+            $expectSku = if (([decimal]$script:c3P['STANDARDPACK'] - [decimal]$script:c3P['O365_BUSINESS_ESSENTIALS']) -le
+                             ([decimal]$script:c3P['Office_365_E1_(no_Teams)'] - [decimal]$script:c3P['Microsoft_365_Business_Basic_EEA_(no_Teams)'])) {
+                @{ Src = 'STANDARDPACK'; Tgt = 'O365_BUSINESS_ESSENTIALS' }
+            } else {
+                @{ Src = 'Office_365_E1_(no_Teams)'; Tgt = 'Microsoft_365_Business_Basic_EEA_(no_Teams)' }
+            }
+            $expected = Get-C3Annual -Source $expectSku.Src -Target $expectSku.Tgt
+            foreach ($order in @(@('STANDARDPACK', 'Office_365_E1_(no_Teams)'), @('Office_365_E1_(no_Teams)', 'STANDARDPACK'))) {
+                $ctx = New-C3Ctx -SkuList $order
+                $results = Invoke-Scenarios -Scenarios @($script:scenario190) -Context $ctx -TenantContext $script:c3Tenant
+                $rec = @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' })
+                $rec.Count | Should -Be 1 -Because "order $($order -join ',') must still produce exactly one card"
+                $rec[0].Savings | Should -Be $expected -Because "SkuList order $($order -join ',') must not change the booked figure"
+            }
+        }
+
         It 'Office 365 E1 (no Teams) fires against the no-Teams Business Basic target at its OWN price' {
             $ctx = New-C3Ctx -SkuList @('Office_365_E1_(no_Teams)')
             $results = Invoke-Scenarios -Scenarios @($script:scenario190) -Context $ctx -TenantContext $script:c3Tenant

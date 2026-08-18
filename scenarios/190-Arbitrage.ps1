@@ -96,9 +96,22 @@
         # would price a 5.88 licence at 8.70 and book EUR 27.96/yr for a user paying 5.88, where the
         # truth is EUR 11.76 -- a 2.4x overstatement on a card also naming the wrong product.
         $e1Skus = @('STANDARDPACK')
-        $e1Sku = $ctx.SkuList | Where-Object {
+        $e1Candidates190 = @($ctx.SkuList | Where-Object {
             ($_ -in $e1Skus) -or ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $e1Skus)
-        } | Select-Object -First 1
+        })
+        # cubic (PR #166): a dual with-Teams + no-Teams E1 holder previously got whichever
+        # spelling Graph returned first -- a different target, product name, AND figure on
+        # SkuList order alone. Ranked by the computed DELTA against each candidate's own
+        # variant target with a stable partnumber tie-break (185/195's exact idiom --
+        # ascending, so the SMALLEST delta wins: the single-claimant under-commit
+        # direction); unpriced candidates keep the sorted-first fallback so the price
+        # guard below still names them instead of a silent drop.
+        $e1TargetOf = { param($s) if (Test-SkuIsNoTeams -Sku $s -SkuData $tenant.SkuData) { 'Microsoft_365_Business_Basic_EEA_(no_Teams)' } else { 'O365_BUSINESS_ESSENTIALS' } }
+        $e1Sku = @($e1Candidates190 |
+            Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 } |
+            Sort-Object @{ Expression = { [decimal](Get-SkuMonthlyPrice $_) - [decimal](Get-SkuMonthlyPrice (& $e1TargetOf $_)) } }, @{ Expression = { $_ } }) |
+            Select-Object -First 1
+        if (-not $e1Sku) { $e1Sku = @($e1Candidates190 | Sort-Object) | Select-Object -First 1 }
         # Single-claimant guards re-keyed to $e1Sku (BF-071). Left on the STANDARDPACK literal they
         # would silently stop protecting the whole newly-eligible population against 070's and 090's
         # claims on the very same seat -- a double-claim regression no existing test would catch.
