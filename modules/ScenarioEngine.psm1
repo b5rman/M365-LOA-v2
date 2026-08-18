@@ -4,6 +4,45 @@
 
 using module .\Classes.psm1
 
+# BF-046: run-level rollup of scenario evaluation failures. Invoke-Scenarios has always
+# counted them PER USER ($scenariosErrored) and logged each one at ERROR, but nothing
+# aggregated them across the run -- so a scenario throwing for every one of 3,000 users left
+# 3,000 scattered ERROR lines and no single statement that anything was wrong. The
+# orchestrator's own $userFailCount rollup (M365-LOA-v08.ps1, after the per-user loop) has had
+# exactly that shape for per-user failures since it was added; this is its scenario-level twin.
+# Held as module state rather than a new return value or a [ref] out-param specifically so
+# Invoke-Scenarios' return contract stays an array of [Recommendation] and nothing about its
+# ~70 existing call sites (orchestrator + every scenario test) has to change.
+# Plain int, not thread-safe BY DESIGN: the orchestrator's per-user loop is a sequential
+# foreach. If that loop is ever parallelized, this needs [System.Threading.Interlocked].
+$script:ScenarioErrorTotal = 0
+
+function Get-ScenarioErrorTotal {
+    <#
+    .SYNOPSIS
+        Number of scenario Evaluate failures accumulated since the last Reset-ScenarioErrorTotal
+        (or since the module was imported).
+    .OUTPUTS
+        int
+    #>
+    [CmdletBinding()]
+    param()
+    return $script:ScenarioErrorTotal
+}
+
+function Reset-ScenarioErrorTotal {
+    <#
+    .SYNOPSIS
+        Zeroes the run-level scenario-error accumulator. The orchestrator calls this before the
+        per-user loop so the count is scoped to one run by construction rather than by relying
+        on a fresh module import; tests call it to isolate one Invoke-Scenarios sequence from
+        the rest of the session.
+    #>
+    [CmdletBinding()]
+    param()
+    $script:ScenarioErrorTotal = 0
+}
+
 function Import-Scenarios {
     <#
     .SYNOPSIS
@@ -138,6 +177,12 @@ function Invoke-Scenarios {
         }
         catch {
             $scenariosErrored++
+            # BF-046: the per-user counter above is discarded when this function returns; the
+            # module-scope one survives to be rolled up once after the orchestrator's per-user
+            # loop. The Write-Log call below is deliberately UNCHANGED -- two behavioural tests
+            # use this exact ERROR-level call as their oracle for "the scenario crashed rather
+            # than suppressing", so its level and shape are load-bearing.
+            $script:ScenarioErrorTotal++
             Write-Log "  [$upn] ERROR $($scenario.Tag): $($_.Exception.Message)" -Level ERROR -ErrorRecord $_
             continue
         }
@@ -229,4 +274,4 @@ function Get-PrimaryCategory {
     return $winner.Category
 }
 
-Export-ModuleMember -Function Import-Scenarios, Invoke-Scenarios, Get-PrimaryCategory
+Export-ModuleMember -Function Import-Scenarios, Invoke-Scenarios, Get-PrimaryCategory, Get-ScenarioErrorTotal, Reset-ScenarioErrorTotal

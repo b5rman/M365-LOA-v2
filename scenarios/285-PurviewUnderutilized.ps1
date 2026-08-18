@@ -206,12 +206,17 @@
             # same PSTN-authority evidence computed above instead of a second TeamsCalls
             # (VoIP-only) read.
             $e5UsageNotes = [System.Collections.Generic.List[string]]::new()
-            if ($pstnEvidence.HasUsage) {
-                if ($pstnEvidence.Authoritative) {
-                    [void]$e5UsageNotes.Add("Teams Phone / PSTN calling ($($pstnEvidence.CallCount) calls)")
-                } else {
-                    [void]$e5UsageNotes.Add("Teams calling activity ($($pstnEvidence.CallCount) VoIP/video calls -- verify actual PSTN usage)")
-                }
+            # BF-061 (PATH 1 de-dup): the non-authoritative arm added a second, weaker statement
+            # of the SAME proxy count this card already carries through $voipProxyNote (folded
+            # into $e5WorkloadNote above), so a proxy-only user read their VoIP figure twice in
+            # one card. Only the AUTHORITATIVE reading belongs here: it is genuine per-user PSTN
+            # usage and has no other renderer on this path. The proxy keeps the richer of the
+            # two disclosures -- what the count actually measures, that it is not PSTN evidence,
+            # and that it was not treated as justification -- so dropping the thinner copy loses
+            # no fact. (The PLAN-batch-E tripwire warning the BF-023 author off this block
+            # predates $voipProxyNote reaching PATH 1 at all.)
+            if ($pstnEvidence.HasUsage -and $pstnEvidence.Authoritative) {
+                [void]$e5UsageNotes.Add("Teams Phone / PSTN calling ($($pstnEvidence.CallCount) calls)")
             }
             $usageWarning = if ($e5UsageNotes.Count -gt 0) {
                 " In use: $($e5UsageNotes -join '; ')."
@@ -463,11 +468,44 @@
                 # is simply false: on a proxy-only run no PSTN log was collected, so that
                 # absence was never measured for anyone. Claim only the negative this run can
                 # stand behind (Risk-based CA, which IS measured per user) and disclose the
-                # proxy alongside it. The no-proxy wording is unchanged, byte for byte.
+                # proxy alongside it.
+                # BF-061: BF-023 fixed only the proxy-PRESENT arm. The proxy-EMPTY arm kept
+                # asserting measured absence of telephony for every user it reached -- but zero
+                # proxy calls means "the VoIP proxy was empty", not "no PSTN calling happened",
+                # and on a run without CallRecords.Read.All no telephony log was collected at
+                # all. Split on $pstnEvidence.Authoritative, which is exactly the two states
+                # that reach here: reaching this branch means $e5Workloads is empty, so an
+                # authoritative reading is a genuine measured zero (the original sentence, kept
+                # byte-identical) while a non-authoritative one measured nothing (name telephony
+                # as unmeasured and claim only the negatives this run can actually stand
+                # behind). DECLINED as out of proportion to the finding: the 180-style
+                # two-state provenance split of the unmeasured arm (log never collected vs
+                # collected-but-truncated) -- the reader's action is "check telephony" in both,
+                # so the extra state buys no decision. Sentences start capitalised: both
+                # dashboards split prose into bullets on (?<=[.!?])\s+(?=[A-Z0-9]).
+                # PR #162 (cubic, two findings on the state-C arm above):
+                #   (a) its opener still led with a BLANKET "No E5-exclusive workload usage
+                #       detected", which the very next sentence disclaims -- the claim is now
+                #       scoped to the signals this run could actually measure.
+                #   (b) BF-061 assumed Risk-based CA "IS measured per user either way". It is
+                #       not: on a run where the CA fetch failed, UserContext stamps the
+                #       'EntraCA' missing-data token and ctx.RiskPolicies is empty for EVERY
+                #       user, so "(no Risk-based CA)" would be unmeasured-as-zero -- the exact
+                #       class BF-061 set out to fix. Gated on the token here. The two sibling
+                #       arms carry the same overclaim on a CA-failed run and are deliberately
+                #       LEFT ALONE (they are pinned byte-identical, and the fix belongs with
+                #       its own evidence) -- filed as BF-112 in BUGS/bugfix-round2.md.
+                $riskCaNegative = if (@($ctx.MissingDataSources) -contains 'EntraCA') {
+                    " (Risk-based CA was not measured on this run)"
+                } else {
+                    " (no Risk-based CA)"
+                }
                 $callingNegative = if ($voipProxyCalls -gt 0) {
                     " No confirmed E5-exclusive workload usage was found for this user (no Risk-based CA).$voipProxyNote"
-                } else {
+                } elseif ($pstnEvidence.Authoritative) {
                     " No E5-exclusive workload usage detected (no PSTN/Teams Phone calling or Audio Conferencing dial-in, no Risk-based CA)."
+                } else {
+                    " No E5-exclusive workload usage was found among the signals this run could measure$riskCaNegative. PSTN/Teams Phone calling and Audio Conferencing dial-in could not be measured on this run, so telephony is neither confirmed nor excluded as an E5 justification."
                 }
 
                 $rec = [Recommendation]::new()

@@ -617,7 +617,28 @@ App registration\
 
 ## Version
 
-Current: **v0.9.122**
+Current: **v0.9.123**
+
+### v0.9.123 -- An unmeasured signal is named as unmeasured, plus six housekeeping corrections
+
+No output changes on the reference assessment run; text-accuracy and robustness only.
+
+- **The Purview utilisation review no longer asserts a telephony absence it could not measure.**
+  Where the phone-system call log was not collected, its "no E5-exclusive workload usage"
+  finding now claims only what was measured and states that telephony could be neither
+  confirmed nor excluded; where the log was collected, the confirmed wording is unchanged. The
+  same card also no longer states the unverified calling count twice.
+- **An unpriced licence no longer renders "(EUR 0.00/mo)"** next to the sentence explaining
+  that no price is on file.
+- **Identity-only licence detection in the usage observations is consolidated** onto the shared
+  helper the other scenarios already use, with the previous behaviour for edge populations
+  explicitly preserved.
+- **A run now summarises scenario-evaluation failures at completion** (one warning line naming
+  the count) instead of recording them only in the per-user log entries.
+- Assorted dead code removed (an unused licence list, an unreachable text branch, a duplicated
+  list entry).
+
+- **Test coverage**: 4,074 -> 4,090 Pester tests.
 
 ### v0.9.122 -- Chromebook Teams users are no longer invisible to the activity model
 

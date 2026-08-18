@@ -453,7 +453,11 @@
         # full delta just because EXO itself was verified -- the 50 GB E1 quota question is
         # still open for this specific account. Falls to the else/hedge branch below instead.
         if (($exoDataVerified255 -or $holdAnswered255) -and -not $mailboxSizeUnknown) {
-            $holdNote255 = if ($holdAnswered255) { Get-NoCloudMailboxHoldNote } else { ", and no archive is in use" }
+            # BF-046: the former else arm (", and no archive is in use") was dead -- $holdNote255
+            # is interpolated ONLY into the $holdAnswered255 shape of $lead below, and the
+            # verified path's own else arm at the bottom of this if/else carries that clause
+            # inline. One source, not two.
+            $holdNote255 = if ($holdAnswered255) { Get-NoCloudMailboxHoldNote } else { '' }
             # Two shapes on purpose: the verified path folds its clause into the opening
             # sentence, the determined path appends a full sentence of its own.
             $lead = if ($holdAnswered255) {

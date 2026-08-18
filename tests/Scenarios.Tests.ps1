@@ -7447,15 +7447,125 @@ Describe 'BF-023 (VoIP half) -- 285-PurviewUnderutilized: unverified VoIP proxy 
         $rec.Text | Should -Not -Match 'No E5-exclusive workload usage detected \(no PSTN'
     }
 
-    It 'The proxy-empty PURVIEW_DLP_EXCLUDED negative stays byte-identical (no collateral rewording)' {
+    # ------------------------------------------------------------
+    # BF-061 -- this pair REPLACES the former BF-023 pin "The proxy-empty
+    # PURVIEW_DLP_EXCLUDED negative stays byte-identical". That pin asserted the original
+    # sentence for a fixture with NO PstnData token, i.e. it pinned the buggy state: BF-023
+    # fixed only the proxy-PRESENT arm, leaving the proxy-EMPTY arm asserting a MEASURED
+    # absence of telephony ("no PSTN/Teams Phone calling or Audio Conferencing dial-in") on
+    # runs where no telephony log was collected at all. The two states the old pin conflated
+    # are now separated: state A (authoritative log, genuine measured zero) keeps the sentence
+    # byte-identical, state C (no log) says so.
+    # ------------------------------------------------------------
+    It 'BF-061 state A: an AUTHORITATIVE zero keeps the proxy-empty negative byte-identical' {
+        # PstnData collected and this user has a real profile row reading zero, so absence of
+        # telephony genuinely WAS measured here -- the original wording is true and must not
+        # move. (Fixture shape mirrors the ord-93 authoritative tests above.)
+        $ctx = New-Bf23VoipCtx -TeamsCalls 0
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0 } }
+        $tenant.ComplianceData = New-Bf23VoipComplianceData
+        $results = Invoke-Scenarios -Scenarios @($script:bf23v285) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match ([regex]::Escape(' No E5-exclusive workload usage detected (no PSTN/Teams Phone calling or Audio Conferencing dial-in, no Risk-based CA).'))
+        $rec.Text | Should -Not -Match 'could not be measured on this run'
+        $rec.Text | Should -Not -Match 'VoIP'
+        $rec.Savings | Should -Be 0
+    }
+
+    It 'BF-061 state C: with no PSTN log collected the negative names telephony as UNMEASURED, never as absent' {
+        # No PstnData token -> Test-HasPstnEvidence falls back to the ctx.TeamsCalls proxy, and
+        # at TeamsCalls 0 that proxy is simply EMPTY -- it is not evidence that no PSTN calling
+        # happened. Claim only the Risk-based CA negative (measured per user on every run) and
+        # say plainly that telephony could not be measured.
+        $ctx = New-Bf23VoipCtx -TeamsCalls 0
+        $tenant = New-TestTenantContext   # no PstnData token -> nothing telephony-side measured
+        $tenant.ComplianceData = New-Bf23VoipComplianceData
+        $results = Invoke-Scenarios -Scenarios @($script:bf23v285) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match ([regex]::Escape(' No E5-exclusive workload usage was found among the signals this run could measure (no Risk-based CA).'))
+        $rec.Text | Should -Match 'could not be measured on this run, so telephony is neither confirmed nor excluded as an E5 justification'
+        $rec.Text | Should -Not -Match 'no PSTN/Teams Phone calling' -Because 'this run never measured PSTN calling for anyone'
+        $rec.Text | Should -Not -Match 'VoIP' -Because 'the proxy is empty here, so there is no proxy figure to disclose'
+        # PR #162 (cubic): the opener must not lead with a blanket absence claim that the very
+        # next sentence disclaims -- it is scoped to what this run could actually measure.
+        $rec.Text | Should -Not -Match 'No E5-exclusive workload usage detected' -Because 'a blanket "detected" negative contradicts the unmeasured-telephony sentence that follows it'
+        # Advisory posture unchanged -- BF-061 is text only.
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Tier | Should -Be 3
+    }
+
+    # ------------------------------------------------------------
+    # PR #162 (cubic) -- the state-C arm's Risk-based CA fragment is itself gated on whether
+    # CA was measured. BF-061 justified keeping "(no Risk-based CA)" on the grounds that CA
+    # "IS measured per user either way"; it is not. UserContext stamps the 'EntraCA' token
+    # when EntraData.CaDataLoaded is $false, and on such a run ctx.RiskPolicies is empty for
+    # EVERY user -- so the parenthetical would be unmeasured-as-zero, the exact class BF-061
+    # was fixing. (The proxy-present and authoritative-zero arms carry the same overclaim on
+    # a CA-failed run; deliberately out of scope here, filed as BF-112 in
+    # BUGS/bugfix-round2.md.)
+    # ------------------------------------------------------------
+    It 'PR #162 state C: with the EntraCA token present the negative names Risk-based CA as UNMEASURED, never as absent' {
+        $ctx = New-Bf23VoipCtx -TeamsCalls 0
+        $ctx.MissingDataSources = [string[]]@('EntraCA')
+        $tenant = New-TestTenantContext   # no PstnData token -> telephony unmeasured too
+        $tenant.ComplianceData = New-Bf23VoipComplianceData
+        $results = Invoke-Scenarios -Scenarios @($script:bf23v285) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match ([regex]::Escape('(Risk-based CA was not measured on this run)'))
+        $rec.Text | Should -Not -Match 'no Risk-based CA' -Because 'the CA fetch failed, so an empty RiskPolicies is unmeasured, not a measured zero'
+        # The telephony half is unchanged by the CA gate.
+        $rec.Text | Should -Match 'could not be measured on this run, so telephony is neither confirmed nor excluded as an E5 justification'
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+    }
+
+    It 'PR #162 state C non-vacuity: WITHOUT the EntraCA token the measured "(no Risk-based CA)" negative stands' {
+        # Same fixture minus the token -- proves the test above measures the token gate and not
+        # some other difference, and that a genuinely measured zero still gets stated as one.
         $ctx = New-Bf23VoipCtx -TeamsCalls 0
         $tenant = New-TestTenantContext
         $tenant.ComplianceData = New-Bf23VoipComplianceData
         $results = Invoke-Scenarios -Scenarios @($script:bf23v285) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match ([regex]::Escape(' No E5-exclusive workload usage detected (no PSTN/Teams Phone calling or Audio Conferencing dial-in, no Risk-based CA).'))
-        $rec.Text | Should -Not -Match 'VoIP'
+        $rec.Text | Should -Match ([regex]::Escape('(no Risk-based CA)'))
+        $rec.Text | Should -Not -Match 'Risk-based CA was not measured'
+    }
+
+    It 'BF-061 PATH 1 de-dup: a PURVIEW_UNDERUTILIZED card states the VoIP proxy count exactly once' {
+        # Pre-BF-061 the same figure rendered twice on one card: PATH 1's own $e5UsageNotes
+        # line ("In use: Teams calling activity (7 VoIP/video calls -- verify actual PSTN
+        # usage)") AND the richer $voipProxyNote appended to $e5WorkloadNote. Only the richer
+        # copy survives -- it carries every fact the thin one did and three more.
+        $ctx = New-Bf23VoipCtx -TeamsCalls 7
+        $tenant = New-TestTenantContext
+        $tenant.ComplianceData = New-Bf23VoipComplianceData @{ HasAnyPurviewConfig = $false }
+        $results = Invoke-Scenarios -Scenarios @($script:bf23v285) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_UNDERUTILIZED' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        @([regex]::Matches($rec.Text, '7 VoIP/video calls')).Count | Should -Be 1 -Because 'one card, one statement of one figure'
+        $rec.Text | Should -Not -Match 'In use: Teams calling activity'
+        $rec.Text | Should -Match 'not confirmed PSTN or Audio Conferencing dial-in usage' -Because 'the surviving copy must be the richer disclosure, not the thin one'
+    }
+
+    It 'BF-061 PATH 1 de-dup keeps the AUTHORITATIVE arm: confirmed PSTN usage still renders "In use:"' {
+        # Guards against deleting the wrong arm. Real per-user PSTN usage has NO other
+        # renderer on PATH 1, so dropping it would silently lose a genuine E5 justification.
+        $ctx = New-Bf23VoipCtx -TeamsCalls 0
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 6; Conference = 0 } }
+        $tenant.ComplianceData = New-Bf23VoipComplianceData @{ HasAnyPurviewConfig = $false }
+        $results = Invoke-Scenarios -Scenarios @($script:bf23v285) -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_UNDERUTILIZED' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match ([regex]::Escape('In use: Teams Phone / PSTN calling (6 calls).'))
     }
 
     It 'A proxy-only user gets the honest proxy clause in the workload note, never an "E5 workloads in use" / downgrade-removal claim' {
@@ -7469,8 +7579,10 @@ Describe 'BF-023 (VoIP half) -- 285-PurviewUnderutilized: unverified VoIP proxy 
         $results = Invoke-Scenarios -Scenarios @($script:bf23v285) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_UNDERUTILIZED' } | Select-Object -First 1
         $rec | Should -Not -BeNullOrEmpty
-        # Distinctive to the new clause: PATH 1's own untouched "In use:" line says only
-        # "verify actual PSTN usage", so this assertion cannot be satisfied by that line.
+        # Distinctive to this clause: it is the ONLY place the proxy is described on the card.
+        # (It was already the only place carrying this exact phrase -- PATH 1's own "In use:"
+        # line said only "verify actual PSTN usage" -- and since BF-061 de-duplicated that
+        # line's proxy arm away it is now the only proxy statement at all.)
         $rec.Text | Should -Match 'not confirmed PSTN or Audio Conferencing dial-in usage'
         $rec.Text | Should -Not -Match 'E5 workloads in use for this user'
         $rec.Text | Should -Not -Match 'Downgrading to E3 would remove these capabilities'
@@ -12005,6 +12117,83 @@ Describe 'Scenario evaluation -- 280-UsageObservations FreeSkuSet fallback' {
         Should -Invoke Write-Log -ModuleName ScenarioEngine -Times 0 -ParameterFilter { $Level -eq 'ERROR' } -Because 'the fallback must not silently error the whole scenario out'
     }
 
+    # ------------------------------------------------------------
+    # BF-046 -- 280's inline identity-class SKU list replaced by Helpers.psm1's
+    # Test-IdentityOnlyLicenseStack (the copy 030/040/050 already share). The swap is
+    # DRY-ONLY: the population is identical either side of it (the money column is untouched
+    # regardless -- every 280 tag is Savings=0). These four tests pin that equivalence, one
+    # pair per arm of the two-arm predicate, each pair being its own non-vacuity control.
+    #
+    # PR #162 (cubic): an earlier draft of this PR ALSO dropped the PIM gate, on the
+    # 030/040/050 rationale that an identity license grants no workloads so zero activity is
+    # expected. That rationale does not transfer -- 280 fires on activity PRESENCE, so the
+    # suppressed population was exactly the one worth observing. The gate is restored and the
+    # two "now suppressed" tests below are now pins of the PRESERVED behaviour.
+    # ------------------------------------------------------------
+    Context 'BF-046 -- identity-only suppression sourced from the shared helper' {
+        function script:New-Bf46Ctx280 {
+            # Shape that reaches NO_APP_CLIENT: real workload activity, an ActiveUser row, and
+            # no desktop/web/mobile app client. SKU list is supplied per test.
+            param([string[]]$SkuList, [string]$PimEligibleRoles = '')
+            $ctx = New-BaseUserContext
+            $ctx.IsAdmin = $false
+            $ctx.SkuList = $SkuList
+            $ctx.PimEligibleRoles = $PimEligibleRoles
+            $ctx.HasAnyActivity = $true
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            return $ctx
+        }
+
+        It 'Paid-identity arm (preserved): an identity-only holder with NO admin role and NO PIM assignment still gets their observations' {
+            # PR #162 (cubic): 280 fires on the PRESENCE of measured workload activity. A user
+            # showing real Exchange/Teams/OneDrive/SharePoint traffic while holding only
+            # identity licenses is the shape this scenario exists to surface -- the paid-identity
+            # + free-SKU stack 040:132-134 documents -- so the suppression stays PIM-gated,
+            # byte-for-byte the population the pre-BF-046 inline condition had. AAD_PREMIUM is
+            # paid, identity-class, and (verified) neither a suiteIncludes key nor free, so it
+            # reaches the guard and the helper arm evaluates $true here: only the PIM gate keeps
+            # this user's card alive.
+            $ctx = New-Bf46Ctx280 -SkuList @('AAD_PREMIUM')
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:scenario280fallback) -Context $ctx -TenantContext $tenant
+            @($results | Where-Object { $_.Tag -eq 'NO_APP_CLIENT' }).Count | Should -Be 1
+        }
+
+        It 'Paid-identity arm non-vacuity: the SAME identity-only stack WITH a PIM role is suppressed' {
+            # Only the PIM role differs from the test above, so the pair proves both halves of
+            # the paid-identity arm: that the helper's identity-class test is live (this one
+            # would fire without it) and that the role gate is what lets the roleless holder
+            # through (the one above would be suppressed without it).
+            $ctx = New-Bf46Ctx280 -SkuList @('AAD_PREMIUM') -PimEligibleRoles 'Global Reader'
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:scenario280fallback) -Context $ctx -TenantContext $tenant
+            @($results | Where-Object { $_.Category -eq 'Usage Observation' }).Count | Should -Be 0
+        }
+
+        It 'All-free arm (preserved): an all-FREE stack held by a PIM-eligible user stays suppressed' {
+            # Test-IdentityOnlyLicenseStack returns $false on an all-free stack by design (its
+            # own .DESCRIPTION: there is no PAID identity license to name), where the old inline
+            # condition returned $true for a role holder. 280 keeps that suppression through an
+            # explicit free-only fallback -- the same pairing 050-NoActivity uses. FLOW_FREE is
+            # verified free, not a suiteIncludes key, and carries no PlanCapabilities entry.
+            $ctx = New-Bf46Ctx280 -SkuList @('FLOW_FREE') -PimEligibleRoles 'Global Reader'
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:scenario280fallback) -Context $ctx -TenantContext $tenant
+            @($results | Where-Object { $_.Category -eq 'Usage Observation' }).Count | Should -Be 0
+        }
+
+        It 'All-free arm non-vacuity: the same all-FREE stack WITHOUT a PIM role still fires (unchanged either side of the swap)' {
+            # The free-only fallback is PIM-gated, exactly as the inline condition was. Without a
+            # role, neither the old code nor the new suppresses -- so this fixture proves the
+            # previous test is measuring the PIM gate and not a dead branch.
+            $ctx = New-Bf46Ctx280 -SkuList @('FLOW_FREE')
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:scenario280fallback) -Context $ctx -TenantContext $tenant
+            @($results | Where-Object { $_.Tag -eq 'NO_APP_CLIENT' }).Count | Should -Be 1
+        }
+    }
+
     Context 'RC2 (finding #90) -- app usage unmeasured when the m365AppDetail report failed' {
         function script:New-NoAppClient280Ctx {
             $ctx = New-BaseUserContext
@@ -13624,6 +13813,9 @@ Describe 'Scenario evaluation -- 275-StandaloneExoShelfware (deep-review money h
             $rec.Confidence | Should -Be 'Review'
             $rec.Tier | Should -Be 2
             $rec.Text | Should -Match 'not in the current price list'
+            # BF-046: the opening "(EUR 0.00/mo)" parenthetical was unconditional, so the same
+            # sentence quoted a fabricated price AND said the SKU has no price on file.
+            $rec.Text | Should -Not -Match '0[.,]00' -Because 'an unpriced SKU must not be quoted at zero'
         } finally {
             $script:minimalSkuData.MonthlyPrices['EXCHANGESTANDARD'] = $originalPrice
         }
