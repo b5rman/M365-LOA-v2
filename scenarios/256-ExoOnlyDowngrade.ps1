@@ -129,9 +129,18 @@
         #
         # HELD-OR-CANONICAL (190-Arbitrage.ps1:213-217's idiom): the held spelling is tested
         # FIRST, so the widening can only ever ADD matches and a future spelling that never
-        # reaches the alias map still matches on its own name. MICROSOFT365_E5 is subsumed
-        # (it aliases to SPE_E5) and so is no longer named here.
-        $e5Canonicals = @("SPE_E5","ENTERPRISEPREMIUM")
+        # reaches the alias map still matches on its own name.
+        #
+        # MICROSOFT365_E5 STAYS IN THE LITERAL SET even though the hop resolves it to SPE_E5,
+        # and the redundancy is the point (cubic round 2): the hop subsumes it only while
+        # PlanCapabilityAliases is PRESENT. Resolve-SkuCanonicalBase is null-safe by design --
+        # an absent or trimmed alias map returns the held partnumber unchanged -- so on a
+        # degraded catalogue the most common modern E5 spelling would drop out of the gate
+        # entirely where the old literal caught it. A literal guarantee is not traded for a
+        # catalogue dependency. Costless here: no alias VALUE is MICROSOFT365_E5 (verified),
+        # so the canonical-side test gains nothing from the extra member and the set is read
+        # nowhere but the candidate predicate below.
+        $e5Canonicals = @("SPE_E5","ENTERPRISEPREMIUM","MICROSOFT365_E5")
         # O365_BUSINESS/SMB_BUSINESS ("Microsoft 365 Apps for Business") deliberately EXCLUDED
         # here despite being in Helpers' own $businessNoSecurity: they have no suiteIncludes
         # entry at all (apps-only, no Exchange service plan -- 278-BundleOpportunity.ps1

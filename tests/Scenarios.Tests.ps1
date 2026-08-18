@@ -35539,6 +35539,20 @@ Describe 'BF-107 -- 256-ExoOnlyDowngrade E5 family: alias hop, usable-preferred 
         $script:bf107s256   = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }
         $script:bf107Prices = $script:minimalSkuData.MonthlyPrices
         $script:bf107Si     = $script:minimalSkuData.SuiteIncludes
+        # One source of truth for the one fixture that has to touch the SHARED price map --
+        # named here so the teardown below and the test itself cannot drift apart.
+        $script:bf107SynthPriceKey = 'Microsoft_365_E5_Fixture_No_Bundle_Detail'
+    }
+
+    # SECOND net under the try/finally inside that test (cubic round 2): Pester runs AfterEach
+    # even when a test aborts in a way the finally does not see, and the shared MonthlyPrices
+    # map is Helpers' module scope -- every other Describe in this file reads it. Remove() on
+    # an absent key is a no-op, so this is inert for every other test in the block.
+    AfterEach {
+        if ($script:bf107SynthPriceKey -and
+            $script:minimalSkuData.MonthlyPrices.ContainsKey($script:bf107SynthPriceKey)) {
+            $script:minimalSkuData.MonthlyPrices.Remove($script:bf107SynthPriceKey)
+        }
     }
 
     # Real catalogue throughout (New-TestTenantContext carries Initialize-SkuData's own
@@ -35596,11 +35610,35 @@ Describe 'BF-107 -- 256-ExoOnlyDowngrade E5 family: alias hop, usable-preferred 
         }
     }
 
-    It 'PART 1: the dropped MICROSOFT365_E5 literal is subsumed by the hop, not lost' {
+    It 'PART 1: MICROSOFT365_E5 is covered twice over -- by the literal AND by the hop' {
+        # Deliberate redundancy, not a leftover: the hop resolves this spelling, and the
+        # literal still names it so the gate does not depend on the alias map being there.
         (Resolve-SkuCanonicalBase -Sku 'MICROSOFT365_E5' -SkuData $script:minimalSkuData) | Should -Be 'SPE_E5'
         $r = Invoke-Bf107 (New-Bf107Ctx @('MICROSOFT365_E5'))
         $r.Count | Should -Be 1
         $r[0].Savings | Should -Be ([math]::Round(($script:bf107Prices['MICROSOFT365_E5'] - $script:bf107Prices['EXCHANGESTANDARD']) * 12, 2))
+    }
+
+    It 'PART 1 (cubic round 2): MICROSOFT365_E5 still fires on a DEGRADED catalogue with no alias map' {
+        # The reason the literal is kept. Resolve-SkuCanonicalBase is null-safe BY DESIGN --
+        # an absent or trimmed PlanCapabilityAliases returns the held partnumber unchanged --
+        # so a hop-only gate would silently drop the most common modern E5 spelling exactly
+        # when the catalogue is degraded. Literal guarantee over catalogue dependency.
+        $clone = @{}
+        foreach ($k in $script:minimalSkuData.Keys) { $clone[$k] = $script:minimalSkuData[$k] }
+        $clone['PlanCapabilityAliases'] = @{}
+        $tenant = New-TestTenantContext
+        $tenant.SkuData = $clone
+
+        # Non-vacuity: with the map emptied the hop really does answer nothing.
+        (Resolve-SkuCanonicalBase -Sku 'MICROSOFT365_E5' -SkuData $clone) |
+            Should -Be 'MICROSOFT365_E5' -Because 'an empty alias map must leave the spelling unresolved, or this test proves nothing'
+
+        $r = Invoke-Bf107 (New-Bf107Ctx @('MICROSOFT365_E5')) $tenant
+        $r.Count | Should -Be 1 -Because 'the literal is what catches it once the hop cannot'
+        $r[0].Confidence | Should -Be 'Medium'
+        $r[0].Savings | Should -Be ([math]::Round(($script:bf107Prices['MICROSOFT365_E5'] - $script:bf107Prices['EXCHANGESTANDARD']) * 12, 2)) `
+            -Because 'its own priced row and its own bundle row are both intact -- only the alias map is gone'
     }
 
     It 'PART 1: an UNPRICED E5 spelling fires the honest Review/Savings=0 card, with no false EUR 0.00' {
@@ -35802,7 +35840,7 @@ Describe 'BF-107 -- 256-ExoOnlyDowngrade E5 family: alias hop, usable-preferred 
         # rather than waved away: the key is synthetic (no other test or catalogue entry names
         # it, so even a leak is inert), no EXISTING key is touched, and it is removed in a
         # finally so a failing assertion still restores the map.
-        $synthSku = 'Microsoft_365_E5_Fixture_No_Bundle_Detail'
+        $synthSku = $script:bf107SynthPriceKey
         $script:minimalSkuData.MonthlyPrices.ContainsKey($synthSku) |
             Should -BeFalse -Because 'the fixture must not collide with a real catalogue row'
         $synthPrice = [decimal]60.00
