@@ -11251,6 +11251,37 @@ Describe 'Round-2 batch C wave C3 (BF-071) -- E1 / Business Basic spellings' {
             $rec[0].Tier | Should -Be 2
         }
 
+        It 'cubic R4 (PR #166): an INVERTED candidate cannot shadow a profitable sibling into silence' {
+            # Adverse-price shape: the no-Teams Basic is repriced ABOVE its no-Teams E1
+            # source (delta negative, the ascending sort's smallest), while STANDARDPACK's
+            # pair keeps its real positive delta. Without the positive-delta ranking term
+            # the inverted candidate wins the pick and the -gt 0 guard silences the whole
+            # branch. Prices restored in finally.
+            $origTgt = $script:minimalSkuData.MonthlyPrices['Microsoft_365_Business_Basic_EEA_(no_Teams)']
+            try {
+                $script:minimalSkuData.MonthlyPrices['Microsoft_365_Business_Basic_EEA_(no_Teams)'] = [decimal]($script:minimalSkuData.MonthlyPrices['Office_365_E1_(no_Teams)'] + 1)
+                $ctx = New-C3Ctx -SkuList @('Office_365_E1_(no_Teams)', 'STANDARDPACK')
+                $results = Invoke-Scenarios -Scenarios @($script:scenario190) -Context $ctx -TenantContext $script:c3Tenant
+                $rec = @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' })
+                $rec.Count | Should -Be 1 -Because 'the profitable sibling must keep its saving'
+                $rec[0].Savings | Should -Be (Get-C3Annual -Source 'STANDARDPACK' -Target 'O365_BUSINESS_ESSENTIALS')
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['Microsoft_365_Business_Basic_EEA_(no_Teams)'] = $origTgt
+            }
+        }
+
+        It 'cubic R4 control: a SOLE inverted candidate stays silent (the 081 inversion convention)' {
+            $origTgt = $script:minimalSkuData.MonthlyPrices['Microsoft_365_Business_Basic_EEA_(no_Teams)']
+            try {
+                $script:minimalSkuData.MonthlyPrices['Microsoft_365_Business_Basic_EEA_(no_Teams)'] = [decimal]($script:minimalSkuData.MonthlyPrices['Office_365_E1_(no_Teams)'] + 1)
+                $ctx = New-C3Ctx -SkuList @('Office_365_E1_(no_Teams)')
+                $results = Invoke-Scenarios -Scenarios @($script:scenario190) -Context $ctx -TenantContext $script:c3Tenant
+                @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' }).Count | Should -Be 0 -Because 'a priced-but-inverted delta is a known non-saving, not an unknown -- silence, not a Review card'
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['Microsoft_365_Business_Basic_EEA_(no_Teams)'] = $origTgt
+            }
+        }
+
         It 'cubic R3 (PR #166): an unpriced-target candidate cannot out-rank a fully-priced sibling into a Review/0 card' {
             # Adverse-price shape (unreachable on the live table, where every unpriced-target
             # delta sorts last anyway): the no-Teams E1 is repriced cheap AND its Basic

@@ -126,8 +126,15 @@
         # 180/250, applied here). The fallback draws from ALL unclaimed candidates only
         # when no fully-priced one exists, so the price guard below still names the
         # unpriced product instead of a silent drop.
+        # cubic round 4: rank POSITIVE-delta candidates only -- an inverted pair (target
+        # priced at or above its source) has the SMALLEST delta, so the ascending sort
+        # would pick it and the downstream -gt 0 guard would silence the branch while a
+        # profitable sibling existed. A sole inverted candidate still falls to the
+        # fallback and stays silent (081's inversion convention); it just cannot shadow
+        # a sibling's valid saving any more. Rounding matches the booking computation.
         $e1Sku = @($e1Unclaimed190 |
-            Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 -and (Get-SkuMonthlyPrice (& $e1TargetOf $_)) -gt 0 } |
+            Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 -and (Get-SkuMonthlyPrice (& $e1TargetOf $_)) -gt 0 -and
+                           ([math]::Round((Get-SkuMonthlyPrice $_) - (Get-SkuMonthlyPrice (& $e1TargetOf $_)), 2) -gt 0) } |
             Sort-Object @{ Expression = { [decimal](Get-SkuMonthlyPrice $_) - [decimal](Get-SkuMonthlyPrice (& $e1TargetOf $_)) } }, @{ Expression = { $_ } }) |
             Select-Object -First 1
         if (-not $e1Sku) { $e1Sku = @($e1Unclaimed190 | Sort-Object) | Select-Object -First 1 }
