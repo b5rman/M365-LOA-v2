@@ -617,7 +617,37 @@ App registration\
 
 ## Version
 
-Current: **v0.9.128**
+Current: **v0.9.129**
+
+### v0.9.129 -- Deferral guards that can actually fail, and the right product on every card
+
+No measured change on the reference assessment run (every affected licence shape is absent
+from it); the corrections protect tenants holding E5 voice, Teams Rooms, Entra P2, Business
+Basic + Apps, standalone Exchange Plan 2 with archiving, or Windows Enterprise licences.
+
+- **Three "stand-down" guards that could never fire were replaced by ones that can.** The E5
+  voice, audio-conferencing, and Entra P2 reviews deferred to sibling assessments whose
+  relevant cards always carry no savings by construction; those terms were removed and, where
+  a real overlap exists, replaced by a licence-precise check against the sibling's actual
+  claim -- restoring findings that were being silently deleted (one worth EUR 32.76 per user
+  per year).
+- **A retained shared mailbox can still be right-sized.** A shared mailbox that must keep its
+  licence (over-size or active archive) now still receives the premium-suite-to-Exchange-Plan-2
+  assessment -- the licence must stay, but not the expensive one; the card says so.
+- **Rooms are assessed by the review that owns them.** Disabled rooms are no longer skipped,
+  and a room holding a Teams Rooms licence is handed to the room review instead of receiving a
+  whole-account Exchange downgrade that would have stripped a sign-in-prerequisite licence
+  (an EUR 333.60 per device overstatement).
+- **An E3 automation suite is no longer priced as a Copilot add-on**, and a Copilot reclaim on
+  a multi-licence account quotes the cheapest genuine Copilot licence rather than whichever
+  happened to be listed first (EUR 312 instead of EUR 1,008 in the measured shape).
+- **Bundle-consolidation cards net out licences the duplicate review already claims** and stay
+  visible with the reason stated instead of disappearing; the same review names the Windows
+  licence actually held. Two further same-seat overlaps (archive review vs Exchange
+  right-sizing; Business Basic + Apps consolidation vs Frontline downgrade) now book once.
+- The Purview review names unmeasured Conditional Access as unmeasured on every arm.
+
+- **Test coverage**: 4,476 -> 4,558 Pester tests.
 
 ### v0.9.128 -- Assessments read the evidence they claim to read
 

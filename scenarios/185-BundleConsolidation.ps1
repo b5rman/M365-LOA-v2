@@ -80,6 +80,50 @@
             return @{ ScopeNote = $scopeNote; SupersededNote = $supersededNote185 }
         }
 
+        # BF-116: Get-BundleScopeNotes above nets 070-DuplicateDetection's claims out of the
+        # CO-HELD classification, but its very first statement skips stack members
+        # (`$heldSku -in $StackMembers`), so a claim on one of the three licences the
+        # a-la-carte arithmetic is BUILT FROM was never seen -- co-held netted cosmetically,
+        # stack members never checked at all. Live shape: a co-held Microsoft_365_E3_(no_Teams)
+        # covers all six EMS components, so 070 books EMS at full cost (EUR 131.04) while this
+        # scenario still counts EMS's EUR 10.92 into $alaCarte. Same euros, two cards.
+        #
+        # NOT converted to a deference: consolidating the OTHER two members is an independent,
+        # real finding, and suppressing it would delete the larger part of the truth to fix the
+        # smaller (125-GuestReview's BF-101 reasoning, which this mirrors on the same shared
+        # helper). File-local for the same reason Get-BundleScopeNotes is -- only this scenario
+        # has a three-member stack to net against.
+        function Get-BundleStackNetting {
+            param([string[]]$StackMembers, $PriorResults)
+            # ASSIGN, NEVER PIPE. Get-PriorClaimedSkus returns with the leading-comma idiom so
+            # a single claimed SKU survives as an array; piping that return value hands the
+            # pipeline ONE object (the inner array), which silently matches for a 1-element
+            # claim and silently fails for a 2-element one (125:126-133 documents the trap).
+            # The `Savings -gt 0` claim test lives inside the helper, so a blocked or hedged
+            # stamp can never shrink this figure.
+            $allClaimed185 = Get-PriorClaimedSkus -PriorResults $PriorResults
+            # INTERSECTED WITH THE STACK, NEVER WITH ctx.SkuList -- and that divergence from
+            # 125 is load-bearing, not stylistic. This scenario's baseline is the three-member
+            # stack, not the account, so subtracting a co-held SKU's price from a sum that
+            # never contained it is arithmetic nonsense. It is also live rather than
+            # theoretical: a co-held Business Basic claimed by 070 would shave EUR 6.37 off the
+            # EUR 45.43 E3 stack and push a genuine EUR 69.12 finding negative.
+            $claimedStack185 = @($allClaimed185 | Where-Object { $_ -in $StackMembers })
+            # Priced at each claimed SKU's OWN list price, deliberately NOT at the prior rec's
+            # booked Savings: that figure may be a delta against a different baseline, so it is
+            # not a per-SKU quantity at all, whereas a list price is a fact.
+            [decimal]$claimedMonthly185 = 0
+            foreach ($cs185 in $claimedStack185) { $claimedMonthly185 += (Get-SkuMonthlyPrice $cs185) }
+            $names185 = ($claimedStack185 | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
+            # Disclosure fires on the netting having actually BITTEN, not on the mere presence
+            # of a claim -- an unpriced claimed SKU moves no figure and warrants no sentence.
+            $nettedNote185 = if ($claimedMonthly185 -gt 0) {
+                $carrier185 = if ($claimedStack185.Count -eq 1) { 'a separate assessment of that license' } else { 'separate assessments of those licenses' }
+                " The figures here exclude $names185, whose cost is already carried by $carrier185 -- counting it here as well would book the same euros twice."
+            } else { "" }
+            return @{ Names = $names185; Count = $claimedStack185.Count; Monthly = $claimedMonthly185; Note = $nettedNote185 }
+        }
+
         if (-not $ctx.IsLicensed) { return $null }
         # Defer when 010 has claimed this account for license REMOVAL (DISABLED_ACCOUNT /
         # DISABLED_ACCOUNT_REVIEW / DISABLED_SHARED_MAILBOX / INACTIVE_HOLD) -- a right-
@@ -199,6 +243,14 @@
         $hasEmsE5  = @($ctx.SkuList | Where-Object { $_ -eq "EMSPREMIUM" }).Count -gt 0
         $hasWinE5  = @($ctx.SkuList | Where-Object { $_ -in $winE5Skus }).Count -gt 0
 
+        # BF-116: the visible-at-zero card an E3 branch may produce when 070's claim drives its
+        # delta non-positive. Held rather than returned so the E5 branch below still gets its
+        # chance -- an early return on a holder of BOTH complete trios would delete an
+        # unclaimed, legitimately profitable E5 consolidation, exactly the trap $e3SeatClaimed185
+        # and $e3TargetHeld185 are folded into the emit guard to avoid. Declared here because
+        # PowerShell has no block scope but an unassigned read under Set-StrictMode throws.
+        $deferredCard185 = $null
+
         if ($hasO365E3 -and $hasEmsE3 -and $hasWinE3) {
             # The E3 branch had the SAME order dependence as the E5 branch below, unflagged and
             # with a LARGER swing: all three admitted sources are priced, and each maps to its
@@ -272,6 +324,31 @@
             # the single shared Get-BundleScopeNotes function above.)
             $stackMembers185 = @($o365E3Sku, 'EMS', $winE3Sku)
             $notes185 = Get-BundleScopeNotes -SkuList $ctx.SkuList -SkuData $tenant.SkuData -PriorResults $priorResults -StackMembers $stackMembers185 -BundleSku $bundleSku
+            # BF-116: net any stack member 070 has already claimed out of the baseline. The
+            # GROSS delta is kept because it is what decides whether this seat had a real
+            # consolidation to begin with -- only a finding the netting TOOK AWAY earns the
+            # visible-at-zero card below; a stack that was never worth consolidating keeps its
+            # pre-existing silence.
+            #
+            # That gross-delta term is LANDMINE-ONLY with today's catalogue, said plainly
+            # rather than left as an unfalsifiable guard (125's Max-floor posture): every
+            # priced source spelling either branch can pick has a positive gross delta against
+            # its own target, so the term cannot currently discriminate. It is kept because a
+            # future price row is precisely what would make it discriminate, and at that point
+            # it is what stops a card appearing out of nothing.
+            #
+            # By the same arithmetic, the netted-but-still-positive render (a priced card whose
+            # figure carries the exclusion sentence) is unreachable today: on both branches the
+            # cheapest claimable stack member costs more than the gross delta, so any netting
+            # that bites at all takes the delta non-positive. The note is wired into the priced
+            # texts anyway, because the alternative is a card that silently shows a subtraction
+            # its own arithmetic never explains the day a price moves.
+            $netting185 = Get-BundleStackNetting -StackMembers $stackMembers185 -PriorResults $priorResults
+            $grossDelta185 = [math]::Round($alaCarte - $bundleCost, 2)
+            # Max floor so a claimed stack priced at or above the a-la-carte sum reads as
+            # "nothing left to consolidate" rather than as a negative baseline that could be
+            # rendered to the customer.
+            $alaCarte = [math]::Max([decimal]0, [decimal]$alaCarte - [decimal]$netting185.Monthly)
             $delta = [math]::Round($alaCarte - $bundleCost, 2)
             # $bundleCost guard: a missing bundle price (returns 0) would make delta equal the
             # full a-la-carte cost and inflate savings by 100%.
@@ -279,9 +356,9 @@
                 $annSave = [math]::Round($delta * 12, 2)
                 $rec = [Recommendation]::new()
                 if ($isNoTeamsE3) {
-                    $rec.Text = "$(Resolve-SkuFriendlyName $o365E3Sku) + EMS E3 + Windows E3 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. $(Resolve-SkuFriendlyName $bundleSku) is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified no-Teams bundle keeps the current Teams position and may be worth considering. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr).$($notes185.ScopeNote)$($notes185.SupersededNote)"
+                    $rec.Text = "$(Resolve-SkuFriendlyName $o365E3Sku) + EMS E3 + Windows E3 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. $(Resolve-SkuFriendlyName $bundleSku) is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified no-Teams bundle keeps the current Teams position and may be worth considering. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr).$($netting185.Note)$($notes185.ScopeNote)$($notes185.SupersededNote)"
                 } else {
-                    $rec.Text = "O365 E3 + EMS E3 + Windows E3 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. M365 E3 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified bundle is an option. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr).$($notes185.ScopeNote)$($notes185.SupersededNote)"
+                    $rec.Text = "O365 E3 + EMS E3 + Windows E3 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. M365 E3 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified bundle is an option. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr).$($netting185.Note)$($notes185.ScopeNote)$($notes185.SupersededNote)"
                 }
                 $rec.Savings = $annSave; $rec.Confidence = 'High'; $rec.Tier = 2
                 # BF-104: name every licence whose euros this figure consumes, so a later
@@ -293,6 +370,20 @@
                 # no card at all, and a claim with no card behind it is a claim nobody can see.
                 $rec.Metadata.FlaggedSkus = [string[]]$stackMembers185
                 return $rec
+            } elseif (-not $e3SeatClaimed185 -and -not $e3TargetHeld185 -and $bundleCost -gt 0 -and
+                      $netting185.Monthly -gt 0 -and $grossDelta185 -gt 0) {
+                # BF-116 (owner decision 2026-08-18): NEVER a vanishing card. The netting can
+                # take a real consolidation below the bundle price -- the E3 trio at EUR 45.43
+                # less a 070-claimed EMS at EUR 10.92 is EUR 34.51 against an SPE_E3 at
+                # EUR 39.67 -- and silently dropping the finding would leave the reader with no
+                # trace of why. The card stays, states the exclusion, and books nothing.
+                $rec = [Recommendation]::new()
+                $rec.Text = "$(Resolve-SkuFriendlyName $o365E3Sku) + EMS E3 + Windows E3 are licensed separately on this account, and $(Resolve-SkuFriendlyName $bundleSku) ($([char]0x20AC)$($bundleCost.ToString('N2'))/mo) would cover all three.$($netting185.Note) What is left after that exclusion is $([char]0x20AC)$($alaCarte.ToString('N2'))/mo, below the bundle price, so consolidating would raise cost rather than lower it and no saving is claimed here. Consider reviewing the duplicate-license assessment first -- if those licenses stay on the account, the unified bundle is the cheaper shape."
+                $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                # NO FlaggedSkus stamp: this card books nothing, and the convention
+                # (085:266-272, and the two stamps above) is to claim only where money is
+                # booked. A stamp here would let a later scenario read a hedge as a claim.
+                $deferredCard185 = $rec
             }
         }
 
@@ -355,10 +446,14 @@
             # the shape this whole PR is removing. No priced candidate, no recommendation.
             # This also makes the EEA no-Teams/no-AC target unreachable, which is what the two
             # sibling findings about its missing suiteIncludes entry depended on.
-            if (-not $o365E5Sku) { return $null }
+            # BF-116: `return $deferredCard185` rather than `$null` at all three of this
+            # branch's early exits -- the variable is $null unless the E3 branch above held a
+            # visible-at-zero card, so this is behaviour-identical when it did not, and it
+            # stops a rare both-trios seat losing that card to an unrelated E5 guard.
+            if (-not $o365E5Sku) { return $deferredCard185 }
             # BF-104: an earlier scenario already priced a replacement for THIS Office 365 E5
             # seat (see the collection block above).
-            if ($claimedSuiteSkus185 -contains $o365E5Sku) { return $null }
+            if ($claimedSuiteSkus185 -contains $o365E5Sku) { return $deferredCard185 }
             # BF-084a -- see the E3 branch's identical pick for the full reasoning.
             $winE5Sku = @($ctx.SkuList |
                 Where-Object { $_ -in $winE5Skus -and (Get-SkuMonthlyPrice $_) -gt 0 } |
@@ -376,7 +471,7 @@
             # 070 double-claim (that target fully covers both the source and EMSPREMIUM),
             # while a held Microsoft_365_E5_(no_Teams) is not (070 finds uncovered plans) --
             # but pointing a seat at a bundle it already owns is incoherent advice either way.
-            if ($ctx.SkuList -contains $bundleSku) { return $null }
+            if ($ctx.SkuList -contains $bundleSku) { return $deferredCard185 }
             $bundleCost = Get-SkuMonthlyPrice $bundleSku
             # Batch 2 (co-held disclosure): the stack arithmetic above covers exactly the
             # three named licenses -- any other paid SKU this user holds survives the
@@ -398,6 +493,12 @@
             # things it does not.
             $stackMembers185 = @($o365E5Sku, 'EMSPREMIUM', $winE5Sku)
             $notes185 = Get-BundleScopeNotes -SkuList $ctx.SkuList -SkuData $tenant.SkuData -PriorResults $priorResults -StackMembers $stackMembers185 -BundleSku $bundleSku
+            # BF-116 -- see the E3 branch's identical netting for the full reasoning. Reachable
+            # here too: a co-held SPE_E5_NOPSTNCONF covers every EMSPREMIUM component, and it is
+            # not in the $hasUnifiedM365 guard list at the top of this file.
+            $netting185 = Get-BundleStackNetting -StackMembers $stackMembers185 -PriorResults $priorResults
+            $grossDelta185 = [math]::Round($alaCarte - $bundleCost, 2)
+            $alaCarte = [math]::Max([decimal]0, [decimal]$alaCarte - [decimal]$netting185.Monthly)
             $delta = [math]::Round($alaCarte - $bundleCost, 2)
             if ($bundleCost -gt 0 -and $delta -gt 0) {
                 $annSave = [math]::Round($delta * 12, 2)
@@ -421,18 +522,27 @@
                 $srcName185 = Resolve-SkuFriendlyName $o365E5Sku
                 $tgtName185 = Resolve-SkuFriendlyName $bundleSku
                 if ($posParts185.Count -gt 0) {
-                    $rec.Text = "$srcName185 + EMS E5 + Windows E5 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. $tgtName185 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified bundle keeps the current $($posParts185 -join ' and ') position and may be worth considering. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr).$($notes185.ScopeNote)$($notes185.SupersededNote)"
+                    $rec.Text = "$srcName185 + EMS E5 + Windows E5 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. $tgtName185 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified bundle keeps the current $($posParts185 -join ' and ') position and may be worth considering. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr).$($netting185.Note)$($notes185.ScopeNote)$($notes185.SupersededNote)"
                 } else {
-                $rec.Text = "O365 E5 + EMS E5 + Windows E5 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. M365 E5 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified bundle is an option. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr).$($notes185.ScopeNote)$($notes185.SupersededNote)"
+                $rec.Text = "O365 E5 + EMS E5 + Windows E5 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. M365 E5 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified bundle is an option. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr).$($netting185.Note)$($notes185.ScopeNote)$($notes185.SupersededNote)"
                 }
                 $rec.Savings = $annSave; $rec.Confidence = 'High'; $rec.Tier = 2
                 # BF-104 -- see the E3 branch's identical stamp for the reasoning. Inside the
                 # delta guard for the same reason: no card, no claim.
                 $rec.Metadata.FlaggedSkus = [string[]]$stackMembers185
                 return $rec
+            } elseif ($bundleCost -gt 0 -and $netting185.Monthly -gt 0 -and $grossDelta185 -gt 0) {
+                # BF-116 -- the E5 twin of the E3 visible-at-zero card above. Overwrites a held
+                # E3 card only when the E5 stack ALSO had a real consolidation the netting took
+                # away, in which case either card tells the same story and the later, larger
+                # stack is the more informative one to show.
+                $rec = [Recommendation]::new()
+                $rec.Text = "$(Resolve-SkuFriendlyName $o365E5Sku) + EMS E5 + Windows E5 are licensed separately on this account, and $(Resolve-SkuFriendlyName $bundleSku) ($([char]0x20AC)$($bundleCost.ToString('N2'))/mo) would cover all three.$($netting185.Note) What is left after that exclusion is $([char]0x20AC)$($alaCarte.ToString('N2'))/mo, below the bundle price, so consolidating would raise cost rather than lower it and no saving is claimed here. Consider reviewing the duplicate-license assessment first -- if those licenses stay on the account, the unified bundle is the cheaper shape."
+                $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                $deferredCard185 = $rec
             }
         }
 
-        return $null
+        return $deferredCard185
     }
 }

@@ -93,6 +93,34 @@
         # which is what makes that second path reachable at all.
         if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE','DUPLICATE_REVIEW') -Sku $eoaSku) { return $null }
 
+        # BF-114 (same-seat class a AND contradictory-advice class c): 120-ExoRightSizing
+        # (Priority 120, runs first) proposes moving this seat from Exchange Online Plan 2 down
+        # to Plan 1. The REDUNDANT_ARCHIVE branch below argues the standalone Archiving add-on
+        # is removable BECAUSE Plan 2 carries a native auto-expanding archive -- a premise 120's
+        # own advice removes. Both recs are Tier 2, so OutputWriter SUMS them (EUR 40.80 + EUR
+        # 31.20 on a seat where at most one of the two is realizable while archiving survives),
+        # and the pair reads as one card contradicting the other.
+        #
+        # ZERO-AND-DEMOTE rather than suppression (the 145 <-> 195 precedent, PR #128): 120 runs
+        # first and books the larger figure, but the archive question is still genuinely live --
+        # a reader who declines the Plan-1 move should still see the add-on finding.
+        #
+        # SAVINGS-AWARE, and here that term CAN fire in both directions: 120's EXO-unverified
+        # leg and its data-absent fallback both book 0 without claiming the seat, and this card
+        # must survive either of them intact.
+        #
+        # TAG-KEYED BY NECESSITY, not by preference: 120 stamps Metadata.FlaggedSkus naming the
+        # PLAN 2 licence its figure is computed from, while this card's subject is the ARCHIVING
+        # ADD-ON -- two different licences, so Test-SkuClaimedByPrior cannot express the overlap.
+        #
+        # Confined to the REDUNDANT_ARCHIVE branch, deliberately: 120 requires the seat to hold
+        # NO suite bearing Exchange (its $noSuiteWithExo guard), i.e. a STANDALONE Plan 2, which
+        # is exactly the population $hasExoPlan2 selects below. The OVER_LICENSED_ARCHIVE branch
+        # is the not-Plan-2 population, and its premise ("no archive is provisioned") is not
+        # falsified by a Plan 2 -> Plan 1 move either.
+        $exoRightsizeClaimed210 = $priorResults.ContainsKey('EXO_RIGHTSIZE') -and
+            (@($priorResults['EXO_RIGHTSIZE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+
         # Redundant archive when Plan 2 entitlement is present. Check EffectiveSkuSet
         # (service-plan expansion) as well as SkuList: an E3/E5 mailbox carries
         # ENTERPRISEPACK/SPE_E3/... in SkuList, not the standalone EXCHANGEENTERPRISE
@@ -110,7 +138,21 @@
             } else {
                 $rec.Text = "User mailbox has Exchange Plan 2 AND standalone Archiving ($([char]0x20AC)$($eoaCost.ToString('N2'))/mo). Plan 2 natively includes a 1.5 TB auto-expanding archive -- the add-on may be removable. Potential annual savings: $([char]0x20AC)$($eoaAnnual.ToString('N2'))"
             }
-            $rec.Savings = $eoaAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
+            if ($exoRightsizeClaimed210) {
+                # Leading period, not a leading space: both REDUNDANT_ARCHIVE texts above end
+                # on an unpunctuated "Potential annual savings: EUR X". Without it the two
+                # dashboards' sentence splitter -- (?<=[.!?])\s+(?=[A-Z0-9]) -- glues this
+                # disclosure onto the savings figure as one run-on bullet (the PR #107 class).
+                $rec.Text += ". A separate assessment of this mailbox proposes moving it from Exchange Online Plan 2 down to Plan 1, and Plan 1 carries no native auto-expanding archive -- the very entitlement that makes this add-on look redundant. No saving is claimed here while that downgrade is on the table. Consider reviewing the two cards together and deciding which license is to carry the archive."
+            }
+            # Confidence follows Savings for the reason 195 records at its own BIZ_DOWNGRADE
+            # fork: this repo normally treats Confidence as EVIDENCE STRENGTH, and a note that
+            # merely adds context must not demote -- but here the finding's own APPLICABILITY
+            # becomes conditional on which of two routes the customer takes, and a High chip
+            # beside a EUR 0 figure reads as the card disagreeing with itself.
+            $rec.Savings = if ($exoRightsizeClaimed210) { 0 } else { $eoaAnnual }
+            $rec.Confidence = if ($exoRightsizeClaimed210) { 'Review' } else { 'High' }
+            $rec.Tier = 2
             $results.Add($rec)
             return $results.ToArray()
         }
