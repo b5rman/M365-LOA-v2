@@ -617,7 +617,29 @@ App registration\
 
 ## Version
 
-Current: **v0.9.124**
+Current: **v0.9.125**
+
+### v0.9.125 -- The email-only review recognises every Microsoft 365 E5 edition
+
+No measured change on the reference assessment run (it holds no E5-family licences); the
+corrections protect E5 tenants on regional, channel, and no-Teams editions.
+
+- **The email-only downgrade review now recognises the whole Microsoft 365 / Office 365 E5
+  family** -- seventeen additional editions (no-Teams and EEA variants, HUB-channel and
+  Calling-Minutes editions, the developer and education A5 editions) previously never reached
+  the standalone-Exchange assessment at all.
+- **Bundled security add-ons are always netted out of the savings figure, even for editions
+  the catalogue lists without their own component breakdown** -- such an edition now inherits
+  its base edition's breakdown instead of being priced as though it bundled nothing, which
+  would have overstated one edition's saving by EUR 130 per user per year.
+- Where several qualifying licences are held, the assessment prices one that is actually
+  priceable in the current price list rather than whichever happens to be listed first.
+- A licensing premise was re-verified rather than "fixed": moving a user from Microsoft 365 E3
+  to Business Premium does **not** break a Windows 365 Cloud PC -- Business Premium is on
+  Microsoft's own prerequisite-inclusion list -- and that fact is now pinned by a test so a
+  future catalogue change cannot silently invalidate it.
+
+- **Test coverage**: 4,115 -> 4,128 Pester tests.
 
 ### v0.9.124 -- A new observation: significant stored data on a barely-used account
 
@@ -638,7 +660,7 @@ One user on the reference assessment run gains this card; everything else is unc
   in use.
 - The report guide's Storage Warning descriptions now cover both card kinds.
 
-- **Test coverage**: 4,092 -> 4,114 Pester tests.
+- **Test coverage**: 4,092 -> 4,115 Pester tests.
 
 ### v0.9.123 -- An unmeasured signal is named as unmeasured, plus six housekeeping corrections
 

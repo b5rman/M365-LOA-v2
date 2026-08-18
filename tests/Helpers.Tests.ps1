@@ -4934,6 +4934,29 @@ Describe 'Test-SkuEntitlesWindowsEnterprise (the Windows leg of the Cloud PC pre
             Should -BeTrue
     }
 
+    It 'BF-089 REFUTATION AS AN INVARIANT: both Business Premium spellings carry all three Cloud PC prerequisites' {
+        # BF-089 claimed 190-Arbitrage's E3 -> Business Premium path unbinds a Cloud PC, and
+        # was REFUTED: Microsoft's Windows 365 prerequisite-inclusion list names Business
+        # Premium (see the SPB test above, and Test-SkuEntitlesWindowsEnterprise's own
+        # docstring), and both BP targets bundle Intune and Entra ID P1 outright. So 190
+        # deliberately carries NO Cloud PC guard on that branch -- the swap keeps every leg.
+        #
+        # This is that refutation written as an executable invariant rather than left in a
+        # tracker note. The three legs are exactly the three Get-CpcPrereqSurvivors reports on,
+        # read off the REAL catalogue. If a future spelling drift breaks any leg, 190's
+        # E3 -> BP branch needs a Cloud PC disposition decision (a Savings=0/Review card, the
+        # 255/256/265 shape) -- what it must never do is drift into silently proposing a swap
+        # that strips a prerequisite.
+        foreach ($sku in @('SPB', 'Microsoft_365_Business_Premium_(no_Teams)')) {
+            Test-SkuEntitlesWindowsEnterprise -Sku $sku -SkuData $script:winEntSkuData |
+                Should -BeTrue -Because "$sku is on Microsoft's Windows 365 prerequisite-inclusion list"
+            $inc = $script:winEntSkuData.SuiteIncludes[$sku]
+            $inc | Should -Not -BeNullOrEmpty -Because "an absent bundle row would green-wash both membership assertions for $sku"
+            $inc | Should -Contain 'INTUNE_A' -Because "$sku must supply the Intune leg after an E3 -> BP swap"
+            $inc | Should -Contain 'AAD_PREMIUM' -Because "$sku must supply the Entra ID P1 leg after an E3 -> BP swap"
+        }
+    }
+
     It 'SPE_F1 (Microsoft 365 F3) and the EDU A3/A5 spellings are on the same Microsoft list' {
         foreach ($sku in @('SPE_F1', 'M365EDU_A3_FACULTY', 'M365EDU_A5_STUDENT', 'M365EDU_A5_STUUSEBNFT')) {
             Test-SkuEntitlesWindowsEnterprise -Sku $sku -SkuData $script:winEntSkuData |
