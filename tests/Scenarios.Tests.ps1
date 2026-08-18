@@ -49,6 +49,27 @@ BeforeAll {
         return $ctx
     }
 
+    # Batch B wave 2 -- a stub producer emitting ONE rec under $Tag, stamping $Sku, with the
+    # given Savings. Used by the same-seat deference tests for the Savings=0 and cross-SKU
+    # halves, where the real producer cannot be steered into the exact shape without also
+    # changing the seat under test. Defined at file scope on purpose: several Describes use
+    # it, and a helper parked in one Describe's BeforeAll is invisible when Pester runs
+    # another Describe on its own via -FullNameFilter (which is exactly how the mutation
+    # harness exercises them).
+    function script:New-B2wClaim {
+        param([string]$Tag, [string]$Sku, [decimal]$Savings = 100)
+        @{
+            Tag = $Tag; Category = 'Stub'; Tier = 2; Confidence = 'Medium'; Priority = 1; DependsOn = @()
+            Evaluate = {
+                param($ctx, $pr, $tenant)
+                $r = [Recommendation]::new()
+                $r.Tag = $Tag; $r.Savings = $Savings; $r.Tier = 2; $r.Confidence = 'Medium'
+                $r.Metadata.FlaggedSkus = [string[]]@($Sku)
+                return $r
+            }.GetNewClosure()
+        }
+    }
+
     # Task C9 fix wave 1 -- shared assertion helper for the "full product name must precede
     # any bare abbreviation of the same product" first-mention rule. $FullName must end with
     # $Abbreviation (e.g. FullName='Office 365 E1', Abbreviation='E1') -- an "E1" match that is
@@ -36307,5 +36328,591 @@ Describe 'Batch B wave 1 -- same-seat shared-mailbox stackers' {
                 $r.Count | Should -Be 1 -Because "$t keeps Plan 2, so the redundant add-on is still reclaimable"
             }
         }
+    }
+}
+
+# ============================================================
+# Batch B wave 2 -- suite-consolidation same-seat stackers
+# (BF-104, BF-077, BF-078, BF-083, BF-066, BF-115)
+#
+# Every scenario below proposes REPLACING a user's suite. OutputWriter SUMS every
+# fired Tier-2 rec, so two of them landing on one seat books two destination SKUs and
+# counts the same euros twice. The reference run cannot arbitrate any of this: BUNDLE
+# fired 0 times there (no WIN10_* SKUs in that tenant), so every BF-104 co-occurrence
+# count is 0 by population, not by correctness. Purpose-built fixtures and mutation are
+# the only gate -- which is why each defer below carries a matched pair (savings-bearing
+# prior -> suppressed; Savings=0 prior -> still fires).
+# ============================================================
+
+Describe 'Batch B wave 2 (BF-104) -- 185-BundleConsolidation names its stack and stands down on a claimed suite' {
+    BeforeAll {
+        $script:b2wS080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $script:b2wS090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $script:b2wS185 = $script:allScenarios | Where-Object { $_.Tag -eq 'BUNDLE' }
+
+        function script:New-B2wE3StackCtx {
+            $c = New-BaseUserContext
+            $c.SkuList = @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB')
+            return $c
+        }
+        # The web/mobile-only, small-storage shape 080-FrontlinePipeline needs.
+        function script:New-B2wFrontlineShapeCtx {
+            $c = New-B2wE3StackCtx
+            $c.UsesDesktop = $false; $c.UsesWeb = $true; $c.TeamsUsesDesktop = $false
+            $c.MailboxSizeMB = 500; $c.ODStorageMB = 100
+            $c.M365App = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            return $c
+        }
+        function script:New-B2wActivationTenant {
+            param($Ctx)
+            $t = New-TestTenantContext
+            $t.Lookups = @{ Activations = @{ ($Ctx.UPN) = @([PSCustomObject]@{ 'Windows' = 0; 'Mac' = 1; 'iOS' = 0; 'Android' = 0 }) } }
+            return $t
+        }
+    }
+
+    It 'Stamps every member of the E3 a-la-carte stack on the BUNDLE rec' {
+        $ctx = New-B2wE3StackCtx
+        $rec = @(Invoke-Scenarios -Scenarios @($script:b2wS185) -Context $ctx -TenantContext (New-TestTenantContext) |
+                 Where-Object { $_.Tag -eq 'BUNDLE' })
+        $rec.Count | Should -Be 1 -Because 'non-vacuity: the consolidation must fire for the stamp to be observable'
+        $rec[0].Metadata.FlaggedSkus | Should -Contain 'ENTERPRISEPACK'
+        $rec[0].Metadata.FlaggedSkus | Should -Contain 'EMS'
+        $rec[0].Metadata.FlaggedSkus | Should -Contain 'WIN10_PRO_ENT_SUB'
+    }
+
+    It 'Stamps every member of the E5 a-la-carte stack on the BUNDLE rec' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPREMIUM', 'EMSPREMIUM', 'WIN10_VDA_E5')
+        $rec = @(Invoke-Scenarios -Scenarios @($script:b2wS185) -Context $ctx -TenantContext (New-TestTenantContext) |
+                 Where-Object { $_.Tag -eq 'BUNDLE' })
+        $rec.Count | Should -Be 1
+        $rec[0].Metadata.FlaggedSkus | Should -Contain 'ENTERPRISEPREMIUM'
+        $rec[0].Metadata.FlaggedSkus | Should -Contain 'EMSPREMIUM'
+        $rec[0].Metadata.FlaggedSkus | Should -Contain 'WIN10_VDA_E5'
+    }
+
+    It 'Defers when 080-FrontlinePipeline booked a real saving on the SAME Office 365 E3 seat' {
+        $ctx = New-B2wFrontlineShapeCtx
+        $results = Invoke-Scenarios -Scenarios @($script:b2wS080, $script:b2wS185) -Context $ctx -TenantContext (New-B2wActivationTenant $ctx)
+        $fl = @($results | Where-Object { $_.Tag -eq 'FRONTLINE' })
+        $fl.Count | Should -Be 1 -Because 'the real 080 must fire for this test to prove anything'
+        $fl[0].Savings | Should -BeGreaterThan 0
+        $fl[0].Metadata.FlaggedSkus | Should -Contain 'ENTERPRISEPACK'
+        @($results | Where-Object { $_.Tag -eq 'BUNDLE' }).Count | Should -Be 0
+    }
+
+    It 'Does NOT defer when the FRONTLINE card is a Savings=0 hedge (080 stamps its BLOCKED cards too)' {
+        $ctx = New-B2wE3StackCtx
+        $results = Invoke-Scenarios -Scenarios @((New-B2wClaim 'FRONTLINE' 'ENTERPRISEPACK' -Savings 0), $script:b2wS185) `
+                        -Context $ctx -TenantContext (New-TestTenantContext)
+        @($results | Where-Object { $_.Tag -eq 'BUNDLE' }).Count | Should -Be 1
+    }
+
+    It 'Does NOT defer when FRONTLINE claimed a DIFFERENT co-held suite (SKU-precision)' {
+        $ctx = New-B2wE3StackCtx
+        $results = Invoke-Scenarios -Scenarios @((New-B2wClaim 'FRONTLINE' 'SPB'), $script:b2wS185) `
+                        -Context $ctx -TenantContext (New-TestTenantContext)
+        @($results | Where-Object { $_.Tag -eq 'BUNDLE' }).Count | Should -Be 1 -Because 'a claim on another seat must not delete this consolidation'
+    }
+
+    It 'Defers when 090-TeamsUnbundling booked a real no-Teams saving on the SAME Office 365 E3 seat' {
+        $ctx = New-B2wE3StackCtx
+        $ctx.HasTeamsEntitlement = $true
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.EmailTotal = 200
+        $results = Invoke-Scenarios -Scenarios @($script:b2wS090, $script:b2wS185) -Context $ctx -TenantContext (New-TestTenantContext)
+        $tu = @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+        $tu.Count | Should -Be 1 -Because 'the real 090 must fire for this test to prove anything'
+        $tu[0].Savings | Should -BeGreaterThan 0
+        @($results | Where-Object { $_.Tag -eq 'BUNDLE' }).Count | Should -Be 0
+    }
+
+    It 'Does NOT defer when TEAMS_UNBUNDLING carried no savings' {
+        $ctx = New-B2wE3StackCtx
+        $results = Invoke-Scenarios -Scenarios @((New-B2wClaim 'TEAMS_UNBUNDLING' 'ENTERPRISEPACK' -Savings 0), $script:b2wS185) `
+                        -Context $ctx -TenantContext (New-TestTenantContext)
+        @($results | Where-Object { $_.Tag -eq 'BUNDLE' }).Count | Should -Be 1
+    }
+
+    It 'DATA PIN (not a regression catcher): no E5_VOICE defer is written because 180 prices both sides of its E5 map identically' {
+        # 180-E5VoiceShelfware maps ENTERPRISEPREMIUM -> ENTERPRISEPREMIUM_NOPSTNCONF, and
+        # M365SkuPricing.csv gives both the same rate -- so E5_VOICE returns null for this
+        # scenario's entire E5 population and a guard keyed on it could never fire. An
+        # unfalsifiable guard reads as protection while pinning nothing (the 255:18-26
+        # precedent), so none was written. This pin fails if the pricing ever diverges,
+        # which is exactly when the decision would need revisiting.
+        $src = Get-SkuMonthlyPrice 'ENTERPRISEPREMIUM'
+        $tgt = Get-SkuMonthlyPrice 'ENTERPRISEPREMIUM_NOPSTNCONF'
+        $src | Should -BeGreaterThan 0 -Because 'non-vacuity: both spellings must be priced for the comparison to mean anything'
+        $tgt | Should -BeGreaterThan 0
+        $tgt | Should -Be $src -Because 'if these diverge, 180 can book a real E5_VOICE saving on the same seat and BF-104 needs an E5_VOICE defer too'
+    }
+}
+
+Describe 'Batch B wave 2 (BF-104) -- suite right-sizers stand down on a booked BUNDLE consolidation' {
+    BeforeAll {
+        $script:b2wR080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $script:b2wR185 = $script:allScenarios | Where-Object { $_.Tag -eq 'BUNDLE' }
+        $script:b2wR190 = $script:allScenarios | Where-Object { $_.Tag -eq 'ARBITRAGE' }
+        $script:b2wR250 = $script:allScenarios | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        $script:b2wR255 = $script:allScenarios | Where-Object { $_.Tag -eq 'E3_TO_E1' }
+        $script:b2wR256 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }
+
+        function script:New-B2wBundleStub {
+            param([decimal]$Savings = 100)
+            @{
+                Tag = 'BUNDLE'; Category = 'Stub'; Tier = 2; Confidence = 'High'; Priority = 185; DependsOn = @()
+                Evaluate = {
+                    param($ctx, $pr, $tenant)
+                    $r = [Recommendation]::new(); $r.Tag = 'BUNDLE'; $r.Savings = $Savings; $r.Tier = 2; $r.Confidence = 'High'
+                    return $r
+                }.GetNewClosure()
+            }
+        }
+    }
+
+    It '255-E3ToE1Downgrade defers -- and the window is real, because 080 cannot reach a 10 GB mailbox' {
+        # 255's own FRONTLINE deference already covers the seats 080 claims; what reaches
+        # both 185 and 255 is the shape 080 itself rejects. Running all three proves the
+        # window rather than asserting it: 080 has a 2 GB mailbox/OneDrive guard, 255 allows
+        # up to 50 GB.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.MailboxSizeMB = 10000
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $solo = @(Invoke-Scenarios -Scenarios @($script:b2wR255) -Context $ctx -TenantContext (New-TestTenantContext) |
+                  Where-Object { $_.Tag -eq 'E3_TO_E1' })
+        $solo.Count | Should -Be 1 -Because 'non-vacuity: 255 must fire on this fixture when nothing claimed the seat'
+        $solo[0].Savings | Should -BeGreaterThan 0
+
+        $results = Invoke-Scenarios -Scenarios @($script:b2wR080, $script:b2wR185, $script:b2wR255) -Context $ctx -TenantContext (New-TestTenantContext)
+        @($results | Where-Object { $_.Tag -eq 'FRONTLINE' }).Count | Should -Be 0 -Because 'the 10 GB mailbox is exactly what puts this seat outside 080 and inside the 185/255 overlap'
+        @($results | Where-Object { $_.Tag -eq 'BUNDLE' }).Count | Should -Be 1
+        @($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }).Count | Should -Be 0
+    }
+
+    It '255 still fires when the BUNDLE card carried no savings' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.MailboxSizeMB = 10000
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @((New-B2wBundleStub -Savings 0), $script:b2wR255) -Context $ctx -TenantContext (New-TestTenantContext)
+        @($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }).Count | Should -Be 1
+    }
+
+    It '256-ExoOnlyDowngrade defers to a booked BUNDLE consolidation' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB')
+        $ctx.EmailTotal = 300; $ctx.EmailSend = 100; $ctx.EmailReceive = 200; $ctx.MailboxSizeMB = 1000
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $solo = @(Invoke-Scenarios -Scenarios @($script:b2wR256) -Context $ctx -TenantContext (New-TestTenantContext) |
+                  Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+        $solo.Count | Should -Be 1 -Because 'non-vacuity: 256 must fire on this fixture when nothing claimed the seat'
+        $solo[0].Savings | Should -BeGreaterThan 0
+
+        $results = Invoke-Scenarios -Scenarios @($script:b2wR185, $script:b2wR256) -Context $ctx -TenantContext (New-TestTenantContext)
+        @($results | Where-Object { $_.Tag -eq 'BUNDLE' }).Count | Should -Be 1
+        @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0
+    }
+
+    It '256 still fires when the BUNDLE card carried no savings' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB')
+        $ctx.EmailTotal = 300; $ctx.EmailSend = 100; $ctx.EmailReceive = 200; $ctx.MailboxSizeMB = 1000
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @((New-B2wBundleStub -Savings 0), $script:b2wR256) -Context $ctx -TenantContext (New-TestTenantContext)
+        @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 1
+    }
+
+    It '190-Arbitrage E3->E1 defers -- fixture set to the ONLY live shape (TeamsUsesDesktop true, UsesDesktop false)' {
+        # 190 blanket-defers to FRONTLINE*, so the branch and a BUNDLE card can only meet on a
+        # seat 080 rejects for a reason 190 does not share. 080:113 returns on TeamsUsesDesktop
+        # while this branch tests only UsesDesktop -- that is the shape, and the mailbox is
+        # deliberately UNDER 080's 2 GB guard so nothing else can be doing the work.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.TeamsUsesDesktop = $true; $ctx.MailboxSizeMB = 1000
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $solo = @(Invoke-Scenarios -Scenarios @($script:b2wR190) -Context $ctx -TenantContext (New-TestTenantContext) |
+                  Where-Object { $_.Tag -eq 'E3_TO_E1' })
+        $solo.Count | Should -Be 1 -Because 'non-vacuity: 190s E3->E1 branch must fire on this exact shape'
+        $solo[0].Savings | Should -BeGreaterThan 0
+
+        $results = Invoke-Scenarios -Scenarios @($script:b2wR080, $script:b2wR185, $script:b2wR190) -Context $ctx -TenantContext (New-TestTenantContext)
+        @($results | Where-Object { $_.Tag -eq 'FRONTLINE' }).Count | Should -Be 0 -Because 'TeamsUsesDesktop is what keeps 080 out; if 080 fired, 190s own FRONTLINE guard would be doing this work'
+        @($results | Where-Object { $_.Tag -eq 'BUNDLE' }).Count | Should -Be 1
+        @($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }).Count | Should -Be 0
+    }
+
+    It '190 E3->E1 still fires when the BUNDLE card carried no savings' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.TeamsUsesDesktop = $true; $ctx.MailboxSizeMB = 1000
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @((New-B2wBundleStub -Savings 0), $script:b2wR190) -Context $ctx -TenantContext (New-TestTenantContext)
+        @($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }).Count | Should -Be 1
+    }
+
+    It '250-AudioConfShelfware defers for TEXT COHERENCE ONLY -- the defer moves no money' {
+        # 185 picks ENTERPRISEPREMIUM for this population and 250 maps it to
+        # ENTERPRISEPREMIUM_NOPSTNCONF, which M365SkuPricing.csv prices identically -- so
+        # 250's own card here is the informational Savings=0 variant. The guard exists so the
+        # customer is not handed two incompatible suite swaps for one licence, not to protect
+        # euros; the assertions below say exactly that.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPREMIUM', 'EMSPREMIUM', 'WIN10_VDA_E5')
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $solo = @(Invoke-Scenarios -Scenarios @($script:b2wR250) -Context $ctx -TenantContext (New-TestTenantContext) |
+                  Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' })
+        $solo.Count | Should -Be 1 -Because 'non-vacuity: 250 must fire on this fixture when nothing claimed the seat'
+        $solo[0].Savings | Should -Be 0 -Because 'the identically-priced no-Audio twin is why this defer is presentational, not financial'
+
+        $results = Invoke-Scenarios -Scenarios @($script:b2wR185, $script:b2wR250) -Context $ctx -TenantContext (New-TestTenantContext)
+        @($results | Where-Object { $_.Tag -eq 'BUNDLE' }).Count | Should -Be 1
+        @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 0
+    }
+
+    It '250 still fires when the BUNDLE card carried no savings' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPREMIUM', 'EMSPREMIUM', 'WIN10_VDA_E5')
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $results = Invoke-Scenarios -Scenarios @((New-B2wBundleStub -Savings 0), $script:b2wR250) -Context $ctx -TenantContext (New-TestTenantContext)
+        @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 1
+    }
+}
+
+Describe 'Batch B wave 2 (BF-077) -- 085-SuiteInversion stands down on a booked Frontline downgrade of the same base' {
+    BeforeAll {
+        $script:b2w77S080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $script:b2w77S085 = $script:allScenarios | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+
+        # ENTERPRISEPACK + three add-ons Office 365 E5 absorbs, priced above the E5 delta so
+        # the inversion is savings-bearing rather than the E5_CONSOLIDATION note.
+        function script:New-B2w77Ctx {
+            $c = New-BaseUserContext
+            $c.SkuList = @('ENTERPRISEPACK', 'THREAT_INTELLIGENCE', 'MCOEV', 'POWER_BI_PRO')
+            $c.UsesDesktop = $false; $c.UsesWeb = $true; $c.TeamsUsesDesktop = $false
+            $c.MailboxSizeMB = 500; $c.ODStorageMB = 100
+            $c.M365App = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            return $c
+        }
+        function script:New-B2w77Tenant {
+            param($Ctx)
+            $t = New-TestTenantContext
+            $t.Lookups = @{ Activations = @{ ($Ctx.UPN) = @([PSCustomObject]@{ 'Windows' = 0; 'Mac' = 1; 'iOS' = 0; 'Android' = 0 }) } }
+            return $t
+        }
+    }
+
+    It 'Defers when 080 booked a real saving on the SAME E3 base this scenario picked' {
+        $ctx = New-B2w77Ctx
+        $solo = @(Invoke-Scenarios -Scenarios @($script:b2w77S085) -Context $ctx -TenantContext (New-B2w77Tenant $ctx) |
+                  Where-Object { $_.Tag -eq 'SUITE_INVERSION' })
+        $solo.Count | Should -Be 1 -Because 'non-vacuity: the savings-bearing inversion must fire when nothing claimed the seat'
+        $solo[0].Savings | Should -BeGreaterThan 0
+
+        $results = Invoke-Scenarios -Scenarios @($script:b2w77S080, $script:b2w77S085) -Context $ctx -TenantContext (New-B2w77Tenant $ctx)
+        $fl = @($results | Where-Object { $_.Tag -eq 'FRONTLINE' })
+        $fl.Count | Should -Be 1; $fl[0].Savings | Should -BeGreaterThan 0
+        $fl[0].Metadata.FlaggedSkus | Should -Contain 'ENTERPRISEPACK'
+        @($results | Where-Object { $_.Tag -in @('SUITE_INVERSION', 'E5_CONSOLIDATION') }).Count | Should -Be 0
+    }
+
+    It 'Does NOT defer when the FRONTLINE card is a Savings=0 hedge' {
+        $ctx = New-B2w77Ctx
+        $results = Invoke-Scenarios -Scenarios @((New-B2wClaim 'FRONTLINE' 'ENTERPRISEPACK' -Savings 0), $script:b2w77S085) `
+                        -Context $ctx -TenantContext (New-TestTenantContext)
+        @($results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }).Count | Should -Be 1
+    }
+
+    It 'Does NOT defer when FRONTLINE_RESCUE claimed a DIFFERENT co-held suite (SKU-precision)' {
+        $ctx = New-B2w77Ctx
+        $results = Invoke-Scenarios -Scenarios @((New-B2wClaim 'FRONTLINE_RESCUE' 'SPB'), $script:b2w77S085) `
+                        -Context $ctx -TenantContext (New-TestTenantContext)
+        @($results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }).Count | Should -Be 1
+    }
+
+    It 'Defers to a savings-bearing FRONTLINE_RESCUE on the same base' {
+        $ctx = New-B2w77Ctx
+        $results = Invoke-Scenarios -Scenarios @((New-B2wClaim 'FRONTLINE_RESCUE' 'ENTERPRISEPACK'), $script:b2w77S085) `
+                        -Context $ctx -TenantContext (New-TestTenantContext)
+        @($results | Where-Object { $_.Tag -in @('SUITE_INVERSION', 'E5_CONSOLIDATION') }).Count | Should -Be 0
+    }
+}
+
+Describe 'Batch B wave 2 (BF-078) -- 090-TeamsUnbundling stands down on a booked E5 consolidation' {
+    BeforeAll {
+        $script:b2w78S085 = $script:allScenarios | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $script:b2w78S090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+
+        function script:New-B2w78Ctx {
+            param([string[]]$AddOns)
+            $c = New-BaseUserContext
+            $c.SkuList = @('SPE_E3') + $AddOns
+            $c.HasTeamsEntitlement = $true
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            $c.EmailTotal = 200
+            return $c
+        }
+    }
+
+    It 'Defers when 085 booked a real SUITE_INVERSION upgrade of the same E3 base' {
+        # Add-ons priced above the SPE_E3 -> SPE_E5 delta, so 085 emits the savings-bearing
+        # SUITE_INVERSION rather than its E5_CONSOLIDATION note.
+        $ctx = New-B2w78Ctx -AddOns @('AAD_PREMIUM_P2', 'INFORMATION_PROTECTION_COMPLIANCE', 'THREAT_INTELLIGENCE')
+        $solo = @(Invoke-Scenarios -Scenarios @($script:b2w78S090) -Context $ctx -TenantContext (New-TestTenantContext) |
+                  Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+        $solo.Count | Should -Be 1 -Because 'non-vacuity: 090 must fire on this fixture when nothing claimed the seat'
+        $solo[0].Savings | Should -BeGreaterThan 0
+
+        $results = Invoke-Scenarios -Scenarios @($script:b2w78S085, $script:b2w78S090) -Context $ctx -TenantContext (New-TestTenantContext)
+        $inv = @($results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' })
+        $inv.Count | Should -Be 1; $inv[0].Savings | Should -BeGreaterThan 0
+        @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }).Count | Should -Be 0
+    }
+
+    It 'STAY-LIVE PIN: E5_CONSOLIDATION (085s always-Savings=0 note) must never suppress TEAMS_UNBUNDLING' {
+        # A real reference-run seat carries exactly this pair with EUR 93.48 of no-Teams
+        # saving on it. A blanket ContainsKey guard would have deleted that money silently.
+        $ctx = New-B2w78Ctx -AddOns @('THREAT_INTELLIGENCE')
+        $results = Invoke-Scenarios -Scenarios @($script:b2w78S085, $script:b2w78S090) -Context $ctx -TenantContext (New-TestTenantContext)
+        $cons = @($results | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' })
+        $cons.Count | Should -Be 1 -Because 'the fixture must actually reach the consolidation note for this pin to mean anything'
+        $cons[0].Savings | Should -Be 0
+        $tu = @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+        $tu.Count | Should -Be 1
+        $tu[0].Savings | Should -BeGreaterThan 0
+    }
+
+    It 'Does NOT defer when SUITE_INVERSION carried no savings' {
+        $ctx = New-B2w78Ctx -AddOns @()
+        $results = Invoke-Scenarios -Scenarios @((New-B2wClaim 'SUITE_INVERSION' 'THREAT_INTELLIGENCE' -Savings 0), $script:b2w78S090) `
+                        -Context $ctx -TenantContext (New-TestTenantContext)
+        @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }).Count | Should -Be 1
+    }
+}
+
+Describe 'Batch B wave 2 (BF-083) -- 140s Defender arbitrage stands down on a booked Frontline downgrade' {
+    BeforeAll {
+        $script:b2w83S080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $script:b2w83S140 = $script:allScenarios | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+
+        function script:New-B2w83WebOnly {
+            param([string[]]$Skus)
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus
+            $c.UsesDesktop = $false; $c.UsesWeb = $true; $c.TeamsUsesDesktop = $false
+            $c.MailboxSizeMB = 500; $c.ODStorageMB = 100
+            $c.M365App = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            return $c
+        }
+        function script:New-B2w83Tenant {
+            param($Ctx)
+            $t = New-TestTenantContext
+            $t.Lookups = @{ Activations = @{ ($Ctx.UPN) = @([PSCustomObject]@{ 'Windows' = 0; 'Mac' = 1; 'iOS' = 0; 'Android' = 0 }) } }
+            return $t
+        }
+    }
+
+    It 'Defers DEFENDER_REVIEW when 080 booked a real Frontline saving on the same seat' {
+        $ctx = New-B2w83WebOnly @('SPE_E3', 'MDATP_XPLAT', 'THREAT_INTELLIGENCE', 'ATA', 'ADALLOM_STANDALONE')
+        $ctx.Capabilities = @{ MdoP1 = $true; MdoP2 = $true; MdeP1 = $true; MdeP2OrBusiness = $true; Mdi = $true; MdcApps = $true }
+        $solo = @(Invoke-Scenarios -Scenarios @($script:b2w83S140) -Context $ctx -TenantContext (New-B2w83Tenant $ctx) |
+                  Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' })
+        $solo.Count | Should -Be 1 -Because 'non-vacuity: the arbitrage must fire when nothing claimed the seat'
+        $solo[0].Savings | Should -BeGreaterThan 0
+
+        $results = Invoke-Scenarios -Scenarios @($script:b2w83S080, $script:b2w83S140) -Context $ctx -TenantContext (New-B2w83Tenant $ctx)
+        $fl = @($results | Where-Object { $_.Tag -eq 'FRONTLINE' })
+        $fl.Count | Should -Be 1; $fl[0].Savings | Should -BeGreaterThan 0
+        @($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }).Count | Should -Be 0
+    }
+
+    It 'Does NOT defer when the FRONTLINE card is a Savings=0 hedge (activations report unavailable)' {
+        $ctx = New-B2w83WebOnly @('SPE_E3', 'MDATP_XPLAT', 'THREAT_INTELLIGENCE', 'ATA', 'ADALLOM_STANDALONE')
+        $ctx.Capabilities = @{ MdoP1 = $true; MdoP2 = $true; MdeP1 = $true; MdeP2OrBusiness = $true; Mdi = $true; MdcApps = $true }
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData')   # ActivationsData withheld
+        $results = Invoke-Scenarios -Scenarios @($script:b2w83S080, $script:b2w83S140) -Context $ctx -TenantContext $tenant
+        $fl = @($results | Where-Object { $_.Tag -eq 'FRONTLINE' })
+        $fl.Count | Should -Be 1; $fl[0].Savings | Should -Be 0
+        @($results | Where-Object { $_.Tag -eq 'DEFENDER_REVIEW' }).Count | Should -Be 1
+    }
+
+    It 'STAY-LIVE PIN: SECURITY_GAP survives a booked FRONTLINE -- the guard sits on the arbitrage gate, never in the early-return block' {
+        # SECURITY_GAP is a coverage finding with no savings of its own, and it is this
+        # scenario's high-population output (222 users on the reference run). Hoisting the
+        # BF-083 guard into the early-return block would delete every one of them.
+        # The co-hold is deliberate: 080 needs an enterprise premium suite, while the gap
+        # branch needs a Business-family SKU with no Defender capability.
+        $ctx = New-B2w83WebOnly @('SPE_E3', 'O365_BUSINESS_ESSENTIALS')
+        $ctx.Capabilities = @{ MdoP1 = $false; MdoP2 = $false; MdeP1 = $false; MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false }
+        $results = Invoke-Scenarios -Scenarios @($script:b2w83S080, $script:b2w83S140) -Context $ctx -TenantContext (New-B2w83Tenant $ctx)
+        $fl = @($results | Where-Object { $_.Tag -eq 'FRONTLINE' })
+        $fl.Count | Should -Be 1 -Because 'the fixture must actually book a Frontline saving for this pin to mean anything'
+        $fl[0].Savings | Should -BeGreaterThan 0
+        @($results | Where-Object { $_.Tag -eq 'SECURITY_GAP' }).Count | Should -Be 1
+    }
+}
+
+Describe 'Batch B wave 2 (BF-066) -- 195-FrankensteinSuite prices the Business ladder the user is actually on' {
+    BeforeAll {
+        $script:b2w66S090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $script:b2w66S195 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRANKENSTEIN' }
+
+        function script:New-B2w66StdCtx {
+            param([string]$StdSku)
+            $c = New-BaseUserContext
+            $c.SkuList = @($StdSku, 'INTUNE_A', 'AAD_PREMIUM')
+            $c.MonthlyCost = 25; $c.AnnualCost = 300
+            return $c
+        }
+    }
+
+    It 'Fires BIZ_PREMIUM_INVERSION for the prepaid-legacy Business Standard spelling (was a silent false negative)' {
+        $ctx = New-B2w66StdCtx 'SMB_BUSINESS_PREMIUM'
+        $rec = @(Invoke-Scenarios -Scenarios @($script:b2w66S195) -Context $ctx -TenantContext (New-TestTenantContext) |
+                 Where-Object { $_.Tag -eq 'BIZ_PREMIUM_INVERSION' })
+        $rec.Count | Should -Be 1
+        $expected = [math]::Round((((Get-SkuMonthlyPrice 'SMB_BUSINESS_PREMIUM') + (Get-SkuMonthlyPrice 'INTUNE_A') + (Get-SkuMonthlyPrice 'AAD_PREMIUM')) - (Get-SkuMonthlyPrice 'SPB')) * 12, 2)
+        $rec[0].Savings | Should -Be $expected
+    }
+
+    It 'DRIFT GUARD: the in-file fallback Business Standard list matches the catalogue it now reads from' {
+        # The scenario prefers SkuData.BusinessStandardSkus and keeps the literal only for a
+        # no-SkuData call. If the two ever disagree, the fallback silently reintroduces the
+        # gap this fix closed.
+        $src = Get-Content "$PSScriptRoot\..\scenarios\195-FrankensteinSuite.ps1" -Raw
+        $catalogue = @($script:minimalSkuData.BusinessStandardSkus)
+        $catalogue.Count | Should -BeGreaterThan 4 -Because 'non-vacuity: the catalogue list must actually be populated'
+        foreach ($sku in $catalogue) {
+            $src | Should -BeLike "*`"$sku`"*" -Because "the fallback list must still carry $sku"
+        }
+    }
+
+    It 'Points a no-Teams Business Standard holder at the no-Teams Business Premium, not the with-Teams SPB' {
+        $ctx = New-B2w66StdCtx 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS'
+        $rec = @(Invoke-Scenarios -Scenarios @($script:b2w66S195) -Context $ctx -TenantContext (New-TestTenantContext) |
+                 Where-Object { $_.Tag -eq 'BIZ_PREMIUM_INVERSION' })
+        $rec.Count | Should -Be 1
+        $noTeamsBp = Get-SkuMonthlyPrice 'Microsoft_365_Business_Premium_(no_Teams)'
+        $noTeamsBp | Should -Not -Be (Get-SkuMonthlyPrice 'SPB') -Because 'if the two targets tie, this assertion cannot observe which one was used'
+        $expected = [math]::Round((((Get-SkuMonthlyPrice 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS') + (Get-SkuMonthlyPrice 'INTUNE_A') + (Get-SkuMonthlyPrice 'AAD_PREMIUM')) - $noTeamsBp) * 12, 2)
+        $rec[0].Savings | Should -Be $expected
+        $rec[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_365_Business_Premium_(no_Teams)')))
+        $rec[0].Text | Should -Match 'current Teams position is preserved'
+    }
+
+    It 'Leaves the with-Teams Business Standard holder on the SPB target (unchanged)' {
+        $ctx = New-B2w66StdCtx 'M365_BUSINESS_STANDARD'
+        $rec = @(Invoke-Scenarios -Scenarios @($script:b2w66S195) -Context $ctx -TenantContext (New-TestTenantContext) |
+                 Where-Object { $_.Tag -eq 'BIZ_PREMIUM_INVERSION' })
+        $rec.Count | Should -Be 1
+        $expected = [math]::Round((((Get-SkuMonthlyPrice 'M365_BUSINESS_STANDARD') + (Get-SkuMonthlyPrice 'INTUNE_A') + (Get-SkuMonthlyPrice 'AAD_PREMIUM')) - (Get-SkuMonthlyPrice 'SPB')) * 12, 2)
+        $rec[0].Savings | Should -Be $expected
+        $rec[0].Text | Should -Match 'M365 Business Premium'
+        $rec[0].Text | Should -Not -Match 'current Teams position is preserved'
+    }
+
+    It 'Zeroes and demotes BIZ_PREMIUM_INVERSION when 090 booked the opposite no-Teams switch on the same seat' {
+        $ctx = New-B2w66StdCtx 'M365_BUSINESS_STANDARD'
+        $ctx.HasTeamsEntitlement = $true
+        $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.EmailTotal = 200
+        $results = Invoke-Scenarios -Scenarios @($script:b2w66S090, $script:b2w66S195) -Context $ctx -TenantContext (New-TestTenantContext)
+        $tu = @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+        $tu.Count | Should -Be 1; $tu[0].Savings | Should -BeGreaterThan 0
+        $inv = @($results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_INVERSION' })
+        $inv.Count | Should -Be 1 -Because 'both routes stay visible -- only the euros move'
+        $inv[0].Savings | Should -Be 0
+        $inv[0].Confidence | Should -Be 'Review'
+        $inv[0].Text | Should -Match 'no-Teams edition of the current plan is not taken'
+    }
+
+    It 'Keeps High confidence and real savings when TEAMS_UNBUNDLING carried none' {
+        $ctx = New-B2w66StdCtx 'M365_BUSINESS_STANDARD'
+        $results = Invoke-Scenarios -Scenarios @((New-B2wClaim 'TEAMS_UNBUNDLING' 'M365_BUSINESS_STANDARD' -Savings 0), $script:b2w66S195) `
+                        -Context $ctx -TenantContext (New-TestTenantContext)
+        $inv = @($results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_INVERSION' })
+        $inv.Count | Should -Be 1
+        $inv[0].Savings | Should -BeGreaterThan 0
+        $inv[0].Confidence | Should -Be 'High'
+    }
+
+    It 'FRANKENSTEIN_BUNDLE now matches a no-Teams Business Basic and targets the no-Teams Standard' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_Business_Basic_EEA_(no_Teams)', 'O365_BUSINESS')
+        $rec = @(Invoke-Scenarios -Scenarios @($script:b2w66S195) -Context $ctx -TenantContext (New-TestTenantContext) |
+                 Where-Object { $_.Tag -eq 'FRANKENSTEIN_BUNDLE' })
+        $rec.Count | Should -Be 1 -Because 'the EEA no-Teams Basic spelling never matched the three raw literals'
+        $noTeamsStd = Get-SkuMonthlyPrice 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS'
+        $noTeamsStd | Should -Not -Be (Get-SkuMonthlyPrice 'M365_BUSINESS_STANDARD') -Because 'if the two targets tie, this assertion cannot observe which one was used'
+        $expected = [math]::Round((((Get-SkuMonthlyPrice 'Microsoft_365_Business_Basic_EEA_(no_Teams)') + (Get-SkuMonthlyPrice 'O365_BUSINESS')) - $noTeamsStd) * 12, 2)
+        $rec[0].Savings | Should -Be $expected
+        $rec[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS')))
+        $rec[0].Text | Should -Match 'current Teams position is preserved'
+    }
+
+    It 'FRANKENSTEIN_BUNDLE leaves a with-Teams Basic on the with-Teams Standard target (unchanged)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_ESSENTIALS', 'O365_BUSINESS')
+        $rec = @(Invoke-Scenarios -Scenarios @($script:b2w66S195) -Context $ctx -TenantContext (New-TestTenantContext) |
+                 Where-Object { $_.Tag -eq 'FRANKENSTEIN_BUNDLE' })
+        $rec.Count | Should -Be 1
+        $expected = [math]::Round((((Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS') + (Get-SkuMonthlyPrice 'O365_BUSINESS')) - (Get-SkuMonthlyPrice 'M365_BUSINESS_STANDARD')) * 12, 2)
+        $rec[0].Savings | Should -Be $expected
+        $rec[0].Text | Should -Not -Match 'current Teams position is preserved'
+    }
+
+    It 'FRANKENSTEIN_BUNDLE defers when 070 already claimed the held Business Basic as a duplicate' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_ESSENTIALS', 'O365_BUSINESS')
+        $results = Invoke-Scenarios -Scenarios @((New-B2wClaim 'DUPLICATE' 'O365_BUSINESS_ESSENTIALS'), $script:b2w66S195) `
+                        -Context $ctx -TenantContext (New-TestTenantContext)
+        @($results | Where-Object { $_.Tag -eq 'FRANKENSTEIN_BUNDLE' }).Count | Should -Be 0
+    }
+
+    It 'FRANKENSTEIN_BUNDLE still fires when the DUPLICATE claim named a different SKU' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_ESSENTIALS', 'O365_BUSINESS')
+        $results = Invoke-Scenarios -Scenarios @((New-B2wClaim 'DUPLICATE' 'VISIOCLIENT'), $script:b2w66S195) `
+                        -Context $ctx -TenantContext (New-TestTenantContext)
+        @($results | Where-Object { $_.Tag -eq 'FRANKENSTEIN_BUNDLE' }).Count | Should -Be 1
+    }
+
+    It 'FRANKENSTEIN_BUNDLE stays silent when the user already holds the Business Standard it would recommend' {
+        # A SEPARATE condition from the 070 defer above: this one asks whether the advice is
+        # coherent at all, not whether the euros are already booked. Neither implies the other.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_ESSENTIALS', 'O365_BUSINESS', 'M365_BUSINESS_STANDARD')
+        $ctx.MonthlyCost = 30; $ctx.AnnualCost = 360
+        $results = Invoke-Scenarios -Scenarios @($script:b2w66S195) -Context $ctx -TenantContext (New-TestTenantContext)
+        @($results | Where-Object { $_.Tag -eq 'FRANKENSTEIN_BUNDLE' }).Count | Should -Be 0
+    }
+}
+
+Describe 'Batch B wave 2 (BF-115) -- 185 recognises the modern Microsoft 365 E5 partnumber as a unified suite' {
+    BeforeAll { $script:b2w115S185 = $script:allScenarios | Where-Object { $_.Tag -eq 'BUNDLE' } }
+
+    It 'Does not recommend consolidating into a unified bundle the user already holds as MICROSOFT365_E5' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MICROSOFT365_E5', 'ENTERPRISEPREMIUM', 'EMSPREMIUM', 'WIN10_VDA_E5')
+        $results = Invoke-Scenarios -Scenarios @($script:b2w115S185) -Context $ctx -TenantContext (New-TestTenantContext)
+        @($results | Where-Object { $_.Tag -eq 'BUNDLE' }).Count | Should -Be 0
+    }
+
+    It 'CONTROL: the same a-la-carte trio without the co-held M365 E5 still fires' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('ENTERPRISEPREMIUM', 'EMSPREMIUM', 'WIN10_VDA_E5')
+        $results = Invoke-Scenarios -Scenarios @($script:b2w115S185) -Context $ctx -TenantContext (New-TestTenantContext)
+        @($results | Where-Object { $_.Tag -eq 'BUNDLE' }).Count | Should -Be 1 -Because 'non-vacuity: the suppression above must be caused by the co-held suite, not by the fixture'
     }
 }

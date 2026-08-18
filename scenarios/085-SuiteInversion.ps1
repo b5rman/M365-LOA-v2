@@ -37,6 +37,30 @@
         $e5AddOns = $tenant.SkuData.E5AddOns
         $hasE3 = $ctx.SkuList | Where-Object { $_ -in $e3Suites } | Select-Object -First 1
         if (-not $hasE3) { return $null }
+
+        # BF-077 (same-seat class a): 080-FrontlinePipeline (Priority 80, runs first) prices a
+        # DOWNGRADE of this very E3 seat -- F3/F1, or an E1/Business Basic FRONTLINE_RESCUE --
+        # while this scenario prices an UPGRADE of the same seat to E5. Opposite directions on
+        # one licence, both Tier 2, so OutputWriter SUMS them and the report shows a seat being
+        # simultaneously right-sized down and consolidated up.
+        #
+        # SAVINGS-AWARE (cross-cutting rule 1): 080 stamps FlaggedSkus on FRONTLINE_BLOCKED
+        # too, and those cards are always Savings=0 hedges rather than claims on the seat --
+        # the `Savings -gt 0` filter drops them for free, which is why FRONTLINE_BLOCKED needs
+        # no separate mention here.
+        #
+        # SKU-PRECISE against the base this scenario actually picked, mirroring
+        # 090-TeamsUnbundling.ps1:156-163: both scenarios scan SkuList independently and emit
+        # at most one rec, so on a two-suite co-hold they can land on DIFFERENT seats, and a
+        # positive 080 claim about the other suite must not delete this finding.
+        $frontlineClaimedSkus085 = @()
+        foreach ($frontKey085 in @('FRONTLINE', 'FRONTLINE_RESCUE')) {
+            if ($priorResults.ContainsKey($frontKey085)) {
+                $frontlineClaimedSkus085 += @($priorResults[$frontKey085] | Where-Object { $_.Savings -gt 0 } |
+                    ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+            }
+        }
+        if ($frontlineClaimedSkus085 -contains $hasE3) { return $null }
         $matchedAddons = @($ctx.SkuList | Where-Object { $_ -in $e5AddOns })
         # Cubic (PR #83 round 4, P1): single-claimant rule. An add-on whose euros an earlier
         # scenario already claimed via Metadata.FlaggedSkus (070's duplicate-coverage pass --

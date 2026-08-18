@@ -88,6 +88,25 @@
                 ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })) -contains $userE3)
         if ($teamsUnbundlingClaimed) { return $null }
 
+        # BF-104: 185-BundleConsolidation (Priority 185, runs first) proposes folding this
+        # user's Office 365 E3 + EMS + Windows stack UP into a unified Microsoft 365 E3
+        # bundle. This scenario proposes moving the same E3 seat DOWN to E1 -- opposite
+        # directions on one licence, both Tier 2, and OutputWriter SUMS them.
+        #
+        # This leg is LIVE rather than theoretical: 185's E3 branch triggers on ENTERPRISEPACK
+        # (its unified-M365 skip removes the SPE_E3/MICROSOFT365_E3 spellings), which is in
+        # this scenario's own E3Suites trigger, and 080-FrontlinePipeline -- whose FRONTLINE
+        # tag the block above already defers to -- has a 2 GB mailbox/OneDrive storage guard
+        # this scenario does not, so any ENTERPRISEPACK a-la-carte holder with a mailbox
+        # between 2 GB and 50 GB reaches both scenarios with nothing in between.
+        #
+        # SAVINGS-AWARE, the standing idiom (215-WindowsLicenseWaste.ps1:26-28 for this exact
+        # tag): 185 emits no Savings=0 card today, but a hedge must never suppress a live
+        # alternative and the filter costs nothing. ContainsKey first -- the indexer throws.
+        $bundleClaimed255 = $priorResults.ContainsKey('BUNDLE') -and
+            (@($priorResults['BUNDLE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+        if ($bundleClaimed255) { return $null }
+
         # BF-024 (variant-aware target): widening the trigger to the no-Teams E3 spellings is
         # only safe if the TARGET follows the same Teams position. Pointing a no-Teams E3
         # holder at the with-Teams Office 365 E1 would both misstate the delta and silently

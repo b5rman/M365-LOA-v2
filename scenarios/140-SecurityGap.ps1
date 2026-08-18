@@ -225,7 +225,27 @@
         # savings=0 variant) is deliberately NOT deferred to: it is a no-savings
         # consolidation note, and the mini-suite arbitrage remains the actionable
         # savings option alongside it (both-options directive).
-        if ($userAddOns.Count -ge 2 -and -not $ownsCoveringSuite -and -not $priorResults.ContainsKey('SUITE_INVERSION')) {
+        # BF-083 (same-seat class a): 080-FrontlinePipeline (Priority 80, runs first) prices
+        # replacing this user's E3-family base with F3/F1 -- or with an E1/Business Basic
+        # FRONTLINE_RESCUE -- while this arbitrage prices consolidating the add-ons that sit
+        # ON TOP of that base into a Defender/Entra mini-suite. Both are Tier 2 and
+        # OutputWriter SUMS them, so one seat books two overlapping stacks; worse, the
+        # arbitrage's own premise is a Microsoft 365 E3 base that 080's card proposes to
+        # take away. SAVINGS-AWARE, matching the SUITE_INVERSION rationale beside it: a
+        # Savings=0 080 hedge (FRONTLINE_BLOCKED is not even in this list) is not a claim on
+        # the seat and must leave the arbitrage live.
+        #
+        # SCOPED TO THIS GATE ONLY, never to the early-return block at the top of the file.
+        # SECURITY_GAP is a coverage finding with no savings of its own -- it tells a user
+        # what protection they lack, which stays true whichever base licence they end up on
+        # -- and it is this scenario's high-population output (222 users on the reference
+        # run). Hoisting the guard would silently delete all of them.
+        $frontlineClaimed140 = $false
+        foreach ($frontKey140 in @('FRONTLINE', 'FRONTLINE_RESCUE')) {
+            if ($priorResults.ContainsKey($frontKey140) -and
+                (@($priorResults[$frontKey140] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { $frontlineClaimed140 = $true }
+        }
+        if ($userAddOns.Count -ge 2 -and -not $ownsCoveringSuite -and -not $priorResults.ContainsKey('SUITE_INVERSION') -and -not $frontlineClaimed140) {
             # Microsoft 365 E3 family only. The E3 "Microsoft Defender Suite" add-on
             # (IDENTITY_THREAT_PROTECTION) requires Microsoft 365 E3 as its base --
             # confirmed via Microsoft Learn (Defender XDR prerequisites; "Microsoft

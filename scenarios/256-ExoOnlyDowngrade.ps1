@@ -98,6 +98,25 @@
             if ($fdHasSavings) { return $null }
         }
 
+        # BF-104: 185-BundleConsolidation (Priority 185, runs first) proposes folding this
+        # user's Office 365 suite + EMS + Windows stack into a unified Microsoft 365 bundle;
+        # this scenario proposes replacing the same suite with a standalone Exchange Online
+        # plan. Two different destination SKUs for one seat, both Tier 2, so OutputWriter
+        # SUMS them -- and the two cards give the reader opposite advice about the suite.
+        #
+        # LOAD-BEARING, not belt-and-braces: ENTERPRISEPACK and ENTERPRISEPREMIUM are in
+        # this scenario's own suite gate as well as 185's a-la-carte triggers, and the
+        # interceptors this scenario already leans on do not cover the shape -- 090's
+        # TEAMS_UNBUNDLING needs HasTeamsEntitlement (false whenever the Teams plan is
+        # disabled, the same hole the E5_VOICE defer above exists for) and 080's storage
+        # guard excludes any mailbox over 2 GB.
+        #
+        # SAVINGS-AWARE, mirroring the TEAMS_UNBUNDLING/AUDIO_CONF_SHELFWARE idioms above.
+        if ($priorResults.ContainsKey('BUNDLE')) {
+            $bundleHasSavings256 = @($priorResults['BUNDLE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0
+            if ($bundleHasSavings256) { return $null }
+        }
+
         # Suite gate -- E1/E3/E5/Business Basic/Standard/Premium families. F-series
         # deliberately excluded (already has its own cheaper bundled Exchange Kiosk tier).
         # Lists copied verbatim 2026-07-05 from modules/Helpers.psm1 $e3Suites/

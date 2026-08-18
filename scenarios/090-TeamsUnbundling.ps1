@@ -67,6 +67,29 @@
             (@($priorResults['FRONTLINE_DOWNGRADE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
         if ($frontlineDowngradeClaimed) { return $null }
 
+        # BF-078 (same-seat class a): 085-SuiteInversion (Priority 85, runs first) prices
+        # consolidating this user's E3 + paid add-ons INTO an E5 suite, replacing the very
+        # base licence this scenario would swap for its no-Teams twin. Every E3 spelling in
+        # 085's E3Suites trigger is also in this scenario's $teamsBundledSkus list, both recs
+        # are Tier 2, and OutputWriter SUMS them -- so one seat books an upgrade delta and an
+        # unbundling delta at once, on two mutually exclusive destination SKUs.
+        #
+        # TAG-KEYED DELIBERATELY, unlike the SKU-precise FRONTLINE guard further down. 085
+        # stamps Metadata.FlaggedSkus with the absorbed ADD-ONS, never with the E3 base, so
+        # there is nothing base-shaped to match against. Widening 085's stamp to include the
+        # base is NOT the fix: five other scenarios (095/100/175/240/091) test that same
+        # stamp through Test-SkuClaimedByPrior, and adding the base would silently widen
+        # every one of their deference checks.
+        #
+        # SAVINGS-AWARE, and E5_CONSOLIDATION is deliberately absent from the tag list: it is
+        # 085's always-Savings=0 variant (the add-ons do not exceed E5's price, so the note
+        # is about single-SKU tidiness, not money) and it must keep co-firing with a real
+        # no-Teams saving -- the reference run carries exactly that pair on a live seat at
+        # EUR 93.48. A blanket ContainsKey here would have deleted it.
+        $suiteInversionClaimed090 = $priorResults.ContainsKey('SUITE_INVERSION') -and
+            (@($priorResults['SUITE_INVERSION'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+        if ($suiteInversionClaimed090) { return $null }
+
         # MICROSOFT365_E5 added 2026-07-12 (external-review money batch): the modern E5
         # partnumber was the ONE E5 spelling missing here while 250-AudioConfShelfware and
         # 256-ExoOnlyDowngrade both recognize it -- so this scenario (the interceptor whose

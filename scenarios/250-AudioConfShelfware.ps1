@@ -122,6 +122,23 @@
         if ($priorResults.ContainsKey('NON_HUMAN_PREMIUM')) { return $null }
         if ($priorResults.ContainsKey('TEAMS_UNBUNDLING')) { return $null }
 
+        # BF-104: 185-BundleConsolidation (Priority 185, runs first) proposes replacing this
+        # user's Office 365 E5 with a unified Microsoft 365 E5 bundle, while this scenario
+        # proposes swapping the same E5 for its no-Audio-Conferencing twin. One seat, two
+        # different destination SKUs, two cards that read as contradictory advice.
+        #
+        # TEXT COHERENCE ONLY -- this moves no money, and saying so is the point. 185's E5
+        # branch selects ENTERPRISEPREMIUM for exactly this population, and
+        # M365SkuPricing.csv prices ENTERPRISEPREMIUM and its ENTERPRISEPREMIUM_NOPSTNCONF
+        # twin identically at 43.49, so this scenario's own delta is 0 there and it emits the
+        # informational Savings=0 variant. The guard exists so the customer is not handed two
+        # incompatible suite swaps for one licence, not to protect euros.
+        #
+        # SAVINGS-AWARE anyway, matching the SHARED_MAILBOX guard above and the standing
+        # idiom (215:26-28), so a future Savings=0 BUNDLE hedge could never suppress this.
+        if ($priorResults.ContainsKey('BUNDLE') -and
+            (@($priorResults['BUNDLE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+
         # Suppress if already flagged for Tier 1 removal or E5 Voice already covers this
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or

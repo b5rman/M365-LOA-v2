@@ -93,10 +93,58 @@
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
-        # Skip if already has unified M365 suite or suite inversion already fired
-        $hasUnifiedM365 = @($ctx.SkuList | Where-Object { $_ -in @("SPE_E3","SPE_E5","MICROSOFT365_E3","Microsoft_365_E3_Extra_Features") }).Count -gt 0
+        # Skip if already has unified M365 suite or suite inversion already fired.
+        # BF-115: MICROSOFT365_E5 -- the modern Microsoft 365 E5 partnumber -- was missing
+        # while its E3 sibling MICROSOFT365_E3 was already listed, so an M365 E5 holder who
+        # ALSO carried the Office 365 E5 + EMS E5 + Windows E5 trio was told to consolidate
+        # into a unified bundle they already own.
+        #
+        # A LITERAL ADDITION, deliberately, NOT the held-OR-canonical alias hop this repo
+        # normally reaches for. Measured, not assumed: every target this scenario can pick
+        # (SPE_E3 / Microsoft_365_E3_(no_Teams) / SPE_E5 / SPE_E5_NOPSTNCONF / the two
+        # no-Teams M365 E5 spellings) resolves to SPE_E3 or SPE_E5, so a canonical-aware
+        # membership test here would fire for ANY held SKU sharing the target's anchor. That
+        # would (a) make Get-BundleScopeNotes' own family-equivalent skip below dead code, and
+        # (b) cost the customer a real finding -- someone holding a no-Teams M365 E3 AND the
+        # separate O365 E3 + EMS + Windows trio still has a genuine consolidation to make on
+        # that trio, and the duplicate suite is already 070-DuplicateDetection's territory.
+        $hasUnifiedM365 = @($ctx.SkuList | Where-Object { $_ -in @("SPE_E3","SPE_E5","MICROSOFT365_E3","MICROSOFT365_E5","Microsoft_365_E3_Extra_Features") }).Count -gt 0
         if ($hasUnifiedM365) { return $null }
         if ($priorResults.ContainsKey('SUITE_INVERSION') -or $priorResults.ContainsKey('E5_CONSOLIDATION')) { return $null }
+
+        # BF-104 (same-seat class a). Both branches below propose replacing the user's
+        # Office 365 suite as part of a three-licence consolidation, and two earlier
+        # scenarios propose their OWN mutually exclusive replacement for that same suite:
+        # 080-FrontlinePipeline (Priority 80) swaps it for F3/F1 or an E1/Business Basic
+        # rescue, and 090-TeamsUnbundling (Priority 90) swaps it for its no-Teams twin.
+        # ENTERPRISEPACK and ENTERPRISEPREMIUM sit in BOTH of their trigger sets, and every
+        # rec involved is Tier 2, so OutputWriter SUMS them -- one seat, two or three
+        # different destination SKUs, and euros counted more than once.
+        #
+        # SAVINGS-AWARE (cross-cutting rule 1): 080 stamps FlaggedSkus on its
+        # FRONTLINE_BLOCKED cards too, which are always Savings=0 hedges rather than claims
+        # on the seat, and the `Savings -gt 0` filter drops them for free -- which is also
+        # why FRONTLINE_BLOCKED needs no separate mention here.
+        #
+        # SKU-PRECISE: both producers stamp Metadata.FlaggedSkus naming the ONE suite they
+        # priced, and a user can hold two suites (that is the whole premise of this
+        # scenario's co-held-survivor disclosure). A positive claim about a DIFFERENT seat
+        # must not delete this consolidation, so each branch matches its own selected
+        # source SKU against these lists rather than trusting the tag alone.
+        #
+        # Collected ONCE here; the E3 and E5 branches below each test their own pick.
+        $claimedSuiteSkus185 = @()
+        foreach ($claimKey185 in @('FRONTLINE', 'FRONTLINE_RESCUE', 'TEAMS_UNBUNDLING')) {
+            if ($priorResults.ContainsKey($claimKey185)) {
+                $claimedSuiteSkus185 += @($priorResults[$claimKey185] | Where-Object { $_.Savings -gt 0 } |
+                    ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+            }
+        }
+        # 180-E5VoiceShelfware is deliberately NOT in that list. Its ENTERPRISEPREMIUM ->
+        # ENTERPRISEPREMIUM_NOPSTNCONF map prices both sides at 43.49, so E5_VOICE returns
+        # null for this scenario's entire E5 population and the guard could never fire. A
+        # defence that cannot be falsified is worse than none (the 255:18-26 precedent):
+        # it reads as protection while pinning nothing.
 
         # O365 E3/E5 EEA no-Teams variants (same partnumber strings used in 230-DefenderOverlap.ps1
         # and 285-PurviewUnderutilized.ps1) -- without these, EEA tenants on the no-Teams SKUs never
@@ -138,6 +186,12 @@
                 Sort-Object @{ Expression = { [decimal](Get-SkuMonthlyPrice $_) - [decimal](Get-SkuMonthlyPrice (& $e3TargetOf $_)) } }, @{ Expression = { $_ } }) |
                 Select-Object -First 1
             if (-not $o365E3Sku) { $o365E3Sku = @($e3Candidates185 | Sort-Object) | Select-Object -First 1 }
+            # BF-104: an earlier scenario already priced a replacement for THIS Office 365 E3
+            # seat (see the collection block above). `return $null` rather than a fall-through
+            # to the E5 branch below, matching this branch's existing exit semantics -- it
+            # already `return $rec`s on success, so a holder of BOTH complete a-la-carte trios
+            # never reaches the E5 branch today either.
+            if ($claimedSuiteSkus185 -contains $o365E3Sku) { return $null }
             $alaCarte = (Get-SkuMonthlyPrice $o365E3Sku) + (Get-SkuMonthlyPrice "EMS") + (Get-SkuMonthlyPrice "WIN10_PRO_ENT_SUB")
             # RC4: a no-Teams (EEA-unbundled) Office 365 E3 stack consolidates to the no-Teams
             # Microsoft 365 E3, not the with-Teams SPE_E3 -- comparing to the pricier with-Teams
@@ -159,7 +213,8 @@
             # DUPLICATE_REVIEW pass is silently dropped from both lists (its euros are
             # already spoken for on that card). (Finding 7: classification now lives in
             # the single shared Get-BundleScopeNotes function above.)
-            $notes185 = Get-BundleScopeNotes -SkuList $ctx.SkuList -SkuData $tenant.SkuData -PriorResults $priorResults -StackMembers @($o365E3Sku, 'EMS', 'WIN10_PRO_ENT_SUB') -BundleSku $bundleSku
+            $stackMembers185 = @($o365E3Sku, 'EMS', 'WIN10_PRO_ENT_SUB')
+            $notes185 = Get-BundleScopeNotes -SkuList $ctx.SkuList -SkuData $tenant.SkuData -PriorResults $priorResults -StackMembers $stackMembers185 -BundleSku $bundleSku
             $delta = [math]::Round($alaCarte - $bundleCost, 2)
             # $bundleCost guard: a missing bundle price (returns 0) would make delta equal the
             # full a-la-carte cost and inflate savings by 100%.
@@ -172,6 +227,14 @@
                     $rec.Text = "O365 E3 + EMS E3 + Windows E3 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. M365 E3 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified bundle is an option. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr).$($notes185.ScopeNote)$($notes185.SupersededNote)"
                 }
                 $rec.Savings = $annSave; $rec.Confidence = 'High'; $rec.Tier = 2
+                # BF-104: name every licence whose euros this figure consumes, so a later
+                # scenario proposing its own action on any of the three can defer SKU-precisely
+                # (215-WindowsLicenseWaste already defers on the BUNDLE tag; the reverse
+                # defers added in this batch key on the tag too, but the stamp is what lets a
+                # future single-claimant check be precise rather than tag-wide).
+                # INSIDE the delta guard by design: an unpriced or negative-delta path returns
+                # no card at all, and a claim with no card behind it is a claim nobody can see.
+                $rec.Metadata.FlaggedSkus = [string[]]$stackMembers185
                 return $rec
             }
         }
@@ -236,6 +299,9 @@
             # This also makes the EEA no-Teams/no-AC target unreachable, which is what the two
             # sibling findings about its missing suiteIncludes entry depended on.
             if (-not $o365E5Sku) { return $null }
+            # BF-104: an earlier scenario already priced a replacement for THIS Office 365 E5
+            # seat (see the collection block above).
+            if ($claimedSuiteSkus185 -contains $o365E5Sku) { return $null }
             $alaCarte = (Get-SkuMonthlyPrice $o365E5Sku) + (Get-SkuMonthlyPrice "EMSPREMIUM") + (Get-SkuMonthlyPrice "WIN10_VDA_E5")
             # Default to SPE_E5 so an unmapped future spelling degrades to today's behaviour
             # rather than to a zero price (which would book the stack's full cost as savings).
@@ -259,7 +325,8 @@
             # and the two viral plans) that Microsoft_365_E5_(no_Teams) does not, so the wrong
             # target made the co-held/superseded disclosure claim the no-Teams bundle absorbs
             # things it does not.
-            $notes185 = Get-BundleScopeNotes -SkuList $ctx.SkuList -SkuData $tenant.SkuData -PriorResults $priorResults -StackMembers @($o365E5Sku, 'EMSPREMIUM', 'WIN10_VDA_E5') -BundleSku $bundleSku
+            $stackMembers185 = @($o365E5Sku, 'EMSPREMIUM', 'WIN10_VDA_E5')
+            $notes185 = Get-BundleScopeNotes -SkuList $ctx.SkuList -SkuData $tenant.SkuData -PriorResults $priorResults -StackMembers $stackMembers185 -BundleSku $bundleSku
             $delta = [math]::Round($alaCarte - $bundleCost, 2)
             if ($bundleCost -gt 0 -and $delta -gt 0) {
                 $annSave = [math]::Round($delta * 12, 2)
@@ -288,6 +355,9 @@
                 $rec.Text = "O365 E5 + EMS E5 + Windows E5 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. M365 E5 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified bundle is an option. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr).$($notes185.ScopeNote)$($notes185.SupersededNote)"
                 }
                 $rec.Savings = $annSave; $rec.Confidence = 'High'; $rec.Tier = 2
+                # BF-104 -- see the E3 branch's identical stamp for the reasoning. Inside the
+                # delta guard for the same reason: no card, no claim.
+                $rec.Metadata.FlaggedSkus = [string[]]$stackMembers185
                 return $rec
             }
         }
