@@ -660,7 +660,7 @@ One user on the reference assessment run gains this card; everything else is unc
   in use.
 - The report guide's Storage Warning descriptions now cover both card kinds.
 
-- **Test coverage**: 4,092 -> 4,114 Pester tests.
+- **Test coverage**: 4,092 -> 4,115 Pester tests.
 
 ### v0.9.123 -- An unmeasured signal is named as unmeasured, plus six housekeeping corrections
 

@@ -226,6 +226,28 @@
             Select-Object -First 1
         if (-not $userSuite) { $userSuite = $suiteCandidates | Select-Object -First 1 }
         if (-not $userSuite) { return $null }
+        # BF-107 (cubic P2): the fail-closed fallback above can hand back a PRICED candidate
+        # whose bundle composition is unestablishable -- no suiteIncludes row of its own AND
+        # none via its canonical. The netting below then finds nothing to net (every
+        # bundles* flag false) and the confident branch books the FULL GROSS delta: the same
+        # "unknown must not read as bundles-nothing" rule (PR #153) that Part 3's canonical
+        # fallback closes for the KNOWN-canonical case, still open on this path.
+        #
+        # So the unusable state is CARRIED rather than discarded: an unknown bundle makes a
+        # netted figure undefensible, so the rec is routed to the Review/Savings=0 arm with a
+        # sentence saying why. Computed off the SELECTED suite rather than off which branch
+        # picked it -- a suite that came through the usable filter is known by construction,
+        # so the one expression answers both paths.
+        #
+        # It COMPOSES with the unpriced case rather than duplicating it: an unpriced suite
+        # already reaches that arm through netAnnualSave = 0, and if its bundle detail IS
+        # known (the HUB-channel M3 spelling, today's only entry-less real member) nothing
+        # about its card changes.
+        #
+        # No live blast radius: every member of this scenario's trigger set resolves bundle
+        # detail today, held or canonical (verified against the catalogue). This is a
+        # structural guard for the spelling that has not shipped yet.
+        $suiteBundleKnown = [bool](& $siHasEntry $userSuite)
 
         # Genuinely email-only: some email activity, and zero Teams, desktop apps, web/mobile
         # Office app usage, SharePoint, or OneDrive. Narrower than 080/145/190/255's
@@ -656,7 +678,7 @@
         # already IS the "review this, no figure" shape (Savings 0, Confidence Review), so
         # reusing it keeps one code path for one meaning instead of a confident-branch text
         # that promises a saving the rec then does not book.
-        if ($netAnnualSave -gt 0 -and -not $activationsUncertain -and -not $mdoUnpricedNoSaving) {
+        if ($netAnnualSave -gt 0 -and -not $activationsUncertain -and -not $mdoUnpricedNoSaving -and $suiteBundleKnown) {
             $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote -- zero Teams, desktop apps, SharePoint, or OneDrive. $(Resolve-SkuFriendlyName $targetSku) ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) may be worth considering.$routingNote$caUnknownNote256$mdoPrecautionNote$complianceNote$exoTeamsAddonNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
             $rec.Savings = $netAnnualSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
         } else {
@@ -668,10 +690,21 @@
             $annualCost = [math]::Round($currentPrice * 12, 2)
             # Same guard on the closing figure: no "Annual cost: EUR 0.00" for an unpriced SKU.
             $annualCostNote = if ($currentPrice -gt 0) { " Annual cost: $([char]0x20AC)$($annualCost.ToString('N2'))." } else { "" }
+            # BF-107 (cubic P2) -- the disclosure half of the carry above. Wording follows this
+            # file's own $cpcUnknownNote: cause-neutral ("the licensing data available to this
+            # audit"), since the spelling being absent from the catalogue is the observable
+            # fact whatever the reason. Own CAPITALISED sentence for the bullet-splitter rule
+            # that governs $caUnknownNote256 / $mdoPrecautionNote above (PR #107 class).
+            # Renders on the unpriced-and-unknown case too, which is correct: there the
+            # missing price and the missing bundle detail are two separate reasons no figure
+            # is stated, and only this sentence names the second.
+            $bundleUnknownNote = if (-not $suiteBundleKnown) {
+                " The licensing data available to this audit holds no bundle detail for this licence edition, so any identity or security add-ons it includes could not be netted out and no savings figure is stated here."
+            } else { "" }
             # $mdoUnpricedNote renders only in this arm by construction -- the flag that sets it
             # is the same flag that forces this arm, so adding it to the confident text above
             # would be dead code.
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote. A standalone $(Resolve-SkuFriendlyName $targetSku) may be worth reviewing.$routingNote$uncertainNote$caUnknownNote256$mdoPrecautionNote$mdoUnpricedNote$complianceNote$exoTeamsAddonNote$annualCostNote"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote. A standalone $(Resolve-SkuFriendlyName $targetSku) may be worth reviewing.$routingNote$uncertainNote$caUnknownNote256$mdoPrecautionNote$mdoUnpricedNote$bundleUnknownNote$complianceNote$exoTeamsAddonNote$annualCostNote"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         }
 

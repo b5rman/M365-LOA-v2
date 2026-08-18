@@ -35787,4 +35787,82 @@ Describe 'BF-107 -- 256-ExoOnlyDowngrade E5 family: alias hop, usable-preferred 
         $r2[0].Text | Should -Match ([regex]::Escape($canonAddon.ToString('N2')))
         $r2[0].Text | Should -Match 'Conditional Access'
     }
+    It 'PART 3 (cubic P2): a PRICED suite whose bundle detail is unestablishable is routed to Review, never booked at the gross delta' {
+        # The fail-closed fallback can select a priced candidate with NO row of its own AND no
+        # row via its canonical. Every bundles* flag then reads false, the netting skips, and
+        # the confident branch would book the FULL GROSS delta -- "unknown reads as bundles
+        # nothing", the rule Part 3 closes for the known-canonical case, still open here.
+        #
+        # No real trigger-set member has this shape (all resolve bundle detail held or
+        # canonical), so it is built: a synthetic spelling aliased to SPE_E5, with SPE_E5's own
+        # row REMOVED from the cloned SuiteIncludes so the canonical answers nothing either.
+        #
+        # The price has to go into the SHARED MonthlyPrices map -- Get-SkuMonthlyPrice reads
+        # Helpers' module scope, not $tenant.SkuData, so a clone cannot carry it. Mitigated
+        # rather than waved away: the key is synthetic (no other test or catalogue entry names
+        # it, so even a leak is inert), no EXISTING key is touched, and it is removed in a
+        # finally so a failing assertion still restores the map.
+        $synthSku = 'Microsoft_365_E5_Fixture_No_Bundle_Detail'
+        $script:minimalSkuData.MonthlyPrices.ContainsKey($synthSku) |
+            Should -BeFalse -Because 'the fixture must not collide with a real catalogue row'
+        $synthPrice = [decimal]60.00
+        $script:minimalSkuData.MonthlyPrices[$synthSku] = $synthPrice
+        try {
+            $aliases = @{}
+            foreach ($k in $script:minimalSkuData.PlanCapabilityAliases.Keys) {
+                $aliases[$k] = $script:minimalSkuData.PlanCapabilityAliases[$k]
+            }
+            $aliases[$synthSku] = 'SPE_E5'
+            $si = @{}
+            foreach ($k in $script:minimalSkuData.SuiteIncludes.Keys) {
+                if ($k -ne 'SPE_E5') { $si[$k] = $script:minimalSkuData.SuiteIncludes[$k] }
+            }
+            $clone = @{}
+            foreach ($k in $script:minimalSkuData.Keys) { $clone[$k] = $script:minimalSkuData[$k] }
+            $clone['PlanCapabilityAliases'] = $aliases
+            $clone['SuiteIncludes']         = $si
+            $tenant = New-TestTenantContext
+            $tenant.SkuData = $clone
+
+            # The shape, asserted in every leg before it is relied on.
+            $si.ContainsKey($synthSku) | Should -BeFalse -Because 'no row of its own'
+            $si.ContainsKey('SPE_E5')  | Should -BeFalse -Because 'and none via its canonical either'
+            (Get-SkuMonthlyPrice $synthSku) | Should -Be $synthPrice -Because 'priced is what makes the gross delta bookable at all'
+
+            $r = Invoke-Bf107 (New-Bf107Ctx @($synthSku)) $tenant
+            $r.Count | Should -Be 1 -Because 'a silent drop would leave the row with no assessment (BF-026 class)'
+            $r[0].Savings    | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Text | Should -Match 'holds no bundle detail for this licence edition' `
+                -Because 'the reader must be told why no figure is stated'
+            $grossWouldBe = [math]::Round(($synthPrice - $script:bf107Prices['EXCHANGESTANDARD']) * 12, 2)
+            $grossWouldBe | Should -Not -Be ([math]::Round($synthPrice * 12, 2)) `
+                -Because 'the gross saving and the annual cost must differ, or the assertion below cannot tell them apart'
+            $r[0].Text | Should -Not -Match ([regex]::Escape($grossWouldBe.ToString('N2'))) `
+                -Because 'the un-netted gross delta is exactly what an unestablishable bundle would have booked'
+            $r[0].Text | Should -Not -Match 'Potential annual savings'
+        } finally {
+            $script:minimalSkuData.MonthlyPrices.Remove($synthSku)
+        }
+        $script:minimalSkuData.MonthlyPrices.ContainsKey($synthSku) |
+            Should -BeFalse -Because 'the shared price map must be left exactly as it was found'
+    }
+
+    It 'PART 3 (cubic P2) CONTROL: the same rowless shape WITH a row-bearing canonical still books the netted confident figure' {
+        # Same absence of an own row, opposite outcome -- which is what makes the guard above a
+        # guard rather than a blanket demotion. Carries the assertion the money pin does not:
+        # the unestablishable-bundle sentence must NOT appear when the canonical answered.
+        $sku = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
+        $script:bf107Si.ContainsKey($sku) | Should -BeFalse -Because 'the shapes must match on the own-row leg'
+        $ctx = New-Bf107Ctx @($sku)
+        $ctx.CaPolicies = 'Require MFA for all users'
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $r = Invoke-Bf107 $ctx
+        $r.Count | Should -Be 1
+        $r[0].Confidence | Should -Be 'Medium'
+        $r[0].Savings | Should -Be ([math]::Round((($script:bf107Prices[$sku] - $script:bf107Prices['EXCHANGESTANDARD']) -
+                                                   ($script:bf107Prices['AAD_PREMIUM_P2'] + $script:bf107Prices['ATP_ENTERPRISE'])) * 12, 2))
+        $r[0].Text | Should -Not -Match 'holds no bundle detail for this licence edition' `
+            -Because 'the canonical supplied the bundle, so nothing about it is unestablishable'
+    }
 }
