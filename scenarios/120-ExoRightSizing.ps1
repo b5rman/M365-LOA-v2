@@ -24,6 +24,28 @@
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
 
+        # BF-064 (same-seat class a): 020-SharedMailbox (Priority 20) prices the WHOLE
+        # account -- its netted MDO-in-scope branch books (AnnualCost - MDO P1) and its
+        # oversize/archive branches retain the licence -- so a standalone Plan 2 held by a
+        # shared mailbox is already inside 020's figure. Both are Tier 2, so OutputWriter
+        # SUMS this Plan-2 -> Plan-1 delta on top of it and the same mailbox pays twice.
+        # SAVINGS-AWARE: SHARED_MAILBOX_HOLD / SHARED_MAILBOX_RETAIN are separate,
+        # always-Savings=0 tag keys, so a retain-only mailbox claims nothing and the
+        # right-size question is still live for it. Tag-keyed by necessity (020 stamps no
+        # Metadata.FlaggedSkus, and a whole-account claim names no single SKU).
+        #
+        # Placed at the TOP, ahead of the data-absent EXO PLAN 2 REVIEW branch below as well
+        # as the priced one: asking the reader to go collect mailbox data for a seat whose
+        # licence another card already claims is the same contradiction, just without euros.
+        #
+        # NON_HUMAN_PREMIUM is deliberately NOT checked: 025-NonHumanPremium fires only for
+        # an account holding a PREMIUM USER SUITE (E3/E5/Business Premium), while this
+        # scenario requires the mailbox to hold NO suite carrying Exchange at all (the
+        # $noSuiteWithExo guard below). The two populations cannot intersect, so the check
+        # would be dead code.
+        if ($priorResults.ContainsKey('SHARED_MAILBOX') -and
+            (@($priorResults['SHARED_MAILBOX'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+
         # Guard: must not have a productivity suite that already includes Exchange.
         # EXCHANGEENTERPRISE / EXCHANGE_S_ENTERPRISE are themselves registered as keys
         # in suiteIncludes (they bundle their own service plans), but they ARE the SKU

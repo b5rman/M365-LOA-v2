@@ -16542,7 +16542,13 @@ Describe 'PR-2 Task 18 -- SKU trigger-list completions (DR-020a/c/d, DR-010)' {
         $results = Invoke-Scenarios -Scenarios @($t180) -Context $ctx -TenantContext $script:t18Tenant
         $rec = @($results | Where-Object { $_.Tag -eq 'E5_VOICE' })
         $rec.Count | Should -Be 1 -Because 'the co-held mappable SPE_E5 must not be silently suppressed by the unmapped first match'
-        $rec[0].Savings | Should -BeGreaterThan 0
+        # REBASELINED (BF-085): this fixture has no PstnData, so the proxy arm now books
+        # nothing. The mapped-preferred pick is still fully discriminated by Count -eq 1 --
+        # picking the UNMAPPED spelling hits the null-target guard and returns $null, so the
+        # rec would not exist at all. The delta itself stays visible as the conditional below.
+        $rec[0].Savings | Should -Be 0
+        $rec[0].Text | Should -Match 'A confirmed downgrade would reduce spend by'
+        $rec[0].Text | Should -Match 'No-PSTN variant'
     }
 
     It 'DR-010: 180 still emits nothing for a no-Teams E5 base while the without-AC twin is identically priced (no zero-savings noise)' {
@@ -16678,7 +16684,7 @@ Describe 'Batch 4a -- 180-E5VoiceShelfware Test-DisabledForRemoval guard' {
         @($result | Where-Object { $_.Tag -eq 'E5_VOICE' }).Count | Should -Be 0
     }
 
-    It 'Does NOT suppress E5_VOICE for SHARED_MAILBOX_HOLD (base license stays licensed, reclaim still real)' {
+    It 'Does NOT suppress E5_VOICE for SHARED_MAILBOX_HOLD (base license stays licensed, the finding still stands)' {
         # NOTE: Evaluate is invoked directly here (not via Invoke-Scenarios), so the
         # scenario-level Tag backfill that ScenarioEngine normally applies doesn't run --
         # 180 never sets rec.Tag explicitly. Assert on the rec being non-null with the
@@ -16690,7 +16696,11 @@ Describe 'Batch 4a -- 180-E5VoiceShelfware Test-DisabledForRemoval guard' {
         $result = & $script:b4s180.Evaluate $ctx $stubPrior $script:b4Tenant
         $result | Should -Not -BeNullOrEmpty
         $result.Text | Should -Match 'No-PSTN variant'
-        $result.Savings | Should -BeGreaterThan 0
+        # REBASELINED (BF-085): the subject of this test is the ABSENCE of a suppression, and
+        # the surviving rec proves it. The fixture has no PstnData, so its proxy arm books
+        # nothing -- the swap delta stays in prose as a conditional.
+        $result.Savings | Should -Be 0
+        $result.Text | Should -Match 'A confirmed downgrade would reduce spend by'
     }
 }
 
@@ -17591,12 +17601,18 @@ Describe 'Batch 4a -- 105-TeamsPhone CALLING_PLAN_SHELFWARE dormancy suppression
         return $ctx
     }
 
-    It 'Fires CALLING_PLAN_SHELFWARE when priorResults is empty' {
+    It 'Fires CALLING_PLAN_SHELFWARE when priorResults is empty (proxy basis -- the card appears, BF-106 books no euros)' {
+        # REBASELINED (BF-106): this fixture carries no PstnData, so the finding rests on the
+        # Teams VoIP/video proxy the card's own text disclaims -- the card stays (the plan may
+        # well be idle and the reader should look) but the unconfirmed reclaim is no longer
+        # booked. The dormancy-suppression siblings below prove their point by the ABSENCE of
+        # the rec, so none of them depended on this figure.
         $ctx = New-B4CallingPlanContext
         $results = Invoke-Scenarios -Scenarios @($script:b4s105) -Context $ctx -TenantContext $script:b4Tenant
         $rec = $results | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
     }
 
     It 'Suppresses CALLING_PLAN_SHELFWARE when DORMANT already fired' {
@@ -20645,15 +20661,20 @@ Describe 'PR5 -- 105-TeamsPhone CALLING_PLAN_SHELFWARE becomes PSTN-aware' {
     }
 
     Context 'RC2 (finding #37) -- fallback basis demotes to Review with a proxy-limitation caveat' {
-        It 'Demotes to Review and names the proxy limitation on the Teams-calls fallback basis' {
+        It 'Demotes to Review, books nothing and names the proxy limitation on the Teams-calls fallback basis' {
             $ctx = New-105CpCtx -TeamsCalls 0
             $tenant = New-TestTenantContext   # no PstnData token, no PstnCallProfile
             $recs = & $script:s105p.Evaluate $ctx @{} $tenant
             $rec = $recs | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' }
             $rec | Should -Not -BeNullOrEmpty
             $rec.Confidence | Should -Be 'Review'
-            $rec.Savings | Should -BeGreaterThan 0
+            # REBASELINED (BF-106): the demotion to Review was only half the fix -- the rec
+            # still booked the full annual reclaim while its own text said the PSTN log could
+            # not confirm inactivity and asked the reader to verify first. An unconfirmed
+            # premise does not carry money.
+            $rec.Savings | Should -Be 0
             $rec.Text | Should -Match 'not confirmed PSTN inactivity'
+            $rec.Text | Should -Match 'Annual cost' -Because 'the licence COST is a fact about the licence and stays visible'
         }
 
         It 'Stays High confidence on the authoritative PSTN-log basis (unaffected by the fallback demotion)' {
@@ -27612,8 +27633,11 @@ Describe 'Task C4 Part 2 -- "Current annual cost:" whole-account sites dropped; 
             $rec.Text | Should -Match 'Annual cost: .+\.$'
             $rec.Text | Should -Not -Match '\.\.'
             $rec.Confidence | Should -Be 'Review'
-            # Whole-branch review FIX 5: see the sibling test above.
-            $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'MCOPSTN1') * 12, 2))
+            # Whole-branch review FIX 5: see the sibling test above -- all three money
+            # properties stay pinned. REBASELINED (BF-106): the pin is now 0, not the full
+            # MCOPSTN1 annual. The authoritative sibling above still pins the live-price
+            # figure, so the pair proves the split rather than a blanket zeroing.
+            $rec.Savings | Should -Be 0
             $rec.Tier | Should -Be 2
         }
 
@@ -35258,7 +35282,9 @@ Describe 'BF-057 -- every Teams signal reaches the zero-Teams gates (090/091), a
             $r = @(Invoke-Scenarios -Scenarios @($script:bf57s180) -Context $ctx -TenantContext $tenant |
                    Where-Object { $_.Tag -eq 'E5_VOICE' })
             $r.Count | Should -Be 1
-            $r[0].Savings | Should -BeGreaterThan 0
+            # REBASELINED (BF-085): the minimal difference under test is fires-vs-suppressed,
+            # and Count carries it. This proxy-basis fixture books no euros.
+            $r[0].Savings | Should -Be 0
         }
 
         It 'The AUTHORITATIVE path is NOT overridden by the proxy term -- a confirmed zero stays a finding' {
@@ -35288,7 +35314,10 @@ Describe 'BF-057 -- every Teams signal reaches the zero-Teams gates (090/091), a
             $r = @(Invoke-Scenarios -Scenarios @($script:bf57s180) -Context $ctx -TenantContext $tenant |
                    Where-Object { $_.Tag -eq 'E5_VOICE' })
             $r.Count | Should -Be 1
-            $r[0].Savings | Should -BeGreaterThan 0
+            # REBASELINED (BF-085): the refutation under test is that a Teams device signal
+            # must not delete the finding -- Count carries it. This proxy-basis fixture books
+            # no euros; the authoritative sibling above keeps the money leg.
+            $r[0].Savings | Should -Be 0
         }
 
         It 'Never claims "No Teams activity at all" -- it names the counters that were actually read' {
@@ -35902,5 +35931,381 @@ Describe 'BF-107 -- 256-ExoOnlyDowngrade E5 family: alias hop, usable-preferred 
                                                    ($script:bf107Prices['AAD_PREMIUM_P2'] + $script:bf107Prices['ATP_ENTERPRISE'])) * 12, 2))
         $r[0].Text | Should -Not -Match 'holds no bundle detail for this licence edition' `
             -Because 'the canonical supplied the bundle, so nothing about it is unestablishable'
+    }
+}
+
+# ============================================================
+# Batch B wave 1 -- same-seat shared-mailbox stackers
+# BF-106 (105) / BF-085 (180) / BF-079 (106) / BF-064 (120) / BF-082 (250) / BF-080 (210)
+#
+# 020-SharedMailbox and 025-NonHumanPremium both price the WHOLE account -- 020's netted
+# branch books (AnnualCost - MDO P1), 025's books (MonthlyCost - EXO Plan 2) * 12 -- and
+# every scenario below is Tier 2, so OutputWriter SUMS its own figure on top of theirs for
+# the same seat. Neither producer stamps Metadata.FlaggedSkus and a whole-account claim
+# names no single SKU, so the defers are TAG-keyed by necessity and SAVINGS-AWARE by
+# contract: SHARED_MAILBOX_HOLD / SHARED_MAILBOX_RETAIN are separate, always-Savings=0 tag
+# keys, and a mailbox whose licence must be retained still has a live right-sizing question.
+#
+# The reference run is NOT an oracle for any of this -- every one of these co-occurrences
+# is zero by population there (no MCOPSTN*, no standalone EXCHANGEENTERPRISE, no
+# EXCHANGEARCHIVE*, no E5 suite). Purpose-built fixtures and mutation are the only gate.
+# ============================================================
+Describe 'Batch B wave 1 -- same-seat shared-mailbox stackers' {
+    BeforeAll {
+        $script:bwTenant = New-TestTenantContext
+
+        # Self-contained stub. Deliberately NOT the 'Removal-claimed contradictions'
+        # New-ClaimStub: that one is only in scope once its own Describe's BeforeAll has run
+        # and defaults to Tier 1, whereas every producer modelled here is a Tier-2 whole-
+        # account right-size. Savings is the axis under test, so it is a parameter.
+        function script:New-BwClaim {
+            param([string]$Tag, [decimal]$Savings = 250, [int]$Priority = 1)
+            $sv = $Savings
+            $sb = {
+                param($ctx, $pr, $tenant)
+                $r = [Recommendation]::new()
+                $r.Tag = $Tag; $r.Savings = $sv; $r.Tier = 2; $r.Confidence = 'High'
+                $r.Text = "Stub whole-account claim for $Tag."
+                return $r
+            }.GetNewClosure()
+            return @{ Tag = $Tag; Category = "Stub $Tag"; Tier = 2; Confidence = 'High'
+                      Priority = $Priority; DependsOn = @(); Evaluate = $sb }
+        }
+    }
+
+    Context 'BF-106 -- 105-TeamsPhone CALLING_PLAN_SHELFWARE' {
+        BeforeAll {
+            $script:bwS105 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
+            $script:bwS105 | Should -Not -BeNullOrEmpty
+            function script:New-BwCpCtx {
+                $c = New-BaseUserContext
+                $c.SkuList = @('MCOPSTN1')
+                $c.Teams = $true; $c.TeamsCalls = 0
+                $c.IsSharedMailbox = $true; $c.IsRoomOrEquipment = $false
+                return $c
+            }
+        }
+
+        It 'BASELINE: the calling plan is flagged when nothing claimed the seat' {
+            $r = @(Invoke-Scenarios -Scenarios @($script:bwS105) -Context (New-BwCpCtx) -TenantContext $script:bwTenant |
+                   Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' })
+            $r.Count | Should -Be 1
+        }
+
+        It 'Suppresses when a savings-bearing SHARED_MAILBOX already claimed the whole account' {
+            $r = @(Invoke-Scenarios -Scenarios @((New-BwClaim 'SHARED_MAILBOX'), $script:bwS105) `
+                        -Context (New-BwCpCtx) -TenantContext $script:bwTenant |
+                   Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' })
+            $r.Count | Should -Be 0
+        }
+
+        It 'Suppresses when a savings-bearing NON_HUMAN_PREMIUM already claimed the whole account' {
+            $r = @(Invoke-Scenarios -Scenarios @((New-BwClaim 'NON_HUMAN_PREMIUM'), $script:bwS105) `
+                        -Context (New-BwCpCtx) -TenantContext $script:bwTenant |
+                   Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' })
+            $r.Count | Should -Be 0
+        }
+
+        It 'STILL FIRES on a Savings=0 prior -- a retain-only mailbox claimed no euros' {
+            foreach ($t in @('SHARED_MAILBOX', 'NON_HUMAN_PREMIUM')) {
+                $r = @(Invoke-Scenarios -Scenarios @((New-BwClaim $t -Savings 0), $script:bwS105) `
+                            -Context (New-BwCpCtx) -TenantContext $script:bwTenant |
+                       Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' })
+                $r.Count | Should -Be 1 -Because "a Savings=0 $t claims nothing and must leave the plan question live"
+            }
+        }
+
+        It 'STILL FIRES for the retain-only sibling TAGS (020 emits them instead of SHARED_MAILBOX)' {
+            # The exclusion of SHARED_MAILBOX_HOLD / _RETAIN falls out of keying on
+            # 'SHARED_MAILBOX' specifically -- pinned so a future "widen the tag list" edit
+            # has to argue with a test rather than silently delete a live finding.
+            foreach ($t in @('SHARED_MAILBOX_HOLD', 'SHARED_MAILBOX_RETAIN')) {
+                $r = @(Invoke-Scenarios -Scenarios @((New-BwClaim $t), $script:bwS105) `
+                            -Context (New-BwCpCtx) -TenantContext $script:bwTenant |
+                       Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' })
+                $r.Count | Should -Be 1 -Because "$t retains the licence -- the plan is still independently reclaimable"
+            }
+        }
+
+        It 'The savings SPLIT is a split, not a blanket zeroing: the authoritative arm books the full annual cost' {
+            # Partner to the rebaselined proxy-arm pins. Derived from the live price, never a
+            # formatted literal (this branch has shipped locale-dependent pins before).
+            $ctx = New-BwCpCtx
+            $tenant = New-TestTenantContext
+            $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+            $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0; Conference = 0; DirectRouting = 0 } }
+            $tenant.PstnDataComplete = $true
+            $r = @(Invoke-Scenarios -Scenarios @($script:bwS105) -Context $ctx -TenantContext $tenant |
+                   Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' })
+            $r.Count | Should -Be 1
+            $r[0].Confidence | Should -Be 'High'
+            $r[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'MCOPSTN1') * 12, 2))
+        }
+    }
+
+    Context 'BF-085 -- 180-E5VoiceShelfware books only what the PSTN log confirmed' {
+        BeforeAll {
+            $script:bwS180 = $script:allScenarios | Where-Object { $_.Tag -eq 'E5_VOICE' }
+            $script:bwS180 | Should -Not -BeNullOrEmpty
+            function script:New-BwE5Ctx {
+                $c = New-BaseUserContext
+                $c.SkuList = @('SPE_E5')
+                $c.TeamsCalls = 0; $c.TeamsMeetingsOrganized = 0
+                return $c
+            }
+        }
+
+        It 'The AUTHORITATIVE arm books the full swap delta at Medium confidence' {
+            $ctx = New-BwE5Ctx
+            $tenant = New-TestTenantContext
+            $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+            $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0 } }
+            $r = @(Invoke-Scenarios -Scenarios @($script:bwS180) -Context $ctx -TenantContext $tenant |
+                   Where-Object { $_.Tag -eq 'E5_VOICE' })
+            $r.Count | Should -Be 1
+            $r[0].Confidence | Should -Be 'Medium'
+            $r[0].Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E5') - (Get-SkuMonthlyPrice 'SPE_E5_NOPSTNCONF')) * 12, 2))
+            $r[0].Text | Should -Match 'Savings: '
+            $r[0].Text | Should -Not -Match 'A confirmed downgrade would reduce spend by'
+        }
+
+        It 'The PROXY arm books nothing and states the delta as a conditional instead' {
+            $r = @(Invoke-Scenarios -Scenarios @($script:bwS180) -Context (New-BwE5Ctx) -TenantContext $script:bwTenant |
+                   Where-Object { $_.Tag -eq 'E5_VOICE' })
+            $r.Count | Should -Be 1 -Because 'the finding itself stands -- only the unconfirmed euro figure goes'
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Savings | Should -Be 0
+            $r[0].Text | Should -Match 'A confirmed downgrade would reduce spend by'
+            $r[0].Text | Should -Not -Match 'Savings: '
+            $r[0].Text | Should -Match 'verify actual dial-in conferencing usage before switching' `
+                -Because 'the verify note is what makes the figure conditional -- it must survive'
+        }
+    }
+
+    Context 'BF-079 -- 106-PstnCallingPlanRightsize' {
+        BeforeAll {
+            $script:bwS106 = $script:allScenarios | Where-Object { $_.Tag -eq 'PSTN_RIGHTSIZE' }
+            $script:bwS106 | Should -Not -BeNullOrEmpty
+            $script:bwT106 = New-TestTenantContext
+            $script:bwT106.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+            $script:bwT106.PstnCallProfile = @{
+                'phoneuser@contoso.com' = @{ Domestic = 12; International = 0; Unknown = 0; Total = 12; Conference = 0 }
+            }
+            function script:New-BwIntlCtx {
+                $c = New-BaseUserContext
+                $c.UPN = 'phoneuser@contoso.com'
+                $c.SkuList = @('MCOPSTN2')
+                return $c
+            }
+        }
+
+        It 'BASELINE: the international plan is right-sized when nothing claimed the seat' {
+            $r = @(Invoke-Scenarios -Scenarios @($script:bwS106) -Context (New-BwIntlCtx) -TenantContext $script:bwT106 |
+                   Where-Object { $_.Tag -eq 'PSTN_RIGHTSIZE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+        }
+
+        It 'Suppresses on a savings-bearing SHARED_MAILBOX or NON_HUMAN_PREMIUM claim' {
+            foreach ($t in @('SHARED_MAILBOX', 'NON_HUMAN_PREMIUM')) {
+                $r = @(Invoke-Scenarios -Scenarios @((New-BwClaim $t), $script:bwS106) `
+                            -Context (New-BwIntlCtx) -TenantContext $script:bwT106 |
+                       Where-Object { $_.Tag -eq 'PSTN_RIGHTSIZE' })
+                $r.Count | Should -Be 0 -Because "$t already priced the whole account this plan sits on"
+            }
+        }
+
+        It 'STILL FIRES on a Savings=0 prior of either tag' {
+            foreach ($t in @('SHARED_MAILBOX', 'NON_HUMAN_PREMIUM')) {
+                $r = @(Invoke-Scenarios -Scenarios @((New-BwClaim $t -Savings 0), $script:bwS106) `
+                            -Context (New-BwIntlCtx) -TenantContext $script:bwT106 |
+                       Where-Object { $_.Tag -eq 'PSTN_RIGHTSIZE' })
+                $r.Count | Should -Be 1 -Because "a retain-only $t claims no euros"
+            }
+        }
+    }
+
+    Context 'BF-064 -- 120-ExoRightSizing' {
+        BeforeAll {
+            $script:bwS120 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' }
+            $script:bwS120 | Should -Not -BeNullOrEmpty
+            function script:New-BwExoCtx {
+                $c = New-BaseUserContext
+                $c.SkuList = @('EXCHANGEENTERPRISE')
+                $c.Mailbox = $true; $c.Email = $true
+                $c.MailboxSizeMB = 5120
+                $c.EmailIntensity = 'Low'
+                $c.HasArchiveMailbox = $false
+                return $c
+            }
+        }
+
+        It 'BASELINE: the Plan 2 -> Plan 1 downgrade is offered when nothing claimed the seat' {
+            $r = @(Invoke-Scenarios -Scenarios @($script:bwS120) -Context (New-BwExoCtx) -TenantContext $script:bwTenant |
+                   Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+        }
+
+        It 'Suppresses when a savings-bearing SHARED_MAILBOX already claimed the whole account' {
+            $r = @(Invoke-Scenarios -Scenarios @((New-BwClaim 'SHARED_MAILBOX'), $script:bwS120) `
+                        -Context (New-BwExoCtx) -TenantContext $script:bwTenant |
+                   Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' })
+            $r.Count | Should -Be 0
+        }
+
+        It 'STILL FIRES on a Savings=0 SHARED_MAILBOX prior' {
+            $r = @(Invoke-Scenarios -Scenarios @((New-BwClaim 'SHARED_MAILBOX' -Savings 0), $script:bwS120) `
+                        -Context (New-BwExoCtx) -TenantContext $script:bwTenant |
+                   Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' })
+            $r.Count | Should -Be 1
+        }
+
+        It 'Also suppresses the DATA-ABSENT Review card (savings-free, but the same contradiction)' {
+            # The guard sits at the TOP for this: telling the reader to go collect mailbox
+            # data for a seat another card already claims is the same contradiction without
+            # the euros. Control first, so the fixture is proven to reach that branch.
+            $ctx = New-BwExoCtx; $ctx.Mailbox = $false
+            $ctrl = @(Invoke-Scenarios -Scenarios @($script:bwS120) -Context $ctx -TenantContext $script:bwTenant |
+                      Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' })
+            $ctrl.Count | Should -Be 1
+            $ctrl[0].Savings | Should -Be 0
+            $ctrl[0].Text | Should -Match 'mailbox size and/or activity data is missing'
+
+            $ctx2 = New-BwExoCtx; $ctx2.Mailbox = $false
+            $r = @(Invoke-Scenarios -Scenarios @((New-BwClaim 'SHARED_MAILBOX'), $script:bwS120) `
+                        -Context $ctx2 -TenantContext $script:bwTenant |
+                   Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' })
+            $r.Count | Should -Be 0
+        }
+
+        It 'NON_HUMAN_PREMIUM is deliberately NOT checked here -- the populations cannot intersect' {
+            # 025 requires a premium USER SUITE; this scenario requires the account to hold no
+            # suite carrying Exchange at all. Documentation pin for the omission, so a future
+            # "add the missing tag for symmetry" edit has to read this first.
+            $r = @(Invoke-Scenarios -Scenarios @((New-BwClaim 'NON_HUMAN_PREMIUM'), $script:bwS120) `
+                        -Context (New-BwExoCtx) -TenantContext $script:bwTenant |
+                   Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' })
+            $r.Count | Should -Be 1
+        }
+    }
+
+    Context 'BF-082 -- 250-AudioConfShelfware' {
+        BeforeAll {
+            $script:bwS250 = $script:allScenarios | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+            $script:bwS250 | Should -Not -BeNullOrEmpty
+            function script:New-BwAcCtx {
+                $c = New-BaseUserContext
+                $c.SkuList = @('SPE_E5')
+                $c.TeamsCalls = 0; $c.TeamsMeetingsOrganized = 0
+                return $c
+            }
+        }
+
+        It 'BASELINE: the no-Audio-Conferencing swap is offered when nothing claimed the seat' {
+            $r = @(Invoke-Scenarios -Scenarios @($script:bwS250) -Context (New-BwAcCtx) -TenantContext $script:bwTenant |
+                   Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+        }
+
+        It 'Suppresses when a savings-bearing SHARED_MAILBOX already claimed the whole account' {
+            $r = @(Invoke-Scenarios -Scenarios @((New-BwClaim 'SHARED_MAILBOX'), $script:bwS250) `
+                        -Context (New-BwAcCtx) -TenantContext $script:bwTenant |
+                   Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' })
+            $r.Count | Should -Be 0
+        }
+
+        It 'STILL FIRES on a Savings=0 SHARED_MAILBOX prior' {
+            $r = @(Invoke-Scenarios -Scenarios @((New-BwClaim 'SHARED_MAILBOX' -Savings 0), $script:bwS250) `
+                        -Context (New-BwAcCtx) -TenantContext $script:bwTenant |
+                   Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' })
+            $r.Count | Should -Be 1
+        }
+
+        It 'NON_HUMAN_PREMIUM stays PRESENCE-based -- a Savings=0 claim still suppresses (class-c divergence)' {
+            # Deliberate divergence from the tracker's "make both savings-aware" note: 025
+            # fires only for a shared mailbox / room / equipment account, and dial-in is a
+            # capability such an account cannot use at all, so the finding is void at any
+            # savings level (the 060 Test-DisabledForRemoval precedent, PR #151).
+            $r = @(Invoke-Scenarios -Scenarios @((New-BwClaim 'NON_HUMAN_PREMIUM' -Savings 0), $script:bwS250) `
+                        -Context (New-BwAcCtx) -TenantContext $script:bwTenant |
+                   Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' })
+            $r.Count | Should -Be 0
+        }
+    }
+
+    Context 'BF-080 -- 210-ArchiveWaste (both branches)' {
+        BeforeAll {
+            $script:bwS210 = $script:allScenarios | Where-Object { $_.Tag -eq 'ARCHIVE_WASTE' }
+            $script:bwS210 | Should -Not -BeNullOrEmpty
+            # REDUNDANT_ARCHIVE: Plan 2 entitlement present alongside the standalone add-on.
+            function script:New-BwRedundantCtx {
+                $c = New-BaseUserContext
+                $c.IsSharedMailbox = $true
+                $c.SkuList = @('SPE_E3', 'EXCHANGEARCHIVE_ADDON')
+                [void]$c.EffectiveSkuSet.Add('EXCHANGEENTERPRISE')
+                return $c
+            }
+            # OVER_LICENSED_ARCHIVE: no Plan 2, small mailbox, no archive provisioned. This is
+            # the branch a Business Premium / Plan-1-tier holder lands on -- it carries the
+            # identical exposure, which is why the guard sits ahead of BOTH.
+            function script:New-BwOverLicensedCtx {
+                $c = New-BaseUserContext
+                $c.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
+                $c.HasExchangeEntitlement = $true
+                $c.MailboxSizeMB = 500; $c.MailboxHasArchive = 'False'
+                return $c
+            }
+        }
+
+        It 'BASELINE: both branches fire when nothing claimed the seat' {
+            $red = @(Invoke-Scenarios -Scenarios @($script:bwS210) -Context (New-BwRedundantCtx) -TenantContext $script:bwTenant |
+                     Where-Object { $_.Tag -eq 'REDUNDANT_ARCHIVE' })
+            $red.Count | Should -Be 1
+            $over = @(Invoke-Scenarios -Scenarios @($script:bwS210) -Context (New-BwOverLicensedCtx) -TenantContext $script:bwTenant |
+                      Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' })
+            $over.Count | Should -Be 1
+        }
+
+        It 'Suppresses the REDUNDANT_ARCHIVE branch on a savings-bearing SHARED_MAILBOX or NON_HUMAN_PREMIUM claim' {
+            foreach ($t in @('SHARED_MAILBOX', 'NON_HUMAN_PREMIUM')) {
+                $r = @(Invoke-Scenarios -Scenarios @((New-BwClaim $t), $script:bwS210) `
+                            -Context (New-BwRedundantCtx) -TenantContext $script:bwTenant |
+                       Where-Object { $_.Tag -eq 'REDUNDANT_ARCHIVE' })
+                $r.Count | Should -Be 0 -Because "$t already priced the account this add-on sits on"
+            }
+        }
+
+        It 'Suppresses the OVER_LICENSED_ARCHIVE branch too (the guard sits ahead of both)' {
+            foreach ($t in @('SHARED_MAILBOX', 'NON_HUMAN_PREMIUM')) {
+                $r = @(Invoke-Scenarios -Scenarios @((New-BwClaim $t), $script:bwS210) `
+                            -Context (New-BwOverLicensedCtx) -TenantContext $script:bwTenant |
+                       Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' })
+                $r.Count | Should -Be 0 -Because "the Plan-1-tier branch carries the identical exposure"
+            }
+        }
+
+        It 'STILL FIRES on a Savings=0 prior -- a retained licence still carries a reclaimable add-on' {
+            foreach ($t in @('SHARED_MAILBOX', 'NON_HUMAN_PREMIUM')) {
+                $red = @(Invoke-Scenarios -Scenarios @((New-BwClaim $t -Savings 0), $script:bwS210) `
+                            -Context (New-BwRedundantCtx) -TenantContext $script:bwTenant |
+                         Where-Object { $_.Tag -eq 'REDUNDANT_ARCHIVE' })
+                $red.Count | Should -Be 1 -Because "a retain-only $t claims no euros"
+                $over = @(Invoke-Scenarios -Scenarios @((New-BwClaim $t -Savings 0), $script:bwS210) `
+                            -Context (New-BwOverLicensedCtx) -TenantContext $script:bwTenant |
+                          Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' })
+                $over.Count | Should -Be 1 -Because "a retain-only $t claims no euros"
+            }
+        }
+
+        It 'STILL FIRES for the retain-only sibling TAGS (the DISABLED-account note above records the same reasoning)' {
+            foreach ($t in @('SHARED_MAILBOX_HOLD', 'SHARED_MAILBOX_RETAIN')) {
+                $r = @(Invoke-Scenarios -Scenarios @((New-BwClaim $t), $script:bwS210) `
+                            -Context (New-BwRedundantCtx) -TenantContext $script:bwTenant |
+                       Where-Object { $_.Tag -eq 'REDUNDANT_ARCHIVE' })
+                $r.Count | Should -Be 1 -Because "$t keeps Plan 2, so the redundant add-on is still reclaimable"
+            }
+        }
     }
 }

@@ -97,6 +97,24 @@
             if ($ctx.TeamsCalls -gt 0 -or $ctx.TeamsMeetingsOrganized -gt 0) { return $null }
         }
 
+        # BF-082 (same-seat class a): 020-SharedMailbox prices the WHOLE account -- its
+        # netted MDO-in-scope branch books (AnnualCost - MDO P1) on the very E5 suite this
+        # no-Audio-Conferencing swap right-sizes -- so both being Tier 2 makes OutputWriter
+        # SUM a swap delta on top of a figure that already removed the licence.
+        # SAVINGS-AWARE: SHARED_MAILBOX_HOLD / SHARED_MAILBOX_RETAIN are separate,
+        # always-Savings=0 keys; a mailbox whose licence must be retained still has a live
+        # Audio Conferencing question. Tag-keyed by necessity (020 stamps no FlaggedSkus).
+        #
+        # Its NON_HUMAN_PREMIUM sibling below deliberately stays PRESENCE-based, diverging
+        # from the tracker's "make both savings-aware" note: that one is a class-c
+        # advice-void case, not a double-count one. 025 fires only for a shared mailbox /
+        # room / equipment account, and Audio Conferencing dial-in is a capability such an
+        # account cannot use in the first place, so the finding is void at any savings level
+        # -- exactly as 060's Test-DisabledForRemoval guard is presence-based because 010
+        # implies the account is disabled at any savings level (PR #151 precedent).
+        if ($priorResults.ContainsKey('SHARED_MAILBOX') -and
+            (@($priorResults['SHARED_MAILBOX'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+
         # Suppress when contradictory scenarios already fired (mirrors 180-E5VoiceShelfware --
         # TEAMS_UNBUNDLING swaps to a Teams-less E5 variant, NON_HUMAN_PREMIUM targets a
         # non-suite mailbox license; both are mutually exclusive SKU-swap targets for the
