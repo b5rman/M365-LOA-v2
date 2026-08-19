@@ -264,6 +264,27 @@
                 if ($totalAlaCartePrice -gt $bpInvPrice -and $bpInvPrice -gt 0) {
                     $bpInvSavings = [math]::Round(($totalAlaCartePrice - $bpInvPrice) * 12, 2)
                     $addonNames = ($coveredBizAddons | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ' + '
+                    # The zero fork (SAVINGS-AWARE: a Savings=0 BIZ_DOWNGRADE is a hedge, not a
+                    # claim on the seat) is decided BEFORE the text is built, because the figure
+                    # must be rendered in the booking voice only when it is booked. On the fork it
+                    # stays visible as conditional prose ("would otherwise save about") -- the
+                    # reader keeps the magnitude, the card stops advertising an amount its own
+                    # Savings column does not carry (BF-130; the same switch PR #168 applied to
+                    # FRANKENSTEIN_BUNDLE and 210's REDUNDANT_ARCHIVE).
+                    $bizDowngradeClaimed = $priorResults.ContainsKey('BIZ_DOWNGRADE') -and
+                        (@($priorResults['BIZ_DOWNGRADE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+                    $bpInvZeroFork = $bizDowngradeClaimed -or $teamsUnbundlingClaimed195
+                    $bpInvMonthlyDelta = ([math]::Round($totalAlaCartePrice - $bpInvPrice, 2)).ToString('N2')
+                    $bpInvFigureSentence = if ($bpInvZeroFork) {
+                        " Consolidating would otherwise save about $([char]0x20AC)$bpInvMonthlyDelta/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2'))/yr) -- shown for comparison only and not booked here while the other route is on the table."
+                    } else {
+                        " Potential savings: $([char]0x20AC)$bpInvMonthlyDelta/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2'))/yr)."
+                    }
+                    $bpInvCoveredFigureSentence = if ($bpInvZeroFork) {
+                        " Consolidating the covered portion would otherwise save about $([char]0x20AC)$bpInvMonthlyDelta/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2'))/yr) -- shown for comparison only and not booked here while the other route is on the table."
+                    } else {
+                        " Potential savings on the covered portion: $([char]0x20AC)$bpInvMonthlyDelta/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2'))/yr)."
+                    }
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'BIZ_PREMIUM_INVERSION'
                     if ($uncoveredBizAddons.Count -gt 0) {
@@ -271,9 +292,9 @@
                         foreach ($u in $uncoveredBizAddons) { $uncoveredTotal += Get-SkuMonthlyPrice $u }
                         $uncoveredTotal = [math]::Round($uncoveredTotal, 2)
                         $uncoveredNames = ($uncoveredBizAddons | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ' + '
-                        $rec.Text = "Business Standard ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) + $addonNames = $([char]0x20AC)$($totalAlaCartePrice.ToString('N2'))/mo of Business-Premium-covered licensing. $bpTargetName195 ($([char]0x20AC)$($bpInvPrice.ToString('N2'))/mo) natively includes Intune and Entra ID P1 -- consolidating those may be worth considering. Note: the higher-tier E5-grade $uncoveredNames ($([char]0x20AC)$($uncoveredTotal.ToString('N2'))/mo) is a separate product NOT included in Business Premium and would remain as an add-on cost on top of it. Potential savings on the covered portion: $([char]0x20AC)$(([math]::Round($totalAlaCartePrice - $bpInvPrice, 2)).ToString('N2'))/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2'))/yr).$bpTeamsNote195$downgradeForkNote$securityForkNote$teamsUnbundlingForkNote195"
+                        $rec.Text = "Business Standard ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) + $addonNames = $([char]0x20AC)$($totalAlaCartePrice.ToString('N2'))/mo of Business-Premium-covered licensing. $bpTargetName195 ($([char]0x20AC)$($bpInvPrice.ToString('N2'))/mo) natively includes Intune and Entra ID P1 -- consolidating those may be worth considering. Note: the higher-tier E5-grade $uncoveredNames ($([char]0x20AC)$($uncoveredTotal.ToString('N2'))/mo) is a separate product NOT included in Business Premium and would remain as an add-on cost on top of it.$bpInvCoveredFigureSentence$bpTeamsNote195$downgradeForkNote$securityForkNote$teamsUnbundlingForkNote195"
                     } else {
-                        $rec.Text = "Business Standard ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) + $addonNames = $([char]0x20AC)$($totalAlaCartePrice.ToString('N2'))/mo. $bpTargetName195 ($([char]0x20AC)$($bpInvPrice.ToString('N2'))/mo) natively includes Intune, Entra ID P1 and Defender for Business -- consolidating may be worth considering. Potential savings: $([char]0x20AC)$(([math]::Round($totalAlaCartePrice - $bpInvPrice, 2)).ToString('N2'))/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2'))/yr).$bpTeamsNote195$downgradeForkNote$securityForkNote$teamsUnbundlingForkNote195"
+                        $rec.Text = "Business Standard ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) + $addonNames = $([char]0x20AC)$($totalAlaCartePrice.ToString('N2'))/mo. $bpTargetName195 ($([char]0x20AC)$($bpInvPrice.ToString('N2'))/mo) natively includes Intune, Entra ID P1 and Defender for Business -- consolidating may be worth considering.$bpInvFigureSentence$bpTeamsNote195$downgradeForkNote$securityForkNote$teamsUnbundlingForkNote195"
                     }
                     # $downgradeForkNote (built above) already tells the reader this comparison
                     # is void if the separately-assessed Business Basic downgrade is taken --
@@ -287,11 +308,11 @@
                     # that the alternative route already claimed (the blocked-but-informative
                     # convention 150/265 use). SAVINGS-AWARE: a Savings=0 BIZ_DOWNGRADE is a
                     # hedge, not a claim on the seat.
-                    $bizDowngradeClaimed = $priorResults.ContainsKey('BIZ_DOWNGRADE') -and
-                        (@($priorResults['BIZ_DOWNGRADE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+                    # ($bizDowngradeClaimed is computed above, before the text, so the figure's
+                    # voice and the booking agree by construction.)
                     # BF-066: TEAMS_UNBUNDLING joins the same fork (see its note above) --
                     # identical treatment, identical reason.
-                    $rec.Savings = if ($bizDowngradeClaimed -or $teamsUnbundlingClaimed195) { 0 } else { $bpInvSavings }
+                    $rec.Savings = if ($bpInvZeroFork) { 0 } else { $bpInvSavings }
                     # Confidence follows the same fork (cubic, PR #128). Normally this repo
                     # treats Confidence as EVIDENCE STRENGTH, not amount -- so a note that
                     # merely adds context must NOT demote. This case is different in kind: the
@@ -301,7 +322,7 @@
                     # sentence reads as three things disagreeing; Review says "read this
                     # alongside the other card", which is exactly the intent. High is retained
                     # whenever this consolidation IS the active savings route.
-                    $rec.Confidence = if ($bizDowngradeClaimed -or $teamsUnbundlingClaimed195) { 'Review' } else { 'High' }
+                    $rec.Confidence = if ($bpInvZeroFork) { 'Review' } else { 'High' }
                     $rec.Tier = 2
                     $results.Add($rec)
                 }

@@ -1,10 +1,19 @@
 # Changelog
 
-Current: **v0.9.134**
+Current: **v0.9.135**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.135 -- Two assessments stop quoting a saving they do not book
+
+- **Business Premium inversion** (Business Standard + add-ons vs Business Premium) and **Entra
+  Suite consolidation** (Entra ID P2 + Governance) keep their figure visible when a competing
+  assessment on the same license already books the saving -- but the figure now reads as
+  "would otherwise save about ..." rather than "Potential savings: ...", so the card's wording
+  and its booked amount agree. Every such fork in the assessment now follows the same rule.
+- **Test coverage**: 4,587 -> 4,591 Pester tests.
 
 ### v0.9.134 -- The check catalogue re-verified, row by row, against the assessment code
 

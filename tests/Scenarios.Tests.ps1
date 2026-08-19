@@ -8074,6 +8074,39 @@ Describe 'Scenario evaluation -- 195-FrankensteinSuite' {
         $r.Text | Should -BeLike '*downgrade to Business Basic is not taken*'
         $r.Text | Should -BeLike '*downgrade to Business Basic*'
     }
+
+    It 'BF-130: on the BIZ_DOWNGRADE fork the zeroed BIZ_PREMIUM_INVERSION renders its figure as conditional prose, never in the booking voice' {
+        # Same chained shape as the test above. The card books Savings 0 there (PR #128), so a
+        # "Potential savings: EUR X" sentence one line before "no saving is claimed" read as a
+        # contradiction to BOTH reviewers on PR #168; the two younger forks (195 FRANKENSTEIN_BUNDLE,
+        # 210 REDUNDANT_ARCHIVE) were fixed then and this fork was grandfathered (BF-130).
+        $scenario145b = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'INTUNE_A', 'AAD_PREMIUM')
+        $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+        $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
+        $results = Invoke-Scenarios -Scenarios @($scenario145b, $script:scenario195) -Context $ctx -TenantContext $script:tenant
+        $r = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_INVERSION' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Savings | Should -Be 0 -Because 'non-vacuity: the fork must actually be the zero fork'
+        $r.Text | Should -Match 'would otherwise save about'
+        $r.Text | Should -Match 'shown for comparison only and not booked here'
+        $r.Text | Should -Not -Match 'Potential savings'
+    }
+
+    It 'BF-130 CONTROL: with no competing claim the same card keeps the booking voice and its figure' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'INTUNE_A', 'AAD_PREMIUM')
+        $ctx.UsesDesktop = $true
+        $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
+        $results = Invoke-Scenarios -Scenarios @($script:scenario195) -Context $ctx -TenantContext $script:tenant
+        $r = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_INVERSION' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Savings | Should -BeGreaterThan 0
+        $r.Text | Should -Match 'Potential savings'
+        $r.Text | Should -Not -Match 'would otherwise save about'
+    }
 }
 
 # ============================================================
@@ -30675,6 +30708,27 @@ Describe 'Single-claimant SKU double-claim -- BF-016: 232 Check 2 does not re-bo
         # Bullet-splitter contract: the appended sentence must start with a capital so the
         # dashboards' (?<=[.!?])\s+(?=[A-Z0-9]) split does not glue it onto the previous one.
         $bundle.Text | Should -Match '(?<=[.!?])\s+[A-Z][^.!?]*alternative'
+    }
+
+    It 'BF-130: the zeroed ENTRA_BUNDLE renders its figure as conditional prose, not "Potential savings"' {
+        $bundle = Invoke-Scenarios -Scenarios @($script:b3s200, $script:b3s232) -Context (New-B3P2GovCtx) -TenantContext $script:b3eTenant |
+            Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' } | Select-Object -First 1
+        $bundle | Should -Not -BeNullOrEmpty
+        $bundle.Savings | Should -Be 0 -Because 'non-vacuity: this is the zero fork'
+        $bundle.Text | Should -Match 'would otherwise save about'
+        $bundle.Text | Should -Not -Match 'Potential savings'
+        # and the disclosure still follows it (PR #145 contract)
+        $bundle.Text | Should -Match 'no savings are counted here'
+    }
+
+    It 'BF-130 CONTROL: the unclaimed consolidation keeps "Potential savings" and books its figure' {
+        # The exact 58.08 is pinned once, by the Regression test at the top of this Describe;
+        # this control asserts the contract (booked, booking voice), not the price row.
+        $rec = Invoke-Scenarios -Scenarios @($script:b3s232) -Context (New-B3P2GovCtx) -TenantContext $script:b3eTenant |
+            Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' } | Select-Object -First 1
+        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Text | Should -Match 'Potential savings'
+        $rec.Text | Should -Not -Match 'would otherwise save about'
     }
 
     It 'The guard is SKU-precise: a prior 200-tagged claim on a DIFFERENT SKU does not zero it' {
