@@ -42860,6 +42860,18 @@ Describe 'BF-127/128/129 -- 100: unpriced picks render Review/0, Copilot Busines
             $rec.Text | Should -Match 'COPILOT_TEST_UNPRICED_CANONICAL'
             $rec.Text | Should -Not -Match '0[.,]00' -Because 'a EUR 0.00 figure is the exact false confirmation the guard exists to prevent'
         }
+        It 'HAPPY PATH: SPE_E3 + M365_Copilot (the second String ID, priced since v0.9.137) books the full reclaim at High -- same figure as the first spelling (Optibot PR #177)' {
+            $ctx = New-Cp100IdleCtx -SkuList @('SPE_E3', 'M365_Copilot')
+            $results = @(Invoke-Scenarios -Scenarios @($script:cp100) -Context $ctx -TenantContext $script:cpTenant)
+            $rec = @($results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'M365_Copilot') * 12, 2))
+            $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'Microsoft_365_Copilot') * 12, 2)) -Because 'one product, two String IDs, one price'
+            $rec.Savings | Should -BeGreaterThan 0
+            $rec.Confidence | Should -Be 'High'
+            $rec.Text | Should -Match '/mo\)'
+            $rec.Text | Should -Not -Match 'not in the current price list'
+        }
         It 'CONTROL: the priced spelling (SPE_E3 + Microsoft_365_Copilot) still books the full reclaim at High with the price parenthetical' {
             $ctx = New-Cp100IdleCtx -SkuList @('SPE_E3', 'Microsoft_365_Copilot')
             $results = @(Invoke-Scenarios -Scenarios @($script:cp100) -Context $ctx -TenantContext $script:cpTenant)

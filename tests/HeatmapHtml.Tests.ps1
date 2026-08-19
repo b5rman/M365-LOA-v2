@@ -457,6 +457,21 @@ Describe 'M365-Heatmap.ps1 -- Copilot annual investment (real cost, not a hardco
         [decimal]$roi.annualInvestment | Should -Be 0 -Because 'the junk token is not an exact match for any canonical Copilot SKU'
     }
 
+    It 'Prices a holder of the M365_Copilot spelling at the CSV row (27.30 x 12) -- the positive path of the guard (v0.9.137; Optibot PR #177)' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'M365_Copilot')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'copilot-m365-priced')
+        $m = [regex]::Match($html, 'const COPILOT_ROI\s*=\s*(\{.*\});')
+        $roi = $m.Groups[1].Value | ConvertFrom-Json
+        $roi.total | Should -Be 1
+        $csvLine = (Get-Content (Join-Path (Split-Path $script:scriptPath) 'M365SkuPricing.csv')) | Where-Object { $_ -like 'M365_Copilot,*' } | Select-Object -First 1
+        $csvLine | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the row must exist'
+        $monthly = [decimal](($csvLine -split ',')[1])
+        $monthly | Should -BeGreaterThan 0
+        [decimal]$roi.annualInvestment | Should -Be ([math]::Round($monthly * 12, 2)) -Because 'the exact-token lookup must price the second String ID exactly like the first'
+    }
+
     It 'Skips a listed Copilot SKU with no CSV price row instead of treating $0 as a real price (source pin -- every listed spelling is priced since v0.9.137, so the branch is not reachable with the real CSV)' {
         # Until v0.9.137 M365_Copilot was the listed-but-unpriced spelling this test exercised
         # behaviourally; it now has a 27.30 row (same product as Microsoft_365_Copilot). The

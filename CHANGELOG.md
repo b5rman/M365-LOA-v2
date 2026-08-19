@@ -14,7 +14,7 @@ Pester test count the change was gated on. The current release is summarised in
   and watchlist figures instead of the "not in the current price list" note.
 - The dashboard's Copilot-investment tile follows automatically. The unpriced-licence guard
   added in v0.9.131 stays in place (its tests now exercise it through a synthetic spelling).
-- **Test coverage**: 4,594 Pester tests (unchanged).
+- **Test coverage**: 4,594 -> 4,596 Pester tests (two positive-path tests for the newly priced spelling).
 
 ### v0.9.136 -- Test fixtures start from the same empty policy fields the assessment does
 
