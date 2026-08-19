@@ -2267,9 +2267,10 @@ function Initialize-SkuData {
     # from the licensing-service-plan-reference), it never appeared in any real inventory, and its
     # only effect was an unpriced canonical candidate that could quote EUR 0.00 at Confidence High.
     # BF-129: M365_Copilot (a809996b, "Microsoft Copilot for Microsoft 365") IS a documented String
-    # ID and joins the list (its friendly name was already in M365SkuData.json); it is unpriced
-    # until the channel price is confirmed, which 100's unpriced-pick guard renders as Review /
-    # Savings=0 naming the SKU.
+    # ID and joins the list (its friendly name was already in M365SkuData.json). It is the SAME
+    # product as Microsoft_365_Copilot under Microsoft's other String ID and is priced at the same
+    # 27.30 since v0.9.137; 100's unpriced-pick guard (Review / Savings=0 naming the SKU) stays in
+    # place for any future spelling that lacks a CSV row.
     $copilotProductivitySkus = @("Microsoft_365_Copilot","M365_Copilot")
     $copilotBusinessSkus     = @("Microsoft_365_Copilot_Business")
     $copilotSecuritySkus     = @("MICROSOFT_SECURITY_COPILOT")

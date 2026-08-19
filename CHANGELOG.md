@@ -1,10 +1,20 @@
 # Changelog
 
-Current: **v0.9.136**
+Current: **v0.9.137**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.137 -- Microsoft 365 Copilot is priced under both of Microsoft's String IDs
+
+- The `M365_Copilot` spelling ("Microsoft Copilot for Microsoft 365" -- the same product as
+  `Microsoft_365_Copilot`, which Microsoft lists under two String IDs) now carries the same
+  EUR 27.30 price row, so a tenant that reports the seat under that ID gets the Copilot reclaim
+  and watchlist figures instead of the "not in the current price list" note.
+- The dashboard's Copilot-investment tile follows automatically. The unpriced-licence guard
+  added in v0.9.131 stays in place (its tests now exercise it through a synthetic spelling).
+- **Test coverage**: 4,594 Pester tests (unchanged).
 
 ### v0.9.136 -- Test fixtures start from the same empty policy fields the assessment does
 

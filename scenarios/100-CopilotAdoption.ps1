@@ -77,7 +77,7 @@
             # BF-076b: priced-preferred and deterministically ordered, same idiom as the
             # Teams Premium pick below (BF-050) and 250/180/185/190. A bare first-match let
             # SkuList ORDER decide which held Copilot spelling this card prices, and the
-            # productivity list can carry an UNPRICED spelling (today M365_Copilot, no
+            # productivity list can carry an UNPRICED spelling (M365_Copilot was one until its
             # M365SkuPricing.csv row) -- so a seat holding both it and a priced
             # Microsoft_365_Copilot could reach COPILOT_RECLAIM quoting EUR 0.00/mo at
             # Confidence High; the price guard below covers the remaining all-unpriced case. Cheapest-first among priced candidates is the under-commit
@@ -150,7 +150,7 @@
                 $copilotPrice = Get-SkuMonthlyPrice $copilotSku
                 $copilotAnnual = [math]::Round($copilotPrice * 12, 2)
                 # BF-127 generic price guard (rule 1.4 of the review brief): a pick with no price
-                # row -- today M365_Copilot, or any unlisted spelling the -match residual catches
+                # row -- a canonical spelling that lost its CSV row, or any unlisted spelling the -match residual catches
                 # -- must never render "(EUR 0.00/mo)" at Confidence High or book 0 as if it were a
                 # measured figure. Every card below switches its price parenthetical to a named
                 # "not in the price list" tag, drops its money tail for a verify note, and the

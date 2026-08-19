@@ -42088,11 +42088,18 @@ Describe 'Wave 3 / BF-076 -- an E3 Unattended suite is never priced as a Copilot
     }
 
     It 'BF-076b: the Copilot pick is priced-preferred -- an unpriced spelling first in SkuList never sets the figure' {
-        # M365_Copilot (BF-129, replacing the dropped non-Learn MICROSOFT_COPILOT spelling) is on
-        # the canonical productivity list but has no M365SkuPricing.csv row. Under the old bare
-        # first-match this card reached COPILOT_RECLAIM quoting EUR 0.00/mo at Confidence High.
-        $ctx = New-W3IdleCtx -SkuList @('EXCHANGESTANDARD', 'M365_Copilot', 'Microsoft_365_Copilot')
-        $results = @(Invoke-Scenarios -Scenarios @($script:w3s100) -Context $ctx -TenantContext $script:w3Tenant)
+        # Every REAL canonical Copilot spelling is priced since v0.9.137 (M365_Copilot got its
+        # 27.30 row), so the unpriced-first shape is exercised through a synthetic canonical
+        # spelling injected into a cloned SkuData -- 100 reads the list from tenant.SkuData, so
+        # this is the honest seam. Under the old bare first-match this card reached
+        # COPILOT_RECLAIM quoting EUR 0.00/mo at Confidence High.
+        $tenantU = New-TestTenantContext
+        $skuDataU = $tenantU.SkuData.Clone()
+        $skuDataU.CopilotProductivitySkus = @($tenantU.SkuData.CopilotProductivitySkus) + 'COPILOT_TEST_UNPRICED_CANONICAL'
+        $tenantU.SkuData = $skuDataU
+        (Get-SkuMonthlyPrice 'COPILOT_TEST_UNPRICED_CANONICAL') | Should -Be 0 -Because 'non-vacuity: the synthetic spelling must be unpriced'
+        $ctx = New-W3IdleCtx -SkuList @('EXCHANGESTANDARD', 'COPILOT_TEST_UNPRICED_CANONICAL', 'Microsoft_365_Copilot')
+        $results = @(Invoke-Scenarios -Scenarios @($script:w3s100) -Context $ctx -TenantContext $tenantU)
         $rec = $results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'Microsoft_365_Copilot') * 12, 2))
@@ -42801,6 +42808,13 @@ Describe 'BF-127/128/129 -- 100: unpriced picks render Review/0, Copilot Busines
     BeforeAll {
         $script:cp100 = $script:allScenarios | Where-Object { $_.Tag -eq 'COPILOT' }
         $script:cpTenant = New-TestTenantContext
+        # v0.9.137: M365_Copilot is priced (27.30, same product as Microsoft_365_Copilot under
+        # Microsoft's other String ID), so the unpriced-canonical guard is exercised through a
+        # synthetic spelling on a CLONED SkuData -- 100 reads the list from tenant.SkuData.
+        $script:cpTenantU = New-TestTenantContext
+        $script:cpSkuDataU = $script:cpTenantU.SkuData.Clone()
+        $script:cpSkuDataU.CopilotProductivitySkus = @($script:cpTenantU.SkuData.CopilotProductivitySkus) + 'COPILOT_TEST_UNPRICED_CANONICAL'
+        $script:cpTenantU.SkuData = $script:cpSkuDataU
         function script:New-Cp100IdleCtx {
             param([string[]]$SkuList)
             $ctx = New-BaseUserContext
@@ -42825,22 +42839,25 @@ Describe 'BF-127/128/129 -- 100: unpriced picks render Review/0, Copilot Busines
         It 'M365_Copilot resolves to its Learn product name' {
             Resolve-SkuFriendlyName 'M365_Copilot' | Should -Be 'Microsoft Copilot for Microsoft 365'
         }
-        It 'NON-VACUITY: M365_Copilot is unpriced in this run, which is what the BF-127 guard below is exercised on' {
-            (Get-SkuMonthlyPrice 'M365_Copilot') | Should -Be 0
+        It 'M365_Copilot is priced at the same 27.30 as Microsoft_365_Copilot (one product, two String IDs; v0.9.137), and the synthetic guard spelling is unpriced' {
+            (Get-SkuMonthlyPrice 'M365_Copilot') | Should -Be (Get-SkuMonthlyPrice 'Microsoft_365_Copilot')
             (Get-SkuMonthlyPrice 'Microsoft_365_Copilot') | Should -BeGreaterThan 0
+            (Get-SkuMonthlyPrice 'COPILOT_TEST_UNPRICED_CANONICAL') | Should -Be 0 -Because 'non-vacuity for the BF-127 guard tests below'
+            @($script:cpTenantU.SkuData.CopilotProductivitySkus) | Should -Contain 'COPILOT_TEST_UNPRICED_CANONICAL'
+            @($script:cpTenant.SkuData.CopilotProductivitySkus) | Should -Not -Contain 'COPILOT_TEST_UNPRICED_CANONICAL' -Because 'the clone must not leak into the shared fixture'
         }
     }
 
     Context 'BF-127 -- an unpriced Copilot pick never renders EUR 0.00 at Confidence High' {
-        It 'canonical-but-unpriced only (SPE_E3 + M365_Copilot): the reclaim card is Review / Savings 0 and names the SKU as not in the price list' {
-            $ctx = New-Cp100IdleCtx -SkuList @('SPE_E3', 'M365_Copilot')
-            $results = @(Invoke-Scenarios -Scenarios @($script:cp100) -Context $ctx -TenantContext $script:cpTenant)
+        It 'canonical-but-unpriced only (SPE_E3 + the synthetic canonical): the reclaim card is Review / Savings 0 and names the SKU as not in the price list' {
+            $ctx = New-Cp100IdleCtx -SkuList @('SPE_E3', 'COPILOT_TEST_UNPRICED_CANONICAL')
+            $results = @(Invoke-Scenarios -Scenarios @($script:cp100) -Context $ctx -TenantContext $script:cpTenantU)
             $rec = @($results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' })[0]
             $rec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the zero-activity shape must reach the reclaim branch'
             $rec.Savings | Should -Be 0
             $rec.Confidence | Should -Be 'Review'
             $rec.Text | Should -Match 'not in the current price list'
-            $rec.Text | Should -Match 'M365_Copilot'
+            $rec.Text | Should -Match 'COPILOT_TEST_UNPRICED_CANONICAL'
             $rec.Text | Should -Not -Match '0[.,]00' -Because 'a EUR 0.00 figure is the exact false confirmation the guard exists to prevent'
         }
         It 'CONTROL: the priced spelling (SPE_E3 + Microsoft_365_Copilot) still books the full reclaim at High with the price parenthetical' {
@@ -42854,8 +42871,8 @@ Describe 'BF-127/128/129 -- 100: unpriced picks render Review/0, Copilot Busines
             $rec.Text | Should -Not -Match 'not in the current price list'
         }
         It 'co-hold of the unpriced canonical and the priced canonical picks the PRICED one (BF-076b, retargeted from the dropped spelling)' {
-            $ctx = New-Cp100IdleCtx -SkuList @('EXCHANGESTANDARD', 'M365_Copilot', 'Microsoft_365_Copilot')
-            $results = @(Invoke-Scenarios -Scenarios @($script:cp100) -Context $ctx -TenantContext $script:cpTenant)
+            $ctx = New-Cp100IdleCtx -SkuList @('EXCHANGESTANDARD', 'COPILOT_TEST_UNPRICED_CANONICAL', 'Microsoft_365_Copilot')
+            $results = @(Invoke-Scenarios -Scenarios @($script:cp100) -Context $ctx -TenantContext $script:cpTenantU)
             $rec = @($results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' })[0]
             $rec | Should -Not -BeNullOrEmpty
             $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'Microsoft_365_Copilot') * 12, 2))
@@ -42876,14 +42893,14 @@ Describe 'BF-127/128/129 -- 100: unpriced picks render Review/0, Copilot Busines
             # branch does -- the reader is told to confirm a price, so the card has to name it.
             $watchStub = @{ Tag = 'ONBOARDING_WATCH'; Category = 'Onboarding Watch'; Tier = 2; Confidence = 'Review'; Priority = 1; DependsOn = @()
                             Evaluate = { param($ctx, $pr, $tenant) $r = [Recommendation]::new(); $r.Tag = 'ONBOARDING_WATCH'; $r.Category = 'Onboarding Watch'; $r.Savings = 0; $r.Tier = 2; $r.Confidence = 'Review'; $r.Priority = 9999; return $r } }
-            $ctx = New-Cp100IdleCtx -SkuList @('SPE_E3', 'M365_Copilot')
-            $results = @(Invoke-Scenarios -Scenarios @($watchStub, $script:cp100) -Context $ctx -TenantContext $script:cpTenant)
+            $ctx = New-Cp100IdleCtx -SkuList @('SPE_E3', 'COPILOT_TEST_UNPRICED_CANONICAL')
+            $results = @(Invoke-Scenarios -Scenarios @($watchStub, $script:cp100) -Context $ctx -TenantContext $script:cpTenantU)
             $rec = @($results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' })[0]
             $rec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the watch band keeps the card, it only zeroes the money'
             $rec.Savings | Should -Be 0
             $rec.Text | Should -Match 'onboarding window'
             $rec.Text | Should -Match 'no row in this run''s price list'
-            $rec.Text | Should -Match 'M365_Copilot'
+            $rec.Text | Should -Match 'COPILOT_TEST_UNPRICED_CANONICAL'
             # CONTROL: the priced spelling in the same band carries the price parenthetical and no verify note.
             $ctxP = New-Cp100IdleCtx -SkuList @('SPE_E3', 'Microsoft_365_Copilot')
             $recP = @(@(Invoke-Scenarios -Scenarios @($watchStub, $script:cp100) -Context $ctxP -TenantContext $script:cpTenant) | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' })[0]
@@ -42892,9 +42909,9 @@ Describe 'BF-127/128/129 -- 100: unpriced picks render Review/0, Copilot Busines
             $recP.Text | Should -Not -Match 'no row in this run''s price list'
         }
         It 'the watchlist card on an unpriced pick drops its at-risk-spend tail for the verify note' {
-            $ctx = New-Cp100IdleCtx -SkuList @('SPE_E3', 'M365_Copilot')
+            $ctx = New-Cp100IdleCtx -SkuList @('SPE_E3', 'COPILOT_TEST_UNPRICED_CANONICAL')
             $ctx.HasAnyActivity = $true; $ctx.TeamsTotal = 40
-            $results = @(Invoke-Scenarios -Scenarios @($script:cp100) -Context $ctx -TenantContext $script:cpTenant)
+            $results = @(Invoke-Scenarios -Scenarios @($script:cp100) -Context $ctx -TenantContext $script:cpTenantU)
             $rec = @($results | Where-Object { $_.Tag -eq 'COPILOT_WATCHLIST' })[0]
             $rec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: active workloads + zero Copilot = watchlist'
             $rec.Text | Should -Not -Match 'At-risk spend'
