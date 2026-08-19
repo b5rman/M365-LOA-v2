@@ -626,7 +626,9 @@ Current: **v0.9.130**
   the Copilot tab's at-risk spend, the executive summary's Copilot rows -- now derives from
   these prices; because Business is now the cheaper of the two, a user holding both is
   assessed on the Business price (the tool's under-commit rule for a reclaim).
-- No assessment logic changes.
+- No assessment logic changes. (v0.9.128 and v0.9.129 -- the batch D and batch G+H
+  assessment fixes -- are on their own pull requests and take their place above this entry
+  when they merge.)
 
 ### v0.9.129 -- Deferral guards that can actually fail, and the right product on every card
 
