@@ -72,25 +72,23 @@ by UPN and generates per-user assessments.
 
 ### Optimization Checks
 
-164 Scenarios across 66 files + Compliance Cost Tracking -- the full catalogue, check by check, is in [SCENARIOS.md](SCENARIOS.md).
+156 checks across 66 scenario files, plus tenant-level findings and compliance cost tracking -- the full catalogue, check by check, is in [SCENARIOS.md](SCENARIOS.md).
 
 | Area | Checks |
 |---|---|
-| Tier 0 — Unlicensed & Non-Human Accounts | 15 |
-| Tier 1 — Quick Wins | 20 |
-| Tier 2 — Right-Sizing Opportunities | 38 |
-| Activity & Behavioral Analysis | 27 |
-| Security & Compliance Coverage | 11 |
-| Administrative & Compliance | 11 |
+| Tier 0 — Unlicensed & Non-Human Accounts | 10 |
+| Tier 1 — Quick Wins | 23 |
+| Tier 2 — Right-Sizing Opportunities | 45 |
+| Activity & Behavioral Analysis | 28 |
+| Security & Compliance Coverage | 13 |
+| Administrative & Compliance | 10 |
 | Dormancy & Automation Detection | 9 |
-| Usage Observations (standalone licenses only) | 8 |
-| Operational Review | 5 |
-| Cloud PC Optimization | 2 |
-| Tenant-Level Optimization | 5 |
-| Newly Catalogued Checks (2026-07 engagement) | 11 |
-| PSTN Calling-Plan Optimization | 1 |
-| Non-Human Account Add-Ons | 1 |
-| **Total** | **164** |
+| Usage Observations (standalone licenses only) | 4 |
+| Operational Review | 8 |
+| Cloud PC Optimization | 4 |
+| Tenant-Level Optimization | 2 |
+| **Total** | **156** |
+
 
 ## Requirements
 
@@ -399,7 +397,7 @@ assets/                                  # Brand assets (cover/header images, no
 App registration\
   LOA-App-Registration-Setup.ps1         # App registration + certificate setup
 README.md                                # This file: overview, setup, usage, outputs, current release
-SCENARIOS.md                             # Full catalogue of the 164 optimization checks
+SCENARIOS.md                             # Full catalogue of the 156 optimization checks
 CHANGELOG.md                             # Full version history (newest first)
 ```
 
@@ -446,19 +444,35 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.133** -- latest change below; the full history (139 entries) is in
+Current: **v0.9.134** -- latest change below; the full history (140 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.133 -- Documentation reorganised: a short README, a full changelog, a check catalogue
+### v0.9.134 -- The check catalogue re-verified, row by row, against the assessment code
 
-- **README.md** is now a navigable overview -- contents, a quick start, what the assessment
-  collects, requirements, setup, usage, outputs and the current release -- instead of a
-  4,000-line scroll. Nothing was dropped: the two long sections moved to files of their own.
-- **SCENARIOS.md** carries the full catalogue of the 164 optimization checks, by area; the
-  README keeps a per-area summary table that links to it.
-- **CHANGELOG.md** carries the full version history (newest first); the README keeps only the
-  current release's entry and links to the rest.
-- No assessment, output or test changed (4,587 Pester tests).
+- **Every row of [SCENARIOS.md](SCENARIOS.md) was checked against the scenario that implements it**
+  (trigger population, thresholds, the product proposed, what is booked and what is only
+  reviewed). The catalogue now lists **156 checks**: one row per distinct finding a customer can
+  see on an assessment card.
+- **Corrected**: rows that had drifted from the code -- among them three that stated the opposite
+  of the assessment (a hold-bound mailbox's license is retained, not removable), thresholds
+  (Exchange Plan 2 right-sizing at 45 GB; external sharing at 25 files, not a percentage),
+  product names (the No-PSTN E5 variant; Teams Shared Devices for shared mailboxes only), and
+  counts or ratios the code does not use (suite inversion fires on one add-on; no fixed
+  "75% cheaper" or "EUR 500 / 5%" gates).
+- **Removed**: 12 rows describing checks that were never built or have been retired (unlicensed
+  shared-mailbox size, unlicensed automation/admin accounts, OneDrive Plan 2 downgrade, four
+  usage-observation variants, trial expiry and licence-queue rows, an Entra Suite review).
+- **Merged**: 17 rows that described the same code branch twice (forwarding mailbox x2, external
+  sharing, compliance coverage, Copilot "not in report" variants, scoped vs tenant-wide CA, the
+  unlicensed/licensed variants of the PIM/CA/MDO compliance branches, and the a-la-carte union row).
+- **Added**: 20 checks the catalogue never listed -- premium suites on non-human accounts, the
+  E1/Business Basic Frontline downgrade, Defender and Power BI Pro overlap with E5, stale and
+  never-activated Apps, stale sign-in, onboarding watch, shared-mailbox conversion, the large-data
+  observation, Cloud PC prerequisites, the combined CA + MDO gap, standalone Audio Conferencing,
+  the three Purview DLP scope findings, Purview Suite for Business, and the shared-mailbox archive
+  and Defender-Suite retain/review cards.
+- README's per-area summary table follows the new catalogue. No assessment, output or test
+  changed (4,587 Pester tests).
 
 ## License
 

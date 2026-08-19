@@ -1,234 +1,207 @@
 # Optimization Checks
 
-164 Scenarios across 66 files + Compliance Cost Tracking
+156 checks across 66 scenario files, plus tenant-level findings and compliance cost tracking
 
-This is the full catalogue of checks the assessment runs, grouped by area. The README's
-[What It Does](README.md#what-it-does) section carries the summary. Check 44b is a sub-case of
-check 44 and is not counted separately, which is why the per-area counts sum to 164.
+This is the full catalogue of checks the assessment runs, grouped by area: one row per distinct
+finding a customer can see on an assessment card. The README's [What It Does](README.md#what-it-does)
+section carries the per-area summary. Re-verified row by row against the scenario code on 2026-08-19.
 
 ## Tier 0 — Unlicensed & Non-Human Accounts
 | # | Check | Description |
 |---|-------|-------------|
-| 1 | **Shared mailbox (unlicensed)** | Shared mailbox under 50 GB — no license required |
-| 2 | **Shared mailbox storage warning** | Unlicensed shared mailbox approaching 50 GB limit — will need a license if it exceeds the cap |
-| 3 | **Room/Equipment mailbox** | No user license needed for room/equipment accounts |
-| 4 | **Unlicensed user mailbox** | User mailbox with no license assigned — data will be purged after 30 days |
-| 5 | **Inactive mailbox (free)** | Unlicensed mailbox on Litigation Hold — Microsoft auto-converts this to a free Inactive Mailbox that preserves all content |
-| 6 | **Unlicensed data risk (OneDrive)** | Unlicensed user with OneDrive data — Microsoft will purge the data after 30 days without a license |
-| 7 | **Unlicensed data risk (combined)** | Unlicensed user with mailbox and/or OneDrive data — Microsoft purges both after 30 days without a license |
-| 8 | **MDO policy gap (unlicensed)** | Unlicensed mailbox in scope of Defender for Office 365 policies — needs a license for MDO coverage to apply |
-| 9 | **Guest account waste** | External B2B guest user (#EXT#) holding a paid license — guests are covered by the 1:5 Entra ID member-to-guest ratio |
-| 10 | **Guest user (free SKU)** | Guest user with a free license assigned — no financial impact, informational only |
-| 11 | **Automation account (unlicensed)** | Unlicensed service/sync account (e.g. AD Connect, sync_*) — no license cost, consider converting to Workload Identity |
-| 12 | **Dormant admin risk (unlicensed)** | Enabled unlicensed admin with no sign-in — security risk even without license cost |
-| 13 | **PIM licensing check (unlicensed)** | Unlicensed user with Privileged Identity Management role assignments — requires Entra ID P2 license |
-| 14 | **CA P1 licensing check (unlicensed, scoped)** | Unlicensed user targeted by a Conditional Access policy — requires Entra ID P1 license |
-| 15 | **CA P1 licensing check (unlicensed, tenant-wide)** | Unlicensed user included in tenant-wide Conditional Access policies — requires Entra ID P1 license |
+| 1 | **Room/Equipment mailbox** | Booking-only room or equipment account with no user license — no license is needed; a Teams Rooms Basic/Pro license applies only when a Teams Rooms device signs in |
+| 2 | **Unlicensed user mailbox** | User mailbox with no license assigned — mailbox data is permanently deleted 30 days after license removal; back up, convert to a shared mailbox (under 50 GB) or re-license |
+| 3 | **Inactive mailbox on hold** | Unlicensed mailbox still on Litigation Hold while the account exists — not yet a free Inactive Mailbox; deleting the account while the hold remains converts it at no license cost |
+| 4 | **Unlicensed OneDrive data** | Unlicensed user with OneDrive data — read-only after 60 days, archived at 93 days, deleted only if archive retention billing is never enabled |
+| 5 | **Unlicensed data risk (combined)** | Unlicensed user with mailbox and OneDrive data — the mailbox is deleted 30 days after license removal; OneDrive follows the separate 60/93-day timeline |
+| 6 | **Guest account with paid license** | External B2B guest user holding a paid license — guests are covered by the tenant's Entra ID member-to-guest entitlement for most needs; the paid license may be reclaimable, netted against any real dependency |
+| 7 | **Guest user (free SKU)** | Guest user with only a free license assigned — no financial impact, review whether the assignment is intentional |
+| 8 | **Premium suite on a non-human account** | Shared mailbox, room or equipment account holding a premium user suite (E3/E5/Business Premium) — Exchange Online Plan 2 may be sufficient; the figure assumes the whole account is right-sized |
+| 9 | **Interactive add-on on a non-human account** | Shared mailbox, room or equipment account holding a user-interactive add-on (Copilot, Visio or Project) it can never launch — a near-certain reclaim of the add-on; a co-held Power BI Pro/Premium Per User is flagged separately at lower confidence, since it can reflect a service account's dataset refresh |
+| 10 | **Device-managed account** | Account holding only device-class licenses (per-device Intune, Defender for Endpoint) and no productivity entitlement — categorised as a kiosk/shared terminal so it is not flagged for user-licence upsells; reviewed for policy scope instead |
 
 ## Tier 1 — Quick Wins
 | # | Check | Description |
 |---|-------|-------------|
-| 16 | **E5 Data Hoarder** | Disabled account on Litigation Hold with expensive suite — license is NOT needed for the hold |
-| 17 | **Inactive Hold** | Disabled account on Litigation Hold with cheaper license — same safe removal applies |
-| 18 | **Disabled account review** | Disabled account still licensed — cannot verify Litigation Hold status without Exchange Online connection; check manually before removing |
-| 19 | **Disabled shared mailbox (MDO)** | Disabled shared mailbox protected by Defender for Office 365 policies — downgrade to Exchange Plan 2 or MDO add-on instead of full removal |
-| 20 | **Disabled account licensed** | Sign-in is blocked and no Litigation Hold detected — remove license to stop billing |
-| 21 | **Disabled account (free SKU)** | Disabled account with a free license — no financial impact but consider removing for tenant hygiene |
-| 22 | **Shared mailbox on Litigation Hold** | Shared mailbox on Litigation Hold — license is NOT needed to maintain the hold, safe to remove |
-| 23 | **Shared mailbox review** | Shared mailbox size is unknown (usage report missing) — cannot safely recommend removal without verifying size |
-| 24 | **Shared mailbox over 50 GB** | Shared mailbox exceeds the free 50 GB limit — requires Exchange Online Plan 2 or a suite license to support the larger mailbox |
-| 25 | **Shared mailbox (MDO coverage)** | Shared mailbox under 50 GB but protected by Defender for Office 365 policies — downgrade to Exchange Plan 2 or MDO add-on instead of full removal |
-| 26 | **Shared mailbox waste** | Shared mailbox under 50 GB with a paid user license — shared mailboxes under 50 GB do not require a license |
-| 27 | **Room/Equipment mailbox waste** | Room/equipment with full user license instead of a Teams Rooms SKU — only needs Teams Rooms license |
-| 28 | **Non-human account waste** | Service accounts (svc-, app-, noreply@, etc.) holding expensive user licenses — consider Workload Identity or remove |
-| 29 | **Dormant account** | User has not signed in within the configurable lookback window (default 30 days) — license is likely wasted |
-| 30 | **No activity** | User signed in but has zero usage across all M365 workloads (Exchange, Teams, OneDrive, SharePoint) — license not being used |
-| 31 | **Background sync only** | Zero interactive activity but OneDrive syncing in background — likely an abandoned device, not a real user |
-| 32 | **Forwarding mailbox waste** | Dormant user whose mailbox only auto-forwards to an **external** address — a license is not needed just to forward (a free Mail Contact can replace it). Forwards to another recipient inside the tenant are surfaced for review only, not booked as savings |
-| 33 | **Overlapping assignments** | Same license SKU assigned both directly and via group-based licensing — remove the direct assignment |
-| 34 | **Duplicate suite coverage** | Standalone license already included in the user's suite — paying twice for the same capability |
-| 35 | **Viral/exploratory cleanup** | Self-service free/trial licenses (Power BI Free, Teams Exploratory, etc.) alongside a paid suite — remove to clean up inventory |
+| 11 | **Disabled account on hold (expensive suite)** | Disabled account on Litigation Hold still carrying an expensive suite — removing the license alone is not safe; deleting the account while the hold is active can convert the mailbox to a free Inactive Mailbox |
+| 12 | **Disabled account on hold (other license)** | Disabled account on Litigation Hold with a cheaper or F-series license — removing the license alone is not safe; confirm a hold-capable entitlement exists before relying on Inactive Mailbox conversion |
+| 13 | **Disabled account review** | Disabled account still licensed, Exchange Online data not available — hold status could not be checked; review whether active holds exist before removing the license |
+| 14 | **Disabled shared mailbox (MDO)** | Disabled shared mailbox protected by Defender for Office 365 policies — a standalone Defender for Office 365 P1 add-on may keep that protection instead of full removal |
+| 15 | **Disabled shared mailbox (archive)** | Disabled account converted to a shared mailbox with an active in-place archive — removing the license disables the archive; Exchange Online Plan 2, or Plan 1 plus Archiving, keeps it available |
+| 16 | **Disabled account licensed** | Sign-in is blocked and no Litigation Hold is detected — the license may be removed to stop billing |
+| 17 | **Disabled account (free SKU)** | Disabled account with only a free license — no financial impact, consider removing for tenant hygiene |
+| 18 | **Shared mailbox on Litigation Hold** | Shared mailbox on Litigation Hold — the license is required to maintain the hold and cannot be removed while the hold is active |
+| 19 | **Shared mailbox review** | Shared mailbox size is unknown (usage report missing) — removal cannot be safely proposed without verifying size and hold status |
+| 20 | **Shared mailbox over 50 GB** | Shared mailbox above the free 50 GB limit — requires Exchange Online Plan 2 or a suite license; the license is retained |
+| 21 | **Shared mailbox with active archive** | Shared mailbox under 50 GB with an active in-place archive — removing the license disables the archive; Exchange Online Plan 2, or Plan 1 plus the Archiving add-on, is needed to keep it |
+| 22 | **Shared mailbox (MDO coverage)** | Shared mailbox under 50 GB but protected by Defender for Office 365 policies — a standalone Defender for Office 365 P1 add-on may keep that protection instead of full removal |
+| 23 | **Shared mailbox waste** | Shared mailbox under 50 GB with a paid user license and no hold, archive or MDO dependency — shared mailboxes under 50 GB do not require a license |
+| 24 | **Room/Equipment mailbox waste** | Room or equipment account carrying non-room licenses alongside (or instead of) a Teams Rooms license — the non-room licenses may be candidates for removal; a Teams Rooms license is only needed for a signing-in device |
+| 25 | **Dormant account** | User has not signed in interactively within the configurable window (default 30 days) — the license is likely wasted; automation and admin accounts are routed to their own checks |
+| 26 | **No activity** | User signed in but shows zero usage across all M365 workloads (Exchange, Teams, OneDrive, SharePoint) — the license is not being used; a cheaper plan or removal may apply |
+| 27 | **Background sync only** | Zero interactive activity but OneDrive syncing in the background — likely an abandoned powered-on device, not a real user |
+| 28 | **Forwarding mailbox waste (external)** | Dormant or never-signed-in user whose mailbox only auto-forwards to an external address — a license is not needed just to forward (a free Mail Contact can replace it); an internal forward stays a review item |
+| 29 | **Overlapping assignments** | Same license assigned both directly and via group-based licensing — no cost impact, removing the direct assignment simplifies administration |
+| 30 | **Duplicate suite coverage** | Standalone license already included in the user's suite — paying twice for the same capability; the standalone is a removal candidate |
+| 31 | **Viral/exploratory cleanup** | Self-service free/trial licenses (Teams Exploratory, Power Apps/Automate viral plans, Teams Free) alongside a paid suite — removing them avoids provisioning conflicts |
+| 32 | **Teams standalone shelfware** | Standalone Microsoft Teams license with zero Teams activity — if the bundled Exchange Online Kiosk mailbox, Office for the Web and OneDrive are also unused the license may be reclaimed; otherwise a review item |
+| 33 | **Standalone Exchange shelfware** | Standalone Exchange Online Plan 1/2 (not part of a suite) with zero email activity, reads included — a reclaim candidate, or conversion to a free shared mailbox when the address is still needed and size allows |
 
 ## Tier 2 — Right-Sizing Opportunities
 | # | Check | Description |
 |---|-------|-------------|
-| 36 | **Suite Inversion** | E3 plus two or more E5-included add-ons costs more than a full E5 license — upgrading to E5 saves money |
-| 37 | **E3→E5 consolidation** | E3 with E5-included add-ons at similar cost to E5 — consolidating to E5 simplifies management (verify unused E5 features are acceptable) |
-| 38 | **Bundle consolidation (E3)** | Office 365 E3 + EMS E3 + Windows E3 purchased separately — cheaper as a single M365 E3 bundle |
-| 39 | **Bundle consolidation (E5)** | Office 365 E5 + EMS E5 + Windows E5 purchased separately — cheaper as a single M365 E5 bundle |
-| 40 | **Teams unbundling** | Suite includes Teams but user has zero Teams activity — switch to the "without Teams" SKU variant to reduce cost |
-| 41 | **Windows license waste** | Standalone Windows E3/E5 assigned but user has no Windows device activations — only uses Mac or mobile |
-| 42 | **Seeded Visio overlap** | Visio Plan 1 assigned but E3/E5 suite already includes the Visio web app — Plan 1 is redundant |
-| 43 | **Frontline candidate** | E3/E5 user who only uses web and mobile apps — eligible for much cheaper F3 Frontline license |
-| 44 | **Frontline (high confidence)** | E3/E5 user with web/mobile only usage and zero desktop device activations — strong candidate for F3 downgrade |
-| 44b | **Frontline CPC guard** | Web/mobile only but has Cloud PC Enterprise license — recommends E3 instead of F3 to maintain CPC prerequisites (Intune, Entra P1, Windows Enterprise E3) |
-| 45 | **Frontline blocked (archive)** | Web/mobile only usage but mailbox has an archive — F3 does not support archive mailboxes |
-| 46 | **Frontline rescue** | Archive blocks F3 downgrade — E1 or Business Basic supports archive and costs less than E3/E5 (Business Basic only offered on tenants under the 300-seat Business cap; E1 otherwise) |
-| 47 | **Frontline blocked (multi-PC)** | Web/mobile only usage but Office is activated on 2+ PCs — F3 limits desktop apps to shared/VDI devices only |
-| 48 | **Frontline review** | E3/E5 user may qualify for F3 but app platform usage data is unavailable — manual review needed |
-| 49 | **F3→F1 micro-downgrade** | F3 user whose only activity is Teams on mobile/web — F1 provides Teams access at approximately half the cost |
-| 50 | **Frontline add-on bloat** | F1/F3 base license + multiple add-ons costs more than Business Premium or E3 — consolidate to a single suite (Business Premium consolidation only offered on tenants under the 300-seat Business cap) |
-| 51 | **Frontline compliance breach** | F1/F3 user with desktop Office app activations (Windows/Mac) — F-series does NOT include desktop apps, this is a licensing compliance violation flagged in Microsoft audits |
-| 52 | **Business Basic candidate** | Business Standard user who only uses web/mobile apps — downgrade to Business Basic |
-| 53 | **Business Basic review** | Business Standard user may qualify for Basic but app usage data is unavailable — manual review needed |
-| 54 | **E1→Business Basic arbitrage** | Office 365 E1 user on a tenant under 300 seats — Business Basic offers the same features at a lower price |
-| 55 | **O365 E3→E1 downgrade** | Office 365 E3 user with no desktop app usage and mailbox under 50 GB — Office 365 E1 provides sufficient capability |
-| 56 | **E3→Business Premium** | M365 E3 user on a tenant under 300 seats with a mailbox within Business Premium's 100 GB capacity (raised from 50 GB by Microsoft's July 2026 Business packaging update, rolling out over summer 2026) — Business Premium is cheaper and includes security features |
-| 57 | **Business Premium inversion** | Business Standard + security/compliance add-ons costs more than Business Premium — upgrade saves money and adds Intune + Entra P1 |
-| 58 | **Business Premium security review** | Business Premium already includes Defender for Business — verify the additional Defender Suite add-on is justified |
-| 59 | **E5 Voice waste** | M365 E5 user with zero Teams calls and meetings — swap to E5 without Audio Conferencing to save on telephony cost |
-| 60 | **Apps Enterprise→Business** | M365 Apps for Enterprise on a tenant under 300 seats — the identical Apps for Business SKU is cheaper |
-| 61 | **Standalone desktop app waste** | M365 Apps for Enterprise/Business assigned but user never uses desktop Office — only web/mobile access detected (names Business Basic as a downgrade option only on tenants under the 300-seat Business cap) |
-| 62 | **A la carte waste (Kiosk)** | Exchange Kiosk + M365 Apps purchased separately costs more than a single Business Standard license |
-| 63 | **A la carte waste (Plan 1)** | Exchange Plan 1 + M365 Apps purchased separately costs more than a single Business Standard license |
-| 64 | **Bundle inefficiency** | Business Basic + Apps for Business purchased separately costs more than a single Business Standard license |
-| 65 | **EXO Plan 2 downgrade** | Mailbox under 50 GB on Exchange Plan 2 — Exchange Plan 1 is cheaper and provides up to 50 GB |
-| 66 | **EXO Plan 2 review** | Exchange Plan 2 assigned but usage data is unavailable — manual review needed before downgrading |
-| 67 | **EXO Plan 1→Kiosk** | Standalone Exchange Plan 1 but web-only access and <2 GB mailbox — Kiosk is 75% cheaper. Includes compliance note when user is covered by CA/MDO policies |
-| 68 | **OneDrive Plan 2→Plan 1** | Standalone OneDrive Plan 2 (unlimited storage) assigned but user stores less than 900 GB — Plan 1 with 1 TB cap is sufficient |
-| 69 | **Entra P2→P1 downgrade** | Standalone Entra ID P2 assigned to non-admin who does not use PIM or risk-based Conditional Access — Entra ID P1 is sufficient |
-| 70 | **Over-licensed archive** | Exchange Online Archiving add-on on a small mailbox — archive is underused and cheaper options exist |
-| 71 | **Redundant archive** | Exchange Plan 2 + standalone Exchange Online Archiving — Plan 2 already includes archiving natively |
-| 72 | **Teams Phone right-sizing** | Shared mailbox or room account with full Teams Phone Standard — switch to cheaper Teams Shared Devices license |
-| 73 | **PBI PPU add-on waste** | Full Power BI Premium Per User license assigned but user already gets Pro from their suite — switch to the cheaper PPU add-on |
+| 34 | **Suite inversion** | E3 plus one or more E5-included add-ons costs more than a full E5 license — upgrading to E5 may reduce cost |
+| 35 | **E3→E5 consolidation** | E3 with E5-included add-ons at similar cost to E5 — consolidating to E5 may simplify management (verify unused E5 features are acceptable) |
+| 36 | **Bundle consolidation (E3)** | Office 365 E3 + EMS E3 + Windows E3 purchased separately — cheaper as a single M365 E3 bundle |
+| 37 | **Bundle consolidation (E5)** | Office 365 E5 + EMS E5 + Windows E5 purchased separately — cheaper as a single M365 E5 bundle |
+| 38 | **Teams unbundling** | Suite includes Teams but the user shows zero Teams activity on any client — the "without Teams" variant of the suite may reduce cost |
+| 39 | **Windows license waste** | Standalone Windows E3/E5 assigned but no Windows device activations (Mac or mobile only) — the Windows license may be reclaimable, subject to Cloud PC dependencies |
+| 40 | **Seeded Visio overlap** | Visio Plan 1 assigned but the E3/E5 suite already includes the Visio web app — Plan 1 may be redundant (actual Visio usage is not measured) |
+| 41 | **Frontline candidate** | E3/E5 user who only uses web and mobile apps, no desktop activations — a candidate for the much cheaper F3 Frontline license at Medium confidence |
+| 42 | **Frontline (Cloud PC holder)** | Web/mobile only but holds a Cloud PC Enterprise license — E3 is proposed instead of F3 to avoid F3's 2 GB storage cap and eligibility limits a Cloud PC user is likely to exceed |
+| 43 | **Frontline blocked (archive)** | Web/mobile only usage but the mailbox has an archive — F3 does not support archive mailboxes |
+| 44 | **Frontline rescue** | Archive blocks F3 — E1 or Business Basic supports the archive and costs less than E3/E5 (Business Basic only on tenants under the 300-seat Business cap) |
+| 45 | **Frontline blocked (multi-PC)** | Web/mobile only usage but Office is activated on 2+ PCs — F3 includes no desktop Office apps, so downgrading would deactivate Office on those devices |
+| 46 | **Frontline review** | E3/E5 user may qualify for F3 but the device activations report was unavailable — confidence demoted to Review, manual check needed |
+| 47 | **Frontline downgrade (E1/Business Basic)** | Office 365 E1 or Business Basic user who only uses web and mobile apps — F3 (or F1 when there is no email, OneDrive or SharePoint use) may be sufficient; archive, hold, storage and price-inversion cases stay visible as review items |
+| 48 | **F3→F1 micro-downgrade** | F3 user whose only activity is Teams on mobile/web — F1 provides Teams access at a significantly lower cost |
+| 49 | **Frontline add-on bloat** | F1/F3 base license + multiple add-ons costs more than Business Premium or E3 — consolidating to a single suite may be cheaper (Business Premium only on tenants under the 300-seat Business cap) |
+| 50 | **Frontline compliance breach** | F1/F3 user with desktop Office app activations (Windows/Mac) and no co-held desktop-entitling license — F-series licenses do not include desktop apps; a licensing compliance violation that Microsoft audits flag |
+| 51 | **Business Basic candidate** | Business Standard user who only uses web/mobile apps — Business Basic may be sufficient |
+| 52 | **Business Basic review** | Business Standard user may qualify for Basic but app usage data is unavailable — manual review needed |
+| 53 | **E1→Business Basic arbitrage** | Office 365 E1 user on a tenant under the 300-seat Business cap — Business Basic offers the same features at a lower price |
+| 54 | **E3→E1 downgrade** | Office 365 E3 or Microsoft 365 E3 user with no desktop app usage and a mailbox under 50 GB — Office 365 E1 provides sufficient capability; Conditional Access and Defender dependencies are netted out or named |
+| 55 | **E3→Business Premium** | M365 E3 user with desktop Office or Teams app usage on a tenant under the 300-seat Business cap and a mailbox within Business Premium's 100 GB capacity — Business Premium is cheaper and keeps desktop apps and security features |
+| 56 | **Business Premium inversion** | Business Standard + security/compliance add-ons costs more than Business Premium — upgrading may save money and adds Intune + Entra ID P1 |
+| 57 | **Business Premium security waste** | Business Premium with no managed devices and no scoped Conditional Access — Business Standard may be sufficient; co-held add-ons are reviewed separately |
+| 58 | **Business Premium + Defender Suite** | Business Premium user also holding the Defender Suite for Business add-on — Business Premium already includes Defender for Business and Defender for Office 365 P1 natively, so the add-on may be removable |
+| 59 | **Business Purview waste** | Business Premium user holding the Purview Suite for Business add-on with no DLP, labels or retention configured tenant-wide — may be a reclaim candidate; treated as review when deployment could not be fully measured |
+| 60 | **E5 Voice waste** | M365 E5 user with no confirmed PSTN or Audio Conferencing usage — the No-PSTN E5 variant may be worth considering to save on conferencing cost |
+| 61 | **Audio Conferencing shelfware** | E5 user with zero Audio Conferencing dial-in in the PSTN call log (phone calls alone do not count) — the no-Audio-Conferencing E5 variant may be cheaper where one exists, otherwise informational |
+| 62 | **Apps Enterprise→Business** | M365 Apps for Enterprise on a tenant with spare Business-tier seats — Apps for Business is cheaper but drops Shared Computer Activation |
+| 63 | **Standalone Apps review** | Standalone Microsoft 365 Apps license used only via web or mobile, no desktop app usage detected — a downgrade to F3/Office 365 E1 (Enterprise tenants) or Business Basic/F3 (tenants with spare Business-tier capacity) may be worth exploring |
+| 64 | **A la carte waste (Kiosk)** | Exchange Kiosk + M365 Apps purchased separately costs more than a single Business Standard license — consolidating may be cheaper |
+| 65 | **A la carte waste (Plan 1)** | Exchange Plan 1 + M365 Apps purchased separately costs more than a single Business Standard license — consolidating may be cheaper |
+| 66 | **Bundle inefficiency** | Business Basic + Apps for Business purchased separately costs more than a single Business Standard license — consolidating may be cheaper |
+| 67 | **Exchange-only downgrade** | Suite user (E1/E3/E5/Business Basic/Standard/Premium) whose only measured activity is email — a standalone Exchange Online plan may be sufficient; Conditional Access, Defender and Cloud PC dependencies are netted out or block the downgrade |
+| 68 | **EXO Plan 2 downgrade** | Mailbox under 45 GB on Exchange Plan 2 with no archive or hold — Exchange Plan 1 is cheaper and provides up to 50 GB |
+| 69 | **EXO Plan 2 review** | Exchange Plan 2 assigned but usage data is unavailable — manual review needed before downgrading |
+| 70 | **EXO Plan 1→Kiosk** | Standalone Exchange Plan 1 with web-only access and a mailbox under 2 GB — Exchange Kiosk costs about half as much; includes a compliance note when the user is covered by CA/MDO policies |
+| 71 | **Entra P2→P1 downgrade** | Standalone Entra ID P2 on a non-admin who does not use PIM or risk-based Conditional Access — Entra ID P1 may be sufficient |
+| 72 | **Over-licensed archive** | Exchange Online Archiving add-on assigned but no archive provisioned — removing it may be an option, subject to hold status |
+| 73 | **Redundant archive** | Exchange Plan 2 + standalone Exchange Online Archiving — Plan 2 already includes archiving natively |
+| 74 | **Teams Phone right-sizing** | Shared mailbox with full Teams Phone Standard — Teams Shared Devices may be the cheaper fit; rooms get a review flag toward Teams Rooms instead |
+| 75 | **PSTN calling-plan right-size** | Holder of the combined Domestic + International Calling Plan with PSTN calls recorded (placed or received) but zero international calls over the reporting window — the Domestic-only plan may be worth reviewing; uses the authoritative PSTN call log |
+| 76 | **PBI PPU add-on waste** | Full Power BI Premium Per User license assigned while Pro comes from the suite — the cheaper PPU add-on may be sufficient |
+| 77 | **Defender overlap (E5)** | Standalone Defender add-on (Office 365 P1/P2, Endpoint, Identity, Cloud Apps, or Entra ID P2) held alongside an E5-family suite that already includes it — the standalone may be redundant |
+| 78 | **Power BI Pro overlap (E5)** | Standalone Power BI Pro held alongside an E5 suite that already includes it — the standalone may be redundant |
 
 ## Activity & Behavioral Analysis
 | # | Check | Description |
 |---|-------|-------------|
-| 74 | **Shelfware (Teams Premium)** | Teams Premium assigned but user organized fewer than 3 meetings — not getting value from the add-on |
-| 75 | **Shelfware (Visio/Project)** | Visio or Project desktop license assigned but zero product activation detected — user never opened the app |
-| 76 | **Premium add-on waste** | Visio or Project desktop license assigned but user only activates on web/mobile — downgrade to cheaper web plan |
-| 77 | **Shelfware review (web-only)** | Expensive license assigned but only web access detected and no desktop telemetry available — manual review needed |
-| 78 | **Shelfware (generic)** | Expensive standalone license with zero app activity in the reporting period — consider reclaiming |
-| 79 | **Teams Phone without calling plan** | Teams Phone System assigned but no Microsoft Calling Plan or Operator Connect configured — user cannot make external calls |
-| 80 | **Calling plan shelfware** | Paid PSTN Calling Plan assigned but user made zero Teams calls in the reporting period — remove the calling plan |
-| 81 | **Legacy service account** | Account only uses legacy protocols (POP3/IMAP4/SMTP) but holds a premium suite license — does not need a full license; stands down when a sign-in-based assessment (Never Signed In, Dormant) or a disabled-account/shared-mailbox route already covers the account |
-| 82 | **Copilot prerequisite missing** | Microsoft 365 Copilot assigned but user lacks the required base license (E3/E5/Business Standard/Premium) — Copilot will not function |
-| 83 | **Copilot reclaim (no activity)** | Copilot assigned but zero Copilot usage and zero M365 workload activity — strong candidate for immediate reclaim |
-| 84 | **Copilot watchlist** | Copilot assigned with zero Copilot usage but user actively uses M365 workloads — monitor adoption before reclaiming |
-| 85 | **Copilot reclaim (not in report)** | Copilot assigned but user does not appear in Copilot usage report and has no M365 activity — reclaim |
-| 86 | **Copilot watchlist (not in report)** | Copilot assigned, user not in Copilot usage report but actively uses M365 workloads — monitor adoption |
-| 87 | **Copilot reclaim (report unavailable)** | Copilot assigned, usage report unavailable, and user has no M365 workload activity — reclaim |
-| 88 | **Copilot active** | Copilot assigned and actively used across M365 apps — no action needed |
-| 89 | **Security Copilot** | Microsoft Security Copilot assigned — verify the security operations team is actively using it |
-| 90 | **Copilot Studio (inactive)** | Copilot Studio license assigned but user has never signed in — verify if the license is still needed |
-| 91 | **Copilot Studio (active)** | Copilot Studio license assigned to active user — admin/developer tool, no action needed |
-| 92 | **AI add-on overlap** | User has both Teams Premium and Copilot but organizes no meetings — Teams Premium is redundant, remove it |
-| 93 | **AI overlap review** | User has both Teams Premium and Copilot and actively organizes meetings — verify if webinar/town hall features justify keeping both |
-| 94 | **Power BI Pro with Premium Capacity** | Power BI Pro assigned but tenant has Premium Capacity — users only consuming reports can use Free tier instead |
-| 95 | **Power BI Pro + PPU overlap** | User has both Power BI Pro and Power BI Premium Per User — Pro is redundant and can be removed |
-| 96 | **Expensive cold storage** | Zero M365 activity but user has a large mailbox (>10 GB) or OneDrive (>50 GB) — paying for storage only, consider archiving |
-| 97 | **Forwarding mailbox review** | User has low email activity but mailbox auto-forwards to another address — verify if the mailbox is still needed |
-| 98 | **Intune shelfware** | Standalone Intune or EMS license assigned but user has zero enrolled devices in Intune — device management entirely unused |
-| 99 | **MDM/MAM waste** | Standalone Intune or EMS license assigned but user only accesses M365 via web browser — no devices to manage |
-| 100 | **Heavy external sharer** | More than 50% of user's content is shared externally — review Data Loss Prevention (DLP) policies |
+| 79 | **Shelfware (Teams Premium)** | Teams Premium assigned but the user organised fewer than 3 meetings — not getting value from the add-on |
+| 80 | **Shelfware (Visio/Project)** | Visio or Project desktop license assigned but no desktop activation detected — web usage cannot be verified, confirm before removing |
+| 81 | **Visio/Project web plan option** | Visio or Project desktop license assigned but no desktop activation detected — a lower-priced web plan may be worth considering |
+| 82 | **Shelfware review (no activation data)** | Visio or Project license assigned but the activation report was unavailable — desktop usage could not be confirmed, manual review needed |
+| 83 | **Shelfware (generic)** | Expensive standalone license with zero app activity in the reporting period — consider reclaiming |
+| 84 | **Standalone Audio Conferencing shelfware** | Standalone Audio Conferencing license with no dial-in recorded in the PSTN call log — a reclaim candidate; without an authoritative call log the finding stays a review item |
+| 85 | **Teams Phone without calling plan** | Teams Phone System assigned but no Microsoft Calling Plan detected — Direct Routing/Operator Connect may be in use, review to confirm a PSTN route exists |
+| 86 | **Calling plan shelfware** | Paid PSTN Calling Plan assigned but zero PSTN calls (or, as a fallback, zero Teams calls) recorded — may be a candidate for removal |
+| 87 | **Legacy service account** | Account only uses legacy protocols (POP3/IMAP4/SMTP) but holds a paid license — a cheaper Exchange plan may be a better fit; stands down when a sign-in-based or disabled-account assessment already covers the account |
+| 88 | **Copilot prerequisite missing** | Microsoft 365 Copilot assigned but the user lacks a qualifying base license (Business and Enterprise Copilot have different lists) — Copilot will not function |
+| 89 | **Copilot reclaim (no activity)** | Copilot assigned but zero Copilot usage and zero M365 workload activity — a strong candidate for reclaim; an unpriced Copilot edition is named and not booked |
+| 90 | **Copilot watchlist** | Copilot assigned with zero Copilot usage but the user actively uses M365 workloads — monitor adoption before reclaiming |
+| 91 | **Copilot reclaim (report unavailable)** | Copilot assigned, usage report unavailable, user has no M365 workload activity — verify usage before reclaiming |
+| 92 | **Copilot active** | Copilot assigned and actively used across M365 apps — no action needed; a missing Exchange Online mailbox is noted where it limits Copilot |
+| 93 | **Security Copilot** | Microsoft Security Copilot assigned — verify the security operations team is actively using it |
+| 94 | **Copilot Studio (inactive)** | Copilot Studio license assigned but the user has never signed in — verify whether the license is still needed |
+| 95 | **Copilot Studio (active)** | Copilot Studio license assigned to an active user — admin/developer tool, productivity metrics do not apply |
+| 96 | **AI add-on overlap** | User has both Teams Premium and Copilot but organises no meetings — Teams Premium may be redundant |
+| 97 | **AI overlap review** | User has both Teams Premium and Copilot and actively organises meetings — verify whether webinar/town hall features justify keeping both |
+| 98 | **Power BI Pro with Premium capacity** | Power BI Pro assigned but the tenant has Premium capacity — users only consuming reports may be able to use the Free license instead |
+| 99 | **Power BI Pro + PPU overlap** | User has both Power BI Pro and Power BI Premium Per User — Pro may be redundant; verify how it was assigned before removing |
+| 100 | **Expensive cold storage** | Zero M365 activity but a large mailbox (>10 GB) or OneDrive (>50 GB) — paying for storage only, consider archiving |
+| 101 | **Forwarding mailbox review (low email)** | Low email activity on an auto-forwarding mailbox — a Mail Contact conversion may free the license when no other activity is found; internal forwards stay a review item |
+| 102 | **Intune shelfware** | Standalone Intune or EMS license assigned but zero enrolled devices — device management entirely unused |
+| 103 | **Intune web-only review** | Standalone Intune or EMS assigned; devices are enrolled and managed, but the user only uses M365 via web — review whether enrollment is needed |
+| 104 | **SharePoint underutilization** | E3/E5 user with SharePoint Plan 2 entitlement but zero SharePoint activity — may support a broader right-sizing review if collaboration features are not part of this user's workflow |
+| 105 | **Stale activation** | Microsoft 365 Apps activated on one or more devices but zero app usage detected in the reporting period — the activations may be on devices no longer in active use; review access |
+| 106 | **Never activated** | Licensed, signed-in user holding an Apps-bearing suite who has never activated Microsoft 365 Apps on any platform — a lighter-weight license may be worth reviewing once the 14-day grace period passes; no saving is booked |
 
 ## Security & Compliance Coverage
 | # | Check | Description |
 |---|-------|-------------|
-| 101 | **Security gap (Business)** | Business SKU user without endpoint or email threat protection — no Defender for Endpoint or Defender for Office 365 |
-| 102 | **Defender Suite upsell** | User has partial Microsoft Defender coverage — specific missing components identified (MDO, MDE, MDI, MDCA, or XDR) |
-| 103 | **Defender Suite upsell (E3)** | E3 user with partial Defender coverage — full Defender for E3 bundle available as upgrade path |
-| 104 | **Purview upsell (full Defender)** | User has full Defender stack but no Microsoft Purview compliance coverage — DLP and information protection gap |
-| 105 | **Purview upsell (no coverage)** | User has no compliance coverage — no DLP for email, Teams, or endpoints detected |
-| 106 | **Purview upsell (E3)** | E3 user with Defender coverage but no Purview — compliance gap identified |
-| 107 | **High risk sharing** | Heavy external sharing activity without DLP or compliance controls in place — data exfiltration risk |
-| 108 | **Entra Suite overlap** | User has both Entra ID P2 and Entra ID Governance separately — paying for overlapping capabilities |
-| 109 | **Bundle consolidation (Entra)** | Entra ID P2 + Governance purchased separately — cheaper as a single Entra Suite license |
-| 110 | **Entra Suite review** | Entra Suite assigned alongside E3/E5 — verify bundled Entra P1/P2 features don't already cover the need |
-| 111 | **Intune Suite waste** | Intune Suite add-on on M365 E3/E5 user — Intune Plan 2, Remote Help, and Advanced Analytics are included in M365 E3/E5 (and EPM, Cloud PKI, and Enterprise App Management in E5) per Microsoft's summer 2026 packaging update |
+| 107 | **Security gap (Business)** | Business SKU user with only built-in mailbox protection and no managed endpoint security — Defender for Business and/or Defender for Office 365 P1 may close the gap |
+| 108 | **Defender consolidation** | User holds 2+ standalone Defender add-ons whose combined cost exceeds an equivalent Defender Suite add-on — consolidating may lower cost |
+| 109 | **Defender consolidation (E3)** | E3 user with 2+ stacked Defender add-ons costing more than the Defender Suite (E3) add-on — consolidating may lower cost |
+| 110 | **Purview under-utilised (E5)** | E5 user with full Purview compliance entitlement but zero DLP, labels or retention deployed — the compliance premium may not be justified |
+| 111 | **Purview DLP overlap (E5)** | E5 compliance-entitled user on a tenant with only tenant-wide E3-level DLP deployed — Teams Chat or Endpoint DLP would be needed to justify the E5 compliance premium; neither is currently detected |
+| 112 | **Purview DLP scope (E5)** | E5 compliance-entitled user directly in scope of a named DLP policy — whether the covered workloads are E5-exclusive (Teams Chat, Endpoint DLP) determines if the E5 premium is justified for this user |
+| 113 | **Purview DLP excluded (E5)** | E5 compliance-entitled user not found in any scoped DLP policy, with no other measured E5-exclusive workload usage — a possible E3 downgrade candidate worth reviewing |
+| 114 | **Compliance coverage review (Business)** | Business user with Defender protection but no DLP, Information Protection, eDiscovery or Insider Risk — review whether add-on compliance capabilities are needed |
+| 115 | **Compliance coverage review (E3)** | E3 user with Defender coverage but no advanced Purview compliance — an E5 upgrade may be justified if the capabilities are needed |
+| 116 | **High-risk external sharing** | More than 25 files shared externally with no DLP or Information Protection coverage — review Data Loss Prevention policies |
+| 117 | **Entra Suite overlap** | User holds both Entra Suite and standalone Entra ID Governance — Entra Suite already includes Governance, so the standalone may be redundant |
+| 118 | **Bundle consolidation (Entra)** | Entra ID P2 + Governance purchased separately — consolidating into Entra Suite (or its Step-Up add-on) may be cheaper |
+| 119 | **Intune Suite overlap** | Intune Suite add-on on an M365 E3/E5 user — Intune Plan 2, Remote Help and Advanced Analytics are included in M365 E3/E5 (and EPM, Cloud PKI and Enterprise App Management in E5), so the add-on may be partly or wholly redundant |
 
 ## Administrative & Compliance
 | # | Check | Description |
 |---|-------|-------------|
-| 112 | **Admin license review** | Admin account holding a full productivity suite (E3/E5) — admins should use a security-focused SKU only |
-| 113 | **PIM licensing check (licensed)** | Admin uses Privileged Identity Management but does not have an Entra ID P2 license — required for PIM; P2 is a superset of P1 and also covers CA requirements |
-| 114 | **Risk-based CA licensing check** | User is in scope of a risk-based Conditional Access policy — requires Entra ID P2 for risk detection to function |
-| 115 | **CA P1 licensing check (scoped)** | User is targeted by a Conditional Access policy but does not have Entra ID P1 — required for CA enforcement |
-| 116 | **CA P1 licensing check (tenant-wide)** | User is included in tenant-wide Conditional Access policies but does not have Entra ID P1 |
-| 117 | **MDO policy licensing check** | Mailbox is in scope of Defender for Office 365 Safe Links/Attachments/Anti-Phishing rules but lacks the MDO entitlement |
-| 118 | **Licensing error** | Group-based license assignment has failed (e.g. CountViolation, MutuallyExclusive) — user may not have expected licenses |
-| 119 | **Duplicate review** | License appears redundant with an assigned suite but could not be fully confirmed — manual review recommended |
-| 120 | **Duplicate coverage** | Standalone license is fully covered by the user's suite — remove the standalone to stop double-paying |
-| 121 | **Trial license expiry** | Trial subscription approaching expiry — convert to paid or remove before it expires |
-| 122 | **License capacity queue** | User is in queue waiting for a license seat — purchase additional seats or free up existing assignments |
+| 120 | **Admin license review** | Admin account holding any app-bearing productivity license — consider whether daily work should run from a separate non-admin account |
+| 121 | **PIM licensing check** | Account with Privileged Identity Management role assignments but no Entra ID P2, Entra ID Governance or Entra Suite entitlement — any of the three satisfies PIM; unlicensed accounts are flagged without a priced remedy |
+| 122 | **Risk-based CA licensing check** | User in scope of a risk-based Conditional Access policy without Entra ID P2 — P2 is required for risk detection to function |
+| 123 | **CA P1 licensing check** | User targeted by a Conditional Access policy (scoped or tenant-wide) without Entra ID P1 — P1 is required for CA enforcement; unlicensed accounts are flagged without a priced remedy |
+| 124 | **MDO policy licensing check** | Mailbox in scope of Defender for Office 365 Safe Links/Attachments/Anti-Phishing rules without the MDO entitlement — the policies apply technically, but the account lacks the license; unlicensed mailboxes are flagged without a priced remedy |
+| 125 | **CA + MDO combined licensing check** | User in scope of both Conditional Access and Defender for Office 365 policies without either entitlement — Entra ID P1 and MDO P1 are both required; flagged as one combined gap |
+| 126 | **Licensing error** | Group-based license assignment has failed (e.g. CountViolation, MutuallyExclusive) — the user may not have the expected licenses |
+| 127 | **Duplicate review** | License appears redundant with an assigned suite but an unrecognised SKU prevents confirmation — manual review recommended |
+| 128 | **Duplicate person review** | Licensed account whose display name matches another licensed account (rehire, name change, leftover account) — informational, verify before consolidating; deliberate admin/user pairs are excluded |
+| 129 | **Intune enrollment without license** | User has Intune-enrolled devices but no license entitling Intune management — a licensing compliance gap; unassigned device licenses in the tenant pool only cover userless devices, so a device tied to this user still needs its own entitlement |
 
 ## Dormancy & Automation Detection
 | # | Check | Description |
 |---|-------|-------------|
-| 123 | **Dormant account** | User has not signed in interactively for more than the configured threshold (default 30 days) — license may be wasted |
-| 124 | **Automation account (dormant admin)** | Admin has no interactive sign-in but has recent non-interactive (API/service) sign-in — this is a service/automation account, not truly dormant. Where the profiled non-interactive sign-in log confirms an automation signature (steady traffic, narrow app set, no device ID on the observed sign-ins), the assessment carries the observed sign-in profile as evidence — unless the account also recorded a real Teams call, private chat, or organized meeting in the configured usage-report window, in which case that direct human-interaction evidence takes precedence and the finding falls through to Stale Sign-In instead |
-| 125 | **Automation account (non-admin)** | Non-admin user has no interactive sign-in but has recent non-interactive sign-in — likely a service or automation account. A profiled automation signature from the non-interactive sign-in log is quoted as direct evidence when available; a user-device signature (device-bound or app-diverse) suppresses this finding in favor of Dormant instead, and so does a real recorded Teams call, private chat, or organized meeting — direct evidence of live human interaction an automation account would not produce |
-| 126 | **Automation account (UPN/role pattern)** | Account identified as infrastructure/sync by Directory Sync role or UPN pattern (sync_*, adsync*, svc_*, service_*) — consider converting to Workload Identity |
-| 127 | **Dormant admin risk** | Admin account with no sign-in at all (interactive or non-interactive) — security risk and potential license waste |
-| 128 | **Automation account (never signed in)** | Service account pattern detected (Directory Sync role or UPN) with no sign-in on record — verify if the license is still needed. A profiled automation signature from the non-interactive sign-in log outranks this naming-pattern heuristic and fires the finding directly; a user-device signature overrides the pattern match and suppresses it |
-| 129 | **Never signed in** | Licensed user has never signed in — license may have been assigned but never used |
-| 130 | **Forwarding mailbox waste (dormant)** | Dormant or never-signed-in user whose mailbox only auto-forwards to an **external** address — license not needed to forward externally (replaceable by a Mail Contact); an internal forward is surfaced for review only, not counted as recoverable |
-| 131 | **Forwarding mailbox review** | User has low email activity and mailbox auto-forwards — verify if the forwarding mailbox is still needed |
+| 130 | **Automation account (dormant admin)** | Admin with no interactive sign-in but recent non-interactive (API/service) sign-ins — a service/automation account rather than a dormant user; a profiled sign-in signature is cited where available |
+| 131 | **Automation account (non-admin)** | Non-admin user with no interactive sign-in but recent non-interactive sign-ins — likely a service or automation account; a human Teams signal reroutes it to the stale sign-in review |
+| 132 | **Automation account (UPN/role pattern)** | Account identified as infrastructure/sync by the Directory Synchronization role or a UPN pattern (e.g. svc_, sync_, admin_, noreply@, room_, conf_) — consider converting to a Workload Identity |
+| 133 | **Dormant admin risk** | Admin account with no interactive sign-in beyond the threshold and no recent non-interactive sign-in — security risk and license waste |
+| 134 | **Automation account (never signed in)** | Service-account pattern (Directory Sync role or UPN) with no sign-in on record — verify whether the license is still needed; a profiled automation signature is cited where available |
+| 135 | **Never signed in** | Licensed user who has never signed in — the license may have been assigned but never used; accounts under 60 days old are treated as onboarding |
+| 136 | **Onboarding watch** | Licensed account 30-59 days old with no sign-in yet — expected provisioning lag, no saving claimed; re-check once the account passes 60 days |
+| 137 | **Stale sign-in review** | No interactive sign-in beyond the threshold but measurable workload activity (background token refreshes keep the account working) — a sign-in hygiene review, not a reclaim; suppressed for clearly active users |
+| 138 | **Shared-mailbox conversion candidate** | Dormant or never-signed-in user mailbox that only receives mail — conversion to a free shared mailbox may free the license; hold, archive and size blockers keep it a review item |
 
 ## Usage Observations (standalone licenses only)
 | # | Check | Description |
 |---|-------|-------------|
-| 132 | **No desktop apps** | User on standalone license only uses web/mobile apps — no desktop Office installations detected |
-| 133 | **Mobile apps only** | User on standalone license only accesses M365 from mobile devices — potential Frontline (F-license) candidate |
-| 134 | **No M365 app activity** | User on standalone license has zero desktop, web, and mobile app activity in the reporting period |
-| 135 | **No Outlook desktop** | User has Exchange entitlement but only uses Outlook on the web or mobile — no Outlook desktop client detected |
-| 136 | **Teams web-only** | User accesses Teams only via web browser, no desktop client — potential Frontline candidate |
-| 137 | **Low Exchange usage** | User has Exchange entitlement but email send/receive volume is below the configured low threshold |
-| 138 | **Low Teams usage** | User has Teams entitlement but chat/call/meeting activity is below the configured low threshold |
-| 139 | **Low OneDrive usage** | User has OneDrive entitlement but file activity is below the configured low threshold |
+| 139 | **No desktop apps** | User on a standalone license who only uses web/mobile apps — no desktop Office installations detected, a web-only license may be sufficient |
+| 140 | **No M365 app client** | User on a standalone license with workload activity but no desktop, web or mobile app client activity — delegated, forwarding or background access; review the license fit |
+| 141 | **Low Exchange usage** | User has Exchange entitlement but email send/receive volume is below the configured low threshold — informational |
+| 142 | **Low Teams usage** | User has Teams entitlement but chat/call/meeting activity is below the configured low threshold — informational |
 
 ## Operational Review
 | # | Check | Description |
 |---|-------|-------------|
-| 140 | **Mailbox storage warning (Plan 1)** | Mailbox approaching the 50 GB Exchange Plan 1 limit — mail flow will stop when the quota is reached |
-| 141 | **Mailbox storage warning (Plan 2)** | Mailbox approaching the 100 GB Exchange Plan 2 limit — upgrade or archive needed before quota is hit |
-| 142 | **Mailbox storage warning (Kiosk)** | Exchange Kiosk mailbox approaching its 2 GB limit — mail flow will stop at cap |
-| 143 | **OneDrive storage warning** | OneDrive approaching the 1 TB storage limit on Business/E1 plans — file sync will stop at cap |
-| 144 | **Data gap** | License SKU not recognized in the reference data — update M365SkuData.json to include this SKU for accurate analysis |
+| 143 | **Mailbox storage warning (Plan 1)** | Mailbox approaching its Exchange Plan 1 quota (50 GB; 100 GB for Business suites since 2026) — mail flow stops at the limit |
+| 144 | **Mailbox storage warning (Plan 2)** | Mailbox approaching the 100 GB Exchange Plan 2 limit — moving older mail to the archive may be worth considering |
+| 145 | **Mailbox storage warning (Kiosk)** | Exchange Kiosk mailbox approaching its 2 GB limit — mail flow stops at the cap; Exchange Plan 1 may be needed |
+| 146 | **OneDrive storage warning** | OneDrive approaching the tenant's default 1 TB limit (may be raised to 5 TB) — sync stops at the configured limit |
+| 147 | **OneDrive Kiosk storage warning** | Frontline (F1/F3) user approaching or over the 2 GB OneDrive Kiosk ceiling — sync stops at the cap; a plan with OneDrive Plan 1 (1 TB) may be worth considering |
+| 148 | **Large data on a barely-used account** | Mailbox over 10 GB or OneDrive over 50 GB on an account whose activity is measurable but low — a data-hygiene observation, no saving claimed |
+| 149 | **Stale Intune per-device license** | Per-device Intune license where ALL enrolled devices have not synced in 90+ days — likely retired hardware, the license is paying for a dead device |
+| 150 | **Never-synced Intune per-device license** | Per-device Intune license where ALL enrolled devices were provisioned but never synced — typically a failed provisioning or undelivered device |
 
 ## Cloud PC Optimization
 | # | Check | Description |
 |---|-------|-------------|
-| 145 | **Dormant Cloud PC** | Windows 365 Cloud PC provisioned but 0 hours connected in 90 days — license waste |
-| 146 | **Cloud PC review** | Windows 365 Cloud PC with less than 10 hours connected in 90 days — low usage, review need |
+| 151 | **Dormant Cloud PC** | Windows 365 Cloud PC provisioned but never signed in, or 0 hours connected in the recent usage window — license waste |
+| 152 | **Cloud PC low usage** | Windows 365 Cloud PC with under 10 hours connected recently — downsizing within the same family or reclaim may be worth considering |
+| 153 | **Cloud PC prerequisites missing** | Windows 365 Enterprise assigned without its prerequisite Intune, Entra ID P1 or Windows Enterprise entitlement — a licensing compliance gap; a qualifying suite covers all three |
+| 154 | **Cloud PC data gap** | Cloud PC provisioned but the usage-hours report returned no data for this tenant — utilisation cannot be assessed automatically this run |
 
 ## Tenant-Level Optimization
 | # | Check | Description |
 |---|-------|-------------|
-| 147 | **Unassigned license pool waste** | Purchased license seats sitting unassigned in tenant inventory — costing more than €500/year and over 5% of the pool |
-| 148 | **Teams Rooms Basic vs Pro** | Paying for Teams Rooms Pro licenses when the tenant has 25 or fewer rooms — qualifies for the free Teams Rooms Basic tier |
-| 149 | **Device-managed account classification** | User account holds only device-class SKUs (INTUNE_A_D, MDATP_XPLAT) and no productivity entitlement — categorized as a kiosk/shared terminal so it does not get falsely flagged as a dormant human or charged for P1/MDO P1 add-ons. Carries CA/MDO scope guidance when applicable |
-| 150 | **Stale Intune per-device license** | INTUNE_A_D-licensed user where ALL enrolled devices have not synced in 90+ days — likely retired hardware, license is paying for a dead device |
-| 151 | **Never-synced Intune per-device license** | INTUNE_A_D-licensed user where ALL enrolled devices were provisioned but have never synced (lastSync == enrolledDateTime) — typically a failed provisioning or undelivered device |
-
-## Newly Catalogued Checks (2026-07 engagement)
-
-These scenarios existed in earlier releases but were never added to this table; catalogued
-here alongside the three genuinely new scenarios (256, 091 and 273 from the July engagement).
-
-| # | Check | Description |
-|---|-------|-------------|
-| 152 | **Teams standalone shelfware** | Standalone Microsoft Teams license with zero Teams activity — if the bundled Exchange Online Kiosk mailbox, Office for the Web, and OneDrive are also unused, the license may be reclaimed; if any of those are active, a review is suggested instead of full removal |
-| 153 | **Exchange-only downgrade** | Suite user (E1/E3/E5/Business Basic/Standard/Premium) whose only measured activity is email — a standalone Exchange Online plan may be sufficient; nets out any Conditional Access or Defender for Office 365 cost the suite genuinely bundles and the user is covered by |
-| 154 | **Duplicate person review** | Licensed account's display name matches another licensed account in the tenant (rehire, name change, or a leftover account from a role transition) — informational, verify before consolidating |
-| 155 | **Standalone Exchange shelfware** | Standalone Exchange Online Plan 1/2 (not part of a suite) with zero email activity — strong candidate for reclaim, or conversion to a free shared mailbox if the address is still needed |
-| 156 | **Standalone Apps review** | Standalone Microsoft 365 Apps license used only via web or mobile, no desktop activations detected — a downgrade to F3/O365 E1 (Enterprise tenants) or Business Basic/F3 (SMB tenants) may be worth exploring |
-| 157 | **A la carte consolidation (Business)** | Exchange Kiosk or Exchange Plan 1 purchased separately alongside a standalone Apps license costs more combined than a single M365 Business Standard license — consolidating also upgrades the mailbox and adds Teams + 1 TB OneDrive |
-| 158 | **SharePoint underutilization** | E3/E5 user with SharePoint Plan 2 entitlement but zero SharePoint activity — may support a broader right-sizing review if collaboration features aren't part of this user's workflow |
-| 159 | **Audio Conferencing shelfware** | E5 user with zero PSTN dial-in or Teams calling activity — the no-Audio-Conferencing E5 variant may be cheaper where one exists, otherwise informational |
-| 160 | **OneDrive Kiosk storage warning** | Frontline (F1/F3) user approaching or over the 2 GB OneDrive Kiosk ceiling — sync will stop at the cap; a plan that includes OneDrive Plan 1 (1 TB) may be worth considering |
-| 161 | **Compliance coverage review** | User has Defender for Endpoint/Office 365 protection but no Microsoft Purview compliance capabilities (DLP, Information Protection, eDiscovery Premium, Insider Risk) — review whether add-ons are warranted for this user's data handling |
-| 162 | **Intune enrollment without license** | User has Intune-enrolled devices but no license entitling Intune management — a licensing compliance gap; may already be covered by unassigned Intune device licenses in the tenant pool, worth verifying before purchasing |
-
-## PSTN Calling-Plan Optimization
-
-| # | Check | Description |
-|---|-------|-------------|
-| 163 | **PSTN calling-plan right-size** | Holder of the combined Domestic + International Calling Plan (MCOPSTN2) who placed PSTN calls but zero international calls over the reporting window — a downgrade to the Domestic-only Calling Plan (MCOPSTN1) may be worth reviewing. Uses the authoritative `getPstnCalls` call log; partitions cleanly with the calling-plan shelfware check (zero PSTN calls → remove, domestic-only → downgrade, any international → neither) and degrades gracefully when the `CallRecords.Read.All` permission is absent; withholds the downgrade rather than reading a paging-truncated log's zero international calls as confirmed domestic-only |
-
-## Non-Human Account Add-Ons
-
-| # | Check | Description |
-|---|-------|-------------|
-| 164 | **Interactive add-on on a non-human account** | Shared mailbox, room, or equipment account holding a user-interactive add-on (Copilot, Visio, Power BI Pro/Premium-Per-User, or Project) that such an account can never launch — a near-certain clean reclaim of the full add-on cost. Complements the non-human premium-suite check (which is suite-only) and claims the add-on first (Priority 26) so the workload right-sizers defer to it and a single add-on SKU is never double-counted; defers in turn to any prior removal/hold claim or premium-suite downgrade so the base license and its add-on are never claimed twice |
+| 155 | **Unassigned license pool waste** | Purchased license seats sitting unassigned in tenant inventory — every paid, enabled SKU with unassigned seats is surfaced and valued at list price |
+| 156 | **Teams Rooms Basic vs Pro** | Paying for Teams Rooms Pro licenses while the tenant's 25 free Basic slots are not full — those Pro rooms may qualify for the free tier |
