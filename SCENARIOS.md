@@ -86,7 +86,7 @@ section carries the per-area summary. Re-verified row by row against the scenari
 | 67 | **Exchange-only downgrade** | Suite user (E1/E3/E5/Business Basic/Standard/Premium) whose only measured activity is email — a standalone Exchange Online plan may be sufficient; Conditional Access, Defender and Cloud PC dependencies are netted out or block the downgrade |
 | 68 | **EXO Plan 2 downgrade** | Mailbox under 45 GB on Exchange Plan 2 with no archive or hold — Exchange Plan 1 is cheaper and provides up to 50 GB |
 | 69 | **EXO Plan 2 review** | Exchange Plan 2 assigned but usage data is unavailable — manual review needed before downgrading |
-| 70 | **EXO Plan 1→Kiosk** | Standalone Exchange Plan 1 with web-only access and a mailbox under 2 GB — Exchange Kiosk costs about half as much; includes a compliance note when the user is covered by CA/MDO policies |
+| 70 | **EXO Plan 1→Kiosk** | Standalone Exchange Plan 1 with web-only access and a mailbox under 2 GB — Exchange Kiosk is the lower-priced plan; includes a compliance note when the user is covered by CA/MDO policies |
 | 71 | **Entra P2→P1 downgrade** | Standalone Entra ID P2 on a non-admin who does not use PIM or risk-based Conditional Access — Entra ID P1 may be sufficient |
 | 72 | **Over-licensed archive** | Exchange Online Archiving add-on assigned but no archive provisioned — removing it may be an option, subject to hold status |
 | 73 | **Redundant archive** | Exchange Plan 2 + standalone Exchange Online Archiving — Plan 2 already includes archiving natively |

@@ -18,7 +18,8 @@ Pester test count the change was gated on. The current release is summarised in
   product names (the No-PSTN E5 variant; Teams Shared Devices for shared mailboxes only), and
   counts or ratios the code does not use (suite inversion fires on one add-on; no fixed
   "75% cheaper" or "EUR 500 / 5%" gates).
-- **Removed**: 12 rows describing checks that were never built or have been retired (unlicensed
+- **Removed** (the old catalogue had 165 rows: 164 numbered plus sub-row 44b): 12 rows describing
+  checks that were never built or have been retired (unlicensed
   shared-mailbox size, unlicensed automation/admin accounts, OneDrive Plan 2 downgrade, four
   usage-observation variants, trial expiry and licence-queue rows, an Entra Suite review).
 - **Merged**: 17 rows that described the same code branch twice (forwarding mailbox x2, external
