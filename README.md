@@ -632,7 +632,7 @@ Current: **v0.9.131**
 - The catalogue's Copilot list now carries Microsoft's documented `M365_Copilot` spelling
   ("Microsoft Copilot for Microsoft 365") and drops a spelling Microsoft does not publish; the
   dashboard's Copilot-investment tile follows the same list.
-- **Test coverage**: 4,568 -> 4,582 Pester tests.
+- **Test coverage**: 4,568 -> 4,583 Pester tests.
 
 ### v0.9.130 -- Copilot price list corrected
 

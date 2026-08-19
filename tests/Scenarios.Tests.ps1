@@ -42790,6 +42790,27 @@ Describe 'BF-127/128/129 -- 100: unpriced picks render Review/0, Copilot Busines
             $rec.Confidence | Should -Be 'Review'
             $rec.Text | Should -Match 'not in the current price list'
         }
+        It 'the onboarding-band card on an unpriced pick names the held SKU (cubic PR #171: the one branch that only carried the generic label)' {
+            # A 30-59-day account inside 030's watch band: 100 keeps the card at Savings 0 /
+            # Review and must still say WHICH licence has no price row, as every sibling
+            # branch does -- the reader is told to confirm a price, so the card has to name it.
+            $watchStub = @{ Tag = 'ONBOARDING_WATCH'; Category = 'Onboarding Watch'; Tier = 2; Confidence = 'Review'; Priority = 1; DependsOn = @()
+                            Evaluate = { param($ctx, $pr, $tenant) $r = [Recommendation]::new(); $r.Tag = 'ONBOARDING_WATCH'; $r.Category = 'Onboarding Watch'; $r.Savings = 0; $r.Tier = 2; $r.Confidence = 'Review'; $r.Priority = 9999; return $r } }
+            $ctx = New-Cp100IdleCtx -SkuList @('SPE_E3', 'M365_Copilot')
+            $results = @(Invoke-Scenarios -Scenarios @($watchStub, $script:cp100) -Context $ctx -TenantContext $script:cpTenant)
+            $rec = @($results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' })[0]
+            $rec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the watch band keeps the card, it only zeroes the money'
+            $rec.Savings | Should -Be 0
+            $rec.Text | Should -Match 'onboarding window'
+            $rec.Text | Should -Match 'no row in this run''s price list'
+            $rec.Text | Should -Match 'M365_Copilot'
+            # CONTROL: the priced spelling in the same band carries the price parenthetical and no verify note.
+            $ctxP = New-Cp100IdleCtx -SkuList @('SPE_E3', 'Microsoft_365_Copilot')
+            $recP = @(@(Invoke-Scenarios -Scenarios @($watchStub, $script:cp100) -Context $ctxP -TenantContext $script:cpTenant) | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' })[0]
+            $recP | Should -Not -BeNullOrEmpty
+            $recP.Text | Should -Match '/yr\)'
+            $recP.Text | Should -Not -Match 'no row in this run''s price list'
+        }
         It 'the watchlist card on an unpriced pick drops its at-risk-spend tail for the verify note' {
             $ctx = New-Cp100IdleCtx -SkuList @('SPE_E3', 'M365_Copilot')
             $ctx.HasAnyActivity = $true; $ctx.TeamsTotal = 40
@@ -42809,6 +42830,9 @@ Describe 'BF-127/128/129 -- 100: unpriced picks render Review/0, Copilot Busines
             $rec = @($results | Where-Object { $_.Tag -eq 'COPILOT_PREREQUISITE' })[0]
             $rec | Should -Not -BeNullOrEmpty -Because 'E3 is not on the Copilot Business prerequisite list'
             $rec.Text | Should -Match 'Business Basic, Business Standard, Business Premium or Microsoft 365 Apps for Business'
+            # Product name comes from the catalogue, never a hardcoded spelling (Optibot PR #171).
+            $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_365_Copilot_Business')))
+            $rec.Text | Should -Not -Match 'Microsoft 365 Copilot Business can only'
             @($results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' }) | Should -BeNullOrEmpty
         }
         It 'Copilot Business on Business Basic does NOT trip the prerequisite (the reclaim pipeline runs)' {

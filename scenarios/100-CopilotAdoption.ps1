@@ -134,8 +134,11 @@
                 if (-not $copilotClaimedByNonHuman) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'COPILOT_PREREQUISITE'; $rec.Category = 'Copilot Adoption'
+                    # Product name via the catalogue (SKU-naming rule: SkuData is the one source;
+                    # Optibot PR #171 caught the hardcoded spelling drifting from it). On this
+                    # branch $copilotSku is a Business-list member by construction.
                     $rec.Text = if ($businessOnlyCopilot) {
-                        "$copilotVariant assigned but no qualifying Business base license detected. Microsoft 365 Copilot Business can only be added to Microsoft 365 Business Basic, Business Standard, Business Premium or Microsoft 365 Apps for Business (300-seat tenant cap) -- consider whether the seat should hold a Business plan, the Enterprise Copilot add-on instead, or whether this Copilot licence belongs to another user."
+                        "$copilotVariant assigned but no qualifying Business base license detected. $(Resolve-SkuFriendlyName $copilotSku) can only be added to Microsoft 365 Business Basic, Business Standard, Business Premium or Microsoft 365 Apps for Business (300-seat tenant cap) -- consider whether the seat should hold a Business plan, the Enterprise Copilot add-on instead, or whether this Copilot licence belongs to another user."
                     } else {
                         "$copilotVariant assigned but no qualifying base license detected. Copilot requires at least one paid M365/O365 plan (E1-E5, F1/F3, Business Basic/Standard/Premium, Education A1-A5, Apps, or standalone Exchange/SharePoint/Teams). Consider assigning a qualifying base license, or reallocate the Copilot license."
                     }
@@ -261,7 +264,7 @@
                             # inconclusive. Covers the unmeasured leg too -- that one books
                             # no money either way, so suppressing it would have removed a
                             # card for no money reason at all.
-                            $rec.Text = "$copilotVariant $cpPriceTagYr is assigned and no Copilot or M365 workload activity has been recorded yet.$onboardingWatchNote"
+                            $rec.Text = "$copilotVariant $cpPriceTagYr is assigned and no Copilot or M365 workload activity has been recorded yet.$cpUnpricedNote$onboardingWatchNote"
                             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                         } elseif ($copilotMeasured) {
                             $rec.Text = "$copilotVariant $cpPriceTag assigned but zero Copilot activity AND zero M365 workload activity. User shows no readiness for AI-assisted productivity. Reallocating to a more active user may be worth considering.$cpReclaimTail"
