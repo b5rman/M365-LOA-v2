@@ -646,8 +646,13 @@ Basic + Apps, standalone Exchange Plan 2 with archiving, or Windows Enterprise l
   licence actually held. Two further same-seat overlaps (archive review vs Exchange
   right-sizing; Business Basic + Apps consolidation vs Frontline downgrade) now book once.
 - The Purview review names unmeasured Conditional Access as unmeasured on every arm.
+- Review-round wording fixes: a retained shared mailbox's downgrade card names Exchange Online
+  Plan 2 as the licence that stays; the Business Basic + Apps fork note names the edition
+  actually held; a bundle-consolidation card's equation always shows the gross sum of the three
+  licences it names, with only the saving netted; the Purview card's unmeasured-CA clause reads
+  as a clause.
 
-- **Test coverage**: 4,476 -> 4,558 Pester tests.
+- **Test coverage**: 4,484 -> 4,567 Pester tests.
 
 ### v0.9.128 -- Assessments read the evidence they claim to read
 

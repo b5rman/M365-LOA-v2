@@ -41342,6 +41342,9 @@ Describe 'cubic PR #167 r2 -- unmeasured axes are disclosed, human signals gate 
         $results = @(Invoke-Scenarios -Scenarios @($script:c2s040) -Context $ctx -TenantContext $script:c2Tenant)
         @($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }) | Should -BeNullOrEmpty -Because 'batch D1 excluded human admins from the pattern path and that must still hold'
         @($results | Where-Object { $_.Tag -eq 'DORMANT_ADMIN' })[0] | Should -Not -BeNullOrEmpty
+    }
+}
+
 # ============================================================================================
 # Batch G/H WAVE 1 -- "no euro moves"
 #   BF-084a: 185 threads the HELD Windows spelling through price, stack membership and stamp.
@@ -41521,7 +41524,7 @@ Describe 'Wave 1 / BF-112 -- 285 negatives share one token-gated Risk-based-CA f
         $results = Invoke-Scenarios -Scenarios @($script:w1s285) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }
         $rec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the fixture must reach the authoritative arm'
-        $rec.Text | Should -Match ([regex]::Escape(' No E5-exclusive workload usage detected (no PSTN/Teams Phone calling or Audio Conferencing dial-in, Risk-based CA was not measured on this run).'))
+        $rec.Text | Should -Match ([regex]::Escape(' No E5-exclusive workload usage detected (no PSTN/Teams Phone calling or Audio Conferencing dial-in; Risk-based CA was not measured on this run).'))
         $rec.Text | Should -Not -Match 'no Risk-based CA'
         $rec.Savings | Should -Be 0
     }
@@ -42457,7 +42460,9 @@ Describe 'Wave 4 / BF-117 -- 195 stops stacking on 081 for a Business Basic + Ap
         $script:w4bTenant = New-TestTenantContext
         $script:w4bTenantNoExo = New-TestTenantContext
         $script:w4bTenantNoExo['ExoConnected'] = $false
-        $script:w4ForkSentence = 'moving this Business Basic license to a Frontline plan instead'
+        # The held edition is named via Resolve-SkuFriendlyName (Optibot, PR #168): a no-Teams
+        # Business Basic holder must not be told the note is about the with-Teams product.
+        $script:w4ForkSentence = "moving this $(Resolve-SkuFriendlyName 'O365_BUSINESS_ESSENTIALS') license to a Frontline plan instead"
 
         function script:New-W4BasicAppsCtx {
             $ctx = New-BaseUserContext
@@ -42577,6 +42582,30 @@ Describe 'Wave 4 / BF-116 -- 185 nets 070 claims out of its own stack, and the c
         $bundle | Should -Not -BeNullOrEmpty
         $bundle.Savings | Should -Be 0 -Because 'non-vacuity: this must be the zero card, not the priced one'
         @(@($bundle.Metadata.FlaggedSkus) | Where-Object { $_ }) | Should -BeNullOrEmpty
+    }
+
+    It 'SOURCE PIN (Optibot PR #168): every priced-card equation prints the GROSS a-la-carte captured BEFORE the netting mutation; the zero cards keep the netted figure' {
+        # The netted-positive priced card is unreachable at today's catalogue prices (the file
+        # says so), which is exactly why its text must already be right: the equation names
+        # all three SKUs on its left, so a netted sum on its right would name the excluded SKU
+        # and omit its price in one sentence. Pinned at the source because no price-mocking
+        # fixture exists and building one for a latent branch is out of proportion.
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\185-BundleConsolidation.ps1" -Raw
+        $src.Length | Should -BeGreaterThan 10000 -Because 'non-vacuity: 185 must actually have been read'
+        # Four priced equations (E3 no-Teams / E3 / E5 no-Teams / E5) print the gross figure.
+        ([regex]::Matches($src, [regex]::Escape('= $([char]0x20AC)$($grossAlaCarte185.ToString(''N2''))/mo.'))).Count | Should -Be 4
+        # No priced equation still prints the netted $alaCarte.
+        ([regex]::Matches($src, [regex]::Escape('= $([char]0x20AC)$($alaCarte.ToString(''N2''))/mo.'))).Count | Should -Be 0
+        # The two zero cards still describe the netted remainder with the netted figure.
+        ([regex]::Matches($src, [regex]::Escape('What is left after that exclusion is $([char]0x20AC)$($alaCarte.ToString(''N2''))/mo'))).Count | Should -Be 2
+        # The gross capture precedes each mutation (two sites), and the mutation count is unchanged.
+        $captures = [regex]::Matches($src, '\$grossAlaCarte185 = \[decimal\]\$alaCarte')
+        $mutations = [regex]::Matches($src, '\$alaCarte = \[math\]::Max\(\[decimal\]0, \[decimal\]\$alaCarte - \[decimal\]\$netting185\.Monthly\)')
+        $captures.Count | Should -Be 2; $mutations.Count | Should -Be 2
+        for ($i = 0; $i -lt 2; $i++) { $captures[$i].Index | Should -BeLessThan $mutations[$i].Index }
+        # The priced cards carry the priced-card note variant; the zero cards the original.
+        ([regex]::Matches($src, [regex]::Escape('$($pricedNettingNote185)$($notes185.ScopeNote)'))).Count | Should -Be 4
+        ([regex]::Matches($src, [regex]::Escape('would cover all three.$($netting185.Note)'))).Count | Should -Be 2
     }
 
     It 'CONTROL: the same stack with no prior claim still books the full consolidation' {

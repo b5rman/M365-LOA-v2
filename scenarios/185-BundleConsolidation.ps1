@@ -348,6 +348,14 @@
             # Max floor so a claimed stack priced at or above the a-la-carte sum reads as
             # "nothing left to consolidate" rather than as a negative baseline that could be
             # rendered to the customer.
+            # The equation on a PRICED card names all three SKUs on its left, so its right
+            # side must be the GROSS sum; only the saving is netted. Without this the
+            # (currently unreachable) netted-positive card would name the excluded SKU and
+            # omit its price in one sentence (Optibot, PR #168). The zero card keeps the
+            # netted figure because its own wording ("what is left after that exclusion")
+            # describes exactly that number.
+            $grossAlaCarte185 = [decimal]$alaCarte
+            $pricedNettingNote185 = $netting185.Note -replace '^ The figures here exclude ', ' The saving figure excludes '
             $alaCarte = [math]::Max([decimal]0, [decimal]$alaCarte - [decimal]$netting185.Monthly)
             $delta = [math]::Round($alaCarte - $bundleCost, 2)
             # $bundleCost guard: a missing bundle price (returns 0) would make delta equal the
@@ -356,9 +364,9 @@
                 $annSave = [math]::Round($delta * 12, 2)
                 $rec = [Recommendation]::new()
                 if ($isNoTeamsE3) {
-                    $rec.Text = "$(Resolve-SkuFriendlyName $o365E3Sku) + EMS E3 + Windows E3 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. $(Resolve-SkuFriendlyName $bundleSku) is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified no-Teams bundle keeps the current Teams position and may be worth considering. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr).$($netting185.Note)$($notes185.ScopeNote)$($notes185.SupersededNote)"
+                    $rec.Text = "$(Resolve-SkuFriendlyName $o365E3Sku) + EMS E3 + Windows E3 = $([char]0x20AC)$($grossAlaCarte185.ToString('N2'))/mo. $(Resolve-SkuFriendlyName $bundleSku) is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified no-Teams bundle keeps the current Teams position and may be worth considering. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr).$($pricedNettingNote185)$($notes185.ScopeNote)$($notes185.SupersededNote)"
                 } else {
-                    $rec.Text = "O365 E3 + EMS E3 + Windows E3 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. M365 E3 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified bundle is an option. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr).$($netting185.Note)$($notes185.ScopeNote)$($notes185.SupersededNote)"
+                    $rec.Text = "O365 E3 + EMS E3 + Windows E3 = $([char]0x20AC)$($grossAlaCarte185.ToString('N2'))/mo. M365 E3 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified bundle is an option. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr).$($pricedNettingNote185)$($notes185.ScopeNote)$($notes185.SupersededNote)"
                 }
                 $rec.Savings = $annSave; $rec.Confidence = 'High'; $rec.Tier = 2
                 # BF-104: name every licence whose euros this figure consumes, so a later
@@ -498,6 +506,14 @@
             # not in the $hasUnifiedM365 guard list at the top of this file.
             $netting185 = Get-BundleStackNetting -StackMembers $stackMembers185 -PriorResults $priorResults
             $grossDelta185 = [math]::Round($alaCarte - $bundleCost, 2)
+            # The equation on a PRICED card names all three SKUs on its left, so its right
+            # side must be the GROSS sum; only the saving is netted. Without this the
+            # (currently unreachable) netted-positive card would name the excluded SKU and
+            # omit its price in one sentence (Optibot, PR #168). The zero card keeps the
+            # netted figure because its own wording ("what is left after that exclusion")
+            # describes exactly that number.
+            $grossAlaCarte185 = [decimal]$alaCarte
+            $pricedNettingNote185 = $netting185.Note -replace '^ The figures here exclude ', ' The saving figure excludes '
             $alaCarte = [math]::Max([decimal]0, [decimal]$alaCarte - [decimal]$netting185.Monthly)
             $delta = [math]::Round($alaCarte - $bundleCost, 2)
             if ($bundleCost -gt 0 -and $delta -gt 0) {
@@ -522,9 +538,9 @@
                 $srcName185 = Resolve-SkuFriendlyName $o365E5Sku
                 $tgtName185 = Resolve-SkuFriendlyName $bundleSku
                 if ($posParts185.Count -gt 0) {
-                    $rec.Text = "$srcName185 + EMS E5 + Windows E5 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. $tgtName185 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified bundle keeps the current $($posParts185 -join ' and ') position and may be worth considering. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr).$($netting185.Note)$($notes185.ScopeNote)$($notes185.SupersededNote)"
+                    $rec.Text = "$srcName185 + EMS E5 + Windows E5 = $([char]0x20AC)$($grossAlaCarte185.ToString('N2'))/mo. $tgtName185 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified bundle keeps the current $($posParts185 -join ' and ') position and may be worth considering. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr).$($pricedNettingNote185)$($notes185.ScopeNote)$($notes185.SupersededNote)"
                 } else {
-                $rec.Text = "O365 E5 + EMS E5 + Windows E5 = $([char]0x20AC)$($alaCarte.ToString('N2'))/mo. M365 E5 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified bundle is an option. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr).$($netting185.Note)$($notes185.ScopeNote)$($notes185.SupersededNote)"
+                $rec.Text = "O365 E5 + EMS E5 + Windows E5 = $([char]0x20AC)$($grossAlaCarte185.ToString('N2'))/mo. M365 E5 is $([char]0x20AC)$($bundleCost.ToString('N2'))/mo -- consolidating to the unified bundle is an option. Potential savings: $([char]0x20AC)$($delta.ToString('N2'))/mo ($([char]0x20AC)$($annSave.ToString('N2'))/yr).$($pricedNettingNote185)$($notes185.ScopeNote)$($notes185.SupersededNote)"
                 }
                 $rec.Savings = $annSave; $rec.Confidence = 'High'; $rec.Tier = 2
                 # BF-104 -- see the E3 branch's identical stamp for the reasoning. Inside the

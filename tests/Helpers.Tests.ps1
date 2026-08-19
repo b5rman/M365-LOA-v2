@@ -5704,7 +5704,7 @@ Describe 'Wave 3 / BF-076 -- SPE_E3_RPA1 is not a Copilot add-on in the shared S
         # tripped COPILOT_PREREQUISITE, which asserted at Confidence High that no
         # qualifying base was detected -- about a full E3 suite. Removing it from the
         # productivity list is what makes the two lists consistent.
-        $script:w3SkuData.CopilotQualifyingSkus.Contains('SPE_E3_RPA1') | Should -BeFalse
+        @($script:w3SkuData.CopilotQualifyingSkus) | Should -Not -Contain 'SPE_E3_RPA1'
     }
 
     It 'SPE_E3_RPA1 is still priced and named, so 025 can quote it (the SKU itself is not being retired)' {

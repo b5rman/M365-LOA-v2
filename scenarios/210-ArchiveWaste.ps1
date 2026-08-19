@@ -118,8 +118,8 @@
         # is exactly the population $hasExoPlan2 selects below. The OVER_LICENSED_ARCHIVE branch
         # is the not-Plan-2 population, and its premise ("no archive is provisioned") is not
         # falsified by a Plan 2 -> Plan 1 move either.
-        $exoRightsizeClaimed210 = $priorResults.ContainsKey('EXO_RIGHTSIZE') -and
-            (@($priorResults['EXO_RIGHTSIZE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
+        # (The read itself sits inside the `if ($hasExoPlan2)` block below, next to its only
+        # consumer -- Optibot, PR #168.)
 
         # Redundant archive when Plan 2 entitlement is present. Check EffectiveSkuSet
         # (service-plan expansion) as well as SkuList: an E3/E5 mailbox carries
@@ -128,6 +128,8 @@
         $hasExoPlan2 = ($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains("EXCHANGEENTERPRISE")) -or
             @($ctx.SkuList | Where-Object { $_ -eq "EXCHANGEENTERPRISE" }).Count -gt 0
         if ($hasExoPlan2) {
+            $exoRightsizeClaimed210 = $priorResults.ContainsKey('EXO_RIGHTSIZE') -and
+                (@($priorResults['EXO_RIGHTSIZE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
             $eoaCost = Get-SkuMonthlyPrice $eoaSku
             $eoaAnnual = [math]::Round($eoaCost * 12, 2)
             $rec = [Recommendation]::new()

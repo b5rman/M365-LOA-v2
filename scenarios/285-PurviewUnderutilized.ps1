@@ -505,10 +505,17 @@
                     "no Risk-based CA"
                 }
                 $riskCaNegative = " ($riskCaClause)"
+                # Arm 2 joins the clause into a parenthetical LIST. The measured form is a noun
+                # phrase and reads with a comma; the token-present form is a full clause, so
+                # it takes a semicolon (Optibot, PR #168 -- a comma glued a sentence onto a
+                # noun list). Only the SEPARATOR varies, derived from the one $riskCaClause:
+                # no second token read and no second literal (the BF-112 one-source-of-truth
+                # pin counts both), and the token-absent rendering is byte-identical to before.
+                $riskCaListSep = if ($riskCaClause.StartsWith('no ')) { ', ' } else { '; ' }
                 $callingNegative = if ($voipProxyCalls -gt 0) {
                     " No confirmed E5-exclusive workload usage was found for this user$riskCaNegative.$voipProxyNote"
                 } elseif ($pstnEvidence.Authoritative) {
-                    " No E5-exclusive workload usage detected (no PSTN/Teams Phone calling or Audio Conferencing dial-in, $riskCaClause)."
+                    " No E5-exclusive workload usage detected (no PSTN/Teams Phone calling or Audio Conferencing dial-in$riskCaListSep$riskCaClause)."
                 } else {
                     " No E5-exclusive workload usage was found among the signals this run could measure$riskCaNegative. PSTN/Teams Phone calling and Audio Conferencing dial-in could not be measured on this run, so telephony is neither confirmed nor excluded as an E5 justification."
                 }

@@ -162,7 +162,7 @@
         # plainly that a license stays on the account. Gated on the tag (not on size/archive
         # fields directly) so the sentence can only appear beside a card 020 actually produced.
         $retainNote025 = if ($priorResults.ContainsKey('SHARED_MAILBOX_RETAIN')) {
-            " A separate assessment of this mailbox has already established that its license cannot be removed (mailbox size, or an active in-place archive). Exchange Online Plan 2 is the license that assessment names as sufficient, so this is a switch to a cheaper plan rather than a reclaim -- a license stays on the account."
+            " A separate assessment of this mailbox has already established that its license cannot be removed (mailbox size, or an active in-place archive). Exchange Online Plan 2 is the license that assessment names as sufficient, so this is a switch to Exchange Online Plan 2 rather than a reclaim -- a license stays on the account."
         } else { "" }
 
         $rec = [Recommendation]::new()
