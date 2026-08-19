@@ -311,6 +311,8 @@ Population, consequence, idiom, test -- in four sentences.
 - `ExchangeOnlineManagement` is pinned below 3.9.x on purpose (cert-auth regression).
 - CI is disabled for billing reasons; the PR description's test counts are the gate.
 - Not findings in this repository: comment or code line length; the
-  `Where-Object { $_sku = $_; ... }` outer-item capture idiom; `.Contains()` on a HashSet;
-  indentation on lines the PR does not change; `Sort-Object` without `-Stable` where the
-  order is not consumed; a missing try/catch inside an `Evaluate` block.
+  `Where-Object { $_sku = $_; ... }` outer-item capture idiom; leading-underscore local
+  variable names (`$_cpCandidates`, `$_tagDisplayMap`, `$_combinedArbitrageSeats` -- an
+  established idiom across the orchestrator, dashboards and scenarios); `.Contains()` on a
+  HashSet; indentation on lines the PR does not change; `Sort-Object` without `-Stable`
+  where the order is not consumed; a missing try/catch inside an `Evaluate` block.
