@@ -205,7 +205,7 @@ check 44 and is not counted separately, which is why the per-area counts sum to 
 ## Newly Catalogued Checks (2026-07 engagement)
 
 These scenarios existed in earlier releases but were never added to this table; catalogued
-here alongside the two genuinely new scenarios (256, and 091/273 from the July engagement).
+here alongside the three genuinely new scenarios (256, 091 and 273 from the July engagement).
 
 | # | Check | Description |
 |---|-------|-------------|
