@@ -284,7 +284,14 @@
             $rec.Tag      = 'AUTOMATION_ACCOUNT'
             $rec.Category = 'Automation Account'
             $rec.Priority = 28
-            $rec.Text = "No interactive sign-in on record, but the non-interactive sign-in log shows active unattended use.$($ctx.NiEvidence)$patternNote Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed).$rcvNote$($hold030Verdict.Suffix)$dataBackupNote"
+            # cubic r2 (PR #167): this gate reads -not $hasTeamsClientUse030, which is false by
+            # DEFAULT when the Teams device report was not collected -- so the Tier-1 verdict
+            # card must carry the same unmeasured-axis caveat the flat branches (:624/:627)
+            # already print. Caveat, NOT demotion: PR #160's convention for this axis -- the
+            # primary evidence (the NI sign-in signature) is measured; the device report only
+            # corroborates. $rcvNote (the receive-only conversion option) rides on this rec,
+            # so the same append discloses it for that option too.
+            $rec.Text = "No interactive sign-in on record, but the non-interactive sign-in log shows active unattended use.$($ctx.NiEvidence)$patternNote Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed).$rcvNote$teamsClientCaveat030$($hold030Verdict.Suffix)$dataBackupNote"
             $rec.Savings    = $ctx.AnnualCost
             $rec.Confidence = if ($hold030Verdict.Demote) { 'Review' } elseif ($isServiceAccountByPattern) { 'High' } else { 'Medium' }
             $rec.Tier       = 1

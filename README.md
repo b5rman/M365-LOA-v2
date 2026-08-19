@@ -647,8 +647,13 @@ assessments no longer book a conditional EUR 3,964.44 over organized-meeting evi
   zero-activity card for a user in Conditional Access scope no longer lists the MDO P1
   add-on as "required for compliance" one sentence before saying its coverage could not be
   evaluated; the precautionary netting is unchanged and the amount is still disclosed once.
+- Review-round fixes: the never-signed-in automation card discloses when the Teams device
+  report was not collected; a forwarding mailbox whose owner organized Teams meetings is no
+  longer reclaimed at full cost on the low-email branch; the stale-sign-in card names the
+  measured read count; a dormant Directory Synchronization account is assessed as a service
+  account rather than a dormant administrator.
 
-- **Test coverage**: 4,363 -> 4,477 Pester tests.
+- **Test coverage**: 4,363 -> 4,484 Pester tests.
 
 ### v0.9.127 -- Teams-free editions are right-sized onto Teams-free targets
 

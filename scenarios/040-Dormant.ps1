@@ -214,7 +214,7 @@
             # BF-073: same reasoning one line up -- mail reads are now one of the signals that
             # routes an account into this branch, and they can be the only one it has, so the
             # card must be able to name them rather than assert activity it never identifies.
-            if ($hasMailReads040) { [void]$activityDetails.Add("mailbox read activity") }
+            if ($hasMailReads040) { [void]$activityDetails.Add("mailbox read activity ($([int]$ctx.EmailRead) messages read)") }
             # Channels join on ';' -- each entry now carries its own ':' source list.
             # $rpDays / $wlSummary are hoisted above this branch (run-review item D).
             $activityStr = if ($activityDetails.Count -gt 0) { " ($($activityDetails -join '; '))" } else { "" }
@@ -475,10 +475,13 @@
         # branches book the same full AnnualCost, so no figure moves; what changes is that a
         # dormant admin now gets the access-control review its own branch was written for.
         # Deliberately guards ONLY the naming-pattern path: the Directory Synchronization
-        # Accounts role in the same predicate is a genuine service identity, but an account
-        # holding it is not an IsAdmin human either, so the single -not $ctx.IsAdmin term is
-        # the whole fix rather than a split of the pattern expression.
-        } elseif (-not $hasSubTag -and $isServiceAccountByPattern -and -not $ctx.IsAdmin -and $noHumanInteraction -and $ctx.NiSignatureVerdict -ne 'UserDevice') {
+        # Accounts role in the same predicate is a genuine service identity -- and, cubic r2
+        # on PR #167 caught, it IS IsAdmin: "Directory Synchronization Accounts" sits in
+        # SkuInventory's high-privilege role list, so a bare -not $ctx.IsAdmin term sent every
+        # dir-sync account to DORMANT_ADMIN and made the role-match $patternSignal wording
+        # below unreachable. The role is therefore let through explicitly; a human admin whose
+        # UPN merely matches a service pattern is still excluded.
+        } elseif (-not $hasSubTag -and $isServiceAccountByPattern -and ((-not $ctx.IsAdmin) -or ($ctx.AdminRoles -match 'Directory Synchronization Accounts')) -and $noHumanInteraction -and $ctx.NiSignatureVerdict -ne 'UserDevice') {
             $hasSubTag = $true
             $patternSignal = if ($ctx.AdminRoles -match 'Directory Synchronization Accounts') { "Directory Synchronization Accounts role" } else { "service account UPN pattern" }
             $rec2 = [Recommendation]::new()

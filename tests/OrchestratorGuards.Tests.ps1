@@ -630,7 +630,9 @@ Describe 'cubic PR #167 r1 -- CaDataLoaded really is a TenantContext key (the de
         $openIdx = $src.IndexOf('$TenantContext = @{')
         $openIdx | Should -BeGreaterThan -1 -Because 'non-vacuity: the hashtable literal must be found'
         # The construction ends at the first line that is a closing brace in column 1.
-        $closeIdx = $src.IndexOf("`r`n}", $openIdx)
+        # "`n}" is a substring of both CRLF and LF files; the old "`r`n}" only matched CRLF
+        # checkouts (cubic r2, PR #167).
+        $closeIdx = $src.IndexOf("`n}", $openIdx)
         $closeIdx | Should -BeGreaterThan $openIdx
         $caIdx = $src.IndexOf('CaDataLoaded     = if ($EntraData.CaDataLoaded)', $openIdx)
         $caIdx | Should -BeGreaterThan $openIdx

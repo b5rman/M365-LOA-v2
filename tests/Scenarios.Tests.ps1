@@ -41132,3 +41132,140 @@ Describe 'cubic PR #167 r1 -- evidence admitted at the gate is not discarded dow
         }
     }
 }
+
+# ============================================================
+# cubic PR #167 round 2 (2026-08-19) -- four accepted findings, one Describe. Each test pairs
+# the moving case with a control, and the fixtures are LOCAL (this file's documented trap: a
+# helper parked in another Describe's BeforeAll is invisible under -FullNameFilter).
+# ============================================================
+Describe 'cubic PR #167 r2 -- unmeasured axes are disclosed, human signals gate the money, dir-sync stays a service account' {
+    BeforeAll {
+        $script:c2s030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        $script:c2s040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:c2s135 = $script:allScenarios | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
+        $script:c2Tenant = New-TestTenantContext
+
+        function script:New-C2NoTeamsDeviceTenant {
+            $tenant = New-TestTenantContext
+            $tenant.AvailableData = @($tenant.AvailableData | Where-Object { $_ -ne 'TeamsDeviceData' })
+            return $tenant
+        }
+        # 030 verdict-Automation shape: never signed in, old enough to clear the onboarding band
+        # and the April-2020 arm, NI log reads as automation, Teams-entitled (the caveat is
+        # suppressed for seats that could never have a Teams client).
+        function script:New-C2VerdictNeverCtx {
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'testuser@contoso.com'
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.AccountCreatedDate = '2023-01-01'; $ctx.DaysSinceAccountCreated = 900
+            $ctx.HasAnyActivity = $false
+            $ctx.HasTeamsEntitlement = $true
+            $ctx.NiSignatureVerdict = 'Automation'
+            $ctx.NiEvidence = ' Sign-in log signature: 42 events, 0% device-bound, 1 app.'
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            return $ctx
+        }
+        # 040 dormant shape with no human interaction at all.
+        function script:New-C2DormantCtx {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.LastSignIn = '2024-01-01'; $ctx.DaysSinceSignIn = 400
+            $ctx.HasAnyActivity = $false
+            $ctx.EmailRead = 0
+            $ctx.AnnualCost = 400; $ctx.MonthlyCost = [math]::Round(400 / 12, 2)
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            return $ctx
+        }
+        # 135 low-email external forward, every other workload explicitly zero (the RC1 pin's shape).
+        function script:New-C2LowEmailForwardCtx {
+            $ctx = New-BaseUserContext
+            $ctx.ForwardingTarget = 'partner@external.example'
+            $ctx.EmailIntensity = 'Low'; $ctx.EmailTotal = 12
+            $ctx.DeliverAndForward = $false
+            $ctx.TeamsTotal = 0; $ctx.TeamsChatMsg = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.TeamsMeetingsOrganized = 0
+            return $ctx
+        }
+    }
+
+    It 'P1 (030:253): the Tier-1 verdict-Automation card carries the Teams-device caveat when the device report was not collected, and its Confidence does not move' {
+        $ctx = New-C2VerdictNeverCtx
+        $measured = @(@(Invoke-Scenarios -Scenarios @($script:c2s030) -Context $ctx -TenantContext $script:c2Tenant) |
+            Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' })[0]
+        $measured | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the fixture must reach the verdict branch'
+        $measured.Tier | Should -Be 1
+        $measured.Text | Should -Not -Match 'Teams device usage report was not collected' -Because 'the default tenant carries TeamsDeviceData'
+
+        $unmeasured = @(@(Invoke-Scenarios -Scenarios @($script:c2s030) -Context $ctx -TenantContext (New-C2NoTeamsDeviceTenant)) |
+            Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' })[0]
+        $unmeasured | Should -Not -BeNullOrEmpty
+        $unmeasured.Text | Should -Match 'Teams device usage report was not collected for this run, so Teams desktop, web and mobile client activity could not be corroborated'
+        # Caveat, NOT demotion (PR #160's convention for this axis): the NI signature is measured evidence.
+        $unmeasured.Confidence | Should -Be $measured.Confidence
+        $unmeasured.Savings | Should -Be $measured.Savings
+        $unmeasured.Tier | Should -Be 1
+    }
+
+    It 'P2 (135:172): a low-email external forward whose only Teams signal is an organized meeting books 0 at Review and names the meetings' {
+        $ctx = New-C2LowEmailForwardCtx
+        $ctx.TeamsMeetingsOrganized = 4
+        $rec = @(Invoke-Scenarios -Scenarios @($script:c2s135) -Context $ctx -TenantContext $script:c2Tenant)[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0 -Because 'organizing a meeting is a human signal the whole-stack reclaim must not ignore'
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match '4 organized Teams meetings'
+    }
+
+    It 'P2 (135:172) CONTROL: with 0 organized meetings the same forward keeps the full reclaim at Medium (the RC1 pin, unchanged)' {
+        $ctx = New-C2LowEmailForwardCtx
+        $rec = @(Invoke-Scenarios -Scenarios @($script:c2s135) -Context $ctx -TenantContext $script:c2Tenant)[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 400
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Text | Should -Not -Match 'organized Teams meetings'
+    }
+
+    It 'P2 (135:172): an organizer who ALSO attended is named once -- Teams actions, not a second meetings counter' {
+        $ctx = New-C2LowEmailForwardCtx
+        $ctx.TeamsTotal = 6; $ctx.TeamsMeetingsOrganized = 4
+        $rec = @(Invoke-Scenarios -Scenarios @($script:c2s135) -Context $ctx -TenantContext $script:c2Tenant)[0]
+        $rec.Savings | Should -Be 0
+        $rec.Text | Should -Match '6 Teams actions'
+        $rec.Text | Should -Not -Match 'organized Teams meetings' -Because 'the same meetings must not be presented twice as independent evidence'
+    }
+
+    It 'P2 (040:217): the STALE_SIGNIN card names the measured read count when reads are the only activity' {
+        $ctx = New-C2DormantCtx
+        $ctx.EmailRead = 37
+        $results = @(Invoke-Scenarios -Scenarios @($script:c2s040) -Context $ctx -TenantContext $script:c2Tenant)
+        $stale = @($results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' })[0]
+        $stale | Should -Not -BeNullOrEmpty -Because 'non-vacuity: reads route the account into the stale branch'
+        $stale.Text | Should -Match ([regex]::Escape('mailbox read activity (37 messages read)'))
+    }
+
+    It 'P2 (040:481): a dormant Directory-Synchronization-Accounts holder -- IsAdmin by the high-privilege role list -- takes the service-account pattern path, not DORMANT_ADMIN' {
+        # Production sets IsAdmin for ANY role in SkuInventory''s high-privilege list, which
+        # includes "Directory Synchronization Accounts"; the fixture mirrors that coupling.
+        $ctx = New-C2DormantCtx
+        $ctx.UPN = 'someone@contoso.com'          # no service-account NAMING pattern: the ROLE is the match
+        $ctx.IsAdmin = $true
+        $ctx.AdminRoles = 'Directory Synchronization Accounts'
+        $ctx.NiSignatureVerdict = 'Inconclusive'    # keeps the verdict branch out of the way; pattern path under test
+        $results = @(Invoke-Scenarios -Scenarios @($script:c2s040) -Context $ctx -TenantContext $script:c2Tenant)
+        $auto = @($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' })[0]
+        $auto | Should -Not -BeNullOrEmpty -Because 'the role is a service identity and must reach the pattern path despite IsAdmin'
+        $auto.Text | Should -Match 'Directory Synchronization Accounts role' -Because 'the RC-F7 role wording is reachable again'
+        @($results | Where-Object { $_.Tag -eq 'DORMANT_ADMIN' }) | Should -BeNullOrEmpty
+    }
+
+    It 'P2 (040:481) CONTROL: a dormant human admin whose UPN merely matches a service pattern is still kept OFF the service-account path' {
+        $ctx = New-C2DormantCtx
+        $ctx.UPN = 'svc_backup@contoso.com'         # naming-pattern match only
+        $ctx.IsAdmin = $true
+        $ctx.AdminRoles = 'Global Administrator'
+        $ctx.NiSignatureVerdict = 'Inconclusive'
+        $results = @(Invoke-Scenarios -Scenarios @($script:c2s040) -Context $ctx -TenantContext $script:c2Tenant)
+        @($results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' }) | Should -BeNullOrEmpty -Because 'batch D1 excluded human admins from the pattern path and that must still hold'
+        @($results | Where-Object { $_.Tag -eq 'DORMANT_ADMIN' })[0] | Should -Not -BeNullOrEmpty
+    }
+}

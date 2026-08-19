@@ -169,18 +169,23 @@
             # unaffected either way: a user this gate demotes has non-email activity and could
             # never reach 256's email-only gate anyway.
             #
-            # This gate is deliberately NOT widened with TeamsMeetingsOrganized. The tracker
-            # asked for both branches, but measured across all 3420 rows of the reference run:
-            # 572 rows have MeetingsOrganized > 0 and NOT ONE of them has TeamsTotal == 0 -- an
-            # organizer always registers attendance, so $hasOtherWorkloadActivity below already
-            # fires on 572 of 572 and the extra term is a no-op that would only add a redundant
-            # counter to the evidence sentence.
+            # TeamsMeetingsOrganized IS a term here (cubic r2 on PR #167, reversing batch D's
+            # choice). D left it out because on the reference run all 572 organizer rows also
+            # had TeamsTotal > 0 -- but that is one tenant, and "redundant on the reference
+            # tenant" is exactly the blind spot this repo has been burned by before. Organizing
+            # a meeting is a human signal in its own right (Test-HasHumanTeamsSignal counts it
+            # for the dormant branch one block up), the term is conservative (it can only
+            # demote a full reclaim to Review/0), and it is testable with a fixture. Listed
+            # ONLY when TeamsTotal is 0, so the evidence sentence never presents the same
+            # meeting twice (TeamsMeetingsOrganized is not a TeamsTotal summand, but an
+            # organizer who also attended already shows in the Teams-actions count).
             # TeamsChatMsg is deliberately NOT listed separately -- it is a component of
             # TeamsTotal (UserContext.psm1 sums chat+private+calls+meetings), so listing both
             # would present the same events twice as independent evidence (self-review
             # 2026-07-10). Chat>0 implies TeamsTotal>0, so the gate loses nothing.
             $workloadParts = [System.Collections.Generic.List[string]]::new()
             if ($ctx.TeamsTotal -gt 0)   { [void]$workloadParts.Add("$($ctx.TeamsTotal) Teams actions") }
+            elseif ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$workloadParts.Add("$($ctx.TeamsMeetingsOrganized) organized Teams meetings") }
             if ($ctx.ODTotal -gt 0)      { [void]$workloadParts.Add("$($ctx.ODTotal) OneDrive actions") }
             if ($ctx.SPTotal -gt 0)      { [void]$workloadParts.Add("$($ctx.SPTotal) SharePoint actions") }
             $hasOtherWorkloadActivity = $workloadParts.Count -gt 0
