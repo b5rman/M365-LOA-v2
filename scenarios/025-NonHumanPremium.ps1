@@ -10,18 +10,63 @@
 
         # Only for shared mailboxes and room/equipment
         if (-not $ctx.IsSharedMailbox -and -not $ctx.IsRoomOrEquipment) { return $null }
-        if (-not $ctx.IsAccountEnabled) { return $null }
+        # BF-097 leg A: a booking-only room or equipment mailbox is sign-in-DISABLED by
+        # design ("Room mailboxes don't have accounts associated by default" --
+        # learn.microsoft.com/microsoftteams/rooms/create-resource-account; enabling one
+        # takes an explicit New-Mailbox -Room -EnableRoomMailboxAccount $true), while a
+        # Teams Rooms DEVICE account is enabled because the device signs in with it. This
+        # gate therefore killed the whole scenario for the majority of the room population
+        # it exists to assess, and nothing else covered them: 010 early-returns on
+        # IsRoomOrEquipment, and 160 books Savings=0 for a room whose only SKUs are a
+        # premium suite. Disabled SHARED mailboxes still exit here -- 010 owns those
+        # (DISABLED_SHARED_MAILBOX), which is what this gate was written for.
+        if (-not $ctx.IsAccountEnabled -and -not $ctx.IsRoomOrEquipment) { return $null }
         if ($ctx.AnnualCost -le 0) { return $null }
 
         # Skip if shared mailbox was already handled by 020-SharedMailbox / 010-DisabledAccount:
-        # full removal recommended (SHARED_MAILBOX / DISABLED_SHARED_MAILBOX), the license must
-        # be RETAINED for a litigation hold (SHARED_MAILBOX_HOLD), or retained for another
-        # reason -- over 50 GB / active archive / unknown size (SHARED_MAILBOX_RETAIN, DR-016/
-        # D3) -- a downgrade rec with savings would contradict any of these.
+        # full removal recommended (SHARED_MAILBOX / DISABLED_SHARED_MAILBOX), or the license
+        # must be RETAINED for a litigation hold (SHARED_MAILBOX_HOLD) -- a downgrade rec with
+        # savings would contradict any of these.
+        #
+        # BF-096 (owner decision 2026-08-18) NARROWS the DR-016/D3 ruling recorded here:
+        # SHARED_MAILBOX_RETAIN is deliberately NO LONGER in that list. A retained license is
+        # not a retained EXPENSIVE license, and 020's two DETERMINATE retain branches both
+        # name THIS scenario's target as a license that satisfies what they found -- over
+        # 50 GB ("requires Exchange Online Plan 2 (100 GB + auto-expanding archive) or an
+        # E3/E5 suite") and active archive ("consider an Exchange Online Plan 2 ... or
+        # Exchange Online Plan 1 + Archiving add-on"). Read together, 020 answers "can this
+        # license be removed?" (no) and this scenario answers "then can it be made cheaper?"
+        # (yes, to the very SKU 020 endorsed), so the downgrade is a live saving rather than
+        # contradictory advice. Same shape as 026-NonHumanAddon's savings-aware defer to this
+        # scenario (PR #105, decision D3): a Savings=0 prior claims nothing about the seat.
+        #
+        # NOT written as a savings-aware filter, and that is the point rather than an
+        # oversight: all three of 020's SHARED_MAILBOX_RETAIN branches book Savings=0 by
+        # construction, so a `Savings -gt 0` term on this tag could never fire -- a guard that
+        # cannot fail. It is written as a removal, with the one shape that must STAY suppressed
+        # carved out below by its own local predicate. (100-CopilotAdoption records the same
+        # reasoning for ONBOARDING_WATCH.)
+        #
+        # Of the three terms LEFT below, only SHARED_MAILBOX is load-bearing for the shared-
+        # mailbox population -- measured by mutation, not assumed. SHARED_MAILBOX_HOLD and
+        # DISABLED_SHARED_MAILBOX are belt-and-braces here: both of 020's emitters gate on the
+        # same ctx fields this scenario already gates on itself (IsLitigationHold at the hold
+        # branch below, IsAccountEnabled above), so removing either term changes nothing today.
+        # They stay because they are also the readable statement of intent, and because 020 is
+        # free to widen those branches without this file noticing.
         if ($priorResults.ContainsKey('SHARED_MAILBOX') -or
             $priorResults.ContainsKey('SHARED_MAILBOX_HOLD') -or
-            $priorResults.ContainsKey('SHARED_MAILBOX_RETAIN') -or
             $priorResults.ContainsKey('DISABLED_SHARED_MAILBOX')) { return $null }
+
+        # The THIRD SHARED_MAILBOX_RETAIN branch is the UNMEASURED one: 020 fires it when the
+        # usage report carried no mailbox size at all, and its own text asks the reader to
+        # establish the size and hold state first. Nothing is known there, so the "Plan 2 still
+        # satisfies the requirement" reasoning above has no requirement to reason about and the
+        # downgrade card stays suppressed. This has to be a LOCAL predicate mirroring 020's own
+        # `$null -eq $mbSizeMB` gate -- all three retain branches share ONE tag, so the
+        # unmeasured case cannot be separated from the two determinate ones by tag.
+        if ($ctx.IsSharedMailbox -and $null -eq $ctx.MailboxSizeMB -and
+            $priorResults.ContainsKey('SHARED_MAILBOX_RETAIN')) { return $null }
 
         # Alias-resolved premium-suite membership (deep-review DR-009, decision D1): the
         # old hardcoded literal list drifted from M365SkuData.json and never resolved a
@@ -52,6 +97,28 @@
         [void]$premiumSet.Add('SPE_E3_RPA1')
         $matchedPremium = @($ctx.SkuList | Where-Object { Test-IsPremiumSuite -Sku $_ -Set $premiumSet -SkuData $tenant.SkuData })
         if ($matchedPremium.Count -eq 0) { return $null }
+
+        # BF-097 leg B: a resource account that also holds a Teams Rooms SKU is a Teams
+        # Rooms DEVICE, and 160-RoomEquipment (Priority 160) is the scenario that knows it
+        # -- it keeps the Rooms licence and prices only the non-room SKUs. This scenario's
+        # savings are a WHOLE-ACCOUNT aggregate (see the note below), so firing here books
+        # the Rooms licence as recoverable too and its disclosure sentence tells the reader
+        # the Rooms licence is assumed removed -- advice that would take the device offline
+        # (Learn lists a licensed resource account as a Teams Rooms sign-in prerequisite)
+        # on top of overstating the reclaim. Handing the seat over also un-blocks 160,
+        # which returns $null whenever NON_HUMAN_PREMIUM fired.
+        #
+        # The pattern list is 160's own ($roomSkuPatterns, matched the same -match way):
+        # a hand-off predicate must never be wider than the receiver's accept predicate.
+        # For the same reason the hand-off is gated on IsRoomOrEquipment -- 160 returns
+        # $null for a shared mailbox, so a shared mailbox holding a Teams-Shared-Devices
+        # SKU (MCOCAP, which 105 can propose for exactly that population) must keep being
+        # assessed here rather than falling into a gap between the two scenarios.
+        $roomSkuPatterns025 = @("MEETING_ROOM","MTR_PREM","MCOCAP","Microsoft_Teams_Rooms")
+        if ($ctx.IsRoomOrEquipment -and
+            @($ctx.SkuList | Where-Object { $_sku = $_; @($roomSkuPatterns025 | Where-Object { $_sku -match $_ }).Count -gt 0 }).Count -gt 0) {
+            return $null
+        }
 
         $premiumNames = ($matchedPremium | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
         $nhType = if ($ctx.IsSharedMailbox) { "Shared Mailbox" } else { $ctx.MailboxType }
@@ -90,6 +157,14 @@
             " This figure assumes the account's other priced license(s) ($otherNames) are also removed, not just the premium suite."
         } else { "" }
 
+        # BF-096: when 020 has already established that this mailbox's license cannot simply be
+        # removed, the downgrade is still live but the card must not read as a reclaim -- say
+        # plainly that a license stays on the account. Gated on the tag (not on size/archive
+        # fields directly) so the sentence can only appear beside a card 020 actually produced.
+        $retainNote025 = if ($priorResults.ContainsKey('SHARED_MAILBOX_RETAIN')) {
+            " A separate assessment of this mailbox has already established that its license cannot be removed (mailbox size, or an active in-place archive). Exchange Online Plan 2 is the license that assessment names as sufficient, so this is a switch to Exchange Online Plan 2 rather than a reclaim -- a license stays on the account."
+        } else { "" }
+
         $rec = [Recommendation]::new()
         if ($exo2Price -le 0) {
             # Get-SkuMonthlyPrice returns 0.00 for a SKU missing from M365SkuPricing.csv --
@@ -109,6 +184,7 @@
             }
             $rec.Confidence = 'High'
         }
+        $rec.Text += $retainNote025
         # BF-014 (code-review follow-up: the comment previously here overclaimed parity
         # with 081/255/190's hedge, which ZEROES Savings -- that shape fits an F1/F3/E1
         # target with no hold rights at all. This scenario's target, Exchange Online

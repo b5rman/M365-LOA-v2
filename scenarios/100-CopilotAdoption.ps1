@@ -74,10 +74,26 @@
             # this seat on a shared/room/equipment account. A non-human account with Copilot but
             # no qualifying base must NOT be told to "assign a base or reallocate" (026 already
             # recommended removing the seat), and the pipeline must not re-book it.
-            $copilotSku = $ctx.SkuList | Where-Object { $_ -in ($copilotProductivitySkus + $copilotBusinessSkus) } | Select-Object -First 1
-            if (-not $copilotSku) {
-                $copilotSku = $ctx.SkuList | Where-Object { $_ -match 'COPILOT' -and $_ -notin $copilotStudioSkus -and $_ -notin $copilotSecuritySkus } | Select-Object -First 1
+            # BF-076b: priced-preferred and deterministically ordered, same idiom as the
+            # Teams Premium pick below (BF-050) and 250/180/185/190. A bare first-match let
+            # SkuList ORDER decide which held Copilot spelling this card prices, and the
+            # productivity list carries an UNPRICED spelling (MICROSOFT_COPILOT, no
+            # M365SkuPricing.csv row) -- so a seat holding both it and a real
+            # Microsoft_365_Copilot could reach COPILOT_RECLAIM quoting EUR 0.00/mo at
+            # Confidence High. Cheapest-first among priced candidates is the under-commit
+            # direction for a reclaim (the figure booked is the removed add-on's own price),
+            # with a partnumber tie-break because Sort-Object is not stable. The
+            # canonical-list candidates keep precedence over the -match 'COPILOT' residual,
+            # exactly as before; only the pick WITHIN a candidate set changed.
+            $_cpCandidates = @($ctx.SkuList | Where-Object { $_ -in ($copilotProductivitySkus + $copilotBusinessSkus) })
+            if ($_cpCandidates.Count -eq 0) {
+                $_cpCandidates = @($ctx.SkuList | Where-Object { $_ -match 'COPILOT' -and $_ -notin $copilotStudioSkus -and $_ -notin $copilotSecuritySkus })
             }
+            $copilotSku = @($_cpCandidates |
+                Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 } |
+                Sort-Object @{ Expression = { [decimal](Get-SkuMonthlyPrice $_) } }, @{ Expression = { $_ } }) |
+                Select-Object -First 1
+            if (-not $copilotSku) { $copilotSku = @($_cpCandidates | Sort-Object) | Select-Object -First 1 }
             $copilotClaimedByNonHuman = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('NON_HUMAN_ADDON') -Sku $copilotSku
 
             # Prerequisite check: Copilot requires a SKU on Microsoft's documented qualifying-plan

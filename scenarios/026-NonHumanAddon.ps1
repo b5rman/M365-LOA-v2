@@ -14,7 +14,12 @@
 
         # Non-human accounts only (a human user can legitimately use these add-ons).
         if (-not $ctx.IsSharedMailbox -and -not $ctx.IsRoomOrEquipment) { return $null }
-        if (-not $ctx.IsAccountEnabled) { return $null }
+        # BF-097 leg A (twin of 025's): a booking-only room or equipment mailbox is
+        # sign-in-DISABLED by design (learn.microsoft.com/microsoftteams/rooms/
+        # create-resource-account), so this gate silently excluded most of the resource
+        # population from the add-on reclaim. Disabled SHARED mailboxes still exit here --
+        # 010 owns those (Test-DisabledForRemoval below covers the same ground for them).
+        if (-not $ctx.IsAccountEnabled -and -not $ctx.IsRoomOrEquipment) { return $null }
         # Phone resources (auto-attendant / call-queue) legitimately carry telephony SKUs;
         # they are out of scope for this interactive-app reclaim.
         if ($ctx.IsPhoneResource) { return $null }

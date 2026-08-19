@@ -491,19 +491,35 @@
                 #       not: on a run where the CA fetch failed, UserContext stamps the
                 #       'EntraCA' missing-data token and ctx.RiskPolicies is empty for EVERY
                 #       user, so "(no Risk-based CA)" would be unmeasured-as-zero -- the exact
-                #       class BF-061 set out to fix. Gated on the token here. The two sibling
-                #       arms carry the same overclaim on a CA-failed run and are deliberately
-                #       LEFT ALONE (they are pinned byte-identical, and the fix belongs with
-                #       its own evidence) -- filed as BF-112 in BUGS/bugfix-round2.md.
-                $riskCaNegative = if (@($ctx.MissingDataSources) -contains 'EntraCA') {
-                    " (Risk-based CA was not measured on this run)"
+                #       class BF-061 set out to fix. Gated on the token here.
+                # BF-112: the two sibling arms carried the SAME overclaim on a CA-failed run and
+                # now share this one source of truth. The fragment exists in two shapes because
+                # the arms embed it differently -- $riskCaClause is the bare clause the
+                # authoritative arm joins into its combined parenthetical, $riskCaNegative is the
+                # parenthesised form the other two append. Both derive from one token read, so
+                # they cannot drift. The token-ABSENT rendering of every arm is byte-identical to
+                # the pre-BF-112 text (pinned), so a genuinely measured zero still reads as one.
+                # ONE token read, hoisted into a boolean; every arm's wording AND arm 2's
+                # list separator derive from it (BF-112's one-source-of-truth pin counts the
+                # read and the measured literal exactly once each).
+                $riskCaUnmeasured = @($ctx.MissingDataSources) -contains 'EntraCA'
+                $riskCaClause = if ($riskCaUnmeasured) {
+                    "Risk-based CA was not measured on this run"
                 } else {
-                    " (no Risk-based CA)"
+                    "no Risk-based CA"
                 }
+                $riskCaNegative = " ($riskCaClause)"
+                # Arm 2 joins the clause into a parenthetical LIST. The measured form is a noun
+                # phrase and reads with a comma; the token-present form is a full clause, so
+                # it takes a semicolon (Optibot, PR #168 -- a comma glued a sentence onto a
+                # noun list). Keyed on the hoisted boolean, not on the wording (Optibot's
+                # follow-up: a wording-derived switch would flip if the clause were ever
+                # recapitalised); the token-absent rendering is byte-identical to before.
+                $riskCaListSep = if ($riskCaUnmeasured) { '; ' } else { ', ' }
                 $callingNegative = if ($voipProxyCalls -gt 0) {
-                    " No confirmed E5-exclusive workload usage was found for this user (no Risk-based CA).$voipProxyNote"
+                    " No confirmed E5-exclusive workload usage was found for this user$riskCaNegative.$voipProxyNote"
                 } elseif ($pstnEvidence.Authoritative) {
-                    " No E5-exclusive workload usage detected (no PSTN/Teams Phone calling or Audio Conferencing dial-in, no Risk-based CA)."
+                    " No E5-exclusive workload usage detected (no PSTN/Teams Phone calling or Audio Conferencing dial-in$riskCaListSep$riskCaClause)."
                 } else {
                     " No E5-exclusive workload usage was found among the signals this run could measure$riskCaNegative. PSTN/Teams Phone calling and Audio Conferencing dial-in could not be measured on this run, so telephony is neither confirmed nor excluded as an E5 justification."
                 }

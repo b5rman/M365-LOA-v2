@@ -418,10 +418,57 @@
                 $annSavingsBI = [math]::Round($savingsBI * 12, 2)
                 $stdNameBI = if ($basicHasTeamsBI) { 'Business Standard' } else { Resolve-SkuFriendlyName $bizStdTargetBI }
                 $teamsNoteBI = if ($basicHasTeamsBI) { "" } else { " The no-Teams edition is used as the comparison target, so the current Teams position is preserved." }
+                # BF-117 (same-seat class a): 081-BusinessToFrontline (Priority 81, runs first)
+                # proposes replacing this very Business Basic with an F3 or F1 Frontline plan
+                # and KEEPING the standalone Apps licence, while this card proposes replacing
+                # BOTH with a single Business Standard. Two opposite routes for one seat, both
+                # Tier 2, so OutputWriter SUMS them -- 62.16 booked here on top of 081's own
+                # 43.68 (F1 leg) or 32.28 (F3 leg), against a seat whose best single outcome is
+                # 62.16. Measured on the F3 leg by the chained test; both 081 legs are priced
+                # from the same Business Basic, so the guard is leg-agnostic.
+                #
+                # ZERO-AND-DEMOTE, not suppression -- the 145 <-> 195 precedent this same file
+                # already applies to BIZ_DOWNGRADE earlier in this scenario. Both routes are
+                # genuine alternatives and the bundling rationale below stays worth reading; it
+                # just stops claiming euros the Frontline route already claimed.
+                #
+                # SAVINGS-AWARE: 081 emits blocked/hedged cards at Savings=0 (storage,
+                # price inversion, EXO-unverified hold) and stamps FlaggedSkus on those too --
+                # a card that books nothing has not claimed the seat and must leave this route
+                # live. SKU-PRECISE: 081 picks its own $sourceSku by first match over SkuList
+                # while the pick above ranks by delta, so on a dual-Basic seat the two can land
+                # on DIFFERENT spellings and a claim about the other one must not delete this
+                # finding (the rule 190-Arbitrage applies to BUNDLE).
+                $frontlineClaimedSkus195 = @()
+                if ($priorResults.ContainsKey('FRONTLINE_DOWNGRADE')) {
+                    $frontlineClaimedSkus195 += @($priorResults['FRONTLINE_DOWNGRADE'] | Where-Object { $_.Savings -gt 0 } |
+                        ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+                }
+                $frontlineClaimed195 = $frontlineClaimedSkus195 -contains $basicSku
+                $frontlineForkNote195 = if ($frontlineClaimed195) {
+                    " A separate assessment proposes moving this $(Resolve-SkuFriendlyName $basicSku) license to a Frontline plan instead and keeping the standalone Apps license. That is an alternative route for the same seat rather than an additional saving, so the amount above is shown for comparison only and is not booked here while that route is on the table. Consider reviewing the two cards together and choosing one."
+                } else { "" }
+                # The figure is rendered in the BOOKING voice only when it is booked. On the
+                # 081 fork it stays visible as conditional prose -- the reader keeps the
+                # magnitude, but the card no longer advertises an amount its own Savings
+                # column does not carry (cubic + Optibot both read the old form as a
+                # contradiction, PR #168).
+                $savingsSentenceBI = if ($frontlineClaimed195) {
+                    " Consolidating would otherwise save about $([char]0x20AC)$($annSavingsBI.ToString('N2'))/yr."
+                } else {
+                    " Potential annual savings: $([char]0x20AC)$($annSavingsBI.ToString('N2'))/yr."
+                }
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'FRANKENSTEIN_BUNDLE'
-                $rec.Text = "Basic + Apps = $([char]0x20AC)$($combinedBI.ToString('N2'))/mo combined. $stdNameBI ($([char]0x20AC)$($bizStdPrBI.ToString('N2'))/mo) includes both at a lower price. Potential annual savings: $([char]0x20AC)$($annSavingsBI.ToString('N2'))/yr.$teamsNoteBI Note: Business SKUs limited to 300 seats."
-                $rec.Savings = $annSavingsBI; $rec.Confidence = 'High'; $rec.Tier = 2
+                $rec.Text = "Basic + Apps = $([char]0x20AC)$($combinedBI.ToString('N2'))/mo combined. $stdNameBI ($([char]0x20AC)$($bizStdPrBI.ToString('N2'))/mo) includes both at a lower price.$savingsSentenceBI$teamsNoteBI Note: Business SKUs limited to 300 seats.$frontlineForkNote195"
+                # Confidence follows Savings for the reason the BIZ_DOWNGRADE fork above
+                # records: the finding's APPLICABILITY becomes conditional, not merely
+                # contextual, so a High chip beside a EUR 0 figure would read as the card
+                # disagreeing with itself. High is retained whenever this consolidation IS the
+                # active savings route.
+                $rec.Savings = if ($frontlineClaimed195) { 0 } else { $annSavingsBI }
+                $rec.Confidence = if ($frontlineClaimed195) { 'Review' } else { 'High' }
+                $rec.Tier = 2
                 $results.Add($rec)
             }
         }

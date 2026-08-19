@@ -14,6 +14,28 @@
         # blanket -not IsAccountEnabled, which over-suppressed the hold case.
         if (Test-DisabledForRemoval $priorResults) { return $null }
 
+        # BF-098: 160-RoomEquipment (Priority 160) owns the resource-account licence question,
+        # and its advice is to REMOVE the non-room SKU entirely -- a P2 -> P1 downgrade card is
+        # contradictory advice on the same seat AND a double-claim, since both are Tier 2 and
+        # OutputWriter sums them (160 books the P2's FULL annual cost, this books the P2 -> P1
+        # delta on top: measured +30 pct on a Rooms Pro + P2 room).
+        #
+        # DELIBERATELY A HARD GATE, NOT A SAVINGS-AWARE ROOM_EQUIPMENT DEFER -- class (c). A
+        # room holding ONLY a standalone P2 and no Rooms SKU falls to 160's third branch, which
+        # books Savings = 0 while telling the customer to remove the licence entirely; a
+        # savings-aware defer would not fire there, i.e. it would fail in precisely the case
+        # where the advice conflict is sharpest ("remove it" vs "keep it, cheaper"). Advice
+        # void at any savings level = unconditional gate, mirroring 010:21, 030:20, 040:17 and
+        # 050:20, which all hard-gate rooms for the same reason. Rooms are also reachable here
+        # by construction: 010 skips them so Test-DisabledForRemoval is false, they are not
+        # admins and hold no PIM, and 030/040/050 early-return on rooms so the Tier-1
+        # suppression below never engages.
+        #
+        # Shared mailboxes are deliberately NOT gated: a shared mailbox holding a standalone P2
+        # is claimed by nothing else (026's add-on list is Copilot/Visio/PBI/Project only), so
+        # the downgrade there is real money and not wrong. Filed separately.
+        if ($ctx.IsRoomOrEquipment) { return $null }
+
         $hasStandaloneP2 = $ctx.SkuList -contains "AAD_PREMIUM_P2"
         if (-not $hasStandaloneP2) { return $null }
 
@@ -52,17 +74,35 @@
         $caLoaded200    = if ($tenant -and $tenant.ContainsKey('CaDataLoaded'))     { $tenant.CaDataLoaded }    else { $true }
         $entraFeatureDataAvailable = ($pimLoaded200 -and $adminLoaded200 -and $caLoaded200)
 
+        # BF-094: 085 (Priority 85) claims this standalone P2's euros ONLY when its E5 target
+        # actually absorbs it, so the defer is SKU-PRECISE now instead of tag-wide. 085's
+        # absorbed set is family-dependent (085:147-162): an M365-family target bundles the
+        # whole e5AddOns list, so AAD_PREMIUM_P2 is absorbed and lands in FlaggedSkus
+        # (085:289); an O365-family target (ENTERPRISEPACK -> ENTERPRISEPREMIUM) absorbs only
+        # add-ons in its own SuiteIncludes, and ENTERPRISEPREMIUM carries no AAD_PREMIUM_P2 --
+        # there SUITE_INVERSION fires about a DIFFERENT add-on (e.g. MCOEV) and the P2 is
+        # simply unclaimed. The old blanket ContainsKey deleted that seat's only savings-
+        # bearing card. Mirrors 095-Shelfware.ps1:63.
+        #
+        # E5_CONSOLIDATION is listed for symmetry but is INERT BY CONSTRUCTION, and it is
+        # listed rather than made savings-aware for a reason worth recording: both its
+        # branches (085:242, 085:293) book Savings = 0 AND 085 stamps FlaggedSkus only on the
+        # savings-bearing SUITE_INVERSION branch, so it can never match here. That is also why
+        # the tag was WRONG as a blanket ContainsKey: its own text says the E5 move is "not
+        # cheaper" or that the delta "could not be quantified", which makes 200's downgrade a
+        # live ALTERNATIVE, not void advice -- suppressing it deleted a measured EUR 32.76/yr
+        # saving in favour of a card that offers none. Same reading as 026/decision D3 and
+        # 070/BF-015: a prior that books 0 is a retain, not a claim.
+        if (Test-SkuClaimedByPrior -PriorResults $priorResults `
+                -Tags @('SUITE_INVERSION', 'E5_CONSOLIDATION') -Sku 'AAD_PREMIUM_P2') { return $null }
+
         # Suppress when a Tier-1 removal/dormancy rec already covers this user -- a P2->P1
         # downgrade on a license being recommended for removal is contradictory noise.
         # Matches the standard suppression set used by peer right-sizers.
-        # SUITE_INVERSION / E5_CONSOLIDATION (085, Priority 85): that scenario counts this
-        # standalone P2 as an E5-add-on and recommends consolidating UP to E5 -- a P2->P1
-        # downgrade contradicts it. Defer to the authoritative E5 path.
         if ($priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
-            $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or
-            $priorResults.ContainsKey('SUITE_INVERSION') -or $priorResults.ContainsKey('E5_CONSOLIDATION')) { return $null }
+            $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
 
         $p2Price = Get-SkuMonthlyPrice "AAD_PREMIUM_P2"
         $p1Price = Get-SkuMonthlyPrice "AAD_PREMIUM"

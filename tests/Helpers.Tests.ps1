@@ -2462,11 +2462,13 @@ Describe 'Get-CopilotCoHeldNote (task C8, twin of Get-StandaloneEntraP1Note; fix
     }
 
     It 'Does NOT fire on SPE_E3_RPA1 -- a full E3 Unattended-RPA suite, not an interactive Copilot add-on (026-NonHumanAddon precedent)' {
-        # SPE_E3_RPA1 rides along in Helpers' CopilotProductivitySkus map (consumed by
-        # 026/050/100) but is a suite, not an add-on -- 026 explicitly excludes it via its
-        # own $notAddOns set. This test locks the exclusion both with and without -SkuData
-        # (FIX 3: the exclusion applies to the SkuData-derived list too, not just the
-        # bare-call fallback) so a future "helpful" widening can't reintroduce it.
+        # SPE_E3_RPA1 is a full E3 Unattended-RPA suite, not an add-on -- 026 excludes it
+        # via its own $notAddOns set for the same reason. BF-076 removed it from Helpers'
+        # CopilotProductivitySkus map outright, so the -SkuData call below now also never
+        # sees it as a candidate; this function's local exclusion is KEPT as belt-and-
+        # braces because its no-SkuData fallback list still names the literal (exercised by
+        # the first assertion). Both forms stay locked so a future "helpful" widening --
+        # of either the shared list or this fallback -- cannot reintroduce it.
         Get-CopilotCoHeldNote -SkuList @('SPE_E3_RPA1') -TargetName 'Office 365 E1' | Should -Be ''
         Get-CopilotCoHeldNote -SkuList @('SPE_E3_RPA1') -TargetName 'Office 365 E1' -SkuData $script:cpSkuData | Should -Be ''
     }
@@ -5675,5 +5677,38 @@ Describe 'cubic PR #167 r1 -- BF-111 spelling class: every catalogue spelling of
         $freeSet = [System.Collections.Generic.HashSet[string]]::new([string[]]@('FLOW_FREE'), [StringComparer]::OrdinalIgnoreCase)
         (Test-IdentityOnlyLicenseStack -SkuList @('FLOW_FREE') -FreeSkuSet $freeSet) | Should -BeFalse
         (Test-IdentityOnlyLicenseStack -SkuList @() -FreeSkuSet $script:c1Free) | Should -BeFalse
+    }
+}
+
+Describe 'Wave 3 / BF-076 -- SPE_E3_RPA1 is not a Copilot add-on in the shared SkuData lists' {
+    BeforeAll {
+        $script:w3SkuData = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
+    }
+
+    It 'CopilotProductivitySkus does not carry SPE_E3_RPA1 (an EUR 84.00/mo E3 suite, not an add-on)' {
+        # The list is consumed by 026 / 050 / 100 and by Get-CopilotCoHeldNote. Only the
+        # first and last filtered it locally, so 100 priced the suite as a Copilot seat
+        # (COPILOT_RECLAIM at EUR 1008.00/yr, Confidence High) and 050 rendered a false
+        # "holds a Copilot license" note. 025-NonHumanPremium owns this SKU.
+        @($script:w3SkuData.CopilotProductivitySkus) | Should -Not -Contain 'SPE_E3_RPA1'
+    }
+
+    It 'The genuine Copilot spellings are still on the canonical lists (non-vacuity)' {
+        # Without this, the assertion above would also pass if the whole list were emptied.
+        @($script:w3SkuData.CopilotProductivitySkus) | Should -Contain 'Microsoft_365_Copilot'
+        @($script:w3SkuData.CopilotBusinessSkus)     | Should -Contain 'Microsoft_365_Copilot_Business'
+    }
+
+    It 'SPE_E3_RPA1 is still absent from CopilotQualifyingSkus -- the two facts must agree' {
+        # This is WHY the entry was a defect and not merely untidy: an RPA1-only holder
+        # tripped COPILOT_PREREQUISITE, which asserted at Confidence High that no
+        # qualifying base was detected -- about a full E3 suite. Removing it from the
+        # productivity list is what makes the two lists consistent.
+        @($script:w3SkuData.CopilotQualifyingSkus) | Should -Not -Contain 'SPE_E3_RPA1'
+    }
+
+    It 'SPE_E3_RPA1 is still priced and named, so 025 can quote it (the SKU itself is not being retired)' {
+        (Get-SkuMonthlyPrice 'SPE_E3_RPA1') | Should -BeGreaterThan 0
+        (Resolve-SkuFriendlyName 'SPE_E3_RPA1') | Should -Not -Be 'SPE_E3_RPA1'
     }
 }

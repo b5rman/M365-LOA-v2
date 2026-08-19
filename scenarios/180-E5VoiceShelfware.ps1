@@ -9,11 +9,9 @@
         # Suppress when contradictory scenarios already fired
         if ($priorResults.ContainsKey('NON_HUMAN_PREMIUM')) { return $null }
         if ($priorResults.ContainsKey('TEAMS_UNBUNDLING')) { return $null }
-        # Suppress when frontline downgrade already recommended (target license has no audio conf).
-        # Includes FRONTLINE_BLOCKED to match the rest of the frontline-consumer family (245/
-        # 250/255/270/271) -- 180 was the last instance still omitting it.
-        if ($priorResults.ContainsKey('FRONTLINE') -or $priorResults.ContainsKey('FRONTLINE_RESCUE') -or
-            $priorResults.ContainsKey('FRONTLINE_BLOCKED')) { return $null }
+        # BF-067 / BF-093: the frontline defer moved DOWN, below the SKU pick -- see the guard
+        # after $e5Sku is resolved. It is savings-aware and SKU-precise there, and it no longer
+        # names FRONTLINE_BLOCKED at all.
         # Defer when 010 has claimed this account for license REMOVAL (DISABLED_ACCOUNT /
         # DISABLED_ACCOUNT_REVIEW / DISABLED_SHARED_MAILBOX / INACTIVE_HOLD) -- a voice
         # downgrade rec on top would contradict it and double-claim savings. NOT suppressed
@@ -94,6 +92,45 @@
         $e5Sku = $e5VoiceCandidates | Where-Object { $noVoiceMap.ContainsKey($_) -and (Get-SkuMonthlyPrice $noVoiceMap[$_]) -gt 0 } | Select-Object -First 1
         if (-not $e5Sku) { $e5Sku = $e5VoiceCandidates | Where-Object { $noVoiceMap.ContainsKey($_) } | Select-Object -First 1 }
         if (-not $e5Sku) { $e5Sku = $e5VoiceCandidates | Select-Object -First 1 }
+
+        # BF-067 / BF-093 -- the frontline defer, rewritten. It used to be a blanket
+        # ContainsKey over FRONTLINE / FRONTLINE_RESCUE / FRONTLINE_BLOCKED at the top of the
+        # file, and both halves of that were wrong.
+        #
+        # FRONTLINE_BLOCKED IS DROPPED OUTRIGHT, not made savings-aware (BF-067). All NINE of
+        # 080's FRONTLINE_BLOCKED emissions book Savings = 0, Review, Tier 2, and every one of
+        # them KEEPS the source suite -- the tag means "this seat is NOT a viable F-series
+        # candidate", so nothing about it makes an Audio-Conferencing swap void or
+        # double-counted. It is neither class (a) (no euros to double-book) nor class (c) (the
+        # advice is not meaningless -- web/mobile-only usage if anything corroborates low
+        # dial-in). A `Savings -gt 0` filter over it could NEVER fire, which is the vacuous
+        # guard this repo bans; the honest form is removal. Siblings 090:177-179, 085:53-56,
+        # 130:47-49, 140:235, 185:139-141 and 260:51 already reason exactly this way -- the
+        # old comment here claimed 180 was "the last instance still omitting it", which had
+        # stopped being true.
+        #
+        # FRONTLINE / FRONTLINE_RESCUE stay, but SAVINGS-AWARE (BF-093): those tags book money
+        # only when 080 found a real target, and only then is the premium suite actually
+        # replaced by an F3/F1/E1/E3 that carries no MCOMEETADV -- both Tier 2, so OutputWriter
+        # would SUM two mutually exclusive replacements for one licence. A Savings=0 FRONTLINE
+        # or FRONTLINE_RESCUE is an unresolved hedge that leaves the E5 in place, so this swap
+        # is still live.
+        #
+        # SKU-PRECISE, and that is why the guard had to move below the pick: 080 emits at most
+        # one rec about ITS OWN $userPremiumSku (first premium-suite match in SkuList order)
+        # while this scenario picks $e5Sku through a three-tier priced-target-preferred scan.
+        # On a two-suite co-hold (e.g. SPE_E3 + SPE_E5) those land on different licences, and a
+        # positive claim about the E3 must not delete the E5 finding. $e5Sku does not exist at
+        # the top of the file, so the guard cannot live there. Idiom copied from 090:186-194.
+        $frontlineClaimedSkus180 = @()
+        foreach ($frontKey180 in @('FRONTLINE', 'FRONTLINE_RESCUE')) {
+            if ($priorResults.ContainsKey($frontKey180)) {
+                $frontlineClaimedSkus180 += @($priorResults[$frontKey180] | Where-Object { $_.Savings -gt 0 } |
+                    ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+            }
+        }
+        if ($frontlineClaimedSkus180 -contains $e5Sku) { return $null }
+
         $e5Price = Get-SkuMonthlyPrice $e5Sku
         $noVoiceSku = if ($noVoiceMap.ContainsKey($e5Sku)) { $noVoiceMap[$e5Sku] } else { $null }
         # Price guard (repo convention 106/232/026): no target, or an unpriced target,

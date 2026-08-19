@@ -167,14 +167,39 @@
         } else { @() }
         if ($bundleClaimedSkus250 -contains $userE5) { return $null }
 
+        # BF-067 / BF-093 (twin of the guard 180-E5VoiceShelfware now carries -- same defect,
+        # same fix, and MORE money at stake here because this scenario books $annualSave on
+        # both arms while 180's proxy arm books 0 since BF-085).
+        #
+        # FRONTLINE_BLOCKED DROPPED, not made savings-aware: all nine of 080's emissions of it
+        # book Savings = 0 and every one KEEPS the source suite, so it can neither
+        # double-count nor void an Audio Conferencing swap -- and a `Savings -gt 0` filter over
+        # a tag that is 0 by construction is a guard that can never fire. The removal is the
+        # fix; see 180's fuller note and the sibling reasoning at 090:177-179 / 085:53-56.
+        # This file already documents the presence-vs-savings distinction at :139-147 and keeps
+        # NON_HUMAN_PREMIUM presence-based as a deliberate class-(c) case -- it simply never
+        # revisited this leg.
+        #
+        # FRONTLINE / FRONTLINE_RESCUE stay, savings-aware and SKU-PRECISE against $userE5
+        # (picked at :56-59, above this guard -- no move needed here, unlike in 180). 080 emits
+        # at most one rec about its own $userPremiumSku, so on a two-suite co-hold a positive
+        # claim about the OTHER suite must not delete this E5's finding. Same idiom as the
+        # BUNDLE guard directly above.
+        $frontlineClaimedSkus250 = @()
+        foreach ($frontKey250 in @('FRONTLINE', 'FRONTLINE_RESCUE')) {
+            if ($priorResults.ContainsKey($frontKey250)) {
+                $frontlineClaimedSkus250 += @($priorResults[$frontKey250] | Where-Object { $_.Savings -gt 0 } |
+                    ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+            }
+        }
+        if ($frontlineClaimedSkus250 -contains $userE5) { return $null }
+
         # Suppress if already flagged for Tier 1 removal or E5 Voice already covers this
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or
-            $priorResults.ContainsKey('E5_VOICE') -or
-            $priorResults.ContainsKey('FRONTLINE') -or $priorResults.ContainsKey('FRONTLINE_RESCUE') -or
-            $priorResults.ContainsKey('FRONTLINE_BLOCKED')) { return $null }
+            $priorResults.ContainsKey('E5_VOICE')) { return $null }
 
         $e5Name = Resolve-SkuFriendlyName $userE5
         $e5Price = Get-SkuMonthlyPrice $userE5

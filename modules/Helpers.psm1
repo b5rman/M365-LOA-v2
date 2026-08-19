@@ -2250,7 +2250,20 @@ function Initialize-SkuData {
                     "MCOPSTN_1_GOV","MCOPSTN_2_GOV"),
         [System.StringComparer]::OrdinalIgnoreCase)
 
-    $copilotProductivitySkus = @("MICROSOFT_COPILOT","Microsoft_365_Copilot","SPE_E3_RPA1")
+    # BF-076: SPE_E3_RPA1 ("Microsoft 365 E3 - Unattended License", EUR 84.00/mo) is NOT a
+    # Copilot add-on -- it is a full E3 SUITE licensed for unattended RPA automation, and it
+    # is deliberately absent from CopilotQualifyingSkus below. Carrying it here made every
+    # consumer that does not filter it locally read an E3 suite as a Copilot seat:
+    #   - 100-CopilotAdoption booked its EUR 1008.00/yr as a COPILOT_RECLAIM at Confidence
+    #     High (and, holding it alone, asserted "no qualifying base license detected" about
+    #     an E3 suite), and on a genuine Copilot co-hold its price could win the add-on pick.
+    #   - 050-NoActivity rendered a false "this account holds a Copilot license" note and
+    #     demoted its Confidence on it.
+    # 025-NonHumanPremium owns this SKU (it adds it to its own premium-suite set, and does
+    # not read this list at all). The two consumers that already filtered it locally
+    # (Get-CopilotCoHeldNote above, 026-NonHumanAddon) KEEP those filters as belt-and-braces:
+    # both also carry a no-SkuData fallback list of their own that still names the literal.
+    $copilotProductivitySkus = @("MICROSOFT_COPILOT","Microsoft_365_Copilot")
     $copilotBusinessSkus     = @("Microsoft_365_Copilot_Business")
     $copilotSecuritySkus     = @("MICROSOFT_SECURITY_COPILOT")
     $copilotStudioSkus       = @("COPILOT_STUDIO")
