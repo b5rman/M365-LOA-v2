@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 27 Pester test files, 4,594 tests
+tests/                                   # 27 Pester test files, 4,596 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -454,7 +454,7 @@ Current: **v0.9.137** -- latest change below; the full history (143 entries) is 
   and watchlist figures instead of the "not in the current price list" note.
 - The dashboard's Copilot-investment tile follows automatically. The unpriced-licence guard
   added in v0.9.131 stays in place (its tests now exercise it through a synthetic spelling).
-- **Test coverage**: 4,594 Pester tests (unchanged).
+- **Test coverage**: 4,594 -> 4,596 Pester tests (two positive-path tests for the newly priced spelling).
 
 ## License
 
