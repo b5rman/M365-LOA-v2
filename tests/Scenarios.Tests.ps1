@@ -42895,8 +42895,16 @@ Describe 'cubic PR #167 r2 (follow-up) -- 050 precautionary MDO entitlement gate
             # UserContext expands NOTHING for it and EffectiveSkuSet cannot carry
             # ATP_ENTERPRISE -- the held-only gate read "this user has no MDO" for a suite that
             # bundles it, skipped the precaution and overstated the saving.
-            $ctx = New-R2E1RightSizeCtx -Sku 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
-            $ctx.EffectiveSkuSet.Contains('ATP_ENTERPRISE') | Should -BeFalse -Because 'non-vacuity: the held-spelling read must genuinely miss it'
+            # Non-vacuity is pinned on the CATALOGUE facts the scenario reads, not on the fixture's
+            # EffectiveSkuSet (empty by construction in New-BaseUserContext, so a Contains check
+            # there is trivially false for every SKU -- cubic PR #172): the held spelling has no
+            # suiteIncludes row of its own, and its canonical base's row carries ATP_ENTERPRISE.
+            $heldSpelling = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
+            $script:minimalSkuData.SuiteIncludes.ContainsKey($heldSpelling) | Should -BeFalse -Because 'non-vacuity: a held spelling WITH its own row never reaches the canonical fallback'
+            $canonical050 = Resolve-SkuCanonicalBase -Sku $heldSpelling -SkuData $script:minimalSkuData
+            $canonical050 | Should -Be 'SPE_E5'
+            @($script:minimalSkuData.SuiteIncludes[$canonical050]) | Should -Contain 'ATP_ENTERPRISE' -Because 'non-vacuity: the canonical row is what the new gate reads'
+            $ctx = New-R2E1RightSizeCtx -Sku $heldSpelling
             $base = @(@(Invoke-Scenarios -Scenarios @($script:r2s050) -Context $ctx -TenantContext (New-TestTenantContext)) |
                 Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
             $base | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the fixture must reach the right-size path'
