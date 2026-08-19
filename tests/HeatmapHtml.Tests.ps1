@@ -457,17 +457,23 @@ Describe 'M365-Heatmap.ps1 -- Copilot annual investment (real cost, not a hardco
         [decimal]$roi.annualInvestment | Should -Be 0 -Because 'the junk token is not an exact match for any canonical Copilot SKU'
     }
 
-    It 'Skips a Copilot SKU with no CSV price row instead of treating $0 as a real price' {
-        $rows = @(
-            # M365_Copilot is the canonical-but-unpriced spelling since BF-129 (MICROSOFT_COPILOT,
-            # the old fixture, is no longer on the list at all -- using it would pass vacuously).
-            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'M365_Copilot')
-        )
-        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'copilot-unpriced')
-        $m = [regex]::Match($html, 'const COPILOT_ROI\s*=\s*(\{.*\});')
-        $roi = $m.Groups[1].Value | ConvertFrom-Json
-        $roi.total | Should -Be 1 -Because 'the holder still counts even though the SKU is unpriced'
-        [decimal]$roi.annualInvestment | Should -Be 0
+    It 'Skips a listed Copilot SKU with no CSV price row instead of treating $0 as a real price (source pin -- every listed spelling is priced since v0.9.137, so the branch is not reachable with the real CSV)' {
+        # Until v0.9.137 M365_Copilot was the listed-but-unpriced spelling this test exercised
+        # behaviourally; it now has a 27.30 row (same product as Microsoft_365_Copilot). The
+        # guard still matters the day a row goes missing or reads 0.00 (MCOMEETADV once did),
+        # so pin the two halves of the guard in the source: the exact-token price lookup must
+        # require BOTH a CSV row AND a positive price before the SKU contributes to the
+        # investment figure.
+        $src = Get-Content -Raw $script:scriptPath
+        $src | Should -Match "\`$copilotPriceSkus = @\('Microsoft_365_Copilot', 'M365_Copilot', 'Microsoft_365_Copilot_Business'\)"
+        $src | Should -Match "copilotPrices\.ContainsKey\([^)]+\) -and \`$copilotPrices\[[^\]]+\] -gt 0"
+        # And the real CSV prices every listed spelling (so the behavioural variant of this test
+        # would now be vacuous -- which is WHY it became a source pin).
+        foreach ($sku in @('Microsoft_365_Copilot', 'M365_Copilot', 'Microsoft_365_Copilot_Business')) {
+            $line = (Get-Content (Join-Path (Split-Path $script:scriptPath) 'M365SkuPricing.csv')) | Where-Object { $_ -like "$sku,*" } | Select-Object -First 1
+            $line | Should -Not -BeNullOrEmpty -Because "$sku must have a CSV row"
+            [decimal]($line -split ',')[1] | Should -BeGreaterThan 0
+        }
     }
 }
 
