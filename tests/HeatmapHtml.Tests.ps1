@@ -435,17 +435,18 @@ Describe 'M365-Heatmap.ps1 -- Copilot annual investment (real cost, not a hardco
     }
 
     It 'Does not price a non-canonical SKU token that merely contains "Microsoft_365_Copilot" as a substring' {
-        # Microsoft_365_Copilot and Microsoft_365_Copilot_Business are both EUR26.00/mo in the
-        # current CSV, so a fixture built from real SKU tokens can't actually distinguish
-        # "correctly matched as Business" from "misattributed to Enterprise but coincidentally
-        # the same price" -- the test above passes either way regardless of match logic.
+        # Since the 2026-08 Copilot price correction the two real spellings are priced differently (Microsoft_365_Copilot
+        # 27.30, Microsoft_365_Copilot_Business 19.11), so the test above DOES now distinguish
+        # "correctly matched as Business" from "misattributed to Enterprise". This test is kept
+        # as the price-independent belt-and-braces: it must hold even if the two rows ever
+        # coincide again, which is when the test above would stop discriminating.
         # This fixture uses a SYNTHETIC token that is not a real Graph partnumber and not in
         # the canonical Copilot SKU list, but DOES contain "Microsoft_365_Copilot" as a literal
         # prefix. The pre-existing holder filter's loose -match still counts it toward `total`
         # (it contains "Copilot"). Under correct exact-token matching (-in against the
         # "; "-split list) it must price at EUR0 -- a reintroduced substring/-match price lookup
         # would incorrectly find "Microsoft_365_Copilot" inside this junk token and price it at
-        # EUR26/mo, which this assertion would catch regardless of current CSV pricing.
+        # the Enterprise row's price, which this assertion would catch regardless of CSV pricing.
         $rows = @(
             (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'Microsoft_365_Copilot_Business_Preview_NotARealSku')
         )
@@ -1384,7 +1385,7 @@ Describe 'M365-Heatmap.ps1 -- Copilot verdict correctness (cubic PR #74 follow-u
         # bug class 100-CopilotAdoption.ps1 already guards against for its OWN text).
         $rows = @(
             (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Reclaim' -AllTags 'COPILOT_RECLAIM' -Licenses 'Microsoft_365_Copilot' `
-                -Recommendation 'Microsoft 365 Copilot (26,00 EUR/mo) assigned and zero M365 workload activity, but the Copilot usage report was unavailable this run -- Copilot activity could not be measured. Verify Copilot usage before reclaiming. Annual cost: 312,00 EUR')
+                -Recommendation 'Microsoft 365 Copilot (27,30 EUR/mo) assigned and zero M365 workload activity, but the Copilot usage report was unavailable this run -- Copilot activity could not be measured. Verify Copilot usage before reclaiming. Annual cost: 327,60 EUR')
         )
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'lowreach-unmeasured')
         $fnBody = [regex]::Match($html, 'function renderCopilotHero\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
@@ -1395,7 +1396,7 @@ Describe 'M365-Heatmap.ps1 -- Copilot verdict correctness (cubic PR #74 follow-u
     It 'Low-reach still fires normally when Copilot usage genuinely was measured (no false suppression)' {
         $rows = @(
             (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Reclaim' -AllTags 'COPILOT_RECLAIM' -Licenses 'Microsoft_365_Copilot' `
-                -Recommendation 'Microsoft 365 Copilot (26,00 EUR/mo) assigned but zero Copilot activity AND zero M365 workload activity. User shows no readiness for AI-assisted productivity. Savings: 26,00 EUR/mo (312,00 EUR/yr).')
+                -Recommendation 'Microsoft 365 Copilot (27,30 EUR/mo) assigned but zero Copilot activity AND zero M365 workload activity. User shows no readiness for AI-assisted productivity. Savings: 27,30 EUR/mo (327,60 EUR/yr).')
         )
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'lowreach-measured')
         $html | Should -BeLike '*"measured":true*'
