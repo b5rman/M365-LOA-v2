@@ -46,6 +46,12 @@ BeforeAll {
         $ctx.SignInDataLoaded = $true
         $ctx.LastSignIn = '2025-03-01'
         $ctx.DaysSinceSignIn = 10
+        # BF-126 fixture contract: the orchestrator initialises these three to '' for every
+        # user (M365-LOA-v08.ps1:643-650, UserContext.psm1:470-478). The class default is $null,
+        # and `$null -ne ''` is $true in PowerShell, so an unset fixture silently runs every
+        # `-ne ''` policy gate's IN-SCOPE branch. A test that wants a policy in scope sets it
+        # explicitly; a test that wants none must not rely on the class default.
+        $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''
         return $ctx
     }
 
@@ -189,6 +195,7 @@ Describe 'Scenario contract compliance' {
 Describe 'Scenario evaluation -- unlicensed user returns null' {
     It 'No scenario fires for unlicensed users' {
         $ctx = [UserContext]::new()
+        $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'nolicense@contoso.com'
         $ctx.IsLicensed = $false
         $ctx.IsAccountEnabled = $true
@@ -211,6 +218,7 @@ Describe 'Scenario evaluation -- unlicensed user returns null' {
 Describe 'Scenario evaluation -- disabled account' {
     It '010-DisabledAccount fires for disabled licensed user' {
         $ctx = [UserContext]::new()
+        $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'disabled@contoso.com'
         $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $false
         $ctx.AnnualCost = 500; $ctx.LicenseFriendly = 'Microsoft 365 E3'
@@ -228,6 +236,7 @@ Describe 'Scenario evaluation -- disabled account' {
 Describe 'Scenario evaluation -- 050-NoActivity' {
     It 'Fires for licensed enabled user with zero activity and valid sign-in' {
         $ctx = [UserContext]::new()
+        $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'idle@contoso.com'
         $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $true
         $ctx.IsDormant = $false; $ctx.LastSignIn = '2025-01-01'
@@ -246,6 +255,7 @@ Describe 'Scenario evaluation -- 050-NoActivity' {
 
     It 'Does not fire when user has activity' {
         $ctx = [UserContext]::new()
+        $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'active@contoso.com'
         $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $true
         $ctx.IsDormant = $false; $ctx.LastSignIn = '2025-03-01'
@@ -263,6 +273,7 @@ Describe 'Scenario evaluation -- 050-NoActivity' {
 Describe 'Scenario evaluation -- 090-TeamsUnbundling' {
     It 'Does not fire for shared mailboxes' {
         $ctx = [UserContext]::new()
+        $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'shared@contoso.com'
         $ctx.IsLicensed = $true; $ctx.IsSharedMailbox = $true
         $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
@@ -4437,6 +4448,7 @@ Describe 'Scenario evaluation -- 155-UnlicensedData' {
 
     It 'Fires UNLICENSED_DATA for unlicensed user with orphan mailbox' {
         $ctx = [UserContext]::new()
+        $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'orphan@contoso.com'
         $ctx.IsLicensed = $false; $ctx.IsAccountEnabled = $true
         $ctx.MailboxSizeMB = 500
@@ -4448,6 +4460,7 @@ Describe 'Scenario evaluation -- 155-UnlicensedData' {
 
     It 'Fires INACTIVE_MAILBOX_FREE when unlicensed + litigation hold' {
         $ctx = [UserContext]::new()
+        $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'holduser@contoso.com'
         $ctx.IsLicensed = $false; $ctx.IsAccountEnabled = $true
         $ctx.MailboxSizeMB = 1000; $ctx.IsLitigationHold = $true
@@ -4466,6 +4479,7 @@ Describe 'Scenario evaluation -- 155-UnlicensedData' {
 
     It 'Does not fire when no orphan data' {
         $ctx = [UserContext]::new()
+        $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'nodata@contoso.com'
         $ctx.IsLicensed = $false
         $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -4503,6 +4517,7 @@ Describe 'Scenario evaluation -- 160-RoomEquipment' {
 
     It 'Fires informational for unlicensed room mailbox' {
         $ctx = [UserContext]::new()
+        $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'room1@contoso.com'
         $ctx.IsRoomOrEquipment = $true; $ctx.IsLicensed = $false
         $ctx.MailboxType = 'RoomMailbox'
@@ -4514,6 +4529,7 @@ Describe 'Scenario evaluation -- 160-RoomEquipment' {
 
     It 'Batch 4b: unlicensed room mailbox text matches the reworded booking-only note' {
         $ctx = [UserContext]::new()
+        $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'room2@contoso.com'
         $ctx.IsRoomOrEquipment = $true; $ctx.IsLicensed = $false
         $ctx.MailboxType = 'RoomMailbox'
@@ -4958,6 +4974,7 @@ Describe 'Scenario evaluation -- 010-DisabledAccount extended' {
         stated as uncheckable); it just was not reachable for this population.
         #>
         $ctx = [UserContext]::new()
+        $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'onpremmailbox@contoso.com'
         $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $false
         $ctx.IsLitigationHold = $false; $ctx.IsSharedMailbox = $false
@@ -4989,6 +5006,7 @@ Describe 'Scenario evaluation -- 010-DisabledAccount extended' {
         on an errand that cannot be completed and would not matter if it were.
         #>
         $ctx = [UserContext]::new()
+        $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'onprem@contoso.com'
         $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $false
         $ctx.IsLitigationHold = $false; $ctx.IsSharedMailbox = $false
@@ -5019,6 +5037,7 @@ Describe 'Scenario evaluation -- 010-DisabledAccount extended' {
         # for Exchange Server" puts a licensed, cloud-resident archive behind an on-premises
         # primary mailbox, and hold state reaches it via directory sync.
         $ctx = [UserContext]::new()
+        $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'onpremarchive@contoso.com'
         $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $false
         $ctx.IsLitigationHold = $false; $ctx.IsSharedMailbox = $false
@@ -5040,6 +5059,7 @@ Describe 'Scenario evaluation -- 010-DisabledAccount extended' {
 
     It 'Fires INACTIVE_HOLD for disabled user on litigation hold with expensive SKU' {
         $ctx = [UserContext]::new()
+        $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'holduser@contoso.com'
         $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $false
         $ctx.IsLitigationHold = $true; $ctx.IsSharedMailbox = $false
@@ -5055,6 +5075,7 @@ Describe 'Scenario evaluation -- 010-DisabledAccount extended' {
 
     It 'Fires SHARED_MAILBOX_HOLD for disabled shared mailbox on litigation hold' {
         $ctx = [UserContext]::new()
+        $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'sharedhold@contoso.com'
         $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $false
         $ctx.IsLitigationHold = $true; $ctx.IsSharedMailbox = $true
@@ -5070,6 +5091,7 @@ Describe 'Scenario evaluation -- 010-DisabledAccount extended' {
 
     It 'Includes CA and MDO policy counts in DISABLED_ACCOUNT compliance warning' {
         $ctx = [UserContext]::new()
+        $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $ctx.UPN = 'disabled@contoso.com'
         $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $false
         $ctx.AnnualCost = 500; $ctx.LicenseFriendly = 'Microsoft 365 E3'
@@ -29201,6 +29223,10 @@ Describe '050-NoActivity: no-cloud-mailbox determination' {
             $c.LastSignIn       = (Get-Date).AddDays(-5).ToString('yyyy-MM-dd')
             $c.DaysSinceSignIn  = 5
             $c.MailboxType      = ''
+            # BF-126: this Describe's netSave<=0 arithmetic needs the account IN Conditional
+            # Access scope (050 nets the Entra P1 replacement). It used to get there through the
+            # class-default $null passing `-ne ''`; the premise is now stated.
+            $c.CaPolicies       = 'Test CA Policy'
             $c.MailboxLocation  = $Location
             $c.HasCrossPremisesArchive = $Archive
             $c.MailboxSizeMB    = $MailboxSizeMB
@@ -43020,5 +43046,43 @@ Describe 'cubic PR #167 r2 (follow-up) -- 050 precautionary MDO entitlement gate
             $rec.Savings | Should -Be $base.Savings
             $rec.Text | Should -Not -Match 'netted out as a precaution'
         }
+    }
+}
+
+# ============================================================
+# BF-126 (2026-08-19) -- fixture realism: hand-built [UserContext] fixtures carry the
+# orchestrator's '' for the three policy fields. The guard pins the helper (source scan) and
+# characterises the PowerShell trap that made the class default dangerous.
+# ============================================================
+Describe 'BF-126 -- fixture contract: the shared helper sets the three policy fields to the orchestrator empty string' {
+    BeforeAll {
+        # Source-scan idiom (guideline section 3): resolve the path in BeforeAll, never inside
+        # the It -- $PSScriptRoot has failed to resolve inside an It block before (PR #147's
+        # first draft scanned an empty directory and passed with the bug reintroduced).
+        $script:bf126SourcePath = Join-Path $PSScriptRoot 'Scenarios.Tests.ps1'
+    }
+    It 'characterises the trap: a $null string field passes a `-ne ""` policy gate' {
+        $ctx = [UserContext]::new()
+        ($null -eq $ctx.CaPolicies) | Should -BeTrue -Because 'the class default is $null'
+        ($ctx.CaPolicies -ne '') | Should -BeTrue -Because 'this is the trap: $null -ne "" is $true, so an unset fixture reads as in-scope'
+        ($ctx.CaPolicies) | Should -BeFalse -Because 'while a truthiness gate reads it as out of scope -- two gates, two answers'
+    }
+    It 'New-BaseUserContext sets CaPolicies, RiskPolicies and MdoPolicyCoverage to "" (source pin)' {
+        (Test-Path $script:bf126SourcePath) | Should -BeTrue -Because 'non-vacuity: the scanned file must exist'
+        $src = Get-Content -Raw $script:bf126SourcePath
+        # Indentation-agnostic: capture the helper's own leading whitespace and require the
+        # closing brace at exactly that indentation (cubic/Optibot PR #176: a hard-coded
+        # four-space anchor would fail on a reindent while the helper stayed valid).
+        $m = [regex]::Match($src, "(?m)^(?<indent>[ \t]*)function script:New-BaseUserContext \{(?<body>.*?)\n\k<indent>\}", 'Singleline')
+        $m.Success | Should -BeTrue -Because 'non-vacuity: the helper must be found'
+        $m.Groups['body'].Value | Should -Match "\`$ctx\.CaPolicies = ''"
+        $m.Groups['body'].Value | Should -Match "\`$ctx\.RiskPolicies = ''"
+        $m.Groups['body'].Value | Should -Match "\`$ctx\.MdoPolicyCoverage = ''"
+    }
+    It 'the helper-built context passes a `-ne ""` policy gate as OUT of scope' {
+        $ctx = New-BaseUserContext
+        ($ctx.CaPolicies -ne '') | Should -BeFalse
+        ($ctx.RiskPolicies -ne '') | Should -BeFalse
+        ($ctx.MdoPolicyCoverage -ne '') | Should -BeFalse
     }
 }

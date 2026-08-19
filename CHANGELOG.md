@@ -1,10 +1,19 @@
 # Changelog
 
-Current: **v0.9.135**
+Current: **v0.9.136**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.136 -- Test fixtures start from the same empty policy fields the assessment does
+
+- Internal quality only: every hand-built test user now starts with empty Conditional Access,
+  risk-policy and Defender policy fields, exactly as the assessment initialises them, so a test
+  can no longer drift into a policy-in-scope branch by accident; one test that relied on that
+  accident now states its premise. Three guard tests pin the contract. No assessment text,
+  output or figure changed.
+- **Test coverage**: 4,591 -> 4,594 Pester tests.
 
 ### v0.9.135 -- Two assessments stop quoting a saving they do not book
 
