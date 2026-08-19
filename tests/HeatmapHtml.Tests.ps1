@@ -435,7 +435,7 @@ Describe 'M365-Heatmap.ps1 -- Copilot annual investment (real cost, not a hardco
     }
 
     It 'Does not price a non-canonical SKU token that merely contains "Microsoft_365_Copilot" as a substring' {
-        # Since PR #170 the two real spellings are priced differently (Microsoft_365_Copilot
+        # Since the 2026-08 Copilot price correction the two real spellings are priced differently (Microsoft_365_Copilot
         # 27.30, Microsoft_365_Copilot_Business 19.11), so the test above DOES now distinguish
         # "correctly matched as Business" from "misattributed to Enterprise". This test is kept
         # as the price-independent belt-and-braces: it must hold even if the two rows ever
