@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 27 Pester test files, 4,591 tests
+tests/                                   # 27 Pester test files, 4,594 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,17 +443,17 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.135** -- latest change below; the full history (141 entries) is in
+Current: **v0.9.136** -- latest change below; the full history (142 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.135 -- Two assessments stop quoting a saving they do not book
+### v0.9.136 -- Test fixtures start from the same empty policy fields the assessment does
 
-- **Business Premium inversion** (Business Standard + add-ons vs Business Premium) and **Entra
-  Suite consolidation** (Entra ID P2 + Governance) keep their figure visible when a competing
-  assessment on the same license already books the saving -- but the figure now reads as
-  "would otherwise save about ..." rather than "Potential savings: ...", so the card's wording
-  and its booked amount agree. Every such fork in the assessment now follows the same rule.
-- **Test coverage**: 4,587 -> 4,591 Pester tests.
+- Internal quality only: every hand-built test user now starts with empty Conditional Access,
+  risk-policy and Defender policy fields, exactly as the assessment initialises them, so a test
+  can no longer drift into a policy-in-scope branch by accident; one test that relied on that
+  accident now states its premise. Three guard tests pin the contract. No assessment text,
+  output or figure changed.
+- **Test coverage**: 4,591 -> 4,594 Pester tests.
 
 ## License
 
