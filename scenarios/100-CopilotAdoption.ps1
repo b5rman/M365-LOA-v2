@@ -77,10 +77,10 @@
             # BF-076b: priced-preferred and deterministically ordered, same idiom as the
             # Teams Premium pick below (BF-050) and 250/180/185/190. A bare first-match let
             # SkuList ORDER decide which held Copilot spelling this card prices, and the
-            # productivity list carries an UNPRICED spelling (MICROSOFT_COPILOT, no
-            # M365SkuPricing.csv row) -- so a seat holding both it and a real
+            # productivity list can carry an UNPRICED spelling (today M365_Copilot, no
+            # M365SkuPricing.csv row) -- so a seat holding both it and a priced
             # Microsoft_365_Copilot could reach COPILOT_RECLAIM quoting EUR 0.00/mo at
-            # Confidence High. Cheapest-first among priced candidates is the under-commit
+            # Confidence High; the price guard below covers the remaining all-unpriced case. Cheapest-first among priced candidates is the under-commit
             # direction for a reclaim (the figure booked is the removed add-on's own price),
             # with a partnumber tie-break because Sort-Object is not stable. The
             # canonical-list candidates keep precedence over the -match 'COPILOT' residual,
@@ -109,14 +109,36 @@
             # documented "empty set -> PREREQUISITE fires" fallback silently produced zero
             # results instead. New-Object does not trigger the same interpreter quirk.
             $copilotQualifyingSkus = if ($tenant.SkuData -and $tenant.SkuData.ContainsKey('CopilotQualifyingSkus')) { $tenant.SkuData.CopilotQualifyingSkus } else { New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase) }
-            $hasValidBase = @($ctx.SkuList | Where-Object { $copilotQualifyingSkus.Contains($_) }).Count -gt 0
+            # BF-128: Microsoft 365 Copilot BUSINESS has its own, narrower prerequisite list --
+            # Business Basic / Business Standard / Business Premium / Microsoft 365 Apps for
+            # Business (Learn, microsoft-365-copilot-licensing, "Microsoft Copilot Business";
+            # Bruno 2026-08-19). The Enterprise add-on keeps the broad list. A seat holding ONLY
+            # the Business SKU is therefore tested against SkuData.BusinessFamilySkus, held-OR-
+            # canonical so the EEA / no-Teams Business spellings resolve through the alias map;
+            # a seat that also holds the Enterprise SKU is judged on the broad list (it is the
+            # Enterprise seat the card prices). The Business family list is the one the
+            # orchestrator already exports for the 300-seat arbitrage gate.
+            $businessBaseSkus100 = if ($tenant.SkuData -and $tenant.SkuData.ContainsKey('BusinessFamilySkus')) { @($tenant.SkuData.BusinessFamilySkus) } else { @() }
+            $businessOnlyCopilot = $hasCopilotBusiness -and -not $hasCopilotProd
+            $hasValidBase = if ($businessOnlyCopilot) {
+                @($ctx.SkuList | Where-Object {
+                    ($_ -in $businessBaseSkus100) -or
+                    ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $businessBaseSkus100)
+                }).Count -gt 0
+            } else {
+                @($ctx.SkuList | Where-Object { $copilotQualifyingSkus.Contains($_) }).Count -gt 0
+            }
             if (-not $hasValidBase) {
                 # Skip the prerequisite advice when 026-NonHumanAddon already owns this seat on a
                 # non-human account -- "assign a base or reallocate" contradicts 026's removal rec.
                 if (-not $copilotClaimedByNonHuman) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'COPILOT_PREREQUISITE'; $rec.Category = 'Copilot Adoption'
-                    $rec.Text = "$copilotVariant assigned but no qualifying base license detected. Copilot requires at least one paid M365/O365 plan (E1-E5, F1/F3, Business Basic/Standard/Premium, Education A1-A5, Apps, or standalone Exchange/SharePoint/Teams). Consider assigning a qualifying base license, or reallocate the Copilot license."
+                    $rec.Text = if ($businessOnlyCopilot) {
+                        "$copilotVariant assigned but no qualifying Business base license detected. Microsoft 365 Copilot Business can only be added to Microsoft 365 Business Basic, Business Standard, Business Premium or Microsoft 365 Apps for Business (300-seat tenant cap) -- consider whether the seat should hold a Business plan, the Enterprise Copilot add-on instead, or whether this Copilot licence belongs to another user."
+                    } else {
+                        "$copilotVariant assigned but no qualifying base license detected. Copilot requires at least one paid M365/O365 plan (E1-E5, F1/F3, Business Basic/Standard/Premium, Education A1-A5, Apps, or standalone Exchange/SharePoint/Teams). Consider assigning a qualifying base license, or reallocate the Copilot license."
+                    }
                     $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
                     $results.Add($rec)
                 }
@@ -124,6 +146,19 @@
                 # -- 3-tier adoption pipeline -- ($copilotSku / $copilotClaimedByNonHuman hoisted above)
                 $copilotPrice = Get-SkuMonthlyPrice $copilotSku
                 $copilotAnnual = [math]::Round($copilotPrice * 12, 2)
+                # BF-127 generic price guard (rule 1.4 of the review brief): a pick with no price
+                # row -- today M365_Copilot, or any unlisted spelling the -match residual catches
+                # -- must never render "(EUR 0.00/mo)" at Confidence High or book 0 as if it were a
+                # measured figure. Every card below switches its price parenthetical to a named
+                # "not in the price list" tag, drops its money tail for a verify note, and the
+                # RECLAIM branch demotes to Review with Savings 0.
+                $copilotPriced = $copilotPrice -gt 0
+                $cpPriceTag   = if ($copilotPriced) { "($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo)" } else { "(not in the current price list)" }
+                $cpPriceTagYr = if ($copilotPriced) { "($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo, $([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr)" } else { "(not in the current price list)" }
+                $cpUnpricedNote = if ($copilotPriced) { "" } else { " The held Copilot licence ($copilotSku) has no row in this run's price list, so no figure is booked -- confirm its cost before acting." }
+                $cpReclaimTail = if ($copilotPriced) { " Savings: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr)." } else { $cpUnpricedNote }
+                $cpUnmeasuredTail = if ($copilotPriced) { " Annual cost: $([char]0x20AC)$($copilotAnnual.ToString('N2'))." } else { $cpUnpricedNote }
+                $cpAtRiskTail = if ($copilotPriced) { " At-risk spend: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr)." } else { $cpUnpricedNote }
 
                 # Check Copilot usage from report
                 $copilotRow = $ctx.CopilotUsage
@@ -226,13 +261,13 @@
                             # inconclusive. Covers the unmeasured leg too -- that one books
                             # no money either way, so suppressing it would have removed a
                             # card for no money reason at all.
-                            $rec.Text = "$copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo, $([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr) is assigned and no Copilot or M365 workload activity has been recorded yet.$onboardingWatchNote"
+                            $rec.Text = "$copilotVariant $cpPriceTagYr is assigned and no Copilot or M365 workload activity has been recorded yet.$onboardingWatchNote"
                             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                         } elseif ($copilotMeasured) {
-                            $rec.Text = "$copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo) assigned but zero Copilot activity AND zero M365 workload activity. User shows no readiness for AI-assisted productivity. Reallocating to a more active user may be worth considering. Savings: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr)."
-                            $rec.Savings = $copilotAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
+                            $rec.Text = "$copilotVariant $cpPriceTag assigned but zero Copilot activity AND zero M365 workload activity. User shows no readiness for AI-assisted productivity. Reallocating to a more active user may be worth considering.$cpReclaimTail"
+                            $rec.Savings = if ($copilotPriced) { $copilotAnnual } else { 0 }; $rec.Confidence = if ($copilotPriced) { 'High' } else { 'Review' }; $rec.Tier = 2
                         } else {
-                            $rec.Text = "$copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo) assigned and zero M365 workload activity, but the Copilot usage report was unavailable this run -- Copilot activity could not be measured. Verify Copilot usage before reclaiming. Annual cost: $([char]0x20AC)$($copilotAnnual.ToString('N2'))."
+                            $rec.Text = "$copilotVariant $cpPriceTag assigned and zero M365 workload activity, but the Copilot usage report was unavailable this run -- Copilot activity could not be measured. Verify Copilot usage before reclaiming.$cpUnmeasuredTail"
                             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                         }
                         $results.Add($rec)
@@ -259,10 +294,10 @@
                     # Copilot activity" is unmeasured, not confirmed, so a genuinely active
                     # Copilot user must not be asserted a non-adopter/training candidate.
                     if ($copilotMeasured) {
-                        $rec.Text = "$copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo) assigned with zero Copilot activity, but user is active in M365 workloads$wlDetail. Candidate for enablement/training before reclaiming. At-risk spend: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr).$copilotMailboxNote"
+                        $rec.Text = "$copilotVariant $cpPriceTag assigned with zero Copilot activity, but user is active in M365 workloads$wlDetail. Candidate for enablement/training before reclaiming.$cpAtRiskTail$copilotMailboxNote"
                         $rec.Confidence = 'Medium'
                     } else {
-                        $rec.Text = "$copilotVariant ($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo) assigned; user is active in M365 workloads$wlDetail. Copilot usage could not be measured this run (the Copilot usage report was unavailable) -- verify actual usage before treating this as a training candidate. At-risk spend: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr).$copilotMailboxNote"
+                        $rec.Text = "$copilotVariant $cpPriceTag assigned; user is active in M365 workloads$wlDetail. Copilot usage could not be measured this run (the Copilot usage report was unavailable) -- verify actual usage before treating this as a training candidate.$cpAtRiskTail$copilotMailboxNote"
                         $rec.Confidence = 'Review'
                     }
                     $rec.Savings = 0; $rec.Tier = 2

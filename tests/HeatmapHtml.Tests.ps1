@@ -459,7 +459,9 @@ Describe 'M365-Heatmap.ps1 -- Copilot annual investment (real cost, not a hardco
 
     It 'Skips a Copilot SKU with no CSV price row instead of treating $0 as a real price' {
         $rows = @(
-            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'MICROSOFT_COPILOT')
+            # M365_Copilot is the canonical-but-unpriced spelling since BF-129 (MICROSOFT_COPILOT,
+            # the old fixture, is no longer on the list at all -- using it would pass vacuously).
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'M365_Copilot')
         )
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'copilot-unpriced')
         $m = [regex]::Match($html, 'const COPILOT_ROI\s*=\s*(\{.*\});')
