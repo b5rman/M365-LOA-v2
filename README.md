@@ -617,7 +617,16 @@ App registration\
 
 ## Version
 
-Current: **v0.9.129**
+Current: **v0.9.130**
+
+### v0.9.130 -- Copilot price list corrected
+
+- **Microsoft 365 Copilot** is priced at EUR 27.30/month and **Microsoft 365 Copilot Business**
+  at EUR 19.11/month (both were 26.00). Every Copilot figure -- the reclaim and watchlist cards,
+  the Copilot tab's at-risk spend, the executive summary's Copilot rows -- now derives from
+  these prices; because Business is now the cheaper of the two, a user holding both is
+  assessed on the Business price (the tool's under-commit rule for a reclaim).
+- No assessment logic changes.
 
 ### v0.9.129 -- Deferral guards that can actually fail, and the right product on every card
 
