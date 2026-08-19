@@ -643,8 +643,12 @@ assessments no longer book a conditional EUR 3,964.44 over organized-meeting evi
   on the Intune enrollment-gap review; the gap itself stays visible with the reasoning stated.
 - The shared-mailbox conversion offer on inactive Exchange accounts now names its size
   conditions instead of offering an unconditional free conversion.
+- On a run where Defender for Office 365 policy coverage could not be collected, a
+  zero-activity card for a user in Conditional Access scope no longer lists the MDO P1
+  add-on as "required for compliance" one sentence before saying its coverage could not be
+  evaluated; the precautionary netting is unchanged and the amount is still disclosed once.
 
-- **Test coverage**: 4,363 -> 4,476 Pester tests.
+- **Test coverage**: 4,363 -> 4,477 Pester tests.
 
 ### v0.9.127 -- Teams-free editions are right-sized onto Teams-free targets
 

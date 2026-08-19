@@ -353,6 +353,7 @@
                     $e1Price = Get-SkuMonthlyPrice $e1TargetSku
                     $compAddon = [decimal]0
                     $noActCompNote = ""
+                    $mdoPriceStatedInNote = $false
                     $needsP1 = ($ctx.CaPolicies -ne '')
                     # BF-102 (a), MDO half: ctx.MdoCoverageNonBuiltIn is EXO-sourced and reads
                     # false for EVERY user when the MDO POLICY collection failed -- a DIFFERENT
@@ -403,21 +404,33 @@
                         if ($needsMdoMeasured) { $compParts += "$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })" }
                         $p1PriceNote = if ($needsP1) { "Entra ID P1 ($([char]0x20AC)$((Get-SkuMonthlyPrice 'AAD_PREMIUM').ToString('N2'))/mo)" } else { "" }
                         $mdoPriceNote = if ($needsMdo) { "MDO P1 ($([char]0x20AC)$((Get-SkuMonthlyPrice 'ATP_ENTERPRISE').ToString('N2'))/mo)" } else { "" }
-                        $addonPrices = @($p1PriceNote, $mdoPriceNote | Where-Object { $_ }) -join ' and '
+                        # "required for compliance" is a claim about MEASURED coverage, so the
+                        # price list beside it names only the measured legs (gated like
+                        # $compParts, on $needsMdoMeasured -- NOT $needsMdo). A precautionary MDO
+                        # leg used to appear here too, so a CA-scoped user on a run where the MDO
+                        # policy fetch failed read "MDO P1 ... required for compliance" one
+                        # sentence before "could not be evaluated this run" (Optibot, PR #167).
+                        # Its price moves into that precaution sentence instead, so the netted
+                        # amount is still disclosed exactly once.
+                        $measuredPriceNotes = @($p1PriceNote, $(if ($needsMdoMeasured) { $mdoPriceNote } else { "" }) | Where-Object { $_ }) -join ' and '
                         # The "covered by" clause states MEASURED coverage, so it is dropped
                         # entirely when the only leg netted is the precautionary one -- otherwise
                         # the sentence would open with an empty list.
                         $noActCompNote = if ($compParts.Count -gt 0) {
-                            " Note: user is covered by $($compParts -join ' and ') - $addonPrices add-ons are required for compliance."
+                            " Note: user is covered by $($compParts -join ' and ') - $measuredPriceNotes add-ons are required for compliance."
                         } else {
-                            " Note: $addonPrices add-on cost has been netted out of the savings figure below."
+                            $mdoPriceStatedInNote = $true
+                            " Note: $mdoPriceNote add-on cost has been netted out of the savings figure below."
                         }
                     }
                     # Derived from the amount ACTUALLY netted, never from the branch alone (256's
                     # rule): an unpriced ATP_ENTERPRISE row would add nothing, and narrating a
                     # precaution that moved no money is the same class of false statement.
                     if ($needsMdo -and -not $needsMdoMeasured -and (Get-SkuMonthlyPrice 'ATP_ENTERPRISE') -gt 0) {
-                        $noActCompNote += " Defender for Office 365 policy coverage could not be evaluated this run, so the MDO P1 replacement cost has been netted out as a precaution rather than on confirmed coverage."
+                        # The precaution-only arm already printed the price in its note; the
+                        # mixed arm (measured CA + precautionary MDO) has not, so name it here.
+                        $mdoPrecautionLabel = if ($mdoPriceStatedInNote) { "MDO P1" } else { "MDO P1 ($([char]0x20AC)$((Get-SkuMonthlyPrice 'ATP_ENTERPRISE').ToString('N2'))/mo)" }
+                        $noActCompNote += " Defender for Office 365 policy coverage could not be evaluated this run, so the $mdoPrecautionLabel replacement cost has been netted out as a precaution rather than on confirmed coverage."
                     }
                     # BF-102 (a), CA half: a failed Entra CA fetch empties ctx.CaPolicies for
                     # EVERY user, so the CA leg skips silently and the note it would have produced

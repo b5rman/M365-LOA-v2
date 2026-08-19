@@ -40525,6 +40525,11 @@ Describe 'BF-102 (a) -- unmeasured CA and MDO signals in 050 and 080' {
             $ctx.AnnualCost = 476.04; $ctx.MonthlyCost = [math]::Round(476.04 / 12, 2)
             $ctx.MailboxSizeMB = 500
             $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            # Production always assigns CaPolicies ("" when nothing matches: UserContext.psm1
+            # and the orchestrator's $preCA read); the class default is $null, and
+            # `$null -ne ''` is $true, so an unset fixture silently runs the IN-CA-SCOPE
+            # branch. Set it explicitly so this Describe's CA/MDO arms are the ones named.
+            $ctx.CaPolicies = ''
             return $ctx
         }
     }
@@ -40566,6 +40571,45 @@ Describe 'BF-102 (a) -- unmeasured CA and MDO signals in 050 and 080' {
         $mdoRec.Savings | Should -Be ([math]::Round($baseRec.Savings - ($mdo * 12), 2))
         $mdoRec.Text | Should -Match 'netted out as a precaution rather than on confirmed coverage'
         $mdoRec.Text | Should -Not -Match '0 MDO polic' -Because 'a precautionary netting has no measured coverage to count'
+        # Optibot PR #167: the precaution-only arm states the netted MDO P1 price in its
+        # note and NOT again in the precaution sentence -- exactly once on the card.
+        $mdoRec.Text | Should -Match 'Note: MDO P1 \([^)]*/mo\) add-on cost has been netted out of the savings figure below\.'
+        $mdoRec.Text | Should -Match 'so the MDO P1 replacement cost has been netted out as a precaution'
+        ([regex]::Matches($mdoRec.Text, 'MDO P1 \(')).Count | Should -Be 1 -Because 'the netted price must be disclosed exactly once'
+    }
+
+    It '050: measured CA plus precautionary MDO never claims MDO P1 is required for compliance (Optibot PR #167)' {
+        # The mixed arm: the user IS in CA scope (measured), the MDO policy fetch failed
+        # (precautionary). Before the fix the card read "Entra ID P1 (...) and MDO P1 (...)
+        # add-ons are required for compliance" one sentence ahead of "could not be evaluated
+        # this run" -- a confirmation asserted from unmeasured data, the class this codebase
+        # bans. The "required" sentence must now name only the MEASURED leg, and the MDO
+        # price moves into the precaution sentence so the netted amount is still disclosed
+        # exactly once. Money is untouched: both legs are still netted.
+        $ctx = New-D2E1RightSizeCtx
+        [void]$ctx.EffectiveSkuSet.Add('ATP_ENTERPRISE')
+        $ctx.CaPolicies = 'Require MFA'
+        $baseTenant = New-TestTenantContext
+        $baseRec = @(@(Invoke-Scenarios -Scenarios @($script:d2b102aS050) -Context $ctx -TenantContext $baseTenant) |
+            Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+        $baseRec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the fixture must reach the right-size path'
+        $baseRec.Text | Should -Match 'Entra ID P1 \([^)]*/mo\) add-ons are required for compliance\.' -Because 'non-vacuity: the CA leg must be measured on the control'
+        $baseRec.Text | Should -Not -Match 'precaution' -Because 'the control has a measured MDO read (false) and nets nothing for it'
+
+        $mixTenant = New-TestTenantContext; $mixTenant.MdoCoverageChecked = $false
+        $mixRec = @(@(Invoke-Scenarios -Scenarios @($script:d2b102aS050) -Context $ctx -TenantContext $mixTenant) |
+            Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+        $mixRec | Should -Not -BeNullOrEmpty
+        $mdo = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
+        $mdo | Should -BeGreaterThan 0 -Because 'non-vacuity: an unpriced row would net nothing'
+        $mixRec.Savings | Should -Be ([math]::Round($baseRec.Savings - ($mdo * 12), 2)) -Because 'the precautionary MDO leg is still netted; only the prose changed'
+        # The compliance claim names only the measured leg.
+        $mixRec.Text | Should -Match 'covered by 1 Conditional Access policy - Entra ID P1 \([^)]*/mo\) add-ons are required for compliance\.'
+        $mixRec.Text | Should -Not -Match 'MDO P1[^.]*add-ons are required for compliance' -Because 'a precautionary netting must not be asserted as a measured requirement'
+        # The price lives in the precaution sentence instead, and exactly once on the card.
+        $mixRec.Text | Should -Match 'so the MDO P1 \([^)]*/mo\) replacement cost has been netted out as a precaution rather than on confirmed coverage\.'
+        ([regex]::Matches($mixRec.Text, 'MDO P1 \(')).Count | Should -Be 1 -Because 'the netted MDO price must be disclosed exactly once'
+        $mixRec.Text | Should -Not -Match '0 MDO polic'
     }
 
     It '080 RESCUE: a failed CA collection keeps the money and discloses the gap' {
