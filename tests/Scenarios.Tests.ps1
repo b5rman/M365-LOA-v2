@@ -41831,6 +41831,20 @@ Describe 'Wave 2 / BF-098 -- 160 respects 070''s claims and stamps its own; 200 
         $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
     }
 
+    It 'cubic PR #168: on a mixed priced + unpriced non-room stack the stamp names ONLY the priced SKU the figure carries' {
+        # An unpriced SKU stamped here would read as claimed to a later SKU-precise defer and
+        # lose its own Review/0 card -- the per-SKU form of the 085:266-272 convention.
+        (Get-SkuMonthlyPrice 'AAD_BASIC') | Should -Be 0 -Because 'non-vacuity: the fixture needs a genuinely unpriced non-room SKU'
+        (Get-SkuMonthlyPrice 'VISIOCLIENT') | Should -BeGreaterThan 0
+        $ctx = New-W2RoomCtx -SkuList @('Microsoft_Teams_Rooms_Pro', 'VISIOCLIENT', 'AAD_BASIC')
+        $results = @(Invoke-Scenarios -Scenarios @($script:w2s160) -Context $ctx -TenantContext $script:w2TenantRoom)
+        $rec = @($results | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'VISIOCLIENT') * 12, 2)) -Because 'the figure carries only the priced member'
+        (@($rec.Metadata.FlaggedSkus) | Sort-Object) -join ',' | Should -Be 'VISIOCLIENT'
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'AAD_BASIC'))) -Because 'the unpriced SKU is still NAMED on the card; it is just not claimed'
+    }
+
     It 'BF-098: 200 hard-gates rooms -- unconditionally, at any prior savings level' {
         # CLASS (c): a room holding ONLY a standalone P2 falls to 160's third branch, which
         # books Savings=0 while telling the customer to remove the licence entirely. A
@@ -42409,6 +42423,9 @@ Describe 'Wave 4 / BF-114 -- 210 stops claiming the archive add-on while 120 pro
         $ra.Confidence | Should -Be 'Review'
         $ra.Tier | Should -Be 2
         $ra.Text | Should -Match 'Plan 1 carries no native auto-expanding archive'
+        # cubic PR #168: conditional prose on the zero fork, never the booking voice.
+        $ra.Text | Should -Not -Match 'Potential annual savings'
+        $ra.Text | Should -Match 'would otherwise save about'
     }
 
     It 'SAVINGS-AWARE both ways: a 120 card that books nothing leaves the archive reclaim intact' {
@@ -42423,6 +42440,8 @@ Describe 'Wave 4 / BF-114 -- 210 stops claiming the archive add-on while 120 pro
         $ra.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'EXCHANGEARCHIVE') * 12, 2))
         $ra.Confidence | Should -Be 'High'
         $ra.Text | Should -Not -Match 'Plan 1 carries no native auto-expanding archive'
+        $ra.Text | Should -Match 'Potential annual savings' -Because 'booking voice when the figure IS booked'
+        $ra.Text | Should -Not -Match 'would otherwise save about'
     }
 
     It 'CONTROL: 210 on its own books the add-on at full cost' {
@@ -42490,6 +42509,10 @@ Describe 'Wave 4 / BF-117 -- 195 stops stacking on 081 for a Business Basic + Ap
         $fb.Confidence | Should -Be 'Review'
         $fb.Tier | Should -Be 2
         $fb.Text | Should -Match ([regex]::Escape($script:w4ForkSentence))
+        # cubic PR #168: a Savings=0 card must not advertise the figure in the booking voice;
+        # the magnitude stays visible as conditional prose.
+        $fb.Text | Should -Not -Match 'Potential annual savings'
+        $fb.Text | Should -Match 'Consolidating would otherwise save about'
     }
 
     It 'SAVINGS-AWARE both ways: a blocked 081 card that books nothing leaves the bundling saving intact' {
@@ -42505,6 +42528,8 @@ Describe 'Wave 4 / BF-117 -- 195 stops stacking on 081 for a Business Basic + Ap
         $fb.Savings | Should -BeGreaterThan 0
         $fb.Confidence | Should -Be 'High'
         $fb.Text | Should -Not -Match ([regex]::Escape($script:w4ForkSentence))
+        $fb.Text | Should -Match 'Potential annual savings' -Because 'the booking voice is right when the figure IS booked'
+        $fb.Text | Should -Not -Match 'would otherwise save about'
     }
 
     It 'SKU-PRECISE: a Frontline claim on a DIFFERENT Basic spelling leaves this finding alone' {

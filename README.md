@@ -650,9 +650,11 @@ Basic + Apps, standalone Exchange Plan 2 with archiving, or Windows Enterprise l
   Plan 2 as the licence that stays; the Business Basic + Apps fork note names the edition
   actually held; a bundle-consolidation card's equation always shows the gross sum of the three
   licences it names, with only the saving netted; the Purview card's unmeasured-CA clause reads
-  as a clause.
+  as a clause. A card that defers its saving to another assessment states the amount as what it
+  "would otherwise save" rather than as a booked figure, and a Teams Rooms device's mixed
+  add-on stack only claims the licences its figure actually prices.
 
-- **Test coverage**: 4,484 -> 4,567 Pester tests.
+- **Test coverage**: 4,484 -> 4,568 Pester tests.
 
 ### v0.9.128 -- Assessments read the evidence they claim to read
 

@@ -499,7 +499,11 @@
                 # parenthesised form the other two append. Both derive from one token read, so
                 # they cannot drift. The token-ABSENT rendering of every arm is byte-identical to
                 # the pre-BF-112 text (pinned), so a genuinely measured zero still reads as one.
-                $riskCaClause = if (@($ctx.MissingDataSources) -contains 'EntraCA') {
+                # ONE token read, hoisted into a boolean; every arm's wording AND arm 2's
+                # list separator derive from it (BF-112's one-source-of-truth pin counts the
+                # read and the measured literal exactly once each).
+                $riskCaUnmeasured = @($ctx.MissingDataSources) -contains 'EntraCA'
+                $riskCaClause = if ($riskCaUnmeasured) {
                     "Risk-based CA was not measured on this run"
                 } else {
                     "no Risk-based CA"
@@ -508,10 +512,10 @@
                 # Arm 2 joins the clause into a parenthetical LIST. The measured form is a noun
                 # phrase and reads with a comma; the token-present form is a full clause, so
                 # it takes a semicolon (Optibot, PR #168 -- a comma glued a sentence onto a
-                # noun list). Only the SEPARATOR varies, derived from the one $riskCaClause:
-                # no second token read and no second literal (the BF-112 one-source-of-truth
-                # pin counts both), and the token-absent rendering is byte-identical to before.
-                $riskCaListSep = if ($riskCaClause.StartsWith('no ')) { ', ' } else { '; ' }
+                # noun list). Keyed on the hoisted boolean, not on the wording (Optibot's
+                # follow-up: a wording-derived switch would flip if the clause were ever
+                # recapitalised); the token-absent rendering is byte-identical to before.
+                $riskCaListSep = if ($riskCaUnmeasured) { '; ' } else { ', ' }
                 $callingNegative = if ($voipProxyCalls -gt 0) {
                     " No confirmed E5-exclusive workload usage was found for this user$riskCaNegative.$voipProxyNote"
                 } elseif ($pstnEvidence.Authoritative) {

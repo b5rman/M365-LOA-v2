@@ -448,9 +448,19 @@
                 $frontlineForkNote195 = if ($frontlineClaimed195) {
                     " A separate assessment proposes moving this $(Resolve-SkuFriendlyName $basicSku) license to a Frontline plan instead and keeping the standalone Apps license. That is an alternative route for the same seat rather than an additional saving, so no figure is claimed here while it is on the table. Consider reviewing the two cards together and choosing one."
                 } else { "" }
+                # The figure is rendered in the BOOKING voice only when it is booked. On the
+                # 081 fork it stays visible as conditional prose -- the reader keeps the
+                # magnitude, but the card no longer advertises an amount its own Savings
+                # column does not carry (cubic + Optibot both read the old form as a
+                # contradiction, PR #168).
+                $savingsSentenceBI = if ($frontlineClaimed195) {
+                    " Consolidating would otherwise save about $([char]0x20AC)$($annSavingsBI.ToString('N2'))/yr."
+                } else {
+                    " Potential annual savings: $([char]0x20AC)$($annSavingsBI.ToString('N2'))/yr."
+                }
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'FRANKENSTEIN_BUNDLE'
-                $rec.Text = "Basic + Apps = $([char]0x20AC)$($combinedBI.ToString('N2'))/mo combined. $stdNameBI ($([char]0x20AC)$($bizStdPrBI.ToString('N2'))/mo) includes both at a lower price. Potential annual savings: $([char]0x20AC)$($annSavingsBI.ToString('N2'))/yr.$teamsNoteBI Note: Business SKUs limited to 300 seats.$frontlineForkNote195"
+                $rec.Text = "Basic + Apps = $([char]0x20AC)$($combinedBI.ToString('N2'))/mo combined. $stdNameBI ($([char]0x20AC)$($bizStdPrBI.ToString('N2'))/mo) includes both at a lower price.$savingsSentenceBI$teamsNoteBI Note: Business SKUs limited to 300 seats.$frontlineForkNote195"
                 # Confidence follows Savings for the reason the BIZ_DOWNGRADE fork above
                 # records: the finding's APPLICABILITY becomes conditional, not merely
                 # contextual, so a High chip beside a EUR 0 figure would read as the card

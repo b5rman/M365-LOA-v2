@@ -86,8 +86,11 @@
                 # scenario proposing its own action on one of them can defer SKU-precisely.
                 # INSIDE the savings-bearing branch only -- 085:266-272's explicit convention:
                 # never stamp on a Savings=0 branch, because a claim with no money behind it
-                # would delete another scenario's real finding.
-                $rec.Metadata.FlaggedSkus = [string[]]$userNonRoomSkus
+                # would delete another scenario's real finding. The same rule holds PER SKU
+                # (cubic, PR #168): on a mixed priced + unpriced stack the figure carries only
+                # the priced members, so only those are claimed -- an unpriced SKU stamped here
+                # would read as claimed to a later SKU-precise defer and lose its own review.
+                $rec.Metadata.FlaggedSkus = [string[]]@($userNonRoomSkus | Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 })
             } else {
                 $rec.Text = "$($ctx.MailboxType) - resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal (no pricing data available for these SKUs -- verify cost before acting)."
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2

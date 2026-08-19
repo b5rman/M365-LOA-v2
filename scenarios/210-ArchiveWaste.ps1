@@ -135,16 +135,25 @@
             $rec = [Recommendation]::new()
             $rec.Tag = 'REDUNDANT_ARCHIVE'
             $rec.Metadata = @{ FlaggedSkus = [string[]]@($eoaSku) }
-            if ($ctx.IsSharedMailbox) {
-                $rec.Text = "Shared mailbox has Exchange Plan 2 AND standalone Archiving ($([char]0x20AC)$($eoaCost.ToString('N2'))/mo). Plan 2 natively includes auto-expanding archives -- the add-on may be removable. Potential annual savings: $([char]0x20AC)$($eoaAnnual.ToString('N2'))"
+            # Booking voice only when booked; on the 120 fork the figure stays visible as
+            # conditional prose so the card never advertises an amount its Savings column
+            # does not carry (cubic + Optibot, PR #168). Both forms end unpunctuated on
+            # purpose -- see the leading-period note below.
+            $eoaFigure210 = if ($exoRightsizeClaimed210) {
+                "Removing the add-on would otherwise save about $([char]0x20AC)$($eoaAnnual.ToString('N2'))/yr"
             } else {
-                $rec.Text = "User mailbox has Exchange Plan 2 AND standalone Archiving ($([char]0x20AC)$($eoaCost.ToString('N2'))/mo). Plan 2 natively includes a 1.5 TB auto-expanding archive -- the add-on may be removable. Potential annual savings: $([char]0x20AC)$($eoaAnnual.ToString('N2'))"
+                "Potential annual savings: $([char]0x20AC)$($eoaAnnual.ToString('N2'))"
+            }
+            if ($ctx.IsSharedMailbox) {
+                $rec.Text = "Shared mailbox has Exchange Plan 2 AND standalone Archiving ($([char]0x20AC)$($eoaCost.ToString('N2'))/mo). Plan 2 natively includes auto-expanding archives -- the add-on may be removable. $eoaFigure210"
+            } else {
+                $rec.Text = "User mailbox has Exchange Plan 2 AND standalone Archiving ($([char]0x20AC)$($eoaCost.ToString('N2'))/mo). Plan 2 natively includes a 1.5 TB auto-expanding archive -- the add-on may be removable. $eoaFigure210"
             }
             if ($exoRightsizeClaimed210) {
                 # Leading period, not a leading space: both REDUNDANT_ARCHIVE texts above end
-                # on an unpunctuated "Potential annual savings: EUR X". Without it the two
-                # dashboards' sentence splitter -- (?<=[.!?])\s+(?=[A-Z0-9]) -- glues this
-                # disclosure onto the savings figure as one run-on bullet (the PR #107 class).
+                # unpunctuated. Without it the two dashboards' sentence splitter --
+                # (?<=[.!?])\s+(?=[A-Z0-9]) -- glues this disclosure onto the figure as one
+                # run-on bullet (the PR #107 class).
                 $rec.Text += ". A separate assessment of this mailbox proposes moving it from Exchange Online Plan 2 down to Plan 1, and Plan 1 carries no native auto-expanding archive -- the very entitlement that makes this add-on look redundant. No saving is claimed here while that downgrade is on the table. Consider reviewing the two cards together and deciding which license is to carry the archive."
             }
             # Confidence follows Savings for the reason 195 records at its own BIZ_DOWNGRADE
