@@ -43055,6 +43055,12 @@ Describe 'cubic PR #167 r2 (follow-up) -- 050 precautionary MDO entitlement gate
 # characterises the PowerShell trap that made the class default dangerous.
 # ============================================================
 Describe 'BF-126 -- fixture contract: the shared helper sets the three policy fields to the orchestrator empty string' {
+    BeforeAll {
+        # Source-scan idiom (guideline section 3): resolve the path in BeforeAll, never inside
+        # the It -- $PSScriptRoot has failed to resolve inside an It block before (PR #147's
+        # first draft scanned an empty directory and passed with the bug reintroduced).
+        $script:bf126SourcePath = Join-Path $PSScriptRoot 'Scenarios.Tests.ps1'
+    }
     It 'characterises the trap: a $null string field passes a `-ne ""` policy gate' {
         $ctx = [UserContext]::new()
         ($null -eq $ctx.CaPolicies) | Should -BeTrue -Because 'the class default is $null'
@@ -43062,8 +43068,12 @@ Describe 'BF-126 -- fixture contract: the shared helper sets the three policy fi
         ($ctx.CaPolicies) | Should -BeFalse -Because 'while a truthiness gate reads it as out of scope -- two gates, two answers'
     }
     It 'New-BaseUserContext sets CaPolicies, RiskPolicies and MdoPolicyCoverage to "" (source pin)' {
-        $src = Get-Content -Raw (Join-Path $PSScriptRoot 'Scenarios.Tests.ps1')
-        $m = [regex]::Match($src, "function script:New-BaseUserContext \{(?<body>.*?)\n    \}", 'Singleline')
+        (Test-Path $script:bf126SourcePath) | Should -BeTrue -Because 'non-vacuity: the scanned file must exist'
+        $src = Get-Content -Raw $script:bf126SourcePath
+        # Indentation-agnostic: capture the helper's own leading whitespace and require the
+        # closing brace at exactly that indentation (cubic/Optibot PR #176: a hard-coded
+        # four-space anchor would fail on a reindent while the helper stayed valid).
+        $m = [regex]::Match($src, "(?m)^(?<indent>[ \t]*)function script:New-BaseUserContext \{(?<body>.*?)\n\k<indent>\}", 'Singleline')
         $m.Success | Should -BeTrue -Because 'non-vacuity: the helper must be found'
         $m.Groups['body'].Value | Should -Match "\`$ctx\.CaPolicies = ''"
         $m.Groups['body'].Value | Should -Match "\`$ctx\.RiskPolicies = ''"
