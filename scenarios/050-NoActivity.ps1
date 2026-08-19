@@ -384,7 +384,42 @@
                     # The MEASURED leg is deliberately left as it was: it is pre-existing
                     # behaviour on live rows, out of scope for a review fix, and unlike the
                     # precautionary leg it at least rests on observed policy coverage.
-                    $providesMdo050 = [bool]($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('ATP_ENTERPRISE'))
+                    #
+                    # BF-120 (cubic r2), fixed LOCALLY on this leg: EffectiveSkuSet is expanded
+                    # ONLY where the HELD spelling has its own suiteIncludes row
+                    # (UserContext.psm1:588-596 gates on ContainsKey($sku)), so an EEA /
+                    # no-Teams / HUB spelling with no row contributes no plan tokens at all and
+                    # this gate reads "no MDO" for a suite that genuinely bundles it. The
+                    # precaution then never fires and the figure is overstated by the whole MDO
+                    # P1 replacement cost -- the same class, and the same direction, as BF-102
+                    # itself. PR #153 rule (a): test held-OR-canonical so the check can only
+                    # WIDEN. Shape copied from 080:282-290's $rescueSuiteIncludes family
+                    # fallback. The canonical row is consulted ONLY when the held spelling has
+                    # no row of its own, and that restriction is load-bearing rather than
+                    # cosmetic: EffectiveSkuSet subtracts DISABLED service plans, so reading the
+                    # canonical row for a spelling that already has one would silently re-admit
+                    # an ATP_ENTERPRISE the admin had switched off. BF-120 is module-wide
+                    # (UserContext.psm1 builds every EffectiveSkuSet this way) and is tracked as
+                    # its own item; this is the one leg where the miss overstates money on a
+                    # precautionary netting, so only this leg is fixed here. The MEASURED leg
+                    # and 080:529 are deliberately untouched -- live rows, BF-120's scope.
+                    # SkuData is guarded because 050 is reachable with it absent (a pre-existing
+                    # test proves it) and Invoke-Scenarios swallows an Evaluate throw, which
+                    # would delete the whole assessment silently rather than fail loudly.
+                    $suiteMap050 = if ($tenant -and $tenant.SkuData -and $tenant.SkuData.SuiteIncludes) { $tenant.SkuData.SuiteIncludes } else { $null }
+                    $canonicalMdo050 = $false
+                    if ($suiteMap050) {
+                        foreach ($heldSku050 in @($ctx.SkuList)) {
+                            if (-not $heldSku050 -or $suiteMap050.ContainsKey($heldSku050)) { continue }
+                            $canon050 = Resolve-SkuCanonicalBase -Sku $heldSku050 -SkuData $tenant.SkuData
+                            if ($canon050 -and $canon050 -ne $heldSku050 -and $suiteMap050.ContainsKey($canon050) -and
+                                (@($suiteMap050[$canon050]) -contains 'ATP_ENTERPRISE')) {
+                                $canonicalMdo050 = $true
+                                break
+                            }
+                        }
+                    }
+                    $providesMdo050 = [bool](($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('ATP_ENTERPRISE')) -or $canonicalMdo050)
                     $needsMdo = $needsMdoMeasured -or ((-not $mdoChecked050) -and $providesMdo050)
                     if ($needsP1) { $compAddon += Get-SkuMonthlyPrice "AAD_PREMIUM" }
                     if ($needsMdo) { $compAddon += Get-SkuMonthlyPrice "ATP_ENTERPRISE" }
