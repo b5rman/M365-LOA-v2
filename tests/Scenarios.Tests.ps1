@@ -42008,10 +42008,10 @@ Describe 'Wave 3 / BF-076 -- an E3 Unattended suite is never priced as a Copilot
     }
 
     It 'BF-076b: the Copilot pick is priced-preferred -- an unpriced spelling first in SkuList never sets the figure' {
-        # MICROSOFT_COPILOT is on the canonical productivity list but has no
-        # M365SkuPricing.csv row. Under the old bare first-match this card reached
-        # COPILOT_RECLAIM quoting EUR 0.00/mo and booking EUR 0.00 at Confidence High.
-        $ctx = New-W3IdleCtx -SkuList @('EXCHANGESTANDARD', 'MICROSOFT_COPILOT', 'Microsoft_365_Copilot')
+        # M365_Copilot (BF-129, replacing the dropped non-Learn MICROSOFT_COPILOT spelling) is on
+        # the canonical productivity list but has no M365SkuPricing.csv row. Under the old bare
+        # first-match this card reached COPILOT_RECLAIM quoting EUR 0.00/mo at Confidence High.
+        $ctx = New-W3IdleCtx -SkuList @('EXCHANGESTANDARD', 'M365_Copilot', 'Microsoft_365_Copilot')
         $results = @(Invoke-Scenarios -Scenarios @($script:w3s100) -Context $ctx -TenantContext $script:w3Tenant)
         $rec = $results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' }
         $rec | Should -Not -BeNullOrEmpty
@@ -42707,5 +42707,160 @@ Describe 'Wave 4 / BF-116 -- 185 nets 070 claims out of its own stack, and the c
         # Both branches must net, and both must net from the threaded stack.
         ([regex]::Matches($src, [regex]::Escape('Get-BundleStackNetting -StackMembers $stackMembers185 -PriorResults $priorResults'))).Count |
             Should -Be 2 -Because 'the E3 and E5 branches both carry a stack 070 can claim from'
+    }
+}
+
+# ============================================================
+# BF-127 / BF-128 / BF-129 (2026-08-19) -- 100-CopilotAdoption: an unpriced Copilot pick is
+# never quoted as EUR 0.00, Copilot BUSINESS qualifies only on a Business-family base, and the
+# documented M365_Copilot spelling is on the canonical list. Local fixtures (sibling-Describe
+# trap). Learn: licensing-service-plan-reference (String IDs) and
+# microsoft-365-copilot-licensing ("Microsoft Copilot Business" prerequisites).
+# ============================================================
+Describe 'BF-127/128/129 -- 100: unpriced picks render Review/0, Copilot Business needs a Business base, M365_Copilot is canonical' {
+    BeforeAll {
+        $script:cp100 = $script:allScenarios | Where-Object { $_.Tag -eq 'COPILOT' }
+        $script:cpTenant = New-TestTenantContext
+        function script:New-Cp100IdleCtx {
+            param([string[]]$SkuList)
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'cp100@contoso.com'
+            $ctx.SkuList = $SkuList
+            $ctx.HasAnyActivity = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.CopilotUsage = $null
+            [decimal]$m = 0; foreach ($s in $SkuList) { $m += Get-SkuMonthlyPrice $s }
+            $ctx.MonthlyCost = $m
+            $ctx.AnnualCost = [math]::Round($m * 12, 2)
+            return $ctx
+        }
+    }
+
+    Context 'BF-129 -- the canonical list' {
+        It 'MICROSOFT_COPILOT is OFF the productivity list (not a Microsoft String ID; 0 of 14 inventories) and M365_Copilot (a809996b) is ON it' {
+            @($script:minimalSkuData.CopilotProductivitySkus) | Should -Not -Contain 'MICROSOFT_COPILOT'
+            @($script:minimalSkuData.CopilotProductivitySkus) | Should -Contain 'M365_Copilot'
+            @($script:minimalSkuData.CopilotProductivitySkus) | Should -Contain 'Microsoft_365_Copilot'
+        }
+        It 'M365_Copilot resolves to its Learn product name' {
+            Resolve-SkuFriendlyName 'M365_Copilot' | Should -Be 'Microsoft Copilot for Microsoft 365'
+        }
+        It 'NON-VACUITY: M365_Copilot is unpriced in this run, which is what the BF-127 guard below is exercised on' {
+            (Get-SkuMonthlyPrice 'M365_Copilot') | Should -Be 0
+            (Get-SkuMonthlyPrice 'Microsoft_365_Copilot') | Should -BeGreaterThan 0
+        }
+    }
+
+    Context 'BF-127 -- an unpriced Copilot pick never renders EUR 0.00 at Confidence High' {
+        It 'canonical-but-unpriced only (SPE_E3 + M365_Copilot): the reclaim card is Review / Savings 0 and names the SKU as not in the price list' {
+            $ctx = New-Cp100IdleCtx -SkuList @('SPE_E3', 'M365_Copilot')
+            $results = @(Invoke-Scenarios -Scenarios @($script:cp100) -Context $ctx -TenantContext $script:cpTenant)
+            $rec = @($results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' })[0]
+            $rec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the zero-activity shape must reach the reclaim branch'
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Match 'not in the current price list'
+            $rec.Text | Should -Match 'M365_Copilot'
+            $rec.Text | Should -Not -Match '0[.,]00' -Because 'a EUR 0.00 figure is the exact false confirmation the guard exists to prevent'
+        }
+        It 'CONTROL: the priced spelling (SPE_E3 + Microsoft_365_Copilot) still books the full reclaim at High with the price parenthetical' {
+            $ctx = New-Cp100IdleCtx -SkuList @('SPE_E3', 'Microsoft_365_Copilot')
+            $results = @(Invoke-Scenarios -Scenarios @($script:cp100) -Context $ctx -TenantContext $script:cpTenant)
+            $rec = @($results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'Microsoft_365_Copilot') * 12, 2))
+            $rec.Confidence | Should -Be 'High'
+            $rec.Text | Should -Match '/mo\)'
+            $rec.Text | Should -Not -Match 'not in the current price list'
+        }
+        It 'co-hold of the unpriced canonical and the priced canonical picks the PRICED one (BF-076b, retargeted from the dropped spelling)' {
+            $ctx = New-Cp100IdleCtx -SkuList @('EXCHANGESTANDARD', 'M365_Copilot', 'Microsoft_365_Copilot')
+            $results = @(Invoke-Scenarios -Scenarios @($script:cp100) -Context $ctx -TenantContext $script:cpTenant)
+            $rec = @($results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'Microsoft_365_Copilot') * 12, 2))
+            $rec.Confidence | Should -Be 'High'
+        }
+        It 'the -match residual with no price row gets the same guard (a future unlisted spelling)' {
+            $ctx = New-Cp100IdleCtx -SkuList @('SPE_E3', 'COPILOT_FUTURE_UNLISTED_SPELLING')
+            $results = @(Invoke-Scenarios -Scenarios @($script:cp100) -Context $ctx -TenantContext $script:cpTenant)
+            $rec = @($results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Match 'not in the current price list'
+        }
+        It 'the onboarding-band card on an unpriced pick names the held SKU (cubic PR #171: the one branch that only carried the generic label)' {
+            # A 30-59-day account inside 030's watch band: 100 keeps the card at Savings 0 /
+            # Review and must still say WHICH licence has no price row, as every sibling
+            # branch does -- the reader is told to confirm a price, so the card has to name it.
+            $watchStub = @{ Tag = 'ONBOARDING_WATCH'; Category = 'Onboarding Watch'; Tier = 2; Confidence = 'Review'; Priority = 1; DependsOn = @()
+                            Evaluate = { param($ctx, $pr, $tenant) $r = [Recommendation]::new(); $r.Tag = 'ONBOARDING_WATCH'; $r.Category = 'Onboarding Watch'; $r.Savings = 0; $r.Tier = 2; $r.Confidence = 'Review'; $r.Priority = 9999; return $r } }
+            $ctx = New-Cp100IdleCtx -SkuList @('SPE_E3', 'M365_Copilot')
+            $results = @(Invoke-Scenarios -Scenarios @($watchStub, $script:cp100) -Context $ctx -TenantContext $script:cpTenant)
+            $rec = @($results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' })[0]
+            $rec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the watch band keeps the card, it only zeroes the money'
+            $rec.Savings | Should -Be 0
+            $rec.Text | Should -Match 'onboarding window'
+            $rec.Text | Should -Match 'no row in this run''s price list'
+            $rec.Text | Should -Match 'M365_Copilot'
+            # CONTROL: the priced spelling in the same band carries the price parenthetical and no verify note.
+            $ctxP = New-Cp100IdleCtx -SkuList @('SPE_E3', 'Microsoft_365_Copilot')
+            $recP = @(@(Invoke-Scenarios -Scenarios @($watchStub, $script:cp100) -Context $ctxP -TenantContext $script:cpTenant) | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' })[0]
+            $recP | Should -Not -BeNullOrEmpty
+            $recP.Text | Should -Match '/yr\)'
+            $recP.Text | Should -Not -Match 'no row in this run''s price list'
+        }
+        It 'the watchlist card on an unpriced pick drops its at-risk-spend tail for the verify note' {
+            $ctx = New-Cp100IdleCtx -SkuList @('SPE_E3', 'M365_Copilot')
+            $ctx.HasAnyActivity = $true; $ctx.TeamsTotal = 40
+            $results = @(Invoke-Scenarios -Scenarios @($script:cp100) -Context $ctx -TenantContext $script:cpTenant)
+            $rec = @($results | Where-Object { $_.Tag -eq 'COPILOT_WATCHLIST' })[0]
+            $rec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: active workloads + zero Copilot = watchlist'
+            $rec.Text | Should -Not -Match 'At-risk spend'
+            $rec.Text | Should -Match 'no row in this run''s price list'
+            $rec.Text | Should -Not -Match '0[.,]00'
+        }
+    }
+
+    Context 'BF-128 -- Copilot Business qualifies only on a Business-family base' {
+        It 'Copilot Business on an Enterprise E3 base trips COPILOT_PREREQUISITE and names the Business rule' {
+            $ctx = New-Cp100IdleCtx -SkuList @('SPE_E3', 'Microsoft_365_Copilot_Business')
+            $results = @(Invoke-Scenarios -Scenarios @($script:cp100) -Context $ctx -TenantContext $script:cpTenant)
+            $rec = @($results | Where-Object { $_.Tag -eq 'COPILOT_PREREQUISITE' })[0]
+            $rec | Should -Not -BeNullOrEmpty -Because 'E3 is not on the Copilot Business prerequisite list'
+            $rec.Text | Should -Match 'Business Basic, Business Standard, Business Premium or Microsoft 365 Apps for Business'
+            # Product name comes from the catalogue, never a hardcoded spelling (Optibot PR #171).
+            $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_365_Copilot_Business')))
+            $rec.Text | Should -Not -Match 'Microsoft 365 Copilot Business can only'
+            @($results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' }) | Should -BeNullOrEmpty
+        }
+        It 'Copilot Business on Business Basic does NOT trip the prerequisite (the reclaim pipeline runs)' {
+            $ctx = New-Cp100IdleCtx -SkuList @('O365_BUSINESS_ESSENTIALS', 'Microsoft_365_Copilot_Business')
+            $results = @(Invoke-Scenarios -Scenarios @($script:cp100) -Context $ctx -TenantContext $script:cpTenant)
+            @($results | Where-Object { $_.Tag -eq 'COPILOT_PREREQUISITE' }) | Should -BeNullOrEmpty
+            @($results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' })[0] | Should -Not -BeNullOrEmpty
+        }
+        It 'Copilot Business on the EEA no-Teams Business Basic spelling qualifies via the alias hop (held-OR-canonical)' {
+            (Resolve-SkuCanonicalBase -Sku 'Microsoft_365_Business_Basic_EEA_(no_Teams)' -SkuData $script:minimalSkuData) | Should -Be 'O365_BUSINESS_ESSENTIALS' -Because 'non-vacuity: the hop must actually resolve'
+            $ctx = New-Cp100IdleCtx -SkuList @('Microsoft_365_Business_Basic_EEA_(no_Teams)', 'Microsoft_365_Copilot_Business')
+            $results = @(Invoke-Scenarios -Scenarios @($script:cp100) -Context $ctx -TenantContext $script:cpTenant)
+            @($results | Where-Object { $_.Tag -eq 'COPILOT_PREREQUISITE' }) | Should -BeNullOrEmpty
+        }
+        It 'Copilot Business on Microsoft 365 Apps for Business qualifies (Learn lists it; the owner note named only the three suites)' {
+            $ctx = New-Cp100IdleCtx -SkuList @('O365_BUSINESS', 'Microsoft_365_Copilot_Business')
+            $results = @(Invoke-Scenarios -Scenarios @($script:cp100) -Context $ctx -TenantContext $script:cpTenant)
+            @($results | Where-Object { $_.Tag -eq 'COPILOT_PREREQUISITE' }) | Should -BeNullOrEmpty
+        }
+        It 'CONTROL: the Enterprise Copilot add-on on E3 is still judged on the broad list (no prerequisite card)' {
+            $ctx = New-Cp100IdleCtx -SkuList @('SPE_E3', 'Microsoft_365_Copilot')
+            $results = @(Invoke-Scenarios -Scenarios @($script:cp100) -Context $ctx -TenantContext $script:cpTenant)
+            @($results | Where-Object { $_.Tag -eq 'COPILOT_PREREQUISITE' }) | Should -BeNullOrEmpty
+        }
+        It 'CONTROL: a seat holding BOTH Copilot spellings on E3 is judged on the broad list (an Enterprise seat is held, so the broad prerequisite applies whichever spelling the pick prices)' {
+            $ctx = New-Cp100IdleCtx -SkuList @('SPE_E3', 'Microsoft_365_Copilot', 'Microsoft_365_Copilot_Business')
+            $results = @(Invoke-Scenarios -Scenarios @($script:cp100) -Context $ctx -TenantContext $script:cpTenant)
+            @($results | Where-Object { $_.Tag -eq 'COPILOT_PREREQUISITE' }) | Should -BeNullOrEmpty
+        }
     }
 }

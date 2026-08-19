@@ -2263,7 +2263,14 @@ function Initialize-SkuData {
     # not read this list at all). The two consumers that already filtered it locally
     # (Get-CopilotCoHeldNote above, 026-NonHumanAddon) KEEP those filters as belt-and-braces:
     # both also carry a no-SkuData fallback list of their own that still names the literal.
-    $copilotProductivitySkus = @("MICROSOFT_COPILOT","Microsoft_365_Copilot")
+    # BF-127 (2026-08-19): MICROSOFT_COPILOT is DROPPED -- it is not a Microsoft String ID (absent
+    # from the licensing-service-plan-reference), it never appeared in any real inventory, and its
+    # only effect was an unpriced canonical candidate that could quote EUR 0.00 at Confidence High.
+    # BF-129: M365_Copilot (a809996b, "Microsoft Copilot for Microsoft 365") IS a documented String
+    # ID and joins the list (its friendly name was already in M365SkuData.json); it is unpriced
+    # until the channel price is confirmed, which 100's unpriced-pick guard renders as Review /
+    # Savings=0 naming the SKU.
+    $copilotProductivitySkus = @("Microsoft_365_Copilot","M365_Copilot")
     $copilotBusinessSkus     = @("Microsoft_365_Copilot_Business")
     $copilotSecuritySkus     = @("MICROSOFT_SECURITY_COPILOT")
     $copilotStudioSkus       = @("COPILOT_STUDIO")

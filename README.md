@@ -617,7 +617,22 @@ App registration\
 
 ## Version
 
-Current: **v0.9.130**
+Current: **v0.9.131**
+
+### v0.9.131 -- Copilot assessments: the right prerequisite for Copilot Business, and no EUR 0.00 cards
+
+- **Microsoft 365 Copilot Business is checked against its own prerequisite list** -- Business
+  Basic, Business Standard, Business Premium or Microsoft 365 Apps for Business (including the
+  EEA / no-Teams editions of those plans). A Copilot Business seat on an Enterprise plan such as
+  E3 now receives the prerequisite assessment, which names that rule; the Enterprise Copilot
+  add-on keeps its broad qualifying list.
+- **A Copilot licence with no price in the current price list is never shown as EUR 0.00.** The
+  card names the licence as not priced, books no figure and asks for the cost to be confirmed,
+  instead of quoting a zero amount at high confidence.
+- The catalogue's Copilot list now carries Microsoft's documented `M365_Copilot` spelling
+  ("Microsoft Copilot for Microsoft 365") and drops a spelling Microsoft does not publish; the
+  dashboard's Copilot-investment tile follows the same list.
+- **Test coverage**: 4,568 -> 4,583 Pester tests.
 
 ### v0.9.130 -- Copilot price list corrected
 

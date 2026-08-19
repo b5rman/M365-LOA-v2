@@ -1152,13 +1152,15 @@ $jsCopilotTrend = To-JsonString $copilotTrendJs
 # Helpers.psm1's $copilotProductivitySkus/$copilotBusinessSkus. This script
 # doesn't import Helpers.psm1 (standalone CSV-only post-processor), so the
 # price lookup is a local, minimal read of M365SkuPricing.csv rather than a
-# full Initialize-SkuData call. MICROSOFT_COPILOT has no CSV price row today
-# -- the ContainsKey/-gt 0 guard skips it rather than treating $0 as real.
+# full Initialize-SkuData call. M365_Copilot has no CSV price row today -- the
+# ContainsKey/-gt 0 guard skips it rather than treating $0 as real. (Lockstep
+# with #168/BF-076 and BF-127/129: SPE_E3_RPA1 is an E3 suite, not Copilot;
+# MICROSOFT_COPILOT is not a Microsoft String ID; M365_Copilot is.)
 # Exact-token match against the "; "-split Assigned Licenses list (not -match
 # substring search): "Microsoft_365_Copilot" is a literal prefix of
 # "Microsoft_365_Copilot_Business", so a substring match would misattribute
 # Business-tier holders to the Enterprise-tier SKU.
-$copilotPriceSkus = @('MICROSOFT_COPILOT', 'Microsoft_365_Copilot', 'SPE_E3_RPA1', 'Microsoft_365_Copilot_Business')
+$copilotPriceSkus = @('Microsoft_365_Copilot', 'M365_Copilot', 'Microsoft_365_Copilot_Business')
 $copilotPrices = @{}
 if (Test-Path "$PSScriptRoot\M365SkuPricing.csv") {
     foreach ($priceRow in Import-Csv "$PSScriptRoot\M365SkuPricing.csv") {
