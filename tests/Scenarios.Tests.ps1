@@ -8085,11 +8085,13 @@ Describe 'Scenario evaluation -- 195-FrankensteinSuite' {
         $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'INTUNE_A', 'AAD_PREMIUM')
         $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
         $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $results = Invoke-Scenarios -Scenarios @($scenario145b, $script:scenario195) -Context $ctx -TenantContext $script:tenant
         $r = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_INVERSION' } | Select-Object -First 1
         $r | Should -Not -BeNullOrEmpty
         $r.Savings | Should -Be 0 -Because 'non-vacuity: the fork must actually be the zero fork'
         $r.Text | Should -Match 'would otherwise save about'
+        $r.Text | Should -Match 'shown for comparison only and not booked here'
         $r.Text | Should -Not -Match 'Potential savings'
     }
 
@@ -8097,6 +8099,7 @@ Describe 'Scenario evaluation -- 195-FrankensteinSuite' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('O365_BUSINESS_PREMIUM', 'INTUNE_A', 'AAD_PREMIUM')
         $ctx.UsesDesktop = $true
+        $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''   # BF-126 fixture contract
         $results = Invoke-Scenarios -Scenarios @($script:scenario195) -Context $ctx -TenantContext $script:tenant
         $r = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_INVERSION' } | Select-Object -First 1
         $r | Should -Not -BeNullOrEmpty
@@ -30718,10 +30721,12 @@ Describe 'Single-claimant SKU double-claim -- BF-016: 232 Check 2 does not re-bo
         $bundle.Text | Should -Match 'no savings are counted here'
     }
 
-    It 'BF-130 CONTROL: the unclaimed consolidation keeps "Potential savings" and its 58.08' {
+    It 'BF-130 CONTROL: the unclaimed consolidation keeps "Potential savings" and books its figure' {
+        # The exact 58.08 is pinned once, by the Regression test at the top of this Describe;
+        # this control asserts the contract (booked, booking voice), not the price row.
         $rec = Invoke-Scenarios -Scenarios @($script:b3s232) -Context (New-B3P2GovCtx) -TenantContext $script:b3eTenant |
             Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' } | Select-Object -First 1
-        $rec.Savings | Should -Be 58.08
+        $rec.Savings | Should -BeGreaterThan 0
         $rec.Text | Should -Match 'Potential savings'
         $rec.Text | Should -Not -Match 'would otherwise save about'
     }

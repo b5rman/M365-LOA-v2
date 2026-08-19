@@ -89,10 +89,6 @@
         # REDUNDANT_ARCHIVE -- a booked-sounding amount one sentence before "no savings are
         # counted here" read as a contradiction to both reviewers.
         $p2DowngradeClaimed232 = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('ENTRA_P2_DOWNGRADE') -Sku 'AAD_PREMIUM_P2'
-        $entraFigureSentence232 = { param([decimal]$annual)
-            if ($p2DowngradeClaimed232) { " Consolidating would otherwise save about $([char]0x20AC)$($annual.ToString('N2'))/yr." }
-            else { " Potential savings: $([char]0x20AC)$($annual.ToString('N2'))/yr." }
-        }
         # Check 2: Entra P2 + Governance without Suite -> consolidate.
         # Microsoft Entra Suite requires a Microsoft Entra ID P1 subscription as its base
         # (docs: /office365/servicedescriptions/azure-active-directory#microsoft-entra-suite,
@@ -123,9 +119,10 @@
                 $suitePrice = Get-SkuMonthlyPrice "ENTRA_SUITE"
                 if ($suitePrice -gt 0 -and $combinedCost -gt $suitePrice) {
                     $savings = [math]::Round(($combinedCost - $suitePrice) * 12, 2)
+                    $figureSentence232 = if ($p2DowngradeClaimed232) { " Consolidating would otherwise save about $([char]0x20AC)$($savings.ToString('N2'))/yr." } else { " Potential savings: $([char]0x20AC)$($savings.ToString('N2'))/yr." }
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'ENTRA_BUNDLE'
-                    $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo) + Entra ID Governance ($([char]0x20AC)$($govPrice.ToString('N2'))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2'))/mo. Consolidating into Entra Suite ($([char]0x20AC)$($suitePrice.ToString('N2'))/mo) -- which includes both plus Entra Internet Access and Private Access -- is an option.$(& $entraFigureSentence232 $savings)"
+                    $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo) + Entra ID Governance ($([char]0x20AC)$($govPrice.ToString('N2'))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2'))/mo. Consolidating into Entra Suite ($([char]0x20AC)$($suitePrice.ToString('N2'))/mo) -- which includes both plus Entra Internet Access and Private Access -- is an option.$figureSentence232"
                     $rec.Savings = $savings; $rec.Confidence = 'High'; $rec.Tier = 2
                     $results.Add($rec)
                 }
@@ -150,9 +147,10 @@
                 # price lands. -gt not -ge on both halves (drift guard in Scenarios.Tests.ps1).
                 if ($stepUpPrice -gt 0 -and $govPrice -gt $stepUpPrice) {
                     $savings = [math]::Round(($govPrice - $stepUpPrice) * 12, 2)
+                    $figureSentence232 = if ($p2DowngradeClaimed232) { " Consolidating would otherwise save about $([char]0x20AC)$($savings.ToString('N2'))/yr." } else { " Potential savings: $([char]0x20AC)$($savings.ToString('N2'))/yr." }
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'ENTRA_BUNDLE'
-                    $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo) + Entra ID Governance ($([char]0x20AC)$($govPrice.ToString('N2'))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2'))/mo. This is the user's only Entra ID P1 source, and Microsoft Entra Suite requires a P1 base -- the Microsoft Entra Suite Step-Up add-on for Entra ID P2 ($([char]0x20AC)$($stepUpPrice.ToString('N2'))/mo) keeps the existing P2 in place and layers on Suite features (Internet Access, Private Access) without dropping the P1 prerequisite.$(& $entraFigureSentence232 $savings)"
+                    $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo) + Entra ID Governance ($([char]0x20AC)$($govPrice.ToString('N2'))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2'))/mo. This is the user's only Entra ID P1 source, and Microsoft Entra Suite requires a P1 base -- the Microsoft Entra Suite Step-Up add-on for Entra ID P2 ($([char]0x20AC)$($stepUpPrice.ToString('N2'))/mo) keeps the existing P2 in place and layers on Suite features (Internet Access, Private Access) without dropping the P1 prerequisite.$figureSentence232"
                     $rec.Savings = $savings; $rec.Confidence = 'High'; $rec.Tier = 2
                     $results.Add($rec)
                 } else {

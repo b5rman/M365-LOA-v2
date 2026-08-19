@@ -276,12 +276,12 @@
                     $bpInvZeroFork = $bizDowngradeClaimed -or $teamsUnbundlingClaimed195
                     $bpInvMonthlyDelta = ([math]::Round($totalAlaCartePrice - $bpInvPrice, 2)).ToString('N2')
                     $bpInvFigureSentence = if ($bpInvZeroFork) {
-                        " Consolidating would otherwise save about $([char]0x20AC)$bpInvMonthlyDelta/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2'))/yr)."
+                        " Consolidating would otherwise save about $([char]0x20AC)$bpInvMonthlyDelta/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2'))/yr) -- shown for comparison only and not booked here while the other route is on the table."
                     } else {
                         " Potential savings: $([char]0x20AC)$bpInvMonthlyDelta/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2'))/yr)."
                     }
                     $bpInvCoveredFigureSentence = if ($bpInvZeroFork) {
-                        " Consolidating the covered portion would otherwise save about $([char]0x20AC)$bpInvMonthlyDelta/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2'))/yr)."
+                        " Consolidating the covered portion would otherwise save about $([char]0x20AC)$bpInvMonthlyDelta/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2'))/yr) -- shown for comparison only and not booked here while the other route is on the table."
                     } else {
                         " Potential savings on the covered portion: $([char]0x20AC)$bpInvMonthlyDelta/mo ($([char]0x20AC)$($bpInvSavings.ToString('N2'))/yr)."
                     }
