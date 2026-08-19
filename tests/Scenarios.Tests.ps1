@@ -42882,7 +42882,9 @@ Describe 'cubic PR #167 r2 (follow-up) -- 050 precautionary MDO entitlement gate
             $ctx.AnnualCost = 639.00; $ctx.MonthlyCost = [math]::Round(639.00 / 12, 2)
             $ctx.MailboxSizeMB = 500
             $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
-            $ctx.CaPolicies = ''
+            # BF-126 fixture contract: all three policy fields at the orchestrator's '' (the
+            # class default is $null and `$null -ne ''` is $true -- cubic PR #172).
+            $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''
             return $ctx
         }
     }
