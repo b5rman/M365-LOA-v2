@@ -42426,6 +42426,8 @@ Describe 'Wave 4 / BF-114 -- 210 stops claiming the archive add-on while 120 pro
         # cubic PR #168: conditional prose on the zero fork, never the booking voice.
         $ra.Text | Should -Not -Match 'Potential annual savings'
         $ra.Text | Should -Match 'would otherwise save about'
+        $ra.Text | Should -Match 'shown for comparison only and is not booked here'
+        $ra.Text | Should -Not -Match 'No saving is claimed here'
     }
 
     It 'SAVINGS-AWARE both ways: a 120 card that books nothing leaves the archive reclaim intact' {
@@ -42513,6 +42515,9 @@ Describe 'Wave 4 / BF-117 -- 195 stops stacking on 081 for a Business Basic + Ap
         # the magnitude stays visible as conditional prose.
         $fb.Text | Should -Not -Match 'Potential annual savings'
         $fb.Text | Should -Match 'Consolidating would otherwise save about'
+        # cubic r3: the disclosure must AGREE with the figure it sits beside -- 'shown for comparison only and is not booked', never 'no figure is claimed'.
+        $fb.Text | Should -Match 'shown for comparison only and is not booked here'
+        $fb.Text | Should -Not -Match 'no figure is claimed'
     }
 
     It 'SAVINGS-AWARE both ways: a blocked 081 card that books nothing leaves the bundling saving intact' {

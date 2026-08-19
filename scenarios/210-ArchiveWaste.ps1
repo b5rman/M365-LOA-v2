@@ -154,7 +154,7 @@
                 # unpunctuated. Without it the two dashboards' sentence splitter --
                 # (?<=[.!?])\s+(?=[A-Z0-9]) -- glues this disclosure onto the figure as one
                 # run-on bullet (the PR #107 class).
-                $rec.Text += ". A separate assessment of this mailbox proposes moving it from Exchange Online Plan 2 down to Plan 1, and Plan 1 carries no native auto-expanding archive -- the very entitlement that makes this add-on look redundant. No saving is claimed here while that downgrade is on the table. Consider reviewing the two cards together and deciding which license is to carry the archive."
+                $rec.Text += ". A separate assessment of this mailbox proposes moving it from Exchange Online Plan 2 down to Plan 1, and Plan 1 carries no native auto-expanding archive -- the very entitlement that makes this add-on look redundant. The amount above is shown for comparison only and is not booked here while that downgrade is on the table. Consider reviewing the two cards together and deciding which license is to carry the archive."
             }
             # Confidence follows Savings for the reason 195 records at its own BIZ_DOWNGRADE
             # fork: this repo normally treats Confidence as EVIDENCE STRENGTH, and a note that

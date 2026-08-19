@@ -446,7 +446,7 @@
                 }
                 $frontlineClaimed195 = $frontlineClaimedSkus195 -contains $basicSku
                 $frontlineForkNote195 = if ($frontlineClaimed195) {
-                    " A separate assessment proposes moving this $(Resolve-SkuFriendlyName $basicSku) license to a Frontline plan instead and keeping the standalone Apps license. That is an alternative route for the same seat rather than an additional saving, so no figure is claimed here while it is on the table. Consider reviewing the two cards together and choosing one."
+                    " A separate assessment proposes moving this $(Resolve-SkuFriendlyName $basicSku) license to a Frontline plan instead and keeping the standalone Apps license. That is an alternative route for the same seat rather than an additional saving, so the amount above is shown for comparison only and is not booked here while that route is on the table. Consider reviewing the two cards together and choosing one."
                 } else { "" }
                 # The figure is rendered in the BOOKING voice only when it is booked. On the
                 # 081 fork it stays visible as conditional prose -- the reader keeps the
