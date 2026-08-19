@@ -2,8 +2,8 @@
 
 This file briefs code reviewers (human or automated) on what matters in this repository.
 It is the review-time companion to the developer notes that are not tracked in git.
-Prefer findings in sections 1-4 (1-2 carry the most weight); section 6 lists patterns
-that are deliberate and should NOT be raised.
+Prefer findings in sections 1-4 (1-2 carry the most weight); section 5 is the helper
+glossary; section 8 lists patterns that are deliberate and should NOT be raised.
 
 ## 0. What this code is
 
@@ -22,6 +22,25 @@ for two mutually exclusive replacements of the same seat, silently over-state th
 customer's savings. Most real defects in this repository's history are of that class.
 
 ## 1. Money correctness -- the findings that matter most
+
+### 1.0 Procedure: run this for EVERY changed `Savings` assignment or defer guard
+
+Do not review these rules abstractly; answer the four questions per change and write the
+answers into the finding (or into the "looks good" verdict):
+
+1. **Co-fire map.** Which OTHER tags can fire on the same seat (same user, same licence)?
+   For each: does this scenario defer to it, stamp `FlaggedSkus` for it, or neither -- and
+   is the chosen class (1.1 a/b/c) the right one? Emitters are found by grepping
+   `Tag = 'X'` under `scenarios/`.
+2. **Chained test.** Is there a test that drives the REAL producer scenario into this
+   consumer (not a hand-written prior rec), and does it pin BOTH directions (fires / stays
+   silent)? Name the test.
+3. **Fixture reaches the branch.** Does the fixture actually take the branch the test
+   names (see 3: unset `CaPolicies` silently selects the in-CA-scope branch)?
+4. **Worked figure.** State the euro figure from `M365SkuPricing.csv` for the change
+   (source price, target price, netted legs, the booked `Savings`) and check it against the
+   figure in the card's text. A wrong-direction delta is a finding even when the code is
+   tidy.
 
 ### 1.1 Double-claim classes (each has its own idiom; do not mix them)
 
@@ -44,12 +63,26 @@ Review question: "which class is this, and does the predicate match the class?"
 
 ### 1.2 A deferral guard must be able to fail
 
-If the prior tag a guard keys on is Savings=0 by construction (e.g. `FRONTLINE_BLOCKED`,
-`E5_CONSOLIDATION`), a savings-aware defer on it is a permanent no-op. Flag it. Flag too
-any new test that claims to pin such a guard while a with-vs-without run would give
-identical pass counts. The converse is NOT a finding: an existing PRESENCE-based
-`ContainsKey` defer on such a tag may be the correct class-(c) form (see 1.1 and section
-6) -- ask which class it is before proposing savings-awareness.
+If the prior tag a guard keys on is Savings=0 by construction, a savings-aware defer on it
+is a permanent no-op. Flag it. Flag too any new test that claims to pin such a guard while
+a with-vs-without run would give identical pass counts. The converse is NOT a finding: an
+existing PRESENCE-based `ContainsKey` defer on such a tag may be the correct class-(c) form
+(see 1.1 and section 8) -- ask which class it is before proposing savings-awareness.
+
+Two mechanical checks that settle most of these:
+
+- **Ordering.** `modules/ScenarioEngine.psm1` runs scenarios in ascending `Priority` and
+  `$priorResults` holds only recs from scenarios that ALREADY ran. A defer in a scenario
+  with Priority P on a tag whose emitter has Priority >= P is dead code by construction.
+  Find the emitter by grepping `Tag = 'X'` (sub-tags are emitted by files whose own Tag
+  differs), read its `Priority`, compare.
+- **Savings-0-by-construction tags.** Verify at the emitter before relying on this, but
+  these are known to book 0 on every path: the 11 `"Hygiene": true` actions in
+  `remediation/RemediationActions.json` (SHARED_MAILBOX_RETAIN, VIRAL_CLEANUP, OVERLAPPING,
+  STALE_SIGNIN, ONBOARDING_WATCH, BIZ_BASIC_REVIEW, COPILOT_WATCHLIST, NEVER_ACTIVATED,
+  STALE_ACTIVATION, FRANKENSTEIN_FRONTLINE, DEVICE_ACCOUNT), plus FRONTLINE_BLOCKED (080),
+  E5_CONSOLIDATION (085), AI_OVERLAP_REVIEW (100), DUPLICATE_PERSON (273). A savings-aware
+  defer keyed on any of these can never fire.
 
 ### 1.3 The Tier-1 trap
 
@@ -152,6 +185,19 @@ toward an MDO policy count. MDO coverage strings are joined with `"; "` -- a bar
   scenario) need a drift guard that exercises both by real invocation.
 - `InModuleScope` per-`It`, never block-level (Pester 5.7 discovery quirk contributes zero
   tests while printing Failed:0).
+- **Verify absence before asserting it.** Before claiming that a test, drift guard, price
+  row, alias entry or helper does not exist, search the PR's own test diff AND the tree
+  (`tests/`, `modules/`, `M365SkuPricing.csv`, `M365SkuData.json`) and cite what you
+  searched. A "there is no test for X" finding that is contradicted by the diff is worse
+  than no finding.
+- **Fixture realism.** Hand-built `[UserContext]` fixtures must set `CaPolicies`,
+  `RiskPolicies` and `MdoPolicyCoverage` to `''`, exactly as production does
+  (`UserContext.psm1` and the orchestrator always assign them). The class default is
+  `$null`, and in PowerShell `$null -ne ''` is `$true`, so an UNSET fixture silently runs
+  the in-CA-scope branch of every scenario that tests `CaPolicies -ne ''` (050, 080, 125,
+  130, 205, 255, 256, 260) -- the test then exercises a branch other than the one its name
+  claims. A new fixture that omits these is a finding; so is a test whose name claims X
+  while its assertions only check a count or the first tag.
 
 ## 4. PowerShell pitfalls worth flagging
 
@@ -168,14 +214,79 @@ toward an MDO policy count. MDO coverage strings are joined with `"; "` -- a bar
 - Never piping `Get-PriorClaimedSkus` -- assign then filter (piping nests the leading-comma
   array).
 
-## 5. Shape of a good finding here
+## 5. Helper glossary -- the contract next to the name
+
+All in `modules/Helpers.psm1` (exported). Misuse of one of these is a finding; a private
+re-implementation of one of these is a finding.
+
+- `Test-SkuClaimedByPrior -PriorResults -Tags -Sku` -- true when a prior rec under the
+  given tags carries `Metadata.FlaggedSkus` naming the SKU. THE same-SKU defer; never
+  re-inline the loop.
+- `Get-PriorClaimedSkus` -- savings-aware union of `FlaggedSkus` over priors (a Savings=0
+  stamp is not a claim). ASSIGN then filter; piping it nests the leading-comma array.
+- `Test-AnyFullRemovalClaimed` vs `Test-FullCostRemovalClaimed` -- the first is a SUPERSET
+  (adds 050's flat-removal NO_ACTIVITY / BACKGROUND_SYNC, discriminated from 050's
+  right-size branches by `Metadata.NoActRightsizeSave`, not by Tag or Tier); the second is
+  narrower and its callers pair it with their own NO_ACTIVITY handling. Do not swap one for
+  the other.
+- `Test-DisabledForRemoval` -- presence-based by design (010 fires only on disabled
+  accounts); do not "fix" it to be savings-aware.
+- `Resolve-SkuCanonicalBase -Sku -SkuData` -- the one alias hop; test held-OR-canonical.
+  Param is deliberately not Mandatory (blank input must not throw inside Evaluate).
+- `Test-SkuIsNoTeams` -- the no-Teams edition predicate (name-based + suiteIncludes
+  corroboration); a raw TEAMS1 read is NOT a substitute.
+- `Resolve-SkuFriendlyName` / `Get-SkuMonthlyPrice` -- the only sources of names and
+  prices; a literal name or price in scenario code is a finding.
+- `Get-MailboxQuotaGB` -- per-SKU mailbox ceiling (Business Basic/Standard/Premium = 100
+  GB since July 2026); never a hardcoded 50.
+- `Get-ComplianceNettingAddon -AddCaLeg -AddMdoLeg` -- the caller owns the gate, the
+  helper owns only price + label; returns `MonthlyAddon` as `[decimal]`.
+- `Test-ExoDataVerified -Tenant -Ctx` -- "did EXO data load at all", NOT "is this user's
+  hold status known"; `Test-NoCloudMailbox -Ctx` / `Test-HoldQuestionAnswered -Ctx` are the
+  per-mailbox, POSITIVE-form predicates (Unknown fails closed).
+- `Test-HasPstnEvidence -Ctx -Tenant` -> `@{Authoritative; HasUsage; CallCount}`. When
+  `Authoritative` is false, `HasUsage` is a VoIP proxy, not PSTN evidence -- a card must
+  label it as such and must not book money on it.
+- `Test-HasHumanTeamsSignal` -- a real call, private chat or organized meeting; used to
+  stop automation/dormancy verdicts on humans.
+- `Test-IdentityOnlyLicenseStack` -- literal list by design (no alias entries exist for
+  the Entra/Governance family).
+- `Get-AvailableDataTokens` -- builds `AvailableData`; 'ActivityData' requires all four
+  core activity reports DOWNLOADED (empty-but-successful still counts), never row counts.
+- `Test-SkuBundlesCpcPrereq` fails CLOSED (unknown blocks a downgrade);
+  `Test-SkuEntitlesWindowsEnterprise` / `Get-CpcPrereqSurvivors` fail OPEN -- the asymmetry
+  is deliberate: unknown must never be the value that lets a saving through.
+- `Get-MdoDependencyFinding` / `Get-IntuneDependencyFinding` / `Get-AipDependencyFinding`
+  -- three-state (positive / negative / unmeasured-so-keep-the-ask); never print a 0 count
+  while asserting a confirmation.
+
+## 6. Shape of a good finding here
 
 State the money or text consequence, the population it affects ("a Business Premium
 holder with an EOA add-on on a hold-bound mailbox"), and which helper or idiom resolves it.
 A finding that can be shown with a concrete `[UserContext]` shape is worth far more than a
 style remark.
 
-## 6. Deliberate patterns -- do NOT raise these
+Model finding (from a real review round, PR #165, nine sites): "180-E5VoiceShelfware
+defers to 090-TeamsUnbundling by TAG whenever any TEAMS_UNBUNDLING rec exists. 090 prices
+only the FIRST qualifying suite a user holds and stamps `FlaggedSkus` for that one SKU, so
+on a user holding two qualifying E5 suites 180 stays silent on the SECOND seat that nobody
+claimed -- a real E5 Voice saving is dropped. Fix: resolve 180's own selected SKU first and
+defer only when `Test-SkuClaimedByPrior` names it. Test: a chained 090+180 fixture with two
+suites, asserting 180 fires on the unclaimed one and stays silent on the claimed one."
+Population, consequence, idiom, test -- in four sentences.
+
+## 7. Meta-files and scope
+
+- When the README changelog and the PR description disagree on a figure (test counts,
+  euro deltas), report the discrepancy and ask which is current; do not pick a direction
+  and propose an edit to one of them.
+- Code outside the PR's diff: tag findings `[Pre-existing]`, keep them separate from the
+  PR's own findings, and do not propose edits to unchanged lines (whitespace included).
+- `docs/`, `BUGS/`, `CLAUDE.md` and `.superpowers/` are gitignored by design; their absence
+  from a PR is not a finding.
+
+## 8. Deliberate patterns -- do NOT raise these
 
 - **KEEP-IN-SYNC copies** are intentional where a module import would be circular or would
   reset module state: `ConvertTo-RemDecimal` / `Get-TlMoney`, `formatRecBody` in
@@ -199,3 +310,7 @@ style remark.
 - Business Basic/Standard/Premium mailbox quota is 100 GB (July 2026 change) -- not a bug.
 - `ExchangeOnlineManagement` is pinned below 3.9.x on purpose (cert-auth regression).
 - CI is disabled for billing reasons; the PR description's test counts are the gate.
+- Not findings in this repository: comment or code line length; the
+  `Where-Object { $_sku = $_; ... }` outer-item capture idiom; `.Contains()` on a HashSet;
+  indentation on lines the PR does not change; `Sort-Object` without `-Stable` where the
+  order is not consumed; a missing try/catch inside an `Evaluate` block.
