@@ -179,7 +179,11 @@
         #     exactly the population this branch exists for.
         #     KEEP IN LOCKSTEP WITH 050:72. BF-073 (folding EmailRead into the activity picture)
         #     must widen BOTH sites or it opens a gap (a user neither reports) or an overlap (both
-        #     do, with contradictory openings). EmailRead is deliberately NOT read here today.
+        #     do, with contradictory openings). BF-073 ANSWERED YES and widened both together:
+        #     EmailRead is a separate field from EmailTotal's Send+Receive sum
+        #     (UserContext.psm1:177 vs :178), so ctx.HasAnyActivity never sees it, and a mailbox
+        #     somebody is opening is not a zero-activity mailbox on either side of this line.
+        #     The complement still holds term for term -- do not widen one site alone.
         # (b) SIZE BARS -- 050:429's verbatim >10 GB mailbox / >50 GB OneDrive, so the two cards
         #     describe the same population of "large" from opposite sides of the activity line.
         #     Deliberately NOT a second near-quota warning: the branches above already own
@@ -225,7 +229,8 @@
                            ($null -ne $odStorageMB -and $odStorageMB -gt 51200)
         $bf056AllLow     = ([int]$ctx.EmailSend + [int]$ctx.EmailReceive) -lt 50 -and
                            [int]$ctx.TeamsTotal -lt 20 -and [int]$ctx.ODTotal -lt 10 -and [int]$ctx.SPTotal -lt 10
-        if ($bf056BigData -and $bf056AllLow -and ($ctx.HasAnyActivity -or $bf056HumanTeams)) {
+        $bf056MailReads  = [int]$ctx.EmailRead -gt 0
+        if ($bf056BigData -and $bf056AllLow -and ($ctx.HasAnyActivity -or $bf056HumanTeams -or $bf056MailReads)) {
             $bf056SizeParts = [System.Collections.Generic.List[string]]::new()
             if ($null -ne $mbSizeMB -and $mbSizeMB -gt 10240) { [void]$bf056SizeParts.Add("mailbox $([math]::Round($mbSizeMB / 1024, 1)) GB") }
             if ($null -ne $odStorageMB -and $odStorageMB -gt 51200) { [void]$bf056SizeParts.Add("OneDrive $([math]::Round($odStorageMB / 1024, 1)) GB") }
@@ -241,6 +246,12 @@
             # card whose job is to state measured activity should quote the number it gated on.
             $bf056EmailCount = [int]$ctx.EmailSend + [int]$ctx.EmailReceive
             if ($bf056EmailCount -gt 0) { [void]$bf056ActParts.Add("$bf056EmailCount emails sent or received") }
+            # BF-073: reads are now one of the signals the activity conjunct accepts, so the
+            # card must be able to name them -- a user admitted on reads alone would otherwise
+            # render evidence that never mentions why the card fired. Separate part, not folded
+            # into $bf056EmailCount: that figure is the one the Low bar tested (below 50 sent or
+            # received), and adding reads to it would contradict the claim standing next to it.
+            if ($bf056MailReads) { [void]$bf056ActParts.Add("$([int]$ctx.EmailRead) messages read") }
             if ($ctx.TeamsTotal -gt 0) { [void]$bf056ActParts.Add("$($ctx.TeamsTotal) Teams chat, call, and meeting actions") }
             if ($ctx.ODTotal -gt 0)    { [void]$bf056ActParts.Add("$($ctx.ODTotal) OneDrive actions") }
             if ($ctx.SPTotal -gt 0)    { [void]$bf056ActParts.Add("$($ctx.SPTotal) SharePoint actions") }
@@ -280,9 +291,10 @@
             # standard wording.
             # SCOPE: this flag selects WORDING inside a card that has already decided to fire.
             # It is 170-local and touches neither the activity conjunct nor the Low bars, so
-            # reading EmailRead here creates NO lockstep obligation with 050:72 -- the BF-073
-            # question of whether EmailRead belongs in the ACTIVITY GATE is untouched and still
-            # has to widen both sites together if it is ever answered yes.
+            # reading EmailRead here carries no lockstep obligation of its own. BF-073 has since
+            # answered the separate ACTIVITY-GATE question yes and widened 050:72 and the
+            # conjunct above together; this predicate stays STRICTER than both by design (see
+            # the four deliberate differences above) and must not be collapsed onto either.
             $bf056SyncOnly = ([int]$ctx.ODSynced -gt 0 -and [int]$ctx.ODViewed -eq 0 -and [int]$ctx.ODShared -eq 0 -and
                               $bf056EmailCount -eq 0 -and [int]$ctx.EmailRead -eq 0 -and
                               [int]$ctx.TeamsTotal -eq 0 -and [int]$ctx.SPTotal -eq 0 -and

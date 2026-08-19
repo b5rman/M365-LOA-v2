@@ -52,7 +52,11 @@
         # from DORMANT (Tier 1, full annual savings) to STALE_SIGNIN (Tier 2,
         # savings=0) buries a real reclaim signal. Shared mailboxes are excluded
         # at the top of the scenario, so this strict check is safe.
-        $hasInteractiveActivity = ($ctx.EmailSend -gt 0 -or $ctx.TeamsTotal -gt 0 -or
+        # BF-073 splits this in two, because the two questions this file asks of it are not the
+        # same question. $hasInteractiveActivityExclReads is the historic expression and stays
+        # READ-BLIND; $hasInteractiveActivity adds EmailRead. See the comment on the derived
+        # flag below, and $sharedMbxShape at the bottom of this file, for which gate reads which.
+        $hasInteractiveActivityExclReads = ($ctx.EmailSend -gt 0 -or $ctx.TeamsTotal -gt 0 -or
             $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0 -or
             $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or
             $ctx.TeamsUsesDesktop -or $ctx.TeamsUsesWeb -or $ctx.TeamsUsesMobile)
@@ -69,7 +73,23 @@
         # left $hasInteractiveActivity false and fell into the truly-dormant branch below
         # -- full-cost DORMANT/pattern-matched AUTOMATION_ACCOUNT, bypassing this guard
         # entirely instead of reaching the STALE_SIGNIN path it was meant to redirect to.
-        if ($hasHumanTeamsSignal) { $hasInteractiveActivity = $true }
+        if ($hasHumanTeamsSignal) { $hasInteractiveActivityExclReads = $true }
+        # BF-073: EmailRead is a SEPARATE UserContext field (UserContext.psm1:177) and is not one
+        # of EmailTotal's summands (:178 = Send + Receive), so nothing above can see it. The
+        # exclusion of passive EmailReceive documented above is deliberate and is NOT breached by
+        # this: receiving is something done TO a mailbox, opening a message is something a person
+        # DOES, so a read is exactly the "actionable sense" that comment asks for. The gate routes
+        # DORMANT (Tier 1, full AnnualCost) against STALE_SIGNIN (Tier 2, Savings 0) and guards
+        # $noHumanInteraction, which is what the three Tier-1 sub-tag branches fire on -- all four
+        # cards assert an account nobody is using.
+        # Honest limitation, recorded rather than hidden: preview-pane reads are partly automatic,
+        # so EmailRead is MEDIUM-strength evidence -- strong enough to block an unqualified
+        # zero-activity claim, and it books no money of its own (the account it releases lands on
+        # STALE_SIGNIN at Savings 0, or on no card at all when $clearlyActive).
+        # $clearlyActive (:244) deliberately keeps its own read-blind Low bars: it decides whether
+        # the hygiene card is noise for a demonstrably busy user, not whether the account is used.
+        $hasMailReads040 = ([int]$ctx.EmailRead -gt 0)
+        $hasInteractiveActivity = $hasInteractiveActivityExclReads -or $hasMailReads040
         # Initialize $baseRec so the post-sub-tag fallback at the end of this scenario
         # has a defined variable in either branch (STALE_SIGNIN never assigns it).
         $baseRec = $null
@@ -191,11 +211,30 @@
             # TeamsMeetingsOrganized isn't part of TeamsTotal (cubic P1) -- name it
             # explicitly, since it can be the ONLY activity signal an account has.
             if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$activityDetails.Add("organized Teams meetings") }
+            # BF-073: same reasoning one line up -- mail reads are now one of the signals that
+            # routes an account into this branch, and they can be the only one it has, so the
+            # card must be able to name them rather than assert activity it never identifies.
+            if ($hasMailReads040) { [void]$activityDetails.Add("mailbox read activity ($([int]$ctx.EmailRead) messages read)") }
             # Channels join on ';' -- each entry now carries its own ':' source list.
             # $rpDays / $wlSummary are hoisted above this branch (run-review item D).
             $activityStr = if ($activityDetails.Count -gt 0) { " ($($activityDetails -join '; '))" } else { "" }
 
-            if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal) {
+            # BF-073 (cubic r1, P1): the mail-read term belongs in this gate, not only in the
+            # branch-selecting flag above. BF-073 admitted reads as evidence that an account is
+            # in use -- and then this branch discarded that evidence and booked the full
+            # AnnualCost at Tier 1 anyway, on a card whose whole claim is that the account is a
+            # machine. A dormant non-admin with EmailRead > 0, an 'Automation' NI verdict and no
+            # human Teams signal is exactly the shape that reached it.
+            # Gated identically to $hasHumanTeamsSignal, and for the identical reason: opening
+            # mail is a human action the automation verdict cannot explain away. The whole
+            # branch is gated (not just its non-admin leg) because the admin leg asserts the
+            # same "consistent with an automation or service account" reading, which a read
+            # falsifies whether or not money moves.
+            # Falling through lands on STALE_SIGNIN -- Tier 2, Savings 0 -- whose $activityStr
+            # already names "mailbox read activity" (BF-073 added it above), so the read is
+            # both the reason the card changed and visible on the card. $clearlyActive stays
+            # read-blind by design, so a read-only account is not suppressed there either.
+            if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal -and -not $hasMailReads040) {
                 # NI sign-in log evidence says this "working" account is a machine, not a
                 # human riding background token refreshes -- the exact real-tenant case
                 # STALE_SIGNIN was built to describe (interactive-quiet but workload-active)
@@ -428,7 +467,21 @@
                 $rec2.Tier       = 1
             }
             $results.Add($rec2)
-        } elseif (-not $hasSubTag -and $isServiceAccountByPattern -and $noHumanInteraction -and $ctx.NiSignatureVerdict -ne 'UserDevice') {
+        # BF-103: the UPN pattern at :46 matches 'admin_' / '_admin@', so an administrator
+        # whose account follows the recommended adm* naming convention matched HERE first and
+        # was told to convert to a Workload Identity -- advice that is wrong for a human
+        # administrator, and which suppressed the DORMANT_ADMIN branch immediately below
+        # (this elseif sets $hasSubTag, and that branch requires -not $hasSubTag). The two
+        # branches book the same full AnnualCost, so no figure moves; what changes is that a
+        # dormant admin now gets the access-control review its own branch was written for.
+        # Deliberately guards ONLY the naming-pattern path: the Directory Synchronization
+        # Accounts role in the same predicate is a genuine service identity -- and, cubic r2
+        # on PR #167 caught, it IS IsAdmin: "Directory Synchronization Accounts" sits in
+        # SkuInventory's high-privilege role list, so a bare -not $ctx.IsAdmin term sent every
+        # dir-sync account to DORMANT_ADMIN and made the role-match $patternSignal wording
+        # below unreachable. The role is therefore let through explicitly; a human admin whose
+        # UPN merely matches a service pattern is still excluded.
+        } elseif (-not $hasSubTag -and $isServiceAccountByPattern -and ((-not $ctx.IsAdmin) -or ($ctx.AdminRoles -match 'Directory Synchronization Accounts')) -and $noHumanInteraction -and $ctx.NiSignatureVerdict -ne 'UserDevice') {
             $hasSubTag = $true
             $patternSignal = if ($ctx.AdminRoles -match 'Directory Synchronization Accounts') { "Directory Synchronization Accounts role" } else { "service account UPN pattern" }
             $rec2 = [Recommendation]::new()
@@ -479,7 +532,7 @@
         # which removes the user's license. Removing a license from a mailbox under litigation
         # hold triggers Microsoft's 30-day grace period, after which content is permanently
         # deleted. 010 and 020 enforce this guard explicitly; 040's sub-tag must too.
-        # -not $hasInteractiveActivity: the STALE_SIGNIN branch does not set $hasSubTag, so
+        # -not $hasInteractiveActivityExclReads: the STALE_SIGNIN branch does not set $hasSubTag, so
         # without this guard a workload-active user (Teams/OD usage, receive-only mailbox
         # shape) would get a contradictory SHARED_MBX_CANDIDATE conversion rec with full
         # AnnualCost savings on top of the STALE_SIGNIN hygiene-review rec.
@@ -491,7 +544,14 @@
         # precedent). Archive is the RC3 two-field check; the 50 GB cap closes a
         # pre-existing gap (the gate had no upper bound, so a 60 GB mailbox got "free
         # under 50 GB" advice -- unlicensed shared mailboxes are capped at 50 GB).
-        $sharedMbxShape = (-not $hasSubTag -and -not $hasInteractiveActivity -and
+        # BF-073: this one gate reads the READ-BLIND flag, and that is the whole point of the
+        # split. It decides whether the mailbox is a shared-mailbox CONVERSION candidate -- a
+        # distribution-shape endpoint that delegates read BY DESIGN -- so mail reads are evidence
+        # FOR the conversion, not against it. (Measured on the reference run: the single account
+        # matching this shape reads 1,972 of its 1,982 received messages; folding EmailRead in
+        # here would delete a correct finding, which is the larger of the two errors available.)
+        # 030-NeverSignedIn's twin shape gate holds the same line, for the same reason.
+        $sharedMbxShape = (-not $hasSubTag -and -not $hasInteractiveActivityExclReads -and
             $ctx.MailboxType -eq 'UserMailbox' -and
             -not $ctx.IsAdmin -and
             -not $ctx.IsLitigationHold -and

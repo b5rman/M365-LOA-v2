@@ -1237,8 +1237,47 @@ function Test-IdentityOnlyLicenseStack {
         bool
     #>
     param([string[]]$SkuList, [System.Collections.Generic.HashSet[string]]$FreeSkuSet)
+    # BF-111: ENTRA_ID_GOVERNANCE_P2 belongs on this list and was missing from it. It is a
+    # real, independently-held identity SKU (060-AdminReview.ps1 already classes it with
+    # AAD_PREMIUM_P2 / ENTRA_SUITE / ENTRA_ID_GOVERNANCE as identity/PIM-class, and
+    # 200-EntraP2Downgrade treats it as a P2-prerequisite holder), and like every other
+    # entry here it grants no Exchange/Teams/OneDrive/SharePoint workload -- so a seat
+    # holding only Governance P2 has zero workload activity as its EXPECTED state, not as a
+    # waste signal. Omitting it let 030/040/050/280's suppression gates read that seat as
+    # unused and offer a FALSE reclaim. Added as a literal rather than via an alias hop:
+    # every other member here is a literal too, the map is not consulted by this helper's
+    # four consumers, and a hop would widen four gates at once on unexamined spellings.
+    #
+    # BF-111 (cubic r1) completes the SPELLING class for the two Entra products BF-111 and
+    # its predecessor put on this list. An alias hop was re-examined and is provably not the
+    # answer here: planCapabilityAliases carries ZERO entries for any Governance or Entra
+    # Suite spelling, so canonicalising first would move none of these five. They are added
+    # as literals for the same reason the rest are.
+    #   Governance:  ENTRA_ID_GOVERNANCE_FLW, ENTRA_ID_GOVERNANCE_P2_FLW,
+    #                Microsoft_Entra_ID_Governance
+    #   Entra Suite: ENTRA_SUITE_FLW, Microsoft_Entra_Suite
+    # Every one is a live gap, not a theoretical one: $paid above excludes only SKUs in
+    # FreeSkuSet, and SkuInventory.psm1:135-138 builds that set exclusively from pricing rows
+    # whose value is 0 -- a SKU with NO pricing row is never in it. So the four unpriced
+    # spellings count as PAID and break the all-paid-are-identity test just as loudly as the
+    # two priced ones (Microsoft_Entra_ID_Governance 6.10, Microsoft_Entra_Suite 10.40).
+    # Deliberately NOT added, with the reason measured rather than assumed:
+    #   - Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2 -- priced 0.00, so it IS in
+    #     FreeSkuSet and never reaches this test; adding it would be dead weight.
+    #   - Microsoft_Entra_ID_Governance_P2 -- no such partnumber exists in M365SkuData.json
+    #     (friendly names, suiteIncludes or planCapabilities). The SKU-naming rule is that
+    #     Learn/the catalogue is the only source, so an invented spelling stays out.
+    #   - The sovereign/EDU variants of the OTHER products here (AAD_PREMIUM_FACULTY,
+    #     AAD_PREMIUM_USGOV_GCCHIGH, EMS_GOV, EMS_EDU_FACULTY, EMSPREMIUM_GOV,
+    #     EMSPREMIUM_USGOV_GCCHIGH) and AAD_BASIC are the same shape of gap and are real,
+    #     but they are a different product family from the finding under review and widening
+    #     a SUPPRESSION gate deletes findings when wrong -- they get their own decision.
     $identitySkus = [System.Collections.Generic.HashSet[string]]::new(
-        [string[]]@('AAD_PREMIUM','AAD_PREMIUM_P2','ENTRA_ID_GOVERNANCE','ENTRA_SUITE',
+        [string[]]@('AAD_PREMIUM','AAD_PREMIUM_P2',
+                    'ENTRA_ID_GOVERNANCE','ENTRA_ID_GOVERNANCE_FLW',
+                    'ENTRA_ID_GOVERNANCE_P2','ENTRA_ID_GOVERNANCE_P2_FLW',
+                    'Microsoft_Entra_ID_Governance',
+                    'ENTRA_SUITE','ENTRA_SUITE_FLW','Microsoft_Entra_Suite',
                     'EMS','EMSPREMIUM','IDENTITY_THREAT_PROTECTION','IDENTITY_THREAT_PROTECTION_FOR_EMS_E5'),
         [StringComparer]::OrdinalIgnoreCase)
     # Deliberately a STATEMENT-form if/else, not `$free = if (...) {...} else {...}` --

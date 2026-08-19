@@ -109,6 +109,47 @@
         # an unregistered device produces -- gates the verdict-Automation branch below on
         # the absence of direct human-interaction evidence (see Test-HasHumanTeamsSignal).
         $hasHumanTeamsSignal = Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized
+        # BF-110: this file read no Teams CLIENT signal at all -- TeamsUsesDesktop/Web/Mobile
+        # come from the teamsDeviceUsage report, a DIFFERENT report from the teamsActivity
+        # counters TeamsTotal sums, so a Teams lurker (client open, reads channels, posts
+        # nothing, joins no meeting) has every device flag true and TeamsTotal 0. 030 was out
+        # of step with its own context object here: UserContext.psm1's HasAnyActivity already
+        # reads those three booleans. PR #161 widened rather than narrowed the gap by routing
+        # ChromeOS onto TeamsUsesWeb -- the Uses* booleans below cover only the five Office
+        # desktop/web/mobile apps and never Teams.
+        #
+        # Same expression as 090:10 / 091:45-48 (PR #160), TeamsPlatStr included: it is the
+        # structural guard for any future platform column wired up without its own boolean,
+        # not dead code. TeamsTotal and TeamsMeetingsOrganized are deliberately NOT folded in
+        # here -- each consumer below already handles them (via $hasHumanTeamsSignal or its
+        # own TeamsTotal term), and keeping this flag to the client axis alone is what makes
+        # each call site readable as 'the axis 030 could not see'.
+        $hasTeamsClientUse030 = ($ctx.TeamsUsesDesktop -or $ctx.TeamsUsesWeb -or $ctx.TeamsUsesMobile -or
+                                 ($ctx.TeamsPlatStr -and $ctx.TeamsPlatStr -ne ''))
+        # BF-110 (cubic r1, P1): the flag above is a NEGATION at every site that matters -- the
+        # receive-only shape gate requires -not $hasTeamsClientUse030, and the flat
+        # never-signed-in branch is reached only when it is false. Read from a run where the
+        # teamsDeviceUsage report was never collected, that negation is not a measured "no
+        # Teams client", it is silence: all three booleans default false and TeamsPlatStr is
+        # empty whether the user is a heavy Teams user or not.
+        #
+        # REPORT-LEVEL ONLY, which is the whole of the BF-109 lesson: a user's absence from a
+        # report that DID load is a measured zero and must keep today's wording. Only the token
+        # being missing from tenant.AvailableData means the axis was never measured. Same
+        # source, same shape and the same sentence spirit as 090:248-252 / 091 (PR #160).
+        #
+        # A CAVEAT, never a suppression: the findings this file produces rest on Graph-measured
+        # sign-in and mail evidence that is unaffected, so Savings/Tier/Confidence are
+        # deliberately untouched -- what is disclosed is that one corroborating axis is blank.
+        # Gated on HasTeamsEntitlement (EffectiveSkuSet TEAMS1, so it also honours a disabled
+        # Teams service plan): an account that cannot run a Teams client at all has nothing to
+        # corroborate, and printing the caveat for an identity-only or Exchange-only seat would
+        # be noise about a client it could never have.
+        $teamsDeviceMeasured030 = $tenant -and $tenant.ContainsKey('AvailableData') -and
+                                  (@($tenant.AvailableData) -contains 'TeamsDeviceData')
+        $teamsClientCaveat030 = if ($teamsDeviceMeasured030 -or -not $ctx.HasTeamsEntitlement) { "" } else {
+            " The Teams device usage report was not collected for this run, so Teams desktop, web and mobile client activity could not be corroborated -- consider confirming no Teams client is in use before acting."
+        }
 
         # Task C10 (PR C, 2026-07-24, item 29): identity-class SKUs (Entra P1/P2, EMS, ITP
         # -- Helpers.psm1 Test-IdentityOnlyLicenseStack, single source of truth extracted
@@ -156,9 +197,17 @@
         # cubic r2: hoisted above the verdict-Automation branch (previously computed only
         # in the activity branch below) so the Automation branch's $rcvEligible and this
         # branch's checks below share one computation instead of two hand-maintained copies.
+        # BF-110: the Teams-client axis belongs in this shape gate. The shape asserts a
+        # mailbox that only RECEIVES and has no other workload use, and every consumer says so
+        # in prose (:393 renders "no other workload activity" verbatim) -- an open Teams client
+        # falsifies that, and :351 books it at Tier 1 / full AnnualCost. Unlike EmailRead (which
+        # a delegate-read shared mailbox produces BY DESIGN, so it must stay out of this gate),
+        # a Teams client session means a human signed into THIS account: converting it to an
+        # unlicensed shared mailbox would take that Teams client away.
         $isReceiveOnlyShape = ($ctx.EmailSend -eq 0 -and [int]$ctx.EmailReceive -gt 0 -and
                                $ctx.TeamsTotal -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and
                                -not $ctx.UsesDesktop -and -not $ctx.UsesWeb -and -not $ctx.UsesMobile -and
+                               -not $hasTeamsClientUse030 -and
                                $ctx.MailboxType -eq 'UserMailbox' -and
                                -not $ctx.IsAdmin -and
                                -not $ctx.IsLitigationHold)
@@ -185,7 +234,23 @@
         # Gated on -not $hasHumanTeamsSignal (2026-07-19): a real Teams call, private chat,
         # or organized meeting is direct evidence the automation verdict cannot explain
         # away -- falls through to the pattern-match/activity branches below instead.
-        if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal) {
+        # BF-110 (cubic r1, P1): the Teams-client term belongs in this gate too. This branch
+        # returns early at Tier 1 / full AnnualCost, so BF-110's addition of
+        # $hasTeamsClientUse030 to the activity branch further down was unreachable for any
+        # account the automation verdict claimed first -- the fix covered the second consumer
+        # and not the first. Same shape as PR #92's fix in 040-Dormant, which gated the verdict
+        # branch and the activity gate together.
+        # The justification is BF-110's own, stated at the receive-only shape gate above: a
+        # Teams client session means a human signed into THIS account, which is direct evidence
+        # the automation reading cannot explain away -- exactly the standing of a real Teams
+        # call, chat or organized meeting in $hasHumanTeamsSignal.
+        # Reads are deliberately NOT added alongside it, and that asymmetry is not an oversight:
+        # this file's receive-only population is delegate-served and read BY DESIGN (see the
+        # BF-073 note on the shape gate), and the recorded owner decision (Bruno 2026-07-18)
+        # is that the verdict outranks the shared-mailbox conversion route because converting
+        # a mailbox automation still authenticates against would break the automation.
+        # 040-Dormant's twin gate DOES read them, because its population is not that one.
+        if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal -and -not $hasTeamsClientUse030) {
             # RC-F7 (cubic r1): mirror the file's existing $patternSignal idiom below -- a
             # role match (Directory Synchronization Accounts) is not a "naming pattern", so
             # the corroboration sentence must not claim one when the role is what matched.
@@ -219,7 +284,14 @@
             $rec.Tag      = 'AUTOMATION_ACCOUNT'
             $rec.Category = 'Automation Account'
             $rec.Priority = 28
-            $rec.Text = "No interactive sign-in on record, but the non-interactive sign-in log shows active unattended use.$($ctx.NiEvidence)$patternNote Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed).$rcvNote$($hold030Verdict.Suffix)$dataBackupNote"
+            # cubic r2 (PR #167): this gate reads -not $hasTeamsClientUse030, which is false by
+            # DEFAULT when the Teams device report was not collected -- so the Tier-1 verdict
+            # card must carry the same unmeasured-axis caveat the flat branches (:624/:627)
+            # already print. Caveat, NOT demotion: PR #160's convention for this axis -- the
+            # primary evidence (the NI sign-in signature) is measured; the device report only
+            # corroborates. $rcvNote (the receive-only conversion option) rides on this rec,
+            # so the same append discloses it for that option too.
+            $rec.Text = "No interactive sign-in on record, but the non-interactive sign-in log shows active unattended use.$($ctx.NiEvidence)$patternNote Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed).$rcvNote$teamsClientCaveat030$($hold030Verdict.Suffix)$dataBackupNote"
             $rec.Savings    = $ctx.AnnualCost
             $rec.Confidence = if ($hold030Verdict.Demote) { 'Review' } elseif ($isServiceAccountByPattern) { 'High' } else { 'Medium' }
             $rec.Tier       = 1
@@ -244,8 +316,21 @@
             $rec.Confidence = if ($hold030Pattern.Demote) { 'Review' } else { 'Medium' }
             $rec.Tier       = 1
             $results.Add($rec)
-        } elseif ($ctx.EmailSend -gt 0 -or $ctx.EmailReceive -gt 0 -or $ctx.TeamsTotal -gt 0 -or $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0 -or
-                 $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or $hasHumanTeamsSignal) {
+        } elseif ($ctx.EmailSend -gt 0 -or $ctx.EmailReceive -gt 0 -or [int]$ctx.EmailRead -gt 0 -or $ctx.TeamsTotal -gt 0 -or $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0 -or
+                 $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or $hasHumanTeamsSignal -or $hasTeamsClientUse030) {
+            # BF-073: EmailRead is added on the same reasoning, and ONLY here. It is a separate
+            # field from EmailTotal's Send + Receive sum (UserContext.psm1:177 vs :178), so an
+            # account whose mailbox is demonstrably being opened -- but which neither sent nor
+            # received in the window -- fell through to the else branch's "genuinely never signed
+            # in" claim at Tier 1 / full AnnualCost / High. The receive-only shape gate above
+            # deliberately does NOT read it: that gate decides whether this is a delegate-served
+            # endpoint, and such a mailbox is read BY DESIGN, so a read there is evidence FOR the
+            # conversion rather than against it (a real reference-run account reads 1,972 of its
+            # 1,982 received messages and is a correct SHARED_MBX_CANDIDATE).
+            # BF-110: $hasTeamsClientUse030 is added for the same reason $hasHumanTeamsSignal
+            # was -- without it, an account whose only signal is a Teams client fell through to
+            # the final else branch, which asserts "genuinely never signed in" and books the
+            # full AnnualCost at Tier 1 / High against evidence of a live Teams session.
             # cubic P1: $hasHumanTeamsSignal is added because TeamsMeetingsOrganized is NOT
             # one of TeamsTotal's summands (UserContext.psm1) -- without it, an account whose
             # ONLY signal is an organized-but-unattended meeting fell through to the final
@@ -267,13 +352,41 @@
             # qualified purely on workload counters (the real-tenant sample this was caught
             # on: 9 emails sent, 248 received, Teams/OneDrive/SharePoint all 0) rendered a
             # literal empty "()" here instead of naming what was actually observed.
-            if ($ctx.EmailSend -gt 0 -or $ctx.EmailReceive -gt 0) { [void]$activityDetails.Add("email activity") }
+            if ($ctx.EmailSend -gt 0 -or $ctx.EmailReceive -gt 0) {
+                [void]$activityDetails.Add("email activity")
+            } elseif ([int]$ctx.EmailRead -gt 0) {
+                # BF-073: an account admitted by the read term alone has nothing to say in this
+                # list otherwise, and an empty list renders a literal "()" (the RC7 ordinal-17
+                # defect this list was rebuilt to fix). elseif, not a second entry: when mail was
+                # also sent or received, "email activity" already covers the reads.
+                [void]$activityDetails.Add("mailbox read activity")
+            }
             if ($ctx.TeamsTotal -gt 0) { [void]$activityDetails.Add("Teams activity") }
             if ($ctx.ODTotal -gt 0) { [void]$activityDetails.Add("OneDrive activity") }
             if ($ctx.SPTotal -gt 0) { [void]$activityDetails.Add("SharePoint activity") }
             if ($ctx.UsesDesktop) { [void]$activityDetails.Add("desktop app usage") }
             if ($ctx.UsesWeb) { [void]$activityDetails.Add("web app usage") }
             if ($ctx.UsesMobile) { [void]$activityDetails.Add("mobile app usage") }
+            # BF-110: name the Teams client too. Uses*/UsesDesktop above cover only the five
+            # Office apps, so an account admitted by the Teams-client term in this branch's own
+            # gate would otherwise render an activity list that never mentions why it is here.
+            # Sourced from the platform string when it has one (it names the actual platforms),
+            # falling back to the booleans -- 040:495's $staleChannels carries the same
+            # per-channel-source convention.
+            if ($hasTeamsClientUse030) {
+                $teamsClientDetail030 = if ($ctx.TeamsPlatStr -and $ctx.TeamsPlatStr -ne '') {
+                    "Teams client usage: $($ctx.TeamsPlatStr)"
+                } else {
+                    $tcPlats030 = [System.Collections.Generic.List[string]]::new()
+                    if ($ctx.TeamsUsesDesktop) { [void]$tcPlats030.Add('desktop') }
+                    if ($ctx.TeamsUsesWeb)     { [void]$tcPlats030.Add('web') }
+                    if ($ctx.TeamsUsesMobile)  { [void]$tcPlats030.Add('mobile') }
+                    # '/' not ', ' -- this string is itself spliced into the comma-joined
+                    # $activityStr below, so a nested comma would read as another finding.
+                    "Teams client usage: $($tcPlats030 -join '/')"
+                }
+                [void]$activityDetails.Add($teamsClientDetail030)
+            }
             # TeamsMeetingsOrganized isn't part of TeamsTotal (cubic P1) -- name it
             # explicitly, since it can be the ONLY activity signal an account has.
             if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$activityDetails.Add("organized Teams meetings") }
@@ -287,8 +400,10 @@
             # (UserContext.psm1's HasAnyActivity sums EmailTotal/TeamsTotal/ODTotal/SPTotal/
             # Uses*/TeamsUses*). $hasHumanTeamsSignal itself is true via TeamsCalls or
             # TeamsPrivateMsg only when TeamsTotal>0 (both are TeamsTotal summands), which
-            # also forces HasAnyActivity=true. The ONLY way to reach this branch with
-            # HasAnyActivity still false is TeamsMeetingsOrganized>0 alone (deliberately NOT
+            # also forces HasAnyActivity=true. The ways to reach this branch with
+            # HasAnyActivity still false are all signals HasAnyActivity structurally cannot see:
+            # BF-073's EmailRead (a separate field from EmailTotal's Send+Receive sum), BF-110's
+            # Teams platform STRING with no matching boolean, and TeamsMeetingsOrganized>0 alone (deliberately NOT
             # a TeamsTotal summand) -- and that is exactly the case the old
             # "-not HasAnyActivity" guard let through: $activityStr above would already be
             # naming "organized Teams meetings" as the detected activity, so "no M365
@@ -365,7 +480,10 @@
                     # literal would bind Math.Max(Int32,Int32) and truncate the decimal.
                     $rawNet = [math]::Round($ctx.AnnualCost - $mdoP1Annual, 2)
                     $netSavings = if ($rawNet -lt [decimal]0) { [decimal]0 } else { $rawNet }
-                    $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record -- currently in MDO policy scope. Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) so the MDO policy remains enforceable -- potential net savings $([char]0x20AC)$($netSavings.ToString('N2'))/yr. Path B: excluding this mailbox from MDO policy scope and removing the license -- potential savings $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr.$odConversionNote030"
+                    # BF-110 (cubic r1): the conversion offers carry the Teams-client caveat --
+                    # the shape they rest on asserts no other workload use, and acting on them
+                    # removes the licence and any Teams client with it.
+                    $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record -- currently in MDO policy scope. Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) so the MDO policy remains enforceable -- potential net savings $([char]0x20AC)$($netSavings.ToString('N2'))/yr. Path B: excluding this mailbox from MDO policy scope and removing the license -- potential savings $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr.$teamsClientCaveat030$odConversionNote030"
                     $rec.Savings    = $netSavings
                     $rec.Confidence = 'High'
                     # Tier 2: NETTED figure -- at Tier 1, OutputWriter's D5 rule would fall
@@ -375,7 +493,7 @@
                     # convention; 040's twin branch fixed the same way 2026-07-16).
                     $rec.Tier       = 2
                 } else {
-                    $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record. May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved). Potential annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2')).$odConversionNote030"
+                    $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record. May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved). Potential annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2')).$teamsClientCaveat030$odConversionNote030"
                     $rec.Savings    = $ctx.AnnualCost
                     $rec.Confidence = 'High'
                     # Tier 1: Savings == full AnnualCost, so the override is numerically neutral.
@@ -391,7 +509,10 @@
             # (RC1 house pattern: an unconfirmed premise is prose money, not booked money).
             $sharedMbxNote = ""
             if ($isReceiveOnlyShape -and -not $rcvArchiveBlocked -and -not $rcvOversize -and $ctx.AnnualCost -gt 0) {
-                $sharedMbxNote = " The receive-only profile (0 sent, $([int]$ctx.EmailReceive) received, no other workload activity) matches a mailbox used only to receive mail -- consider whether conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved) would keep the mail flowing and free the license (approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr)."
+                # BF-110 (cubic r1): "no other workload activity" is the exact claim the
+                # unmeasured Teams-client axis cannot support, so the prose conversion option
+                # carries the caveat too.
+                $sharedMbxNote = " The receive-only profile (0 sent, $([int]$ctx.EmailReceive) received, no other workload activity) matches a mailbox used only to receive mail -- consider whether conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved) would keep the mail flowing and free the license (approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr).$teamsClientCaveat030"
                 if ($ctx.MdoCoverageNonBuiltIn -and $mdoP1Annual -gt 0) {
                     $rawNet = [math]::Round($ctx.AnnualCost - $mdoP1Annual, 2)
                     $netProse = if ($rawNet -lt [decimal]0) { [decimal]0 } else { $rawNet }
@@ -498,12 +619,19 @@
             # Single source of truth shared with 040-Dormant/050-NoActivity.
             $hold030 = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
 
+            # BF-110 (cubic r1): this branch is reached ONLY when every activity term is false,
+            # $hasTeamsClientUse030 among them, and it books the full AnnualCost at Tier 1 on
+            # the strongest claim this file makes. When the Teams device report never loaded,
+            # that "no client activity either" half of the premise was never measured -- say so.
+            # Empty for an identity-only or otherwise Teams-less seat by construction of the
+            # caveat's own entitlement gate, so the $activityLine that names no Teams service
+            # is never contradicted.
             $rec = [Recommendation]::new()
             if ($ctx.AnnualCost -gt 0) {
-                $rec.Text = "$activityLine$signInQualifier$policyWarning$($hold030.Suffix)$dataBackupNote"
+                $rec.Text = "$activityLine$signInQualifier$policyWarning$teamsClientCaveat030$($hold030.Suffix)$dataBackupNote"
                 $rec.Savings = $ctx.AnnualCost
             } else {
-                $rec.Text = "$activityLine$signInQualifier No financial impact -- cleanup candidate.$($hold030.Suffix)$dataBackupNote"
+                $rec.Text = "$activityLine$signInQualifier No financial impact -- cleanup candidate.$teamsClientCaveat030$($hold030.Suffix)$dataBackupNote"
                 $rec.Savings = 0
             }
             $rec.Confidence = if ($hold030.Demote) { 'Review' } else { $_signInConfidence }

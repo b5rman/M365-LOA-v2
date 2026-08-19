@@ -103,7 +103,16 @@
         }
         $hasIndependentSpCoverage = $independentSpSkus.Count -gt 0
         $spCountsAsBundled = ($ctx.SPTotal -gt 0) -and -not $hasIndependentSpCoverage
-        $bundledActive = ($ctx.EmailTotal -gt 0) -or $ctx.UsesWeb -or ($ctx.ODTotal -gt 0) -or $spCountsAsBundled
+        # BF-073: EmailRead is a separate UserContext field, not one of EmailTotal's summands
+        # (UserContext.psm1:177 vs :178), so a mailbox that is being READ but neither sends nor
+        # receives read as completely idle here. The -not $bundledActive branch below states in
+        # so many words that there is "no use of the bundled Exchange Online Kiosk mailbox" and
+        # books the licence at Tier 1 -- a read falsifies exactly that sentence. No new branch
+        # and no new wording is needed (and none is safe: OutputWriter treats a Tier-1 Savings of
+        # 0 as unset and falls back to full AnnualCost): the term routes the account into the
+        # existing else, which is already Tier 2 / Savings 0 / Review and already says the
+        # bundled mailbox shows activity.
+        $bundledActive = ($ctx.EmailTotal -gt 0) -or ([int]$ctx.EmailRead -gt 0) -or $ctx.UsesWeb -or ($ctx.ODTotal -gt 0) -or $spCountsAsBundled
 
         # Disclosure appended to the reclaim branch when SharePoint activity exists but is
         # attributable to a co-held, independently SharePoint-providing SKU instead of this

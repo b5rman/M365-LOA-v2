@@ -606,3 +606,56 @@ Describe 'BF-046 -- run-level scenario-error rollup (orchestrator wiring, source
         $script:orchestratorSource.Substring([math]::Max(0, $abortIdx - 200), 400) | Should -Not -Match 'scenarioErrorTotal'
     }
 }
+
+# ============================================================
+# cubic PR #167 round 1 -- the DECLINED finding, recorded as an executable claim.
+#
+# The review reported that `$caLoaded080` defaults to $true "because CaDataLoaded is not a
+# TenantContext field", and concluded the CA-unverified disclosure could never fire. That is
+# measurably wrong: the orchestrator sets CaDataLoaded inside the $TenantContext hashtable
+# from EntraData.CaDataLoaded, and SIX scenarios already read it through the same
+# ContainsKey idiom. The finding was declined on that basis, so the basis is pinned here --
+# if the key were ever dropped from the orchestrator, six scenarios would silently start
+# reading a failed CA fetch as a measured "no CA policies", and this test is what says so.
+# ============================================================
+Describe 'cubic PR #167 r1 -- CaDataLoaded really is a TenantContext key (the declined finding)' {
+    It 'The orchestrator publishes CaDataLoaded on TenantContext, sourced from EntraData' {
+        $script:orchestratorSource | Should -Match 'CaDataLoaded\s*=\s*if\s*\(\$EntraData\.CaDataLoaded\)'
+    }
+
+    It 'It is set INSIDE the $TenantContext hashtable, not on some other object' {
+        # A bare -Match would pass even if the assignment had drifted out of the hashtable
+        # into an unrelated scope, which is exactly the shape the review believed it had.
+        $src = $script:orchestratorSource
+        $openIdx = $src.IndexOf('$TenantContext = @{')
+        $openIdx | Should -BeGreaterThan -1 -Because 'non-vacuity: the hashtable literal must be found'
+        # The construction ends at the first line that is a closing brace in column 1.
+        # "`n}" is a substring of both CRLF and LF files; the old "`r`n}" only matched CRLF
+        # checkouts (cubic r2, PR #167).
+        $closeIdx = $src.IndexOf("`n}", $openIdx)
+        $closeIdx | Should -BeGreaterThan $openIdx
+        $caIdx = $src.IndexOf('CaDataLoaded     = if ($EntraData.CaDataLoaded)', $openIdx)
+        $caIdx | Should -BeGreaterThan $openIdx
+        $caIdx | Should -BeLessThan $closeIdx -Because 'the key must sit inside the TenantContext literal'
+        # Non-vacuity: a key known to be inside the same literal is bounded the same way.
+        $refIdx = $src.IndexOf('ComplianceData       = $ComplianceData', $openIdx)
+        $refIdx | Should -BeGreaterThan $openIdx
+        $refIdx | Should -BeLessThan $closeIdx
+    }
+
+    It 'EntraCollection publishes the flag the orchestrator reads' {
+        $script:entraCollectionSource | Should -Match 'CaDataLoaded\s+=\s+\$caDataLoaded'
+    }
+
+    It 'Every consumer reads it through the same ContainsKey-guarded idiom' {
+        # 050 and 080 (this PR) plus the four that predate it. The guard matters: a scenario
+        # unit test builds its own tenant hashtable, and a bare property read on a fixture
+        # without the key would throw under StrictMode rather than defaulting.
+        $root = Split-Path -Parent $PSScriptRoot
+        foreach ($f in @('050-NoActivity.ps1','080-FrontlinePipeline.ps1','200-EntraP2Downgrade.ps1',
+                         '255-E3ToE1Downgrade.ps1','256-ExoOnlyDowngrade.ps1','260-BizPremiumSecurityWaste.ps1')) {
+            $src = Get-Content (Join-Path $root "scenarios\$f") -Raw
+            $src | Should -Match "ContainsKey\('CaDataLoaded'\)" -Because "$f must guard the read"
+        }
+    }
+}

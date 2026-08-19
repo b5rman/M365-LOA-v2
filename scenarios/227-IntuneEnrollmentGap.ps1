@@ -89,6 +89,35 @@
         # remediation is to unenroll the device (or block enrollment), not to
         # purchase an Intune license for someone the customer didn't license.
         $rec.ComplianceCost = if ($ctx.IsLicensed) { $intuneUserAnnual } else { 0 }
+        # BF-070, the same class as 110-ComplianceGaps' own guard and copied from it
+        # (110:215-220): when another scenario has already claimed this seat for FULL licence
+        # removal, the seat will be unlicensed once that reclaim happens -- and the B1 line
+        # directly above is this file's own settled position that buying an Intune licence for
+        # a licence-less account is not a realistic remediation. Pricing it here therefore
+        # contradicts the same report's reclaim advice on the same row (EUR 82.80/yr of
+        # 'assign an Intune user license' beside 030/040/050 saying to reclaim the seat).
+        #
+        # The FINDING stays: the enrolled devices are a real fact today and the customer may
+        # well decide not to reclaim. Only the euro figure goes, and the disclosure is
+        # APPENDED rather than a text rewrite -- 110's own rewrite had to be narrowed after it
+        # produced a malformed sentence on one of its tags. That constraint is far easier
+        # here: this scenario emits exactly one rec, one tag and one category, and the only
+        # variable part of its text is whether the device-licence figure is quoted, so a
+        # single sentence fits every shape it can produce. It also points at 'removing the
+        # enrollment', which the card's own text already offers as an option.
+        #
+        # Savings-aware via Test-AnyFullRemovalClaimed, so a 050 RIGHT-SIZE NO_ACTIVITY (which
+        # stamps Metadata.NoActRightsizeSave) is deliberately NOT a claim: that seat keeps a
+        # cheaper licence and its devices stay enrolled, so the entitlement is still owed.
+        # Gated on IsLicensed so this and B1 above can never both touch the rec.
+        # Test-DisabledForRemoval is deliberately NOT used: :19 already early-returns on a
+        # disabled account, which is strictly stronger, so the guard could never fire.
+        # Capitalised after the preceding period so both dashboards split it onto its own
+        # bullet.
+        if ($ctx.IsLicensed -and (Test-AnyFullRemovalClaimed $priorResults)) {
+            $rec.ComplianceCost = 0
+            $rec.Text += " This account is also flagged for license removal elsewhere in this assessment, so no compliance cost is booked here -- if the license is reclaimed, removing the enrollment is more realistic than purchasing an Intune entitlement for an unlicensed account."
+        }
         $rec.Confidence = 'High'
         $rec.Tier       = 3
         $rec.Priority   = 227

@@ -195,7 +195,12 @@
         }
 
         # -- GUARD 1: Archive mailbox -> F3 Kiosk has zero archive rights --
-        if ($ctx.HasArchiveMailbox) {
+        # BF-062: the two-field house check (canonical spelling at 255:51, live at nine other
+        # sites incl. 030/040/050/130/170/190/205/256). HasArchiveMailbox is derived from the
+        # Graph MailboxUsage string while ArchiveStatus is the independent EXO-sourced field --
+        # they populate independently, and this file has no downstream catch: its EXO hedges
+        # fire only when EXO was NOT verified, which is exactly when ArchiveStatus is empty.
+        if ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active') {
             $mbDisp = if ($null -ne $ctx.MailboxSizeMB) { "$($ctx.MailboxSizeMB) MB primary" } else { "unknown primary size" }
             # Check for rescue target (E1/Business Basic -- both support a 50 GB archive;
             # the PRIMARY mailbox differs since Microsoft's summer 2026 packaging update:
@@ -259,17 +264,96 @@
                 # no AAD_PREMIUM, so this gate correctly skips the CA leg for the O365 family, while
                 # M365 E3/E5 and SPB (which do bundle it) still net. Priced via the shared
                 # Get-ComplianceNettingAddon helper (self-review 2026-07-10).
-                $rescueSuiteIncludes = @($tenant.SkuData.SuiteIncludes[$userPremiumSku])
+                # BF-102 / BF-119: HELD-SPELLING FIRST, CANONICAL FAMILY AS FALLBACK. The read
+                # above was held-spelling-only, while the gate that admits a SKU to this scenario
+                # (Test-IsPremiumSuite, :75) alias-resolves -- so a spelling with no suiteIncludes
+                # row of its own reached here, produced an EMPTY list, and BOTH netting legs read
+                # false on a suite that genuinely bundles Entra P1 and MDO P1. Measured against the
+                # real catalogue: nine premium-suite spellings have no row, and one of them,
+                # Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing, is PRICED (53.25) --
+                # so it reaches the money. For an archive-bearing holder under 45 GB in CA + MDO
+                # scope that was EUR 534.60/yr booked instead of EUR 436.92/yr: EUR 97.68/yr/user
+                # of overstatement. This is PR #153's rule (d) on the money path -- unknown
+                # capabilities must never read as "bundles nothing", which skips netting and
+                # overstates, the worse direction. Held-first (never canonicalise first) keeps the
+                # per-spelling truth where a row exists: M365EDU_A3_* alias to SPE_E3 while
+                # carrying AAD_PREMIUM WITHOUT ATP_ENTERPRISE. Idiom copied back from
+                # 255-E3ToE1Downgrade:270-276, which cites THIS branch as its own precedent.
+                $rescueSuiteMap = if ($tenant.SkuData -and $tenant.SkuData.SuiteIncludes) { $tenant.SkuData.SuiteIncludes } else { $null }
+                $rescueFamily = if ($rescueSuiteMap) { Resolve-SkuCanonicalBase -Sku $userPremiumSku -SkuData $tenant.SkuData } else { $userPremiumSku }
+                $rescueSuiteIncludes = @(
+                    if ($rescueSuiteMap -and $rescueSuiteMap.ContainsKey($userPremiumSku)) {
+                        $rescueSuiteMap[$userPremiumSku]
+                    } elseif ($rescueSuiteMap) {
+                        if ($rescueFamily -ne $userPremiumSku -and $rescueSuiteMap.ContainsKey($rescueFamily)) { $rescueSuiteMap[$rescueFamily] }
+                    }
+                )
+                # BF-102 / BF-119 (cubic r1, P1): the held-then-canonical read above still has a
+                # residual -- when NEITHER spelling has a row, it produces an empty list, and an
+                # empty list is indistinguishable from a suite that genuinely bundles nothing.
+                # Both netting legs then read false and the GROSS delta is booked, which is the
+                # overstating direction and precisely the failure mode the fallback was added to
+                # close. Carrying the unknown explicitly is 256-ExoOnlyDowngrade's $suiteBundleKnown
+                # idiom (256:292/:723/:743, PR #164): a priced suite whose bundle detail cannot be
+                # established routes to the Review / Savings 0 arm and says why, rather than
+                # quoting a figure that silently assumes no add-on has to be replaced.
+                #
+                # No live blast radius, stated as a measurement rather than a hope: all nine
+                # premium-suite spellings with no row of their own resolve through the canonical
+                # fallback today, so nothing in the real catalogue reaches this state. It is a
+                # structural guard for the spelling that has not shipped yet, and it is pinned by
+                # a synthetic-catalogue test because the real one cannot reach it.
+                $rescueBundleKnown = [bool]($rescueSuiteMap -and
+                                            ($rescueSuiteMap.ContainsKey($userPremiumSku) -or $rescueSuiteMap.ContainsKey($rescueFamily)))
+                # BF-102 (a), MDO half: ctx.MdoCoverageNonBuiltIn is EXO-sourced and reads false
+                # for EVERY user when the MDO POLICY collection failed -- a DIFFERENT signal from
+                # Test-ExoDataVerified, which only answers whether mailbox data loaded. EXO can
+                # connect, the mailbox sweep can populate (so the unverified-EXO zeroing below
+                # never fires), and the policy fetch still fail, leaving the MDO leg silently
+                # un-netted: EUR 20.76/yr/user overstated. Owner decision (Bruno, 2026-08-17,
+                # 256:501-543 is the reference): net it as a PRECAUTION and state the basis --
+                # do not route the card to Savings 0. Default $true keeps every existing run and
+                # fixture byte-identical (020:195's back-compat gate).
+                $mdoChecked080 = if ($tenant -and $tenant.ContainsKey('MdoCoverageChecked')) { [bool]$tenant.MdoCoverageChecked } else { $true }
+                $rescueBundlesMdo = [bool]($rescueSuiteIncludes -contains 'ATP_ENTERPRISE')
                 $rescueCaInScope  = [bool]($ctx.CaPolicies -and $ctx.CaPolicies -ne '' -and ($rescueSuiteIncludes -contains 'AAD_PREMIUM'))
-                $rescueMdoInScope = [bool]($ctx.MdoCoverageNonBuiltIn -and ($rescueSuiteIncludes -contains 'ATP_ENTERPRISE'))
+                $rescueMdoInScope = [bool]($rescueBundlesMdo -and ($ctx.MdoCoverageNonBuiltIn -or -not $mdoChecked080))
                 $rescueNetting = Get-ComplianceNettingAddon -AddCaLeg $rescueCaInScope -AddMdoLeg $rescueMdoInScope
                 [decimal]$compAddon = $rescueNetting.MonthlyAddon
+                # Derived from the amount ACTUALLY netted, never from the branch alone (256's
+                # rule): an unpriced ATP_ENTERPRISE row would add nothing, and narrating a
+                # precaution that moved no money is the same class of false statement.
+                $mdoPrecaution080 = $rescueMdoInScope -and (-not $ctx.MdoCoverageNonBuiltIn) -and
+                                    ((Get-SkuMonthlyPrice 'ATP_ENTERPRISE') -gt 0)
+                # BF-102 (a), CA half: a failed Entra CA fetch empties ctx.CaPolicies for EVERY
+                # user, so the CA leg skips and the note it would have produced never renders --
+                # the $compAddon -gt 0 guard is exactly what makes the failure invisible. This
+                # follows the ENTRA-FETCH convention and NOT the EXO one: HEDGE IN TEXT, KEEP THE
+                # MONEY (200-EntraP2Downgrade states it, 260's BF-038 is the reference
+                # implementation, 255:345 and 256:509 carry this verbatim sentence). A failed CA
+                # fetch is a one-run hiccup on a signal re-checked every run, not a structurally
+                # unverifiable premise -- routing to Savings 0 here would contradict 255/256/260.
+                # Deliberately OUTSIDE the $compAddon guard: the whole point is that the netting
+                # did not happen. Capitalised, like every sibling: both dashboards split prose
+                # into bullets on (?<=[.!?])\s+(?=[A-Z0-9]).
+                $caLoaded080 = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
+                $caUnknownNote080 = if (($rescueSuiteIncludes -contains 'AAD_PREMIUM') -and -not $caLoaded080) {
+                    " Conditional Access policies could not be collected this run, so CA dependency could not be checked."
+                } else { "" }
+                $mdoBasisNote080 = if ($mdoPrecaution080) {
+                    " Defender for Office 365 policy coverage could not be evaluated this run, so the MDO P1 replacement cost has been netted out as a precaution rather than on confirmed coverage."
+                } else { "" }
                 $complianceNote = ""
                 $netSave = [math]::Round(($currentPrice - $rescuePrice - $compAddon) * 12, 2)
                 if ($compAddon -gt 0) {
                     $complianceNote = " Note: compliance add-ons ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) factored in for CA/MDO policy coverage."
                 }
-                if ($netSave -gt 0) {
+                $complianceNote += "$mdoBasisNote080$caUnknownNote080"
+                # $rescueBundleKnown joins the confident arm's gate rather than zeroing after the
+                # fact: the else arm already IS the "review this, no figure" shape, so an unknown
+                # bundle reuses one code path for one meaning (256:723's rule) instead of a
+                # confident text promising a saving the rec then does not book.
+                if ($netSave -gt 0 -and $rescueBundleKnown) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
                     # Code-review follow-up (cubic, PR #142): downstream same-seat defers
@@ -291,8 +375,20 @@
                     # add-ons at EUR 0.00/mo would be misleading.
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
-                    if ($compAddon -gt 0) {
-                        $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable. Downgrading to $rescueTarget would also require compliance add-ons ($([char]0x20AC)$($compAddon.ToString('N2'))/mo for CA/MDO coverage), negating the cost benefit."
+                    if (-not $rescueBundleKnown) {
+                        # Checked FIRST: with no bundle detail, $compAddon is 0 because no leg
+                        # could fire, so the pricing-blame text below would name the wrong cause
+                        # entirely -- the price is fine, the catalogue entry is what is missing.
+                        # Cause-neutral wording ("the licensing data available to this audit"),
+                        # copied from 256:743-745, since a spelling being absent from the
+                        # catalogue is the observable fact whatever the reason for it.
+                        $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable, and $rescueTarget would otherwise be the rescue target. The licensing data available to this audit holds no bundle detail for this licence edition, so any identity or security add-ons it includes could not be netted out and no savings figure is stated here."
+                    } elseif ($compAddon -gt 0) {
+                        # BF-102: the same basis/disclosure sentences belong here -- this arm
+                        # blames the compliance add-ons for negating the benefit, so it must say
+                        # when one of them was netted as a precaution rather than on measured
+                        # coverage, or when CA could not be checked at all.
+                        $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable. Downgrading to $rescueTarget would also require compliance add-ons ($([char]0x20AC)$($compAddon.ToString('N2'))/mo for CA/MDO coverage), negating the cost benefit.$mdoBasisNote080$caUnknownNote080"
                     } else {
                         $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable. A downgrade to $rescueTarget shows no cost benefit at current pricing data -- verify the current SKU's price before acting."
                     }
@@ -422,7 +518,13 @@
         $targetPrice = Get-SkuMonthlyPrice $targetSku
         # Check if F1 suffices (no mailbox, no OneDrive needed)
         $isF1Target = $false
-        if ($ctx.EmailTotal -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 5 -and $ctx.Email -and $ctx.OneDrive) {
+        # BF-063: EmailRead joins the zero-email test. EmailTotal is Send + Receive only
+        # (UserContext.psm1:178) and EmailRead is a separate field (:177), so a mailbox somebody
+        # is demonstrably OPENING passed this gate as "no mailbox needed" -- and the F1 target is
+        # calendar-only, i.e. acting on the card takes the mailbox away from a person reading it.
+        # Unlike 265 (whose only target is F1, so it returns null outright), a read here simply
+        # falls back to F3, which does carry a mailbox.
+        if ($ctx.EmailTotal -eq 0 -and [int]$ctx.EmailRead -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 5 -and $ctx.Email -and $ctx.OneDrive) {
             $targetSku = $f1TargetSku
             $targetPrice = Get-SkuMonthlyPrice $targetSku
             $isF1Target = $true
