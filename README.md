@@ -617,7 +617,18 @@ App registration\
 
 ## Version
 
-Current: **v0.9.131**
+Current: **v0.9.132**
+
+### v0.9.132 -- The zero-activity review nets Defender for Office 365 for every edition that bundles it
+
+- When Defender for Office 365 policy coverage could not be collected, the zero-activity
+  right-size card nets the MDO P1 replacement cost as a precaution only for licences that
+  actually bundle it. That entitlement read now also recognises editions whose own spelling
+  has no catalogue row (EEA, no-Teams and HUB variants) by consulting the canonical edition --
+  and only then, so a service plan an administrator has switched off is never re-admitted.
+  Before this, such a holder's figure was overstated by the full MDO P1 replacement cost on
+  every run where the policy fetch failed.
+- **Test coverage**: 4,583 -> 4,587 Pester tests.
 
 ### v0.9.131 -- Copilot assessments: the right prerequisite for Copilot Business, and no EUR 0.00 cards
 

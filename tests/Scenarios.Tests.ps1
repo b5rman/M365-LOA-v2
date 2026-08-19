@@ -42864,3 +42864,97 @@ Describe 'BF-127/128/129 -- 100: unpriced picks render Review/0, Copilot Busines
         }
     }
 }
+
+Describe 'cubic PR #167 r2 (follow-up) -- 050 precautionary MDO entitlement gate reads held-OR-canonical' {
+    BeforeAll {
+        $script:r2s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        # LOCAL fixture by design (a helper parked in a sibling Describe's BeforeAll is
+        # invisible under -FullNameFilter, which is how the mutation harness runs this).
+        function script:New-R2E1RightSizeCtx {
+            param([string]$Sku)
+            # 050's E1 right-size path: zero workload activity, recent sign-in. CaPolicies is
+            # set explicitly -- the class default is $null and 050 tests it against '', so an
+            # unset fixture silently runs the in-CA-scope arm.
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
+            $ctx.LastSignIn = '2025-03-01'; $ctx.DaysSinceSignIn = 5
+            $ctx.SkuList = @($Sku)
+            $ctx.AnnualCost = 639.00; $ctx.MonthlyCost = [math]::Round(639.00 / 12, 2)
+            $ctx.MailboxSizeMB = 500
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.CaPolicies = ''
+            return $ctx
+        }
+    }
+
+    Context '050 -- the precautionary MDO entitlement gate reads held-OR-canonical' {
+        It 'THE MONEY: an alias spelling with no bundle row of its own still nets the MDO replacement' {
+            # The no-Teams E5 without Audio Conferencing spelling has no suiteIncludes row, so
+            # UserContext expands NOTHING for it and EffectiveSkuSet cannot carry
+            # ATP_ENTERPRISE -- the held-only gate read "this user has no MDO" for a suite that
+            # bundles it, skipped the precaution and overstated the saving.
+            $ctx = New-R2E1RightSizeCtx -Sku 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
+            $ctx.EffectiveSkuSet.Contains('ATP_ENTERPRISE') | Should -BeFalse -Because 'non-vacuity: the held-spelling read must genuinely miss it'
+            $base = @(@(Invoke-Scenarios -Scenarios @($script:r2s050) -Context $ctx -TenantContext (New-TestTenantContext)) |
+                Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+            $base | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the fixture must reach the right-size path'
+            $mdoTenant = New-TestTenantContext; $mdoTenant.MdoCoverageChecked = $false
+            $rec = @(@(Invoke-Scenarios -Scenarios @($script:r2s050) -Context $ctx -TenantContext $mdoTenant) |
+                Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+            $mdo = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
+            $mdo | Should -BeGreaterThan 0 -Because 'non-vacuity: an unpriced row would net nothing'
+            $rec.Savings | Should -Be ([math]::Round($base.Savings - ($mdo * 12), 2))
+            $rec.Text | Should -Match 'netted out as a precaution rather than on confirmed coverage'
+        }
+
+        It 'NON-VACUITY CONTROL: an alias whose canonical does NOT bundle MDO nets nothing' {
+            # The no-Teams E1 bundle spelling resolves to STANDARDPACK, which carries no
+            # ATP_ENTERPRISE -- so the widened read must stay silent here. Without this a fix
+            # that simply always netted would pass the test above.
+            $ctx = New-R2E1RightSizeCtx -Sku 'Office_365_w/o_Teams_Bundle_E1'
+            $base = @(@(Invoke-Scenarios -Scenarios @($script:r2s050) -Context $ctx -TenantContext (New-TestTenantContext)) |
+                Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+            $base | Should -Not -BeNullOrEmpty
+            $mdoTenant = New-TestTenantContext; $mdoTenant.MdoCoverageChecked = $false
+            $rec = @(@(Invoke-Scenarios -Scenarios @($script:r2s050) -Context $ctx -TenantContext $mdoTenant) |
+                Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+            $rec.Savings | Should -Be $base.Savings
+            $rec.Text | Should -Not -Match 'netted out as a precaution'
+        }
+
+        It 'HELD-FIRST: a spelling whose OWN row lacks MDO is not netted from its canonical family' {
+            # PR #153 rule (d) in its purest form, and a real catalogue case rather than a
+            # hypothetical: M365EDU_A3_FACULTY aliases to SPE_E3, whose row DOES carry
+            # ATP_ENTERPRISE, while its own row does NOT. A fallback that consulted the family
+            # for a spelling that has its own row would net an add-on this suite never bundled
+            # and understate the saving -- so the canonical row is read ONLY where the held
+            # spelling is silent.
+            $ctx = New-R2E1RightSizeCtx -Sku 'M365EDU_A3_FACULTY'
+            $base = @(@(Invoke-Scenarios -Scenarios @($script:r2s050) -Context $ctx -TenantContext (New-TestTenantContext)) |
+                Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+            $base | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the fixture must reach the right-size path'
+            $mdoTenant = New-TestTenantContext; $mdoTenant.MdoCoverageChecked = $false
+            $rec = @(@(Invoke-Scenarios -Scenarios @($script:r2s050) -Context $ctx -TenantContext $mdoTenant) |
+                Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+            $rec.Savings | Should -Be $base.Savings
+            $rec.Text | Should -Not -Match 'netted out as a precaution'
+        }
+
+        It 'A spelling WITH its own row is still read from EffectiveSkuSet, so a disabled plan is respected' {
+            # The canonical row is consulted only when the held spelling has none. SPE_E3 has
+            # its own row bundling ATP_ENTERPRISE, and production subtracts disabled service
+            # plans when it expands it -- so an empty EffectiveSkuSet here is the shape of an
+            # admin who switched MDO off, and re-adding it from the catalogue would overrule
+            # a real tenant setting.
+            $ctx = New-R2E1RightSizeCtx -Sku 'SPE_E3'
+            $base = @(@(Invoke-Scenarios -Scenarios @($script:r2s050) -Context $ctx -TenantContext (New-TestTenantContext)) |
+                Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+            $base | Should -Not -BeNullOrEmpty
+            $mdoTenant = New-TestTenantContext; $mdoTenant.MdoCoverageChecked = $false
+            $rec = @(@(Invoke-Scenarios -Scenarios @($script:r2s050) -Context $ctx -TenantContext $mdoTenant) |
+                Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+            $rec.Savings | Should -Be $base.Savings
+            $rec.Text | Should -Not -Match 'netted out as a precaution'
+        }
+    }
+}
