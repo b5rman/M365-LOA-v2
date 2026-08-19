@@ -153,15 +153,16 @@ toward an MDO policy count. MDO coverage strings are joined with `"; "` -- a bar
 - No ALL-CAPS tag prefix at the start of `Text`; `--` (double dash) as the in-sentence
   separator; ASCII ONLY inside `.ps1` / `.psm1` strings (an em-dash or curly quote breaks
   PowerShell 5.1 parsing of the post-processors).
-- Any euro figure quoted in the text must equal what `rec.Savings` books -- UNLESS the card
-  explicitly marks that figure as not claimed or conditional. Two sanctioned forms: (i) the
-  ZERO-AND-DEMOTE convention (195 BIZ_PREMIUM_INVERSION, 232 ENTRA_BUNDLE, 210
-  REDUNDANT_ARCHIVE): the original text with its figure is kept, `Savings` is zeroed,
-  Confidence drops to Review, and an appended sentence says no saving is claimed here because
-  another card already covers the seat; (ii) conditional prose ("a confirmed downgrade would
-  reduce spend by EUR N/yr", "would free approximately EUR X/yr if ...") on a Review /
-  Savings=0 card. What IS a finding: a Review / Savings=0 card that presents a figure in the
-  booking voice with no such qualifier, or a qualifier that contradicts the booked amount.
+- Any euro figure quoted in the text must equal what `rec.Savings` books. On a Review /
+  Savings=0 card the magnitude may (and usually should) stay visible, but ONLY as conditional
+  prose -- "would otherwise save about EUR X/yr", "a confirmed downgrade would reduce spend by
+  EUR N/yr" -- never in the booking voice ("Potential annual savings: EUR X") that the same
+  scenario uses when it DOES book. The zero-and-demote forks (Savings zeroed, Confidence to
+  Review, a disclosure naming the other card) follow this: 195 FRANKENSTEIN_BUNDLE and 210
+  REDUNDANT_ARCHIVE render conditional prose; 195 BIZ_PREMIUM_INVERSION and 232 ENTRA_BUNDLE
+  still render the booking voice and are GRANDFATHERED pending BF-130 -- do not flag those two
+  again, do flag any NEW zero fork that copies them. Two independent reviewers read the old
+  form as a contradiction on 2026-08-19; that is why the rule is stated this strictly.
 - Sentences are split into bullets on `(?<=[.!?])\s+(?=[A-Z0-9])` by both dashboards:
   a new sentence must start with a capital, and a disclosure appended to text that ends
   unpunctuated needs its own leading period.
@@ -295,9 +296,9 @@ Population, consequence, idiom, test -- in four sentences.
   between the copies, not their existence.
 - Presence-based defers that look like they "should be savings-aware" are often correct
   (class (c) above, and the `NO_ACTIVITY` hatch semantics) -- check the class first.
-- The ZERO-AND-DEMOTE convention (section 2): a card whose text still shows its original
-  figure while `Savings` is 0 and a disclosure says the amount is claimed by another card is
-  the sanctioned form, not a figure/Savings mismatch.
+- The two GRANDFATHERED zero-and-demote cards (195 BIZ_PREMIUM_INVERSION, 232 ENTRA_BUNDLE)
+  that still show the booking-voice figure at Savings=0 -- tracked as BF-130; every newer zero
+  fork renders conditional prose (section 2) and a new one that does not IS a finding.
 - `Test-DisabledForRemoval` on right-sizers is presence-based on purpose (`010` only fires
   on disabled accounts).
 - Scenario files are long by house style; "function too long" is not a finding.
