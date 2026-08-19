@@ -2,8 +2,8 @@
 
 This file briefs code reviewers (human or automated) on what matters in this repository.
 It is the review-time companion to the developer notes that are not tracked in git.
-Prefer findings in sections 1-3; section 6 lists patterns that are deliberate and should
-NOT be raised.
+Prefer findings in sections 1-4 (1-2 carry the most weight); section 6 lists patterns
+that are deliberate and should NOT be raised.
 
 ## 0. What this code is
 
@@ -25,17 +25,17 @@ customer's savings. Most real defects in this repository's history are of that c
 
 ### 1.1 Double-claim classes (each has its own idiom; do not mix them)
 
-- **Same SEAT** -- two scenarios propose mutually exclusive replacements for one user's
+- **(a) Same SEAT** -- two scenarios propose mutually exclusive replacements for one user's
   licence. Idiom: a SAVINGS-AWARE defer --
   `$priorResults.ContainsKey('TAG') -and (@($priorResults['TAG'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)`.
   A blocked or hedged prior (Savings=0) is NOT a claim and must leave the alternative live.
-- **Same SKU** -- a later scenario books euros an earlier one already claimed on that
+- **(b) Same SKU** -- a later scenario books euros an earlier one already claimed on that
   exact licence. Idiom: the producer stamps `Metadata.FlaggedSkus = [string[]]@($sku)`;
   the consumer calls `Test-SkuClaimedByPrior` (or `Get-PriorClaimedSkus`). Flag any
   re-inlined copy of that loop. A scenario that prices only the FIRST qualifying SKU a user
   holds MUST stamp `FlaggedSkus`, otherwise a tag-keyed guard drops an unrelated seat's
   finding.
-- **Contradictory ADVICE** -- no double-count, but one card tells the reader to do
+- **(c) Contradictory ADVICE** -- no double-count, but one card tells the reader to do
   something incompatible with another card on the same seat (buy an add-on for a licence
   being reclaimed, run daily work from a disabled account). Here the correct predicate is
   whatever makes the advice void, which is often PRESENCE-based, not savings-aware.
@@ -47,7 +47,9 @@ Review question: "which class is this, and does the predicate match the class?"
 If the prior tag a guard keys on is Savings=0 by construction (e.g. `FRONTLINE_BLOCKED`,
 `E5_CONSOLIDATION`), a savings-aware defer on it is a permanent no-op. Flag it. Flag too
 any new test that claims to pin such a guard while a with-vs-without run would give
-identical pass counts.
+identical pass counts. The converse is NOT a finding: an existing PRESENCE-based
+`ContainsKey` defer on such a tag may be the correct class-(c) form (see 1.1 and section
+6) -- ask which class it is before proposing savings-awareness.
 
 ### 1.3 The Tier-1 trap
 
