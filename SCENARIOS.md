@@ -1,6 +1,6 @@
 # Optimization Checks
 
-156 checks across 66 scenario files, plus tenant-level findings and compliance cost tracking
+156 checks across 66 scenario files (including two tenant-level findings), plus compliance cost tracking
 
 This is the full catalogue of checks the assessment runs, grouped by area: one row per distinct
 finding a customer can see on an assessment card. The README's [What It Does](README.md#what-it-does)

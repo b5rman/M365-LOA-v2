@@ -72,7 +72,7 @@ by UPN and generates per-user assessments.
 
 ### Optimization Checks
 
-156 checks across 66 scenario files, plus tenant-level findings and compliance cost tracking -- the full catalogue, check by check, is in [SCENARIOS.md](SCENARIOS.md).
+156 checks across 66 scenario files (including two tenant-level findings), plus compliance cost tracking -- the full catalogue, check by check, is in [SCENARIOS.md](SCENARIOS.md).
 
 | Area | Checks |
 |---|---|
