@@ -81,6 +81,18 @@
             }
         }
 
+        # BF-130: the 200 ENTRA_P2_DOWNGRADE claim is read BEFORE Check 2 builds its text so
+        # the savings figure is rendered in the booking voice only when it is booked. The
+        # post-hoc loop below still zeroes/demotes and appends the disclosure; this flag only
+        # decides the VOICE of the figure ("Potential savings:" vs "would otherwise save
+        # about"), the same switch PR #168 applied to 195's FRANKENSTEIN_BUNDLE and 210's
+        # REDUNDANT_ARCHIVE -- a booked-sounding amount one sentence before "no savings are
+        # counted here" read as a contradiction to both reviewers.
+        $p2DowngradeClaimed232 = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('ENTRA_P2_DOWNGRADE') -Sku 'AAD_PREMIUM_P2'
+        $entraFigureSentence232 = { param([decimal]$annual)
+            if ($p2DowngradeClaimed232) { " Consolidating would otherwise save about $([char]0x20AC)$($annual.ToString('N2'))/yr." }
+            else { " Potential savings: $([char]0x20AC)$($annual.ToString('N2'))/yr." }
+        }
         # Check 2: Entra P2 + Governance without Suite -> consolidate.
         # Microsoft Entra Suite requires a Microsoft Entra ID P1 subscription as its base
         # (docs: /office365/servicedescriptions/azure-active-directory#microsoft-entra-suite,
@@ -113,7 +125,7 @@
                     $savings = [math]::Round(($combinedCost - $suitePrice) * 12, 2)
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'ENTRA_BUNDLE'
-                    $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo) + Entra ID Governance ($([char]0x20AC)$($govPrice.ToString('N2'))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2'))/mo. Consolidating into Entra Suite ($([char]0x20AC)$($suitePrice.ToString('N2'))/mo) -- which includes both plus Entra Internet Access and Private Access -- is an option. Potential savings: $([char]0x20AC)$($savings.ToString('N2'))/yr."
+                    $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo) + Entra ID Governance ($([char]0x20AC)$($govPrice.ToString('N2'))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2'))/mo. Consolidating into Entra Suite ($([char]0x20AC)$($suitePrice.ToString('N2'))/mo) -- which includes both plus Entra Internet Access and Private Access -- is an option.$(& $entraFigureSentence232 $savings)"
                     $rec.Savings = $savings; $rec.Confidence = 'High'; $rec.Tier = 2
                     $results.Add($rec)
                 }
@@ -140,7 +152,7 @@
                     $savings = [math]::Round(($govPrice - $stepUpPrice) * 12, 2)
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'ENTRA_BUNDLE'
-                    $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo) + Entra ID Governance ($([char]0x20AC)$($govPrice.ToString('N2'))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2'))/mo. This is the user's only Entra ID P1 source, and Microsoft Entra Suite requires a P1 base -- the Microsoft Entra Suite Step-Up add-on for Entra ID P2 ($([char]0x20AC)$($stepUpPrice.ToString('N2'))/mo) keeps the existing P2 in place and layers on Suite features (Internet Access, Private Access) without dropping the P1 prerequisite. Potential savings: $([char]0x20AC)$($savings.ToString('N2'))/yr."
+                    $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo) + Entra ID Governance ($([char]0x20AC)$($govPrice.ToString('N2'))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2'))/mo. This is the user's only Entra ID P1 source, and Microsoft Entra Suite requires a P1 base -- the Microsoft Entra Suite Step-Up add-on for Entra ID P2 ($([char]0x20AC)$($stepUpPrice.ToString('N2'))/mo) keeps the existing P2 in place and layers on Suite features (Internet Access, Private Access) without dropping the P1 prerequisite.$(& $entraFigureSentence232 $savings)"
                     $rec.Savings = $savings; $rec.Confidence = 'High'; $rec.Tier = 2
                     $results.Add($rec)
                 } else {
@@ -177,7 +189,7 @@
         # claim at all, so this blanket demote is over-conservative rather than strictly
         # necessary for it. Deliberately left as-is -- it errs in the under-commit direction,
         # and the bare-Suite leg above (which genuinely drops the P2) still needs it.
-        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('ENTRA_P2_DOWNGRADE') -Sku 'AAD_PREMIUM_P2') {
+        if ($p2DowngradeClaimed232) {
             foreach ($entraRec in $results) {
                 # Check 2 is the only producer of ENTRA_BUNDLE, and it cannot co-fire with
                 # Check 1 (that needs $hasEntraSuite, this needs -not $hasEntraSuite), so the

@@ -443,36 +443,17 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.134** -- latest change below; the full history (140 entries) is in
+Current: **v0.9.135** -- latest change below; the full history (141 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.134 -- The check catalogue re-verified, row by row, against the assessment code
+### v0.9.135 -- Two assessments stop quoting a saving they do not book
 
-- **Every row of [SCENARIOS.md](SCENARIOS.md) was checked against the scenario that implements it**
-  (trigger population, thresholds, the product proposed, what is booked and what is only
-  reviewed). The catalogue now lists **156 checks**: one row per distinct finding a customer can
-  see on an assessment card.
-- **Corrected**: rows that had drifted from the code -- among them three that stated the opposite
-  of the assessment (a hold-bound mailbox's license is retained, not removable), thresholds
-  (Exchange Plan 2 right-sizing at 45 GB; external sharing at 25 files, not a percentage),
-  product names (the No-PSTN E5 variant; Teams Shared Devices for shared mailboxes only), and
-  counts or ratios the code does not use (suite inversion fires on one add-on; no fixed
-  "75% cheaper" or "EUR 500 / 5%" gates).
-- **Removed** (the old catalogue had 165 rows: 164 numbered plus sub-row 44b): 12 rows describing
-  checks that were never built or have been retired (unlicensed
-  shared-mailbox size, unlicensed automation/admin accounts, OneDrive Plan 2 downgrade, four
-  usage-observation variants, trial expiry and licence-queue rows, an Entra Suite review).
-- **Merged**: 17 rows that described the same code branch twice (forwarding mailbox x2, external
-  sharing, compliance coverage, Copilot "not in report" variants, scoped vs tenant-wide CA, the
-  unlicensed/licensed variants of the PIM/CA/MDO compliance branches, and the a-la-carte union row).
-- **Added**: 20 checks the catalogue never listed -- premium suites on non-human accounts, the
-  E1/Business Basic Frontline downgrade, Defender and Power BI Pro overlap with E5, stale and
-  never-activated Apps, stale sign-in, onboarding watch, shared-mailbox conversion, the large-data
-  observation, Cloud PC prerequisites, the combined CA + MDO gap, standalone Audio Conferencing,
-  the three Purview DLP scope findings, Purview Suite for Business, and the shared-mailbox archive
-  and Defender-Suite retain/review cards.
-- README's per-area summary table follows the new catalogue. No assessment, output or test
-  changed (4,587 Pester tests).
+- **Business Premium inversion** (Business Standard + add-ons vs Business Premium) and **Entra
+  Suite consolidation** (Entra ID P2 + Governance) keep their figure visible when a competing
+  assessment on the same license already books the saving -- but the figure now reads as
+  "would otherwise save about ..." rather than "Potential savings: ...", so the card's wording
+  and its booked amount agree. Every such fork in the assessment now follows the same rule.
+- **Test coverage**: 4,587 -> 4,591 Pester tests.
 
 ## License
 

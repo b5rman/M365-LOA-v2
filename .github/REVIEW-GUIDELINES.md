@@ -158,11 +158,11 @@ toward an MDO policy count. MDO coverage strings are joined with `"; "` -- a bar
   prose -- "would otherwise save about EUR X/yr", "a confirmed downgrade would reduce spend by
   EUR N/yr" -- never in the booking voice ("Potential annual savings: EUR X") that the same
   scenario uses when it DOES book. The zero-and-demote forks (Savings zeroed, Confidence to
-  Review, a disclosure naming the other card) follow this: 195 FRANKENSTEIN_BUNDLE and 210
-  REDUNDANT_ARCHIVE render conditional prose; 195 BIZ_PREMIUM_INVERSION and 232 ENTRA_BUNDLE
-  still render the booking voice and are GRANDFATHERED pending BF-130 -- do not flag those two
-  again, do flag any NEW zero fork that copies them. Two independent reviewers read the old
-  form as a contradiction on 2026-08-19; that is why the rule is stated this strictly.
+  Review, a disclosure naming the other card) all follow this now: 195 FRANKENSTEIN_BUNDLE
+  and BIZ_PREMIUM_INVERSION, 210 REDUNDANT_ARCHIVE and 232 ENTRA_BUNDLE render conditional
+  prose (the last two were brought into line by BF-130). Flag any NEW zero fork that renders
+  the booking voice at Savings=0. Two independent reviewers read the old form as a
+  contradiction on 2026-08-19; that is why the rule is stated this strictly.
 - Sentences are split into bullets on `(?<=[.!?])\s+(?=[A-Z0-9])` by both dashboards:
   a new sentence must start with a capital, and a disclosure appended to text that ends
   unpunctuated needs its own leading period.
@@ -297,9 +297,9 @@ Population, consequence, idiom, test -- in four sentences.
   between the copies, not their existence.
 - Presence-based defers that look like they "should be savings-aware" are often correct
   (class (c) above, and the `NO_ACTIVITY` hatch semantics) -- check the class first.
-- The two GRANDFATHERED zero-and-demote cards (195 BIZ_PREMIUM_INVERSION, 232 ENTRA_BUNDLE)
-  that still show the booking-voice figure at Savings=0 -- tracked as BF-130; every newer zero
-  fork renders conditional prose (section 2) and a new one that does not IS a finding.
+- (Resolved) The two formerly grandfathered zero-and-demote cards (195 BIZ_PREMIUM_INVERSION,
+  232 ENTRA_BUNDLE) now render conditional prose too (BF-130); there are no exceptions left --
+  a zero fork that renders the booking voice IS a finding.
 - `Test-DisabledForRemoval` on right-sizers is presence-based on purpose (`010` only fires
   on disabled accounts).
 - Scenario files are long by house style; "function too long" is not a finding.
