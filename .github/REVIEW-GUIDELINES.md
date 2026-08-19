@@ -279,7 +279,8 @@ Population, consequence, idiom, test -- in four sentences.
 
 ## 7. Meta-files and scope
 
-- When the README changelog and the PR description disagree on a figure (test counts,
+- When the changelog entry (CHANGELOG.md, mirrored as the current-release summary in
+  README.md's Version section) and the PR description disagree on a figure (test counts,
   euro deltas), report the discrepancy and ask which is current; do not pick a direction
   and propose an edit to one of them.
 - Code outside the PR's diff: tag findings `[Pre-existing]`, keep them separate from the
