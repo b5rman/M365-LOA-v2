@@ -45761,6 +45761,39 @@ Describe 'BF-139 -- an unread M365 Apps usage report is not a measured "no deskt
             $r[0].Text | Should -Not -Match 'appears to supply'
         }
 
+        It 'An EXO-unverified seat gets the hold condition carried into the hedge (cubic PR #183 P2b)' {
+            # The hedge returns before the booked path''s RC2 machinery, so its conditional
+            # must not present desktop usage as the ONLY open question when the run also
+            # could not verify hold state -- the booked path would have zeroed on that.
+            $ctx = New-Bf139E3Ctx
+            $t = New-Bf139NoAppTenant; $t.ExoConnected = $false
+            $r = @(Invoke-Scenarios -Scenarios @($script:bf139s255) -Context $ctx -TenantContext $t |
+                   Where-Object { $_.Tag -eq 'E3_TO_E1' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            $r[0].Text | Should -Match 'no litigation hold applies' -Because 'the unverified hold question is an independent condition on the same figure'
+            $r[0].Text | Should -Match 'hold status could not be verified'
+        }
+
+        It 'An unmeasured-mailbox seat gets the quota condition carried into the hedge (cubic PR #183 P2b)' {
+            $ctx = New-Bf139E3Ctx
+            $ctx.MailboxSizeMB = $null
+            $r = @(Invoke-Scenarios -Scenarios @($script:bf139s255) -Context $ctx -TenantContext (New-Bf139NoAppTenant) |
+                   Where-Object { $_.Tag -eq 'E3_TO_E1' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            $r[0].Text | Should -Match 'mailbox size could not be measured' -Because 'the unmeasured quota fit is an independent condition on the same figure'
+        }
+
+        It 'CONTROL: a verified, measured seat still states desktop usage as the only condition' {
+            $ctx = New-Bf139E3Ctx
+            $r = @(Invoke-Scenarios -Scenarios @($script:bf139s255) -Context $ctx -TenantContext (New-Bf139NoAppTenant) |
+                   Where-Object { $_.Tag -eq 'E3_TO_E1' })
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -Not -Match 'litigation hold'
+            $r[0].Text | Should -Not -Match 'mailbox size could not be measured'
+        }
+
         It 'A rowless-spelling Cloud PC seat gets unknown-safe wording in the hedge (cubic PR #183 P2)' {
             # Test-SkuBundlesCpcPrereq fails CLOSED to $true on unknown bundle detail, which
             # correctly keeps the dependency clause -- but a fail-closed default must never be

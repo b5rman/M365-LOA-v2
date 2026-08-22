@@ -30,7 +30,7 @@ Pester test count the change was gated on. The current release is summarised in
 - A mailbox with recorded reads but no sends or receives is no longer reclaimed as "zero M365
   workload activity" -- somebody is opening that mailbox, so the Copilot seat routes to the
   watchlist instead, and the watchlist card names the reads as its evidence.
-- **Test coverage**: 4,737 -> 4,772 Pester tests.
+- **Test coverage**: 4,737 -> 4,775 Pester tests.
 
 ### v0.9.141 -- Cross-assessment deference is license-precise; add-ons are never booked twice beside a whole-account downgrade
 

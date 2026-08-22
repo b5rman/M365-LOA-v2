@@ -226,11 +226,32 @@
             # On a Cloud-PC-bound seat the conditional carries BOTH conditions and the note
             # states the dependency -- desktop-unused alone is not sufficient there (BF-020),
             # and that fact is measured even when the apps report is not.
-            $hedgeCpcClause255 = if ($cpcDependencyLive255) { " and the Cloud PC dependency is ruled out" } else { "" }
+            #
+            # cubic PR #183 P2b: this return runs BEFORE the booked path's RC2 machinery
+            # (:479-592), so the conditional must not present desktop usage as the ONLY open
+            # question when the same run also left hold state unverified or the mailbox size
+            # unmeasured -- the booked path would have zeroed/hedged on those independently.
+            # Same three signals the booked path reads, same order of authority
+            # (Test-HoldQuestionAnswered first -- a determined no-cloud-mailbox account has no
+            # hold question left to verify).
+            $hedgeHoldAnswered255 = Test-HoldQuestionAnswered -Ctx $ctx
+            $hedgeExoOk255 = (Test-ExoDataVerified -Tenant $tenant -Ctx $ctx) -or $hedgeHoldAnswered255
+            $hedgeMbxUnknown255 = ($null -eq $ctx.MailboxSizeMB) -and -not $hedgeHoldAnswered255
+            $hedgeConds255 = [System.Collections.Generic.List[string]]::new()
+            if (-not $hedgeExoOk255) { [void]$hedgeConds255.Add('no litigation hold applies') }
+            if ($hedgeMbxUnknown255) { [void]$hedgeConds255.Add("the mailbox fits within $e1Name's quota") }
+            if ($cpcDependencyLive255) { [void]$hedgeConds255.Add('the Cloud PC dependency is ruled out') }
+            $hedgeCondClause255 = if ($hedgeConds255.Count -gt 0) { " and " + ($hedgeConds255 -join ' and ') } else { "" }
             $hedgeCpcNote255 = if ($cpcDependencyLive255) {
                 " Note: this account holds a Windows 365 Enterprise Cloud PC, and $e3Name $cpcSupplyVerb Cloud PC prerequisites this downgrade would remove -- rule out that dependency before considering the change.$cpcUnknownNote"
             } else { "" }
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo), but the Microsoft 365 Apps usage report was not collected this run, so desktop app usage could not be measured. A move to $e1Name rests on this account using only web and mobile apps -- verify desktop app usage before considering it. If desktop apps are confirmed unused$hedgeCpcClause255, the change would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr (before any compliance add-on netting).$hedgeCpcNote255"
+            $hedgeExoNote255 = if (-not $hedgeExoOk255) {
+                " Exchange Online data is not available for this account, so litigation hold status could not be verified -- confirm no hold applies before considering the change."
+            } else { "" }
+            $hedgeMbxNote255 = if ($hedgeMbxUnknown255) {
+                " The mailbox size could not be measured this run, so the fit against $e1Name's quota is unverified."
+            } else { "" }
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo), but the Microsoft 365 Apps usage report was not collected this run, so desktop app usage could not be measured. A move to $e1Name rests on this account using only web and mobile apps -- verify desktop app usage before considering it. If desktop apps are confirmed unused$hedgeCondClause255, the change would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr (before any compliance add-on netting).$hedgeExoNote255$hedgeMbxNote255$hedgeCpcNote255"
             $rec.Savings = 0
             $rec.Confidence = 'Review'
             $rec.Tier = 2
