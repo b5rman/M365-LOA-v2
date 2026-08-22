@@ -45755,6 +45755,41 @@ Describe 'BF-139 -- an unread M365 Apps usage report is not a measured "no deskt
             $r[0].Confidence | Should -Be 'Review'
             $r[0].Text | Should -Match 'and the Cloud PC dependency is ruled out' -Because 'desktop-unused alone must not read as sufficient on a CPC-bound seat'
             $r[0].Text | Should -Match 'Windows 365 Enterprise Cloud PC'
+            # SPE_E3 has its own suiteIncludes row, so the bundle is KNOWN -- the hedge states
+            # the determination plainly (the same $cpcSupplyVerb split the BF-020 card uses).
+            $r[0].Text | Should -Match 'supplies Cloud PC prerequisites'
+            $r[0].Text | Should -Not -Match 'appears to supply'
+        }
+
+        It 'A rowless-spelling Cloud PC seat gets unknown-safe wording in the hedge (cubic PR #183 P2)' {
+            # Test-SkuBundlesCpcPrereq fails CLOSED to $true on unknown bundle detail, which
+            # correctly keeps the dependency clause -- but a fail-closed default must never be
+            # RENDERED as a determination (the RC2 rule the BF-020 card already implements via
+            # $cpcSupplyVerb / $cpcUnknownNote). The hedge must share that wording source.
+            # Synthetic rowless spelling on a CLONED catalogue (PR #171 pattern): in E3Suites
+            # so 255 triggers, no suiteIncludes row, no alias -- bundle detail unknowable.
+            $rowlessSku = 'LOA_TEST_BF139_ROWLESS_E3'
+            $clone = @{}
+            foreach ($k in $script:minimalSkuData.Keys) { $clone[$k] = $script:minimalSkuData[$k] }
+            $clone['E3Suites'] = @(@($script:minimalSkuData.E3Suites) + $rowlessSku)
+            $e3Price = Get-SkuMonthlyPrice 'SPE_E3'
+            $e3Price | Should -BeGreaterThan 0
+            try {
+                $script:minimalSkuData.MonthlyPrices[$rowlessSku] = $e3Price
+                $ctx = New-Bf139E3Ctx
+                $ctx.SkuList = @($rowlessSku, 'CPC_E_2C_4GB_128GB')
+                $ctx.HasCpcEnterprise = $true
+                $t = New-Bf139NoAppTenant; $t.SkuData = $clone
+                $r = @(Invoke-Scenarios -Scenarios @($script:bf139s255) -Context $ctx -TenantContext $t |
+                       Where-Object { $_.Tag -eq 'E3_TO_E1' })
+                $r.Count | Should -Be 1
+                $r[0].Savings | Should -Be 0
+                $r[0].Text | Should -Match 'appears to supply' -Because 'an unknowable bundle must not render as a measured determination'
+                $r[0].Text | Should -Match 'assumed as a precaution'
+                $r[0].Text | Should -Not -Match ' supplies Cloud PC prerequisites'
+            } finally {
+                $script:minimalSkuData.MonthlyPrices.Remove($rowlessSku)
+            }
         }
 
         It 'PLACEMENT: a seat another scenario already claimed collects no hedge card either' {

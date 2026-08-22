@@ -194,6 +194,28 @@
             $cpcAllPrereqsSurvive = $cpcSurvivors.Intune -and $cpcSurvivors.Entra -and $cpcSurvivors.Windows
         }
         $cpcDependencyLive255 = ($cpcSourceSupplies -and -not $cpcAllPrereqsSurvive)
+        # Wording source for BOTH the hedge and the BF-020 card (cubic PR #183 P2, hoisted
+        # from the card): Test-SkuBundlesCpcPrereq fails CLOSED to $true on unknown bundle
+        # detail -- correct for the GATE, but a fail-closed default must never be RENDERED as
+        # a determination (the RC2 rule). Known = the held spelling or its canonical has a
+        # suiteIncludes row; unknown demotes the verb and appends the assumed-as-precaution
+        # sentence. One computation, two readers -- a second copy is the drift class.
+        $cpcCapKnown = $false
+        if ($e3SuiteIncludes) {
+            if ($e3SuiteIncludes.ContainsKey($userE3)) {
+                $cpcCapKnown = $true
+            } else {
+                $cpcCanonical = Resolve-SkuCanonicalBase -Sku $userE3 -SkuData $tenant.SkuData
+                $cpcCapKnown = ($cpcCanonical -ne $userE3) -and $e3SuiteIncludes.ContainsKey($cpcCanonical)
+            }
+        }
+        $cpcSupplyVerb = if ($cpcCapKnown) { 'supplies' } else { 'appears to supply' }
+        # CAPITALISED and its own sentence: both dashboards split prose into bullets on
+        # (?<=[.!?])\s+(?=[A-Z0-9]), so a lowercase-initial sentence is glued onto the
+        # previous bullet (the PR #107 class).
+        $cpcUnknownNote = if ($cpcCapKnown) { "" } else {
+            " The licensing data available to this audit holds no bundle detail for this spelling, so the dependency could not be confirmed and is assumed as a precaution."
+        }
 
         $m365AppMeasured255 = $tenant -and $tenant.ContainsKey('AvailableData') -and
                               (@($tenant.AvailableData) -contains 'M365AppUsageData')
@@ -206,7 +228,7 @@
             # and that fact is measured even when the apps report is not.
             $hedgeCpcClause255 = if ($cpcDependencyLive255) { " and the Cloud PC dependency is ruled out" } else { "" }
             $hedgeCpcNote255 = if ($cpcDependencyLive255) {
-                " Note: this account holds a Windows 365 Enterprise Cloud PC, and $e3Name supplies Cloud PC prerequisites this downgrade would remove -- rule out that dependency before considering the change."
+                " Note: this account holds a Windows 365 Enterprise Cloud PC, and $e3Name $cpcSupplyVerb Cloud PC prerequisites this downgrade would remove -- rule out that dependency before considering the change.$cpcUnknownNote"
             } else { "" }
             $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo), but the Microsoft 365 Apps usage report was not collected this run, so desktop app usage could not be measured. A move to $e1Name rests on this account using only web and mobile apps -- verify desktop app usage before considering it. If desktop apps are confirmed unused$hedgeCpcClause255, the change would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr (before any compliance add-on netting).$hedgeCpcNote255"
             $rec.Savings = 0
@@ -276,26 +298,12 @@
             #     right, but asserting the bundle as measured fact is not -- a fail-closed
             #     default must never be rendered as a determination (the RC2 rule). Savings
             #     stays 0 and the block still fires either way; only the wording moves.
-            $cpcCapKnown = $false
-            if ($e3SuiteIncludes) {
-                if ($e3SuiteIncludes.ContainsKey($userE3)) {
-                    $cpcCapKnown = $true
-                } else {
-                    $cpcCanonical = Resolve-SkuCanonicalBase -Sku $userE3 -SkuData $tenant.SkuData
-                    $cpcCapKnown = ($cpcCanonical -ne $userE3) -and $e3SuiteIncludes.ContainsKey($cpcCanonical)
-                }
-            }
-            $cpcSupplyVerb = if ($cpcCapKnown) { 'supplies' } else { 'appears to supply' }
+            # $cpcCapKnown / $cpcSupplyVerb / $cpcUnknownNote are computed ONCE above the
+            # BF-139 hedge, which shares this wording source (cubic PR #183 P2).
             $cpcPrereqList = if (Test-SkuEntitlesWindowsEnterprise -Sku $userE3 -SkuData $tenant.SkuData) {
                 'Microsoft Intune, Entra ID P1 and Windows 10/11 Enterprise prerequisites'
             } else {
                 'Microsoft Intune and Entra ID P1 prerequisites'
-            }
-            # CAPITALISED and its own sentence: both dashboards split prose into bullets on
-            # (?<=[.!?])\s+(?=[A-Z0-9]), so a lowercase-initial sentence is glued onto the
-            # previous bullet (the PR #107 class).
-            $cpcUnknownNote = if ($cpcCapKnown) { "" } else {
-                " The licensing data available to this audit holds no bundle detail for this spelling, so the dependency could not be confirmed and is assumed as a precaution."
             }
             $rec = [Recommendation]::new()
             $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop). This account also holds Windows 365 Enterprise (Cloud PC), and $e3Name $cpcSupplyVerb its $cpcPrereqList, which $e1Name does not include -- acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately. If the Cloud PC dependency is ruled out, the downgrade would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr (before any compliance add-on netting)."

@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 27 Pester test files, 4,771 tests
+tests/                                   # 27 Pester test files, 4,772 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -470,7 +470,7 @@ Current: **v0.9.142** -- latest change below; the full history (148 entries) is 
 - A mailbox with recorded reads but no sends or receives is no longer reclaimed as "zero M365
   workload activity" -- somebody is opening that mailbox, so the Copilot seat routes to the
   watchlist instead, and the watchlist card names the reads as its evidence.
-- **Test coverage**: 4,737 -> 4,771 Pester tests.
+- **Test coverage**: 4,737 -> 4,772 Pester tests.
 
 ## License
 
