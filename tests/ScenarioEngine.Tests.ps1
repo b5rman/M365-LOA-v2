@@ -284,7 +284,7 @@ Describe 'Get-PrimaryCategory' {
         $src = Get-Content "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Raw
         $src | Should -Match 'function Get-PrimaryCategory'   # non-vacuity: the function exists
         $fnBody = ($src -split 'function Get-PrimaryCategory', 2)[1]
-        $fnBody | Should -Match 'Get-WinningRecommendation'   # non-vacuity: delegation present
+        $fnBody | Should -Match '\$winner\s*=\s*Get-WinningRecommendation'   # non-vacuity: the actual call, not just the doc comment
         $fnBody | Should -Not -Match 'Sort-Object'            # the unstable sort is banned
     }
 }
