@@ -425,6 +425,33 @@
                           (@($tenant.AvailableData) -contains 'TeamsDeviceData')
         if (-not $tdReportLoaded) { return $null }
 
+        # BF-139 -- the SAME defect, the same shape, on the other half of the same gate.
+        # UsesDesktop/UsesWeb/UsesMobile come from the m365AppDetail report, and UserContext
+        # leaves all three $false for EVERY user when that report did not download. The gate
+        # above only ever SUPPRESSES, so an unread input does not weaken the finding -- it
+        # FAILS TO SUPPRESS, and a real Office web-apps user is offered a standalone Exchange
+        # plan that drops the very workload they rely on. This scenario's premise is "nothing
+        # but email", and that premise requires KNOWING the Office clients were absent rather
+        # than merely not seeing them (RC2: unmeasured is not zero).
+        #
+        # SUPPRESSION rather than a hedge, for the reason stated above for teamsDeviceUsage:
+        # m365AppDetail is not one of the four core reports behind the 'ActivityData' token
+        # (Helpers.psm1 Get-AvailableDataTokens), so DependsOn cannot express this, and a
+        # hedged card would still be recommending a swap on an unread input. (Contrast
+        # 255-E3ToE1Downgrade, which hedges on the same token: its "no desktop" gate is the
+        # finding's own premise rather than a suppression term, so a Review/Savings=0 card
+        # there still says something true.)
+        #
+        # BF-109 -- REPORT-level token, never ctx.M365App or the per-user 'M365AppPlatform'
+        # missing-data token: a user with no desktop app usage legitimately has no
+        # m365AppDetail row, and per-user absence on a LOADED report is a measured zero. That
+        # population is precisely this scenario's target, so keying on the per-user signal
+        # would silence it for the people it exists for -- the exact regression BF-109 fixed
+        # on the teamsDeviceUsage guard directly above.
+        $m365AppReportLoaded = $tenant -and $tenant.ContainsKey('AvailableData') -and
+                               (@($tenant.AvailableData) -contains 'M365AppUsageData')
+        if (-not $m365AppReportLoaded) { return $null }
+
         # Activations-based confidence demotion (mirrors 080-FrontlinePipeline's pattern):
         # a desktop Office activation that exists but shows zero recent USE in the activity
         # window is a real signal the activity report alone can't see. Field names copied

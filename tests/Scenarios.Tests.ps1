@@ -20145,10 +20145,11 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             # Regression for the else-branch euro-formatting bug flagged in the plan: the annual
             # cost must render as 104.40 (8.70 * 12), not a string repeated 12 times.
             $tenantNoAct = New-TestTenantContext
-            # 'TeamsDeviceData' kept (BF-109): this test is about the ACTIVATIONS report being
-            # unavailable -- withholding the Teams device report too would make 256 suppress
-            # outright and the assertions below would never be reached.
-            $tenantNoAct.AvailableData = @('SignInData', 'ActivityData', 'CopilotData', 'TeamsDeviceData')
+            # 'TeamsDeviceData' kept (BF-109) and 'M365AppUsageData' kept (BF-139): this test is
+            # about the ACTIVATIONS report being unavailable, and 256 suppresses outright when
+            # either of those two report-level tokens is withheld -- dropping one here would
+            # mean the assertions below were never reached.
+            $tenantNoAct.AvailableData = @('SignInData', 'ActivityData', 'CopilotData', 'TeamsDeviceData', 'M365AppUsageData')
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('STANDARDPACK')
             $ctx.ActiveUser = 'row'
@@ -35370,7 +35371,10 @@ Describe '256-ExoOnlyDowngrade -- unmeasured Teams clients and an unpriceable MD
         It 'The report-level guard is targeted, not a blanket kill switch (an unrelated withheld token still fires)' {
             $ctx = New-P158GateCtx
             $tenant = New-TestTenantContext
-            $tenant.AvailableData = @('SignInData', 'ActivityData', 'TeamsDeviceData')  # no ActivationsData/CopilotData/app-usage
+            # BF-139 added a SECOND report-level suppression input ('M365AppUsageData'), so it
+            # is kept here alongside TeamsDeviceData -- this row is about tokens 256 does NOT
+            # gate on. ActivationsData/CopilotData/EmailAppUsageData stay withheld.
+            $tenant.AvailableData = @('SignInData', 'ActivityData', 'TeamsDeviceData', 'M365AppUsageData')
             @(Invoke-Scenarios -Scenarios @($script:p158b256) -Context $ctx -TenantContext $tenant |
               Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 1
         }
@@ -45597,5 +45601,739 @@ Describe 'BF-138 / BF-143 -- cross-scenario defers become SKU-precise' {
             $pickIdx | Should -BeGreaterThan 0
             $guardIdx | Should -BeGreaterThan $pickIdx
         }
+    }
+}
+
+# ---------------------------------------------------------------------------
+# BF-139 -- a failed m365AppDetail download must not read as "web/mobile only"
+#
+# UserContext defaults UsesDesktop/UsesWeb/UsesMobile to $false when the M365
+# Apps usage report has no row for a user, and leaves them $false for EVERY user
+# when the report did not download at all. Two scenarios consume that state
+# without ever asking whether it was measured:
+#
+#   255-E3ToE1Downgrade reads ONLY UsesDesktop (its whole "no desktop" premise),
+#     so a failed download made every E3 holder look desktop-free and the card
+#     booked the netted delta at Medium.
+#   256-ExoOnlyDowngrade reads all three as SUPPRESSION terms in its email-only
+#     gate -- the documented "failure to suppress" class it already closed for
+#     TeamsDeviceData (PR #158 / BF-109), where an unread input hands a real
+#     Office-web-apps user a standalone Exchange plan that drops what they use.
+#
+# The report-level token is 'M365AppUsageData' (Helpers Get-AvailableDataTokens);
+# it is deliberately NOT a DependsOn gate. BF-109 governs the other direction: a
+# user absent from a LOADED report is a MEASURED zero, never missing data, so the
+# per-user 'M365AppPlatform' token must change nothing.
+# ---------------------------------------------------------------------------
+Describe 'BF-139 -- an unread M365 Apps usage report is not a measured "no desktop"' {
+    BeforeAll {
+        $script:bf139s255 = $script:allScenarios | Where-Object { $_.Tag -eq 'E3_TO_E1' }
+        $script:bf139s256 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }
+        $script:bf139s255 | Should -Not -BeNullOrEmpty
+        $script:bf139s256 | Should -Not -BeNullOrEmpty
+
+        # Tenant fixture with the M365 Apps usage report withheld. Every other token the
+        # default fixture carries stays present, so a failure here can only be about this
+        # one token (contrast the "targeted, not a blanket kill switch" rows below).
+        function script:New-Bf139NoAppTenant {
+            $t = New-TestTenantContext
+            $t.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'EmailAppUsageData', 'TeamsDeviceData')
+            return $t
+        }
+
+        # 255's booked path: E3 seat, no desktop, small measured mailbox, no archive/hold.
+        function script:New-Bf139E3Ctx {
+            $c = New-BaseUserContext
+            $c.SkuList = @('SPE_E3')
+            $c.UsesDesktop = $false
+            $c.MailboxSizeMB = 5000
+            $c.ArchiveStatus = 'None'
+            return $c
+        }
+
+        # 256's email-only path (mirrors New-P158GateCtx, the sibling BF-109 fixture).
+        function script:New-Bf139EmailOnlyCtx {
+            $c = New-BaseUserContext
+            $c.SkuList = @('SPE_E3')
+            $c.ActiveUser = 'row'
+            $c.TeamsTotal = 0; $c.UsesDesktop = $false; $c.UsesWeb = $false; $c.UsesMobile = $false
+            $c.SPTotal = 0; $c.ODTotal = 0
+            $c.EmailTotal = 20; $c.HasAnyActivity = $true
+            $c.HasArchiveMailbox = $false; $c.IsLitigationHold = $false; $c.ArchiveStatus = 'None'
+            $c.MailboxSizeMB = 1000
+            $c.MissingDataSources = @()
+            return $c
+        }
+    }
+
+    Context '255-E3ToE1Downgrade -- hedge instead of booking the delta' {
+        It 'CONTROL: with the report collected, the downgrade books the netted delta' {
+            $ctx = New-Bf139E3Ctx
+            $r = @(Invoke-Scenarios -Scenarios @($script:bf139s255) -Context $ctx -TenantContext (New-TestTenantContext) |
+                   Where-Object { $_.Tag -eq 'E3_TO_E1' })
+            $r.Count | Should -Be 1
+            # SPE_E3 39.67 - STANDARDPACK 8.70 = 30.97/mo, nothing netted (no CA/MDO scope).
+            $r[0].Savings | Should -Be 371.64
+            $r[0].Confidence | Should -Be 'Medium'
+            $r[0].Text | Should -Not -Match 'desktop app usage could not be measured'
+        }
+
+        It 'With the report withheld, the card hedges at Savings 0 and names the gap' {
+            $ctx = New-Bf139E3Ctx
+            $r = @(Invoke-Scenarios -Scenarios @($script:bf139s255) -Context $ctx -TenantContext (New-Bf139NoAppTenant) |
+                   Where-Object { $_.Tag -eq 'E3_TO_E1' })
+            $r.Count | Should -Be 1 -Because 'the finding stays visible -- a silent drop leaves the row with no assessment'
+            $r[0].Savings | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Text | Should -Not -Match 'Cloud PC' -Because 'a seat without a Cloud PC must not collect the dependency clause'
+            $r[0].Tier | Should -Be 2
+            $r[0].Text | Should -Match 'Microsoft 365 Apps usage report'
+            $r[0].Text | Should -Match 'desktop app usage could not be measured'
+            $r[0].Text | Should -Not -Match 'Potential annual savings'
+        }
+
+        It 'The conditional figure is retained in prose, never as a booked amount' {
+            $ctx = New-Bf139E3Ctx
+            $r = @(Invoke-Scenarios -Scenarios @($script:bf139s255) -Context $ctx -TenantContext (New-Bf139NoAppTenant) |
+                   Where-Object { $_.Tag -eq 'E3_TO_E1' })
+            $r[0].Text | Should -Match 'would free up to approximately'
+            # ToString('N2') follows the current culture, so the decimal separator is not
+            # portable -- match either form rather than pinning one machine's locale.
+            $r[0].Text | Should -Match '371[.,]64'
+            $r[0].Savings | Should -Be 0
+        }
+
+        It 'A tenant with no AvailableData key at all hedges, and MUST NOT THROW' {
+            $ctx = New-Bf139E3Ctx
+            $tenant = New-TestTenantContext
+            $tenant.Remove('AvailableData')
+            { & $script:bf139s255.Evaluate $ctx @{} $tenant } | Should -Not -Throw
+            $r = @(& $script:bf139s255.Evaluate $ctx @{} $tenant | Where-Object { $null -ne $_ })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+        }
+
+        It 'BF-109: per-user row absence on a LOADED report is a measured zero -- the card still books' {
+            # This is the shape the scenario's own target population has on every real run:
+            # a user who never opens a desktop app has no m365AppDetail row, so UserContext
+            # stamps the per-user M365AppPlatform token and leaves M365App null.
+            $ctx = New-Bf139E3Ctx
+            $ctx.M365App = $null
+            $ctx.MissingDataSources = @('M365AppPlatform')
+            $r = @(Invoke-Scenarios -Scenarios @($script:bf139s255) -Context $ctx -TenantContext (New-TestTenantContext) |
+                   Where-Object { $_.Tag -eq 'E3_TO_E1' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 371.64
+            $r[0].Confidence | Should -Be 'Medium'
+            $r[0].Text | Should -Not -Match 'desktop app usage could not be measured'
+        }
+
+        It 'The guard is targeted -- an unrelated withheld token leaves the booked path alone' {
+            $ctx = New-Bf139E3Ctx
+            $tenant = New-TestTenantContext
+            $tenant.AvailableData = @('SignInData', 'ActivityData', 'M365AppUsageData')
+            $r = @(Invoke-Scenarios -Scenarios @($script:bf139s255) -Context $ctx -TenantContext $tenant |
+                   Where-Object { $_.Tag -eq 'E3_TO_E1' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 371.64
+        }
+
+        It 'A Cloud PC holder whose suite supplies the prerequisites gets the dependency named IN the hedge (review-round MEDIUM)' {
+            # ctx.HasCpcEnterprise is a MEASURED licence fact (UserContext via
+            # Test-CpcEnterpriseSku), fully available on a failed-report run -- the hedge must
+            # not withhold a determination the run possesses. For this seat, confirming
+            # desktop-unused is NOT sufficient (BF-020: the downgrade breaks the Cloud PC
+            # assignment), so the conditional must carry BOTH conditions and the note must
+            # state the dependency.
+            $ctx = New-Bf139E3Ctx
+            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C_4GB_128GB')
+            $ctx.HasCpcEnterprise = $true
+            $r = @(Invoke-Scenarios -Scenarios @($script:bf139s255) -Context $ctx -TenantContext (New-Bf139NoAppTenant) |
+                   Where-Object { $_.Tag -eq 'E3_TO_E1' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Text | Should -Match 'and the Cloud PC dependency is ruled out' -Because 'desktop-unused alone must not read as sufficient on a CPC-bound seat'
+            $r[0].Text | Should -Match 'Windows 365 Enterprise Cloud PC'
+        }
+
+        It 'PLACEMENT: a seat another scenario already claimed collects no hedge card either' {
+            # The hedge sits below this file's deference/price guards on purpose (255:168-176
+            # states the rule for its sibling Cloud PC card): a seat already claimed by a
+            # Tier-1 removal must not collect a noise card about a downgrade nobody proposed.
+            $ctx = New-Bf139E3Ctx
+            $r = @(& $script:bf139s255.Evaluate $ctx @{ 'DORMANT' = @() } (New-Bf139NoAppTenant) | Where-Object { $null -ne $_ })
+            $r.Count | Should -Be 0
+        }
+
+        It 'PLACEMENT: a hold-bound mailbox collects no hedge card (the downgrade is impossible anyway)' {
+            $ctx = New-Bf139E3Ctx
+            $ctx.IsLitigationHold = $true
+            $r = @(& $script:bf139s255.Evaluate $ctx @{} (New-Bf139NoAppTenant) | Where-Object { $null -ne $_ })
+            $r.Count | Should -Be 0
+        }
+
+        It 'The hedge books nothing, so it stamps no FlaggedSkus claim' {
+            $ctx = New-Bf139E3Ctx
+            $r = @(Invoke-Scenarios -Scenarios @($script:bf139s255) -Context $ctx -TenantContext (New-Bf139NoAppTenant) |
+                   Where-Object { $_.Tag -eq 'E3_TO_E1' })
+            $r[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        }
+
+        It 'ORDERING PIN: the token check sits below the guards and above the Cloud PC block' {
+            # The two PLACEMENT rows above prove the behaviour; this pins the structure the
+            # behaviour depends on, so a future hoist to the UsesDesktop gate at :40 fails
+            # loudly rather than quietly re-introducing noise cards for claimed/hold-bound
+            # seats. Above the Cloud PC CARD on purpose (that card's own text repeats the
+            # unmeasured "no desktop" claim) -- but BELOW the hoisted CPC DETERMINATION,
+            # which the hedge reads to fold the measured Cloud PC dependency into its own
+            # conditional (review-round MEDIUM): computation, then token check, then card.
+            $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\255-E3ToE1Downgrade.ps1" -Raw
+            $src.Length | Should -BeGreaterThan 5000 -Because 'non-vacuity: the scenario source must actually have been read'
+            $deferIdx = $src.IndexOf("`$priorResults.ContainsKey('FRONTLINE')")
+            $holdIdx  = $src.IndexOf('if ($ctx.IsLitigationHold) { return $null }')
+            $priceIdx = $src.IndexOf('if ($e3Price -le 0 -or $e1Price -le 0) { return $null }')
+            $tokenIdx = $src.IndexOf('$m365AppMeasured255 = $tenant')
+            $cpcCalcIdx = $src.IndexOf('$cpcSourceSupplies = $ctx.HasCpcEnterprise')
+            $cpcCardIdx = $src.IndexOf('if ($cpcSourceSupplies -and -not $cpcAllPrereqsSurvive) {')
+            $deferIdx | Should -BeGreaterThan 0
+            $holdIdx  | Should -BeGreaterThan 0
+            $priceIdx | Should -BeGreaterThan 0
+            $tokenIdx | Should -BeGreaterThan 0
+            $cpcCalcIdx | Should -BeGreaterThan 0
+            $cpcCardIdx | Should -BeGreaterThan 0
+            $cpcCalcIdx | Should -BeGreaterThan $priceIdx -Because 'the CPC determination still sits below the guards'
+            $tokenIdx | Should -BeGreaterThan $holdIdx
+            $tokenIdx | Should -BeGreaterThan $deferIdx
+            $tokenIdx | Should -BeGreaterThan $priceIdx
+            $tokenIdx | Should -BeGreaterThan $cpcCalcIdx -Because 'the hedge must be able to read the hoisted CPC determination'
+            $cpcCardIdx | Should -BeGreaterThan $tokenIdx -Because 'the BF-020 card stays below the hedge'
+            # Exactly ONE computation of the determination -- a re-inlined second copy at the
+            # card site is the private-copy drift class.
+            ([regex]::Matches($src, [regex]::Escape('$cpcSourceSupplies = $ctx.HasCpcEnterprise'))).Count | Should -Be 1
+        }
+    }
+
+    Context '256-ExoOnlyDowngrade -- suppress, mirroring its own TeamsDeviceData handling' {
+        It 'CONTROL: with the report collected, a genuinely email-only user still books the delta' {
+            $ctx = New-Bf139EmailOnlyCtx
+            $r = @(Invoke-Scenarios -Scenarios @($script:bf139s256) -Context $ctx -TenantContext (New-TestTenantContext) |
+                   Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+        }
+
+        It 'Does not fire at all when the M365 Apps usage REPORT was not collected' {
+            $ctx = New-Bf139EmailOnlyCtx
+            $r = @(Invoke-Scenarios -Scenarios @($script:bf139s256) -Context $ctx -TenantContext (New-Bf139NoAppTenant) |
+                   Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 0 -Because 'the email-only premise needs the Office web/desktop clients KNOWN absent, not merely unseen'
+        }
+
+        It 'BF-109: per-user row absence on a LOADED report is a measured zero -- the card still fires' {
+            $ctx = New-Bf139EmailOnlyCtx
+            $ctx.M365App = $null
+            $ctx.MissingDataSources = @('M365AppPlatform')
+            $r = @(Invoke-Scenarios -Scenarios @($script:bf139s256) -Context $ctx -TenantContext (New-TestTenantContext) |
+                   Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+        }
+
+        It 'The guard is targeted -- an unrelated withheld token still fires' {
+            $ctx = New-Bf139EmailOnlyCtx
+            $tenant = New-TestTenantContext
+            $tenant.AvailableData = @('SignInData', 'ActivityData', 'TeamsDeviceData', 'M365AppUsageData')
+            $r = @(Invoke-Scenarios -Scenarios @($script:bf139s256) -Context $ctx -TenantContext $tenant |
+                   Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
+            $r.Count | Should -Be 1
+        }
+    }
+}
+
+# ============================================================
+# BF-140 / BF-148 -- unmeasured MDO policy coverage must never read as a measured zero.
+#
+# ctx.MdoCoverageNonBuiltIn is EXO-POLICY-sourced: when the MDO policy collection fails (or
+# the run was -SkipEXO) it reads FALSE for EVERY user in the tenant. Two consumers treated
+# that false as a confirmed "this account is not in Defender policy scope":
+#   BF-140 / 260 -- the SPB -> Business Standard delta skipped the MDO P1 netting entirely and
+#                   booked the GROSS figure. Business Premium bundles ATP_ENTERPRISE
+#                   unconditionally, so the replacement cost is always owed when unchecked.
+#   BF-148 / 010 -- the DISABLED_SHARED_MAILBOX fall-through (reached precisely BECAUSE the
+#                   flag is false) advised a full-cost removal with nothing on the card saying
+#                   the coverage check never ran, while 020's byte-analogous safe-removal
+#                   branch has carried that hedge since 020:195.
+# ============================================================
+Describe 'BF-140 -- 260 nets MDO P1 as a precaution when the policy collection failed' {
+    BeforeAll {
+        $script:bf140s260 = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }
+
+        # cubic PR #181 P2 (080's New-B135Ctx idiom, verbatim): the precaution's held leg reads
+        # ctx.EffectiveSkuSet -- the DISABLED-AWARE entitlement -- so the fixture must build it
+        # the way UserContext.psm1:588-596 does: seed the held partnumber, expand only from its
+        # OWN suiteIncludes row, honouring per-user disabled plans. New-BaseUserContext leaves
+        # the set EMPTY, and a hand-empty set here is exactly what would let a raw-row read pass
+        # its own tests.
+        function script:New-Bf140Ctx {
+            param(
+                [string[]]$SkuList = @('SPB'),
+                [hashtable]$SkuData = $script:minimalSkuData,
+                [string[]]$DisabledPlans = @()
+            )
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $SkuList
+            foreach ($bf140Sku in $SkuList) {
+                [void]$ctx.EffectiveSkuSet.Add($bf140Sku)
+                if ($SkuData -and $SkuData.SuiteIncludes -and $SkuData.SuiteIncludes.ContainsKey($bf140Sku)) {
+                    foreach ($bf140Inc in @($SkuData.SuiteIncludes[$bf140Sku])) {
+                        if ($DisabledPlans -notcontains $bf140Inc) { [void]$ctx.EffectiveSkuSet.Add($bf140Inc) }
+                    }
+                }
+            }
+            $ctx.LicenseFriendly = 'Microsoft 365 Business Premium'
+            $ctx.MatchedScopedCaPolicy = $false
+            $ctx.ManagedDeviceCount = 0
+            # Reads FALSE precisely BECAUSE the policy fetch failed -- that is the whole point of
+            # the precaution. Never set it true on these fixtures except in the mixed-signal pin.
+            $ctx.MdoCoverageNonBuiltIn = $false
+            return $ctx
+        }
+
+        # 260 suppresses wholesale unless ManagedDevicesLoaded is true (260:21-22).
+        function script:New-Bf140Tenant {
+            param([bool]$MdoChecked = $true, [hashtable]$SkuData = $null)
+            $t = New-TestTenantContext
+            $t.ManagedDevicesLoaded = $true
+            $t.MdoCoverageChecked = $MdoChecked
+            if ($SkuData) { $t.SkuData = $SkuData }
+            return $t
+        }
+
+        function script:Get-Bf140Rec {
+            param($Ctx, $Tenant)
+            @(@(Invoke-Scenarios -Scenarios @($script:bf140s260) -Context $Ctx -TenantContext $Tenant) |
+                Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -notmatch 'Defender Suite' })[0]
+        }
+    }
+
+    It 'CONTROL: a measured run (MdoCoverageChecked true, and absent) is byte-identical' {
+        $ctx = New-Bf140Ctx
+        $checkedRec = Get-Bf140Rec -Ctx $ctx -Tenant (New-Bf140Tenant -MdoChecked $true)
+        $checkedRec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the fixture must reach the SPB downgrade card'
+        $prem = Get-SkuMonthlyPrice 'SPB'; $std = Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM'
+        $checkedRec.Savings | Should -Be ([math]::Round(($prem - $std) * 12, 2))
+        $checkedRec.Confidence | Should -Be 'Medium'
+        $checkedRec.Text | Should -Not -Match 'precaution'
+
+        # Back-compat: an ABSENT key must read as "checked" (020:195's idiom), so a fixture that
+        # predates the flag can never acquire a precautionary netting.
+        $absentTenant = New-Bf140Tenant -MdoChecked $true
+        $absentTenant.Remove('MdoCoverageChecked')
+        $absentTenant.ContainsKey('MdoCoverageChecked') | Should -BeFalse -Because 'non-vacuity: the key must really be gone'
+        $absentRec = Get-Bf140Rec -Ctx $ctx -Tenant $absentTenant
+        $absentRec | Should -Not -BeNullOrEmpty
+        $absentRec.Savings | Should -Be $checkedRec.Savings
+        $absentRec.Text | Should -BeExactly $checkedRec.Text
+    }
+
+    It 'nets the MDO P1 replacement and states the basis when MdoCoverageChecked is false' {
+        # Real-catalogue non-vacuity: Business Premium genuinely bundles MDO P1, so the
+        # entitlement gate is satisfied by evidence rather than by the fixture asserting it.
+        (@($script:minimalSkuData.SuiteIncludes['SPB']) -contains 'ATP_ENTERPRISE') |
+            Should -BeTrue -Because 'non-vacuity: the source suite must actually bundle ATP_ENTERPRISE'
+        $mdo = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
+        $mdo | Should -BeGreaterThan 0 -Because 'non-vacuity: an unpriced row would net nothing and must narrate nothing'
+
+        $ctx = New-Bf140Ctx
+        $baseRec = Get-Bf140Rec -Ctx $ctx -Tenant (New-Bf140Tenant -MdoChecked $true)
+        $baseRec | Should -Not -BeNullOrEmpty
+        $baseRec.Savings | Should -BeGreaterThan 0
+
+        $rec = Get-Bf140Rec -Ctx $ctx -Tenant (New-Bf140Tenant -MdoChecked $false)
+        $rec | Should -Not -BeNullOrEmpty -Because 'the finding must survive on unmeasured data, only its figure changes'
+        $rec.Savings | Should -Be ([math]::Round($baseRec.Savings - ($mdo * 12), 2))
+        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Text | Should -Match "Defender for Office 365 policy coverage could not be evaluated this run, so the MDO P1 replacement cost \([^)]*/mo\) has been netted out as a precaution rather than on confirmed coverage\."
+        # A precautionary netting has no measured coverage behind it, so the card must never
+        # also claim the user "appears to depend on" MDO (Get-MdoDependencyFinding's rule).
+        $rec.Text | Should -Not -Match 'appears to depend on' -Because 'a precaution must not be narrated as an observed policy-scope finding'
+        $rec.Tier | Should -Be 2
+        # Confidence is EVIDENCE STRENGTH: a figure resting on an assumed dependency is weaker
+        # than one resting on an observed one, so the precaution demotes exactly as the measured
+        # netting already did (the control above is Medium).
+        $baseRec.Confidence | Should -Be 'Medium' -Because 'non-vacuity: the demotion must be what the precaution changed'
+        $rec.Confidence | Should -Be 'Review'
+    }
+
+    It 'nets nothing when the suite bundles MDO but the plan is DISABLED for this user' {
+        # 050's BF-120 rule ("a disabled service plan is never re-admitted") landing on the
+        # precaution's held leg: an admin-disabled ATP_ENTERPRISE grants this user nothing, they
+        # lose nothing by moving to Business Standard, and netting its replacement would
+        # UNDERSTATE the saving by the MDO P1 price.
+        (@($script:minimalSkuData.SuiteIncludes['SPB']) -contains 'ATP_ENTERPRISE') |
+            Should -BeTrue -Because 'non-vacuity: the raw row must carry the plan for the disabled state to differ from it'
+        $ctx = New-Bf140Ctx -DisabledPlans @('ATP_ENTERPRISE')
+        $ctx.EffectiveSkuSet.Contains('ATP_ENTERPRISE') |
+            Should -BeFalse -Because 'non-vacuity: the fixture must really model the disabled plan'
+
+        $baseRec = Get-Bf140Rec -Ctx $ctx -Tenant (New-Bf140Tenant -MdoChecked $true)
+        $baseRec | Should -Not -BeNullOrEmpty
+        $rec = Get-Bf140Rec -Ctx $ctx -Tenant (New-Bf140Tenant -MdoChecked $false)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $baseRec.Savings -Because 'a disabled plan grants nothing, so its replacement must not be netted'
+        $rec.Text | Should -Not -Match 'precaution' -Because 'no money moved, so no sentence may claim any did'
+        $rec.Confidence | Should -Be 'Medium' -Because 'nothing was assumed, so the card keeps its measured confidence'
+    }
+
+    It 'mixed signals: a MEASURED coverage read on an unchecked run nets ONCE and keeps the measured prose' {
+        $measuredCtx = New-Bf140Ctx
+        $measuredCtx.MdoCoverageNonBuiltIn = $true
+        $measuredRec = Get-Bf140Rec -Ctx $measuredCtx -Tenant (New-Bf140Tenant -MdoChecked $true)
+        $measuredRec | Should -Not -BeNullOrEmpty
+        $mdo = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
+        $plainRec = Get-Bf140Rec -Ctx (New-Bf140Ctx) -Tenant (New-Bf140Tenant -MdoChecked $true)
+        $measuredRec.Savings | Should -Be ([math]::Round($plainRec.Savings - ($mdo * 12), 2))
+        $measuredRec.Text | Should -Match 'appears to depend on Defender for Office 365 coverage \(MDO P1\)'
+        $measuredRec.Text | Should -Not -Match 'precaution' -Because 'the measured leg states observed coverage, not an assumption'
+
+        $mixRec = Get-Bf140Rec -Ctx $measuredCtx -Tenant (New-Bf140Tenant -MdoChecked $false)
+        $mixRec | Should -Not -BeNullOrEmpty
+        $mixRec.Savings | Should -Be $measuredRec.Savings -Because 'the precaution must never net a second copy of the same replacement cost'
+        $mixRec.Text | Should -Match 'appears to depend on Defender for Office 365 coverage \(MDO P1\)'
+        $mixRec.Text | Should -Not -Match 'precaution'
+    }
+
+    It 'narrates nothing when the precaution moves no money (unpriced ATP_ENTERPRISE)' {
+        # 050's BF-102 / 080's BF-135 narration rule verbatim: the sentence is derived from the
+        # amount ACTUALLY netted, never from the branch alone. Contained mutation of module
+        # price state, restored in a finally.
+        $originalMdo = $script:minimalSkuData.MonthlyPrices['ATP_ENTERPRISE']
+        try {
+            $script:minimalSkuData.MonthlyPrices['ATP_ENTERPRISE'] = 0
+            (Get-SkuMonthlyPrice 'ATP_ENTERPRISE') | Should -Be 0 -Because 'non-vacuity: the row must really be unpriced'
+            $ctx = New-Bf140Ctx
+            $baseRec = Get-Bf140Rec -Ctx $ctx -Tenant (New-Bf140Tenant -MdoChecked $true)
+            $rec = Get-Bf140Rec -Ctx $ctx -Tenant (New-Bf140Tenant -MdoChecked $false)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be $baseRec.Savings
+            $rec.Text | Should -Not -Match 'precaution'
+        } finally {
+            $script:minimalSkuData.MonthlyPrices['ATP_ENTERPRISE'] = $originalMdo
+        }
+    }
+
+    It 'reads the held disabled-aware entitlement first and falls back to the canonical row only when the held spelling has no row' {
+        # PR #153 rule (d): spellings sharing a canonical base do NOT share its capabilities, so a
+        # canonical-FIRST read would net a replacement cost for an entitlement the held edition
+        # never carried. Unfalsifiable against the live catalogue on its own -- every Business
+        # Premium spelling has its own row and agrees with SPB on ATP_ENTERPRISE -- so inject the
+        # disagreement on a CLONE (the shared fixture is never mutated).
+        $ownRowSku    = 'Microsoft_365_Business_Premium_Fixture_Own_Row_No_Mdo'
+        $aliasOnlySku = 'Microsoft_365_Business_Premium_Fixture_Alias_Only'
+        (@($script:minimalSkuData.SuiteIncludes['SPB']) -contains 'ATP_ENTERPRISE') |
+            Should -BeTrue -Because 'non-vacuity: the canonical the two fixtures alias to must carry MDO'
+
+        $aliases = @{}
+        foreach ($k in $script:minimalSkuData.PlanCapabilityAliases.Keys) { $aliases[$k] = $script:minimalSkuData.PlanCapabilityAliases[$k] }
+        $aliases[$ownRowSku]    = 'SPB'
+        $aliases[$aliasOnlySku] = 'SPB'
+        $si = @{}
+        foreach ($k in $script:minimalSkuData.SuiteIncludes.Keys) { $si[$k] = $script:minimalSkuData.SuiteIncludes[$k] }
+        $si[$ownRowSku] = @('EXCHANGE_S_STANDARD', 'TEAMS1', 'AAD_PREMIUM')   # own row, deliberately NO MDO
+        # $aliasOnlySku deliberately gets NO row at all -- that is the fallback case.
+        $clone = @{}
+        foreach ($k in $script:minimalSkuData.Keys) { $clone[$k] = $script:minimalSkuData[$k] }
+        $clone['PlanCapabilityAliases'] = $aliases
+        $clone['SuiteIncludes']         = $si
+        $clone['BusinessPremiumSkus']   = @(@($script:minimalSkuData.BusinessPremiumSkus) + $ownRowSku + $aliasOnlySku)
+
+        $spbPrice = Get-SkuMonthlyPrice 'SPB'
+        $mdo      = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
+        $spbPrice | Should -BeGreaterThan 0
+        $mdo      | Should -BeGreaterThan 0
+        try {
+            $script:minimalSkuData.MonthlyPrices[$ownRowSku]    = $spbPrice
+            $script:minimalSkuData.MonthlyPrices[$aliasOnlySku] = $spbPrice
+            $tenant = New-Bf140Tenant -MdoChecked $false -SkuData $clone
+
+            $ownRec = Get-Bf140Rec -Ctx (New-Bf140Ctx -SkuList @($ownRowSku) -SkuData $clone) -Tenant $tenant
+            $ownRec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the own-row fixture must reach the downgrade card'
+            $ownRec.Text | Should -Not -Match 'precaution' -Because 'the held edition own row says it bundles no MDO -- the canonical must not overrule it'
+
+            $aliasRec = Get-Bf140Rec -Ctx (New-Bf140Ctx -SkuList @($aliasOnlySku) -SkuData $clone) -Tenant $tenant
+            $aliasRec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the alias-only fixture must reach the downgrade card'
+            $aliasRec.Text | Should -Match 'netted out as a precaution rather than on confirmed coverage' -Because 'with no own row, an unknown bundle falls back to the canonical family rather than reading as "bundles nothing"'
+            $aliasRec.Savings | Should -Be ([math]::Round($ownRec.Savings - ($mdo * 12), 2)) -Because 'the two arms are priced identically, so the whole difference is the one netted leg'
+        } finally {
+            $script:minimalSkuData.MonthlyPrices.Remove($ownRowSku)
+            $script:minimalSkuData.MonthlyPrices.Remove($aliasOnlySku)
+        }
+    }
+}
+
+Describe 'BF-148 -- 010 DISABLED_SHARED_MAILBOX hedges when MDO policy scope was never evaluated' {
+    BeforeAll {
+        $script:bf148s010 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+
+        # The safe-removal fall-through: disabled, licensed, shared mailbox, under 50 GB, no
+        # archive, no measured MDO coverage (010:342). Same shape as the pre-existing
+        # data-backup-note fixture in the '010-DisabledAccount: safe-removal' Context.
+        function script:New-Bf148Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsLicensed = $true
+            $ctx.IsLitigationHold = $false
+            $ctx.IsSharedMailbox = $true
+            $ctx.MailboxSizeMB = 10000     # under 50 GB
+            $ctx.ArchiveStatus = 'None'
+            $ctx.MdoCoverageNonBuiltIn = $false
+            return $ctx
+        }
+
+        function script:Get-Bf148Rec {
+            param($Tenant)
+            @(@(Invoke-Scenarios -Scenarios @($script:bf148s010) -Context (New-Bf148Ctx) -TenantContext $Tenant) |
+                Where-Object { $_.Tag -eq 'DISABLED_SHARED_MAILBOX' })[0]
+        }
+    }
+
+    It 'appends 020s verbatim hedge when MdoCoverageChecked is false, leaving money, tier and confidence untouched' {
+        $checkedRec = Get-Bf148Rec -Tenant (New-TestTenantContext)
+        $checkedRec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the fixture must reach the safe-removal branch'
+
+        $tenant = New-TestTenantContext; $tenant.MdoCoverageChecked = $false
+        $rec = Get-Bf148Rec -Tenant $tenant
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match ([regex]::Escape(' Note: MDO policy scope was not evaluated - verify this mailbox is not covered by Defender policies before removing license.'))
+        # Text-only fix: the hedge convention here is HEDGE IN TEXT, KEEP THE MONEY.
+        $rec.Savings    | Should -Be $checkedRec.Savings
+        $rec.Savings    | Should -BeGreaterThan 0 -Because 'non-vacuity: there must be a figure for the pin to protect'
+        $rec.Tier       | Should -Be $checkedRec.Tier
+        $rec.Tier       | Should -Be 1
+        $rec.Confidence | Should -Be $checkedRec.Confidence
+        $rec.Confidence | Should -Be 'High'
+    }
+
+    It 'CONTROL: a checked run and an absent key are byte-identical and carry no hedge' {
+        $checkedRec = Get-Bf148Rec -Tenant (New-TestTenantContext)
+        $checkedRec | Should -Not -BeNullOrEmpty
+        $checkedRec.Text | Should -Not -Match 'MDO policy scope was not evaluated'
+
+        $absentTenant = New-TestTenantContext
+        $absentTenant.Remove('MdoCoverageChecked')
+        $absentTenant.ContainsKey('MdoCoverageChecked') | Should -BeFalse -Because 'non-vacuity: the key must really be gone'
+        $absentRec = Get-Bf148Rec -Tenant $absentTenant
+        $absentRec | Should -Not -BeNullOrEmpty
+        $absentRec.Text | Should -BeExactly $checkedRec.Text
+        $absentRec.Savings | Should -Be $checkedRec.Savings
+    }
+}
+
+# ---------------------------------------------------------------------------
+# BF-137 -- Microsoft Copilot for Sales is a Dynamics product, not an M365 seat
+#
+# 100 reads its Copilot lists from tenant.SkuData; a held spelling on none of
+# them still reaches the pipeline through the `-match 'COPILOT'` RESIDUAL at two
+# sites ($hasCopilotAny, and the fallback candidate set). Microsoft_Copilot_for_Sales
+# (priced 15.60 in M365SkuPricing.csv) matches that residual, so a Sales-ONLY seat
+# was labelled "M365 Copilot", judged against ctx.CopilotUsage -- the Microsoft 365
+# in-app Copilot report, which cannot see Dynamics usage -- and reclaimed at
+# 15.60 x 12 = EUR 187.20 at Confidence High.
+#
+# BF-076 only stopped the Sales SKU WINNING a co-hold pick; the solo seat still fell
+# through. The fix excludes the Dynamics spellings from both residual sites, exactly
+# as Studio and Security are already excluded, so a Sales-only seat gets NO M365
+# Copilot card at all -- Dynamics products are outside this tool's scope, like every
+# other unassessed Dynamics SKU. The tracker's alternative (its own informational
+# card) is deliberately NOT taken: a new tag needs TagDisplay / RemediationActions /
+# GuideCoverage lockstep, which is a separate piece of work.
+# ---------------------------------------------------------------------------
+Describe 'BF-137 -- a Dynamics Sales Copilot seat is never reclaimed as M365 Copilot' {
+    BeforeAll {
+        $script:bf137s100 = $script:allScenarios | Where-Object { $_.Tag -eq 'COPILOT' }
+        $script:bf137s100 | Should -Not -BeNullOrEmpty
+        $script:bf137Tenant = New-TestTenantContext
+        $script:bf137SalesAnnual = [math]::Round((Get-SkuMonthlyPrice 'Microsoft_Copilot_for_Sales') * 12, 2)
+
+        # Local fixture (self-contained so this Describe passes alone under the mutation
+        # harness's -FullNameFilter runs).
+        function script:New-Bf137Ctx {
+            param([string[]]$SkuList)
+            $c = New-BaseUserContext
+            $c.UPN = 'bf137-sales@contoso.com'
+            $c.SkuList = $SkuList
+            $c.HasAnyActivity = $false
+            $c.CopilotUsage = $null
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            [decimal]$m = 0; foreach ($s in $SkuList) { $m += Get-SkuMonthlyPrice $s }
+            $c.MonthlyCost = $m
+            $c.AnnualCost = [math]::Round($m * 12, 2)
+            return $c
+        }
+    }
+
+    It 'BF-137 non-vacuity: the Sales SKU is priced, so the old residual had a real figure to book' {
+        $script:bf137SalesAnnual | Should -BeGreaterThan 0 -Because 'the whole defect is that EUR 187.20/yr was booked off the wrong report'
+        $script:bf137SalesAnnual | Should -Be 187.20
+    }
+
+    It 'BF-137: an idle Sales-only seat produces no M365 Copilot finding at all' {
+        # Before the fix: COPILOT_RECLAIM, Confidence High, Savings 187.20 -- judged on
+        # ctx.CopilotUsage, a report that never covers Dynamics Sales.
+        $ctx = New-Bf137Ctx -SkuList @('SPE_E3', 'Microsoft_Copilot_for_Sales')
+        $results = @(Invoke-Scenarios -Scenarios @($script:bf137s100) -Context $ctx -TenantContext $script:bf137Tenant)
+        @($results | Where-Object { $_.Tag -like 'COPILOT*' -or $_.Tag -like 'AI_*' }) | Should -BeNullOrEmpty `
+            -Because 'a Dynamics Copilot seat cannot be assessed from the Microsoft 365 Copilot usage report'
+        foreach ($r in $results) {
+            $r.Savings | Should -Not -Be $script:bf137SalesAnnual
+            $r.Text | Should -Not -Match 'M365 Copilot'
+        }
+    }
+
+    It 'BF-137: an ACTIVE Sales-only seat gets no watchlist card either' {
+        # The same wrong-product labelling, one branch over: "M365 Copilot assigned with
+        # zero Copilot activity" about a licence the M365 report never measures.
+        $ctx = New-Bf137Ctx -SkuList @('SPE_E3', 'Microsoft_Copilot_for_Sales')
+        $ctx.HasAnyActivity = $true
+        $ctx.EmailTotal = 120
+        $results = @(Invoke-Scenarios -Scenarios @($script:bf137s100) -Context $ctx -TenantContext $script:bf137Tenant)
+        @($results | Where-Object { $_.Tag -eq 'COPILOT_WATCHLIST' }) | Should -BeNullOrEmpty
+        foreach ($r in $results) { $r.Text | Should -Not -Match 'M365 Copilot' }
+    }
+
+    It 'BF-137: a Sales seat with no M365 base is not told it lacks a Copilot base licence' {
+        # COPILOT_PREREQUISITE asserted "Copilot requires at least one paid M365/O365 plan"
+        # about a Dynamics add-on whose prerequisites this tool does not model.
+        $ctx = New-Bf137Ctx -SkuList @('Microsoft_Copilot_for_Sales')
+        $results = @(Invoke-Scenarios -Scenarios @($script:bf137s100) -Context $ctx -TenantContext $script:bf137Tenant)
+        @($results | Where-Object { $_.Tag -eq 'COPILOT_PREREQUISITE' }) | Should -BeNullOrEmpty
+    }
+
+    It 'CONTROL: a real M365 Copilot co-held with Sales is still assessed, priced off the M365 spelling' {
+        # The exclusion must remove the WRONG product, never the right one. The co-hold
+        # direction is also pinned by the BF-076b residual-precedence row in the Wave 3
+        # Describe; this is its local, exclusion-aware twin.
+        $ctx = New-Bf137Ctx -SkuList @('SPE_E3', 'Microsoft_365_Copilot', 'Microsoft_Copilot_for_Sales')
+        $results = @(Invoke-Scenarios -Scenarios @($script:bf137s100) -Context $ctx -TenantContext $script:bf137Tenant)
+        $rec = $results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'Microsoft_365_Copilot') * 12, 2))
+        $rec.Savings | Should -Not -Be $script:bf137SalesAnnual
+        $rec.Metadata.FlaggedSkus | Should -Be @('Microsoft_365_Copilot')
+    }
+
+    It 'BF-137: the residual candidate set never prices a Dynamics seat over a genuine Copilot spelling' {
+        # The SECOND residual site is reachable whenever a real M365 Copilot spelling sits
+        # outside the canonical lists -- Microsoft_365_Copilot_EDU (Microsoft 365 Copilot,
+        # Education Faculty) is exactly that, and it carries no price row, so the
+        # priced-preferred pick reached past it and quoted the Dynamics SKU's own EUR 187.20
+        # on a card judged against the M365 Copilot usage report. Real catalogue shape, no
+        # injected SkuData.
+        (Get-SkuMonthlyPrice 'Microsoft_365_Copilot_EDU') | Should -Be 0 -Because 'non-vacuity: price is only what steers the pick while the EDU spelling is unpriced'
+        $ctx = New-Bf137Ctx -SkuList @('SPE_E3', 'Microsoft_365_Copilot_EDU', 'Microsoft_Copilot_for_Sales')
+        $results = @(Invoke-Scenarios -Scenarios @($script:bf137s100) -Context $ctx -TenantContext $script:bf137Tenant)
+        $rec = $results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty -Because 'the EDU spelling is a genuine M365 Copilot licence and stays assessed'
+        $rec.Savings | Should -Not -Be $script:bf137SalesAnnual -Because 'a Dynamics price must never be booked on this card'
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'Microsoft_365_Copilot_EDU'
+    }
+
+    It 'CONTROL: the exclusion is targeted -- a Sales seat beside Copilot Studio keeps the Studio card' {
+        $ctx = New-Bf137Ctx -SkuList @('SPE_E3', 'COPILOT_STUDIO', 'Microsoft_Copilot_for_Sales')
+        $results = @(Invoke-Scenarios -Scenarios @($script:bf137s100) -Context $ctx -TenantContext $script:bf137Tenant)
+        @($results | Where-Object { $_.Tag -eq 'COPILOT_STUDIO' }).Count | Should -Be 1 `
+            -Because 'the Dynamics exclusion touches the productivity residual only'
+        @($results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' }) | Should -BeNullOrEmpty
+    }
+
+    It 'BF-137 SOURCE PIN: both residual sites carry the Dynamics exclusion' {
+        # The defect existed at two independent sites ($hasCopilotAny and the fallback
+        # candidate set); fixing one leaves the other live, so the pin is on both.
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\100-CopilotAdoption.ps1" -Raw
+        $src.Length | Should -BeGreaterThan 5000 -Because 'non-vacuity: the scenario source must actually have been read'
+        $src | Should -Match '\$dynamicsCopilotSkus\s*=' -Because 'the excluded set is named once, like the studio/security lists'
+        # CODE lines only -- two comments in this file quote the residual expression, and a
+        # pin that counted them would drift the moment a comment was reworded.
+        $residualLines = @(($src -split "`r?`n") | Where-Object { $_ -match "-match 'COPILOT'" -and $_.TrimStart() -notlike '#*' })
+        $residualLines.Count | Should -Be 2 -Because 'non-vacuity: this is the two-site shape the fix targets'
+        foreach ($line in $residualLines) {
+            $line | Should -Match '\$_\s+-notin\s+\$dynamicsCopilotSkus'
+        }
+    }
+}
+
+# ---------------------------------------------------------------------------
+# BF-145 (BF-073 sibling) -- a mailbox being READ is not "zero M365 workload activity"
+#
+# $workloadReady was ctx.HasAnyActivity OR a human Teams signal. HasAnyActivity
+# (UserContext.psm1:644-647) sums EmailTotal (Send + Receive) and deliberately
+# excludes EmailRead, so a seat with send=0 / receive=0 / reads>0 -- somebody is
+# opening that mailbox -- fell into COPILOT_RECLAIM, was told at Confidence High
+# that it shows "no readiness for AI-assisted productivity", and had the full
+# Copilot cost booked. BF-073 added EmailRead to the equivalent absence gates in
+# 030/040/050/091/135; 100 was never swept.
+#
+# Routing alone is only half the fix (the BF-048 lesson in the sibling Describe
+# above): the watchlist evidence list is built from EmailTotal / Teams / SP / OD, so
+# a reads-only user reached a card asserting activity with an EMPTY evidence list.
+# ---------------------------------------------------------------------------
+Describe 'BF-145 -- reads-only mailbox activity keeps a Copilot seat off the reclaim list' {
+    BeforeAll {
+        $script:bf145s100 = $script:allScenarios | Where-Object { $_.Tag -eq 'COPILOT' }
+        $script:bf145s100 | Should -Not -BeNullOrEmpty
+        $script:bf145Tenant = New-TestTenantContext
+
+        # Idle on every counter HasAnyActivity sums; EmailRead is the only variable each
+        # row below changes, so a positive row and its control differ in nothing else.
+        function script:New-Bf145Ctx {
+            $c = New-BaseUserContext
+            $c.UPN = 'bf145-reader@contoso.com'
+            $c.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
+            $c.HasAnyActivity = $false
+            $c.EmailTotal = 0; $c.EmailSend = 0; $c.EmailReceive = 0; $c.EmailRead = 0
+            $c.TeamsTotal = 0; $c.TeamsChatMsg = 0; $c.TeamsMeetings = 0; $c.TeamsMeetingsOrganized = 0
+            $c.SPTotal = 0; $c.ODTotal = 0
+            $c.CopilotUsage = $null
+            return $c
+        }
+    }
+
+    It 'BF-145: a mailbox with reads but no sends or receives is not reclaimed as zero-activity' {
+        $ctx = New-Bf145Ctx
+        $ctx.EmailRead = 40
+        $results = @(Invoke-Scenarios -Scenarios @($script:bf145s100) -Context $ctx -TenantContext $script:bf145Tenant)
+        @($results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' }) | Should -BeNullOrEmpty `
+            -Because '40 recorded reads falsify the "zero M365 workload activity" premise'
+        $rec = $results | Where-Object { $_.Tag -eq 'COPILOT_WATCHLIST' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty -Because 'an active user not using Copilot is the watchlist population'
+        $rec.Savings | Should -Be 0
+        foreach ($r in $results) {
+            $r.Text | Should -Not -Match 'zero M365 workload activity'
+            $r.Text | Should -Not -Match 'no readiness for AI-assisted productivity'
+        }
+    }
+
+    It 'BF-145: the watchlist card names the reads as its evidence (BF-048 empty-list class)' {
+        $ctx = New-Bf145Ctx
+        $ctx.EmailRead = 40
+        $rec = @(Invoke-Scenarios -Scenarios @($script:bf145s100) -Context $ctx -TenantContext $script:bf145Tenant) |
+            Where-Object { $_.Tag -eq 'COPILOT_WATCHLIST' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match '40 emails read'
+        $rec.Text | Should -Not -Match 'active in M365 workloads\.' `
+            -Because 'an evidence list that renders empty asserts activity the card cannot show'
+    }
+
+    It 'BF-145 NON-VACUITY CONTROL: the identical seat with EmailRead = 0 still books the full reclaim' {
+        $ctx = New-Bf145Ctx
+        $ctx.EmailRead = 0
+        $rec = @(Invoke-Scenarios -Scenarios @($script:bf145s100) -Context $ctx -TenantContext $script:bf145Tenant) |
+            Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty -Because 'a genuinely idle Copilot seat is still a reclaim'
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'Microsoft_365_Copilot') * 12, 2))
+        $rec.Confidence | Should -Be 'High'
     }
 }

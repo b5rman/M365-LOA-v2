@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 27 Pester test files, 4,737 tests
+tests/                                   # 27 Pester test files, 4,771 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,31 +443,34 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.141** -- latest change below; the full history (147 entries) is in
+Current: **v0.9.142** -- latest change below; the full history (148 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.141 -- Cross-assessment deference is license-precise; add-ons are never booked twice beside a whole-account downgrade
+### v0.9.142 -- A failed apps-usage report never reads as "no desktop"; Copilot evidence is product- and read-aware
 
-- A shared mailbox, room or equipment account holding a premium suite plus an interactive
-  add-on (Copilot, Visio, Power BI, Teams Premium) was booked twice: the whole-account
-  downgrade to Exchange Online Plan 2 already prices every held license into its figure, and
-  the add-on's own shelfware/overlap assessments then booked the same add-on again -- the sum
-  hit the account's annual-cost cap and silently erased the Exchange Online remainder the
-  downgrade card promised to keep. The whole-account claim now names every priced license it
-  consumes, and the add-on assessments (shelfware, Copilot pipeline, Visio-seeded, Power BI
-  Pro/Premium-Per-User) stand down for exactly those licenses -- and only those.
-- The sign-in-hygiene review (a zero-saving observation) no longer suppresses the no-Teams
-  and standalone-Teams findings on the same seat -- real figures were being deleted by a card
-  that books nothing.
-- Cross-assessment deference between the downgrade routes is now license-precise: a claim on
-  one seat no longer deletes an unrelated co-held seat's finding (e.g. an E5 claimed for a
-  Frontline right-size no longer silently drops the co-held Office 365 E3's E3-to-E1
-  assessment), and zero-saving hedge cards no longer delete real alternatives (an email-only
-  E5 seat on a tenant without the PSTN call log now gets its standalone-Exchange assessment
-  beside the voice review, where previously it got only the review). The Windows-license
-  reclaim beside a bundle consolidation is deferred only when the consolidation actually
-  books that same Windows license.
-- **Test coverage**: 4,667 -> 4,737 Pester tests.
+- When the Microsoft 365 Apps usage report was not collected, every user's desktop-usage flags
+  read as false, so the E3-to-E1 downgrade booked its full delta on an unmeasured "web/mobile
+  only" premise and the Exchange-only downgrade failed to stand down for real web-app users.
+  The E3-to-E1 assessment now presents a review card naming the gap (with the figure as a
+  conditional only -- and, for a Windows 365 Enterprise holder whose suite supplies the Cloud
+  PC prerequisites, the condition also names that dependency, which is measured even when app
+  usage is not); the Exchange-only downgrade stands down entirely, mirroring its existing
+  Teams-device handling. A user merely absent from a collected report is still a measured
+  zero -- behaviour there is unchanged.
+- The Business Premium downgrade now nets the Defender for Office 365 P1 replacement cost as
+  a stated precaution when policy coverage could not be evaluated this run (previously the
+  gross delta was booked), reading the user's actual entitlements so a disabled service plan
+  is never counted; the disabled-shared-mailbox reclaim gained the same "MDO policy scope was
+  not evaluated" note its shared-mailbox sibling already carried.
+- Microsoft 365 Copilot for Sales (a Dynamics 365 product whose usage is invisible to the
+  M365 Copilot report) is no longer swept into the M365 Copilot assessment: a Sales-only seat
+  previously booked a full reclaim at High confidence off the wrong report, and a Sales seat
+  next to an unpriced education Copilot could be quoted at the Dynamics price. Dynamics
+  Copilot products are outside this audit's scope and are no longer assessed.
+- A mailbox with recorded reads but no sends or receives is no longer reclaimed as "zero M365
+  workload activity" -- somebody is opening that mailbox, so the Copilot seat routes to the
+  watchlist instead, and the watchlist card names the reads as its evidence.
+- **Test coverage**: 4,737 -> 4,771 Pester tests.
 
 ## License
 

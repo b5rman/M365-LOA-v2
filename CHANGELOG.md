@@ -1,10 +1,36 @@
 # Changelog
 
-Current: **v0.9.141**
+Current: **v0.9.142**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.142 -- A failed apps-usage report never reads as "no desktop"; Copilot evidence is product- and read-aware
+
+- When the Microsoft 365 Apps usage report was not collected, every user's desktop-usage flags
+  read as false, so the E3-to-E1 downgrade booked its full delta on an unmeasured "web/mobile
+  only" premise and the Exchange-only downgrade failed to stand down for real web-app users.
+  The E3-to-E1 assessment now presents a review card naming the gap (with the figure as a
+  conditional only -- and, for a Windows 365 Enterprise holder whose suite supplies the Cloud
+  PC prerequisites, the condition also names that dependency, which is measured even when app
+  usage is not); the Exchange-only downgrade stands down entirely, mirroring its existing
+  Teams-device handling. A user merely absent from a collected report is still a measured
+  zero -- behaviour there is unchanged.
+- The Business Premium downgrade now nets the Defender for Office 365 P1 replacement cost as
+  a stated precaution when policy coverage could not be evaluated this run (previously the
+  gross delta was booked), reading the user's actual entitlements so a disabled service plan
+  is never counted; the disabled-shared-mailbox reclaim gained the same "MDO policy scope was
+  not evaluated" note its shared-mailbox sibling already carried.
+- Microsoft 365 Copilot for Sales (a Dynamics 365 product whose usage is invisible to the
+  M365 Copilot report) is no longer swept into the M365 Copilot assessment: a Sales-only seat
+  previously booked a full reclaim at High confidence off the wrong report, and a Sales seat
+  next to an unpriced education Copilot could be quoted at the Dynamics price. Dynamics
+  Copilot products are outside this audit's scope and are no longer assessed.
+- A mailbox with recorded reads but no sends or receives is no longer reclaimed as "zero M365
+  workload activity" -- somebody is opening that mailbox, so the Copilot seat routes to the
+  watchlist instead, and the watchlist card names the reads as its evidence.
+- **Test coverage**: 4,737 -> 4,771 Pester tests.
 
 ### v0.9.141 -- Cross-assessment deference is license-precise; add-ons are never booked twice beside a whole-account downgrade
 

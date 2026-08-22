@@ -53,13 +53,24 @@
         $copilotBusinessSkus     = $tenant.SkuData.CopilotBusinessSkus
         $copilotSecuritySkus     = if ($tenant.SkuData.ContainsKey('CopilotSecuritySkus')) { $tenant.SkuData.CopilotSecuritySkus } else { @('MICROSOFT_SECURITY_COPILOT') }
         $copilotStudioSkus       = if ($tenant.SkuData.ContainsKey('CopilotStudioSkus')) { $tenant.SkuData.CopilotStudioSkus } else { @('COPILOT_STUDIO','COPILOT_STUDIO_VIRAL') }
+        # BF-137: Dynamics-family Copilot add-ons. They match the `-match 'COPILOT'` residual
+        # below, but this whole scenario judges a seat against ctx.CopilotUsage -- the
+        # Microsoft 365 in-app Copilot usage report, which never covers Dynamics. A Sales-only
+        # seat was therefore labelled "M365 Copilot" and reclaimed at its own price on evidence
+        # that could not exist for it. Excluded from BOTH residual sites exactly as the studio
+        # and security lists already are, so such a seat produces no card here at all --
+        # Dynamics products sit outside this tool's scope, like every other unassessed Dynamics
+        # SKU. (The tracker's alternative, a dedicated informational card, is deliberately not
+        # taken: a new tag needs TagDisplay / RemediationActions / GuideCoverage lockstep.)
+        # Scenario-local by necessity -- M365SkuData.json carries no Dynamics-Copilot list.
+        $dynamicsCopilotSkus     = @('Microsoft_Copilot_for_Sales')
 
         $hasCopilotProd     = @($ctx.SkuList | Where-Object { $_ -in $copilotProductivitySkus }).Count -gt 0
         $hasCopilotBusiness = @($ctx.SkuList | Where-Object { $_ -in $copilotBusinessSkus }).Count -gt 0
         $hasCopilotSecurity = @($ctx.SkuList | Where-Object { $_ -in $copilotSecuritySkus }).Count -gt 0
         $hasCopilotStudio   = @($ctx.SkuList | Where-Object { $_ -in $copilotStudioSkus }).Count -gt 0
         $hasCopilotAny      = $hasCopilotProd -or $hasCopilotBusiness -or
-            @($ctx.SkuList | Where-Object { $_ -match 'COPILOT' -and $_ -notin $copilotStudioSkus -and $_ -notin $copilotSecuritySkus -and $_ -notin $copilotBusinessSkus -and $_ -notin $copilotProductivitySkus }).Count -gt 0
+            @($ctx.SkuList | Where-Object { $_ -match 'COPILOT' -and $_ -notin $copilotStudioSkus -and $_ -notin $copilotSecuritySkus -and $_ -notin $dynamicsCopilotSkus -and $_ -notin $copilotBusinessSkus -and $_ -notin $copilotProductivitySkus }).Count -gt 0
 
         if (-not $hasCopilotProd -and -not $hasCopilotBusiness -and -not $hasCopilotAny -and -not $hasCopilotSecurity -and -not $hasCopilotStudio) { return $null }
 
@@ -88,7 +99,11 @@
             # exactly as before; only the pick WITHIN a candidate set changed.
             $_cpCandidates = @($ctx.SkuList | Where-Object { $_ -in ($copilotProductivitySkus + $copilotBusinessSkus) })
             if ($_cpCandidates.Count -eq 0) {
-                $_cpCandidates = @($ctx.SkuList | Where-Object { $_ -match 'COPILOT' -and $_ -notin $copilotStudioSkus -and $_ -notin $copilotSecuritySkus })
+                # BF-137: the Dynamics exclusion is repeated here on purpose -- $hasCopilotAny
+                # and this fallback set are independent gates, and fixing one alone would leave
+                # the other free to pick a Dynamics spelling as $copilotSku on any seat that
+                # reached this block for another reason.
+                $_cpCandidates = @($ctx.SkuList | Where-Object { $_ -match 'COPILOT' -and $_ -notin $copilotStudioSkus -and $_ -notin $copilotSecuritySkus -and $_ -notin $dynamicsCopilotSkus })
             }
             $copilotSku = @($_cpCandidates |
                 Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 } |
@@ -193,7 +208,19 @@
                 # meetings read as idle and was told, at High confidence with the Copilot annual
                 # cost booked, that they show "no readiness for AI-assisted productivity".
                 # Organizing meetings is precisely the shape Copilot's meeting features serve.
-                $workloadReady = $ctx.HasAnyActivity -or
+                # BF-145 (BF-073 sibling): EmailRead is a SEPARATE UserContext field
+                # (UserContext.psm1:177) and is NOT one of EmailTotal's summands (Send +
+                # Receive), so HasAnyActivity reads a mailbox that is being OPENED but neither
+                # sends nor receives as completely idle. RECLAIM then asserts "zero M365
+                # workload activity" at Confidence High and books the full Copilot cost against
+                # somebody demonstrably working in their mailbox. Batch-D's split rule places
+                # this gate on the "is there any human activity at all" side, which reads the
+                # reads; the term routes such a seat into the existing WATCHLIST branch (Tier 2
+                # / Savings 0) rather than adding a branch.
+                # The term is LOCAL: adding EmailRead to UserContext.HasAnyActivity itself is
+                # the module-wide BF-120 class and needs its own consumer sweep across every
+                # scenario that reads the flag, several of which gate money on it.
+                $workloadReady = $ctx.HasAnyActivity -or ([int]$ctx.EmailRead -gt 0) -or
                     (Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized)
 
                 # Was Copilot usage actually measured this run? The Copilot report can
@@ -303,6 +330,11 @@
                     # WATCHLIST - zero Copilot but active workloads (training candidate)
                     $wlParts = [System.Collections.Generic.List[string]]::new()
                     if ($ctx.EmailTotal -gt 0) { [void]$wlParts.Add("$($ctx.EmailTotal) emails") }
+                    # BF-145: same second half as BF-048 below -- routing the reader here is
+                    # only half the fix. EmailTotal is Send + Receive, so a reads-only mailbox
+                    # rendered an EMPTY evidence list on a card that asserts the user "is active
+                    # in M365 workloads".
+                    if ([int]$ctx.EmailRead -gt 0) { [void]$wlParts.Add("$([int]$ctx.EmailRead) emails read") }
                     if ($ctx.TeamsChatMsg -gt 0) { [void]$wlParts.Add("$($ctx.TeamsChatMsg) Teams chats") }
                     if ($ctx.TeamsMeetings -gt 0) { [void]$wlParts.Add("$($ctx.TeamsMeetings) Teams meetings") }
                     # BF-048: routing the organizer here was only half the fix -- this list was

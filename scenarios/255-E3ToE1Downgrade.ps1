@@ -150,6 +150,71 @@
 
         if ($annualSave -le 0) { return $null }
 
+        # BF-139 (RC2): this scenario's entire premise -- "uses only web/mobile apps" -- rests
+        # on ONE input, ctx.UsesDesktop, and nothing else in this file reads UsesWeb, UsesMobile
+        # or M365App at all. UserContext leaves UsesDesktop $false for EVERY user when the
+        # m365AppDetail report did not download, so a failed download made every E3 holder look
+        # desktop-free and this card booked the netted delta at Medium confidence -- unmeasured
+        # data rendered as a measured zero, on the one signal the whole finding turns on.
+        #
+        # The report-level 'M365AppUsageData' token (Helpers Get-AvailableDataTokens) is the
+        # only signal that separates the two states. It is deliberately NOT a DependsOn gate
+        # (a withheld token must not silently delete every consumer), so the check lives here.
+        #
+        # BF-109 governs the other direction and is why this reads the REPORT-level token and
+        # never ctx.M365App or the per-user 'M365AppPlatform' missing-data token: a user with
+        # no desktop app usage legitimately has no m365AppDetail row, so per-user absence on a
+        # LOADED report is a measured zero -- precisely this scenario's own target population.
+        # Keying on the per-user signal would silence the finding for exactly the people it
+        # exists for (the regression BF-109 fixed in 256's sibling guard).
+        #
+        # A CARD rather than a silent `return $null`, and Review/Savings=0 rather than a booked
+        # figure -- 095-Shelfware's activations-unavailable branch is the reference shape. The
+        # E3 seat and its potential saving are real facts worth surfacing; only the "no desktop"
+        # premise is unestablished, so the figure stays in prose as a conditional.
+        #
+        # PLACEMENT: below the deference, hold/archive/size, price and annual-delta guards, for
+        # the reason the Cloud PC block below states at length -- a seat already claimed by a
+        # Tier-1 removal, or one whose mailbox rules the downgrade out anyway, must not collect
+        # a noise card about a downgrade nobody is proposing. Above the Cloud PC block because
+        # that card's own text makes the same unmeasured "no desktop" claim -- the hedge folds
+        # the (measured) Cloud PC dependency into its OWN conditional instead, so the seat
+        # never reads desktop-unused as sufficient (review-round MEDIUM).
+        # BF-020 determination, HOISTED above the hedge (review-round MEDIUM, PR 4): the two
+        # figures below are read by BOTH the hedge card and the Cloud PC block further down --
+        # ctx.HasCpcEnterprise and the prerequisite reads are MEASURED licence facts, fully
+        # available on a failed-report run, and a hedge that withholds a determination the run
+        # possesses lets "desktop apps confirmed unused" read as sufficient on a seat where it
+        # is not (acting on it breaks the Cloud PC assignment). One computation, two readers --
+        # the full rationale for the gate itself stays with the Cloud PC block below.
+        $cpcSourceSupplies = $ctx.HasCpcEnterprise -and (Test-SkuBundlesCpcPrereq -Sku $userE3 -SkuData $tenant.SkuData)
+        $cpcAllPrereqsSurvive = $false
+        if ($cpcSourceSupplies) {
+            $cpcSurvivors = Get-CpcPrereqSurvivors -SkuList $ctx.SkuList -RemovedSku $userE3 -SkuData $tenant.SkuData
+            $cpcAllPrereqsSurvive = $cpcSurvivors.Intune -and $cpcSurvivors.Entra -and $cpcSurvivors.Windows
+        }
+        $cpcDependencyLive255 = ($cpcSourceSupplies -and -not $cpcAllPrereqsSurvive)
+
+        $m365AppMeasured255 = $tenant -and $tenant.ContainsKey('AvailableData') -and
+                              (@($tenant.AvailableData) -contains 'M365AppUsageData')
+        if (-not $m365AppMeasured255) {
+            $rec = [Recommendation]::new()
+            # Sentences start capitalised and separate with " -- ": both dashboards split
+            # assessment prose into bullets on (?<=[.!?])\s+(?=[A-Z0-9]) (the PR #107 class).
+            # On a Cloud-PC-bound seat the conditional carries BOTH conditions and the note
+            # states the dependency -- desktop-unused alone is not sufficient there (BF-020),
+            # and that fact is measured even when the apps report is not.
+            $hedgeCpcClause255 = if ($cpcDependencyLive255) { " and the Cloud PC dependency is ruled out" } else { "" }
+            $hedgeCpcNote255 = if ($cpcDependencyLive255) {
+                " Note: this account holds a Windows 365 Enterprise Cloud PC, and $e3Name supplies Cloud PC prerequisites this downgrade would remove -- rule out that dependency before considering the change."
+            } else { "" }
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo), but the Microsoft 365 Apps usage report was not collected this run, so desktop app usage could not be measured. A move to $e1Name rests on this account using only web and mobile apps -- verify desktop app usage before considering it. If desktop apps are confirmed unused$hedgeCpcClause255, the change would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr (before any compliance add-on netting).$hedgeCpcNote255"
+            $rec.Savings = 0
+            $rec.Confidence = 'Review'
+            $rec.Tier = 2
+            return $rec
+        }
+
         # BF-020: Windows 365 Enterprise (Cloud PC) requires Intune + Entra ID P1 + Windows
         # 10/11 Enterprise (150-CloudPcUtilization.ps1:52-71). Microsoft 365 E3 bundles the
         # first two; Office 365 E1 bundles neither -- so for an E3-family Cloud PC holder this
@@ -194,12 +259,9 @@
         # the Cloud PC. (Contrast 265, whose F1 target retains Intune and Entra, so only the
         # Windows leg can break there -- deliberately a one-leg bar, do not unify them.)
         # Fail-open per leg (Helpers): an unknown co-held SKU never counts as a survivor.
-        $cpcSourceSupplies = $ctx.HasCpcEnterprise -and (Test-SkuBundlesCpcPrereq -Sku $userE3 -SkuData $tenant.SkuData)
-        $cpcAllPrereqsSurvive = $false
-        if ($cpcSourceSupplies) {
-            $cpcSurvivors = Get-CpcPrereqSurvivors -SkuList $ctx.SkuList -RemovedSku $userE3 -SkuData $tenant.SkuData
-            $cpcAllPrereqsSurvive = $cpcSurvivors.Intune -and $cpcSurvivors.Entra -and $cpcSurvivors.Windows
-        }
+        # $cpcSourceSupplies / $cpcAllPrereqsSurvive are computed ONCE above the BF-139 hedge
+        # (which also reads them -- review-round MEDIUM); a second computation here would be
+        # the private-copy drift class.
         if ($cpcSourceSupplies -and -not $cpcAllPrereqsSurvive) {
             # PR #158 (cubic finding 5) -- say exactly what is known, no more and no less.
             # (a) COMPLETENESS: the card named Intune and Entra ID P1 only, but for this
