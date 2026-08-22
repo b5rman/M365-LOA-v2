@@ -36,11 +36,15 @@
         # (FlaggedSkus names it when the generic shelfware branch claimed it as
         # zero-activity), or 175 PBI_OVERLAP (its Path 3 claims the Pro cost and now
         # names POWER_BI_PRO in FlaggedSkus; Path 2 cannot have fired here because it
-        # requires the user NOT to hold standalone Pro). Without this, the same Pro
-        # license was counted up to three times in per-user savings. The PBI_OVERLAP
-        # check was tag-level before 175 carried FlaggedSkus -- now SKU-precise like
-        # the rest, so a hypothetical future PBI_OVERLAP claiming a different SKU
-        # cannot over-suppress this scenario.
+        # requires the user NOT to hold standalone Pro). The non-human claims defer
+        # too: 026 NON_HUMAN_ADDON names the Pro when it reclaims it on a shared/room
+        # account, and 025 NON_HUMAN_PREMIUM's whole-account downgrade (BF-134) stamps
+        # every priced held SKU -- Pro included -- so its booked claim stands down this
+        # reclaim as well. Without this, the same Pro license was counted up to three
+        # times in per-user savings. The PBI_OVERLAP check was tag-level before 175
+        # carried FlaggedSkus -- now SKU-precise like the rest, so a hypothetical
+        # future PBI_OVERLAP claiming a different SKU cannot over-suppress this
+        # scenario.
         if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON', 'PBI_OVERLAP', 'NON_HUMAN_ADDON', 'NON_HUMAN_PREMIUM') -Sku 'POWER_BI_PRO') { return $null }
 
         $pbiPrice = Get-SkuMonthlyPrice 'POWER_BI_PRO'
