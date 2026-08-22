@@ -43846,9 +43846,26 @@ Describe 'BF-135 -- 080 standard F3/F1 path nets MDO P1 as a precaution when the
         # F3 cap (GUARD4). CaPolicies/RiskPolicies/MdoPolicyCoverage come from
         # New-BaseUserContext's BF-126 fixture contract.
         function script:New-B135Ctx {
-            param([string[]]$SkuList = @('SPE_E3'))
+            param(
+                [string[]]$SkuList = @('SPE_E3'),
+                # cubic PR #181 P2: the precaution's held leg reads ctx.EffectiveSkuSet (the
+                # DISABLED-AWARE entitlement), so the fixture must build it the way
+                # UserContext.psm1:588-596 does -- seed the held partnumber, expand only from
+                # its own suiteIncludes row, honouring per-user disabled plans. A hand-empty
+                # set here is exactly what let the raw-row read pass its own tests.
+                [hashtable]$SkuData = $script:minimalSkuData,
+                [string[]]$DisabledPlans = @()
+            )
             $ctx = New-BaseUserContext
             $ctx.SkuList = $SkuList
+            foreach ($b135Sku in $SkuList) {
+                [void]$ctx.EffectiveSkuSet.Add($b135Sku)
+                if ($SkuData -and $SkuData.SuiteIncludes -and $SkuData.SuiteIncludes.ContainsKey($b135Sku)) {
+                    foreach ($b135Inc in @($SkuData.SuiteIncludes[$b135Sku])) {
+                        if ($DisabledPlans -notcontains $b135Inc) { [void]$ctx.EffectiveSkuSet.Add($b135Inc) }
+                    }
+                }
+            }
             $ctx.HasAnyActivity = $true
             $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
             $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
@@ -43909,7 +43926,7 @@ Describe 'BF-135 -- 080 standard F3/F1 path nets MDO P1 as a precaution when the
         foreach ($k in $script:minimalSkuData.Keys) { $clone[$k] = $script:minimalSkuData[$k] }
         $clone['SuiteIncludes'] = $si
 
-        $ctx = New-B135Ctx
+        $ctx = New-B135Ctx -SkuData $clone
         $baseTenant = New-TestTenantContext; $baseTenant.SkuData = $clone
         $baseRec = @(@(Invoke-Scenarios -Scenarios @($script:b135s080) -Context $ctx -TenantContext $baseTenant) |
             Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
@@ -44000,7 +44017,7 @@ Describe 'BF-135 -- 080 standard F3/F1 path nets MDO P1 as a precaution when the
             $script:minimalSkuData.MonthlyPrices[$edgeSku] = $edgePrice
             (Get-SkuMonthlyPrice $edgeSku) | Should -Be $edgePrice -Because 'non-vacuity: the synthetic source must really be priced'
 
-            $ctx = New-B135Ctx -SkuList @($edgeSku)
+            $ctx = New-B135Ctx -SkuList @($edgeSku) -SkuData $clone
             $baseTenant = New-TestTenantContext; $baseTenant.SkuData = $clone
             $baseRec = @(@(Invoke-Scenarios -Scenarios @($script:b135s080) -Context $ctx -TenantContext $baseTenant) |
                 Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
@@ -44041,7 +44058,7 @@ Describe 'BF-135 -- 080 standard F3/F1 path nets MDO P1 as a precaution when the
 
         try {
             $script:minimalSkuData.MonthlyPrices[$edgeSku] = $edgePrice
-            $ctx = New-B135Ctx -SkuList @($edgeSku)
+            $ctx = New-B135Ctx -SkuList @($edgeSku) -SkuData $clone
             $mdoTenant = New-TestTenantContext; $mdoTenant.SkuData = $clone; $mdoTenant.MdoCoverageChecked = $false
             $results = @(Invoke-Scenarios -Scenarios @($script:b135s080) -Context $ctx -TenantContext $mdoTenant)
             $results.Count | Should -Be 0 -Because 'an inverted price pair was never a saving; the precaution did not take one away'
@@ -44068,7 +44085,33 @@ Describe 'BF-135 -- 080 standard F3/F1 path nets MDO P1 as a precaution when the
             $script:minimalSkuData.MonthlyPrices['ATP_ENTERPRISE'] = $originalMdo
         }
     }
-    It 'reads the SOURCE suite own row first and falls back to the canonical family only when there is none' {
+    It 'nets nothing when the suite bundles MDO but the plan is DISABLED for this user (cubic PR #181 P2)' {
+        # The suite's raw row carries ATP_ENTERPRISE, but the admin disabled that service plan
+        # for this user -- they hold no MDO, lose no MDO by moving to F3, and netting its
+        # replacement would understate the saving by the MDO P1 price. This is 050's BF-120
+        # rule ("a disabled service plan is never re-admitted") landing on the precaution's
+        # held leg: the entitlement question is answered by the DISABLED-AWARE EffectiveSkuSet,
+        # never by the raw suiteIncludes row.
+        (@($script:minimalSkuData.SuiteIncludes['SPE_E3']) -contains 'ATP_ENTERPRISE') |
+            Should -BeTrue -Because 'non-vacuity: the raw row must carry the plan for the disabled state to differ from it'
+        $ctx = New-B135Ctx -DisabledPlans @('ATP_ENTERPRISE')
+        $ctx.EffectiveSkuSet.Contains('ATP_ENTERPRISE') |
+            Should -BeFalse -Because 'non-vacuity: the fixture must really model the disabled plan'
+
+        $baseTenant = New-TestTenantContext
+        $baseRec = @(@(Invoke-Scenarios -Scenarios @($script:b135s080) -Context $ctx -TenantContext $baseTenant) |
+            Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+        $baseRec | Should -Not -BeNullOrEmpty
+
+        $mdoTenant = New-TestTenantContext; $mdoTenant.MdoCoverageChecked = $false
+        $mdoRec = @(@(Invoke-Scenarios -Scenarios @($script:b135s080) -Context $ctx -TenantContext $mdoTenant) |
+            Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+        $mdoRec | Should -Not -BeNullOrEmpty
+        $mdoRec.Savings | Should -Be $baseRec.Savings -Because 'a disabled plan grants nothing, so its replacement must not be netted'
+        $mdoRec.Text | Should -Not -Match 'precaution' -Because 'no money moved, so no sentence may claim any did'
+    }
+
+    It 'reads the held assignment disabled-aware entitlement first and falls back to the canonical row only when the held spelling has no row' {
         # PR #153 rule (d): spellings sharing a canonical base do NOT share its capabilities
         # (M365EDU_A3_* alias to SPE_E3 while carrying AAD_PREMIUM WITHOUT ATP_ENTERPRISE), so a
         # canonical-FIRST read would net a replacement cost for an entitlement the held edition
@@ -44105,12 +44148,12 @@ Describe 'BF-135 -- 080 standard F3/F1 path nets MDO P1 as a precaution when the
 
             $mdoTenant = New-TestTenantContext; $mdoTenant.SkuData = $clone; $mdoTenant.MdoCoverageChecked = $false
 
-            $ownRec = @(@(Invoke-Scenarios -Scenarios @($script:b135s080) -Context (New-B135Ctx -SkuList @($ownRowSku)) -TenantContext $mdoTenant) |
+            $ownRec = @(@(Invoke-Scenarios -Scenarios @($script:b135s080) -Context (New-B135Ctx -SkuList @($ownRowSku) -SkuData $clone) -TenantContext $mdoTenant) |
                 Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
             $ownRec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the own-row fixture must reach the standard F3 path'
             $ownRec.Text | Should -Not -Match 'precaution' -Because 'the held edition own row says it bundles no MDO -- the canonical must not overrule it'
 
-            $aliasRec = @(@(Invoke-Scenarios -Scenarios @($script:b135s080) -Context (New-B135Ctx -SkuList @($aliasOnlySku)) -TenantContext $mdoTenant) |
+            $aliasRec = @(@(Invoke-Scenarios -Scenarios @($script:b135s080) -Context (New-B135Ctx -SkuList @($aliasOnlySku) -SkuData $clone) -TenantContext $mdoTenant) |
                 Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
             $aliasRec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the alias-only fixture must reach the standard F3 path'
             $aliasRec.Text | Should -Match 'netted out as a precaution rather than on confirmed coverage' `

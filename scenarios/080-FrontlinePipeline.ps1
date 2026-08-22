@@ -271,8 +271,9 @@
                 # false on a suite that genuinely bundles Entra P1 and MDO P1. Measured against the
                 # pre-BF-135 catalogue: nine premium-suite spellings HAD no row, and one of them,
                 # Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing, is PRICED (53.25) --
-                # so it reached the money. (BF-135/PR 2 has since given every such spelling its own
-                # row; the fallback now serves only future rowless spellings.) For an
+                # so it reached the money. (BF-135/PR 2 has since given each its own row except
+                # the deliberately allowlisted M365_E5_SUITE_COMPONENTS component SKU, which
+                # this fallback still serves alongside any future rowless spelling.) For an
                 # archive-bearing holder under 45 GB in CA + MDO
                 # scope that was EUR 534.60/yr booked instead of EUR 436.92/yr: EUR 97.68/yr/user
                 # of overstatement. This is PR #153's rule (d) on the money path -- unknown
@@ -581,12 +582,13 @@
         # it here: it is expanded only where the HELD spelling has its own suiteIncludes row
         # (UserContext.psm1:588-596), which is BF-135's other half, and it is a union across ALL
         # held SKUs, so a co-held standalone MDO would credit a source suite that never bundled
-        # one. Read the SOURCE suite's own row instead, held-first with the canonical family as
-        # fallback -- byte-identical shape to $rescueSuiteIncludes at :282-290, recomputed here
-        # because the RESCUE branch always returns before this point and its variables never
-        # reach this code. Held-first is load-bearing per PR #153 rule (d): spellings sharing a
-        # canonical base do NOT share its capabilities (M365EDU_A3_* alias to SPE_E3 while
-        # carrying AAD_PREMIUM WITHOUT ATP_ENTERPRISE).
+        # one. The held leg therefore reads EffectiveSkuSet (which the held row feeds, minus
+        # per-user disabled plans), with the canonical family's RAW row as fallback only when
+        # the held spelling has no row -- recomputed here because the RESCUE branch always
+        # returns before this point and its variables never reach this code. Held-before-
+        # canonical is load-bearing per PR #153 rule (d): spellings sharing a canonical base do
+        # NOT share its capabilities (M365EDU_A3_* alias to SPE_E3 while carrying AAD_PREMIUM
+        # WITHOUT ATP_ENTERPRISE).
         #
         # An UNKNOWN bundle (neither spelling has a row) yields an empty list and therefore
         # "does not bundle", which nets NOTHING -- 050's BF-102 precautionary-MDO convention
@@ -598,14 +600,22 @@
         # run where the policy fetch fails.
         $stdSuiteMap080 = if ($tenant.SkuData -and $tenant.SkuData.SuiteIncludes) { $tenant.SkuData.SuiteIncludes } else { $null }
         $stdFamily080 = if ($stdSuiteMap080) { Resolve-SkuCanonicalBase -Sku $userPremiumSku -SkuData $tenant.SkuData } else { $userPremiumSku }
-        $stdSuiteIncludes080 = @(
-            if ($stdSuiteMap080 -and $stdSuiteMap080.ContainsKey($userPremiumSku)) {
-                $stdSuiteMap080[$userPremiumSku]
-            } elseif ($stdSuiteMap080) {
-                if ($stdFamily080 -ne $userPremiumSku -and $stdSuiteMap080.ContainsKey($stdFamily080)) { $stdSuiteMap080[$stdFamily080] }
-            }
+        # cubic PR #181 P2: the held leg reads the DISABLED-AWARE EffectiveSkuSet, never the
+        # raw suiteIncludes row -- an admin-disabled ATP_ENTERPRISE service plan grants this
+        # user nothing, they lose nothing by the downgrade, and netting its replacement would
+        # understate the saving by the MDO P1 price. That keeps this leg byte-consistent with
+        # the MEASURED leg's RC5 entitlement gate above and with 050's BF-120 rule ("a
+        # disabled service plan is never re-admitted"). The RAW canonical-family row is
+        # consulted ONLY when the held spelling has no suiteIncludes row of its own -- the
+        # future-rowless-spelling fallback, where EffectiveSkuSet holds just the partnumber
+        # and no per-user disabled-plan information exists to respect.
+        $stdHeldRow080 = [bool]($stdSuiteMap080 -and $stdSuiteMap080.ContainsKey($userPremiumSku))
+        $stdSrcBundlesMdo080 = [bool](
+            ($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('ATP_ENTERPRISE')) -or
+            ((-not $stdHeldRow080) -and $stdSuiteMap080 -and $stdFamily080 -ne $userPremiumSku -and
+             $stdSuiteMap080.ContainsKey($stdFamily080) -and
+             (@($stdSuiteMap080[$stdFamily080]) -contains 'ATP_ENTERPRISE'))
         )
-        $stdSrcBundlesMdo080 = [bool]($stdSuiteIncludes080 -contains 'ATP_ENTERPRISE')
         $stdMdoPrecaution080 = ((-not $stdMdoChecked080) -and $stdSrcBundlesMdo080)
         # Both figures are kept: the MEASURED one decides the prose that claims observed policy
         # scope, and the difference between them is the amount the precaution actually moved.

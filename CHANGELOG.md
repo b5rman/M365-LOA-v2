@@ -26,7 +26,7 @@ Pester test count the change was gated on. The current release is summarised in
   the source suite bundles MDO -- previously the figure was overstated by the whole replacement
   cost on such runs. When that precaution alone erases the saving, a review card says so
   instead of the finding disappearing.
-- **Test coverage**: 4,631 -> 4,666 Pester tests.
+- **Test coverage**: 4,631 -> 4,667 Pester tests.
 
 ### v0.9.139 -- No-activity right-sizing never books a retained Cloud PC; background-sync reads sign-in evidence
 
