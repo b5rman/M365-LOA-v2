@@ -1,10 +1,25 @@
 # Changelog
 
-Current: **v0.9.137**
+Current: **v0.9.138**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.138 -- Internal hardening: one winner-selection implementation, quieter per-user logging
+
+- The assessment category shown for a user and that user's winning assessment (tier, confidence)
+  are now decided by a single shared implementation with a guaranteed tie-break (first listed
+  wins), removing a latent PowerShell sort-stability edge where the two could in principle
+  disagree on a priority tie. No assessment text, figure or column changed.
+- The per-user scenario summary log line moved from INFO to DEBUG -- on large tenants this
+  removes roughly one synchronous disk write per assessed user; run with `-VerboseLog` to see
+  the lines again.
+- Removed two pieces of dead machinery: the legacy plain-text recommendation branch in the
+  scenario engine (a scenario returning plain text now surfaces as a loud warning instead of
+  being silently wrapped), and an unused copy of the rule-pack data the SKU loader parsed on
+  every run (the summary engine loads it itself and remains the single consumer).
+- **Test coverage**: 4,596 -> 4,607 Pester tests.
 
 ### v0.9.137 -- Microsoft 365 Copilot is priced under both of Microsoft's String IDs
 

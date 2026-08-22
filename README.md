@@ -443,18 +443,23 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.137** -- latest change below; the full history (143 entries) is in
+Current: **v0.9.138** -- latest change below; the full history (144 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.137 -- Microsoft 365 Copilot is priced under both of Microsoft's String IDs
+### v0.9.138 -- Internal hardening: one winner-selection implementation, quieter per-user logging
 
-- The `M365_Copilot` spelling ("Microsoft Copilot for Microsoft 365" -- the same product as
-  `Microsoft_365_Copilot`, which Microsoft lists under two String IDs) now carries the same
-  EUR 27.30 price row, so a tenant that reports the seat under that ID gets the Copilot reclaim
-  and watchlist figures instead of the "not in the current price list" note.
-- The dashboard's Copilot-investment tile follows automatically. The unpriced-licence guard
-  added in v0.9.131 stays in place (its tests now exercise it through a synthetic spelling).
-- **Test coverage**: 4,594 -> 4,596 Pester tests (two positive-path tests for the newly priced spelling).
+- The assessment category shown for a user and that user's winning assessment (tier, confidence)
+  are now decided by a single shared implementation with a guaranteed tie-break (first listed
+  wins), removing a latent PowerShell sort-stability edge where the two could in principle
+  disagree on a priority tie. No assessment text, figure or column changed.
+- The per-user scenario summary log line moved from INFO to DEBUG -- on large tenants this
+  removes roughly one synchronous disk write per assessed user; run with `-VerboseLog` to see
+  the lines again.
+- Removed two pieces of dead machinery: the legacy plain-text recommendation branch in the
+  scenario engine (a scenario returning plain text now surfaces as a loud warning instead of
+  being silently wrapped), and an unused copy of the rule-pack data the SKU loader parsed on
+  every run (the summary engine loads it itself and remains the single consumer).
+- **Test coverage**: 4,596 -> 4,607 Pester tests.
 
 ## License
 
