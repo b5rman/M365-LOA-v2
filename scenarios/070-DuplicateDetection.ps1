@@ -212,9 +212,32 @@
             # it aliases to SPE_E3: its suiteIncludes carries no ATP_ENTERPRISE, so the
             # duplicate pass above never flags the add-on for an A3 holder in the first place.
             $e3CaveatBases070 = @('SPE_E3','ENTERPRISEPACK')
+            # cubic PR #184, two findings on this gate:
+            # (1) MICROSOFT365_E3 joins the literal prefix so the caveat survives a degraded
+            #     alias map (PR #164: a literal guarantee is never traded for a catalogue
+            #     dependency; 142's twin already carried it).
+            # (2) PR #153 rule (d): the family hop decides MEMBERSHIP, never what the source
+            #     BUNDLES. M365EDU_A3_* alias to SPE_E3 while bundling no ATP_ENTERPRISE, so
+            #     on an A3 + E5 + standalone-MDO co-hold the E5 fires the duplicate claim and
+            #     the A3's hop was attaching an E3-rollout note about a suite that carries no
+            #     MDO at all. The caveat's premise is an E3-family suite that ITSELF bundles
+            #     rollout-gated MDO P1, so the bundle is read from the held spelling's OWN
+            #     row first, canonical only when the held spelling has none; a rowless
+            #     E3-family spelling KEEPS the caveat (it only asks the reader to verify --
+            #     unknown must not silently drop a verify-first note).
+            $si070 = if ($tenant.SkuData -and $tenant.SkuData.SuiteIncludes) { $tenant.SkuData.SuiteIncludes } else { $null }
             $hasE3Suite = @($ctx.SkuList | Where-Object {
-                ($_ -match '^(SPE_E3|ENTERPRISEPACK|Microsoft_365_E3|Office_365_E3|O365_w/o)') -or
-                ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $e3CaveatBases070)
+                $sku070 = $_
+                $isE3Family070 = ($sku070 -match '^(SPE_E3|ENTERPRISEPACK|MICROSOFT365_E3|Microsoft_365_E3|Office_365_E3|O365_w/o)') -or
+                    ((Resolve-SkuCanonicalBase -Sku $sku070 -SkuData $tenant.SkuData) -in $e3CaveatBases070)
+                if (-not $isE3Family070) { return $false }
+                if (-not $si070) { return $true }
+                $row070 = if ($si070.ContainsKey($sku070)) { @($si070[$sku070]) } else {
+                    $canon070 = Resolve-SkuCanonicalBase -Sku $sku070 -SkuData $tenant.SkuData
+                    if ($canon070 -ne $sku070 -and $si070.ContainsKey($canon070)) { @($si070[$canon070]) } else { $null }
+                }
+                if ($null -eq $row070) { return $true }
+                return ($row070 -contains 'ATP_ENTERPRISE')
             }).Count -gt 0
             if ($hasE3Suite) {
                 $caveat = [Recommendation]::new()

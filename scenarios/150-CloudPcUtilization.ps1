@@ -163,11 +163,23 @@
             # Get-CpcFamilyFloorPrice guard already lands an unpriced holder on a truthful
             # Savings=0/Review card naming the price-catalogue gap (RC1 ord 54).
             $cpcPriced = $cpcMonthlyCost -gt 0
+            # cubic PR #184 (FU-08): the SUM being positive does not mean every held Cloud PC
+            # is priced -- a mixed priced+unpriced holder was rendering a PARTIAL total as the
+            # account's full Cloud PC cost at High confidence. Determined per held SKU: any
+            # unpriced spelling beside a priced one discloses the gap (the <10h arm's
+            # $cpcPartialNote family) and holds the absence-based arms at Review -- a partial
+            # figure cannot carry High. Single-priced and single-unpriced holders are
+            # byte-identical (the controls pin both).
+            $cpcUnpricedHeld150 = @($userCpcSkus | Where-Object { (Get-SkuMonthlyPrice $_) -le 0 })
+            $cpcFullyPriced = $cpcPriced -and ($cpcUnpricedHeld150.Count -eq 0)
+            $cpcMixedNote = if ($cpcPriced -and $cpcUnpricedHeld150.Count -gt 0) {
+                " Note: at least one held Cloud PC configuration is not in the price catalogue, so the figures shown cover only the priced configuration(s) -- confirm the full cost before acting."
+            } else { "" }
             $cpcPriceTag = if ($cpcPriced) {
                 "($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo)"
             } else { "(not in the current price list)" }
             $cpcCostTail = if ($cpcPriced) {
-                " Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))."
+                " Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2')).$cpcMixedNote"
             } else {
                 " No annual cost is shown because this Cloud PC has no row in the current price list -- confirm its cost before acting."
             }
@@ -227,12 +239,12 @@
                         $rec.Tag = if ($ctx.CpcNeverSignedIn) { 'CPC_NEVER_SIGNED_IN' } else { 'CPC_DORMANT' }
                         $rec.Category = 'Dormant Cloud PC'
                         # BF-153: an unpriced Cloud PC cannot carry a High-confidence reclaim.
-                        $rec.Confidence = if ($cpcPriced) { 'High' } else { 'Review' }
+                        $rec.Confidence = if ($cpcFullyPriced) { 'High' } else { 'Review' }
                         $rec.Text = "$cpcFriendly $cpcPriceTag has 0 connected hours in the Cloud PC connection report's recent window and no recent sign-in activity.$cpcNeverNote$cpcActivityStr The Cloud PC license may be a candidate for removal or reassignment.$cpcCostTail"
                     } else {
                         $rec.Tag = 'CPC_LOW_USAGE'
                         # BF-153: Review when the held Cloud PC has no price row (see $cpcPriced above).
-                        $rec.Confidence = if ($cpcPriced) { 'Medium' } else { 'Review' }
+                        $rec.Confidence = if ($cpcFullyPriced) { 'Medium' } else { 'Review' }
                         # BF-075: $cpcNeverNote is rendered here as well as on the dormant arm
                         # above. This arm is precisely the one the BF-075 fix makes reachable --
                         # a user active in Entra whose Cloud PC has never been connected to --
@@ -294,7 +306,7 @@
                     $rec.Tag = if ($ctx.CpcNeverSignedIn) { 'CPC_NEVER_SIGNED_IN' } else { 'CPC_DORMANT' }
                     $rec.Category = 'Dormant Cloud PC'
                     # BF-153: an unpriced Cloud PC cannot carry a High-confidence reclaim.
-                    $rec.Confidence = if ($cpcPriced) { 'High' } else { 'Review' }
+                    $rec.Confidence = if ($cpcFullyPriced) { 'High' } else { 'Review' }
                     $rec.Text = "$cpcFriendly $cpcPriceTag is provisioned but no connection data was returned for this user, and there is no recent sign-in activity.$cpcNeverNote$cpcActivityStr The license may be a candidate for removal or reassignment.$cpcCostTail"
                 } else {
                     # RC6 ord 53: same evidence-gated claim as the CPC_LOW_USAGE branch above.
@@ -307,7 +319,7 @@
                     # empty for every account without the flag.
                     $rec.Tag = 'CPC_LOW_USAGE'
                     # BF-153: Review when the held Cloud PC has no price row (see $cpcPriced above).
-                    $rec.Confidence = if ($cpcPriced) { 'Medium' } else { 'Review' }
+                    $rec.Confidence = if ($cpcFullyPriced) { 'Medium' } else { 'Review' }
                     $rec.Text = "$cpcFriendly $cpcPriceTag is provisioned but no connection data was returned for this user, and $cpcActivityClaim.$cpcNeverNote$cpcActivityStr Consider whether the Cloud PC assignment is still needed.$cpcCostTail"
                 }
                 $results.Add($rec)

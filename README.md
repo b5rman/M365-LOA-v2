@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 27 Pester test files, 4,839 tests
+tests/                                   # 27 Pester test files, 4,843 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -471,7 +471,7 @@ Current: **v0.9.143** -- latest change below; the full history (149 entries) is 
   remedy (no more suggesting an E3/E5 upgrade to a no-Teams E3 holder), and the
   frontline-stack review. The Plan-1-plus-Archiving reclaim path also recognises the real
   standalone archiving add-on part number.
-- **Test coverage**: 4,775 -> 4,839 Pester tests.
+- **Test coverage**: 4,775 -> 4,843 Pester tests.
 
 ## License
 

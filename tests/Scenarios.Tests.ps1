@@ -46622,6 +46622,19 @@ Describe 'BF-153 -- 150 never quotes EUR 0.00 for a Cloud PC with no price row' 
         $rec.Savings | Should -Be $annual
     }
 
+    It 'MIXED (cubic PR #184): a priced + unpriced Cloud PC pair discloses the partial figure and drops to Review, never the partial total at High' {
+        $ctx = New-Bf153Ctx $script:bf153Priced $true
+        $ctx.SkuList = @('SPE_E3', $script:bf153Priced, $script:bf153Unpriced)
+        $tenant = New-Bf153Tenant $ctx 'zero'
+        $results = Invoke-Scenarios -Scenarios $script:s150bf153 -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -in @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN') } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review' -Because 'a partial figure cannot carry High confidence'
+        $rec.Text | Should -Match 'not in the price catalogue' -Because 'the unpriced configuration must be disclosed beside the partial figure'
+        $priced = Get-SkuMonthlyPrice $script:bf153Priced
+        $rec.Text | Should -Match ([regex]::Escape($priced.ToString('N2'))) -Because 'the /mo figure is the priced-only subtotal'
+    }
+
     It 'Priced Cloud PC control: the no-usage-row active card is byte-identical to the pre-BF-153 text' {
         $rec = Get-Bf153Rec $script:bf153Priced $false 'norow'
         $monthly = Get-SkuMonthlyPrice $script:bf153Priced
@@ -46748,6 +46761,19 @@ Describe 'BF-147 -- 010 litigation-hold entitlement lists are held-OR-canonical'
         $rec.Confidence | Should -Be 'High'
     }
 
+    It 'BF-147 (cubic PR #184): the GCC / Students / Alumni Plan 1 and GCC / Faculty Plan 2 spellings are reclaim paths too' {
+        # All five are real catalogue partnumbers (skuFriendlyNames names each as the same
+        # Exchange Online plan for its channel). The alias-map route was deliberately NOT
+        # taken: EXCHANGEENTERPRISE is a suiteIncludes KEY, so aliasing its variants would
+        # trip the BF-135 rowless-alias drift guard -- catalogue-derived literals instead.
+        foreach ($p1 in 'EXCHANGESTANDARD_GOV', 'EXCHANGESTANDARD_STUDENT', 'EXCHANGESTANDARD_ALUMNI') {
+            (Get-Bf147Rec @('SPE_F1', $p1, 'EXCHANGEARCHIVE_ADDON') 150).Confidence | Should -Be 'High' -Because "$p1 is Plan 1 under a channel spelling"
+        }
+        foreach ($p2 in 'EXCHANGEENTERPRISE_GOV', 'EXCHANGEENTERPRISE_FACULTY') {
+            (Get-Bf147Rec @('SPE_F1', $p2) 150).Confidence | Should -Be 'High' -Because "$p2 is Plan 2 under a channel spelling"
+        }
+    }
+
     It 'BF-147 control: Exchange Online Plan 1 with no archiving add-on still demotes' {
         $rec = Get-Bf147Rec @('SPE_F1', 'EXCHANGESTANDARD') 150
         $rec | Should -Not -BeNullOrEmpty
@@ -46837,6 +46863,32 @@ Describe 'BF-150a -- 070 MDO P1 packaging caveat recognises the modern E3 spelli
         $ctx.SkuList = @('SPE_E3', 'ATP_ENTERPRISE')
         $results = Invoke-Scenarios -Scenarios @($script:s070bf150) -Context $ctx -TenantContext $script:t070bf150
         @($results | Where-Object { $_.Tag -eq 'DUPLICATE_NOTE' }).Count | Should -Be 1
+    }
+
+    It 'BF-150a (cubic PR #184): the caveat survives a degraded alias map -- MICROSOFT365_E3 is a belt-and-braces literal (PR #164 rule)' {
+        # The duplicate claim itself is SuiteIncludes-driven and still fires on the clone;
+        # only the caveat gate's held-prefix leg is under test here.
+        $clone = @{}
+        foreach ($k in $script:minimalSkuData.Keys) { $clone[$k] = $script:minimalSkuData[$k] }
+        $clone['PlanCapabilityAliases'] = @{}
+        $t = New-TestTenantContext; $t.SkuData = $clone
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MICROSOFT365_E3', 'ATP_ENTERPRISE')
+        $results = Invoke-Scenarios -Scenarios @($script:s070bf150) -Context $ctx -TenantContext $t
+        @($results | Where-Object { $_.Tag -eq 'DUPLICATE_NOTE' }).Count | Should -Be 1 -Because 'a trimmed alias map must not silently drop the verify-before-acting note (PR #164: a literal guarantee is never traded for a catalogue dependency)'
+    }
+
+    It 'BF-150a (cubic PR #184): an EDU A3 co-held beside E5 + standalone MDO does not attach the E3 rollout note via the hop' {
+        # PR #153 rule (d): the family hop decides MEMBERSHIP, never what the source bundles.
+        # M365EDU_A3_FACULTY aliases to SPE_E3 but bundles no ATP_ENTERPRISE -- the E5 fires
+        # the duplicate claim, and the caveat must not render off the A3's hop.
+        $sd = $script:minimalSkuData
+        @($sd.SuiteIncludes['M365EDU_A3_FACULTY']) | Should -Not -Contain 'ATP_ENTERPRISE' -Because 'non-vacuity: the whole finding rests on A3 bundling no MDO'
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('M365EDU_A3_FACULTY', 'SPE_E5', 'ATP_ENTERPRISE')
+        $results = Invoke-Scenarios -Scenarios @($script:s070bf150) -Context $ctx -TenantContext $script:t070bf150
+        @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }).Count | Should -BeGreaterThan 0 -Because 'the E5 must genuinely claim the standalone MDO for the caveat gate to be reached'
+        @($results | Where-Object { $_.Tag -eq 'DUPLICATE_NOTE' }).Count | Should -Be 0 -Because 'no held suite that ITSELF bundles rollout-gated MDO P1 is on the seat via an E3-family spelling'
     }
 }
 

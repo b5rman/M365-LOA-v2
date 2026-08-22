@@ -31,7 +31,7 @@ Pester test count the change was gated on. The current release is summarised in
   remedy (no more suggesting an E3/E5 upgrade to a no-Teams E3 holder), and the
   frontline-stack review. The Plan-1-plus-Archiving reclaim path also recognises the real
   standalone archiving add-on part number.
-- **Test coverage**: 4,775 -> 4,839 Pester tests.
+- **Test coverage**: 4,775 -> 4,843 Pester tests.
 
 ### v0.9.142 -- A failed apps-usage report never reads as "no desktop"; Copilot evidence is product- and read-aware
 

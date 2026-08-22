@@ -188,7 +188,13 @@
                 # (That co-hold case still ROUTES to the F-series text above -- a
                 # pre-existing elseif-ordering issue tracked alongside parked MEDIUM #97,
                 # deliberately not widened here.)
-                $hasExoP2Hold = @($ctx.SkuList | Where-Object { $_ -eq 'EXCHANGEENTERPRISE' }).Count -gt 0
+                # cubic PR #184: the GCC/Faculty (P2) and GCC/Students/Alumni (P1) channel
+                # spellings are the SAME plans under sovereign/education partnumbers -- every
+                # one is a real catalogue entry (skuFriendlyNames names each as its plan).
+                # Catalogue-derived LITERALS, deliberately not new alias-map entries:
+                # EXCHANGEENTERPRISE is a suiteIncludes KEY, so aliasing its variants would
+                # trip the BF-135 rowless-alias drift guard for no behavioural gain here.
+                $hasExoP2Hold = @($ctx.SkuList | Where-Object { $_ -in @('EXCHANGEENTERPRISE', 'EXCHANGEENTERPRISE_GOV', 'EXCHANGEENTERPRISE_FACULTY') }).Count -gt 0
                 # BF-147: the archive half accepted only the token 'EXCHANGE_ARCHIVE', which
                 # 210-ArchiveWaste:61-67 documents as the SERVICE-PLAN id bundled inside
                 # suites -- not a partnumber, so it can never appear in SkuList and this leg
@@ -203,7 +209,7 @@
                 # names for Inactive Mailbox, and admitting it would suppress the Review
                 # demotion on an account that has no cloud reclaim path after all.
                 $hasExoP1ArchiveHold = (
-                    @($ctx.SkuList | Where-Object { $_ -eq 'EXCHANGESTANDARD' }).Count -gt 0 -and
+                    @($ctx.SkuList | Where-Object { $_ -in @('EXCHANGESTANDARD', 'EXCHANGESTANDARD_GOV', 'EXCHANGESTANDARD_STUDENT', 'EXCHANGESTANDARD_ALUMNI') }).Count -gt 0 -and
                     @($ctx.SkuList | Where-Object { $_ -in @('EXCHANGE_ARCHIVE','EXCHANGEARCHIVE_ADDON') }).Count -gt 0
                 )
                 $hasInactiveMailboxEntitlement = $hasExpensiveHoldSku -or $hasExoP2Hold -or $hasExoP1ArchiveHold
