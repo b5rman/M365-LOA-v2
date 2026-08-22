@@ -215,24 +215,6 @@ function Invoke-Scenarios {
                 }
                 $priorResults[$rec.Tag].Add($rec)
             }
-            elseif ($rec -is [string]) {
-                $wrapped = [Recommendation]::new()
-                $wrapped.Tag        = $scenario.Tag
-                $wrapped.Category   = $scenario.Category
-                $wrapped.Text       = $rec
-                $wrapped.Confidence = $scenario.Confidence
-                $wrapped.Tier       = $scenario.Tier
-                $wrapped.Priority   = $scenario.Priority
-
-                $allResults.Add($wrapped)
-                $scenariosFired++
-                Write-Log "  [$upn] FIRED $($wrapped.Tag) (legacy string)" -Level DEBUG
-
-                if (-not $priorResults.ContainsKey($wrapped.Tag)) {
-                    $priorResults[$wrapped.Tag] = [System.Collections.Generic.List[Recommendation]]::new()
-                }
-                $priorResults[$wrapped.Tag].Add($wrapped)
-            }
             else {
                 $typeName = $rec.GetType().Name
                 Write-Log "  [$upn] UNEXPECTED $($scenario.Tag): returned type $typeName" -Level WARN
@@ -244,7 +226,7 @@ function Invoke-Scenarios {
     if ($allResults.Count -gt 0) {
         $tags = ($allResults | ForEach-Object { $_.Tag }) -join ', '
         $totalSavings = ($allResults | Measure-Object -Property Savings -Sum).Sum
-        Write-Log "  [$upn] RESULT: $($allResults.Count) rec(s) [$tags] totalSavings=$([char]0x20AC)$($totalSavings.ToString('N2')) (fired=$scenariosFired skipped=$scenariosSkipped errors=$scenariosErrored)" -Level INFO
+        Write-Log "  [$upn] RESULT: $($allResults.Count) rec(s) [$tags] totalSavings=$([char]0x20AC)$($totalSavings.ToString('N2')) (fired=$scenariosFired skipped=$scenariosSkipped errors=$scenariosErrored)" -Level DEBUG
     } else {
         Write-Log "  [$upn] RESULT: no recommendations (skipped=$scenariosSkipped errors=$scenariosErrored)" -Level DEBUG
     }

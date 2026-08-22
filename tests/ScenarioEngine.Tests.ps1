@@ -360,3 +360,54 @@ Describe 'BF-046 -- run-level scenario error accumulator' {
         $results[0] | Should -BeOfType ([Recommendation])
     }
 }
+
+Describe 'DEAD-001 -- legacy string recommendations are no longer wrapped' {
+    BeforeAll {
+        $script:legacyStringScenario = @{
+            Tag = 'STRING_RET'; Category = 'String Legacy'; Tier = 2; Confidence = 'Review'; Priority = 10
+            DependsOn = @(); _SourceFile = 'test-legacy-string.ps1'
+            Evaluate = { param($ctx, $prior, $tenant) return 'legacy text finding' }
+        }
+    }
+
+    It 'drops the string result and logs the UNEXPECTED warning instead of wrapping it' {
+        Mock -ModuleName ScenarioEngine Write-Log {}
+        $ctx = [UserContext]::new()
+        $ctx.UPN = 'legacy@test.local'
+        $results = Invoke-Scenarios -Scenarios @($script:legacyStringScenario) -Context $ctx -TenantContext @{}
+        @($results).Count | Should -Be 0
+        Should -Invoke Write-Log -ModuleName ScenarioEngine -Times 1 -ParameterFilter {
+            $Level -eq 'WARN' -and $Message -match 'UNEXPECTED' -and $Message -match 'String'
+        }
+    }
+}
+
+Describe 'OPT-001 -- per-user RESULT summary logs at DEBUG, not INFO' {
+    BeforeAll {
+        $script:resultLevelScenario = @{
+            Tag = 'FIRES'; Category = 'Fires'; Tier = 2; Confidence = 'High'; Priority = 10
+            DependsOn = @(); _SourceFile = 'test-result-level.ps1'
+            Evaluate = {
+                param($ctx, $prior, $tenant)
+                $r = [Recommendation]::new()
+                $r.Tag = 'FIRES'; $r.Category = 'Fires'; $r.Text = 'fixture finding'
+                $r.Tier = 2; $r.Confidence = 'High'; $r.Priority = 10; $r.Savings = 12.34
+                return $r
+            }
+        }
+    }
+
+    It 'the findings RESULT line goes to DEBUG and never to INFO' {
+        Mock -ModuleName ScenarioEngine Write-Log {}
+        $ctx = [UserContext]::new()
+        $ctx.UPN = 'result-level@test.local'
+        $results = Invoke-Scenarios -Scenarios @($script:resultLevelScenario) -Context $ctx -TenantContext @{}
+        @($results).Count | Should -Be 1
+        Should -Invoke Write-Log -ModuleName ScenarioEngine -Times 1 -ParameterFilter {
+            $Message -match '\bRESULT:' -and $Level -eq 'DEBUG'
+        }
+        Should -Invoke Write-Log -ModuleName ScenarioEngine -Times 0 -ParameterFilter {
+            $Message -match '\bRESULT:' -and $Level -eq 'INFO'
+        }
+    }
+}
