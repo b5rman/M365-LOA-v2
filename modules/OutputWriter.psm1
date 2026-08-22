@@ -9,10 +9,14 @@ using module .\Classes.psm1
 # ScenarioEngine's Get-PrimaryCategory. Normally it resolves through the session state
 # exactly like Get-CopilotActiveApps (PR #52): the orchestrator and every test file import
 # Helpers first. The guard below covers a STANDALONE import of this module (ExcelWriter's
-# PR #95 idiom): conditional on purpose, and never -Force (would reset Helpers' script-scope
-# logging state) or -Global.
+# PR #95 idiom), and unlike ExcelWriter's it DOES use -Force: a session holding a stale
+# pre-v0.9.138 Helpers (loaded, but without Get-WinningRecommendation) makes a plain
+# Import-Module a no-op, leaving Build-UserRow broken for every row. -Force is safe HERE
+# because this branch only executes when the loaded Helpers provably lacks the function --
+# an orchestrator run force-imports a fresh Helpers before this module, so its logging
+# state is never reset by this guard. Still never -Global.
 if (-not (Get-Command Get-WinningRecommendation -ErrorAction SilentlyContinue)) {
-    Import-Module "$PSScriptRoot\Helpers.psm1" -DisableNameChecking
+    Import-Module "$PSScriptRoot\Helpers.psm1" -Force -DisableNameChecking
 }
 
 function Build-UserRow {

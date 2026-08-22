@@ -289,11 +289,19 @@ Describe 'Get-PrimaryCategory' {
             $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
             $n.Name -eq 'Get-PrimaryCategory' }, $true)
         $fn | Should -Not -BeNullOrEmpty   # non-vacuity: the function exists
-        # The actual delegation call, not just a doc-comment mention.
-        $fn.Extent.Text | Should -Match '\$winner\s*=\s*Get-WinningRecommendation'
-        # The unstable sort is banned from THIS function's extent only -- Import-Scenarios'
-        # legitimate load-time Sort-Object (and any future function) is out of scope.
-        $fn.Extent.Text | Should -Not -Match 'Sort-Object'
+        # A real delegation CALL node -- comment mentions are not CommandAsts, and the
+        # assertion survives any rename of the local result variable.
+        $delegation = $fn.Body.FindAll({ param($n)
+            $n -is [System.Management.Automation.Language.CommandAst] -and
+            $n.GetCommandName() -eq 'Get-WinningRecommendation' }, $true)
+        @($delegation).Count | Should -BeGreaterThan 0
+        # The unstable sort is banned from THIS function's body only -- as a call node, so
+        # Import-Scenarios' legitimate load-time Sort-Object and any future comment merely
+        # mentioning Sort-Object are both out of scope.
+        $sortCalls = $fn.Body.FindAll({ param($n)
+            $n -is [System.Management.Automation.Language.CommandAst] -and
+            $n.GetCommandName() -eq 'Sort-Object' }, $true)
+        @($sortCalls).Count | Should -Be 0
     }
 }
 
