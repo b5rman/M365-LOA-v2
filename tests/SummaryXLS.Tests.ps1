@@ -329,3 +329,28 @@ Describe 'M365-SummaryXLS.ps1 -- legacy pre-rename workbook tolerance' -Skip:(-n
         @($tab | Where-Object { $_.'User Principal Name' -eq 'cg2@c.com' }).Count | Should -Be 1 -Because 'the Security-Gap-primary user carries a compliance-gap tag'
     }
 }
+
+Describe 'M365-SummaryXLS.ps1 -- BF-142 category-split lockstep (source invariant)' {
+    # The customer XLSX was the ONE surface where the Dormant Cloud PC / Cloud PC Review split
+    # could silently fold back together: $categoryRenames carried a v0.7-era
+    # 'Dormant Cloud PC' -> 'Cloud PC Review' shim, and the merge pass sums same-named pivot
+    # rows AFTER renames. Every other surface of the split is behaviour-pinned; this one is a
+    # source scan because the rename table and colour map are static data the ImportExcel-
+    # gated behavioural tests never exercise. No -Skip: reads source text only.
+    BeforeAll {
+        $script:sxlsSrc = Get-Content -LiteralPath "$PSScriptRoot\..\M365-SummaryXLS.ps1" -Raw
+        $script:sxlsSrc.Length | Should -BeGreaterThan 10000 -Because 'non-vacuity: the script source must actually be read'
+    }
+
+    It 'categoryRenames carries exactly the OK -> No Findings entry and no Cloud PC shim' {
+        $m = [regex]::Match($script:sxlsSrc, '\$categoryRenames\s*=\s*@\{(?<body>[^}]*)\}')
+        $m.Success | Should -BeTrue -Because 'non-vacuity: the rename table must be found'
+        $renameKeys = [regex]::Matches($m.Groups['body'].Value, "'([^']+)'\s*=") | ForEach-Object { $_.Groups[1].Value }
+        @($renameKeys) | Should -Be @('OK') -Because "re-adding a 'Dormant Cloud PC' rename would re-merge the split in the customer workbook alone (BF-142)"
+    }
+
+    It 'both split categories have their own cell colour' {
+        $script:sxlsSrc | Should -Match "'Dormant Cloud PC'\s*=\s*\[System\.Drawing\.Color\]"
+        $script:sxlsSrc | Should -Match "'Background Sync Only'\s*=\s*\[System\.Drawing\.Color\]"
+    }
+}

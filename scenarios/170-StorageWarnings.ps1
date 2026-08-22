@@ -135,7 +135,25 @@
             # the real remedy is the tenant admin raising the OneDrive storage limit, not
             # a new license. Users below E3/E5 keep a suite-upgrade recommendation instead
             # of the now-unpurchasable standalone OneDrive Plan 2 SKU.
-            $hasE3orE5Suite = @($ctx.SkuList | Where-Object { $_ -match '^(SPE_E[35]|MICROSOFT365_E[35]|ENTERPRISEPACK|ENTERPRISEPREMIUM|Microsoft_365_E[35])' }).Count -gt 0
+            # BF-150 -- held-OR-canonical (the PR #146/#153 alias rule). The prefix pattern
+            # missed every Office-365-family and HUB / no-Teams spelling of the same suites
+            # (Office_365_E3_(no_Teams) -> ENTERPRISEPACK, O365_w/o Teams Bundle_M3 -> SPE_E3,
+            # O365_w/o_Teams_Bundle_M5 -> SPE_E5, ...), so a holder of one of them sitting on
+            # the OneDrive ceiling was told to consider "an E3/E5 suite upgrade" for a suite
+            # already on the account -- an upsell for a licence the customer already pays for.
+            # The prefix is kept as the HELD leg so today's matches are untouched, and the
+            # canonical hop is added beside it. The one alias key that is not itself a base
+            # suite, M365_E5_SUITE_COMPONENTS (Microsoft 365 E5 Extra Features), needs no
+            # exclusion here: Learn ships it only alongside an E3/E5 Original subscription, so
+            # "already on the E3/E5 tier" is true for its holders, and the only effect of
+            # admitting it is to withhold an upgrade suggestion -- the safe direction for a
+            # Savings=0 card. (010-DisabledAccount DOES exclude it, because there the same
+            # spelling would assert a mailbox entitlement it demonstrably does not carry.)
+            $e3e5SuiteBases170 = @('SPE_E3','SPE_E5','ENTERPRISEPACK','ENTERPRISEPREMIUM')
+            $hasE3orE5Suite = @($ctx.SkuList | Where-Object {
+                ($_ -match '^(SPE_E[35]|MICROSOFT365_E[35]|ENTERPRISEPACK|ENTERPRISEPREMIUM|Microsoft_365_E[35])') -or
+                ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $e3e5SuiteBases170)
+            }).Count -gt 0
             $odRemedy = if ($hasE3orE5Suite) {
                 "the tenant's OneDrive storage limit (an admin setting, up to 5 TB per user for qualifying tenants) may need to be raised"
             } else {

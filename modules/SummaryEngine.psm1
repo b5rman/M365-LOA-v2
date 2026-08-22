@@ -60,6 +60,76 @@ function Get-LoaSubscriptionAlertRows {
     return $rows
 }
 
+function Get-LoaTagSliceIndex {
+    <#
+    .SYNOPSIS
+        BF-152: single source of truth for per-TAG savings attribution, built from CSV
+        column 98 'Savings Breakdown' and shared by Build-ExecutiveSummary and
+        Export-OptimizationSummaryText (the $tagCount/$tagSavings pair is already duplicated
+        verbatim in both -- parsing logic is not duplicated a third time).
+    .DESCRIPTION
+        Column 98 is written by OutputWriter.psm1 as 'TAG=amount;TAG=amount' over the recs
+        that booked Savings > 0, in 'All Tags' order, with invariant-culture decimals.
+        Those slices are RAW: pre-cap and pre-Tier-1-override, so a row's slices can sum to
+        MORE than its capped 'Estimated Annual Savings (EUR)'. They are an attribution hint,
+        never a reconciling partition -- read them only for per-tag DISPLAY rows, never for
+        a subtotal (every subtotal in this module derives independently from categories).
+
+        Rows are property-guarded: a CSV trimmed of column 98 carries no slices at all, so
+        those rows are reported separately and their callers fall back to the pre-BF-152
+        whole-row behaviour. A row that HAS the column but leaves it empty is a MEASURED
+        answer (no rec on that row booked savings) and contributes 0 -- falling back there
+        would re-import the whole-row attribution this index exists to remove.
+    .OUTPUTS
+        Hashtable: SliceTotals (tag -> [decimal] summed across every row that carries
+        column 98) and LegacyTagUsers (tag -> HashSet[string] of UPNs whose row LACKS the
+        column). Both keyed case-insensitively, matching the $tagUsers index.
+    #>
+    param(
+        [Parameter()][array]$UserRows = @()
+    )
+    $sliceTotals = @{}
+    $legacyTagUsers = @{}
+    foreach ($row in $UserRows) {
+        if (-not $row) { continue }
+        $rowTags = $row.'All Tags'
+        if (-not $rowTags) { continue }
+        $hasCol98 = ($row.PSObject.Properties.Name -contains 'Savings Breakdown')
+        if (-not $hasCol98) {
+            $rowUpn = $row.'User Principal Name'
+            foreach ($t in ($rowTags -split ';\s*')) {
+                $tt = $t.Trim()
+                if (-not $tt) { continue }
+                if (-not $legacyTagUsers.ContainsKey($tt)) {
+                    $legacyTagUsers[$tt] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                }
+                [void]$legacyTagUsers[$tt].Add($rowUpn)
+            }
+            continue
+        }
+        $breakdown = $row.'Savings Breakdown'
+        if (-not $breakdown) { continue }
+        foreach ($pair in ("$breakdown" -split ';')) {
+            $pt = $pair.Trim()
+            if (-not $pt) { continue }
+            $eq = $pt.IndexOf('=')
+            if ($eq -lt 1) { continue }
+            $pTag = $pt.Substring(0, $eq).Trim()
+            $pAmt = $pt.Substring($eq + 1).Trim()
+            if (-not $pTag -or -not $pAmt) { continue }
+            # Strict invariant parse -- the exact format OutputWriter writes ('0.00'). A
+            # locale-guessing reader would mis-split a thousands separator that the writer
+            # never emits, so nothing is gained by being lenient here.
+            $parsed = [decimal]0
+            if (-not [decimal]::TryParse($pAmt, [System.Globalization.NumberStyles]::Float,
+                    [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsed)) { continue }
+            if (-not $sliceTotals.ContainsKey($pTag)) { $sliceTotals[$pTag] = [decimal]0 }
+            $sliceTotals[$pTag] += $parsed
+        }
+    }
+    return @{ SliceTotals = $sliceTotals; LegacyTagUsers = $legacyTagUsers }
+}
+
 function Build-ExecutiveSummary {
     <#
     .SYNOPSIS
@@ -164,6 +234,34 @@ function Build-ExecutiveSummary {
         [math]::Round((($UserRows | Where-Object { $set.Contains("$($_.'User Principal Name')") } |
             Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum + 0), 2)
     }
+    # BF-152: per-TAG savings sum. $tagSavings above books each tag-carrier's WHOLE row, so a
+    # display row for one tag could print euros a co-fired finding on the same row earned --
+    # and the same euros could show on both a $catSavings row and a $tagSavings row. This
+    # helper reads CSV column 98's per-rec slices instead (see Get-LoaTagSliceIndex for the
+    # format and the RAW pre-cap caveat) and sums only the named tag's own slices.
+    # Rows from a CSV trimmed of column 98 have no slices, so they fall back to $tagSavings'
+    # whole-row behaviour -- the repo's back-compat idiom, and better than reporting 0.
+    # Deliberately NOT applied to $tagSavings itself: its Copilot-row consumers keep the
+    # PR #31 whole-row semantics (recorded scope decision, pinned by test).
+    $tagSliceIndex = Get-LoaTagSliceIndex -UserRows $UserRows
+    $tagSliceSavings = {
+        param([string[]]$tags)
+        [decimal]$sum = 0
+        foreach ($t in $tags) {
+            if ($tagSliceIndex.SliceTotals.ContainsKey($t)) { $sum += $tagSliceIndex.SliceTotals[$t] }
+        }
+        $legacy = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($t in $tags) {
+            if ($tagSliceIndex.LegacyTagUsers.ContainsKey($t)) {
+                foreach ($x in $tagSliceIndex.LegacyTagUsers[$t]) { [void]$legacy.Add($x) }
+            }
+        }
+        if ($legacy.Count -gt 0) {
+            $sum += (($UserRows | Where-Object { $legacy.Contains("$($_.'User Principal Name')") } |
+                Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum + 0)
+        }
+        [math]::Round($sum, 2)
+    }
 
     # -- Unassigned license pool --
     $unassignedPool = [System.Collections.Generic.List[PSCustomObject]]::new()
@@ -201,7 +299,13 @@ function Build-ExecutiveSummary {
     # -- Tier 1 --
     & $addRow "Tier 1" "Dormant Accounts (no sign-in >$InactiveSignInDays days)" (& $catCount "Dormant") (& $catSavings "Dormant") ""
     & $addRow "Tier 1" "Disabled Accounts (sign-in blocked)" (& $catCount "Disabled Account") (& $catSavings "Disabled Account") ""
-    & $addRow "Tier 1" "Zero M365 Usage (no app activity in period)" (& $catCount "No Activity") (& $catSavings "No Activity") ""
+    # BF-142: 050-NoActivity's BACKGROUND_SYNC arms now carry their own Category
+    # ('Background Sync Only') so the dashboards can attribute their euros to the sync lens
+    # rather than to "no app activity in period". This display row still covers the whole
+    # zero-usage population, so it sums BOTH categories -- the two-category precedent from
+    # the Teams Phone row (the two-catSavings sum further down this function). Count and money must move together, or the row's Users
+    # and Amount describe different populations.
+    & $addRow "Tier 1" "Zero M365 Usage (no app activity in period)" ((& $catCount "No Activity") + (& $catCount "Background Sync Only")) ((& $catSavings "No Activity") + (& $catSavings "Background Sync Only")) ""
     # Tag-based Users sweep (2026-07-13): the Users column of every row whose scenario
     # can LOSE the primary-category contest (priority > ~50, or emitted alongside
     # higher-priority findings) counts DISTINCT users via $tagCount -- a real run showed
@@ -245,7 +349,11 @@ function Build-ExecutiveSummary {
     # 'Shared Mailbox Candidate' and 'Automation Account' added to Tier 1 -- both
     # are full-reclaim recommendations (Tier=1 in their scenarios) so they belong
     # in the Quick Wins subtotal alongside Never Signed In etc.
-    $tier1Savings = ($UserRows | Where-Object { $_.'Assessment Category' -in @('Dormant','Disabled Account','No Activity','Shelfware','Copilot Reclaim','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','Guest Account Review','Non-Human Account Review','Teams Standalone Shelfware') } |
+    # 'Background Sync Only' added (BF-142): 050's abandoned-device arm is Tier=1 and books
+    # the full AnnualCost, so it belongs here exactly as it did while it shared the
+    # 'No Activity' category. Omitting it would ALSO have added its euros to $tier2Savings
+    # below (a -notin list), double-booking them across both subtotals.
+    $tier1Savings = ($UserRows | Where-Object { $_.'Assessment Category' -in @('Dormant','Disabled Account','No Activity','Background Sync Only','Shelfware','Copilot Reclaim','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','Guest Account Review','Non-Human Account Review','Teams Standalone Shelfware') } |
         Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $tier1Savings) { $tier1Savings = 0 }
     $tier1Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier1Savings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
@@ -273,7 +381,7 @@ function Build-ExecutiveSummary {
     & $addRow "Tier 2" "Exchange Plan 2 to Plan 1 (mailbox under 50 GB)" (& $tagCount @('EXO_RIGHTSIZE')) (& $catSavings "EXO Right-Sizing") ""
     & $addRow "Tier 2" "E3 + Add-Ons to E5 Upgrade (cheaper as E5)" (& $tagCount @('SUITE_INVERSION','E5_CONSOLIDATION')) (& $catSavings "Suite Inversion") ""
     & $addRow "Tier 2" "O365+EMS+Windows to M365 Bundle (cheaper combined)" (& $tagCount @('BUNDLE')) (& $catSavings "Bundle Consolidation") ""
-    & $addRow "Tier 2" "O365 E1 to Business Basic (same features, lower cost)" (& $tagCount @('E1_TO_BASIC')) (& $tagSavings @('E1_TO_BASIC')) ""
+    & $addRow "Tier 2" "O365 E1 to Business Basic (same features, lower cost)" (& $tagCount @('E1_TO_BASIC')) (& $tagSliceSavings @('E1_TO_BASIC')) ""
     # run-review item C (2026-07-24): 250-AudioConfShelfware emits AUDIO_CONF_SHELFWARE
     # ONLY for E5-BUNDLED Audio Conferencing; the standalone MCOMEETADV add-on is 095's
     # INACTIVE_ADDON territory (rolled into the Tier-1 'Unused Premium Add-Ons' row). The
@@ -285,12 +393,12 @@ function Build-ExecutiveSummary {
     # both scenarios' categories, same convention as every sibling row.
     & $addRow "Tier 2" "Teams Phone / Calling Plan Review (unused or oversized PSTN)" (& $tagCount @('TEAMS_PHONE','TEAMS_PHONE_RIGHTSIZE','CALLING_PLAN_SHELFWARE','PSTN_RIGHTSIZE')) ((& $catSavings "Teams Phone Review") + (& $catSavings "Calling Plan Right-Sizing")) ""
     & $addRow "Tier 2" "Web-Only Mailbox (EXO Plan 1, <2 GB)" (& $tagCount @('EXO_KIOSK')) (& $catSavings "Exchange Kiosk Candidate") ""
-    & $addRow "Tier 2" "E3 to E1 (web/mobile only, mailbox <50 GB)" (& $tagCount @('E3_TO_E1')) (& $tagSavings @('E3_TO_E1')) ""
-    & $addRow "Tier 2" "M365 E3 to Business Premium (<300 seats, cheaper)" (& $tagCount @('E3_TO_BP')) (& $tagSavings @('E3_TO_BP')) ""
+    & $addRow "Tier 2" "E3 to E1 (web/mobile only, mailbox <50 GB)" (& $tagCount @('E3_TO_E1')) (& $tagSliceSavings @('E3_TO_E1')) ""
+    & $addRow "Tier 2" "M365 E3 to Business Premium (<300 seats, cheaper)" (& $tagCount @('E3_TO_BP')) (& $tagSliceSavings @('E3_TO_BP')) ""
     & $addRow "Tier 2" "F3 to F1 (empty mailbox & OneDrive)" (& $tagCount @('F3_TO_F1')) (& $catSavings "F3 to F1 Review") ""
     & $addRow "Tier 2" "E1/Business Basic to Frontline F1/F3 (web/mobile only)" (& $tagCount @('FRONTLINE_DOWNGRADE')) (& $catSavings "Frontline Downgrade") ""
     & $addRow "Tier 2" "Never Activated (license assigned, zero activations)" (& $tagCount @('NEVER_ACTIVATED')) (& $catSavings "Never Activated") ""
-    & $addRow "Tier 2" "Apps Enterprise to Apps Business (under 300-seat cap)" (& $tagCount @('APPS_ARBITRAGE')) (& $tagSavings @('APPS_ARBITRAGE')) ""
+    & $addRow "Tier 2" "Apps Enterprise to Apps Business (under 300-seat cap)" (& $tagCount @('APPS_ARBITRAGE')) (& $tagSliceSavings @('APPS_ARBITRAGE')) ""
     & $addRow "Tier 2" "Standalone Desktop Apps (web/mobile only)" (& $tagCount @('STANDALONE_APPS')) "" ""
     & $addRow "Tier 2" "Bundle Consolidation (a la carte -> suite)" (& $tagCount @('BUNDLE_OPPORTUNITY')) (& $catSavings "Bundle Opportunity") ""
     & $addRow "Tier 2" "Business Premium Inversion (Standard + add-ons)" (& $tagCount @('FRANKENSTEIN','FRANKENSTEIN_FRONTLINE','FRANKENSTEIN_BUNDLE','BIZ_PREMIUM_INVERSION')) (& $catSavings "Frankenstein Suite") ""
@@ -330,9 +438,11 @@ function Build-ExecutiveSummary {
     # joins the $tier1Savings inclusion list above, so it must be excluded from Tier 2's
     # sum or its euros would double-count across both subtotals and break the
     # Tier1+Tier2+Other+Pool reconciliation invariant.
+    # 'Background Sync Only' excluded for the same reason (BF-142) -- it joins the Tier 1
+    # inclusion list above.
     $tier2Savings = ($UserRows | Where-Object {
         $_.'Estimated Annual Savings (EUR)' -gt 0 -and
-        $_.'Assessment Category' -notin @('Dormant','Disabled Account','No Activity','Shelfware','Copilot Reclaim','Copilot At Risk','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','No Findings','Unlicensed','Copilot Active','Non-Human Account Review','Guest Account Review','Compliance Gap','Teams Standalone Shelfware')
+        $_.'Assessment Category' -notin @('Dormant','Disabled Account','No Activity','Background Sync Only','Shelfware','Copilot Reclaim','Copilot At Risk','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','No Findings','Unlicensed','Copilot Active','Non-Human Account Review','Guest Account Review','Compliance Gap','Teams Standalone Shelfware')
     } | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $tier2Savings) { $tier2Savings = 0 }
     $tier2Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier2Savings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
@@ -619,6 +729,29 @@ function Export-OptimizationSummaryText {
             Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
         if (-not $sum) { 0 } else { [math]::Round($sum, 2) }
     }
+    # BF-152 twin of Build-ExecutiveSummary's own $tagSliceSavings -- the four arbitrage
+    # narrative lines below must show the same figure their exec-CSV rows do. Per-tag slices
+    # from CSV column 98 (Get-LoaTagSliceIndex owns the parsing and the RAW pre-cap caveat);
+    # rows from a CSV trimmed of that column fall back to the whole-row $tagSavings shape.
+    $tagSliceIndexTxt = Get-LoaTagSliceIndex -UserRows $UserRows
+    $tagSliceSavings = {
+        param([string[]]$tags)
+        [decimal]$sum = 0
+        foreach ($t in $tags) {
+            if ($tagSliceIndexTxt.SliceTotals.ContainsKey($t)) { $sum += $tagSliceIndexTxt.SliceTotals[$t] }
+        }
+        $legacy = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($t in $tags) {
+            if ($tagSliceIndexTxt.LegacyTagUsers.ContainsKey($t)) {
+                foreach ($x in $tagSliceIndexTxt.LegacyTagUsers[$t]) { [void]$legacy.Add($x) }
+            }
+        }
+        if ($legacy.Count -gt 0) {
+            $sum += (($UserRows | Where-Object { $legacy.Contains("$($_.'User Principal Name')") } |
+                Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum + 0)
+        }
+        [math]::Round($sum, 2)
+    }
 
     # ── Totals from SummaryRows ──
     $overviewSpend = ($SummaryRows | Where-Object { $_.Category -eq 'Total Annual M365 Spend' } | Select-Object -First 1)
@@ -635,7 +768,11 @@ function Export-OptimizationSummaryText {
     # ── Category-level counters ──
     $dormantCount    = & $catCount "Dormant"
     $disabledCount   = & $catCount "Disabled Account"
-    $noActivityCount = & $catCount "No Activity"
+    # BF-142: two-category sum, the .txt twin of Build-ExecutiveSummary's Zero M365 Usage
+    # row (:204). 050's BACKGROUND_SYNC arms carry 'Background Sync Only' so the dashboards
+    # can attribute their euros to the sync lens; this narrative counter still describes the
+    # whole zero-usage population and also feeds $totalIdentifiedWaste below.
+    $noActivityCount = (& $catCount "No Activity") + (& $catCount "Background Sync Only")
     $shelfwareCount  = & $catCount "Shelfware"
     $copilotReclaim  = & $catCount "Copilot Reclaim"
     $copilotAtRisk   = & $catCount "Copilot At Risk"
@@ -646,7 +783,7 @@ function Export-OptimizationSummaryText {
 
     $dormantSav      = & $catSavings "Dormant"
     $disabledSav     = & $catSavings "Disabled Account"
-    $noActivitySav   = & $catSavings "No Activity"
+    $noActivitySav   = (& $catSavings "No Activity") + (& $catSavings "Background Sync Only")
     $shelfwareSav    = & $catSavings "Shelfware"
     $copilotReclaimSav  = & $catSavings "Copilot Reclaim"
     $copilotAtRiskSav = & $catSavings "Copilot At Risk"
@@ -790,7 +927,10 @@ function Export-OptimizationSummaryText {
     # #14 2026-07-20): 091's full-reclaim branch is Tier=1, so it belongs in Quick Wins like
     # every sibling Tier-1 category, and MUST also be excluded from $tier2Total below (:774)
     # or its euros would double-count across both subtotals.
-    $tier1Cats = @('Dormant','Disabled Account','No Activity','Shelfware','Copilot Reclaim','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','Guest Account Review','Non-Human Account Review','Teams Standalone Shelfware')
+    # 'Background Sync Only' added (BF-142, twin of Build-ExecutiveSummary's $tier1Savings inclusion list): 050's
+    # abandoned-device arm is Tier=1 full-cost. $tier2Total below derives from this list,
+    # so the exclusion follows automatically.
+    $tier1Cats = @('Dormant','Disabled Account','No Activity','Background Sync Only','Shelfware','Copilot Reclaim','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','Guest Account Review','Non-Human Account Review','Teams Standalone Shelfware')
     $tier1Total = ($UserRows | Where-Object { $_.'Assessment Category' -in $tier1Cats } | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $tier1Total) { $tier1Total = 0 }
     $tier1Total = [math]::Round($tier1Total, 2)
@@ -812,11 +952,17 @@ function Export-OptimizationSummaryText {
     $exoPlan2Savings          = & $catSavings "EXO Right-Sizing"
     $e5UpgradeSavings         = (& $catSavings "Suite Inversion")
     $bundleConsolidationSavings = & $catSavings "Bundle Consolidation"
-    $e1DowngradeSavings       = & $tagSavings @('E1_TO_BASIC')
-    $o365E3DowngradeSavings   = & $tagSavings @('E3_TO_E1')
-    $e3DowngradeSavings       = & $tagSavings @('E3_TO_BP')
+    # BF-152: these four are the .txt twins of the exec-CSV arbitrage rows and switch to the
+    # per-tag slice sum for the same reason -- a whole-row sum here printed euros that
+    # belonged to co-fired findings. The remaining $tagSavings readers below (PBI_OVERLAP /
+    # EXO_KIOSK / BIZ_PREMIUM_INVERSION / FRONTLINE_RESCUE) are deliberately NOT switched:
+    # their exec-CSV siblings use $catSavings, so changing them here would break the .txt <->
+    # CSV agreement this batch is fixing. Tracked as a follow-up question, not changed here.
+    $e1DowngradeSavings       = & $tagSliceSavings @('E1_TO_BASIC')
+    $o365E3DowngradeSavings   = & $tagSliceSavings @('E3_TO_E1')
+    $e3DowngradeSavings       = & $tagSliceSavings @('E3_TO_BP')
     $e5VoiceSavings           = & $catSavings "Inactive Audio Conferencing"
-    $appArbitrageSavings      = & $tagSavings @('APPS_ARBITRAGE')
+    $appArbitrageSavings      = & $tagSliceSavings @('APPS_ARBITRAGE')
     $ppuArbitrageSavings      = & $tagSavings @('PBI_OVERLAP')
     $exoKioskSavings          = & $tagSavings @('EXO_KIOSK')
     $bizPremInversionSavings  = & $tagSavings @('BIZ_PREMIUM_INVERSION')

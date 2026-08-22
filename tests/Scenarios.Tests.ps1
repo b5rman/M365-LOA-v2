@@ -7779,9 +7779,16 @@ Describe 'Scenario evaluation -- 150-CloudPcUtilization' {
         $gap.Savings | Should -Be 0
     }
 
+    # BF-153: the Cloud PC spelling in this group's fixtures is the PRICED canonical
+    # 'CPC_E_2C_8GB_128GB'. It used to be 'CPC_E_2C8GB128GB', which matches no pricing row --
+    # so these tests, whose subject is the dormancy / SignInDataLoaded gate, were silently
+    # asserting Confidence High on an unpriced Cloud PC (the EUR 0.00 card BF-153 removed).
+    # Keep them priced: 'High' vs 'Medium' is what distinguishes the two arms here, and an
+    # unpriced fixture now reads Review on both, which would make the assertion vacuous.
+    # The price-guard path has its own coverage in the BF-153 Describe.
     It 'Fires CPC_DORMANT for user with 0 connected hours and dormant status' {
         $ctx = New-BaseUserContext
-        $ctx.SkuList = @('SPE_E3', 'CPC_E_2C8GB128GB')
+        $ctx.SkuList = @('SPE_E3', 'CPC_E_2C_8GB_128GB')
         [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
         [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
         $ctx.IsDormant = $true; $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = 60
@@ -7798,7 +7805,7 @@ Describe 'Scenario evaluation -- 150-CloudPcUtilization' {
 
     It 'Fires CPC_LOW_USAGE for 0 connected hours on an otherwise active user' {
         $ctx = New-BaseUserContext
-        $ctx.SkuList = @('SPE_E3', 'CPC_E_2C8GB128GB')
+        $ctx.SkuList = @('SPE_E3', 'CPC_E_2C_8GB_128GB')
         [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
         [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
         $ctx.IsDormant = $false; $ctx.LastSignIn = '2025-03-20'; $ctx.DaysSinceSignIn = 11
@@ -7844,11 +7851,14 @@ Describe 'Scenario evaluation -- 150-CloudPcUtilization' {
     # A blank LastSignIn must only count as confirmed dormancy evidence when the sign-in
     # report actually loaded -- otherwise a failed tenant-wide sign-in report would read as
     # "definitely no sign-in ever" and wrongly fire the High-confidence dormant branch.
+    # BF-153: same priced-spelling requirement as the two tests above -- see the comment
+    # there. These fixtures assert Confidence High/Medium, which only separates the two arms
+    # while the held Cloud PC has a price row.
     Context 'SignInDataLoaded gate on blank-LastSignIn dormancy inference (Batch 3 fix, both CPC branches)' {
 
         It '[lkpCpcHours contains UPN, 0 hours] Does NOT fire CPC_DORMANT/CPC_NEVER_SIGNED_IN when LastSignIn is blank but SignInDataLoaded is false' {
             $ctx = New-BaseUserContext
-            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C8GB128GB')
+            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C_8GB_128GB')
             [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
             [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
             $ctx.IsDormant = $false; $ctx.LastSignIn = ''; $ctx.SignInDataLoaded = $false; $ctx.DaysSinceSignIn = 30
@@ -7865,7 +7875,7 @@ Describe 'Scenario evaluation -- 150-CloudPcUtilization' {
 
         It '[lkpCpcHours contains UPN, 0 hours] STILL fires CPC_DORMANT when LastSignIn is genuinely blank AND SignInDataLoaded is true' {
             $ctx = New-BaseUserContext
-            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C8GB128GB')
+            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C_8GB_128GB')
             [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
             [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
             $ctx.IsDormant = $false; $ctx.LastSignIn = ''; $ctx.SignInDataLoaded = $true; $ctx.DaysSinceSignIn = 30
@@ -7881,7 +7891,7 @@ Describe 'Scenario evaluation -- 150-CloudPcUtilization' {
 
         It '[lkpCpcHours contains UPN, 0 hours] STILL fires CPC_DORMANT when ctx.IsDormant is true regardless of SignInDataLoaded (OR-branch untouched)' {
             $ctx = New-BaseUserContext
-            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C8GB128GB')
+            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C_8GB_128GB')
             [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
             [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
             $ctx.IsDormant = $true; $ctx.LastSignIn = ''; $ctx.SignInDataLoaded = $false; $ctx.DaysSinceSignIn = 60
@@ -7897,7 +7907,7 @@ Describe 'Scenario evaluation -- 150-CloudPcUtilization' {
 
         It '[lkpCpcHours does NOT contain UPN] Does NOT fire CPC_DORMANT when LastSignIn is blank but SignInDataLoaded is false' {
             $ctx = New-BaseUserContext
-            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C8GB128GB')
+            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C_8GB_128GB')
             [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
             [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
             $ctx.IsDormant = $false; $ctx.LastSignIn = ''; $ctx.SignInDataLoaded = $false; $ctx.DaysSinceSignIn = 30
@@ -7914,7 +7924,7 @@ Describe 'Scenario evaluation -- 150-CloudPcUtilization' {
 
         It '[lkpCpcHours does NOT contain UPN] STILL fires CPC_DORMANT when LastSignIn is genuinely blank AND SignInDataLoaded is true' {
             $ctx = New-BaseUserContext
-            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C8GB128GB')
+            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C_8GB_128GB')
             [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
             [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
             $ctx.IsDormant = $false; $ctx.LastSignIn = ''; $ctx.SignInDataLoaded = $true; $ctx.DaysSinceSignIn = 30
@@ -7930,7 +7940,7 @@ Describe 'Scenario evaluation -- 150-CloudPcUtilization' {
 
         It '[lkpCpcHours does NOT contain UPN] STILL fires CPC_DORMANT when ctx.IsDormant is true regardless of SignInDataLoaded (OR-branch untouched)' {
             $ctx = New-BaseUserContext
-            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C8GB128GB')
+            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C_8GB_128GB')
             [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
             [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
             $ctx.IsDormant = $true; $ctx.LastSignIn = ''; $ctx.SignInDataLoaded = $false; $ctx.DaysSinceSignIn = 60
@@ -23059,10 +23069,14 @@ Describe 'RC1 -- 010-DisabledAccount money-column consistency' {
         # The branch's own prose says no reclaim path exists on the current SKU, so
         # Confidence=High is not defensible and "Annual cost:" mislabels a Savings-bearing
         # figure. The full amount stays booked (forward-looking, per the file's design note).
+        # BF-147 fixture correction: this fixture used to hold "SPE_F3", which is not a
+        # Microsoft partnumber at all -- Microsoft 365 F3 is SPE_F1 (Learn's
+        # licensing-service-plan-reference). The scenario's own dead literal was dropped in
+        # BF-147, so the fixture now names the product the test always meant to exercise.
         $ctx = New-BaseUserContext
         $ctx.IsAccountEnabled = $false
         $ctx.IsLitigationHold = $true
-        $ctx.SkuList = @('SPE_F3')
+        $ctx.SkuList = @('SPE_F1')
         $ctx.AnnualCost = 96
         $results = Invoke-Scenarios -Scenarios @($script:s010rc1) -Context $ctx -TenantContext $script:rc1Tenant010
         $rec = $results | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' } | Select-Object -First 1
@@ -23096,7 +23110,9 @@ Describe 'RC1 -- 010-DisabledAccount money-column consistency' {
         $ctx = New-BaseUserContext
         $ctx.IsAccountEnabled = $false
         $ctx.IsLitigationHold = $true
-        $ctx.SkuList = @('SPE_F3', 'EXCHANGEENTERPRISE')
+        # BF-147 fixture correction: SPE_F1 is Microsoft 365 F3's real partnumber (see the
+        # sibling test above); "SPE_F3" never existed.
+        $ctx.SkuList = @('SPE_F1', 'EXCHANGEENTERPRISE')
         $ctx.AnnualCost = 150
         $results = Invoke-Scenarios -Scenarios @($script:s010rc1) -Context $ctx -TenantContext $script:rc1Tenant010
         $rec = $results | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' } | Select-Object -First 1
@@ -46403,5 +46419,638 @@ Describe 'BF-145 -- reads-only mailbox activity keeps a Copilot seat off the rec
         $rec | Should -Not -BeNullOrEmpty -Because 'a genuinely idle Copilot seat is still a reclaim'
         $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'Microsoft_365_Copilot') * 12, 2))
         $rec.Confidence | Should -Be 'High'
+    }
+}
+
+# ============================================================
+# BF-142 -- dormant Cloud PC and background-sync findings own their own Category
+# ============================================================
+# Both scenarios changed only rec.Tag when the finding changed, leaving the
+# scenario-level default Category in place. The heatmap tiles that carry the
+# dormancy / background-sync LENS are tag-driven, so the sibling category tile
+# ('Cloud PC Review' = "Under 10 connected hours recorded", 'Zero M365 Usage' =
+# "No app activity in period") kept primary-matching those rows and booking their
+# euros under a description that is false for them, while the correct tile listed
+# the same users with no money. 030's ONBOARDING_WATCH is the precedent: a rec that
+# changes what the finding IS sets its own Category.
+Describe 'BF-142 -- dormant Cloud PC / background sync carry their own Assessment Category' {
+    BeforeAll {
+        $script:s150bf142 = $script:allScenarios | Where-Object { $_.Tag -eq 'CLOUD_PC' }
+        $script:s050bf142 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+    }
+
+    Context '150-CloudPcUtilization' {
+        It 'CPC_DORMANT (0 connected hours arm) reports Category "Dormant Cloud PC"' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C8GB128GB')
+            [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
+            [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
+            $ctx.IsDormant = $true; $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = 60
+            $tenant = New-TestTenantContext
+            $tenant.CloudPcUsageLoaded = $true
+            $tenant.LkpCloudPcUsageHours = @{ ($ctx.UPN) = [decimal]0 }
+            $tenant.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 60 }
+            $results = Invoke-Scenarios -Scenarios @($script:s150bf142) -Context $ctx -TenantContext $tenant
+            $dormant = $results | Where-Object { $_.Tag -eq 'CPC_DORMANT' } | Select-Object -First 1
+            $dormant | Should -Not -BeNullOrEmpty
+            $dormant.Category | Should -Be 'Dormant Cloud PC'
+        }
+
+        It 'CPC_NEVER_SIGNED_IN (no usage row arm) reports Category "Dormant Cloud PC"' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C8GB128GB')
+            [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
+            [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
+            $ctx.IsDormant = $false; $ctx.LastSignIn = ''; $ctx.SignInDataLoaded = $true; $ctx.DaysSinceSignIn = 30
+            $ctx.CpcNeverSignedIn = $true
+            $tenant = New-TestTenantContext
+            $tenant.CloudPcUsageLoaded = $true
+            $tenant.LkpCloudPcUsageHours = @{}
+            $tenant.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 30 }
+            $results = Invoke-Scenarios -Scenarios @($script:s150bf142) -Context $ctx -TenantContext $tenant
+            $dormant = $results | Where-Object { $_.Tag -in @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN') } | Select-Object -First 1
+            $dormant | Should -Not -BeNullOrEmpty
+            $dormant.Category | Should -Be 'Dormant Cloud PC'
+        }
+
+        It 'CPC_LOW_USAGE keeps Category "Cloud PC Review" -- the low-usage lens is unchanged' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C8GB128GB')
+            [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
+            [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
+            $ctx.IsDormant = $false; $ctx.LastSignIn = '2025-03-01'; $ctx.DaysSinceSignIn = 30
+            $ctx.EmailTotal = 14; $ctx.TeamsTotal = 22; $ctx.ODTotal = 3
+            $tenant = New-TestTenantContext
+            $tenant.CloudPcUsageLoaded = $true
+            $tenant.LkpCloudPcUsageHours = @{ ($ctx.UPN) = [decimal]6.5 }
+            $tenant.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 30 }
+            $results = Invoke-Scenarios -Scenarios @($script:s150bf142) -Context $ctx -TenantContext $tenant
+            $low = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' } | Select-Object -First 1
+            $low | Should -Not -BeNullOrEmpty
+            $low.Category | Should -Be 'Cloud PC Review'
+        }
+    }
+
+    Context '050-NoActivity' {
+        It 'BACKGROUND_SYNC (full-cost abandoned-device arm) reports Category "Background Sync Only"' {
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $true
+            $ctx.ODSynced = 5; $ctx.ODViewed = 0; $ctx.ODShared = 0
+            $ctx.EmailTotal = 0; $ctx.TeamsTotal = 0; $ctx.SPViewed = 0
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.AnnualCost = 400
+            $ctx.DaysSinceSignIn = 60
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:s050bf142) -Context $ctx -TenantContext $tenant
+            $sync = $results | Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' } | Select-Object -First 1
+            $sync | Should -Not -BeNullOrEmpty
+            $sync.Savings | Should -Be 400 -Because 'the money this arm books is exactly what the wrong-lens tile was carrying'
+            $sync.Category | Should -Be 'Background Sync Only'
+        }
+
+        It 'BACKGROUND_SYNC (recent-sign-in demoted arm) reports Category "Background Sync Only"' {
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $true
+            $ctx.ODSynced = 5; $ctx.ODViewed = 0; $ctx.ODShared = 0
+            $ctx.EmailTotal = 0; $ctx.TeamsTotal = 0; $ctx.SPViewed = 0
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.AnnualCost = 400
+            $ctx.DaysSinceSignIn = 5
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:s050bf142) -Context $ctx -TenantContext $tenant
+            $sync = $results | Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' } | Select-Object -First 1
+            $sync | Should -Not -BeNullOrEmpty
+            $sync.Savings | Should -Be 0
+            $sync.Category | Should -Be 'Background Sync Only'
+        }
+
+        It 'NO_ACTIVITY and COLD_STORAGE keep Category "No Activity" -- only the sync lens moves' {
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
+            $ctx.LastSignIn = '2026-01-01'; $ctx.SignInDataLoaded = $true
+            $ctx.AnnualCost = 400; $ctx.MailboxSizeMB = 15000; $ctx.ODStorageMB = 100
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:s050bf142) -Context $ctx -TenantContext $tenant
+            $noAct = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' } | Select-Object -First 1
+            $noAct | Should -Not -BeNullOrEmpty
+            $noAct.Category | Should -Be 'No Activity'
+            $cold = $results | Where-Object { $_.Tag -eq 'COLD_STORAGE' } | Select-Object -First 1
+            $cold | Should -Not -BeNullOrEmpty
+            $cold.Category | Should -Be 'No Activity'
+        }
+    }
+}
+
+# ============================================================
+# BF-153 -- 150-CloudPcUtilization unpriced Cloud PC (CPC_LVL_*)
+# ============================================================
+Describe 'BF-153 -- 150 never quotes EUR 0.00 for a Cloud PC with no price row' {
+    BeforeAll {
+        $script:s150bf153 = @($script:allScenarios | Where-Object { $_.Tag -eq 'CLOUD_PC' })
+
+        # CPC_LVL_* is a real Windows 365 Enterprise spelling: Test-CpcEnterpriseSku accepts
+        # it and M365SkuData.json carries friendly names for it, but M365SkuPricing.csv has
+        # no row. Pin both catalogue facts so this Describe cannot go vacuous if either moves.
+        $script:bf153Unpriced = 'CPC_LVL_2'
+        $script:bf153Priced   = 'CPC_E_2C_8GB_128GB'
+
+        function script:New-Bf153Ctx([string]$CpcSku, [bool]$Dormant) {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', $CpcSku)
+            [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
+            [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
+            $ctx.IsDormant = $Dormant
+            $ctx.LastSignIn = '2025-03-01'; $ctx.DaysSinceSignIn = 30
+            return $ctx
+        }
+        # $Mode 'zero' = a usage row reporting 0 connected hours; 'norow' = the user is
+        # absent from the usage report altogether. Those are the two absence-based arms.
+        function script:New-Bf153Tenant($ctx, [string]$Mode) {
+            $tenant = New-TestTenantContext
+            $tenant.CloudPcUsageLoaded = $true
+            $tenant.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 30 }
+            $tenant.LkpCloudPcUsageHours = if ($Mode -eq 'zero') { @{ ($ctx.UPN) = 0 } } else { @{ 'someone.else@contoso.com' = 5 } }
+            return $tenant
+        }
+        function script:Get-Bf153Rec([string]$CpcSku, [bool]$Dormant, [string]$Mode) {
+            $ctx = New-Bf153Ctx $CpcSku $Dormant
+            $tenant = New-Bf153Tenant $ctx $Mode
+            $results = Invoke-Scenarios -Scenarios $script:s150bf153 -Context $ctx -TenantContext $tenant
+            $results | Where-Object { $_.Tag -in @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN', 'CPC_LOW_USAGE') } | Select-Object -First 1
+        }
+    }
+
+    It 'Non-vacuity: the unpriced spelling really is a named Cloud PC Enterprise SKU with no price row' {
+        Test-CpcEnterpriseSku $script:bf153Unpriced | Should -BeTrue
+        Get-SkuMonthlyPrice $script:bf153Unpriced | Should -Be 0 -Because 'the whole finding rests on this spelling having no pricing row'
+        (Resolve-SkuFriendlyName $script:bf153Unpriced) | Should -Not -Be $script:bf153Unpriced -Because 'the catalogue names it, so the card renders a real product'
+        Get-SkuMonthlyPrice $script:bf153Priced | Should -BeGreaterThan 0 -Because 'the control arm must actually be priced'
+    }
+
+    foreach ($case in @(
+        @{ Mode = 'zero';  Dormant = $true;  Arm = '0 connected hours, dormant' }
+        @{ Mode = 'zero';  Dormant = $false; Arm = '0 connected hours, otherwise active' }
+        @{ Mode = 'norow'; Dormant = $true;  Arm = 'no usage row, dormant' }
+        @{ Mode = 'norow'; Dormant = $false; Arm = 'no usage row, otherwise active' }
+    )) {
+        It "[$($case.Arm)] Quotes no zero euros, states the price-list gap, and drops to Review" -TestCases @($case) {
+            param($Mode, $Dormant, $Arm)
+            $rec = Get-Bf153Rec $script:bf153Unpriced ([bool]$Dormant) $Mode
+            $rec | Should -Not -BeNullOrEmpty -Because 'the finding itself must survive -- this is a wording and confidence fix, not a suppression'
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review' -Because 'a reclaim whose amount cannot be quoted is not High-confidence evidence'
+            # N2 renders '0.00' or '0,00' depending on culture -- ban both, next to the euro sign.
+            $rec.Text | Should -Not -Match "$([char]0x20AC)\s*0[.,]00" -Because 'a EUR 0.00 figure for a real product is the defect'
+            $rec.Text | Should -Not -Match 'Annual cost:' -Because 'there is no annual cost to state'
+            $rec.Text | Should -Match 'not in the current price list' -Because 'the price parenthetical must name the gap'
+            $rec.Text | Should -Match 'no row in the current price list' -Because 'the money tail must explain why no figure is shown'
+            $rec.Text | Should -Match 'confirm its cost before acting'
+        }
+    }
+
+    It 'Priced Cloud PC control: the 0-connected-hours dormant card is byte-identical to the pre-BF-153 text' {
+        $rec = Get-Bf153Rec $script:bf153Priced $true 'zero'
+        $monthly = Get-SkuMonthlyPrice $script:bf153Priced
+        $annual  = [math]::Round($monthly * 12, 2)
+        $eur = [char]0x20AC
+        $expected = "Windows 365 Enterprise 2 vCPU 8 GB 128 GB ($eur$($monthly.ToString('N2'))/mo) has 0 connected hours in the Cloud PC connection report's recent window and no recent sign-in activity. Activity: last Entra sign-in 2025-03-01 (30 days ago). The Cloud PC license may be a candidate for removal or reassignment. Annual cost: $eur$($annual.ToString('N2'))."
+        $rec.Text | Should -BeExactly $expected
+        $rec.Confidence | Should -Be 'High'
+        $rec.Savings | Should -Be $annual
+    }
+
+    It 'MIXED (cubic PR #184): a priced + unpriced Cloud PC pair discloses the partial figure and drops to Review, never the partial total at High' {
+        $ctx = New-Bf153Ctx $script:bf153Priced $true
+        $ctx.SkuList = @('SPE_E3', $script:bf153Priced, $script:bf153Unpriced)
+        $tenant = New-Bf153Tenant $ctx 'zero'
+        $results = Invoke-Scenarios -Scenarios $script:s150bf153 -Context $ctx -TenantContext $tenant
+        $rec = $results | Where-Object { $_.Tag -in @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN') } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review' -Because 'a partial figure cannot carry High confidence'
+        $rec.Text | Should -Match 'not in the price catalogue' -Because 'the unpriced configuration must be disclosed beside the partial figure'
+        $priced = Get-SkuMonthlyPrice $script:bf153Priced
+        $rec.Text | Should -Match ([regex]::Escape($priced.ToString('N2'))) -Because 'the /mo figure is the priced-only subtotal'
+    }
+
+    It 'Priced Cloud PC control: the no-usage-row active card is byte-identical to the pre-BF-153 text' {
+        $rec = Get-Bf153Rec $script:bf153Priced $false 'norow'
+        $monthly = Get-SkuMonthlyPrice $script:bf153Priced
+        $annual  = [math]::Round($monthly * 12, 2)
+        $eur = [char]0x20AC
+        $expected = "Windows 365 Enterprise 2 vCPU 8 GB 128 GB ($eur$($monthly.ToString('N2'))/mo) is provisioned but no connection data was returned for this user, and no measured Exchange, Teams, or OneDrive activity was found either. Activity: last Entra sign-in 2025-03-01 (30 days ago). Consider whether the Cloud PC assignment is still needed. Annual cost: $eur$($annual.ToString('N2'))."
+        $rec.Text | Should -BeExactly $expected
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Savings | Should -Be $annual
+    }
+
+    It 'The under-10-hours arm keeps its own price-catalogue guard (unchanged by BF-153)' {
+        # RC1 ord 54 already routes an unpriced holder there to a truthful Savings=0/Review
+        # card naming the catalogue gap via Get-CpcFamilyFloorPrice. Confirmed, not rewritten:
+        # that arm still renders its own figures, which is why BF-153 is scoped to the two
+        # absence-based arms above.
+        $ctx = New-Bf153Ctx $script:bf153Unpriced $false
+        $tenant = New-Bf153Tenant $ctx 'zero'
+        $tenant.LkpCloudPcUsageHours = @{ ($ctx.UPN) = 6.5 }
+        $results = Invoke-Scenarios -Scenarios $script:s150bf153 -Context $ctx -TenantContext $tenant
+        $low = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
+        $low | Should -Not -BeNullOrEmpty
+        $low.Savings | Should -Be 0
+        $low.Confidence | Should -Be 'Review'
+        $low.Text | Should -Match 'not in the price catalogue'
+    }
+}
+
+# ============================================================
+# BF-147 / BF-150 -- the alias-blind literal sweep (PR 5). Five sites decided
+# SKU-family membership from a closed literal list, or from a `^(...)` prefix
+# applied to the RAW held partnumber. That is the PR #146/#153 defect class: the
+# check already INTENDED to cover the family, the spelling simply never matched,
+# so a customer holding the EEA / no-Teams / HUB / modern edition of exactly the
+# product the check names was routed to the wrong text (or assessed not at all).
+# Every widening below is HELD-OR-CANONICAL -- the held spelling is still tested
+# first, so a hop can only ever widen -- and none of them changes a swap target.
+# ============================================================
+Describe 'BF-147 -- 010 litigation-hold entitlement lists are held-OR-canonical' {
+    BeforeAll {
+        $script:s010bf147 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $script:t010bf147 = New-TestTenantContext
+
+        function script:New-Bf147Ctx {
+            param([string[]]$SkuList, [decimal]$AnnualCost = 400)
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsLitigationHold = $true
+            $ctx.SkuList          = $SkuList
+            $ctx.AnnualCost       = $AnnualCost
+            $ctx.MonthlyCost      = [math]::Round($AnnualCost / 12, 2)
+            return $ctx
+        }
+        function script:Get-Bf147Rec {
+            param([string[]]$SkuList, [decimal]$AnnualCost = 400)
+            $ctx = New-Bf147Ctx -SkuList $SkuList -AnnualCost $AnnualCost
+            $results = Invoke-Scenarios -Scenarios @($script:s010bf147) -Context $ctx -TenantContext $script:t010bf147
+            return ($results | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' } | Select-Object -First 1)
+        }
+    }
+
+    It 'BF-147 data guard: the widened spellings really alias into these lists, the exclusion is not vacuous, and the two dropped literals are not catalogue partnumbers at all' {
+        $sd = $script:minimalSkuData
+        (Resolve-SkuCanonicalBase -Sku 'MICROSOFT365_E3' -SkuData $sd)                  | Should -Be 'SPE_E3'
+        (Resolve-SkuCanonicalBase -Sku 'MICROSOFT365_E5' -SkuData $sd)                  | Should -Be 'SPE_E5'
+        (Resolve-SkuCanonicalBase -Sku 'Microsoft_365_E5_(no_Teams)' -SkuData $sd)      | Should -Be 'SPE_E5'
+        (Resolve-SkuCanonicalBase -Sku 'Office_365_E3_(no_Teams)' -SkuData $sd)         | Should -Be 'ENTERPRISEPACK'
+        (Resolve-SkuCanonicalBase -Sku 'Microsoft_365_F3_EEA_(no_Teams)' -SkuData $sd)  | Should -Be 'SPE_F1'
+        (Resolve-SkuCanonicalBase -Sku 'Microsoft_365_F1_EEA_(no_Teams)' -SkuData $sd)  | Should -Be 'M365_F1'
+        (Resolve-SkuCanonicalBase -Sku 'Office_365_F3_EEA_(no_Teams)' -SkuData $sd)     | Should -Be 'DESKLESSPACK'
+        # The M365_E5_SUITE_COMPONENTS exclusion would be dead code if the hop did not
+        # actually resolve it into the expensive-hold set -- it does, and the catalogue
+        # holds no bundle for it at all (Learn: an EA add-on assigned on top of an E3/E5
+        # Original subscription, with no Exchange plan of its own).
+        (Resolve-SkuCanonicalBase -Sku 'M365_E5_SUITE_COMPONENTS' -SkuData $sd)         | Should -Be 'SPE_E5'
+        $sd.SuiteIncludes.ContainsKey('M365_E5_SUITE_COMPONENTS') | Should -BeFalse
+        # SPE_F3 / M365_F3 never existed: Microsoft 365 F3 is SPE_F1, Office 365 F3 is
+        # DESKLESSPACK. Neither fake has a bundle or a friendly name in the catalogue.
+        foreach ($fake in 'SPE_F3', 'M365_F3') {
+            $sd.SuiteIncludes.ContainsKey($fake)  | Should -BeFalse -Because "$fake is not a Microsoft partnumber"
+            $sd.FriendlyNames.ContainsKey($fake)  | Should -BeFalse -Because "$fake is not a Microsoft partnumber"
+        }
+    }
+
+    It 'BF-147 THE SPELLING BUG: a MICROSOFT365_E3 holder on hold gets the qualifying-subscription card (was: the generic verify-the-entitlement text)' {
+        $rec = Get-Bf147Rec @('MICROSOFT365_E3')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'qualifying Enterprise / Education / Government subscription'
+        $rec.Text | Should -Not -Match 'Inactive-Mailbox conversion is available only on subscriptions'
+        $rec.Confidence | Should -Be 'High'
+        $rec.Savings | Should -Be 400
+    }
+
+    It 'BF-147: the EEA no-Teams E5 spelling reaches the same card (the hop, not another literal)' {
+        $rec = Get-Bf147Rec @('Microsoft_365_E5_(no_Teams)')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'qualifying Enterprise / Education / Government subscription'
+        $rec.Confidence | Should -Be 'High'
+    }
+
+    It 'BF-147: an EEA no-Teams Microsoft 365 F3 holder takes the F-series branch and its Review demotion (was: the generic High-confidence conversion text)' {
+        $rec = Get-Bf147Rec @('Microsoft_365_F3_EEA_(no_Teams)') 96
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'F1/F3 do not include Litigation Hold'
+        $rec.Confidence | Should -Be 'Review' -Because 'no reclaim path exists today on an F-series base'
+        $rec.Savings | Should -Be 96
+    }
+
+    It 'BF-147: the COMM and EEA F1/F3 spellings reach the F-series branch too' {
+        foreach ($sku in 'M365_F1_COMM', 'Office_365_F3_EEA_(no_Teams)', 'Microsoft_365_F1_EEA_(no_Teams)') {
+            $rec = Get-Bf147Rec @($sku) 96
+            $rec | Should -Not -BeNullOrEmpty -Because "$sku must be assessed"
+            $rec.Text | Should -Match 'F1/F3 do not include Litigation Hold' -Because "$sku is an F-series base"
+            $rec.Confidence | Should -Be 'Review'
+        }
+    }
+
+    It 'BF-147: Exchange Online Plan 1 plus the REAL standalone archiving add-on is a reclaim path, so the F-series demotion does not fire' {
+        # EXCHANGEARCHIVE_ADDON is the partnumber a tenant actually holds (210:61-67); the
+        # old gate accepted only the service-plan token EXCHANGE_ARCHIVE, which cannot
+        # appear in SkuList, so this leg could never fire.
+        $rec = Get-Bf147Rec @('SPE_F1', 'EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON') 150
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
+    }
+
+    It 'BF-147 (cubic PR #184): the GCC / Students / Alumni Plan 1 and GCC / Faculty Plan 2 spellings are reclaim paths too' {
+        # All five are real catalogue partnumbers (skuFriendlyNames names each as the same
+        # Exchange Online plan for its channel). The alias-map route was deliberately NOT
+        # taken: EXCHANGEENTERPRISE is a suiteIncludes KEY, so aliasing its variants would
+        # trip the BF-135 rowless-alias drift guard -- catalogue-derived literals instead.
+        foreach ($p1 in 'EXCHANGESTANDARD_GOV', 'EXCHANGESTANDARD_STUDENT', 'EXCHANGESTANDARD_ALUMNI') {
+            (Get-Bf147Rec @('SPE_F1', $p1, 'EXCHANGEARCHIVE_ADDON') 150).Confidence | Should -Be 'High' -Because "$p1 is Plan 1 under a channel spelling"
+        }
+        foreach ($p2 in 'EXCHANGEENTERPRISE_GOV', 'EXCHANGEENTERPRISE_FACULTY') {
+            (Get-Bf147Rec @('SPE_F1', $p2) 150).Confidence | Should -Be 'High' -Because "$p2 is Plan 2 under a channel spelling"
+        }
+    }
+
+    It 'BF-147 control: Exchange Online Plan 1 with no archiving add-on still demotes' {
+        $rec = Get-Bf147Rec @('SPE_F1', 'EXCHANGESTANDARD') 150
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+    }
+
+    It 'BF-147 control: the Exchange SERVER archiving add-on is deliberately NOT a cloud reclaim path' {
+        # EXCHANGEARCHIVE is "Exchange Online Archiving for Exchange Server" -- an
+        # on-premises primary mailbox is not the Plan 1 + cloud archiving combination
+        # Microsoft names for Inactive Mailbox conversion.
+        $rec = Get-Bf147Rec @('SPE_F1', 'EXCHANGESTANDARD', 'EXCHANGEARCHIVE') 150
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+    }
+
+    It 'BF-147 control: the E5 Extra Features ADD-ON alone is not a qualifying base subscription' {
+        $rec = Get-Bf147Rec @('M365_E5_SUITE_COMPONENTS')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Inactive-Mailbox conversion is available only on subscriptions'
+        $rec.Text | Should -Not -Match 'qualifying Enterprise / Education / Government subscription'
+    }
+
+    It 'BF-147: the modern MICROSOFT365_E3 spelling still matches on a DEGRADED alias map (the literal guarantee, PR #164 rule)' {
+        # A literal guarantee is never traded for a catalogue dependency: MICROSOFT365_E3 /
+        # MICROSOFT365_E5 are named in the list itself as well as reachable through the hop,
+        # so an alias map that failed to load cannot silently take the finding away.
+        $degradedSkuData = @{}
+        foreach ($k in $script:minimalSkuData.Keys) { $degradedSkuData[$k] = $script:minimalSkuData[$k] }
+        $degradedSkuData['PlanCapabilityAliases'] = @{}
+        $degradedTenant = New-TestTenantContext
+        $degradedTenant.SkuData = $degradedSkuData
+
+        $ctx = New-Bf147Ctx -SkuList @('MICROSOFT365_E3')
+        $rec = (Invoke-Scenarios -Scenarios @($script:s010bf147) -Context $ctx -TenantContext $degradedTenant |
+                Where-Object { $_.Tag -eq 'INACTIVE_HOLD' } | Select-Object -First 1)
+        $rec.Text | Should -Match 'qualifying Enterprise / Education / Government subscription'
+
+        # Non-vacuity: the fixture really is degraded -- a spelling that depends ONLY on the
+        # hop drops out of the branch here, which is exactly why the two literals are kept.
+        $ctxHopOnly = New-Bf147Ctx -SkuList @('Microsoft_365_E5_(no_Teams)')
+        $recHopOnly = (Invoke-Scenarios -Scenarios @($script:s010bf147) -Context $ctxHopOnly -TenantContext $degradedTenant |
+                       Where-Object { $_.Tag -eq 'INACTIVE_HOLD' } | Select-Object -First 1)
+        $recHopOnly.Text | Should -Not -Match 'qualifying Enterprise / Education / Government subscription'
+    }
+
+    It 'BF-147 control: bare SPE_E3 and bare SPE_F1 are unchanged' {
+        $e3 = Get-Bf147Rec @('SPE_E3')
+        $e3.Text | Should -Match 'qualifying Enterprise / Education / Government subscription'
+        $e3.Confidence | Should -Be 'High'
+        $e3.Savings | Should -Be 400
+        $f3 = Get-Bf147Rec @('SPE_F1') 96
+        $f3.Text | Should -Match 'F1/F3 do not include Litigation Hold'
+        $f3.Confidence | Should -Be 'Review'
+        $f3.Savings | Should -Be 96
+    }
+}
+
+Describe 'BF-150a -- 070 MDO P1 packaging caveat recognises the modern E3 spelling' {
+    BeforeAll {
+        $script:s070bf150 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $script:t070bf150 = New-TestTenantContext
+    }
+
+    It 'BF-150a data guard: MICROSOFT365_E3 aliases to SPE_E3 and its own bundle carries ATP_ENTERPRISE (so the duplicate claim really fires), while the old prefix pattern never matched it' {
+        $sd = $script:minimalSkuData
+        (Resolve-SkuCanonicalBase -Sku 'MICROSOFT365_E3' -SkuData $sd) | Should -Be 'SPE_E3'
+        @($sd.SuiteIncludes['MICROSOFT365_E3']) | Should -Contain 'ATP_ENTERPRISE'
+        # The pre-fix pattern, restated verbatim -- without this the RED below proves nothing.
+        ('MICROSOFT365_E3' -match '^(SPE_E3|ENTERPRISEPACK|Microsoft_365_E3|Office_365_E3|O365_w/o)') | Should -BeFalse
+    }
+
+    It 'BF-150a: a MICROSOFT365_E3 holder with standalone MDO P1 now gets the rollout-timing caveat (was: the duplicate claim shipped bare)' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MICROSOFT365_E3', 'ATP_ENTERPRISE')
+        $results = Invoke-Scenarios -Scenarios @($script:s070bf150) -Context $ctx -TenantContext $script:t070bf150
+        $dup = $results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') } | Select-Object -First 1
+        $dup | Should -Not -BeNullOrEmpty -Because 'the duplicate claim itself must fire, or the caveat gate is never reached'
+        $dup.Metadata.FlaggedSkus | Should -Contain 'ATP_ENTERPRISE'
+        $caveat = $results | Where-Object { $_.Tag -eq 'DUPLICATE_NOTE' } | Select-Object -First 1
+        $caveat | Should -Not -BeNullOrEmpty
+        $caveat.Text | Should -Match 'rollout completes August 1, 2026'
+        $caveat.Savings | Should -Be 0
+    }
+
+    It 'BF-150a control: the SPE_E3 spelling still gets the caveat' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'ATP_ENTERPRISE')
+        $results = Invoke-Scenarios -Scenarios @($script:s070bf150) -Context $ctx -TenantContext $script:t070bf150
+        @($results | Where-Object { $_.Tag -eq 'DUPLICATE_NOTE' }).Count | Should -Be 1
+    }
+
+    It 'BF-150a (cubic PR #184): the caveat survives a degraded alias map -- MICROSOFT365_E3 is a belt-and-braces literal (PR #164 rule)' {
+        # The duplicate claim itself is SuiteIncludes-driven and still fires on the clone;
+        # only the caveat gate's held-prefix leg is under test here.
+        $clone = @{}
+        foreach ($k in $script:minimalSkuData.Keys) { $clone[$k] = $script:minimalSkuData[$k] }
+        $clone['PlanCapabilityAliases'] = @{}
+        $t = New-TestTenantContext; $t.SkuData = $clone
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MICROSOFT365_E3', 'ATP_ENTERPRISE')
+        $results = Invoke-Scenarios -Scenarios @($script:s070bf150) -Context $ctx -TenantContext $t
+        @($results | Where-Object { $_.Tag -eq 'DUPLICATE_NOTE' }).Count | Should -Be 1 -Because 'a trimmed alias map must not silently drop the verify-before-acting note (PR #164: a literal guarantee is never traded for a catalogue dependency)'
+    }
+
+    It 'BF-150a (cubic PR #184): an EDU A3 co-held beside E5 + standalone MDO does not attach the E3 rollout note via the hop' {
+        # PR #153 rule (d): the family hop decides MEMBERSHIP, never what the source bundles.
+        # M365EDU_A3_FACULTY aliases to SPE_E3 but bundles no ATP_ENTERPRISE -- the E5 fires
+        # the duplicate claim, and the caveat must not render off the A3's hop.
+        $sd = $script:minimalSkuData
+        @($sd.SuiteIncludes['M365EDU_A3_FACULTY']) | Should -Not -Contain 'ATP_ENTERPRISE' -Because 'non-vacuity: the whole finding rests on A3 bundling no MDO'
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('M365EDU_A3_FACULTY', 'SPE_E5', 'ATP_ENTERPRISE')
+        $results = Invoke-Scenarios -Scenarios @($script:s070bf150) -Context $ctx -TenantContext $script:t070bf150
+        @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }).Count | Should -BeGreaterThan 0 -Because 'the E5 must genuinely claim the standalone MDO for the caveat gate to be reached'
+        @($results | Where-Object { $_.Tag -eq 'DUPLICATE_NOTE' }).Count | Should -Be 0 -Because 'no held suite that ITSELF bundles rollout-gated MDO P1 is on the seat via an E3-family spelling'
+    }
+}
+
+Describe 'BF-150b -- 142 E3 detection is held-OR-canonical and stops reading an add-on as a base suite' {
+    BeforeAll {
+        $script:s142bf150 = $script:allScenarios | Where-Object { $_.Tag -eq 'COMPLIANCE_COVERAGE' }
+        $script:t142bf150 = New-TestTenantContext
+
+        function script:Get-Bf150bRec {
+            param([string[]]$SkuList)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $SkuList
+            $ctx.Capabilities = @{
+                MdoP1 = $true; MdeP1 = $false; MdeP2OrBusiness = $false
+                DLP = $false; DlpEmailFiles = $false
+                AIPPlan1 = $false; AIPPlan2 = $false
+                eDiscoveryPremium = $false; InsiderRisk = $false
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:s142bf150) -Context $ctx -TenantContext $script:t142bf150
+            return ($results | Where-Object { $_.Tag -eq 'COMPLIANCE_COVERAGE' } | Select-Object -First 1)
+        }
+    }
+
+    It 'BF-150b data guard: the HUB M3 spelling is genuine Microsoft 365 E3 that the old prefix never matched, and the Extra Features add-on carries no bundle of its own' {
+        $sd = $script:minimalSkuData
+        (Resolve-SkuCanonicalBase -Sku 'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB' -SkuData $sd) | Should -Be 'SPE_E3'
+        ('O365_w/o Teams Bundle_M3_(500_seats_min)_HUB' -match '^(SPE_E3|ENTERPRISEPACK|MICROSOFT365_E3|Microsoft_365_E3)') | Should -BeFalse
+        # ... while the add-on DID match that prefix, which is the poison half of BF-150b.
+        ('Microsoft_365_E3_Extra_Features' -match '^(SPE_E3|ENTERPRISEPACK|MICROSOFT365_E3|Microsoft_365_E3)') | Should -BeTrue
+        $sd.SuiteIncludes.ContainsKey('Microsoft_365_E3_Extra_Features') | Should -BeFalse
+    }
+
+    It 'BF-150b: a HUB Microsoft 365 E3 holder now gets the E3 compliance-coverage card (was: no card at all)' {
+        $rec = Get-Bf150bRec @('O365_w/o Teams Bundle_M3_(500_seats_min)_HUB')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'E3-level Defender coverage'
+        $rec.ComplianceCost | Should -Be 0
+    }
+
+    It 'BF-150b: the Extra Features ADD-ON alone no longer masquerades as an E3 base (was: the E3 card, about plans it does not carry)' {
+        Get-Bf150bRec @('Microsoft_365_E3_Extra_Features') | Should -BeNullOrEmpty
+    }
+
+    It 'BF-150b control: Extra Features beside a genuine E3 still fires the E3 card' {
+        # Learn ships the add-on only alongside an E3/E5 Original subscription, so this is
+        # the shape a real tenant presents -- the exclusion must not delete that finding.
+        $rec = Get-Bf150bRec @('ENTERPRISEPACK', 'Microsoft_365_E3_Extra_Features')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'E3-level Defender coverage'
+    }
+
+    It 'BF-150b control: Education A3 stays out of the E3 arm even though it aliases to SPE_E3' {
+        # 140:284's fourth decision, mirrored: A3 has its own A3 -> A5 path while this
+        # card's E3 arm names an E5 upgrade. Also behaviour-preserving -- no EDU spelling
+        # matched the old prefix either.
+        (Resolve-SkuCanonicalBase -Sku 'M365EDU_A3_FACULTY' -SkuData $script:minimalSkuData) | Should -Be 'SPE_E3'
+        Get-Bf150bRec @('M365EDU_A3_FACULTY') | Should -BeNullOrEmpty
+    }
+
+    It 'BF-150b control: bare SPE_E3 keeps the E3 card and Business Premium keeps the Business card' {
+        (Get-Bf150bRec @('SPE_E3')).Text | Should -Match 'E3-level Defender coverage'
+        (Get-Bf150bRec @('SPB')).Text    | Should -Match 'no advanced compliance capabilities'
+    }
+}
+
+Describe 'BF-150c -- 170 OneDrive-ceiling remedy recognises the no-Teams E3/E5 spellings' {
+    BeforeAll {
+        $script:s170bf150 = $script:allScenarios | Where-Object { $_.Tag -eq 'STORAGE_WARNING' }
+        $script:t170bf150 = New-TestTenantContext
+
+        function script:Get-Bf150cRec {
+            param([string[]]$SkuList)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $SkuList
+            $ctx.ODStorageMB = 980000
+            $results = Invoke-Scenarios -Scenarios @($script:s170bf150) -Context $ctx -TenantContext $script:t170bf150
+            return ($results | Where-Object { $_.Tag -eq 'ONEDRIVE_STORAGE' } | Select-Object -First 1)
+        }
+    }
+
+    It 'BF-150c data guard: the no-Teams Office 365 E3 spelling is genuine Office 365 E3 that the old prefix never matched' {
+        (Resolve-SkuCanonicalBase -Sku 'Office_365_E3_(no_Teams)' -SkuData $script:minimalSkuData) | Should -Be 'ENTERPRISEPACK'
+        ('Office_365_E3_(no_Teams)' -match '^(SPE_E[35]|MICROSOFT365_E[35]|ENTERPRISEPACK|ENTERPRISEPREMIUM|Microsoft_365_E[35])') | Should -BeFalse
+    }
+
+    It 'BF-150c: a no-Teams Office 365 E3 holder at the ceiling is pointed at the tenant limit, not sold the suite they already hold' {
+        $rec = Get-Bf150cRec @('Office_365_E3_(no_Teams)')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match "the tenant's OneDrive storage limit \(an admin setting"
+        $rec.Text | Should -Not -Match 'E3/E5 suite upgrade'
+        $rec.Savings | Should -Be 0
+    }
+
+    It 'BF-150c: the HUB M5 spelling is recognised too' {
+        $rec = Get-Bf150cRec @('O365_w/o_Teams_Bundle_M5_(500_seats_min)_HUB')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'E3/E5 suite upgrade'
+    }
+
+    It 'BF-150c control: bare ENTERPRISEPACK still gets the raise-the-limit remedy' {
+        (Get-Bf150cRec @('ENTERPRISEPACK')).Text | Should -Not -Match 'E3/E5 suite upgrade'
+    }
+
+    It 'BF-150c control: a Business Basic holder still gets the suite-upgrade suggestion' {
+        $rec = Get-Bf150cRec @('O365_BUSINESS_ESSENTIALS')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'E3/E5 suite upgrade'
+    }
+}
+
+Describe 'BF-150d -- 195 F-series base detection is held-OR-canonical' {
+    BeforeAll {
+        $script:s195bf150 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRANKENSTEIN' }
+        $script:t195bf150 = New-TestTenantContext
+
+        function script:Get-Bf150dRec {
+            param([string]$FSku, [decimal]$Monthly = 40)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @($FSku, 'AAD_PREMIUM')
+            $ctx.MonthlyCost = $Monthly
+            $ctx.AnnualCost  = $Monthly * 12
+            $results = Invoke-Scenarios -Scenarios @($script:s195bf150) -Context $ctx -TenantContext $script:t195bf150
+            return ($results | Where-Object { $_.Tag -eq 'FRANKENSTEIN_FRONTLINE' } | Select-Object -First 1)
+        }
+    }
+
+    It 'BF-150d data guard: the EEA/COMM F spellings alias into the list, never matched the old literals, and each carries its own price row' {
+        $sd = $script:minimalSkuData
+        foreach ($pair in @(
+            @{ Held = 'Microsoft_365_F3_EEA_(no_Teams)'; Canonical = 'SPE_F1' },
+            @{ Held = 'Microsoft_365_F1_EEA_(no_Teams)'; Canonical = 'M365_F1' },
+            @{ Held = 'Office_365_F3_EEA_(no_Teams)';    Canonical = 'DESKLESSPACK' },
+            @{ Held = 'M365_F1_COMM';                    Canonical = 'M365_F1' }
+        )) {
+            (Resolve-SkuCanonicalBase -Sku $pair.Held -SkuData $sd) | Should -Be $pair.Canonical
+            $pair.Held | Should -Not -BeIn @('SPE_F1', 'DESKLESSPACK', 'M365_F1') -Because 'the old raw literal list could not match it'
+            (Get-SkuMonthlyPrice $pair.Held) | Should -BeGreaterThan 0 -Because 'the displayed base and add-on figures are priced off the HELD spelling'
+        }
+    }
+
+    It 'BF-150d: an EEA no-Teams Microsoft 365 F3 holder stacking add-ons now gets FRANKENSTEIN_FRONTLINE (was: never assessed by this branch)' {
+        $rec = Get-Bf150dRec 'Microsoft_365_F3_EEA_(no_Teams)'
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tier | Should -Be 2
+        $rec.Savings | Should -Be 0 -Because 'both arms of this branch are Savings=0 hygiene'
+    }
+
+    It 'BF-150d: the HELD spelling drives the displayed product name and price, not the canonical base' {
+        $held = 'Microsoft_365_F3_EEA_(no_Teams)'
+        $rec = Get-Bf150dRec $held
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName $held)))
+        $heldAddOnCost      = [math]::Round(40 - (Get-SkuMonthlyPrice $held), 2)
+        $canonicalAddOnCost = [math]::Round(40 - (Get-SkuMonthlyPrice 'SPE_F1'), 2)
+        $heldAddOnCost | Should -Not -Be $canonicalAddOnCost -Because 'the two prices must differ or this test cannot tell them apart'
+        $rec.Text | Should -Match ([regex]::Escape("$([char]0x20AC)$($heldAddOnCost.ToString('N2'))/mo in add-ons"))
+    }
+
+    It 'BF-150d control: bare SPE_F1 is unchanged' {
+        $rec = Get-Bf150dRec 'SPE_F1'
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'SPE_F1')))
+        $rec.Savings | Should -Be 0
     }
 }

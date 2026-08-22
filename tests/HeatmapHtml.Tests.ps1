@@ -2788,3 +2788,115 @@ Describe 'Light theme: browser-painted colours and control contrast' {
         }
     }
 }
+
+Describe 'M365-Heatmap.ps1 -- tile membership + category/tile lens split (BF-141, BF-142)' {
+    # BF-141: $_catToFirstTags handed each category auto-tile the RAW first entry of
+    # 'All Tags'. OutputWriter emits tags in scenario FILE order, so 030's
+    # ONBOARDING_WATCH (rec Priority 9999, file position 030) leads the cell while a
+    # later, lower-Priority finding owns the row's primary category. The auto-tile for
+    # that later category then claimed ONBOARDING_WATCH as one of its own tags, and
+    # secondary matching pulled EVERY onboarding-watch user into its badge and
+    # drill-down. Money stayed primary-only; the user counts were wrong.
+    #
+    # BF-142: 150's CPC_DORMANT / CPC_NEVER_SIGNED_IN and 050's BACKGROUND_SYNC changed
+    # only rec.Tag, never rec.Category, so 'Cloud PC Review' / 'Zero M365 Usage' kept
+    # primary-matching (and booking) rows whose finding was dormancy / background sync,
+    # while the tag-driven sibling tile listed the same users with no money. The
+    # scenarios now emit their own Category, and the sibling tiles regain a CatKey.
+
+    It 'A row whose All Tags leads with ONBOARDING_WATCH does not hand that tag to its category auto-tile' {
+        # Alice: a 30-59-day onboarding account that ALSO carries a real 232 finding. Her
+        # primary category is Entra Suite Overlap; her All Tags cell still LEADS with
+        # ONBOARDING_WATCH. Bob is a plain onboarding-watch user with no other finding --
+        # he belongs to the Onboarding Watch tile and nowhere else.
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'alice@c.com' -Name 'Alice' -Category 'Entra Suite Overlap' -AllTags 'ONBOARDING_WATCH;ENTRA_SUITE_OVERLAP' -Savings '120' -Tier '2')
+            (New-HeatmapUserRow -Upn 'bob@c.com'   -Name 'Bob'   -Category 'Onboarding Watch'    -AllTags 'ONBOARDING_WATCH' -Savings '0' -Tier '2')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'bf141-onboarding-leak')
+        $tiles = ([regex]::Match($html, 'const TILES\s*=\s*(\[.*?\]);')).Groups[1].Value | ConvertFrom-Json
+
+        $esoTile = $tiles | Where-Object { $_.label -eq 'Entra Suite Overlap' } | Select-Object -First 1
+        $esoTile | Should -Not -BeNullOrEmpty -Because 'the money-bearing finding must still have its own tile'
+        @($esoTile.tags) | Should -Not -Contain 'ONBOARDING_WATCH' -Because 'ONBOARDING_WATCH is provably never the primary tag while a peer remains -- Get-LoaPrimaryTag skips it'
+        $esoTile.users | Should -Be 1 -Because 'only Alice belongs to this tile; Bob must not be dragged in by a leaked TagKey'
+        [decimal]$esoTile.savings | Should -Be 120
+
+        $owTile = $tiles | Where-Object { $_.label -eq 'Onboarding Watch' } | Select-Object -First 1
+        $owTile | Should -Not -BeNullOrEmpty
+        $owTile.users | Should -Be 2 -Because 'the dedicated tile legitimately carries both onboarding-watch carriers (Bob primary, Alice secondary)'
+    }
+
+    It 'A row excluded from the assessable set contributes no tag to any category auto-tile' {
+        # $_catToFirstTags is the 5th consumer of $assessableRows. Off the raw $rows a PURE
+        # Copilot-Active row (savings 0, compliance 0 -- it lives on the Copilot Adoption tab
+        # only) still donated its primary tag to the 'Copilot Active' auto-tile TagKey, which
+        # then secondary-matched carriers of that tag belonging to a different tile.
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'mixed@c.com' -Name 'Mixed' -Category 'Copilot Active'   -AllTags 'COPILOT_ACTIVE;DEFENDER_OVERLAP' -Savings '234' -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
+            (New-HeatmapUserRow -Upn 'pure@c.com'  -Name 'Pure'  -Category 'Copilot Active'   -AllTags 'DEFENDER_OVERLAP;COPILOT_ACTIVE' -Savings '0' -CompCost '0' -Licenses 'Microsoft 365 Copilot')
+            (New-HeatmapUserRow -Upn 'dov@c.com'   -Name 'Dov'   -Category 'Defender Overlap' -AllTags 'DEFENDER_OVERLAP' -Savings '100' -Tier '2')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'bf141-assessable-only')
+        $tiles = ([regex]::Match($html, 'const TILES\s*=\s*(\[.*?\]);')).Groups[1].Value | ConvertFrom-Json
+
+        $cpTile = $tiles | Where-Object { $_.label -eq 'Copilot Active' } | Select-Object -First 1
+        $cpTile | Should -Not -BeNullOrEmpty
+        @($cpTile.tags) | Should -Not -Contain 'DEFENDER_OVERLAP' -Because 'the pure row is not assessable, so nothing it carries may widen another tile TagKey'
+        $cpTile.users | Should -Be 1 -Because 'only the money-carrying Copilot-Active-primary row belongs here'
+    }
+
+    It 'Dormant Cloud PC euros land on the Dormant Cloud PC tile, not on Cloud PC Review' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'dorm@c.com' -Name 'Dorm' -Category 'Dormant Cloud PC' -AllTags 'CPC_DORMANT' -Savings '300' -Cost '300' -Tier '2' -Licenses 'Windows 365 Enterprise')
+            (New-HeatmapUserRow -Upn 'low@c.com'  -Name 'Low'  -Category 'Cloud PC Review'  -AllTags 'CPC_LOW_USAGE' -Savings '60' -Cost '300' -Tier '2' -Licenses 'Windows 365 Enterprise')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'bf142-cpc-split')
+        $tiles = ([regex]::Match($html, 'const TILES\s*=\s*(\[.*?\]);')).Groups[1].Value | ConvertFrom-Json
+
+        @($tiles | Where-Object { $_.label -eq 'Dormant Cloud PC' }).Count | Should -Be 1 -Because 'the predefined tile must OWN the category -- a missing CatKey spawns a second, duplicate auto-tile carrying the same label'
+        $dormTile = $tiles | Where-Object { $_.label -eq 'Dormant Cloud PC' } | Select-Object -First 1
+        $dormTile.users | Should -Be 1
+        [decimal]$dormTile.savings | Should -Be 300 -Because 'the dormant Cloud PC reclaim belongs to the dormancy lens'
+
+        $revTile = $tiles | Where-Object { $_.label -eq 'Cloud PC Review' } | Select-Object -First 1
+        $revTile | Should -Not -BeNullOrEmpty
+        $revTile.users | Should -Be 1 -Because 'only the genuine under-10-hours row belongs to the low-usage lens'
+        [decimal]$revTile.savings | Should -Be 60 -Because 'Under 10 connected hours recorded must never carry a 0-hour dormant reclaim'
+    }
+
+    It 'Background-sync euros land on the Background Sync Only tile, not on Zero M365 Usage' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'sync@c.com'  -Name 'Sync'  -Category 'Background Sync Only' -AllTags 'BACKGROUND_SYNC' -Savings '200' -Cost '200' -Tier '1')
+            (New-HeatmapUserRow -Upn 'noact@c.com' -Name 'NoAct' -Category 'No Activity'          -AllTags 'NO_ACTIVITY'    -Savings '150' -Cost '150' -Tier '1')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'bf142-bgsync-split')
+        $tiles = ([regex]::Match($html, 'const TILES\s*=\s*(\[.*?\]);')).Groups[1].Value | ConvertFrom-Json
+
+        @($tiles | Where-Object { $_.label -eq 'Background Sync Only' }).Count | Should -Be 1 -Because 'the predefined tile must OWN the category, not sit beside a duplicate auto-tile'
+        $bgTile = $tiles | Where-Object { $_.label -eq 'Background Sync Only' } | Select-Object -First 1
+        $bgTile.users | Should -Be 1
+        [decimal]$bgTile.savings | Should -Be 200
+
+        $zeroTile = $tiles | Where-Object { $_.label -eq 'Zero M365 Usage' } | Select-Object -First 1
+        $zeroTile | Should -Not -BeNullOrEmpty
+        $zeroTile.users | Should -Be 1
+        [decimal]$zeroTile.savings | Should -Be 150 -Because 'the abandoned-device reclaim has its own lens and must not inflate no app activity in period'
+    }
+
+    It 'Both newly-emitted categories resolve to a real CAT_COLORS entry, not the muted default' {
+        # catColor() is a SUBSTRING lookup over ordered CAT_COLORS keys. A category with no
+        # matching key silently falls through to the muted default, so introducing one is a
+        # lockstep obligation: the rows that used to render as 'No Activity' (light peach)
+        # would otherwise turn grey on every chip and chart segment.
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $keys = @([regex]::Matches($src, "(?m)^\s*'([a-z0-9 &/.,\-]+)':\s*'(?:#[0-9a-f]{6}|var\(--text-dim\))'") |
+            ForEach-Object { $_.Groups[1].Value })
+        $keys.Count | Should -BeGreaterThan 20 -Because 'a vacuous key scan would hide exactly the drift this guards'
+        foreach ($cat in @('Dormant Cloud PC', 'Background Sync Only')) {
+            $lower = $cat.ToLowerInvariant()
+            @($keys | Where-Object { $lower.Contains($_) -and $_ -ne 'default' }).Count |
+                Should -BeGreaterThan 0 -Because "catColor('$cat') must find a key before falling through to 'default'"
+        }
+    }
+}
