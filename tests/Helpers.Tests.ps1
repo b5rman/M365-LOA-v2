@@ -5712,3 +5712,25 @@ Describe 'Wave 3 / BF-076 -- SPE_E3_RPA1 is not a Copilot add-on in the shared S
         (Resolve-SkuFriendlyName 'SPE_E3_RPA1') | Should -Not -Be 'SPE_E3_RPA1'
     }
 }
+
+Describe 'DEAD-002 -- Initialize-SkuData no longer carries the rule-pack payload' {
+    BeforeAll {
+        $repoRoot = Split-Path $PSScriptRoot -Parent
+        $script:d2Sku = Initialize-SkuData -ScriptRoot $repoRoot -WarningAction SilentlyContinue
+    }
+
+    It 'returns no RulePackData / ManualRules / RulePackDocs keys' {
+        $script:d2Sku.ContainsKey('RulePackData') | Should -BeFalse
+        $script:d2Sku.ContainsKey('ManualRules')  | Should -BeFalse
+        $script:d2Sku.ContainsKey('RulePackDocs') | Should -BeFalse
+    }
+
+    It 'still loads the SKU catalogue (positive control -- the removal must not gut the function)' {
+        $script:d2Sku.SkuDataLoaded | Should -BeTrue
+        $script:d2Sku.MonthlyPrices.Count | Should -BeGreaterThan 50
+    }
+
+    It 'no longer exposes a -RulePackPath parameter' {
+        (Get-Command Initialize-SkuData).Parameters.ContainsKey('RulePackPath') | Should -BeFalse
+    }
+}

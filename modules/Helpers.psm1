@@ -1955,8 +1955,6 @@ function Initialize-SkuData {
         Days threshold for staleness warning (default: 90).
     .PARAMETER ForceSkuRefresh
         If set, abort when SKU data is missing or stale.
-    .PARAMETER RulePackPath
-        Optional override path for LOA_RulePack_M365.json.
     #>
     [CmdletBinding()]
     param(
@@ -1965,8 +1963,7 @@ function Initialize-SkuData {
         [string]$PricingCsvPath,
         [string]$SkuDataPath,
         [int]$SkuStalenessDays = 90,
-        [switch]$ForceSkuRefresh,
-        [string]$RulePackPath
+        [switch]$ForceSkuRefresh
     )
 
     # -- Minimal fallback friendly names --
@@ -2161,27 +2158,6 @@ function Initialize-SkuData {
         Write-Host "  Loaded licensing matrices: $($suiteIncludes.Count) suites, $($planCapabilities.Count) capability profiles, $($planCapabilityAliases.Count) aliases" -ForegroundColor Green
     } elseif (-not $skuDataLoaded) {
         Write-Warning "M365SkuData.json not loaded - using minimal inline fallbacks."
-    }
-
-    # -- LOA Rule Pack --
-    $rulePackData  = $null
-    $manualRules   = @()
-    $rulePackDocs  = @{}
-    $rulePackJsonPath = if ($RulePackPath) { $RulePackPath } else { Join-Path $ScriptRoot "LOA_RulePack_M365.json" }
-    if (Test-Path $rulePackJsonPath) {
-        try {
-            $rulePackRaw  = Get-Content $rulePackJsonPath -Raw -ErrorAction Stop
-            $rulePackData = $rulePackRaw | ConvertFrom-Json
-            $manualRules  = @($rulePackData.rules | Where-Object { $_.automationLevel -eq "MANUAL" })
-            if ($rulePackData.docs) {
-                foreach ($doc in $rulePackData.docs) { $rulePackDocs[$doc.id] = $doc }
-            }
-            Write-Host "  LOA Rule Pack loaded: $($rulePackData.rules.Count) rules ($($manualRules.Count) manual audit items)." -ForegroundColor Green
-        } catch {
-            Write-Warning "  Could not load LOA Rule Pack: $($_.Exception.Message)"
-            $rulePackData = $null
-            $manualRules  = @()
-        }
     }
 
     # -- Static reference lists --
@@ -2495,9 +2471,6 @@ function Initialize-SkuData {
         SkuDataLoaded        = $skuDataLoaded
         SkuDataDate          = $skuDataDate
         SkuDataAge           = $skuDataAge
-        RulePackData         = $rulePackData
-        ManualRules          = $manualRules
-        RulePackDocs         = $rulePackDocs
     }
 
     return $script:SkuData
