@@ -469,7 +469,10 @@
         # "bundles nothing", so every netting leg below skipped and the card booked the FULL
         # un-netted delta. That is PR #153's "unknown must not read as bundles-nothing" rule
         # landing directly on the money path: Microsoft_365_E5_EEA_(no_Teams)_without_Audio_
-        # Conferencing is priced at 53.25 with no row of its own, while its canonical SPE_E5
+        # Conferencing is priced at 53.25 and HAD no row of its own before BF-135/PR 2 filled
+        # it (the fallback still serves M365_E5_SUITE_COMPONENTS -- deliberately left rowless,
+        # see the Helpers.Tests BF-135 drift-guard allowlist -- plus any future rowless
+        # spelling), while its canonical SPE_E5
         # carries AAD_PREMIUM_P2 + ATP_ENTERPRISE -- EUR 10.87/mo, EUR 130.44/yr of netting
         # silently dropped.
         #

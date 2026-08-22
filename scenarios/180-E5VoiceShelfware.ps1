@@ -28,8 +28,9 @@
         #
         # BF-072: the 500-seat HUB twin of O365_w/o_Teams_Bundle_M5 joins them. 230 and 285
         # already carry it; this file and 250 did not, so a HUB-M5-only holder produced no
-        # card from either. Its MCOMEETADV content is an INFERENCE, not a measurement -- the
-        # spelling has no suiteIncludes row -- but it aliases to SPE_E5 and its non-HUB twin
+        # card from either. Its MCOMEETADV content was originally an INFERENCE -- the
+        # spelling had no suiteIncludes row until BF-135/PR 2 filled it; the row now confirms
+        # MCOMEETADV -- and it aliases to SPE_E5 and its non-HUB twin
         # carries MCOMEETADV + MCOEV with TEAMS1 absent, so the inference is sound and it is
         # the same treatment the already-listed HUB without-AC spelling gets.
         # NO EURO MOVES: both HUB spellings are unpriced, so the price guard below still

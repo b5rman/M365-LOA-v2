@@ -933,3 +933,104 @@ Describe 'Teams device platform parse (BF-060)' {
         $ctx.HasAnyActivity | Should -BeTrue -Because "'$Col' is the only activity signal in this fixture"
     }
 }
+
+# ---------------------------------------------------------------------------------------------
+# BF-135 / BF-144 -- EffectiveSkuSet is built from the HELD spelling's own suiteIncludes row
+# (UserContext.psm1:588-596), and only from it. Ten aliased spellings had no row of their
+# own (an eleventh, the EEA no-Teams F1, carried a wrong two-token row), so their holders
+# arrived at every scenario with an entitlement set of little more than
+# {their partnumber}: 080's MDO netting never fired, 110-ComplianceGaps priced Conditional
+# Access / MDO / PIM the suite already bundles, 150 read its Cloud PC prerequisites as missing,
+# and 235-OneDriveKioskWaste was dead for the EEA no-Teams F1 spelling.
+#
+# The fix is CATALOGUE DATA, not a runtime hop to the canonical row -- these spellings are
+# no-Teams and without-Audio-Conferencing editions, so a wholesale canonical expansion would
+# hand them TEAMS1 and MCOMEETADV they do not include. That is why the NEGATIVE pins below
+# (no TEAMS1, no MCOMEETADV, HasTeamsEntitlement stays $false) are as load-bearing as the
+# positive ones: they are what distinguishes the shipped fix from the rejected one.
+# ---------------------------------------------------------------------------------------------
+Describe 'BF-135 / BF-144 -- aliased suite spellings expand into a real EffectiveSkuSet' {
+    BeforeAll {
+        function script:New-Bf135Ctx {
+            param([string]$Sku)
+            $inv = New-MockSkuInventoryData
+            $inv.UserLicenseMap['user@contoso.com'] = $Sku
+            return Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData $inv -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+        }
+    }
+
+    It 'A no-Teams-without-Audio-Conferencing E5 holder gets the real entitlement set, NOT just their own partnumber' {
+        $sku = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
+        $ctx = New-Bf135Ctx $sku
+        # The defect shape, asserted directly: before BF-135 the set was exactly this one entry.
+        $ctx.EffectiveSkuSet.Count | Should -BeGreaterThan 1 -Because 'an entitlement set of just the partnumber is the whole defect'
+        $ctx.EffectiveSkuSet.Contains('ATP_ENTERPRISE') | Should -BeTrue -Because '080 nets MDO P1 off this token and 110 stops pricing an MDO the suite already bundles'
+        $ctx.EffectiveSkuSet.Contains('AAD_PREMIUM')    | Should -BeTrue -Because "110's Conditional Access leg and 150's Entra prerequisite both read this"
+        $ctx.EffectiveSkuSet.Contains('INTUNE_A')       | Should -BeTrue -Because "150's Intune prerequisite reads this"
+    }
+
+    It 'THE REJECTED ALTERNATIVE: the same holder gets NO Teams and NO Audio Conferencing entitlement' {
+        # A runtime fallback to the canonical SPE_E5 row would have granted both. 090 gates on
+        # HasTeamsEntitlement, so TEAMS1 here would silently suppress a real Teams-unbundling
+        # finding for every holder of a no-Teams edition.
+        $ctx = New-Bf135Ctx 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
+        $ctx.EffectiveSkuSet.Contains('TEAMS1')     | Should -BeFalse -Because 'this edition does not include the Teams client'
+        $ctx.EffectiveSkuSet.Contains('MCOMEETADV') | Should -BeFalse -Because 'this edition does not include Audio Conferencing'
+        $ctx.HasTeamsEntitlement                    | Should -BeFalse -Because '090-TeamsUnbundling gates on exactly this flag'
+    }
+
+    It 'The plain without-Audio-Conferencing E5 is NOT a no-Teams edition -- it keeps Teams, drops only Audio Conferencing' {
+        # The discriminating pair for the name-derived derivation: same family, one clause of
+        # difference in the spelling, opposite answer on the Teams axis.
+        $ctx = New-Bf135Ctx 'Microsoft_365_E5_without_Audio_Conferencing'
+        $ctx.EffectiveSkuSet.Contains('TEAMS1')     | Should -BeTrue -Because 'nothing in this spelling says no Teams'
+        $ctx.HasTeamsEntitlement                    | Should -BeTrue
+        $ctx.EffectiveSkuSet.Contains('MCOMEETADV') | Should -BeFalse -Because 'and the part that IS in the spelling must still be honoured'
+    }
+
+    It 'A no-Teams E1 bundle expands to Exchange + SharePoint + Skype, and grants no Entra or Intune it never had' {
+        # The negative control for the whole change: filling rows in must not manufacture
+        # entitlements. STANDARDPACK carries neither AAD_PREMIUM nor INTUNE_A, so neither may
+        # appear here -- 110 would stop reporting a genuine Conditional Access gap if it did.
+        foreach ($sku in @('Office_365_E1_(no_Teams)', 'Office_365_w/o_Teams_Bundle_E1')) {
+            $ctx = New-Bf135Ctx $sku
+            $ctx.EffectiveSkuSet.Contains('EXCHANGESTANDARD')   | Should -BeTrue -Because $sku
+            $ctx.EffectiveSkuSet.Contains('SHAREPOINTSTANDARD') | Should -BeTrue -Because $sku
+            $ctx.EffectiveSkuSet.Contains('TEAMS1')             | Should -BeFalse -Because $sku
+            $ctx.EffectiveSkuSet.Contains('AAD_PREMIUM')        | Should -BeFalse -Because "$sku -- STANDARDPACK bundles no Entra ID P1"
+            $ctx.EffectiveSkuSet.Contains('INTUNE_A')           | Should -BeFalse -Because "$sku -- STANDARDPACK bundles no Intune"
+        }
+    }
+
+    It 'BF-144: an EEA no-Teams F1 holder gets SHAREPOINTDESKLESS -- and still no mailbox' {
+        # SHAREPOINTDESKLESS is the token 235-OneDriveKioskWaste gates on; the old two-token row
+        # omitted it, so that scenario was structurally dead for this spelling even though its
+        # own header comment claims every F1/F3 variant is covered.
+        # HasExchangeEntitlement must NOT move: M365_F1 is calendar-only (PR #130), the row
+        # carries no Exchange token, and Test-SkuGrantsMailbox answers through the capability
+        # hop rather than the token layer.
+        $ctx = New-Bf135Ctx 'Microsoft_365_F1_EEA_(no_Teams)'
+        $ctx.EffectiveSkuSet.Contains('SHAREPOINTDESKLESS') | Should -BeTrue -Because "235's OneDrive Kiosk gate reads exactly this token"
+        $ctx.EffectiveSkuSet.Contains('RIGHTSMANAGEMENT')   | Should -BeTrue -Because 'M365 F1 includes Information Protection (PR #130)'
+        $ctx.EffectiveSkuSet.Contains('TEAMS1')             | Should -BeFalse -Because 'a no-Teams edition must not gain the Teams client'
+        $ctx.HasTeamsEntitlement                            | Should -BeFalse
+        $ctx.HasExchangeEntitlement                         | Should -BeFalse -Because 'F1 is calendar-only -- the row change must not manufacture a mailbox'
+        @($ctx.EffectiveSkuSet | Where-Object { $_ -like 'EXCHANGE*' }).Count | Should -Be 0
+    }
+
+    It 'A disabled service plan still wins over the catalogue row (the held-row read is not bypassed)' {
+        # The rows are expanded through the SAME UserDisabledPlansMap subtraction every other
+        # spelling goes through, so an admin who switched a plan off is still respected. This is
+        # the property the rejected runtime-canonical fallback would have been indifferent to.
+        $inv = New-MockSkuInventoryData
+        $inv.UserLicenseMap['user@contoso.com'] = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
+        $inv.UserDisabledPlansMap['user@contoso.com'] = @('ATP_ENTERPRISE')
+        $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+            -SkuInventoryData $inv -EntraData (New-MockEntraData) `
+            -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+        $ctx.EffectiveSkuSet.Contains('ATP_ENTERPRISE') | Should -BeFalse -Because 'the admin disabled it'
+        $ctx.EffectiveSkuSet.Contains('AAD_PREMIUM')    | Should -BeTrue -Because 'non-vacuity: the rest of the row still expanded'
+    }
+}

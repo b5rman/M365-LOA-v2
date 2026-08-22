@@ -16570,6 +16570,36 @@ Describe 'Batch 2 -- 235/245 EffectiveSkuSet-token gating (SHAREPOINTDESKLESS / 
         $si.ContainsKey('Microsoft_365_E5_(no_Teams)')                | Should -BeTrue
         $si['Microsoft_365_E5_(no_Teams)']                            | Should -Contain 'SHAREPOINTENTERPRISE'
     }
+
+    It 'BF-144: 235 fires for an EEA no-Teams F1 holder -- EffectiveSkuSet built FROM the real catalogue row' {
+        # 235's own header claims "every F1/F3 variant (incl. EEA/no-Teams) is covered
+        # automatically since suiteIncludes already expands each variant to this token". That
+        # was FALSE for this one spelling: its row was @("AAD_PREMIUM","INTUNE_A"), with no
+        # SHAREPOINTDESKLESS, so the gate at 235:28 could never pass and the scenario was dead
+        # for its holders. BF-144 replaced the row with M365_F1's minus the Teams client plans.
+        #
+        # The fixture's EffectiveSkuSet is built FROM SkuData.SuiteIncludes rather than
+        # hand-seeded, exactly like Build-UserContext does it -- a hand-typed
+        # Add('SHAREPOINTDESKLESS') would pass even with the catalogue gap still open, which is
+        # the trap the data-fixture-integrity test above was written for.
+        $sku = 'Microsoft_365_F1_EEA_(no_Teams)'
+        $si = $script:minimalSkuData.SuiteIncludes
+        $si.ContainsKey($sku) | Should -BeTrue -Because 'the spelling must have a row at all'
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @($sku)
+        foreach ($tok in @($si[$sku])) { [void]$ctx.EffectiveSkuSet.Add($tok) }
+        $ctx.ODStorageMB = 1800
+        $results = @(Invoke-Scenarios -Scenarios @($script:b2s235) -Context $ctx -TenantContext $script:b2Tenant)
+        $results.Count | Should -Be 1 -Because 'the EEA no-Teams F1 edition carries OneDrive Kiosk exactly like every other F1/F3 spelling'
+        $results[0].Tag | Should -Be 'OD_KIOSK_WASTE'
+
+        # And the guard at 235:35 is not accidentally tripped: an F-series row must carry no
+        # full SharePoint plan, or the scenario would return null for the OTHER reason and this
+        # test would be pinning the wrong mechanism.
+        @($si[$sku]) | Should -Not -Contain 'SHAREPOINTSTANDARD'
+        @($si[$sku]) | Should -Not -Contain 'SHAREPOINTENTERPRISE'
+        @($si[$sku]) | Should -Not -Contain 'TEAMS1' -Because 'a no-Teams edition must not gain a Teams entitlement from this fix'
+    }
 }
 
 Describe 'Batch 2 -- 090-TeamsUnbundling STANDARDPACK/SPE_F1 coverage + header comment' {
@@ -32525,9 +32555,20 @@ Describe 'cubic PR #153 -- alias widening downstream consistency' {
             $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
             $rec.Text | Should -Match 'also includes Entra ID P1, Intune, MDO P1, and AIP P1' -Because 'SPE_E3 bundles all three verifiable items, so the rendered sentence must not have drifted'
         }
-        It 'The HUB M3 variant has no SuiteIncludes entry at all, so unknown capabilities must fall back to the family (never to "bundles nothing")' {
+        It 'The HUB M3 variant now carries its OWN SuiteIncludes entry (BF-135), and it agrees with the family on both netted legs' {
+            # This used to be the catalogue anchor for the family fallback -- the HUB spelling
+            # was a planCapabilityAliases key with no row of its own, so a "bundles nothing"
+            # read of absent data would have skipped netting and OVERSTATED savings. BF-135
+            # filled the row in (SPE_E3's minus the Teams client plans), because UserContext's
+            # EffectiveSkuSet expansion is held-spelling-only and could not use the fallback at
+            # all. The fallback branch itself is still pinned -- synthetically, on a clone --
+            # by the 080 and 256 blocks further down this file. What matters here is that the
+            # new row does not silently change what 255 nets for a HUB M3 holder.
             $si = $script:cTenant.SkuData.SuiteIncludes
-            $si.ContainsKey('O365_w/o Teams Bundle_M3_(500_seats_min)_HUB') | Should -BeFalse -Because 'this is the shape the fallback exists for -- treating absent data as "bundles nothing" would skip netting and OVERSTATE savings'
+            $si.ContainsKey('O365_w/o Teams Bundle_M3_(500_seats_min)_HUB') | Should -BeTrue -Because 'BF-135 filled it in; a removal must fail here rather than silently re-route through the hop'
+            @($si['O365_w/o Teams Bundle_M3_(500_seats_min)_HUB']) | Should -Contain 'AAD_PREMIUM'
+            @($si['O365_w/o Teams Bundle_M3_(500_seats_min)_HUB']) | Should -Contain 'ATP_ENTERPRISE'
+            @($si['O365_w/o Teams Bundle_M3_(500_seats_min)_HUB']) | Should -Not -Contain 'TEAMS1' -Because 'a "w/o Teams" bundle must not hand its holder a Teams entitlement'
         }
         It 'REGRESSION: a priced no-Teams M365 E3 still nets both legs (its own SuiteIncludes carries both)' {
             $sku = 'Microsoft_365_E3_(no_Teams)'
@@ -36236,6 +36277,27 @@ Describe 'BF-107 -- 256-ExoOnlyDowngrade E5 family: alias hop, usable-preferred 
             Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
     }
 
+    # BF-135 (catalogue fill-in): every real alias spelling now carries its own suiteIncludes
+    # row, so Part 3's canonical netting fallback can no longer be reached from live catalogue
+    # data. The branch is still load-bearing for any spelling that lands in
+    # planCapabilityAliases before it lands in suiteIncludes, so the three cases that need the
+    # row-less shape build it by CLONING SuiteIncludes with one row removed. The real price
+    # row, the real alias entry and the real canonical row are all untouched, so every euro
+    # figure those tests assert stays derived from live catalogue data.
+    function script:New-Bf107NoOwnRowTenant {
+        param([string]$Sku)
+        $si = @{}
+        foreach ($k in $script:minimalSkuData.SuiteIncludes.Keys) {
+            if ($k -ne $Sku) { $si[$k] = $script:minimalSkuData.SuiteIncludes[$k] }
+        }
+        $clone = @{}
+        foreach ($k in $script:minimalSkuData.Keys) { $clone[$k] = $script:minimalSkuData[$k] }
+        $clone['SuiteIncludes'] = $si
+        $tenant = New-TestTenantContext
+        $tenant.SkuData = $clone
+        return $tenant
+    }
+
     It 'PART 1: fires for an email-only Microsoft_365_E5_(no_Teams) holder, netting off its OWN bundle row' {
         $sku = 'Microsoft_365_E5_(no_Teams)'
         # Premises asserted, so the arithmetic is not a magic number and so this test stays
@@ -36350,9 +36412,14 @@ Describe 'BF-107 -- 256-ExoOnlyDowngrade E5 family: alias hop, usable-preferred 
 
     It 'PART 3 MONEY PIN: a priced spelling with no bundle row of its own nets through the canonical' {
         $sku = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
-        # The exact shape Part 3 exists for, asserted rather than assumed.
+        # The exact shape Part 3 exists for, asserted rather than assumed. BF-135 gave this
+        # spelling a real row, so the row-less shape is now built on a clone (see
+        # New-Bf107NoOwnRowTenant) -- the price, the alias entry and the canonical row are all
+        # the live ones, so the euro figures below still come from the real catalogue.
         $script:bf107Prices[$sku] | Should -BeGreaterThan 0
-        $script:bf107Si.ContainsKey($sku) | Should -BeFalse -Because 'a held-only bundle read is what makes this spelling look like it bundles nothing'
+        $tenant = New-Bf107NoOwnRowTenant $sku
+        $tenant.SkuData.SuiteIncludes.ContainsKey($sku) | Should -BeFalse -Because 'a held-only bundle read is what makes this spelling look like it bundles nothing'
+        $script:bf107Si.ContainsKey($sku) | Should -BeTrue -Because 'BF-135 filled the real row in; the shared catalogue must not have been mutated'
         $canon = Resolve-SkuCanonicalBase -Sku $sku -SkuData $script:minimalSkuData
         $canon | Should -Be 'SPE_E5'
         $script:bf107Si[$canon] | Should -Contain 'AAD_PREMIUM_P2'
@@ -36361,7 +36428,7 @@ Describe 'BF-107 -- 256-ExoOnlyDowngrade E5 family: alias hop, usable-preferred 
         $ctx = New-Bf107Ctx @($sku)
         $ctx.CaPolicies = 'Require MFA for all users'
         $ctx.MdoCoverageNonBuiltIn = $true
-        $r = Invoke-Bf107 $ctx
+        $r = Invoke-Bf107 $ctx $tenant
         $r.Count | Should -Be 1
         $gross  = [math]::Round(($script:bf107Prices[$sku] - $script:bf107Prices['EXCHANGESTANDARD']) * 12, 2)
         $netted = [math]::Round((($script:bf107Prices[$sku] - $script:bf107Prices['EXCHANGESTANDARD']) -
@@ -36373,10 +36440,13 @@ Describe 'BF-107 -- 256-ExoOnlyDowngrade E5 family: alias hop, usable-preferred 
     }
 
     It 'PART 3: the canonical fallback only ever ADDS netting -- it never raises a booked figure' {
-        # Direction guard for the fallback: same fixture, netting dependencies absent, so the
-        # fallback has nothing to add and the figure must equal the plain delta.
+        # Direction guard for the fallback: same clone-built row-less fixture, netting
+        # dependencies absent, so the fallback has nothing to add and the figure must equal
+        # the plain delta.
         $sku = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
-        $r = Invoke-Bf107 (New-Bf107Ctx @($sku))
+        $tenant = New-Bf107NoOwnRowTenant $sku
+        $tenant.SkuData.SuiteIncludes.ContainsKey($sku) | Should -BeFalse -Because 'the fallback is only reached when the held spelling has no row'
+        $r = Invoke-Bf107 (New-Bf107Ctx @($sku)) $tenant
         $r.Count | Should -Be 1
         $r[0].Savings | Should -Be ([math]::Round(($script:bf107Prices[$sku] - $script:bf107Prices['EXCHANGESTANDARD']) * 12, 2))
     }
@@ -36410,14 +36480,16 @@ Describe 'BF-107 -- 256-ExoOnlyDowngrade E5 family: alias hop, usable-preferred 
         # "usable" test reads it as unusable and prices the E3 sitting behind it instead --
         # a different suite, a different figure and a different FlaggedSkus stamp.
         $canonOnly = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
-        $script:bf107Si.ContainsKey($canonOnly) | Should -BeFalse -Because 'the whole point is a spelling with no row of its own'
+        # BF-135 filled this spelling's row in, so the row-less shape is built on a clone.
+        $tenant = New-Bf107NoOwnRowTenant $canonOnly
+        $tenant.SkuData.SuiteIncludes.ContainsKey($canonOnly) | Should -BeFalse -Because 'the whole point is a spelling with no row of its own'
         $script:bf107Prices[$canonOnly] | Should -BeGreaterThan 0 -Because 'an unpriced candidate would fail the usable test for the OTHER reason'
         $script:bf107Si.ContainsKey('SPE_E3') | Should -BeTrue
         $script:bf107Prices['SPE_E3'] | Should -BeGreaterThan 0
         $script:bf107Prices[$canonOnly] | Should -Not -Be $script:bf107Prices['SPE_E3'] `
             -Because 'the two candidates must yield different figures, or the assertion below cannot tell them apart'
 
-        $r = Invoke-Bf107 (New-Bf107Ctx @($canonOnly, 'SPE_E3'))
+        $r = Invoke-Bf107 (New-Bf107Ctx @($canonOnly, 'SPE_E3')) $tenant
         $r.Count | Should -Be 1
         $r[0].Savings | Should -Be ([math]::Round(($script:bf107Prices[$canonOnly] - $script:bf107Prices['EXCHANGESTANDARD']) * 12, 2)) `
             -Because 'the canonical fallback is what makes the first-listed spelling usable at all'
@@ -36550,11 +36622,14 @@ Describe 'BF-107 -- 256-ExoOnlyDowngrade E5 family: alias hop, usable-preferred 
         # guard rather than a blanket demotion. Carries the assertion the money pin does not:
         # the unestablishable-bundle sentence must NOT appear when the canonical answered.
         $sku = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
-        $script:bf107Si.ContainsKey($sku) | Should -BeFalse -Because 'the shapes must match on the own-row leg'
+        # Same clone-built row-less shape as the money pin (BF-135 filled the real row in).
+        $tenant = New-Bf107NoOwnRowTenant $sku
+        $tenant.SkuData.SuiteIncludes.ContainsKey($sku) | Should -BeFalse -Because 'the shapes must match on the own-row leg'
+        $tenant.SkuData.SuiteIncludes.ContainsKey('SPE_E5') | Should -BeTrue -Because 'and differ on the canonical leg -- that difference is the whole guard'
         $ctx = New-Bf107Ctx @($sku)
         $ctx.CaPolicies = 'Require MFA for all users'
         $ctx.MdoCoverageNonBuiltIn = $true
-        $r = Invoke-Bf107 $ctx
+        $r = Invoke-Bf107 $ctx $tenant
         $r.Count | Should -Be 1
         $r[0].Confidence | Should -Be 'Medium'
         $r[0].Savings | Should -Be ([math]::Round((($script:bf107Prices[$sku] - $script:bf107Prices['EXCHANGESTANDARD']) -
@@ -40588,13 +40663,36 @@ Describe 'BF-102 / BF-119 -- unknown suite components fall back to the canonical
             [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM'); [void]$ctx.EffectiveSkuSet.Add('ATP_ENTERPRISE')
             return $ctx
         }
+
+        # BF-135 (catalogue fill-in): the priced alias-only spelling this block was built on
+        # now has a suiteIncludes row of its own, so the canonical fallback can no longer be
+        # reached from live catalogue data. The branch remains load-bearing for any spelling
+        # that lands in planCapabilityAliases before it lands in suiteIncludes, so the cases
+        # that need the row-less shape build it by CLONING SuiteIncludes with that one row
+        # removed. Price row, alias entry and canonical row are all the live ones, so every
+        # euro figure stays derived from the real catalogue.
+        function script:New-D2NoOwnRowTenant {
+            param([string]$Sku)
+            $si = @{}
+            foreach ($k in $script:minimalSkuData.SuiteIncludes.Keys) {
+                if ($k -ne $Sku) { $si[$k] = $script:minimalSkuData.SuiteIncludes[$k] }
+            }
+            $sd = @{}
+            foreach ($k in $script:minimalSkuData.Keys) { $sd[$k] = $script:minimalSkuData[$k] }
+            $sd.SuiteIncludes = $si
+            $t = New-TestTenantContext; $t.TenantFamily = 'Enterprise'; $t.SkuData = $sd
+            return $t
+        }
     }
 
-    It 'DATA PIN: the priced alias-only spelling really has no suiteIncludes row of its own, and its canonical family does' {
-        # Without this, the behavioural test below could pass for the wrong reason -- e.g. if
-        # a catalogue sweep gave the spelling its own row, the fallback would never execute.
-        $sd = $script:minimalSkuData
+    It 'DATA PIN: the clone-built row-less shape really lacks its own row, and its canonical family carries both legs' {
+        # Without this, the behavioural test below could pass for the wrong reason -- if the
+        # clone still carried the row, the fallback would never execute. The real catalogue is
+        # pinned in the opposite direction in the same breath: BF-135 gave this spelling a row,
+        # and the clone is what removes it, so a shared-fixture mutation would fail here.
         $held = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
+        $script:minimalSkuData.SuiteIncludes.ContainsKey($held) | Should -BeTrue -Because 'BF-135 filled the real row in'
+        $sd = (New-D2NoOwnRowTenant $held).SkuData
         $sd.SuiteIncludes.ContainsKey($held) | Should -BeFalse
         (Get-SkuMonthlyPrice $held) | Should -BeGreaterThan 0 -Because 'an unpriced spelling could never book money'
         $canon = Resolve-SkuCanonicalBase -Sku $held -SkuData $sd
@@ -40602,6 +40700,30 @@ Describe 'BF-102 / BF-119 -- unknown suite components fall back to the canonical
         $sd.SuiteIncludes.ContainsKey($canon) | Should -BeTrue
         @($sd.SuiteIncludes[$canon]) | Should -Contain 'AAD_PREMIUM'
         @($sd.SuiteIncludes[$canon]) | Should -Contain 'ATP_ENTERPRISE'
+    }
+
+    It 'BF-135: the SAME spelling nets both legs off its OWN new row on the REAL catalogue -- same figure, one hop earlier' {
+        # The point of the catalogue fill-in: 080's netting no longer depends on the fallback
+        # for this spelling, and UserContext (which cannot use the fallback at all, being
+        # held-spelling-only) now expands a real entitlement set for its holders. The figure
+        # must be identical to the fallback-derived one -- a new row that changed the money
+        # would mean the row disagrees with the family it was derived from.
+        $held = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
+        $ownRow = @($script:minimalSkuData.SuiteIncludes[$held])
+        $ownRow | Should -Contain 'AAD_PREMIUM'
+        $ownRow | Should -Contain 'ATP_ENTERPRISE'
+        $ownRow | Should -Not -Contain 'TEAMS1' -Because 'a no-Teams edition must not hand its holder a Teams entitlement'
+        $ownRow | Should -Not -Contain 'MCOMEETADV' -Because 'a without-Audio-Conferencing edition must not hand its holder Audio Conferencing'
+
+        $ctx = New-D2RescueCtx -Sku $held
+        $entTenant = New-TestTenantContext; $entTenant.TenantFamily = 'Enterprise'
+        $rec = @(@(Invoke-Scenarios -Scenarios @($script:d2b102s080) -Context $ctx -TenantContext $entTenant) |
+            Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $cur = Get-SkuMonthlyPrice $held
+        $rescue = Get-SkuMonthlyPrice 'Office_365_E1_(no_Teams)'
+        $comp = (Get-SkuMonthlyPrice 'AAD_PREMIUM') + (Get-SkuMonthlyPrice 'ATP_ENTERPRISE')
+        $rec.Savings | Should -Be ([math]::Round(($cur - $rescue - $comp) * 12, 2))
     }
 
     It 'DRIFT GUARD: every SKU that passes 080 premium-suite gate has its own suiteIncludes row or a canonical family that does' {
@@ -40624,9 +40746,12 @@ Describe 'BF-102 / BF-119 -- unknown suite components fall back to the canonical
     }
 
     It 'MONEY: the alias-only priced E5 spelling nets both compliance legs off its canonical family bundle' {
+        # Row-less shape built on a clone since BF-135 (see New-D2NoOwnRowTenant) -- this is
+        # the fallback branch itself, which no live spelling can reach any more.
         $held = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
         $ctx = New-D2RescueCtx -Sku $held
-        $entTenant = New-TestTenantContext; $entTenant.TenantFamily = 'Enterprise'
+        $entTenant = New-D2NoOwnRowTenant $held
+        $entTenant.SkuData.SuiteIncludes.ContainsKey($held) | Should -BeFalse -Because 'non-vacuity: the fallback only runs when the held spelling has no row'
         $results = @(Invoke-Scenarios -Scenarios @($script:d2b102s080) -Context $ctx -TenantContext $entTenant)
         $rec = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' })[0]
         $rec | Should -Not -BeNullOrEmpty
@@ -41144,12 +41269,16 @@ Describe 'cubic PR #167 r1 -- evidence admitted at the gate is not discarded dow
             # still had. The real catalogue cannot reach this state (the sibling DRIFT GUARD test
             # proves every premium spelling resolves today), so it can only be pinned
             # synthetically; that is exactly why the guard is structural rather than reactive.
+            # BF-135 note: the spelling itself now HAS a row on the real catalogue, so the copy
+            # drops BOTH it and the family row -- dropping only the family would leave the
+            # held-first read answering and the branch under test unreached.
             function script:New-C1NoBundleSkuData {
                 $sdCopy = @{}
                 foreach ($k in $script:minimalSkuData.Keys) { $sdCopy[$k] = $script:minimalSkuData[$k] }
                 $siCopy = @{}
                 foreach ($k in $script:minimalSkuData.SuiteIncludes.Keys) {
-                    if ($k -eq 'SPE_E5') { continue }
+                    if ($k -eq 'SPE_E5' -or
+                        $k -eq 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing') { continue }
                     $siCopy[$k] = $script:minimalSkuData.SuiteIncludes[$k]
                 }
                 $sdCopy.SuiteIncludes = $siCopy
@@ -43026,28 +43155,65 @@ Describe 'cubic PR #167 r2 (follow-up) -- 050 precautionary MDO entitlement gate
 
     Context '050 -- the precautionary MDO entitlement gate reads held-OR-canonical' {
         It 'THE MONEY: an alias spelling with no bundle row of its own still nets the MDO replacement' {
-            # The no-Teams E5 without Audio Conferencing spelling has no suiteIncludes row, so
-            # UserContext expands NOTHING for it and EffectiveSkuSet cannot carry
-            # ATP_ENTERPRISE -- the held-only gate read "this user has no MDO" for a suite that
-            # bundles it, skipped the precaution and overstated the saving.
-            # Non-vacuity is pinned on the CATALOGUE facts the scenario reads, not on the fixture's
-            # EffectiveSkuSet (empty by construction in New-BaseUserContext, so a Contains check
-            # there is trivially false for every SKU -- cubic PR #172): the held spelling has no
-            # suiteIncludes row of its own, and its canonical base's row carries ATP_ENTERPRISE.
+            # A spelling with no suiteIncludes row makes UserContext expand NOTHING for it, so
+            # EffectiveSkuSet cannot carry ATP_ENTERPRISE -- the held-only gate read "this user
+            # has no MDO" for a suite that bundles it, skipped the precaution and overstated the
+            # saving. Non-vacuity is pinned on the CATALOGUE facts the scenario reads, not on the
+            # fixture's EffectiveSkuSet (empty by construction in New-BaseUserContext, so a
+            # Contains check there is trivially false for every SKU -- cubic PR #172).
+            #
+            # BF-135 (catalogue fill-in): every REAL alias spelling now carries its own row, so
+            # this branch is no longer reachable from live catalogue data -- for its former
+            # subject the entitlement now arrives through EffectiveSkuSet instead (pinned in
+            # UserContext.Tests.ps1's BF-135 block). The branch stays load-bearing for any
+            # spelling that lands in planCapabilityAliases before it lands in suiteIncludes, so
+            # the row-less shape is built by CLONING SuiteIncludes with that one row removed.
+            # Price row, alias entry and canonical row are all the live ones.
             $heldSpelling = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
-            $script:minimalSkuData.SuiteIncludes.ContainsKey($heldSpelling) | Should -BeFalse -Because 'non-vacuity: a held spelling WITH its own row never reaches the canonical fallback'
-            $canonical050 = Resolve-SkuCanonicalBase -Sku $heldSpelling -SkuData $script:minimalSkuData
+            $script:minimalSkuData.SuiteIncludes.ContainsKey($heldSpelling) | Should -BeTrue -Because 'BF-135 filled the real row in; the clone below is what removes it'
+            $siNoRow = @{}
+            foreach ($k in $script:minimalSkuData.SuiteIncludes.Keys) {
+                if ($k -ne $heldSpelling) { $siNoRow[$k] = $script:minimalSkuData.SuiteIncludes[$k] }
+            }
+            $sdNoRow = @{}
+            foreach ($k in $script:minimalSkuData.Keys) { $sdNoRow[$k] = $script:minimalSkuData[$k] }
+            $sdNoRow.SuiteIncludes = $siNoRow
+            $siNoRow.ContainsKey($heldSpelling) | Should -BeFalse -Because 'non-vacuity: a held spelling WITH its own row never reaches the canonical fallback'
+            $canonical050 = Resolve-SkuCanonicalBase -Sku $heldSpelling -SkuData $sdNoRow
             $canonical050 | Should -Be 'SPE_E5'
-            @($script:minimalSkuData.SuiteIncludes[$canonical050]) | Should -Contain 'ATP_ENTERPRISE' -Because 'non-vacuity: the canonical row is what the new gate reads'
+            @($siNoRow[$canonical050]) | Should -Contain 'ATP_ENTERPRISE' -Because 'non-vacuity: the canonical row is what the new gate reads'
             $ctx = New-R2E1RightSizeCtx -Sku $heldSpelling
-            $base = @(@(Invoke-Scenarios -Scenarios @($script:r2s050) -Context $ctx -TenantContext (New-TestTenantContext)) |
+            $baseTenant = New-TestTenantContext; $baseTenant.SkuData = $sdNoRow
+            $base = @(@(Invoke-Scenarios -Scenarios @($script:r2s050) -Context $ctx -TenantContext $baseTenant) |
                 Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
             $base | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the fixture must reach the right-size path'
-            $mdoTenant = New-TestTenantContext; $mdoTenant.MdoCoverageChecked = $false
+            $mdoTenant = New-TestTenantContext; $mdoTenant.MdoCoverageChecked = $false; $mdoTenant.SkuData = $sdNoRow
             $rec = @(@(Invoke-Scenarios -Scenarios @($script:r2s050) -Context $ctx -TenantContext $mdoTenant) |
                 Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
             $mdo = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
             $mdo | Should -BeGreaterThan 0 -Because 'non-vacuity: an unpriced row would net nothing'
+            $rec.Savings | Should -Be ([math]::Round($base.Savings - ($mdo * 12), 2))
+            $rec.Text | Should -Match 'netted out as a precaution rather than on confirmed coverage'
+        }
+
+        It 'BF-135: the same spelling on the REAL catalogue nets through EffectiveSkuSet instead -- same figure, no fallback needed' {
+            # What the catalogue fill-in changed for this population. The fixture adds the token
+            # UserContext now expands from the spelling's own row (its EffectiveSkuSet is empty
+            # by construction -- New-BaseUserContext builds no entitlements), so this models the
+            # post-BF-135 shape a real holder arrives in. The netted figure must be identical to
+            # the fallback-derived one above, or the new row disagrees with the family it was
+            # derived from.
+            $heldSpelling = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
+            @($script:minimalSkuData.SuiteIncludes[$heldSpelling]) | Should -Contain 'ATP_ENTERPRISE' -Because 'non-vacuity: this is the row UserContext expands'
+            $ctx = New-R2E1RightSizeCtx -Sku $heldSpelling
+            [void]$ctx.EffectiveSkuSet.Add('ATP_ENTERPRISE')
+            $base = @(@(Invoke-Scenarios -Scenarios @($script:r2s050) -Context $ctx -TenantContext (New-TestTenantContext)) |
+                Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+            $base | Should -Not -BeNullOrEmpty
+            $mdoTenant = New-TestTenantContext; $mdoTenant.MdoCoverageChecked = $false
+            $rec = @(@(Invoke-Scenarios -Scenarios @($script:r2s050) -Context $ctx -TenantContext $mdoTenant) |
+                Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+            $mdo = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
             $rec.Savings | Should -Be ([math]::Round($base.Savings - ($mdo * 12), 2))
             $rec.Text | Should -Match 'netted out as a precaution rather than on confirmed coverage'
         }
@@ -43643,6 +43809,591 @@ Describe 'BF-151 -- 050 COLD_STORAGE defers the licence question when a right-si
                 Where-Object { $_.Tag -eq 'COLD_STORAGE' })[0]
             $r.Text | Should -BeExactly "0 activity but significant data ($script:bf151Details). Consider converting the mailbox to Shared or Inactive, migrating OneDrive content to a SharePoint Archive site, and removing the license. -- NOTE: Exchange Online mailbox data is not available for this account, so litigation hold status could not be verified -- confirm no hold applies before removing the license."
             $r.Confidence | Should -Be 'Review'
+        }
+    }
+}
+
+# ============================================================
+# BF-135 (scenario half) -- 080's STANDARD F3/F1 path is the missing twin of the BF-102
+# precaution its own GUARD1 RESCUE branch already carries (080:308-327) and that 050's E1
+# arm carries (050:474-536).
+#
+# ctx.MdoCoverageNonBuiltIn is EXO-POLICY-sourced: when the MDO policy collection fails it
+# reads FALSE for every user in the tenant, so the measured gate silently skips the netting
+# and the standard downgrade delta is overstated by the whole MDO P1 replacement cost on
+# every affected seat. Test-ExoDataVerified does NOT catch this -- it answers whether MAILBOX
+# data loaded, and EXO can connect and the mailbox sweep populate while the policy fetch
+# fails, so the end-of-branch unverified-EXO zeroing never engages either.
+#
+# Owner decision (Bruno, 2026-08-17, 256:501-543 is the reference): net it as a PRECAUTION
+# and STATE THE BASIS -- never route the card to Savings 0 on this signal alone. The
+# entitlement gate is load-bearing in the same way it is on 050's leg (cubic PR #167 r1 P2):
+# netting the MDO P1 replacement answers "what does this user LOSE by moving to F3/F1", so it
+# is owed only by a source suite that actually bundles ATP_ENTERPRISE -- and an UNKNOWN bundle
+# reads as "does not bundle" and nets nothing, which is 050's BF-102 precautionary-MDO
+# convention (its "only owed by a user who HAS MDO today" rule) verbatim.
+# Unknown-nets-nothing is the safe direction here precisely because netting SHRINKS the
+# figure: a suite whose components cannot be established has no established MDO to replace,
+# and subtracting a replacement cost for an entitlement the account may never have held would
+# understate the saving for every such holder on every run where the policy fetch fails.
+# ============================================================
+Describe 'BF-135 -- 080 standard F3/F1 path nets MDO P1 as a precaution when the policy fetch failed' {
+    BeforeAll {
+        $script:b135s080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+
+        # The standard-path frontline shape: web/mobile only, no archive (GUARD1 stays shut),
+        # no activations (GUARD2), no Cloud PC (GUARD3), both storage figures under the 2 GB
+        # F3 cap (GUARD4). CaPolicies/RiskPolicies/MdoPolicyCoverage come from
+        # New-BaseUserContext's BF-126 fixture contract.
+        function script:New-B135Ctx {
+            param(
+                [string[]]$SkuList = @('SPE_E3'),
+                # cubic PR #181 P2: the precaution's held leg reads ctx.EffectiveSkuSet (the
+                # DISABLED-AWARE entitlement), so the fixture must build it the way
+                # UserContext.psm1:588-596 does -- seed the held partnumber, expand only from
+                # its own suiteIncludes row, honouring per-user disabled plans. A hand-empty
+                # set here is exactly what let the raw-row read pass its own tests.
+                [hashtable]$SkuData = $script:minimalSkuData,
+                [string[]]$DisabledPlans = @()
+            )
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $SkuList
+            foreach ($b135Sku in $SkuList) {
+                [void]$ctx.EffectiveSkuSet.Add($b135Sku)
+                if ($SkuData -and $SkuData.SuiteIncludes -and $SkuData.SuiteIncludes.ContainsKey($b135Sku)) {
+                    foreach ($b135Inc in @($SkuData.SuiteIncludes[$b135Sku])) {
+                        if ($DisabledPlans -notcontains $b135Inc) { [void]$ctx.EffectiveSkuSet.Add($b135Inc) }
+                    }
+                }
+            }
+            $ctx.HasAnyActivity = $true
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+            $ctx.HasArchiveMailbox = $false
+            $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 200
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            # MdoCoverageNonBuiltIn reads FALSE precisely BECAUSE the policy fetch failed --
+            # that is the whole point of the precaution. Never set it true on these fixtures.
+            $ctx.MdoCoverageNonBuiltIn = $false
+            return $ctx
+        }
+    }
+
+    It 'nets the MDO P1 replacement and states the basis when MdoCoverageChecked is false and the source suite bundles it' {
+        $ctx = New-B135Ctx
+        $baseTenant = New-TestTenantContext
+        $baseRec = @(@(Invoke-Scenarios -Scenarios @($script:b135s080) -Context $ctx -TenantContext $baseTenant) |
+            Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+        $baseRec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the fixture must reach the standard F3 path'
+        $baseRec.Savings | Should -BeGreaterThan 0
+        $baseRec.Text | Should -Not -Match 'precaution' -Because 'the control has a measured (false) MDO read and nets nothing'
+
+        # Real-catalogue non-vacuity: SPE_E3 genuinely bundles MDO P1, so the entitlement gate
+        # this leg adds is satisfied by evidence and not by the fixture asserting it.
+        (@($script:minimalSkuData.SuiteIncludes['SPE_E3']) -contains 'ATP_ENTERPRISE') |
+            Should -BeTrue -Because 'non-vacuity: the source suite must actually bundle ATP_ENTERPRISE'
+
+        $mdoTenant = New-TestTenantContext; $mdoTenant.MdoCoverageChecked = $false
+        $mdoRec = @(@(Invoke-Scenarios -Scenarios @($script:b135s080) -Context $ctx -TenantContext $mdoTenant) |
+            Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+        $mdoRec | Should -Not -BeNullOrEmpty
+        $mdo = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
+        $mdo | Should -BeGreaterThan 0 -Because 'non-vacuity: an unpriced row would net nothing and must narrate nothing'
+        $mdoRec.Savings | Should -Be ([math]::Round($baseRec.Savings - ($mdo * 12), 2))
+        $mdoRec.Text | Should -Match "Defender for Office 365 policy coverage could not be evaluated this run, so the MDO P1 replacement cost \([^)]*/mo\) has been netted out as a precaution rather than on confirmed coverage\."
+        # A precautionary netting has no measured coverage behind it, so the card must never
+        # also claim the user "appears to be in MDO scope" (Get-MdoDependencyFinding's rule).
+        $mdoRec.Text | Should -Not -Match 'appears to be in MDO scope' `
+            -Because 'a precaution must not be narrated as an observed policy-scope finding'
+    }
+
+    It 'nets nothing and says nothing when the source suite does not bundle MDO (entitlement gate)' {
+        # O365_BUSINESS_PREMIUM is the String ID for Microsoft 365 Business STANDARD and is the
+        # catalogue's own example of a premium-set member carrying no ATP_ENTERPRISE -- but
+        # BF-026 hands that spelling to 145 before this path is reached, so the gate is
+        # exercised with a synthetic own row instead. Both facts are asserted: the real one for
+        # provenance, the synthetic one because it is the only shape that reaches the code.
+        (@($script:minimalSkuData.SuiteIncludes['O365_BUSINESS_PREMIUM']) -contains 'ATP_ENTERPRISE') |
+            Should -BeFalse -Because 'non-vacuity: this SKU is the catalogue MDO-free premium-set member'
+
+        # Synthetic premium spelling with its OWN row that carries no ATP_ENTERPRISE, on a
+        # CLONED SkuData (PR #171 pattern -- the shared fixture is never mutated).
+        $si = @{}
+        foreach ($k in $script:minimalSkuData.SuiteIncludes.Keys) { $si[$k] = $script:minimalSkuData.SuiteIncludes[$k] }
+        $si['SPE_E3'] = @('EXCHANGE_S_ENTERPRISE', 'TEAMS1', 'AAD_PREMIUM')   # deliberately NO ATP_ENTERPRISE
+        $clone = @{}
+        foreach ($k in $script:minimalSkuData.Keys) { $clone[$k] = $script:minimalSkuData[$k] }
+        $clone['SuiteIncludes'] = $si
+
+        $ctx = New-B135Ctx -SkuData $clone
+        $baseTenant = New-TestTenantContext; $baseTenant.SkuData = $clone
+        $baseRec = @(@(Invoke-Scenarios -Scenarios @($script:b135s080) -Context $ctx -TenantContext $baseTenant) |
+            Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+        $baseRec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the fixture must still reach the standard F3 path'
+
+        $mdoTenant = New-TestTenantContext; $mdoTenant.SkuData = $clone; $mdoTenant.MdoCoverageChecked = $false
+        $mdoRec = @(@(Invoke-Scenarios -Scenarios @($script:b135s080) -Context $ctx -TenantContext $mdoTenant) |
+            Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+        $mdoRec | Should -Not -BeNullOrEmpty
+        $mdoRec.Savings | Should -Be $baseRec.Savings -Because 'a suite that never bundled MDO P1 loses nothing by moving to F3'
+        $mdoRec.Text | Should -Not -Match 'precaution' -Because 'no money moved, so no sentence may claim any did'
+    }
+
+    It 'CONTROL: a measured run (MdoCoverageChecked true, and absent) is byte-identical' {
+        $ctx = New-B135Ctx
+        $checkedTenant = New-TestTenantContext            # MdoCoverageChecked = $true by default
+        $checkedRec = @(@(Invoke-Scenarios -Scenarios @($script:b135s080) -Context $ctx -TenantContext $checkedTenant) |
+            Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+        $checkedRec | Should -Not -BeNullOrEmpty
+
+        # Back-compat: an ABSENT key must read as "checked" (020:195's idiom), so a pre-existing
+        # fixture that predates the flag can never acquire a precautionary netting.
+        $absentTenant = New-TestTenantContext; $absentTenant.Remove('MdoCoverageChecked')
+        $absentTenant.ContainsKey('MdoCoverageChecked') | Should -BeFalse -Because 'non-vacuity: the key must really be gone'
+        $absentRec = @(@(Invoke-Scenarios -Scenarios @($script:b135s080) -Context $ctx -TenantContext $absentTenant) |
+            Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+        $absentRec | Should -Not -BeNullOrEmpty
+        $absentRec.Savings | Should -Be $checkedRec.Savings
+        $absentRec.Text | Should -BeExactly $checkedRec.Text
+        $absentRec.Text | Should -Not -Match 'precaution'
+
+        # And the MEASURED in-scope leg keeps its own wording and its own figure.
+        $measuredCtx = New-B135Ctx
+        $measuredCtx.MdoCoverageNonBuiltIn = $true
+        [void]$measuredCtx.EffectiveSkuSet.Add('ATP_ENTERPRISE')
+        $measuredRec = @(@(Invoke-Scenarios -Scenarios @($script:b135s080) -Context $measuredCtx -TenantContext $checkedTenant) |
+            Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+        $measuredRec | Should -Not -BeNullOrEmpty
+        $mdo = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
+        $measuredRec.Savings | Should -Be ([math]::Round($checkedRec.Savings - ($mdo * 12), 2))
+        $measuredRec.Text | Should -Match 'appears to be in MDO scope'
+        $measuredRec.Text | Should -Not -Match 'precaution' -Because 'the measured leg states observed coverage, not an assumption'
+
+        # Mixed signals: the policy fetch is reported as failed AND the user nonetheless carries
+        # measured coverage. The two legs must never stack -- one MDO P1 replacement, netted once,
+        # and the prose stays the measured one because the measurement is what moved the money.
+        $mixTenant = New-TestTenantContext; $mixTenant.MdoCoverageChecked = $false
+        $mixRec = @(@(Invoke-Scenarios -Scenarios @($script:b135s080) -Context $measuredCtx -TenantContext $mixTenant) |
+            Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+        $mixRec | Should -Not -BeNullOrEmpty
+        $mixRec.Savings | Should -Be $measuredRec.Savings -Because 'the precaution must never net a second copy of the same replacement cost'
+        $mixRec.Text | Should -Not -Match 'precaution'
+    }
+
+    It 'emits a FRONTLINE_BLOCKED review card, never silence, when the precaution alone negates the delta' {
+        # STRUCTURALLY UNREACHABLE ON THE LIVE CATALOGUE, pinned synthetically for exactly the
+        # reason 080:300-305 documents for $rescueBundleKnown: the cheapest MDO-bundling priced
+        # premium suite 080 can select (the no-Teams Business Premium spellings, 16.28) clears
+        # the F3 target (SPE_F1, 9.09) by far more than the
+        # MDO P1 price (1.73), so no real seat can land in the (target, target+MDO] band today.
+        # It is a structural guard for a price list that has not shipped yet -- and a bare
+        # `return $null` there would DELETE the finding on unmeasured data, which is the one
+        # outcome the precaution exists to avoid.
+        #
+        # The synthetic source needs a PRICE, and prices live in module state, not in SkuData
+        # (Get-SkuMonthlyPrice reads Helpers' own $script:SkuData.MonthlyPrices, which is the
+        # same object Initialize-SkuData returned). The key added here is brand new, so no other
+        # test can observe it even if this one dies mid-flight, and it is removed in a finally --
+        # the same contained-mutation idiom the EXCHANGEENTERPRISE price guard above uses, and
+        # the reason the PR #164 sibling fixtures could stay unpriced (they had no figure to move).
+        $edgeSku = 'LOA_TEST_BF135_EDGE_SUITE'
+        $targetPrice = Get-SkuMonthlyPrice 'SPE_F1'
+        $mdo         = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
+        $targetPrice | Should -BeGreaterThan 0 -Because 'non-vacuity: derived from the real price list, never hardcoded'
+        $mdo         | Should -BeGreaterThan 0 -Because 'non-vacuity: an unpriced MDO row can never negate a delta'
+        # Inside the band: a real (positive) delta before the precaution, non-positive after it.
+        $edgePrice = [decimal]($targetPrice + $mdo - 0.10)
+
+        $si = @{}
+        foreach ($k in $script:minimalSkuData.SuiteIncludes.Keys) { $si[$k] = $script:minimalSkuData.SuiteIncludes[$k] }
+        $si[$edgeSku] = @('EXCHANGE_S_ENTERPRISE', 'TEAMS1', 'ATP_ENTERPRISE')
+        $clone = @{}
+        foreach ($k in $script:minimalSkuData.Keys) { $clone[$k] = $script:minimalSkuData[$k] }
+        $clone['SuiteIncludes']  = $si
+        $clone['PremiumSuites']  = @(@($script:minimalSkuData.PremiumSuites) + $edgeSku)
+
+        try {
+            $script:minimalSkuData.MonthlyPrices[$edgeSku] = $edgePrice
+            (Get-SkuMonthlyPrice $edgeSku) | Should -Be $edgePrice -Because 'non-vacuity: the synthetic source must really be priced'
+
+            $ctx = New-B135Ctx -SkuList @($edgeSku) -SkuData $clone
+            $baseTenant = New-TestTenantContext; $baseTenant.SkuData = $clone
+            $baseRec = @(@(Invoke-Scenarios -Scenarios @($script:b135s080) -Context $ctx -TenantContext $baseTenant) |
+                Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+            $baseRec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: without the precaution the downgrade is a real, positive saving'
+            $baseRec.Savings | Should -BeGreaterThan 0
+
+            $mdoTenant = New-TestTenantContext; $mdoTenant.SkuData = $clone; $mdoTenant.MdoCoverageChecked = $false
+            $blocked = @(@(Invoke-Scenarios -Scenarios @($script:b135s080) -Context $ctx -TenantContext $mdoTenant) |
+                Where-Object { $_.Tag -eq 'FRONTLINE_BLOCKED' })[0]
+            $blocked | Should -Not -BeNullOrEmpty -Because 'the finding must survive as a review card, never vanish on unmeasured data'
+            $blocked.Category   | Should -Be 'Frontline Right-Sizing'
+            $blocked.Savings    | Should -Be 0
+            $blocked.Confidence | Should -Be 'Review'
+            $blocked.Tier       | Should -Be 2
+            @($blocked.Metadata.FlaggedSkus) | Should -Be @($edgeSku)
+            $blocked.Text | Should -Match 'could not be evaluated this run'
+            $blocked.Text | Should -Match 'Review whether'
+        } finally {
+            $script:minimalSkuData.MonthlyPrices.Remove($edgeSku)
+        }
+    }
+
+    It 'CONTROL: a delta that is non-positive WITHOUT the precaution stays silent' {
+        # The pre-existing bare `return $null`. Same synthetic shape, priced BELOW the target,
+        # so the downgrade was never a saving and the precaution is not what removed it.
+        $edgeSku = 'LOA_TEST_BF135_INVERTED_SUITE'
+        $targetPrice = Get-SkuMonthlyPrice 'SPE_F1'
+        $edgePrice = [decimal]($targetPrice - 1.00)
+        $edgePrice | Should -BeGreaterThan 0
+
+        $si = @{}
+        foreach ($k in $script:minimalSkuData.SuiteIncludes.Keys) { $si[$k] = $script:minimalSkuData.SuiteIncludes[$k] }
+        $si[$edgeSku] = @('EXCHANGE_S_ENTERPRISE', 'TEAMS1', 'ATP_ENTERPRISE')
+        $clone = @{}
+        foreach ($k in $script:minimalSkuData.Keys) { $clone[$k] = $script:minimalSkuData[$k] }
+        $clone['SuiteIncludes'] = $si
+        $clone['PremiumSuites'] = @(@($script:minimalSkuData.PremiumSuites) + $edgeSku)
+
+        try {
+            $script:minimalSkuData.MonthlyPrices[$edgeSku] = $edgePrice
+            $ctx = New-B135Ctx -SkuList @($edgeSku) -SkuData $clone
+            $mdoTenant = New-TestTenantContext; $mdoTenant.SkuData = $clone; $mdoTenant.MdoCoverageChecked = $false
+            $results = @(Invoke-Scenarios -Scenarios @($script:b135s080) -Context $ctx -TenantContext $mdoTenant)
+            $results.Count | Should -Be 0 -Because 'an inverted price pair was never a saving; the precaution did not take one away'
+        } finally {
+            $script:minimalSkuData.MonthlyPrices.Remove($edgeSku)
+        }
+    }
+
+    It 'narrates nothing when the precaution moves no money (unpriced ATP_ENTERPRISE)' {
+        # 050's BF-102 narration rule verbatim: the sentence is derived from the amount ACTUALLY netted,
+        # never from the branch alone. An unpriced MDO row nets nothing, and narrating a
+        # precaution that moved no money is the same class of false statement the precaution
+        # itself exists to avoid.
+        $originalMdo = $script:minimalSkuData.MonthlyPrices['ATP_ENTERPRISE']
+        try {
+            $script:minimalSkuData.MonthlyPrices['ATP_ENTERPRISE'] = 0
+            $ctx = New-B135Ctx
+            $mdoTenant = New-TestTenantContext; $mdoTenant.MdoCoverageChecked = $false
+            $rec = @(@(Invoke-Scenarios -Scenarios @($script:b135s080) -Context $ctx -TenantContext $mdoTenant) |
+                Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'precaution'
+        } finally {
+            $script:minimalSkuData.MonthlyPrices['ATP_ENTERPRISE'] = $originalMdo
+        }
+    }
+    It 'nets nothing when the suite bundles MDO but the plan is DISABLED for this user (cubic PR #181 P2)' {
+        # The suite's raw row carries ATP_ENTERPRISE, but the admin disabled that service plan
+        # for this user -- they hold no MDO, lose no MDO by moving to F3, and netting its
+        # replacement would understate the saving by the MDO P1 price. This is 050's BF-120
+        # rule ("a disabled service plan is never re-admitted") landing on the precaution's
+        # held leg: the entitlement question is answered by the DISABLED-AWARE EffectiveSkuSet,
+        # never by the raw suiteIncludes row.
+        (@($script:minimalSkuData.SuiteIncludes['SPE_E3']) -contains 'ATP_ENTERPRISE') |
+            Should -BeTrue -Because 'non-vacuity: the raw row must carry the plan for the disabled state to differ from it'
+        $ctx = New-B135Ctx -DisabledPlans @('ATP_ENTERPRISE')
+        $ctx.EffectiveSkuSet.Contains('ATP_ENTERPRISE') |
+            Should -BeFalse -Because 'non-vacuity: the fixture must really model the disabled plan'
+
+        $baseTenant = New-TestTenantContext
+        $baseRec = @(@(Invoke-Scenarios -Scenarios @($script:b135s080) -Context $ctx -TenantContext $baseTenant) |
+            Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+        $baseRec | Should -Not -BeNullOrEmpty
+
+        $mdoTenant = New-TestTenantContext; $mdoTenant.MdoCoverageChecked = $false
+        $mdoRec = @(@(Invoke-Scenarios -Scenarios @($script:b135s080) -Context $ctx -TenantContext $mdoTenant) |
+            Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+        $mdoRec | Should -Not -BeNullOrEmpty
+        $mdoRec.Savings | Should -Be $baseRec.Savings -Because 'a disabled plan grants nothing, so its replacement must not be netted'
+        $mdoRec.Text | Should -Not -Match 'precaution' -Because 'no money moved, so no sentence may claim any did'
+    }
+
+    It 'reads the held assignment disabled-aware entitlement first and falls back to the canonical row only when the held spelling has no row' {
+        # PR #153 rule (d): spellings sharing a canonical base do NOT share its capabilities
+        # (M365EDU_A3_* alias to SPE_E3 while carrying AAD_PREMIUM WITHOUT ATP_ENTERPRISE), so a
+        # canonical-FIRST read would net a replacement cost for an entitlement the held edition
+        # never carried. Unfalsifiable against the live catalogue on its own -- every premium
+        # spelling that has a row agrees with its canonical on ATP_ENTERPRISE -- so inject the
+        # disagreement, the same way PR #164's own-row-wins pin does.
+        $ownRowSku    = 'Microsoft_365_E3_Fixture_Own_Row_No_Mdo'
+        $aliasOnlySku = 'Microsoft_365_E3_Fixture_Alias_Only'
+        (@($script:minimalSkuData.SuiteIncludes['SPE_E3']) -contains 'ATP_ENTERPRISE') |
+            Should -BeTrue -Because 'non-vacuity: the canonical the two fixtures alias to must carry MDO'
+
+        $aliases = @{}
+        foreach ($k in $script:minimalSkuData.PlanCapabilityAliases.Keys) { $aliases[$k] = $script:minimalSkuData.PlanCapabilityAliases[$k] }
+        $aliases[$ownRowSku]    = 'SPE_E3'
+        $aliases[$aliasOnlySku] = 'SPE_E3'
+        $si = @{}
+        foreach ($k in $script:minimalSkuData.SuiteIncludes.Keys) { $si[$k] = $script:minimalSkuData.SuiteIncludes[$k] }
+        $si[$ownRowSku] = @('EXCHANGE_S_ENTERPRISE', 'TEAMS1', 'AAD_PREMIUM')   # own row, deliberately NO MDO
+        # $aliasOnlySku deliberately gets NO row at all -- that is the fallback case.
+        $clone = @{}
+        foreach ($k in $script:minimalSkuData.Keys) { $clone[$k] = $script:minimalSkuData[$k] }
+        $clone['PlanCapabilityAliases'] = $aliases
+        $clone['SuiteIncludes']         = $si
+
+        # Both fixtures need a price to reach the standard path with a positive delta; the
+        # SPE_E3 price is reused so the two arms differ ONLY in which row the code reads.
+        $e3Price = Get-SkuMonthlyPrice 'SPE_E3'
+        $mdo     = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
+        $e3Price | Should -BeGreaterThan 0
+        $mdo     | Should -BeGreaterThan 0
+        try {
+            $script:minimalSkuData.MonthlyPrices[$ownRowSku]    = $e3Price
+            $script:minimalSkuData.MonthlyPrices[$aliasOnlySku] = $e3Price
+
+            $mdoTenant = New-TestTenantContext; $mdoTenant.SkuData = $clone; $mdoTenant.MdoCoverageChecked = $false
+
+            $ownRec = @(@(Invoke-Scenarios -Scenarios @($script:b135s080) -Context (New-B135Ctx -SkuList @($ownRowSku) -SkuData $clone) -TenantContext $mdoTenant) |
+                Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+            $ownRec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the own-row fixture must reach the standard F3 path'
+            $ownRec.Text | Should -Not -Match 'precaution' -Because 'the held edition own row says it bundles no MDO -- the canonical must not overrule it'
+
+            $aliasRec = @(@(Invoke-Scenarios -Scenarios @($script:b135s080) -Context (New-B135Ctx -SkuList @($aliasOnlySku) -SkuData $clone) -TenantContext $mdoTenant) |
+                Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+            $aliasRec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the alias-only fixture must reach the standard F3 path'
+            $aliasRec.Text | Should -Match 'netted out as a precaution rather than on confirmed coverage' `
+                -Because 'with no own row, an unknown bundle must fall back to the canonical family rather than read as "bundles nothing"'
+            $aliasRec.Savings | Should -Be ([math]::Round($ownRec.Savings - ($mdo * 12), 2)) `
+                -Because 'the two arms are priced identically, so the whole difference is the one netted leg'
+        } finally {
+            $script:minimalSkuData.MonthlyPrices.Remove($ownRowSku)
+            $script:minimalSkuData.MonthlyPrices.Remove($aliasOnlySku)
+        }
+    }
+}
+
+# ============================================================
+# BF-135 (downstream) -- the new suiteIncludes rows actually reach the scenarios that read
+# entitlement tokens. The catalogue half of this fix and the Build-UserContext half are pinned
+# elsewhere (Helpers.Tests.ps1's drift guard, UserContext.Tests.ps1's expansion block); what is
+# pinned HERE is the consequence, on the three consumers whose answers the missing rows changed.
+#
+# Before the rows existed, a holder of one of these spellings arrived at every scenario with an
+# EffectiveSkuSet of exactly {their own partnumber}. Measured on the priced spelling below,
+# every figure re-derived from the live price list rather than quoted:
+#   110-ComplianceGaps  booked PIM (Entra ID P2) + risk-based CA (Entra ID P2) + MDO P1 as
+#                       compliance cost against a suite that bundles all three.
+#   150-CloudPcUtilization read its Intune and Entra ID P1 prerequisites as MISSING and raised
+#                       a High-confidence Tier-3 licensing-compliance finding saying so.
+#   070-DuplicateDetection could not see the suite at all (its candidate list is
+#                       "held SKUs that have a suiteIncludes row"), so a redundant standalone
+#                       MDO P1 held next to it was never flagged.
+#
+# Each pin below is paired with a COUNTERFACTUAL run of the identical fixture against a cloned
+# catalogue with that one row removed -- the exact pre-fix shape -- so the assertion cannot pass
+# for an unrelated reason, plus a real-catalogue control where the finding is GENUINE and must
+# still fire. The clone copies only the sub-hashtable it edits; the shared fixture is never
+# mutated, and one test asserts that directly.
+# ============================================================
+Describe 'BF-135 (downstream) -- the new suiteIncludes rows reach 110, 150 and 070' {
+    BeforeAll {
+        $script:b135d110 = $script:allScenarios | Where-Object { $_.Tag -eq 'COMPLIANCE_GAP' }
+        $script:b135d150 = $script:allScenarios | Where-Object { $_.Tag -eq 'CLOUD_PC' }
+        $script:b135d070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+
+        # The spelling chosen for all three consumers: the only PRICED member of the BF-135
+        # population that carries the full premium entitlement set (Entra ID P2, MDO P1,
+        # Intune), so every consequence below is real money on a real seat. Verified rather
+        # than assumed -- three other filled spellings are priced too (both no-Teams E1s at
+        # 5.88, the EEA no-Teams F1 at 2.27), but an E1 bundle carries none of these tokens,
+        # so 110 and 150 answer the same for its holders with or without the row.
+        # It is a no-Teams AND a without-Audio-Conferencing edition, which is precisely why
+        # the fix had to be a per-spelling row: a runtime hop to SPE_E5's row would have
+        # handed it TEAMS1 and MCOMEETADV it does not have.
+        $script:b135dSku = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
+        $script:b135dCpc = 'CPC_E_2C8GB128GB'
+
+        # Mirrors UserContext.psm1:588-596 exactly: seed the held partnumber, then expand ONLY
+        # from its own suiteIncludes row. Deriving the set this way rather than hand-typing
+        # tokens is what makes these tests fail when the row goes away -- a hand-seeded
+        # EffectiveSkuSet.Add('ATP_ENTERPRISE') would pass with the catalogue gap wide open.
+        function script:New-B135dCtx {
+            param([string[]]$SkuList, [hashtable]$SuiteIncludes)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $SkuList
+            $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            foreach ($sku in $SkuList) {
+                [void]$ctx.EffectiveSkuSet.Add($sku)
+                if ($SuiteIncludes.ContainsKey($sku)) {
+                    foreach ($inc in $SuiteIncludes[$sku]) { [void]$ctx.EffectiveSkuSet.Add($inc) }
+                }
+            }
+            return $ctx
+        }
+
+        # A clone of the live SuiteIncludes with ONE row removed -- the counterfactual catalogue.
+        # Every other row is shared by reference and never written to.
+        function script:New-B135dRowlessSuiteIncludes {
+            param([string]$Drop = $script:b135dSku)
+            $si = @{}
+            foreach ($k in $script:minimalSkuData.SuiteIncludes.Keys) {
+                if ($k -eq $Drop) { continue }
+                $si[$k] = $script:minimalSkuData.SuiteIncludes[$k]
+            }
+            return $si
+        }
+
+        # 070 reads the catalogue off the TENANT rather than off the context, so its
+        # counterfactual needs a cloned SkuData carrying the row-less SuiteIncludes.
+        function script:New-B135dRowlessTenant {
+            $clone = @{}
+            foreach ($k in $script:minimalSkuData.Keys) { $clone[$k] = $script:minimalSkuData[$k] }
+            $clone['SuiteIncludes'] = New-B135dRowlessSuiteIncludes
+            $tenant = New-TestTenantContext
+            $tenant.SkuData = $clone
+            return $tenant
+        }
+
+        # The compliance scope every 110 fixture below shares: in scope of a Conditional Access
+        # policy, a risk-based one, a PIM role assignment, and a non-built-in MDO policy. The
+        # SCOPE is identical across the real-row, counterfactual and control runs; only the
+        # entitlement set differs, so the entitlement is provably what decides the outcome.
+        function script:Set-B135dComplianceScope {
+            param([UserContext]$Ctx)
+            $Ctx.CaPolicies            = 'Require MFA for all users'
+            $Ctx.MatchedScopedRiskPolicy = $true
+            $Ctx.RiskPolicies          = 'Block high sign-in risk'
+            $Ctx.PimEligibleRoles      = 'Global Reader'
+            $Ctx.MdoCoverageNonBuiltIn = $true
+            $Ctx.MdoPolicyCoverage     = 'DomainScope:contoso.com'
+            $Ctx.MdoSharedDomainOk     = $true
+            return $Ctx
+        }
+    }
+
+    It 'DATA PIN: the row carries the four tokens these consumers read, and the clone really removes it' {
+        # Non-vacuity for everything below, in both directions. If the row were empty or the
+        # clone still carried it, the counterfactual runs would silently be testing the same
+        # thing twice and every "the fix works" assertion would be unfalsifiable.
+        $si = $script:minimalSkuData.SuiteIncludes
+        $si.ContainsKey($script:b135dSku) | Should -BeTrue -Because 'BF-135 filled this row in'
+        foreach ($tok in @('AAD_PREMIUM', 'AAD_PREMIUM_P2', 'ATP_ENTERPRISE', 'INTUNE_A')) {
+            @($si[$script:b135dSku]) | Should -Contain $tok -Because "$tok is what 110 and 150 read"
+        }
+        $rowless = New-B135dRowlessSuiteIncludes
+        $rowless.ContainsKey($script:b135dSku) | Should -BeFalse -Because 'the counterfactual must genuinely lack the row'
+        $rowless.ContainsKey('SPE_E5')         | Should -BeTrue  -Because 'and must lack ONLY that row'
+        # Shared-fixture integrity: building the clone must not have touched the real catalogue.
+        $script:minimalSkuData.SuiteIncludes.ContainsKey($script:b135dSku) | Should -BeTrue
+    }
+
+    Context '110-ComplianceGaps -- compliance cost for entitlements the suite already bundles' {
+        It 'The holder is in CA, risk-CA, PIM and MDO scope and now fires NO compliance gap at all' {
+            # ScenarioEngine SWALLOWS an exception thrown inside an Evaluate block, so a fixture
+            # that crashes the scenario reads exactly like a scenario that chose to stay silent.
+            # The ERROR-log oracle is what separates the two (PR #162 -- that log line exists for
+            # this purpose); every "nothing fires" assertion in this block carries it.
+            Mock Write-Log { } -ModuleName ScenarioEngine
+            $ctx = Set-B135dComplianceScope (New-B135dCtx -SkuList @($script:b135dSku) -SuiteIncludes $script:minimalSkuData.SuiteIncludes)
+            $results = @(Invoke-Scenarios -Scenarios @($script:b135d110) -Context $ctx -TenantContext (New-TestTenantContext))
+            Should -Invoke Write-Log -ModuleName ScenarioEngine -Times 0 -ParameterFilter { $Level -eq 'ERROR' }
+            # Named rather than counted so a future sixth tag cannot slip through unnoticed.
+            @($results | Where-Object { $_.Tag -in @('PIM_COMPLIANCE', 'RISK_CA_COMPLIANCE', 'CA_COMPLIANCE', 'MDO_COMPLIANCE', 'CA_MDO_COMBINED') }).Count |
+                Should -Be 0 -Because 'this edition bundles Entra ID P2 (covering PIM, Identity Protection and Conditional Access) and MDO P1'
+            (@($results | ForEach-Object { [decimal]$_.ComplianceCost }) | Measure-Object -Sum).Sum |
+                Should -Be 0 -Because 'no entitlement is missing, so no purchase may be priced'
+        }
+
+        It 'COUNTERFACTUAL: with the row removed the identical fixture books P2 twice and MDO P1 once' {
+            # The pre-fix shape, and the size of what it cost: Entra ID P2 priced against a suite
+            # that bundles it, twice over (the PIM leg and the Identity Protection leg are
+            # deliberately independent -- see 110:63-67), plus MDO P1.
+            $ctx = Set-B135dComplianceScope (New-B135dCtx -SkuList @($script:b135dSku) -SuiteIncludes (New-B135dRowlessSuiteIncludes))
+            $results = @(Invoke-Scenarios -Scenarios @($script:b135d110) -Context $ctx -TenantContext (New-TestTenantContext))
+            @($results | ForEach-Object { $_.Tag } | Sort-Object) -join ',' |
+                Should -Be 'MDO_COMPLIANCE,PIM_COMPLIANCE,RISK_CA_COMPLIANCE'
+            $p2Annual  = [math]::Round((Get-SkuMonthlyPrice 'AAD_PREMIUM_P2') * 12, 2)
+            $mdoAnnual = [math]::Round((Get-SkuMonthlyPrice 'ATP_ENTERPRISE') * 12, 2)
+            $p2Annual  | Should -BeGreaterThan 0 -Because 'non-vacuity: a zero price would make the sum below meaningless'
+            $mdoAnnual | Should -BeGreaterThan 0
+            (@($results | ForEach-Object { [decimal]$_.ComplianceCost }) | Measure-Object -Sum).Sum |
+                Should -Be ([decimal]([math]::Round(($p2Annual * 2) + $mdoAnnual, 2)))
+        }
+
+        It 'CONTROL: an E1 holder in the same scope still fires -- the suppression is entitlement-driven, not blanket' {
+            # STANDARDPACK bundles neither Entra ID P1 nor MDO P1 (pinned below rather than
+            # assumed), so the gap is genuine and 110 must keep reporting it. Without this the
+            # test above would pass just as well if the whole scenario had been switched off.
+            $si = $script:minimalSkuData.SuiteIncludes
+            @($si['STANDARDPACK']) | Should -Not -Contain 'AAD_PREMIUM'
+            @($si['STANDARDPACK']) | Should -Not -Contain 'ATP_ENTERPRISE'
+            $ctx = New-B135dCtx -SkuList @('STANDARDPACK') -SuiteIncludes $si
+            $ctx.CaPolicies            = 'Require MFA for all users'
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoPolicyCoverage     = 'DomainScope:contoso.com'
+            $ctx.MdoSharedDomainOk     = $true
+            $results = @(Invoke-Scenarios -Scenarios @($script:b135d110) -Context $ctx -TenantContext (New-TestTenantContext))
+            $combined = @($results | Where-Object { $_.Tag -eq 'CA_MDO_COMBINED' })
+            $combined.Count | Should -Be 1
+            $combined[0].ComplianceCost | Should -BeGreaterThan 0
+        }
+    }
+
+    Context '150-CloudPcUtilization -- Cloud PC Enterprise prerequisites read as missing' {
+        It 'The holder plus a Cloud PC Enterprise SKU raises no prerequisite finding' {
+            Mock Write-Log { } -ModuleName ScenarioEngine
+            $ctx = New-B135dCtx -SkuList @($script:b135dSku, $script:b135dCpc) -SuiteIncludes $script:minimalSkuData.SuiteIncludes
+            $results = @(Invoke-Scenarios -Scenarios @($script:b135d150) -Context $ctx -TenantContext (New-TestTenantContext))
+            Should -Invoke Write-Log -ModuleName ScenarioEngine -Times 0 -ParameterFilter { $Level -eq 'ERROR' }
+            @($results | Where-Object { $_.Tag -eq 'CPC_PREREQUISITE' }).Count |
+                Should -Be 0 -Because 'the suite supplies Intune, Entra ID P1 and (via the alias hop) Windows Enterprise'
+            @($results | Where-Object { $_.Text -match 'prerequisite' }).Count |
+                Should -Be 0 -Because 'no assessment may tell this holder a prerequisite licence is absent'
+        }
+
+        It 'COUNTERFACTUAL: with the row removed the same holder is told Intune and Entra ID P1 are missing' {
+            # And NOT Windows 10/11 Enterprise -- that leg is a SKU-NAME test resolved through
+            # PlanCapabilityAliases (Test-SkuEntitlesWindowsEnterprise), which already answered
+            # correctly for this spelling. Pinning its absence is what identifies the two legs
+            # the catalogue row actually fixed, rather than crediting the row with all three.
+            $ctx = New-B135dCtx -SkuList @($script:b135dSku, $script:b135dCpc) -SuiteIncludes (New-B135dRowlessSuiteIncludes)
+            $results = @(Invoke-Scenarios -Scenarios @($script:b135d150) -Context $ctx -TenantContext (New-TestTenantContext))
+            $prereq = @($results | Where-Object { $_.Tag -eq 'CPC_PREREQUISITE' })
+            $prereq.Count | Should -Be 1
+            $prereq[0].Confidence | Should -Be 'High' -Because 'the pre-fix card asserted this as established fact'
+            $prereq[0].Text | Should -Match ([regex]::Escape('Microsoft Intune'))
+            $prereq[0].Text | Should -Match ([regex]::Escape('Entra ID P1'))
+            $prereq[0].Text | Should -Not -Match ([regex]::Escape('Windows 10/11 Enterprise')) `
+                -Because 'the Windows leg resolves through the alias hop and was never part of this defect'
+        }
+    }
+
+    Context '070-DuplicateDetection -- the suite was invisible as a coverage source' {
+        It 'A standalone MDO P1 held next to this suite is now flagged as redundant' {
+            # NEW coverage, and intended: 070 builds its candidate list from held SKUs that HAVE
+            # a suiteIncludes row, so before BF-135 this suite could not cover anything.
+            $ctx = New-B135dCtx -SkuList @($script:b135dSku, 'ATP_ENTERPRISE') -SuiteIncludes $script:minimalSkuData.SuiteIncludes
+            $results = @(Invoke-Scenarios -Scenarios @($script:b135d070) -Context $ctx -TenantContext (New-TestTenantContext))
+            $dup = @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })
+            $dup.Count | Should -Be 1
+            ([string[]]$dup[0].Metadata['FlaggedSkus']) | Should -Contain 'ATP_ENTERPRISE'
+            $dup[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'ATP_ENTERPRISE') * 12, 2))
+            $dup[0].Text | Should -Match ([regex]::Escape('without Audio Conferencing')) `
+                -Because 'the card must name the suite that covers the standalone, in its own held spelling'
+            @($results | Where-Object { $_.Tag -eq 'DUPLICATE_NOTE' }).Count |
+                Should -Be 0 -Because 'the E3 packaging-rollout caveat belongs to E3 holders only'
+        }
+
+        It 'COUNTERFACTUAL: with the row removed the redundant standalone is not flagged at all' {
+            Mock Write-Log { } -ModuleName ScenarioEngine
+            $rowlessTenant = New-B135dRowlessTenant
+            $ctx = New-B135dCtx -SkuList @($script:b135dSku, 'ATP_ENTERPRISE') -SuiteIncludes (New-B135dRowlessSuiteIncludes)
+            $results = @(Invoke-Scenarios -Scenarios @($script:b135d070) -Context $ctx -TenantContext $rowlessTenant)
+            @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }).Count |
+                Should -Be 0 -Because 'a suite with no row is not a coverage candidate -- the missed finding this fix restores'
+            # LIVENESS on the SAME row-less catalogue: 070 itself is working fine there, it simply
+            # has no coverage source to work from. Without this the assertion above would read as
+            # a clean pass if the scenario were switched off entirely.
+            $live = New-B135dCtx -SkuList @('SPE_E3', 'ATP_ENTERPRISE') -SuiteIncludes (New-B135dRowlessSuiteIncludes)
+            @(@(Invoke-Scenarios -Scenarios @($script:b135d070) -Context $live -TenantContext $rowlessTenant) |
+                Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }).Count |
+                Should -Be 1 -Because 'the only row this catalogue is missing is the one under test'
+            Should -Invoke Write-Log -ModuleName ScenarioEngine -Times 0 -ParameterFilter { $Level -eq 'ERROR' }
         }
     }
 }

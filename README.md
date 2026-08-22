@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 27 Pester test files, 4,631 tests
+tests/                                   # 27 Pester test files, 4,667 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,29 +443,30 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.139** -- latest change below; the full history (145 entries) is in
+Current: **v0.9.140** -- latest change below; the full history (146 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.139 -- No-activity right-sizing never books a retained Cloud PC; background-sync reads sign-in evidence
+### v0.9.140 -- Variant license spellings carry their real bundled plans; Frontline downgrade nets MDO as a precaution on unverified runs
 
-- The no-activity right-size figures (the E3 and Office 365 E1 suggestions for a signed-in
-  user with zero workload activity) no longer count a held Cloud PC license's own price as
-  suite waste: the same card that says the E3 target "meets Cloud PC prerequisites" was
-  booking the Cloud PC as removed. The Cloud PC subtotal is now excluded from both deltas and
-  the card names the retained Cloud PC license(s) and the excluded monthly cost. On a stack
-  whose only paid licenses are Cloud PCs, the card no longer claims the license "includes
-  Windows 365 Enterprise prerequisites" (those come from a suite the account does not hold).
-- The background-sync finding (OneDrive syncing in the background with zero interactive
-  activity, previously always a full-cost reclaim) now reads the evidence that contradicts an
-  abandoned-device reading: a seat holding a Cloud PC license is handed to the Cloud PC
-  utilization checks instead (which previously could never assess these seats), and a seat
-  with an Entra sign-in inside the last 30 days gets a review-only card that claims no saving.
-  A Cloud PC seen only through the usage report (grace period, license already removed) is
-  deliberately NOT handed off and keeps an assessment.
-- The expensive-cold-storage note no longer closes with license-removal advice on a seat whose
-  sibling assessment recommends keeping a (cheaper) license -- the mailbox/OneDrive data
-  advice stays, the license question defers to the right-size assessment on the same account.
-- **Test coverage**: 4,607 -> 4,631 Pester tests.
+- Ten variant SKU spellings (the EEA no-Teams E5 editions including the without-Audio-Conferencing
+  and with-Calling-Minutes forms, both 500-seat HUB bundles, two no-Teams Office 365 E1
+  spellings, and the EEA E3 Unattended license) previously expanded to no bundled service plans
+  at all, so their holders were assessed as if the suite included nothing: compliance-gap
+  findings priced Entra ID P2 / MDO P1 the suite already bundles, the Frontline downgrade
+  skipped its MDO netting (roughly EUR 97.68/yr overstated per affected holder), and Cloud PC
+  prerequisite checks read Intune / Entra ID P1 as missing. Each spelling now carries its own
+  bundled-plan row derived from its family (no-Teams editions carry no Teams plan;
+  without-Audio-Conferencing editions carry no Audio Conferencing plan), and a drift guard
+  fails by name if a future spelling arrives without one.
+- The EEA no-Teams Microsoft 365 F1 row was incomplete (identity plans only) -- its holders now
+  get the SharePoint Kiosk and rights-management plans the edition includes, which also revives
+  the OneDrive Kiosk 2 GB ceiling warning for them.
+- The Frontline downgrade (E3/E5 -> F3/F1) now nets the MDO P1 replacement cost as a stated
+  precaution when Defender for Office 365 policy coverage could not be evaluated this run and
+  the source suite bundles MDO -- previously the figure was overstated by the whole replacement
+  cost on such runs. When that precaution alone erases the saving, a review card says so
+  instead of the finding disappearing.
+- **Test coverage**: 4,631 -> 4,667 Pester tests.
 
 ## License
 

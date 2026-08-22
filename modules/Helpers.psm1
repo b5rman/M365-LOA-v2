@@ -2861,10 +2861,12 @@ function Test-SkuIsNoTeams {
         the absence is a catalogue data bug, not a Teams-unbundled edition. A TEAMS1 read in
         080 would therefore aim a real with-Teams holder at Microsoft_365_F3_EEA_(no_Teams)
         and OVERSTATE the saving with the wrong product -- strictly worse than the bug being
-        fixed. The name predicate does not have that failure mode, and it is the ONLY signal
-        available for the nine spellings that carry no suiteIncludes entry at all (both HUB
-        M3/M5 spellings, the EEA E5 without-Audio-Conferencing pair, Office_365_E1_(no_Teams),
-        Office_365_w/o_Teams_Bundle_E1, and the Unattended E3 spelling among them).
+        fixed. The name predicate does not have that failure mode, and until BF-135/PR 2 filled
+        their rows it was the ONLY signal available for the nine spellings that carried no
+        suiteIncludes entry at all (both HUB M3/M5 spellings, the EEA E5
+        without-Audio-Conferencing pair, Office_365_E1_(no_Teams),
+        Office_365_w/o_Teams_Bundle_E1, and the Unattended E3 spelling among them). The name
+        stays the PRIMARY signal; a row's TEAMS1 only ever corroborates true -> false.
 
         The algorithm is the one already proven in modules/TargetLicense.psm1's Test-TlNoTeams
         (strip [_ ], lowercase, match 'noteams' or 'w/oteams'; partnumber first, catalogue

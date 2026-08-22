@@ -269,9 +269,12 @@
                 # (Test-IsPremiumSuite, :75) alias-resolves -- so a spelling with no suiteIncludes
                 # row of its own reached here, produced an EMPTY list, and BOTH netting legs read
                 # false on a suite that genuinely bundles Entra P1 and MDO P1. Measured against the
-                # real catalogue: nine premium-suite spellings have no row, and one of them,
+                # pre-BF-135 catalogue: nine premium-suite spellings HAD no row, and one of them,
                 # Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing, is PRICED (53.25) --
-                # so it reaches the money. For an archive-bearing holder under 45 GB in CA + MDO
+                # so it reached the money. (BF-135/PR 2 has since given each its own row except
+                # the deliberately allowlisted M365_E5_SUITE_COMPONENTS component SKU, which
+                # this fallback still serves alongside any future rowless spelling.) For an
+                # archive-bearing holder under 45 GB in CA + MDO
                 # scope that was EUR 534.60/yr booked instead of EUR 436.92/yr: EUR 97.68/yr/user
                 # of overstatement. This is PR #153's rule (d) on the money path -- unknown
                 # capabilities must never read as "bundles nothing", which skips netting and
@@ -298,11 +301,12 @@
                 # established routes to the Review / Savings 0 arm and says why, rather than
                 # quoting a figure that silently assumes no add-on has to be replaced.
                 #
-                # No live blast radius, stated as a measurement rather than a hope: all nine
-                # premium-suite spellings with no row of their own resolve through the canonical
-                # fallback today, so nothing in the real catalogue reaches this state. It is a
-                # structural guard for the spelling that has not shipped yet, and it is pinned by
-                # a synthetic-catalogue test because the real one cannot reach it.
+                # No live blast radius, stated as a measurement rather than a hope: at the time of
+                # this fix all nine rowless premium-suite spellings resolved through the canonical
+                # fallback, and BF-135/PR 2 has since filled their own rows, so nothing in the real
+                # catalogue reaches this state. It is a structural guard for the spelling that has
+                # not shipped yet, and it is pinned by a synthetic-catalogue test because the real
+                # one cannot reach it.
                 $rescueBundleKnown = [bool]($rescueSuiteMap -and
                                             ($rescueSuiteMap.ContainsKey($userPremiumSku) -or $rescueSuiteMap.ContainsKey($rescueFamily)))
                 # BF-102 (a), MDO half: ctx.MdoCoverageNonBuiltIn is EXO-sourced and reads false
@@ -556,10 +560,105 @@
         # does NOT bundle MDO (e.g. O365_BUSINESS_PREMIUM, the String ID for Microsoft 365
         # Business Standard) from being falsely netted.
         $mdoInScope = [bool]($ctx.MdoCoverageNonBuiltIn -and $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('ATP_ENTERPRISE'))
-        $mdoAddon = (Get-ComplianceNettingAddon -AddCaLeg $false -AddMdoLeg $mdoInScope).MonthlyAddon
+        # BF-135 (BF-102's missing twin on THIS path). ctx.MdoCoverageNonBuiltIn is
+        # EXO-POLICY-sourced: when the MDO policy collection fails it reads FALSE for EVERY user
+        # in the tenant, so the measured gate above silently skips the netting and this delta is
+        # overstated by the whole MDO P1 replacement cost on every affected seat. That is a
+        # DIFFERENT signal from Test-ExoDataVerified, which answers only whether MAILBOX data
+        # loaded -- EXO can connect and the mailbox sweep populate (so the unverified-EXO zeroing
+        # at the end of this branch never fires) while the policy fetch failed. The GUARD1
+        # RESCUE branch above (:308-327) and 050's E1 arm (:474-536) already carry this
+        # precaution; the standard F3/F1 path never got it.
+        #
+        # Owner decision (Bruno, 2026-08-17; 256:501-543 is the reference): net it as a
+        # PRECAUTION and STATE THE BASIS -- do not route the card to Savings 0 on this signal
+        # alone. Default $true keeps every existing run and fixture byte-identical (020:195's
+        # back-compat gate).
+        $stdMdoChecked080 = if ($tenant -and $tenant.ContainsKey('MdoCoverageChecked')) { [bool]$tenant.MdoCoverageChecked } else { $true }
+        # The precaution needs the entitlement gate the measured leg gets for free from
+        # EffectiveSkuSet (cubic PR #167 r1 P2 on 050's identical leg): netting the MDO P1
+        # replacement answers "what does this user LOSE by moving to F3/F1", so it is owed only
+        # by a SOURCE SUITE that actually bundles ATP_ENTERPRISE. EffectiveSkuSet cannot answer
+        # it here: it is expanded only where the HELD spelling has its own suiteIncludes row
+        # (UserContext.psm1:588-596), which is BF-135's other half, and it is a union across ALL
+        # held SKUs, so a co-held standalone MDO would credit a source suite that never bundled
+        # one. The held leg therefore reads EffectiveSkuSet (which the held row feeds, minus
+        # per-user disabled plans), with the canonical family's RAW row as fallback only when
+        # the held spelling has no row -- recomputed here because the RESCUE branch always
+        # returns before this point and its variables never reach this code. Held-before-
+        # canonical is load-bearing per PR #153 rule (d): spellings sharing a canonical base do
+        # NOT share its capabilities (M365EDU_A3_* alias to SPE_E3 while carrying AAD_PREMIUM
+        # WITHOUT ATP_ENTERPRISE).
+        #
+        # An UNKNOWN bundle (neither spelling has a row) yields an empty list and therefore
+        # "does not bundle", which nets NOTHING -- 050's BF-102 precautionary-MDO convention
+        # (its "only owed by a user who HAS MDO today" rule) verbatim, and the
+        # safe direction here for the opposite reason to the $rescueBundleKnown residual above:
+        # netting SHRINKS the figure, so a suite whose components cannot be established has no
+        # established MDO to replace, and subtracting a replacement cost for an entitlement the
+        # account may never have held would UNDERSTATE the saving for every such holder on every
+        # run where the policy fetch fails.
+        $stdSuiteMap080 = if ($tenant.SkuData -and $tenant.SkuData.SuiteIncludes) { $tenant.SkuData.SuiteIncludes } else { $null }
+        $stdFamily080 = if ($stdSuiteMap080) { Resolve-SkuCanonicalBase -Sku $userPremiumSku -SkuData $tenant.SkuData } else { $userPremiumSku }
+        # cubic PR #181 P2: the held leg reads the DISABLED-AWARE EffectiveSkuSet, never the
+        # raw suiteIncludes row -- an admin-disabled ATP_ENTERPRISE service plan grants this
+        # user nothing, they lose nothing by the downgrade, and netting its replacement would
+        # understate the saving by the MDO P1 price. That keeps this leg byte-consistent with
+        # the MEASURED leg's RC5 entitlement gate above and with 050's BF-120 rule ("a
+        # disabled service plan is never re-admitted"). The RAW canonical-family row is
+        # consulted ONLY when the held spelling has no suiteIncludes row of its own -- the
+        # future-rowless-spelling fallback, where EffectiveSkuSet holds just the partnumber
+        # and no per-user disabled-plan information exists to respect.
+        $stdHeldRow080 = [bool]($stdSuiteMap080 -and $stdSuiteMap080.ContainsKey($userPremiumSku))
+        $stdSrcBundlesMdo080 = [bool](
+            ($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('ATP_ENTERPRISE')) -or
+            ((-not $stdHeldRow080) -and $stdSuiteMap080 -and $stdFamily080 -ne $userPremiumSku -and
+             $stdSuiteMap080.ContainsKey($stdFamily080) -and
+             (@($stdSuiteMap080[$stdFamily080]) -contains 'ATP_ENTERPRISE'))
+        )
+        $stdMdoPrecaution080 = ((-not $stdMdoChecked080) -and $stdSrcBundlesMdo080)
+        # Both figures are kept: the MEASURED one decides the prose that claims observed policy
+        # scope, and the difference between them is the amount the precaution actually moved.
+        $mdoAddonMeasured080 = (Get-ComplianceNettingAddon -AddCaLeg $false -AddMdoLeg $mdoInScope).MonthlyAddon
+        $mdoAddon = (Get-ComplianceNettingAddon -AddCaLeg $false -AddMdoLeg ($mdoInScope -or $stdMdoPrecaution080)).MonthlyAddon
+        # Derived from the amount ACTUALLY netted, never from the branch alone (256's rule, and
+        # 050's BF-102 narration rule -- "Derived from the amount ACTUALLY netted" -- verbatim):
+        # an unpriced ATP_ENTERPRISE row moves no money, and narrating a
+        # precaution that changed no figure is the same class of false statement. Capitalised --
+        # both dashboards split prose into bullets on (?<=[.!?])\s+(?=[A-Z0-9]).
+        $mdoPrecautionAmount080 = $mdoAddon - $mdoAddonMeasured080
+        $mdoPrecautionNote080 = if ($mdoPrecautionAmount080 -gt 0) {
+            " Defender for Office 365 policy coverage could not be evaluated this run, so the MDO P1 replacement cost ($([char]0x20AC)$($mdoPrecautionAmount080.ToString('N2'))/mo) has been netted out as a precaution rather than on confirmed coverage."
+        } else { "" }
 
         $savings = [math]::Round(($currentPrice - $targetPrice - $mdoAddon) * 12, 2)
-        if ($savings -le 0) { return $null }
+        if ($savings -le 0) {
+            # A bare `return $null` here would DELETE the finding on unmeasured data whenever the
+            # PRECAUTION is what pushed the delta non-positive -- the exact outcome the precaution
+            # exists to avoid, and the worse of the two failure modes (the reader never learns a
+            # downgrade was in range). A measured card would still be a real finding, so state it
+            # as a review instead, matching the price-guard BLOCKED card's idiom above.
+            # STRUCTURALLY UNREACHABLE on today's price list: the cheapest MDO-bundling priced
+            # premium suite this scenario can select (the no-Teams Business Premium spellings,
+            # 16.28) clears the F3 target (SPE_F1, 9.09) by far more than MDO
+            # P1 (1.73), so nothing lands in the (target, target + MDO P1] band. It is a guard for
+            # a price list that has not shipped yet, pinned by a synthetic-catalogue test for the
+            # same reason $rescueBundleKnown is (:300-305).
+            # A delta that was already non-positive WITHOUT the precaution keeps the pre-existing
+            # silence: nothing was taken away, there was never a saving to report.
+            $savingsWithoutPrecaution080 = [math]::Round(($currentPrice - $targetPrice - $mdoAddonMeasured080) * 12, 2)
+            if ($mdoPrecautionAmount080 -gt 0 -and $savingsWithoutPrecaution080 -gt 0) {
+                $rec = [Recommendation]::new()
+                $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
+                # Same producer-stamp contract as every other exit from this scenario (cubic,
+                # PR #142): downstream same-seat defers need to know WHICH suite this is about.
+                $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
+                $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. A downgrade to $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) would leave no saving once the Defender for Office 365 (MDO P1) replacement cost ($([char]0x20AC)$($mdoPrecautionAmount080.ToString('N2'))/mo) is allowed for. Defender for Office 365 policy coverage could not be evaluated this run, so that cost has been assumed as a precaution rather than confirmed. Review whether this account is genuinely in Defender for Office 365 policy scope -- if it is not, the downgrade would be worth about $([char]0x20AC)$($savingsWithoutPrecaution080.ToString('N2'))/yr."
+                $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                return $rec
+            }
+            return $null
+        }
 
         # Build notes
         $notes = [System.Collections.Generic.List[string]]::new()
@@ -622,8 +721,15 @@
         if (-not $activationsVerifiable) {
             $notes.Add("Office activations report was unavailable for this run -- the multi-device activation check could not be performed; verify the user's activation count before any change")
         }
-        if ($mdoAddon -gt 0) {
-            $notes.Add("$targetName does not include Defender for Office 365 (MDO P1) and this user appears to be in MDO scope; a standalone MDO P1 add-on ($([char]0x20AC)$($mdoAddon.ToString('N2'))/mo) has been netted out of the savings figure -- review whether the coverage is still required")
+        # BF-135: gated on the MEASURED figure, not the combined one. "This user appears to be in
+        # MDO scope" is a claim about OBSERVED policy coverage, and a precautionary netting has
+        # none behind it -- asserting one from unmeasured data is the false-confirmation class
+        # Get-MdoDependencyFinding bans. Byte-identical to the old `$mdoAddon -gt 0` whenever the
+        # precaution does not fire, because the two amounts are then equal. The precautionary
+        # netting discloses itself in $mdoPrecautionNote080 instead, so the amount is still
+        # stated exactly once either way.
+        if ($mdoAddonMeasured080 -gt 0) {
+            $notes.Add("$targetName does not include Defender for Office 365 (MDO P1) and this user appears to be in MDO scope; a standalone MDO P1 add-on ($([char]0x20AC)$($mdoAddonMeasured080.ToString('N2'))/mo) has been netted out of the savings figure -- review whether the coverage is still required")
         }
         $noteStr = if ($notes.Count -gt 0) { " Note: $($notes -join '; ')." } else { "" }
 
@@ -650,6 +756,9 @@
             # Review items (incl. unverifiable activation data) never count as confirmed savings
             $rec.Savings = if ($confidence -eq 'Review') { 0 } else { $savings }
         }
+        # BF-135: appended once, after either text branch, so the stated basis travels with the
+        # figure it changed. Empty string when the precaution moved no money.
+        $rec.Text += $mdoPrecautionNote080
         $rec.Confidence = $confidence; $rec.Tier = 2
         if ($rec.Savings -gt 0 -and -not ($exoDataVerified080 -or $holdAnswered080)) {
             $rec.Text += " Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading."

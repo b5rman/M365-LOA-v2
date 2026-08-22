@@ -404,7 +404,8 @@
             # An EXPLICIT map, deliberately -- NOT a "read TEAMS1 from the held spelling's
             # suiteIncludes, fall back to the family" computation. That shape looks more general
             # and is silently WRONG here: Office_365_E5_EEA_(no_Teams)_without_Audio_Conferencing
-            # has NO suiteIncludes entry and aliases to ENTERPRISEPREMIUM, which HAS TEAMS1 -- so
+            # HAD no suiteIncludes entry before BF-135/PR 2 (it aliases to ENTERPRISEPREMIUM,
+            # which HAS TEAMS1) -- so for any rowless spelling
             # the family fallback would classify a partnumber literally named (no_Teams) as a
             # with-Teams SKU and aim it at SPE_E5, recreating the exact defect this fixes. Because
             # that spelling is unpriced the delta guard would hide the error until a price row

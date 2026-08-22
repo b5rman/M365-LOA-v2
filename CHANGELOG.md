@@ -1,10 +1,32 @@
 # Changelog
 
-Current: **v0.9.139**
+Current: **v0.9.140**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.140 -- Variant license spellings carry their real bundled plans; Frontline downgrade nets MDO as a precaution on unverified runs
+
+- Ten variant SKU spellings (the EEA no-Teams E5 editions including the without-Audio-Conferencing
+  and with-Calling-Minutes forms, both 500-seat HUB bundles, two no-Teams Office 365 E1
+  spellings, and the EEA E3 Unattended license) previously expanded to no bundled service plans
+  at all, so their holders were assessed as if the suite included nothing: compliance-gap
+  findings priced Entra ID P2 / MDO P1 the suite already bundles, the Frontline downgrade
+  skipped its MDO netting (roughly EUR 97.68/yr overstated per affected holder), and Cloud PC
+  prerequisite checks read Intune / Entra ID P1 as missing. Each spelling now carries its own
+  bundled-plan row derived from its family (no-Teams editions carry no Teams plan;
+  without-Audio-Conferencing editions carry no Audio Conferencing plan), and a drift guard
+  fails by name if a future spelling arrives without one.
+- The EEA no-Teams Microsoft 365 F1 row was incomplete (identity plans only) -- its holders now
+  get the SharePoint Kiosk and rights-management plans the edition includes, which also revives
+  the OneDrive Kiosk 2 GB ceiling warning for them.
+- The Frontline downgrade (E3/E5 -> F3/F1) now nets the MDO P1 replacement cost as a stated
+  precaution when Defender for Office 365 policy coverage could not be evaluated this run and
+  the source suite bundles MDO -- previously the figure was overstated by the whole replacement
+  cost on such runs. When that precaution alone erases the saving, a review card says so
+  instead of the finding disappearing.
+- **Test coverage**: 4,631 -> 4,667 Pester tests.
 
 ### v0.9.139 -- No-activity right-sizing never books a retained Cloud PC; background-sync reads sign-in evidence
 
