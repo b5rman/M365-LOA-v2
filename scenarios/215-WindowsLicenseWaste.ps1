@@ -16,16 +16,10 @@
         if (Test-DisabledForRemoval $priorResults) { return $null }
         if (Test-FullCostRemovalClaimed $priorResults) { return $null }
 
-        # 185-BundleConsolidation (Priority 185, runs first) may already have proposed
-        # folding this SAME standalone WIN10_PRO_ENT_SUB/WIN10_VDA_E5 SKU into a unified
-        # M365 E3/E5 bundle (its a-la-carte O365+EMS+Windows -> M365 consolidation KEEPS
-        # the Windows entitlement); this scenario instead proposes REMOVING that same SKU
-        # outright -- mutually exclusive, both Tier 2, summed by OutputWriter without this
-        # guard. SAVINGS-AWARE, mirroring the established idiom. ContainsKey before the
-        # indexer (throws on a missing key).
-        $bundleClaimed = $priorResults.ContainsKey('BUNDLE') -and
-            (@($priorResults['BUNDLE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
-        if ($bundleClaimed) { return $null }
+        # (185-BundleConsolidation's BUNDLE claim is deferred to further down, once this
+        # scenario has resolved WHICH Windows licence it is talking about -- see BF-143 at
+        # the $winSku pick. It cannot be answered here: there is nothing yet to compare
+        # 185's stamp against.)
 
         # Task D3: centralized in Helpers.psm1's Get-WindowsStandaloneSkus (was this file's
         # own inline literal; also gained the Learn-verified WIN_ENT_E5 addition there).
@@ -91,6 +85,27 @@
         $winSku = ($ctx.SkuList | Where-Object { $_ -in $windowsStandaloneSkus } |
                    Sort-Object -Property @{Expression={ [decimal](Get-SkuMonthlyPrice $_) };Descending=$true}, @{Expression={$_}} |
                    Select-Object -First 1)
+        # BF-143: 185-BundleConsolidation (Priority 185, runs first) may already have
+        # proposed folding a standalone Windows licence into a unified M365 E3/E5 bundle
+        # (its a-la-carte O365 + EMS + Windows -> M365 consolidation KEEPS the Windows
+        # entitlement); this scenario instead proposes REMOVING one outright -- mutually
+        # exclusive advice, both Tier 2, summed by OutputWriter without this guard.
+        #
+        # SAVINGS-AWARE as it always was, and now SKU-PRECISE -- which is why it lives HERE
+        # rather than at the top of the scriptblock. 185 stamps the three licences its
+        # figure actually consumes ($stackMembers185), and its Windows leg is a one-member
+        # allow-list per branch (WIN10_PRO_ENT_SUB for the E3 trio, WIN10_VDA_E5 for the
+        # E5 one). This scenario picks the DEAREST held Windows spelling, so a seat carrying
+        # an EXTRA Windows licence beside the stack's own -- e.g. WIN10_VDA_E3 at 15.12
+        # alongside WIN10_PRO_ENT_SUB at 6.93 -- lands on a licence 185 never books, and the
+        # old tag-wide form deleted that finding entirely rather than merely un-booking it.
+        # $winSku does not exist before this line, so a guard placed earlier could only ever
+        # compare against $null (an ordering pin in the tests holds it here).
+        $bundleClaimedSkus215 = if ($priorResults.ContainsKey('BUNDLE')) {
+            @($priorResults['BUNDLE'] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+        } else { @() }
+        if ($bundleClaimedSkus215 -contains $winSku) { return $null }
         $winCost = [math]::Round((Get-SkuMonthlyPrice $winSku) * 12, 2)
         if ($winCost -le 0) { return $null }
         $rec = [Recommendation]::new()

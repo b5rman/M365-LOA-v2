@@ -54,8 +54,15 @@
         # reclaim = (whole-account cost - EXO P2) and so already absorbs the add-on's cost
         # regardless of that reclaim's own size. Rooms/equipment are NOT covered by the
         # SHARED_MAILBOX defer above (020 is shared-mailbox-only), so this is the guard
-        # that closes the room/equipment double-claim. 025 emits no Metadata.FlaggedSkus,
-        # so this must be a plain ContainsKey.
+        # that closes the room/equipment double-claim.
+        #
+        # TAG-KEYED, and it stays that way now that BF-134 has given 025 a FlaggedSkus stamp
+        # of its own. The stamp names every PRICED licence on the account because 025's figure
+        # is a whole-account aggregate, so the question worth asking here is "did 025 book
+        # money on this seat at all" -- which the savings-aware tag test answers exactly.
+        # Narrowing to a SKU-precise test would answer a strictly weaker question and would
+        # silently stop deferring for an UNPRICED add-on: absent from 025's stamp (it adds
+        # nothing to MonthlyCost) yet still swept away by the downgrade 025 recommends.
         #
         # SAVINGS-AWARE (code-review follow-up, cubic): this was blanket on the stated
         # premise that "025 has no Savings=0 variant of its own" -- BF-014's follow-up fix

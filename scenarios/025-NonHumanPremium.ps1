@@ -199,6 +199,26 @@
             $rec.Confidence = 'Review'
         }
         $rec.Tier = 2
+        # BF-134 producer stamp (batch-B class (b)), with a WIDER subject than its siblings and
+        # deliberately so: the figure this scenario books is (whole-account MonthlyCost minus
+        # Exchange Online Plan 2) x 12 -- the RC6 ord-12 semantics documented at :148-153 and
+        # the very premise 026-NonHumanAddon defers to -- so the claim consumes EVERY priced
+        # licence on the account, not just the premium suite named in the sentence. Naming
+        # only the suite would let a consumer book a second claim on a co-held add-on whose
+        # euros are already inside this figure (and whose removal this card's own disclosure
+        # sentence at :155-158 states it assumes).
+        #
+        # Unpriced SKUs are excluded: they contribute nothing to MonthlyCost, so the figure
+        # consumes nothing of theirs and claiming them would suppress a later scenario's
+        # finding for free. Same Get-SkuMonthlyPrice filter 160-RoomEquipment:93 uses.
+        #
+        # Placed AFTER the demotion block above on purpose: that path is money-PRESERVING
+        # (Confidence High -> Review, Savings untouched -- see the BF-014 note there), so it is
+        # still a claim and must still stamp. The gate is the figure itself, which covers both
+        # zero arms -- the unpriced EXO Plan 2 target and a non-positive whole-account delta.
+        if ($rec.Savings -gt 0) {
+            $rec.Metadata.FlaggedSkus = [string[]]@($ctx.SkuList | Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 })
+        }
         return $rec
     }
 }

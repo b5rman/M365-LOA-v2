@@ -60,7 +60,20 @@
             # already folded this add-on's cost into its E5-inversion delta as SUITE_INVERSION
             # -- E5_CONSOLIDATION is included for future-proofing only; it never carries
             # FlaggedSkus today, so it is a no-op here, not a blanket suppression.
-            if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'NON_HUMAN_ADDON', 'SUITE_INVERSION', 'E5_CONSOLIDATION') -Sku $sku) { continue }
+            #
+            # BF-134: NON_HUMAN_PREMIUM joins the list. 025-NonHumanPremium (Priority 25)
+            # prices a shared mailbox / room holding a premium suite at (whole-account
+            # MonthlyCost minus Exchange Online Plan 2) x 12 -- a WHOLE-ACCOUNT aggregate whose
+            # own disclosure sentence names the other priced licences it assumes are removed
+            # too. So an enabled shared mailbox holding, say, E5 plus an idle Teams Premium had
+            # the add-on booked twice: once inside 025's figure and again here. Both are
+            # Tier 2, so OutputWriter sums them and then caps at AnnualCost, wiping the
+            # Exchange Online Plan 2 remainder 025 promised to leave on the account.
+            # The existing NON_HUMAN_ADDON term does not cover this: 026-NonHumanAddon defers
+            # to 025 on exactly that whole-account premise, so on this population it emits no
+            # claim of its own. Savings-awareness lives on the producer side -- 025 stamps only
+            # when it books euros, so its Savings=0 held-room card leaves this reclaim alive.
+            if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'NON_HUMAN_ADDON', 'NON_HUMAN_PREMIUM', 'SUITE_INVERSION', 'E5_CONSOLIDATION') -Sku $sku) { continue }
 
             # Teams Premium: organizer-driven. TP also carries genuine attendee-level
             # features (AI-generated chapters, personalized timeline markers, live-

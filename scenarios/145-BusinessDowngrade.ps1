@@ -191,6 +191,14 @@
             $rec = [Recommendation]::new()
             $rec.Text = "Has $(Resolve-SkuFriendlyName $stdSku) ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) but $desktopNote.$teamsDesktopNote$bdActNote A downgrade to $(Resolve-SkuFriendlyName $basicSku) ($([char]0x20AC)$($basicPrice.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$securityForkNote$coHeldBasicNote$copilotNote145"
             $rec.Savings = $annSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
+            # BF-146 producer stamp (batch-B class (b)). This scenario prices the FIRST held
+            # Business Standard spelling ($stdSku, :56) and no other, so a later consumer
+            # asking "did 145 already claim THIS seat" needs the spelling named -- a tag-wide
+            # check would delete an unrelated Standard seat's finding on a two-seat co-hold.
+            # BOOKED PATH ONLY: the two BIZ_BASIC_REVIEW arms above (missing app-platform
+            # data, unpriced pair) return before this line and stay unstamped, because a
+            # hedge claims nothing and must not shrink 125-GuestReview's netting.
+            $rec.Metadata.FlaggedSkus = [string[]]@($stdSku)
             return $rec
         }
 

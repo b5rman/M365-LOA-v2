@@ -215,6 +215,16 @@
         $rec = [Recommendation]::new()
         $rec.Text = "Has $(Resolve-SkuFriendlyName $e5Sku) ($([char]0x20AC)$($e5Price.ToString('N2'))/mo) but $usageClaim.$voiceCtx The No-PSTN variant ($([char]0x20AC)$($noVoicePrice.ToString('N2'))/mo) may be worth considering. $savingsClaim$verifyNote"
         $rec.Savings = $bookedSavings; $rec.Confidence = $confidence; $rec.Tier = 2
+        # BF-146 producer stamp (batch-B class (b)). This scenario resolves ONE E5 spelling
+        # through the three-tier priced-target-preferred scan at :92-95 and prices only that
+        # one, so a consumer deferring to E5_VOICE must be able to match the licence actually
+        # claimed -- on a two-suite co-hold a claim about the other seat must not delete its
+        # own finding (the same reason this file's OWN frontline guard at :126-133 is
+        # SKU-precise against $e5Sku).
+        # BOOKED PATH ONLY, keyed on the figure rather than on the branch: the VoIP-proxy arm
+        # books 0 by construction since BF-085 (its verify note says the evidence cannot
+        # establish dial-in either way), so it claims nothing and stays unstamped.
+        if ($bookedSavings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]@($e5Sku) }
         return $rec
     }
 }

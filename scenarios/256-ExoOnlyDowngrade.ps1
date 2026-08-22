@@ -50,19 +50,63 @@
         # precedent; E5_VOICE (180) claims Teams-voice shelfware savings on an E5 user whose
         # Teams service plan may be disabled (so 090 never engages and its deference never
         # fires) -- all five were missing from the original design note.
-        if ($priorResults.ContainsKey('FRONTLINE') -or $priorResults.ContainsKey('FRONTLINE_RESCUE') -or
-            $priorResults.ContainsKey('FRONTLINE_BLOCKED') -or $priorResults.ContainsKey('BIZ_DOWNGRADE') -or
-            $priorResults.ContainsKey('E1_TO_BASIC') -or $priorResults.ContainsKey('E3_TO_E1') -or
+        #
+        # BF-138 lifted FIVE of these terms out of this list -- FRONTLINE, FRONTLINE_RESCUE,
+        # FRONTLINE_BLOCKED, E3_TO_E1 and E5_VOICE -- because their producers now stamp
+        # Metadata.FlaggedSkus and every one of them prices exactly ONE licence. The claimed
+        # sets are collected below beside $bundleClaimedSkus256 and tested against $userSuite
+        # once the suite pick exists; FRONTLINE_BLOCKED is DROPPED rather than made
+        # savings-aware (all nine of 080's emissions book 0 and keep the source suite, so a
+        # `Savings -gt 0` term over it could never fire -- the G+H rule that a guard must be
+        # able to fail). Everything still listed here stays PRESENCE-based deliberately:
+        # 085's two tags stamp nothing for the whole stack they price, and 130/135/145/190's
+        # legs are contradictory-advice cases rather than double-count ones.
+        if ($priorResults.ContainsKey('BIZ_DOWNGRADE') -or
+            $priorResults.ContainsKey('E1_TO_BASIC') -or
             $priorResults.ContainsKey('E3_TO_BP') -or $priorResults.ContainsKey('APPS_ARBITRAGE') -or
             $priorResults.ContainsKey('LEGACY_SERVICE') -or $priorResults.ContainsKey('FORWARDING_MAILBOX') -or
-            $priorResults.ContainsKey('SUITE_INVERSION') -or $priorResults.ContainsKey('E5_CONSOLIDATION') -or
-            $priorResults.ContainsKey('E5_VOICE')) { return $null }
+            $priorResults.ContainsKey('SUITE_INVERSION') -or $priorResults.ContainsKey('E5_CONSOLIDATION')) { return $null }
         # Savings-aware: 090 also fires TEAMS_UNBUNDLING with Savings=0 in some branches
         # (its unpriced/no-map-entry fallback) -- only defer when it carried real savings.
         if ($priorResults.ContainsKey('TEAMS_UNBUNDLING')) {
             $tuHasSavings = @($priorResults['TEAMS_UNBUNDLING'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0
             if ($tuHasSavings) { return $null }
         }
+        # BF-138: 080-FrontlinePipeline proposes an F3/F1 replacement for the SAME suite this
+        # scenario would swap for a standalone Exchange plan. SAVINGS-AWARE (a hedged 080 card
+        # retains the licence, so the alternative stands) and SKU-PRECISE against $userSuite --
+        # 080 emits at most one rec about its own first premium-suite match, which on a
+        # two-suite co-hold need not be the suite this scenario priced. Collected here with
+        # the sibling tag guards; tested below, where the pick exists.
+        #
+        # Reachability, stated rather than implied: 080 requires web/mobile or Teams-device
+        # evidence and this scenario's gate excludes every one of those signals, so against the
+        # REAL 080 these terms cannot fire today. They are kept as belt-and-braces against gate
+        # drift for the same reason the FRONTLINE_DOWNGRADE guard below is (see its note), and
+        # they are exercised with stubs.
+        $frontlineClaimedSkus256 = @()
+        foreach ($frontKey256 in @('FRONTLINE', 'FRONTLINE_RESCUE')) {
+            if ($priorResults.ContainsKey($frontKey256)) {
+                $frontlineClaimedSkus256 += @($priorResults[$frontKey256] | Where-Object { $_.Savings -gt 0 } |
+                    ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+            }
+        }
+        # BF-138/BF-146: 180-E5VoiceShelfware swaps ONE selected E5 for its No-PSTN twin.
+        # SAVINGS-AWARE matters here and is not a formality: since BF-085 its VoIP-proxy arm
+        # books 0 (the proxy cannot establish dial-in either way), so on a tenant without
+        # getPstnCalls data the blanket form was deleting this card on the strength of a
+        # hedge that leaves the E5 in place. SKU-PRECISE for the two-suite co-hold.
+        $e5VoiceClaimedSkus256 = if ($priorResults.ContainsKey('E5_VOICE')) {
+            @($priorResults['E5_VOICE'] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+        } else { @() }
+        # BF-138/BF-146: 255-E3ToE1Downgrade prices the FIRST held E3Suites spelling. A seat
+        # can hold an Office 365 E1 alongside that E3 -- this scenario would price the E1 --
+        # and a claim on the E3 says nothing about it.
+        $e3ToE1ClaimedSkus256 = if ($priorResults.ContainsKey('E3_TO_E1')) {
+            @($priorResults['E3_TO_E1'] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+        } else { @() }
         # Savings-aware defer to 250-AudioConfShelfware (Priority 250, runs first) -- added
         # 2026-07-12 (external-review money batch): both scenarios propose mutually
         # exclusive swap targets for the SAME E5 license (E5 without Audio Conferencing vs
@@ -72,10 +116,16 @@
         # false -- the same hole the E5_VOICE defer above closes) reaches both. 250's
         # informational savings-0 variant carries no euros to protect, so 256 still fires
         # alongside it (both-options) -- mirrors the TEAMS_UNBUNDLING idiom directly above.
-        if ($priorResults.ContainsKey('AUDIO_CONF_SHELFWARE')) {
-            $acHasSavings = @($priorResults['AUDIO_CONF_SHELFWARE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0
-            if ($acHasSavings) { return $null }
-        }
+        #
+        # BF-146 consumer half: 250 now stamps the ONE E5 spelling its priced-delta arm books
+        # (its own mapped-and-priced-target-preferred pick), so the savings-aware test gains
+        # SKU-precision. A seat holding two suites -- 250's Audio Conferencing swap on the E5,
+        # this scenario's standalone-Exchange swap on the E3 -- keeps both findings. Collected
+        # here beside its siblings; tested below, where $userSuite exists.
+        $audioConfClaimedSkus256 = if ($priorResults.ContainsKey('AUDIO_CONF_SHELFWARE')) {
+            @($priorResults['AUDIO_CONF_SHELFWARE'] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+        } else { @() }
         # BF-021: 081-BusinessToFrontline (Priority 81) proposes an F3/F1 replacement for the
         # SAME seat this scenario would swap to a standalone Exchange plan -- two different
         # replacement SKUs whose targets even disagree about Teams (F3 bundles it, a standalone
@@ -268,6 +318,13 @@
         # Placed here because the pick is what the claim has to be compared against -- the
         # earlier, tag-wide form deleted this card for a seat whose OTHER suite 185 claimed.
         if ($bundleClaimedSkus256 -contains $userSuite) { return $null }
+        # BF-138 / BF-146, same placement rule and same reason (see each collection block
+        # above): 080, 180, 255 and 250 each price ONE licence and stamp it, so each claim is
+        # tested against the suite THIS scenario priced rather than against the tag alone.
+        if ($frontlineClaimedSkus256 -contains $userSuite) { return $null }
+        if ($e5VoiceClaimedSkus256 -contains $userSuite) { return $null }
+        if ($e3ToE1ClaimedSkus256 -contains $userSuite) { return $null }
+        if ($audioConfClaimedSkus256 -contains $userSuite) { return $null }
         # BF-107 (cubic P2): the fail-closed fallback above can hand back a PRICED candidate
         # whose bundle composition is unestablishable -- no suiteIncludes row of its own AND
         # none via its canonical. The netting below then finds nothing to net (every

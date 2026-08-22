@@ -176,6 +176,14 @@
                         $rec.Tag = 'E1_TO_BASIC'
                         $rec.Text = "Has $e1Name ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) but tenant is under the 300-seat Business cap ($businessFamilyInfo). $bbName ($([char]0x20AC)$($bbPrice.ToString('N2'))/mo) offers identical web/mobile capabilities at a lower price. Potential savings: $([char]0x20AC)$($e1Savings.ToString('N2'))/mo ($([char]0x20AC)$($e1AnnSave.ToString('N2'))/yr)."
                         $rec.Savings = $e1AnnSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
+                        # BF-146 producer stamp (batch-B class (b)), inside the positive-delta
+                        # guard so only a booked card carries it. $e1Sku is the HELD spelling
+                        # the four-term pick at :116-140 landed on, which is what everything
+                        # here is priced from -- and this branch's own claim filters are
+                        # already per-candidate for the same reason: claims are PER SEAT, so a
+                        # dual-E1 holder's second seat must stay assessable. The unpriced-side
+                        # Review/0 card just above books nothing and stays unstamped.
+                        $rec.Metadata.FlaggedSkus = [string[]]@($e1Sku)
                         $results.Add($rec)
                     }
                 }
@@ -186,12 +194,35 @@
         $hasO365E3 = @($ctx.SkuList | Where-Object { $_ -eq "ENTERPRISEPACK" }).Count -gt 0 -and
                      -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags $dupTags -Sku 'ENTERPRISEPACK')
         # Defer to 080-FrontlinePipeline (Priority 80, runs first): a web/mobile-only
-        # ENTERPRISEPACK user is also FRONTLINE/FRONTLINE_RESCUE/FRONTLINE_BLOCKED
-        # territory (ENTERPRISEPACK is in its PremiumSuites list) -- without this
-        # suppression the same user gets two contradictory downgrade targets
-        # (F3/F1 from 080 AND E1 from here) with double-claimed savings.
-        $frontlineClaimed = $priorResults.ContainsKey('FRONTLINE') -or $priorResults.ContainsKey('FRONTLINE_RESCUE') -or
-            $priorResults.ContainsKey('FRONTLINE_BLOCKED')
+        # ENTERPRISEPACK user is also FRONTLINE/FRONTLINE_RESCUE territory (ENTERPRISEPACK
+        # is in its PremiumSuites list) -- without this suppression the same user gets two
+        # contradictory downgrade targets (F3/F1 from 080 AND E1 from here) with
+        # double-claimed savings.
+        #
+        # BF-138 -- SAVINGS-AWARE and SKU-PRECISE, the shape $teamsUnbundlingClaimedSkus
+        # above and $bundleClaimedSkus190 below already use. The old presence trio carried
+        # two separate defects:
+        #  - SKU-BLIND. 080 prices exactly ONE licence -- its first premium-suite match in
+        #    SkuList order -- and stamps that spelling. On an SPE_E5 + ENTERPRISEPACK
+        #    co-hold it claims the E5, which says nothing about the Office 365 E3 seat this
+        #    branch downgrades, and the tag-wide form deleted that finding outright.
+        #  - FRONTLINE_BLOCKED was never a claim. All nine of 080's emissions book
+        #    Savings = 0 and every one KEEPS the source suite, so it is a hedge; it drops
+        #    out of the union for free through the `Savings -gt 0` filter rather than
+        #    needing a term of its own (185:182-185 records the same reasoning), which is
+        #    why it is no longer named. Naming it savings-aware would have been a guard
+        #    that can never fire.
+        # FRONTLINE_RESCUE stays in the union for shape-consistency with 090's and 250's
+        # frontline guards, not for live cover: this branch requires no active archive and
+        # 080 emits RESCUE only when one exists, so the two cannot co-occur today.
+        $frontlineClaimedSkus190 = @()
+        foreach ($frontKey190 in @('FRONTLINE', 'FRONTLINE_RESCUE')) {
+            if ($priorResults.ContainsKey($frontKey190)) {
+                $frontlineClaimedSkus190 += @($priorResults[$frontKey190] | Where-Object { $_.Savings -gt 0 } |
+                    ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+            }
+        }
+        $frontlineClaimed = $frontlineClaimedSkus190 -contains 'ENTERPRISEPACK'
         # BF-104: 185-BundleConsolidation (Priority 185, runs first) proposes folding this
         # user's ENTERPRISEPACK + EMS + Windows E3 stack UP into a unified Microsoft 365 E3
         # bundle; this branch proposes moving the same seat DOWN to Office 365 E1. Opposite
@@ -201,12 +232,14 @@
         # STANDARDPACK and the E3->BP leg below from SPE_E3/MICROSOFT365_E3, and 185 skips
         # any holder of a unified M365 suite outright -- neither can co-occur with a BUNDLE
         # card, so a guard there would be unfalsifiable. The live window here is narrow but
-        # real: $frontlineClaimed just above already suppresses this branch whenever 080
-        # fired, so what reaches both scenarios is the shape 080 itself rejects -- chiefly a
-        # Teams-desktop user (080:113 returns on TeamsUsesDesktop, this branch tests only
-        # UsesDesktop) or a mailbox over 080's 2 GB storage guard.
+        # real: $frontlineClaimed just above suppresses this branch whenever 080 BOOKED a
+        # saving on THIS branch's ENTERPRISEPACK, so what reaches both scenarios is the shape
+        # 080 itself rejects -- chiefly a Teams-desktop user (080:113 returns on
+        # TeamsUsesDesktop, this branch tests only UsesDesktop) or a mailbox over 080's 2 GB
+        # storage guard -- plus, since BF-138 narrowed that guard, a seat whose 080 card
+        # priced a DIFFERENT co-held suite.
         #
-        # SAVINGS-AWARE, the standing idiom (215:26-28 for this exact tag).
+        # SAVINGS-AWARE, the standing idiom (215:104-108 for this exact tag).
         #
         # SKU-PRECISE (cubic PR #165): 185 stamps Metadata.FlaggedSkus naming the three
         # licences its figure consumes, and a seat holding ENTERPRISEPACK can carry an
@@ -310,6 +343,13 @@
                         $rec.Confidence = 'Review'
                     }
                     $rec.Tier = 2
+                    # BF-146 producer stamp (batch-B class (b)). This branch's subject SKU is
+                    # the fixed literal ENTERPRISEPACK its own gate at :194 tests for, so a
+                    # consumer deferring to E3_TO_E1 can tell an Office 365 E3 claim from the
+                    # Microsoft 365 E3 seat the E3_TO_BP branch below prices on the same user.
+                    # BOOKED PATH ONLY: the EXO-unverified arm directly above zeroes the figure
+                    # and keeps it in prose as a conditional, so it claims nothing.
+                    if ($rec.Savings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]@('ENTERPRISEPACK') }
                     $results.Add($rec)
                 }
             }
@@ -466,6 +506,14 @@
                     $rec.Savings = if ($bpHoldMeasured) { $e3AnnSave } else { 0 }
                     $rec.Confidence = if ($bpHoldMeasured) { 'Medium' } else { 'Review' }
                     $rec.Tier = 2
+                    # BF-146 producer stamp (batch-B class (b)). $m365E3Held is the HELD
+                    # M365-E3-family spelling the usable-preferred pick at :401-405 landed on
+                    # and priced -- never its SPE_E3 canonical base, which is a different
+                    # string for every EEA/no-Teams variant and would name a licence the user
+                    # does not hold. BOOKED PATH ONLY, keyed on the figure: the same line above
+                    # zeroes it on an unverified-EXO run, where the card explicitly says the
+                    # hold/archive state was never checked.
+                    if ($rec.Savings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]@($m365E3Held) }
                     $results.Add($rec)
                 }
             }
@@ -489,6 +537,11 @@
                 $rec.Tag = 'APPS_ARBITRAGE'
                 $rec.Text = "Holds Apps for Enterprise ($([char]0x20AC)$($entAppPrice.ToString('N2'))/mo). Tenant has spare Business-tier capacity ($businessFamilyInfo). Apps for Business ($([char]0x20AC)$($bizAppPrice.ToString('N2'))/mo) includes the same core desktop applications at a lower price, though $(Get-AppsForBusinessScaNote) Potential savings: $([char]0x20AC)$(([math]::Round($entAppPrice - $bizAppPrice, 2)).ToString('N2'))/mo ($([char]0x20AC)$($appArbSavings.ToString('N2'))/yr)."
                 $rec.Savings = $appArbSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
+                # BF-146 producer stamp (batch-B class (b)), inside the positive-delta guard.
+                # Fixed subject SKU, matching this branch's own gate at :530-531 -- and the same
+                # literal 070-DuplicateDetection's claim is already tested against there, so
+                # the two now speak the same language in both directions.
+                $rec.Metadata.FlaggedSkus = [string[]]@('OFFICESUBSCRIPTION')
                 $results.Add($rec)
             }
         }

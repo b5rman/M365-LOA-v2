@@ -70,10 +70,11 @@
             $copilotVariant = if ($hasCopilotBusiness) { "M365 Copilot (Business)" } else { "M365 Copilot" }
 
             # Identify the held Copilot SKU up front so BOTH the prerequisite gate and the
-            # 3-tier pipeline can check whether 026-NonHumanAddon (Priority 26) already claimed
-            # this seat on a shared/room/equipment account. A non-human account with Copilot but
-            # no qualifying base must NOT be told to "assign a base or reallocate" (026 already
-            # recommended removing the seat), and the pipeline must not re-book it.
+            # 3-tier pipeline can check whether an earlier non-human-account scenario already
+            # claimed this seat on a shared/room/equipment account. A non-human account with
+            # Copilot but no qualifying base must NOT be told to "assign a base or reallocate"
+            # (the earlier card already recommended removing the seat), and the pipeline must
+            # not re-book it.
             # BF-076b: priced-preferred and deterministically ordered, same idiom as the
             # Teams Premium pick below (BF-050) and 250/180/185/190. A bare first-match let
             # SkuList ORDER decide which held Copilot spelling this card prices, and the
@@ -94,7 +95,18 @@
                 Sort-Object @{ Expression = { [decimal](Get-SkuMonthlyPrice $_) } }, @{ Expression = { $_ } }) |
                 Select-Object -First 1
             if (-not $copilotSku) { $copilotSku = @($_cpCandidates | Sort-Object) | Select-Object -First 1 }
-            $copilotClaimedByNonHuman = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('NON_HUMAN_ADDON') -Sku $copilotSku
+            # BF-134: NON_HUMAN_PREMIUM joins NON_HUMAN_ADDON here. 025-NonHumanPremium
+            # (Priority 25) prices a shared mailbox / room holding a premium suite at
+            # (whole-account MonthlyCost minus Exchange Online Plan 2) x 12 -- a WHOLE-ACCOUNT
+            # aggregate that already contains every priced add-on on the seat, as its own
+            # disclosure sentence says. Both scenarios are Tier 2, so OutputWriter summed the
+            # Copilot seat twice and then capped at AnnualCost, wiping the Exchange Online
+            # Plan 2 remainder 025 promised to leave behind. The existing NON_HUMAN_ADDON term
+            # does not cover this population: 026-NonHumanAddon defers to 025 on that same
+            # whole-account premise, so it stamps nothing there. Savings-awareness comes from
+            # the producer -- 025 stamps only when it books euros, so its Savings=0 held-room
+            # card (BF-014) leaves this reclaim alive.
+            $copilotClaimedByNonHuman = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('NON_HUMAN_ADDON', 'NON_HUMAN_PREMIUM') -Sku $copilotSku
 
             # Prerequisite check: Copilot requires a SKU on Microsoft's documented qualifying-plan
             # list (data-driven via CopilotQualifyingSkus) -- NOT merely "any paid non-Copilot SKU".
@@ -129,8 +141,9 @@
                 @($ctx.SkuList | Where-Object { $copilotQualifyingSkus.Contains($_) }).Count -gt 0
             }
             if (-not $hasValidBase) {
-                # Skip the prerequisite advice when 026-NonHumanAddon already owns this seat on a
-                # non-human account -- "assign a base or reallocate" contradicts 026's removal rec.
+                # Skip the prerequisite advice when 026-NonHumanAddon or 025-NonHumanPremium
+                # already owns this seat on a non-human account -- "assign a base or reallocate"
+                # contradicts a card that recommends removing or downgrading it.
                 if (-not $copilotClaimedByNonHuman) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'COPILOT_PREREQUISITE'; $rec.Category = 'Copilot Adoption'
@@ -227,8 +240,9 @@
                 } else { "" }
 
                 if ($copilotClaimedByNonHuman) {
-                    # 026-NonHumanAddon (Priority 26) already claimed this Copilot seat on a
-                    # non-human account -- do not re-assess or re-book it here.
+                    # 026-NonHumanAddon (Priority 26) or 025-NonHumanPremium (Priority 25)
+                    # already claimed this Copilot seat on a non-human account -- do not
+                    # re-assess or re-book it here.
                 } elseif ($copilotActive) {
                     # ACTIVE - informational trail
                     # ctx field keeps the plain sorted name join (class field back-compat;
@@ -269,6 +283,16 @@
                         } elseif ($copilotMeasured) {
                             $rec.Text = "$copilotVariant $cpPriceTag assigned but zero Copilot activity AND zero M365 workload activity. User shows no readiness for AI-assisted productivity. Reallocating to a more active user may be worth considering.$cpReclaimTail"
                             $rec.Savings = if ($copilotPriced) { $copilotAnnual } else { 0 }; $rec.Confidence = if ($copilotPriced) { 'High' } else { 'Review' }; $rec.Tier = 2
+                            # BF-146 producer stamp (batch-B class (b)). $copilotSku is the ONE
+                            # Copilot seat this scenario prices (:92-96, priced-preferred
+                            # cheapest-first), so a consumer deferring to COPILOT_RECLAIM needs
+                            # the spelling rather than the tag -- a seat can hold both the
+                            # Enterprise and the Business edition.
+                            # Gated on $copilotPriced, which is exactly the condition under which
+                            # the line above books a figure: an unpriced Copilot spelling books 0
+                            # at Review and claims nothing. The onboarding-watch arm and the
+                            # unmeasured-report arm likewise book 0 and stay unstamped.
+                            if ($copilotPriced) { $rec.Metadata.FlaggedSkus = [string[]]@($copilotSku) }
                         } else {
                             $rec.Text = "$copilotVariant $cpPriceTag assigned and zero M365 workload activity, but the Copilot usage report was unavailable this run -- Copilot activity could not be measured. Verify Copilot usage before reclaiming.$cpUnmeasuredTail"
                             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
@@ -331,10 +355,15 @@
             if ($hasTeamsPremium) {
                 $_tpClaimedByShelfware = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('INACTIVE_ADDON') -Sku $matchedTeamsPremiumSku
             }
-            # Skip when 026-NonHumanAddon already claimed the Copilot seat: the "Copilot natively
-            # includes Teams Intelligent Recap" premise is void once Copilot itself is recommended
-            # for removal, so this overlap rec would contradict 026. An unused Teams Premium on the
-            # same non-human account is still surfaced by 095-Shelfware (INACTIVE_ADDON).
+            # Skip when 026-NonHumanAddon or 025-NonHumanPremium already claimed the Copilot
+            # seat: the "Copilot natively includes Teams Intelligent Recap" premise is void once
+            # Copilot itself is recommended for removal or absorbed into a whole-account
+            # downgrade, so this overlap rec would contradict that card.
+            # Where 026 made the claim, an unused Teams Premium on the same non-human account is
+            # still surfaced separately by 095-Shelfware (INACTIVE_ADDON) -- 026 claims the
+            # Copilot SKU alone. Where 025 made it (BF-134), 095 stands down too, and correctly
+            # so: 025's figure is a whole-account aggregate that already contains the Teams
+            # Premium price, and its own text names the licence as assumed removed.
             if ($hasTeamsPremium -and ($hasCopilotProd -or $hasCopilotBusiness) -and -not $copilotClaimedByNonHuman) {
                 $tpCost = Get-SkuMonthlyPrice $matchedTeamsPremiumSku
                 $tpAnnual = [math]::Round($tpCost * 12, 2)
