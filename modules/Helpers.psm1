@@ -2775,7 +2775,7 @@ function Get-WinningRecommendation {
     $winner = $null
     foreach ($rec in $recList) {
         if ($null -eq $rec) { continue }
-        if (-not $winner -or $rec.Priority -lt $winner.Priority) { $winner = $rec }
+        if ($null -eq $winner -or $rec.Priority -lt $winner.Priority) { $winner = $rec }
     }
     return $winner
 }

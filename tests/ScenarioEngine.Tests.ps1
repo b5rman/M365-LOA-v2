@@ -280,12 +280,20 @@ Describe 'Get-PrimaryCategory' {
         Get-PrimaryCategory -Results @($r1, $r2) | Should -Be 'Mailbox Storage'
     }
 
-    It 'delegates to the canonical Helpers winner and carries no Sort-Object (source pin)' {
-        $src = Get-Content "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Raw
-        $src | Should -Match 'function Get-PrimaryCategory'   # non-vacuity: the function exists
-        $fnBody = ($src -split 'function Get-PrimaryCategory', 2)[1]
-        $fnBody | Should -Match '\$winner\s*=\s*Get-WinningRecommendation'   # non-vacuity: the actual call, not just the doc comment
-        $fnBody | Should -Not -Match 'Sort-Object'            # the unstable sort is banned
+    It 'delegates to the canonical Helpers winner and carries no Sort-Object (AST-bounded source pin)' {
+        $tokens = $null; $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile(
+            "$PSScriptRoot\..\modules\ScenarioEngine.psm1", [ref]$tokens, [ref]$errors)
+        @($errors).Count | Should -Be 0
+        $fn = $ast.Find({ param($n)
+            $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $n.Name -eq 'Get-PrimaryCategory' }, $true)
+        $fn | Should -Not -BeNullOrEmpty   # non-vacuity: the function exists
+        # The actual delegation call, not just a doc-comment mention.
+        $fn.Extent.Text | Should -Match '\$winner\s*=\s*Get-WinningRecommendation'
+        # The unstable sort is banned from THIS function's extent only -- Import-Scenarios'
+        # legitimate load-time Sort-Object (and any future function) is out of scope.
+        $fn.Extent.Text | Should -Not -Match 'Sort-Object'
     }
 }
 
@@ -374,6 +382,9 @@ Describe 'DEAD-001 -- legacy string recommendations are no longer wrapped' {
         Mock -ModuleName ScenarioEngine Write-Log {}
         $ctx = [UserContext]::new()
         $ctx.UPN = 'legacy@test.local'
+        # BF-126 fixture contract: direct [UserContext]::new() fixtures set the three policy
+        # fields to '' as the orchestrator does (class default $null flips -ne '' gates).
+        $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''
         $results = Invoke-Scenarios -Scenarios @($script:legacyStringScenario) -Context $ctx -TenantContext @{}
         @($results).Count | Should -Be 0
         Should -Invoke Write-Log -ModuleName ScenarioEngine -Times 1 -ParameterFilter {
@@ -401,6 +412,8 @@ Describe 'OPT-001 -- per-user RESULT summary logs at DEBUG, not INFO' {
         Mock -ModuleName ScenarioEngine Write-Log {}
         $ctx = [UserContext]::new()
         $ctx.UPN = 'result-level@test.local'
+        # BF-126 fixture contract: see the DEAD-001 fixture above.
+        $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''
         $results = Invoke-Scenarios -Scenarios @($script:resultLevelScenario) -Context $ctx -TenantContext @{}
         @($results).Count | Should -Be 1
         Should -Invoke Write-Log -ModuleName ScenarioEngine -Times 1 -ParameterFilter {

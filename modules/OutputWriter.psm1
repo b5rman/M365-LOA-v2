@@ -6,8 +6,14 @@ using module .\Classes.psm1
 
 # Winner selection (lowest Priority, first-encountered wins ties) lives in Helpers.psm1's
 # exported Get-WinningRecommendation -- the canonical single implementation shared with
-# ScenarioEngine's Get-PrimaryCategory. It resolves through the session state exactly like
-# Get-CopilotActiveApps (PR #52): the orchestrator and every test file import Helpers first.
+# ScenarioEngine's Get-PrimaryCategory. Normally it resolves through the session state
+# exactly like Get-CopilotActiveApps (PR #52): the orchestrator and every test file import
+# Helpers first. The guard below covers a STANDALONE import of this module (ExcelWriter's
+# PR #95 idiom): conditional on purpose, and never -Force (would reset Helpers' script-scope
+# logging state) or -Global.
+if (-not (Get-Command Get-WinningRecommendation -ErrorAction SilentlyContinue)) {
+    Import-Module "$PSScriptRoot\Helpers.psm1" -DisableNameChecking
+}
 
 function Build-UserRow {
     <#
