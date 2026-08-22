@@ -1,10 +1,31 @@
 # Changelog
 
-Current: **v0.9.138**
+Current: **v0.9.139**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.139 -- No-activity right-sizing never books a retained Cloud PC; background-sync reads sign-in evidence
+
+- The no-activity right-size figures (the E3 and Office 365 E1 suggestions for a signed-in
+  user with zero workload activity) no longer count a held Cloud PC license's own price as
+  suite waste: the same card that says the E3 target "meets Cloud PC prerequisites" was
+  booking the Cloud PC as removed. The Cloud PC subtotal is now excluded from both deltas and
+  the card names the retained Cloud PC license(s) and the excluded monthly cost. On a stack
+  whose only paid licenses are Cloud PCs, the card no longer claims the license "includes
+  Windows 365 Enterprise prerequisites" (those come from a suite the account does not hold).
+- The background-sync finding (OneDrive syncing in the background with zero interactive
+  activity, previously always a full-cost reclaim) now reads the evidence that contradicts an
+  abandoned-device reading: a seat holding a Cloud PC license is handed to the Cloud PC
+  utilization checks instead (which previously could never assess these seats), and a seat
+  with an Entra sign-in inside the last 30 days gets a review-only card that claims no saving.
+  A Cloud PC seen only through the usage report (grace period, license already removed) is
+  deliberately NOT handed off and keeps an assessment.
+- The expensive-cold-storage note no longer closes with license-removal advice on a seat whose
+  sibling assessment recommends keeping a (cheaper) license -- the mailbox/OneDrive data
+  advice stays, the license question defers to the right-size assessment on the same account.
+- **Test coverage**: 4,607 -> 4,631 Pester tests.
 
 ### v0.9.138 -- Internal hardening: one winner-selection implementation, quieter per-user logging
 

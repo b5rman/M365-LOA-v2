@@ -80,6 +80,26 @@
         # gate's literal complement and the disjointness is test-pinned in both directions.
         $hasMailReads050 = [int]$ctx.EmailRead -gt 0
 
+        # BF-133: HOISTED from the "Cloud PC or recent sign-in" right-size block below, which
+        # the passive-sync branch inside the gate that follows can never reach -- that branch
+        # returns first. Same two expressions, one definition, so
+        # the abandoned-device reading and the right-size reading can never disagree about
+        # whether this seat has a Cloud PC or a recent sign-in. Both are pure ctx reads, and
+        # both guards are ordered so the [int] cast only runs on a present, non-empty value.
+        $hasCloudPc = ($ctx.HasCpcEnterprise -or ($ctx.CpcStatus -and $ctx.CpcStatus -ne ''))
+        $hasRecentSignIn = ($null -ne $ctx.DaysSinceSignIn -and $ctx.DaysSinceSignIn -ne '' -and [int]$ctx.DaysSinceSignIn -lt 30)
+
+        # The held Cloud PC partnumbers, resolved ONCE for the two consumers below: the
+        # passive-sync hand-off in the gate that follows, and the BF-132 price subtraction in
+        # the right-size block. The pattern is 150-CloudPcUtilization.ps1:44's verbatim, zero-
+        # width strip included -- 150 owns the Cloud PC's own assessment, so a partnumber the
+        # two files disagree about is a money defect either way it drifts (a seat right-sized
+        # against a licence 150 still assesses, or a seat handed to a scenario that refuses
+        # it). Exactly one copy of the literal lives in this file and a source-scan drift guard
+        # pins it equal to 150's.
+        $userCpcSkus050 = @($ctx.SkuList | ForEach-Object { $_ -replace '[\u200B\uFEFF]', '' } | Where-Object { $_ -match '^(CPC_|Windows_365_)' })
+        $hasCpcSku050 = ($userCpcSkus050.Count -gt 0)
+
         # Check for any workload activity
         if ($ctx.HasAnyActivity -or $hasHumanTeams050 -or $hasMailReads050) {
             # -- Passive OneDrive Sync detection ("Ghost in the Machine") --
@@ -98,6 +118,45 @@
                 -not $hasHumanTeams050 -and -not $hasMailReads050 -and
                 -not $ctx.UsesDesktop -and -not $ctx.UsesWeb -and -not $ctx.UsesMobile)
             if ($isPassiveSyncOnly -and $ctx.AnnualCost -gt 0 -and $ctx.ActiveUser) {
+                # BF-133 (a): a Cloud PC on this seat makes the Cloud PC the story, and
+                # 150-CloudPcUtilization is the scenario that assesses it. 150 defers on the
+                # PRESENCE of BACKGROUND_SYNC (150:31), so emitting a card here does two
+                # damaging things at once: it books the whole licence on an abandoned-device
+                # premise a provisioned Cloud PC contradicts, and it silences the only
+                # assessment of the Cloud PC itself. Returning null leaves the seat to 150.
+                #
+                # Gated on the HELD SKU, deliberately NOT on $hasCloudPc: a hand-off predicate
+                # must never be wider than the receiving scenario's accept predicate (PR #152),
+                # and 150 accepts only on a CPC_/Windows_365_ partnumber in the SkuList
+                # (150:44-45). $hasCloudPc's second disjunct, CpcStatus, comes from the Cloud PC
+                # USAGE report, which outlives the licence -- a grace-period Cloud PC reports a
+                # status with no partnumber left to hold. Handing that seat off meant 150
+                # declined it too and NOBODY assessed it. Such seats deliberately fall through
+                # to arm (b) or arm (c) below on their own sign-in recency; a genuine Enterprise
+                # Cloud PC is unaffected, since UserContext.psm1:489 derives HasCpcEnterprise
+                # from the very SkuList this reads.
+                if ($hasCpcSku050) { return $null }
+
+                # BF-133 (b): a sign-in inside the last 30 days is measured evidence that
+                # somebody is still using this account, which is the opposite of what the
+                # abandoned-device claim below asserts -- and this branch previously read no
+                # sign-in signal at all, so it booked full AnnualCost on a seat the right-size
+                # block further down would have treated as active. The sync traffic is still
+                # worth surfacing, so the card stays; only the reclaim claim goes.
+                # TIER 2, NOT 1 -- OutputWriter's D5 rule reads an exact-zero Savings on a
+                # Tier-1 rec as UNSET and falls back to the full AnnualCost, which would
+                # re-book the very figure this arm removes.
+                # Deliberately no Get-HoldDisclosure call: the helper's suffix qualifies
+                # REMOVAL advice, and this arm gives none (BF-006 added it to the arm below
+                # for exactly that reason).
+                if ($hasRecentSignIn) {
+                    $rec = [Recommendation]::new()
+                    $rec.Tag = 'BACKGROUND_SYNC'; $rec.Category = 'No Activity'
+                    $rec.Text = "User shows 0 interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $($ctx.ODSynced) file(s) in the background. The last Entra sign-in was $($ctx.DaysSinceSignIn) days ago, which contradicts the abandoned-device reading this pattern usually indicates. Review device status and whether the account is actively used -- no saving is claimed on this evidence."
+                    $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                    return $rec
+                }
+
                 # BF-006: the flat-removal branch below already calls Get-HoldDisclosure --
                 # this branch was the one removal-flavored path in this file that skipped it
                 # entirely. Suffix appended, Confidence demoted on Demote=true; Savings stays
@@ -237,10 +296,21 @@
         }
 
         # -- Cloud PC or recent sign-in: right-size instead of remove --
-        $hasCloudPc = ($ctx.HasCpcEnterprise -or ($ctx.CpcStatus -and $ctx.CpcStatus -ne ''))
-        $hasRecentSignIn = ($null -ne $ctx.DaysSinceSignIn -and $ctx.DaysSinceSignIn -ne '' -and [int]$ctx.DaysSinceSignIn -lt 30)
-
+        # BF-133: $hasCloudPc / $hasRecentSignIn are now defined once, near the top of
+        # Evaluate, so the passive-sync branch above reads the same two answers this block
+        # does. Nothing between the two points mutates the ctx fields they read.
+        # BF-151: declared BEFORE the if/else so the flat-removal branch leaves it $false --
+        # PowerShell has no block scope, but an unassigned read under Set-StrictMode throws,
+        # and the COLD_STORAGE block below reads it on every path.
+        $rightSize050Fired = $false
         if (($hasCloudPc -or $hasRecentSignIn) -and $ctx.AnnualCost -gt 0) {
+            # BF-151: set at the TOP of the block, not beside any one savings figure. EVERY
+            # card this block can emit leaves a licence on the account -- the E3 and E1 swap
+            # arms name a replacement suite, the $e1ReviewOnly "not viable" arm proposes no
+            # change at all, and the no-figure arm asks whether the CURRENT suite is
+            # justified -- so the COLD_STORAGE card below must not close with removal advice
+            # on any of them.
+            $rightSize050Fired = $true
             $activityDetail = @()
             if ($hasCloudPc) {
                 $cpcLastNote = if ($ctx.CpcDaysSinceSignIn) { "last Cloud PC connection $($ctx.CpcDaysSinceSignIn) days ago" } else { "Cloud PC provisioned" }
@@ -249,6 +319,32 @@
             if ($hasRecentSignIn) { $activityDetail += "last Entra sign-in $($ctx.DaysSinceSignIn) days ago" }
             $activityStr = $activityDetail -join '; '
 
+            # BF-132: $ctx.MonthlyCost is the sum of EVERY held SKU, so a held Cloud PC's own
+            # price sat inside both right-size deltas below -- while the same sentence tells the
+            # reader the E3 target "meets Cloud PC prerequisites", i.e. the Cloud PC STAYS.
+            # Keep-the-add-on language, remove-the-add-on money. Subtract the Cloud PC subtotal
+            # from the stack before the target price so each delta measures only the suite swap
+            # actually being proposed. Scoped to this right-size block on purpose: the
+            # flat-removal branch further down removes the WHOLE stack, Cloud PC included, so
+            # its full-AnnualCost figure is correct as it stands.
+            # $userCpcSkus050 is resolved once near the top of Evaluate (BF-133), where the
+            # passive-sync hand-off reads the same list -- see the comment there for why the
+            # pattern literal must stay a single copy kept equal to 150's.
+            $cpcMonthly050 = [decimal]0
+            foreach ($cpcSku050 in $userCpcSkus050) { $cpcMonthly050 += Get-SkuMonthlyPrice $cpcSku050 }
+            # Disclosure built from the amount ACTUALLY subtracted, never from the presence of a
+            # Cloud PC SKU (256's rule): an unpriced Cloud PC row moves no money, and narrating a
+            # "EUR 0.00/mo excluded" would be false precision. Rendered only beside the branches
+            # that quote a savings figure -- with no figure on the card there is nothing for the
+            # exclusion to refer to, which is the dangling-reference class this repo already
+            # fixed once in its callout notes.
+            $cpcRetainedNote050 = ""
+            if ($cpcMonthly050 -gt 0) {
+                $cpcNames050 = ($userCpcSkus050 | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
+                $cpcCostWord050 = if ($userCpcSkus050.Count -gt 1) { 'their combined cost' } else { 'its cost' }
+                $cpcRetainedNote050 = " Note: the account also holds $cpcNames050, which this right-size keeps in place -- $cpcCostWord050 ($([char]0x20AC)$($cpcMonthly050.ToString('N2'))/mo) is excluded from the savings figure."
+            }
+
             $rec = [Recommendation]::new()
             $e1ReviewOnly = $false
             # BF-091: both right-size targets below (M365 E3 on the Cloud PC leg, Office 365 E1
@@ -256,10 +352,11 @@
             # unbundled Teams was quoted a delta against a product that re-bundles it -- and,
             # since every no-Teams edition is cheaper, the quoted figure UNDERSTATED the saving.
             #
-            # This scenario has no held-base concept of its own: it books a WHOLE-STACK collapse
-            # ($ctx.MonthlyCost - target), never identifying which suite the user holds. So the
-            # source's Teams position is derived the same way 080-FrontlinePipeline finds its
-            # own subject -- Get-PremiumSuiteSet + Test-IsPremiumSuite, first match -- and then
+            # This scenario has no held-base concept of its own: it books a stack-level collapse
+            # ($ctx.MonthlyCost, less any retained Cloud PC per BF-132 above, minus the target),
+            # never identifying which suite the user holds. So the source's Teams position is
+            # derived the same way 080-FrontlinePipeline finds its own subject --
+            # Get-PremiumSuiteSet + Test-IsPremiumSuite, first match -- and then
             # read by the shared name-based predicate. NAME-based, not a suiteIncludes TEAMS1
             # read, for exactly the reason 080 documents: this source set is OPEN and admits
             # DEVELOPERPACK_E5, whose catalogue entry is missing TEAMS1 in error.
@@ -294,13 +391,28 @@
                 $e3Price = Get-SkuMonthlyPrice $e3TargetSku
                 # Price guard (R9): an unpriced target makes $netSave the whole stack cost.
                 # Falls to the else arm below, whose wording states no figure at all.
-                $netSave = if ($e3Price -gt 0) { [math]::Round(($ctx.MonthlyCost - $e3Price) * 12, 2) } else { [decimal]0 }
+                # BF-132: the Cloud PC subtotal comes off the stack BEFORE the target price --
+                # this leg's own sentence says the target meets the Cloud PC prerequisites, so
+                # the Cloud PC is retained and its price was never this suite swap's to claim.
+                $netSave = if ($e3Price -gt 0) { [math]::Round((($ctx.MonthlyCost - $cpcMonthly050) - $e3Price) * 12, 2) } else { [decimal]0 }
                 if ($netSave -gt 0) {
-                    $rec.Text = "No M365 workload activity detected but recent sign-in ($activityStr). Current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider $e3TargetName ($([char]0x20AC)$($e3Price.ToString('N2'))/mo, meets Cloud PC prerequisites).$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$($netSave.ToString('N2'))/yr."
+                    $rec.Text = "No M365 workload activity detected but recent sign-in ($activityStr). Current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider $e3TargetName ($([char]0x20AC)$($e3Price.ToString('N2'))/mo, meets Cloud PC prerequisites).$cpcRetainedNote050$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$($netSave.ToString('N2'))/yr."
                     $rec.Savings = $netSave
                     $rec.Metadata['NoActRightsizeSave'] = $netSave
                 } else {
-                    $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license includes Windows 365 Enterprise prerequisites -- review whether the usage pattern justifies the current suite.$storageWarning$powerPlatNote$copilotNote"
+                    # BF-132 made this arm reachable by a stack whose only paid SKUs are Cloud
+                    # PCs: with the Cloud PC subtracted, residual-minus-E3 goes non-positive and
+                    # the card falls through here. On that stack the prerequisites claim is
+                    # false -- Intune, Entra ID P1 and Windows Enterprise come from a SUITE, and
+                    # the account holds none -- so the sentence follows $noActBaseSku (the held
+                    # premium suite this block already resolved above) rather than being
+                    # asserted unconditionally. No suite means no claim about what it includes.
+                    $noSuiteSentence050 = if ($noActBaseSku) {
+                        "The current license includes Windows 365 Enterprise prerequisites -- review whether the usage pattern justifies the current suite."
+                    } else {
+                        "Review whether the usage pattern justifies the current license stack."
+                    }
+                    $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). $noSuiteSentence050$storageWarning$powerPlatNote$copilotNote"
                     $rec.Savings = 0
                     $rec.Metadata['NoActRightsizeSave'] = [decimal]0
                 }
@@ -483,7 +595,11 @@
                     # Price guard (R9): an unpriced target computes the delta against 0 and
                     # books the whole stack. Zeroing it routes to the no-figure "may warrant
                     # further review" arm below rather than quoting a fabricated saving.
-                    $netSave = if ($e1Price -gt 0) { [math]::Round(($ctx.MonthlyCost - $e1Price - $compAddon) * 12, 2) } else { [decimal]0 }
+                    # BF-132: same subtraction as the Cloud PC leg above. A Business/Standard
+                    # Cloud PC reaches THIS arm (HasCpcEnterprise is false for it), and E1 is no
+                    # more a Cloud PC replacement than E3 is -- the Cloud PC stays either way,
+                    # so its price is not part of the suite delta being proposed here.
+                    $netSave = if ($e1Price -gt 0) { [math]::Round((($ctx.MonthlyCost - $cpcMonthly050) - $e1Price - $compAddon) * 12, 2) } else { [decimal]0 }
                     # Task B3 parity review (2026-07-20): NOT consolidated onto the shared
                     # Get-HoldDisclosure helper -- this E1-downgrade sub-path ZEROES Savings
                     # on an unverified EXO connection (RC2/finding #43 twin, below), unlike
@@ -515,14 +631,17 @@
                         # requires -not $exoDataVerified050), so reusing it here needs no
                         # separate variable and stays byte-identical for the pure-verified case.
                         if ($exoDataVerified050 -or $holdAnswered050) {
-                            $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider replacing with $e1TargetName ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$([math]::Round($ctx.MonthlyCost - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
+                            # BF-132: the inline /mo figure is derived independently of $netSave,
+                            # so it carries the same Cloud PC subtraction -- otherwise one
+                            # sentence quotes two amounts that do not divide by 12.
+                            $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider replacing with $e1TargetName ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$holdUnverifiedNote$cpcRetainedNote050$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$([math]::Round(($ctx.MonthlyCost - $cpcMonthly050) - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
                             $rec.Savings = $netSave
                         } else {
                             # RC2 (finding #43 twin): hold status unconfirmed -- keep the euro
                             # figure in prose as a conditional, zero the actual Savings (matches
                             # 120-ExoRightSizing's RC2 fix for the identical EXO-not-connected gap).
                             $e1ReviewOnly = $true
-                            $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider replacing with $e1TargetName ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote If clear, would free approximately $([char]0x20AC)$([math]::Round($ctx.MonthlyCost - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
+                            $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider replacing with $e1TargetName ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$holdUnverifiedNote$cpcRetainedNote050$storageWarning$powerPlatNote$copilotNote If clear, would free approximately $([char]0x20AC)$([math]::Round(($ctx.MonthlyCost - $cpcMonthly050) - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
                             $rec.Savings = 0
                         }
                         $rec.Metadata['NoActRightsizeSave'] = $rec.Savings
@@ -634,10 +753,33 @@
                 # though it is structurally a no-op here: firing this branch already requires
                 # a >10 GB mailbox or >50 GB OneDrive, so real mailbox/OD evidence always exists.
                 $coldNoteEligible = (-not $exoDataVerified050 -and (Test-HasMailboxEvidence -Ctx $ctx))
+                # BF-151: the hedge itself is still wanted on a right-size seat -- converting a
+                # mailbox that might be on hold is the risky part, and that advice stays -- but
+                # its closing clause named the removal, which this form of the card no longer
+                # proposes. Left alone it survived the sentence it belonged to, so the rendered
+                # card read "keeps a license in place ... confirm no hold applies before
+                # removing the license". Only the named action follows the flag; the
+                # flat-removal form and the NOTE's opening (which other tests pin) are
+                # byte-identical.
+                $coldNoteAction = if ($rightSize050Fired) { 'converting the mailbox' } else { 'removing the license' }
                 $coldNoteSuffix = if ($coldNoteEligible) {
-                    " -- NOTE: Exchange Online mailbox data is not available for this account, so litigation hold status could not be verified -- confirm no hold applies before removing the license."
+                    " -- NOTE: Exchange Online mailbox data is not available for this account, so litigation hold status could not be verified -- confirm no hold applies before $coldNoteAction."
                 } else { "" }
-                $rec2.Text = "0 activity but significant data ($($coldDetails -join '; ')). Consider converting the mailbox to Shared or Inactive, migrating OneDrive content to a SharePoint Archive site, and removing the license.$coldNoteSuffix"
+                # BF-151: this card appends after whichever sibling branch fired, and on a
+                # right-size seat that sibling advises KEEPING a licence (E3, Office 365 E1,
+                # or the current suite on the blocked/no-figure arms). Closing with "and
+                # removing the license" there put two opposite instructions on one seat --
+                # the class-(c) contradictory-advice defect, not a double-count: this card
+                # books nothing either way. The DATA advice is unchanged in both forms; only
+                # the licence clause moves, and on the right-size form it defers rather than
+                # restating the sibling's target (which varies by leg, and is stated once on
+                # the card that actually owns the figure).
+                $coldLicenceAdvice = if ($rightSize050Fired) {
+                    "Consider converting the mailbox to Shared or Inactive and migrating OneDrive content to a SharePoint Archive site. The license itself is covered by this account's separate right-size assessment, which keeps a license in place."
+                } else {
+                    "Consider converting the mailbox to Shared or Inactive, migrating OneDrive content to a SharePoint Archive site, and removing the license."
+                }
+                $rec2.Text = "0 activity but significant data ($($coldDetails -join '; ')). $coldLicenceAdvice$coldNoteSuffix"
                 $rec2.Confidence = if ($coldNoteEligible) { 'Review' } else { 'High' }
             }
             # BF-033 (2026-08-14): Tier 2, not Tier 1. This card deliberately books nothing

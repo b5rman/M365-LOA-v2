@@ -5978,6 +5978,10 @@ Describe 'Scenario evaluation -- 050-NoActivity extended' {
         $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $ctx.AnnualCost = 400
+        # BF-133: stated, not inherited. The shared helper ships DaysSinceSignIn = 10, which is
+        # a RECENT sign-in and now routes to the hedged Savings=0 arm. This test is about the
+        # passive-sync predicate firing at all, so it wants the plain abandoned-device arm.
+        $ctx.DaysSinceSignIn = 60
         $tenant = New-TestTenantContext
         $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
         $sync = $results | Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' }
@@ -27663,6 +27667,10 @@ Describe 'Task C4 -- Annual-cost bullet dropped at user-total sites; per-SKU sit
             $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
             $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
             $ctx.AnnualCost = 84
+            # BF-133: the shared helper's DaysSinceSignIn = 10 now routes to the hedged arm,
+            # whose text is a different sentence entirely. This test pins the REMOVAL arm's
+            # wording, so the fixture states a non-recent sign-in.
+            $ctx.DaysSinceSignIn = 60
             $results = Invoke-Scenarios -Scenarios @($script:c4s050) -Context $ctx -TenantContext $script:c4Tenant
             $rec = $results | Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' }
             $rec | Should -Not -BeNullOrEmpty
@@ -30265,6 +30273,12 @@ Describe 'Data fix -- 050-NoActivity BACKGROUND_SYNC hold disclosure (BF-006)' {
         $ctx.EmailTotal = 0; $ctx.TeamsTotal = 0; $ctx.SPViewed = 0
         $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+        # BF-133: the shared helper ships DaysSinceSignIn = 10, which is now a recent sign-in
+        # and routes to an arm that gives NO removal advice -- so it deliberately appends no
+        # hold disclosure. The hold disclosure is exactly what this Describe pins, so its
+        # fixture has to reach the removal arm. Stated here rather than per-test: both tests
+        # below share the same requirement.
+        $ctx.DaysSinceSignIn = 60
         return $ctx
     }
 
@@ -40168,6 +40182,11 @@ Describe 'BF-073 -- mail reads are activity in the gates that assert there is no
             $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
             $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
             $ctx.AnnualCost = 400
+            # BF-133: stated so EmailRead stays the ONLY difference between this test and its
+            # non-vacuity control below. The shared helper ships DaysSinceSignIn = 10, which is
+            # a recent sign-in, and the control needs a non-recent one to reach the full-cost
+            # arm it pins -- so both fixtures state 60.
+            $ctx.DaysSinceSignIn = 60
             $results = @(Invoke-Scenarios -Scenarios @($script:d2s050) -Context $ctx -TenantContext (New-TestTenantContext))
             @($results | Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' }) | Should -BeNullOrEmpty `
                 -Because 'the branch claims the device is abandoned and books full AnnualCost at Tier 1'
@@ -40182,6 +40201,13 @@ Describe 'BF-073 -- mail reads are activity in the gates that assert there is no
             $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
             $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
             $ctx.AnnualCost = 400
+            # BF-133: the shared helper ships DaysSinceSignIn = 10, which is now a RECENT
+            # sign-in and routes the passive-sync branch to its hedged Savings=0 arm -- this
+            # control pins the full 400, so on the inherited value it would fail outright and
+            # say nothing about mail reads. 60 puts the seat on the abandoned-device arm the
+            # control is actually about; the test above states the same value, so EmailRead
+            # remains the only difference between the pair.
+            $ctx.DaysSinceSignIn = 60
             $results = @(Invoke-Scenarios -Scenarios @($script:d2s050) -Context $ctx -TenantContext (New-TestTenantContext))
             $sync = @($results | Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' })[0]
             $sync | Should -Not -BeNullOrEmpty
@@ -43113,5 +43139,510 @@ Describe 'BF-126 -- fixture contract: the shared helper sets the three policy fi
         ($ctx.CaPolicies -ne '') | Should -BeFalse
         ($ctx.RiskPolicies -ne '') | Should -BeFalse
         ($ctx.MdoPolicyCoverage -ne '') | Should -BeFalse
+    }
+}
+
+# ============================================================
+# BF-133 (2026-08-22) -- 050-NoActivity's BACKGROUND_SYNC branch read none of the Cloud PC or
+# sign-in-recency signals the file's own right-size block already computes, so a seat with a
+# live Cloud PC, or with a sign-in inside the last 30 days, was still booked as an abandoned
+# device at full AnnualCost. Fixtures are LOCAL (this file's documented trap: a helper parked
+# in another Describe's BeforeAll is invisible under -FullNameFilter).
+# ============================================================
+Describe 'BF-133 -- 050 BACKGROUND_SYNC yields to a Cloud PC and hedges on a recent sign-in' {
+    BeforeAll {
+        $script:bf133s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        # Non-vacuity, matching the sibling BF-132/BF-151 Describes: several tests below assert
+        # that NO card is produced, and a scenario that failed to load would satisfy every one
+        # of them for the wrong reason.
+        $script:bf133s050 | Should -Not -BeNullOrEmpty
+        $script:bf133Tenant = New-TestTenantContext
+
+        # The passive-sync shape: OneDrive syncing in the background and nothing else. Every
+        # counter the $isPassiveSyncOnly predicate reads is stated rather than inherited,
+        # because each one is load-bearing for reaching the branch under test.
+        function script:New-Bf133SyncCtx {
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $true
+            $ctx.ODSynced = 5; $ctx.ODViewed = 0; $ctx.ODShared = 0
+            $ctx.EmailTotal = 0; $ctx.TeamsTotal = 0; $ctx.SPViewed = 0
+            $ctx.EmailRead = 0
+            $ctx.TeamsCalls = 0; $ctx.TeamsPrivateMsg = 0; $ctx.TeamsMeetingsOrganized = 0
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.AnnualCost = 400
+            # NEITHER BF-133 signal by default -- the shared helper ships DaysSinceSignIn = 10,
+            # which IS a recent sign-in, so a fixture that wants the plain abandoned-device arm
+            # has to say so. Each test below turns on exactly the one signal it owns.
+            $ctx.DaysSinceSignIn = 60
+            return $ctx
+        }
+    }
+
+    It 'A Cloud PC Enterprise holder gets no BACKGROUND_SYNC card at all -- 150 owns the Cloud PC assessment' {
+        $ctx = New-Bf133SyncCtx
+        # The SKU is stated, not just the flag: UserContext.psm1:489 derives HasCpcEnterprise
+        # from the SkuList itself (Test-CpcEnterpriseSku over each held partnumber), so a real
+        # Enterprise Cloud PC holder ALWAYS carries a CPC_E_/CPC_LVL_ spelling here. The
+        # hand-off reads that SkuList evidence, because it is the same evidence 150 accepts on
+        # (150:44-45) -- a flag-only fixture is a shape the collector cannot produce.
+        $ctx.SkuList = @('SPE_E3', 'CPC_E_2C_4GB_128GB')
+        $ctx.HasCpcEnterprise = $true
+        $results = @(Invoke-Scenarios -Scenarios @($script:bf133s050) -Context $ctx -TenantContext $script:bf133Tenant)
+        @($results | Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' }) | Should -BeNullOrEmpty `
+            -Because '150-CloudPcUtilization defers on BACKGROUND_SYNC presence, so emitting one here suppresses the only scenario that assesses the Cloud PC'
+    }
+
+    It 'A Business Cloud PC in the SkuList hands off too -- the hand-off matches 150 accept evidence' {
+        # 150 accepts on ANY Cloud PC partnumber, Enterprise or not (150:44-45), so the
+        # hand-off has to cover the Business/Standard ladder as well or a genuine Cloud PC seat
+        # keeps the abandoned-device card AND silences 150.
+        $ctx = New-Bf133SyncCtx
+        $ctx.SkuList = @('SPE_E3', 'CPC_B_2C_4RAM_128GB')
+        $ctx.HasCpcEnterprise = $false
+        $ctx.CpcStatus = ''
+        $results = @(Invoke-Scenarios -Scenarios @($script:bf133s050) -Context $ctx -TenantContext $script:bf133Tenant)
+        @($results | Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' }) | Should -BeNullOrEmpty `
+            -Because 'neither HasCpcEnterprise nor CpcStatus is set here -- only the held SKU says Cloud PC, and that is exactly what 150 keys on'
+    }
+
+    It 'A Cloud PC seen ONLY through CpcStatus is still assessed here -- a recent sign-in hedges the card' {
+        # CpcStatus comes from the Cloud PC USAGE report, which outlives the licence: a seat in
+        # its grace period reports a status with no Cloud PC partnumber left in the SkuList.
+        # 150 declines that seat outright (150:45 returns null on an empty CPC SKU list), so
+        # handing off on CpcStatus left NOBODY assessing it. The seat stays here; its own
+        # sign-in recency decides which arm it lands on, and this one is recent.
+        $ctx = New-Bf133SyncCtx
+        $ctx.CpcStatus = 'provisioned'
+        $ctx.DaysSinceSignIn = 5
+        $rec = @(@(Invoke-Scenarios -Scenarios @($script:bf133s050) -Context $ctx -TenantContext $script:bf133Tenant) |
+            Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' })[0]
+        $rec | Should -Not -BeNullOrEmpty `
+            -Because 'a hand-off predicate wider than the receiver deletes the assessment instead of moving it'
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Tier | Should -Be 2
+        $rec.Text | Should -Match 'no saving is claimed'
+    }
+
+    It 'THE MONEY: a CpcStatus-only seat with a stale sign-in keeps the full reclaim rather than vanishing' {
+        # The same grace-period shape with no recent sign-in: the abandoned-device reading is
+        # the accurate one (the Cloud PC licence is already gone from the stack), and its euros
+        # have to appear somewhere. Before the SkuList-based hand-off this row reported nothing
+        # at all -- neither a card nor a figure.
+        $ctx = New-Bf133SyncCtx      # DaysSinceSignIn 60
+        $ctx.CpcStatus = 'provisioned'
+        $rec = @(@(Invoke-Scenarios -Scenarios @($script:bf133s050) -Context $ctx -TenantContext $script:bf133Tenant) |
+            Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 400
+        $rec.Tier | Should -Be 1
+        $rec.Text | Should -Match 'abandoned, powered-on device'
+    }
+
+    It 'A sign-in inside the last 30 days keeps the card but books nothing' {
+        $ctx = New-Bf133SyncCtx
+        $ctx.DaysSinceSignIn = 5
+        $rec = @(@(Invoke-Scenarios -Scenarios @($script:bf133s050) -Context $ctx -TenantContext $script:bf133Tenant) |
+            Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' })[0]
+        $rec | Should -Not -BeNullOrEmpty -Because 'the sync traffic is still worth reviewing -- only the reclaim claim is unsupported'
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        # Tier 2, never 1: OutputWriter's D5 rule reads an exact-zero Savings on a Tier-1 rec
+        # as UNSET and falls back to the full AnnualCost, which would re-book the very figure
+        # this fix removes.
+        $rec.Tier | Should -Be 2
+        $rec.Text | Should -Match '5 days ago'
+        $rec.Text | Should -Match 'no saving is claimed'
+    }
+
+    It 'The hedged card carries no hold disclosure -- there is no removal advice left to qualify' {
+        $ctx = New-Bf133SyncCtx
+        $ctx.DaysSinceSignIn = 5
+        $ctx.IsLitigationHold = $true
+        $rec = @(@(Invoke-Scenarios -Scenarios @($script:bf133s050) -Context $ctx -TenantContext $script:bf133Tenant) |
+            Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'litigation hold' `
+            -Because 'the full-reclaim arm appends the disclosure precisely because that arm advises removal (BF-006); this arm advises none'
+        $rec.Savings | Should -Be 0
+    }
+
+    It 'CONTROL: neither signal keeps the pre-existing full reclaim' {
+        $ctx = New-Bf133SyncCtx    # DaysSinceSignIn 60, no Cloud PC
+        $rec = @(@(Invoke-Scenarios -Scenarios @($script:bf133s050) -Context $ctx -TenantContext $script:bf133Tenant) |
+            Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 400
+        $rec.Tier | Should -Be 1
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Text | Should -Match 'abandoned, powered-on device'
+    }
+
+    It 'CONTROL: an account with no sign-in figure at all is not treated as recently seen' {
+        # The shape UserContext produces when sign-in data was never loaded for the account.
+        # Unknown must never read as recent -- that direction would silently delete a real
+        # finding rather than hedge one.
+        $ctx = New-Bf133SyncCtx
+        $ctx.SignInDataLoaded = $false
+        $ctx.LastSignIn = ''
+        $ctx.DaysSinceSignIn = ''
+        $rec = @(@(Invoke-Scenarios -Scenarios @($script:bf133s050) -Context $ctx -TenantContext $script:bf133Tenant) |
+            Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 400
+        $rec.Tier | Should -Be 1
+    }
+}
+
+# ============================================================
+# BF-132 -- 050-NoActivity's right-size deltas book the retained Cloud PC as suite waste
+# ============================================================
+Describe 'BF-132 -- 050 right-size deltas exclude the retained Cloud PC licence' {
+    BeforeAll {
+        $script:bf132s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $script:bf132Tenant = New-TestTenantContext
+        $script:bf132s050 | Should -Not -BeNullOrEmpty
+
+        # Source text for the lockstep drift guard below. Read HERE, not in the It: this file's
+        # documented trap is that $PSScriptRoot does not resolve inside a Pester It block, and a
+        # source scan that read nothing would pass while proving nothing.
+        $script:bf132Src050 = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\050-NoActivity.ps1" -Raw
+        $script:bf132Src150 = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\150-CloudPcUtilization.ps1" -Raw
+
+        # Same fixture shape BF-091's Describe uses: 050 needs a licensed, enabled, non-shared,
+        # non-room account with AnnualCost > 0, zero workload activity and no human Teams
+        # signal, plus either a Cloud PC or a recent sign-in to reach the right-size block.
+        # CaPolicies is stated explicitly -- the BF-126 fixture contract, and on top of that a
+        # non-empty value nets an Entra ID P1 add-on into the E1 figure and would hide the one
+        # subtraction these tests exist to measure.
+        function script:New-Bf132Ctx {
+            param([string[]]$Skus, [decimal]$Monthly)
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus
+            $c.MonthlyCost = $Monthly
+            $c.AnnualCost = [math]::Round($Monthly * 12, 2)
+            $c.HasAnyActivity = $false
+            $c.EmailTotal = 0; $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+            $c.EmailRead = 0
+            $c.TeamsCalls = 0; $c.TeamsPrivateMsg = 0; $c.TeamsMeetingsOrganized = 0
+            $c.DaysSinceSignIn = 5
+            $c.MailboxSizeMB = 500; $c.ArchiveStatus = 'None'; $c.HasArchiveMailbox = $false
+            $c.CaPolicies = ''
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            return $c
+        }
+
+        function script:Invoke-Bf132 {
+            param($Ctx)
+            return @(@(Invoke-Scenarios -Scenarios @($script:bf132s050) -Context $Ctx -TenantContext $script:bf132Tenant) |
+                Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+        }
+    }
+
+    It 'Cloud PC Enterprise leg: the E3 delta measures the suite swap only, not the retained Cloud PC' {
+        $suite = Get-SkuMonthlyPrice 'SPE_E5'
+        $cpc = Get-SkuMonthlyPrice 'CPC_E_2C_4GB_128GB'
+        $cpc | Should -BeGreaterThan 0 -Because 'the whole fixture is vacuous if the Cloud PC row carries no price'
+        $c = New-Bf132Ctx @('SPE_E5', 'CPC_E_2C_4GB_128GB') ($suite + $cpc)
+        $c.HasCpcEnterprise = $true
+        $rec = Invoke-Bf132 $c
+        $rec | Should -Not -BeNullOrEmpty
+        $expected = [math]::Round(($suite - (Get-SkuMonthlyPrice 'SPE_E3')) * 12, 2)
+        $rec.Savings | Should -Be $expected
+        # NoActRightsizeSave is OutputWriter's exact-figure hatch: it REPLACES the row total,
+        # so an overstated figure here is the whole reported saving for the row, not one card's
+        # contribution to a sum.
+        $rec.Metadata['NoActRightsizeSave'] | Should -Be $expected
+    }
+
+    It 'THE MONEY: the old whole-stack delta was larger by exactly the Cloud PC price' {
+        $suite = Get-SkuMonthlyPrice 'SPE_E5'
+        $cpc = Get-SkuMonthlyPrice 'CPC_E_2C_4GB_128GB'
+        $c = New-Bf132Ctx @('SPE_E5', 'CPC_E_2C_4GB_128GB') ($suite + $cpc)
+        $c.HasCpcEnterprise = $true
+        $rec = Invoke-Bf132 $c
+        $old = [math]::Round((($suite + $cpc) - (Get-SkuMonthlyPrice 'SPE_E3')) * 12, 2)
+        $new = [math]::Round(($suite - (Get-SkuMonthlyPrice 'SPE_E3')) * 12, 2)
+        $old | Should -BeGreaterThan $new -Because 'a priced Cloud PC in the stack is what the old delta swallowed'
+        ($old - $new) | Should -Be ([math]::Round($cpc * 12, 2))
+        $rec.Savings | Should -Be $new
+    }
+
+    It 'Cloud PC Enterprise leg: the card names the retained Cloud PC and states its cost is excluded' {
+        $suite = Get-SkuMonthlyPrice 'SPE_E5'
+        $cpc = Get-SkuMonthlyPrice 'CPC_E_2C_4GB_128GB'
+        $c = New-Bf132Ctx @('SPE_E5', 'CPC_E_2C_4GB_128GB') ($suite + $cpc)
+        $c.HasCpcEnterprise = $true
+        $rec = Invoke-Bf132 $c
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'CPC_E_2C_4GB_128GB'))) `
+            -Because 'the reader has to know WHICH licence the figure leaves on the account'
+        $rec.Text | Should -Match ([regex]::Escape("($([char]0x20AC)$($cpc.ToString('N2'))/mo) is excluded from the savings figure"))
+        # The card already tells the reader the target "meets Cloud PC prerequisites" -- the
+        # money must agree with that sentence, and the disclosure is what makes the pair legible.
+        $rec.Text | Should -Match 'meets Cloud PC prerequisites'
+    }
+
+    It 'E1 leg: a non-Enterprise Cloud PC is excluded from the delta and disclosed the same way' {
+        $suite = Get-SkuMonthlyPrice 'SPE_E3'
+        $cpc = Get-SkuMonthlyPrice 'CPC_B_2C_4RAM_128GB'
+        $cpc | Should -BeGreaterThan 0
+        $c = New-Bf132Ctx @('SPE_E3', 'CPC_B_2C_4RAM_128GB') ($suite + $cpc)
+        # A Business/Standard Cloud PC: HasCpcEnterprise stays false, so the seat takes the
+        # Office 365 E1 arm rather than the E3 one -- the second site with the same defect.
+        $c.CpcStatus = 'Provisioned'
+        $c.HasCpcEnterprise = $false
+        $rec = Invoke-Bf132 $c
+        $rec | Should -Not -BeNullOrEmpty
+        $e1 = Get-SkuMonthlyPrice 'STANDARDPACK'
+        $expected = [math]::Round(($suite - $e1) * 12, 2)
+        $rec.Savings | Should -Be $expected
+        $rec.Metadata['NoActRightsizeSave'] | Should -Be $expected
+        # The inline per-month figure is rendered separately from the annual one, so it has to
+        # move with it or the same sentence contradicts itself.
+        $rec.Text | Should -Match ([regex]::Escape("Potential savings: $([char]0x20AC)$(([math]::Round($suite - $e1, 2)).ToString('N2'))/mo"))
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'CPC_B_2C_4RAM_128GB')))
+        $rec.Text | Should -Match 'is excluded from the savings figure'
+    }
+
+    It 'CONTROL: a recent-sign-in user with no Cloud PC SKU is byte-identical and carries no disclosure' {
+        $suite = Get-SkuMonthlyPrice 'SPE_E3'
+        $c = New-Bf132Ctx @('SPE_E3') $suite
+        $rec = Invoke-Bf132 $c
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be ([math]::Round(($suite - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2))
+        $rec.Text | Should -Not -Match 'excluded from the savings figure'
+        $rec.Text | Should -Not -Match 'Windows 365'
+    }
+
+    It 'CONTROL: an unpriced Cloud PC row subtracts nothing and prints no disclosure' {
+        # Get-SkuMonthlyPrice answers 0.00 for a partnumber with no CSV row. Nothing was taken
+        # off the stack, so nothing may be claimed as excluded either -- a disclosure naming a
+        # EUR 0.00/mo exclusion is the false-precision class this repo bans elsewhere.
+        $suite = Get-SkuMonthlyPrice 'SPE_E5'
+        (Get-SkuMonthlyPrice 'CPC_E_NOT_A_PRICED_ROW') | Should -Be 0
+        $c = New-Bf132Ctx @('SPE_E5', 'CPC_E_NOT_A_PRICED_ROW') $suite
+        $c.HasCpcEnterprise = $true
+        $rec = Invoke-Bf132 $c
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be ([math]::Round(($suite - (Get-SkuMonthlyPrice 'SPE_E3')) * 12, 2))
+        $rec.Text | Should -Not -Match 'is excluded from the savings figure'
+    }
+
+    It 'DRIFT GUARD: 050 and 150 carry a byte-identical Cloud PC SKU pattern (source scan)' {
+        # 050 subtracts the Cloud PC from its right-size delta and stands down on the passive-sync
+        # branch, both on the strength of "this partnumber is a Cloud PC"; 150 assesses the very
+        # same licence on its own copy of that answer. A pattern one file recognises and the other
+        # does not is a money defect in whichever direction it drifts -- either 050 hands a seat to
+        # a scenario that refuses it, or 050 books a Cloud PC's price as suite waste while 150
+        # separately assesses it. Comment-only synchronisation is what PR #158/#49 replaced with a
+        # scan for exactly this class.
+        $script:bf132Src050.Length | Should -BeGreaterThan 3000 -Because 'non-vacuity: 050 must actually have been read'
+        $script:bf132Src150.Length | Should -BeGreaterThan 3000 -Because 'non-vacuity: 150 must actually have been read'
+
+        $rx = "Where-Object\s*\{\s*\`$_\s*-match\s*'(\^\(CPC_[^']*)'"
+        $m050 = [regex]::Matches($script:bf132Src050, $rx)
+        $m150 = [regex]::Matches($script:bf132Src150, $rx)
+        $m050.Count | Should -Be 1 -Because 'non-vacuity: 050 must carry exactly one copy of the pattern -- a second copy is the drift this guard exists to stop'
+        $m150.Count | Should -Be 1 -Because 'non-vacuity: 150 must carry exactly one copy of the pattern'
+
+        $p050 = $m050[0].Groups[1].Value
+        $p150 = $m150[0].Groups[1].Value
+        $p150 | Should -Be '^(CPC_|Windows_365_)' -Because 'non-vacuity anchor: the extraction must have yielded the real pattern, not an empty capture'
+        $p050 | Should -Be $p150
+    }
+
+    It 'No premium suite in the stack: the no-figure arm claims no Windows 365 prerequisites' {
+        # BF-132's subtraction makes this arm newly reachable by a stack whose only paid SKUs are
+        # Cloud PCs: residual-minus-E3 goes non-positive, so the card falls through to the wording
+        # that has no figure. That wording asserted "the current license includes Windows 365
+        # Enterprise prerequisites" -- false here, since the prerequisites (Intune, Entra ID P1,
+        # Windows Enterprise) come from a SUITE and this account holds none.
+        $cpc = Get-SkuMonthlyPrice 'CPC_E_2C_4GB_128GB'
+        $cpc | Should -BeGreaterThan 0
+        $c = New-Bf132Ctx @('CPC_E_2C_4GB_128GB') $cpc
+        $c.HasCpcEnterprise = $true
+        $c.CpcDaysSinceSignIn = 3
+        $rec = Invoke-Bf132 $c
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'Windows 365 Enterprise prerequisites' `
+            -Because 'the account holds no suite that could carry them'
+        $rec.Text | Should -Match 'justifies the current license stack' `
+            -Because 'non-vacuity: the fixture must land on the no-figure arm, not some other branch'
+        $rec.Savings | Should -Be 0
+        $rec.Metadata['NoActRightsizeSave'] | Should -Be 0
+    }
+
+    It 'CONTROL: a premium suite on the same no-figure arm keeps the prerequisites sentence' {
+        # A held E3 beside the Cloud PC nets to exactly zero after the BF-132 subtraction, so this
+        # reaches the SAME arm -- and here the claim is true, so the sentence stays. Without this
+        # control a gate that always chose the neutral wording would pass the test above.
+        $suite = Get-SkuMonthlyPrice 'SPE_E3'
+        $cpc = Get-SkuMonthlyPrice 'CPC_E_2C_4GB_128GB'
+        $c = New-Bf132Ctx @('SPE_E3', 'CPC_E_2C_4GB_128GB') ($suite + $cpc)
+        $c.HasCpcEnterprise = $true
+        $rec = Invoke-Bf132 $c
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0 -Because 'non-vacuity: the fixture must land on the no-figure arm'
+        $rec.Text | Should -Match 'Windows 365 Enterprise prerequisites'
+    }
+}
+
+# ============================================================
+# BF-151 (2026-08-22) -- 050-NoActivity's COLD_STORAGE card closes with "and removing the
+# license" on EVERY no-hold seat, including the ones whose SIBLING NO_ACTIVITY card is a
+# right-size that explicitly keeps a licence on the account: Microsoft 365 E3 on the Cloud PC
+# leg, Office 365 E1 otherwise, and the blocked "not viable" arm which keeps the current
+# suite outright. Two cards, one seat, opposite instructions -- the class-(c)
+# contradictory-advice defect, not a double-count (COLD_STORAGE books nothing either way).
+# Fixtures are LOCAL: this file's documented trap is that a helper parked in another
+# Describe's BeforeAll is invisible when Pester runs one Describe alone under
+# -FullNameFilter, which is exactly how the mutation harness exercises these.
+# ============================================================
+Describe 'BF-151 -- 050 COLD_STORAGE defers the licence question when a right-size fired' {
+    BeforeAll {
+        $script:bf151s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $script:bf151s050 | Should -Not -BeNullOrEmpty
+        $script:bf151Tenant = New-TestTenantContext
+
+        # Zero workload activity plus a mailbox over the 10 GB cold-storage bar. Sign-in
+        # recency is deliberately NOT set here: it is the single term that decides whether the
+        # right-size block or the flat-removal branch fires, so each test states its own.
+        # ExoConnected is deliberately absent from the tenant -- Test-ExoDataVerified's
+        # absent-key back-compat default reads verified, so no EXO-unverified NOTE is appended
+        # and the assertions below see the advice sentence itself rather than a hedge.
+        function script:New-Bf151Ctx {
+            $c = New-BaseUserContext
+            $c.HasAnyActivity = $false
+            $c.EmailTotal = 0; $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+            $c.EmailRead = 0
+            $c.TeamsCalls = 0; $c.TeamsPrivateMsg = 0; $c.TeamsMeetingsOrganized = 0
+            $c.MailboxSizeMB = 15000
+            $c.ArchiveStatus = 'None'; $c.HasArchiveMailbox = $false
+            $c.IsLitigationHold = $false
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            return $c
+        }
+
+        function script:Get-Bf151Recs {
+            param($Ctx)
+            $all = @(Invoke-Scenarios -Scenarios @($script:bf151s050) -Context $Ctx -TenantContext $script:bf151Tenant)
+            return @{
+                Cold  = @($all | Where-Object { $_.Tag -eq 'COLD_STORAGE' })[0]
+                NoAct = @($all | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+            }
+        }
+
+        # 15000 MB rendered the way both branches render it.
+        $script:bf151Details = "Mailbox: $([math]::Round(15000 / 1024, 1)) GB"
+    }
+
+    It 'Office 365 E1 leg: the cold-storage card drops the removal advice and points at the right-size assessment' {
+        $c = New-Bf151Ctx
+        $c.DaysSinceSignIn = 5      # inside 30 days -> the right-size block, not flat removal
+        $r = Get-Bf151Recs $c
+        # Non-vacuity: prove the sibling really is a right-size that KEEPS a licence, so the
+        # assertions below are about the contradiction and not about some other branch.
+        $r.NoAct | Should -Not -BeNullOrEmpty
+        $r.NoAct.Text | Should -Match 'consider replacing with Office 365 E1' `
+            -Because 'the seat under test must be one the sibling card leaves licensed'
+        $r.Cold | Should -Not -BeNullOrEmpty
+        $r.Cold.Text | Should -Not -Match 'removing the license' `
+            -Because 'the sibling card on this same seat advises keeping a licence'
+        $r.Cold.Text | Should -Match 'separate right-size assessment'
+        $r.Cold.Text | Should -Match 'Consider converting the mailbox to Shared or Inactive' `
+            -Because 'only the licence clause is in scope -- the data advice is unchanged'
+        # BF-033 stays intact: this card books nothing and must never be Tier 1.
+        $r.Cold.Savings | Should -Be 0
+        $r.Cold.Tier | Should -Be 2
+        $r.Cold.Confidence | Should -Be 'High'
+    }
+
+    It 'Microsoft 365 E3 / Cloud PC leg: same deferral (the flag covers the whole right-size block)' {
+        $c = New-Bf151Ctx
+        $c.SkuList = @('SPE_E5')
+        $c.MonthlyCost = Get-SkuMonthlyPrice 'SPE_E5'
+        $c.AnnualCost = [math]::Round($c.MonthlyCost * 12, 2)
+        $c.HasCpcEnterprise = $true
+        $c.DaysSinceSignIn = 5
+        $r = Get-Bf151Recs $c
+        $r.NoAct.Text | Should -Match 'meets Cloud PC prerequisites' -Because 'this is the E3 leg, and it keeps a licence too'
+        $r.Cold.Text | Should -Not -Match 'removing the license'
+        $r.Cold.Text | Should -Match 'separate right-size assessment'
+    }
+
+    It 'Blocked right-size arm: an archive-blocked downgrade still keeps the current suite, so the deferral still applies' {
+        # $e1Blocked routes the sibling to the "not viable" review card, which proposes no
+        # change at all -- the licence stays. That arm is inside the same right-size block, so
+        # the flag must be set at its top rather than beside any one savings figure.
+        $c = New-Bf151Ctx
+        $c.DaysSinceSignIn = 5
+        $c.HasArchiveMailbox = $true
+        $r = Get-Bf151Recs $c
+        $r.NoAct.Text | Should -Match 'is not viable' -Because 'the fixture must reach the blocked arm, not the savings arm'
+        $r.Cold.Text | Should -Not -Match 'removing the license'
+        $r.Cold.Text | Should -Match 'separate right-size assessment'
+    }
+
+    It 'CONTROL: the flat-removal sibling keeps the existing convert-and-remove sentence byte-identical' {
+        # No Cloud PC and a sign-in outside 30 days -> the flat-removal branch, whose own
+        # advice IS removal. Nothing about this card changes.
+        $c = New-Bf151Ctx
+        $c.DaysSinceSignIn = 45
+        $r = Get-Bf151Recs $c
+        $r.NoAct.Text | Should -Match 'may be a candidate for removal or reassignment' `
+            -Because 'the control is only a control if the sibling really is the removal branch'
+        $r.Cold.Text | Should -BeExactly "0 activity but significant data ($script:bf151Details). Consider converting the mailbox to Shared or Inactive, migrating OneDrive content to a SharePoint Archive site, and removing the license."
+        $r.Cold.Confidence | Should -Be 'High'
+        $r.Cold.Tier | Should -Be 2
+    }
+
+    It 'CONTROL: the litigation-hold arm is byte-identical whether or not a right-size fired' {
+        # Existing pins already cover the hold wording (the ":375" bullet test and the
+        # "Still fires COLD_STORAGE when IsLitigationHold is true" test above); this one adds
+        # the combination those two do not exercise -- hold TRUE with the right-size block
+        # firing on the same seat -- because that is the pairing this change could disturb.
+        $c = New-Bf151Ctx
+        $c.DaysSinceSignIn = 5
+        $c.IsLitigationHold = $true
+        $r = Get-Bf151Recs $c
+        $r.Cold.Text | Should -BeExactly "0 activity but significant data ($script:bf151Details). This mailbox is on litigation hold -- the license cannot be safely removed while the hold is active (removing it does not lift the hold and may leave the account in an inconsistent state); review the hold before any change. Migrating OneDrive content to a SharePoint Archive site may still be worth considering independently of the hold."
+        $r.Cold.Confidence | Should -Be 'Review'
+        $r.Cold.Tier | Should -Be 2
+    }
+
+    # The EXO-unverified NOTE is a hold-status hedge for whatever this card advises, and its
+    # closing clause named the removal. On a right-size seat that clause survived the sentence
+    # it belonged to, so the rendered card read "keeps a license in place ... -- confirm no
+    # hold applies before removing the license" -- the same contradiction one sentence later.
+    # The hedge itself is still wanted (converting a possibly-held mailbox is the risky part
+    # and that advice stays), so only the named action follows the flag.
+    Context 'BF-151 -- the EXO-unverified NOTE names the action this form of the card actually gives' {
+        It 'Right-size seat: the NOTE hedges the conversion, and the card never mentions removing the license' {
+            $c = New-Bf151Ctx
+            $c.DaysSinceSignIn = 5
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $r = @(@(Invoke-Scenarios -Scenarios @($script:bf151s050) -Context $c -TenantContext $tenant) |
+                Where-Object { $_.Tag -eq 'COLD_STORAGE' })[0]
+            $r | Should -Not -BeNullOrEmpty
+            $r.Text | Should -BeExactly "0 activity but significant data ($script:bf151Details). Consider converting the mailbox to Shared or Inactive and migrating OneDrive content to a SharePoint Archive site. The license itself is covered by this account's separate right-size assessment, which keeps a license in place. -- NOTE: Exchange Online mailbox data is not available for this account, so litigation hold status could not be verified -- confirm no hold applies before converting the mailbox."
+            $r.Text | Should -Not -Match 'removing the license' `
+                -Because 'the whole card, suffix included, must not tell the reader to remove a licence the sibling card keeps'
+            $r.Confidence | Should -Be 'Review'
+            $r.Tier | Should -Be 2
+        }
+
+        It 'CONTROL: the flat-removal seat keeps the NOTE byte-identical' {
+            $c = New-Bf151Ctx
+            $c.DaysSinceSignIn = 45
+            $tenant = New-TestTenantContext
+            $tenant.ExoConnected = $false
+            $r = @(@(Invoke-Scenarios -Scenarios @($script:bf151s050) -Context $c -TenantContext $tenant) |
+                Where-Object { $_.Tag -eq 'COLD_STORAGE' })[0]
+            $r.Text | Should -BeExactly "0 activity but significant data ($script:bf151Details). Consider converting the mailbox to Shared or Inactive, migrating OneDrive content to a SharePoint Archive site, and removing the license. -- NOTE: Exchange Online mailbox data is not available for this account, so litigation hold status could not be verified -- confirm no hold applies before removing the license."
+            $r.Confidence | Should -Be 'Review'
+        }
     }
 }
