@@ -151,11 +151,74 @@
         # so it composes with the data-availability gating above (RC2's territory).
         $addCa  = [bool]($ctx.CaPolicies -and $ctx.CaPolicies -ne '')
         $addMdo = [bool]$ctx.MdoCoverageNonBuiltIn
-        $netInfo = Get-ComplianceNettingAddon -AddCaLeg $addCa -AddMdoLeg $addMdo
-        $compAddon = $netInfo.MonthlyAddon
+        # BF-140: ctx.MdoCoverageNonBuiltIn is EXO-POLICY-sourced, so when the MDO policy
+        # collection fails (or the run was -SkipEXO) it reads FALSE for EVERY user in the
+        # tenant -- and this scenario had no MdoCoverageChecked read of any kind, so an
+        # unmeasured run silently skipped the MDO leg and booked the GROSS delta. Business
+        # Premium bundles ATP_ENTERPRISE unconditionally while Business Standard does not, so
+        # the replacement cost is genuinely owed on every affected seat.
+        #
+        # Owner decision (Bruno, 2026-08-17; 256:501-543 is the reference, 080:577-637 the
+        # freshest implementation): net it as a PRECAUTION and STATE THE BASIS -- never route
+        # the card to Savings 0 on this signal alone. Default $true on an absent key (020:195's
+        # back-compat idiom) keeps every existing run and fixture byte-identical.
+        $mdoChecked260 = if ($tenant -and $tenant.ContainsKey('MdoCoverageChecked')) { [bool]$tenant.MdoCoverageChecked } else { $true }
+        # The precaution needs the entitlement gate the measured leg gets for free: netting the
+        # MDO P1 replacement answers "what does this user LOSE by moving to Business Standard",
+        # so it is owed only by a source suite that actually GRANTS ATP_ENTERPRISE to THIS user.
+        #
+        # cubic PR #181 P2: the held leg therefore reads the DISABLED-AWARE ctx.EffectiveSkuSet,
+        # never the raw suiteIncludes row -- an admin-disabled ATP_ENTERPRISE service plan
+        # grants this user nothing, they lose nothing by the downgrade, and netting its
+        # replacement would UNDERSTATE the saving by the MDO P1 price (050's BF-120 rule: a
+        # disabled service plan is never re-admitted). The RAW canonical-family row is consulted
+        # ONLY when the held spelling has no suiteIncludes row of its own -- the
+        # future-rowless-spelling fallback (BF-120's other half), where EffectiveSkuSet holds
+        # just the partnumber and no per-user disabled-plan information exists to respect.
+        # Held-before-canonical is load-bearing per PR #153 rule (d): spellings sharing a
+        # canonical base do NOT share its capabilities.
+        #
+        # An UNKNOWN bundle (neither spelling has a row) yields "does not bundle" and nets
+        # NOTHING -- 050's BF-102 convention verbatim, and the safe direction because netting
+        # SHRINKS the figure: a suite whose components cannot be established has no established
+        # MDO to replace. Every Business Premium spelling in the catalogue has its own row
+        # carrying ATP_ENTERPRISE today, so the canonical fallback is defensive (pinned
+        # synthetically, exactly as 080's twin is).
+        $suiteMap260 = if ($tenant -and $tenant.SkuData -and $tenant.SkuData.SuiteIncludes) { $tenant.SkuData.SuiteIncludes } else { $null }
+        $heldRow260  = [bool]($suiteMap260 -and $suiteMap260.ContainsKey($userBizPrem))
+        $family260   = if ($suiteMap260) { Resolve-SkuCanonicalBase -Sku $userBizPrem -SkuData $tenant.SkuData } else { $userBizPrem }
+        $srcBundlesMdo260 = [bool](
+            ($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('ATP_ENTERPRISE')) -or
+            ((-not $heldRow260) -and $suiteMap260 -and $family260 -and $family260 -ne $userBizPrem -and
+             $suiteMap260.ContainsKey($family260) -and
+             (@($suiteMap260[$family260]) -contains 'ATP_ENTERPRISE'))
+        )
+        $mdoPrecaution260 = ((-not $mdoChecked260) -and $srcBundlesMdo260)
+        # BOTH figures are kept, so the measured and precautionary legs can never stack: the
+        # MEASURED one decides the prose that claims observed dependency, and the difference
+        # between them is the amount the precaution actually moved.
+        $netInfoMeasured260   = Get-ComplianceNettingAddon -AddCaLeg $addCa -AddMdoLeg $addMdo
+        $netInfo              = Get-ComplianceNettingAddon -AddCaLeg $addCa -AddMdoLeg ($addMdo -or $mdoPrecaution260)
+        $compAddonMeasured260 = $netInfoMeasured260.MonthlyAddon
+        $compAddon            = $netInfo.MonthlyAddon
+        # The clamp stays exactly as it was: this card has no BLOCKED fork, and a delta the
+        # netting drives non-positive already renders as the zero-clamped form today (a
+        # CA-scoped SPB seat clears it on the live price list, EUR 6.36 delta against Entra ID
+        # P1 at EUR 6.41), so the precaution introduces no new rendering shape.
         $netAnnualSave = [math]::Max([decimal]0, [math]::Round(($delta - $compAddon) * 12, 2))
-        $complianceNote = if ($compAddon -gt 0) {
-            " This user appears to depend on $($netInfo.DepParts -join ' and '), which $stdName260 does not include; the replacement add-on cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of the savings figure below."
+        # Gated on the MEASURED amount only -- "appears to depend on" is a claim about observed
+        # policy scope, and a precautionary netting has none behind it.
+        $complianceNote = if ($compAddonMeasured260 -gt 0) {
+            " This user appears to depend on $($netInfoMeasured260.DepParts -join ' and '), which $stdName260 does not include; the replacement add-on cost ($([char]0x20AC)$($compAddonMeasured260.ToString('N2'))/mo) has been netted out of the savings figure below."
+        } else { "" }
+        # Derived from the amount ACTUALLY netted, never from the branch alone (256's rule, and
+        # 050's BF-102 / 080's BF-135 narration rule verbatim): an unpriced ATP_ENTERPRISE row
+        # moves no money, and narrating a precaution that changed no figure is the same class of
+        # false statement the precaution exists to avoid. Capitalised -- both dashboards split
+        # prose into bullets on (?<=[.!?])\s+(?=[A-Z0-9]).
+        $mdoPrecautionAmount260 = $compAddon - $compAddonMeasured260
+        $mdoPrecautionNote260 = if ($mdoPrecautionAmount260 -gt 0) {
+            " Defender for Office 365 policy coverage could not be evaluated this run, so the MDO P1 replacement cost ($([char]0x20AC)$($mdoPrecautionAmount260.ToString('N2'))/mo) has been netted out as a precaution rather than on confirmed coverage."
         } else { "" }
 
         # Batch 2 (co-held disclosure): the Defender/Purview Suite *for Business* add-ons
@@ -199,9 +262,13 @@
         }
 
         $rec = [Recommendation]::new()
-        $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found.$caStatusNote If the security and device management features are not planned, $stdName260 may provide sufficient functionality.$complianceNote$spbBaseNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
+        $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found.$caStatusNote If the security and device management features are not planned, $stdName260 may provide sufficient functionality.$complianceNote$mdoPrecautionNote260$spbBaseNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
         # Batch 2 judgment call (flagged in the PR body): a downgrade that would break a
         # co-held add-on's licensing prerequisite needs a human decision on the pair.
+        # BF-140: this reads the TOTAL amount on purpose, so a precautionary netting demotes to
+        # Review exactly as a measured one already did. Confidence is EVIDENCE STRENGTH, and a
+        # figure resting on an assumed dependency is weaker evidence than one resting on an
+        # observed one -- never stronger. Pinned by test.
         $rec.Savings = $netAnnualSave; $rec.Confidence = if ($compAddon -gt 0 -or $spbBaseDependents.Count -gt 0) { 'Review' } else { 'Medium' }; $rec.Tier = 2
         $results.Add($rec)
 

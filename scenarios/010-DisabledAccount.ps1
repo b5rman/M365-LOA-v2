@@ -340,9 +340,27 @@
 
         # Disabled shared mailbox without MDO concern
         if ($ctx.IsSharedMailbox -and ($userAnnualCost -gt 0 -or $ctx.HasUnknownSku)) {
+            # BF-148: this branch is the fall-through for "MdoCoverageNonBuiltIn is false" --
+            # which is ALSO what a failed MDO policy collection (or a -SkipEXO run) looks like
+            # for EVERY user in the tenant, since the flag is EXO-policy-sourced. The card then
+            # advised a full-cost removal with nothing on it to say the coverage check never
+            # ran. 020-SharedMailbox.ps1's byte-analogous safe-removal branch has carried this
+            # exact hedge since 020:195-198; this twin never got it, so the sentence below is
+            # that one VERBATIM.
+            #
+            # TEXT-ONLY by design: the convention for a failed collection here is HEDGE IN TEXT,
+            # KEEP THE MONEY (255/256/260's shared posture), and zeroing a Tier-1 rec would in
+            # any case fall back to full AnnualCost in OutputWriter's D5 rule. Default $true on
+            # an absent key (020:195's back-compat idiom) keeps every pre-existing fixture
+            # byte-identical. Placed before $dataBackupNote so the IMPORTANT callout, which both
+            # dashboards eject from the bullet list, stays last.
+            $dsmMdoChecked010 = if ($tenant -and $tenant.ContainsKey('MdoCoverageChecked')) { [bool]$tenant.MdoCoverageChecked } else { $true }
+            $dsmMdoWarning010 = if (-not $dsmMdoChecked010) {
+                " Note: MDO policy scope was not evaluated - verify this mailbox is not covered by Defender policies before removing license."
+            } else { "" }
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_SHARED_MAILBOX'
-            $rec.Text       = "Account is disabled and converted to a shared mailbox. Shared mailboxes typically do not require a user license (under 50 GB). If the mailbox is still actively delegated, consider removing the paid license.$dataBackupNote"
+            $rec.Text       = "Account is disabled and converted to a shared mailbox. Shared mailboxes typically do not require a user license (under 50 GB). If the mailbox is still actively delegated, consider removing the paid license.$dsmMdoWarning010$dataBackupNote"
             $rec.Savings    = $userAnnualCost
             $rec.Confidence = 'High'
             $rec.Tier       = 1
