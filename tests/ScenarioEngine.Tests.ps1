@@ -273,6 +273,36 @@ Describe 'Get-PrimaryCategory' {
     It 'Returns empty string for null results' {
         Get-PrimaryCategory -Results $null | Should -Be ''
     }
+
+    It 'first-encountered wins on a Priority tie (stable tie-break, OPT-003)' {
+        $r1 = [Recommendation]::new(); $r1.Priority = 170; $r1.Category = 'Mailbox Storage'
+        $r2 = [Recommendation]::new(); $r2.Priority = 170; $r2.Category = 'Storage Warning'
+        Get-PrimaryCategory -Results @($r1, $r2) | Should -Be 'Mailbox Storage'
+    }
+
+    It 'delegates to the canonical Helpers winner and carries no Sort-Object (AST-bounded source pin)' {
+        $tokens = $null; $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile(
+            "$PSScriptRoot\..\modules\ScenarioEngine.psm1", [ref]$tokens, [ref]$errors)
+        @($errors).Count | Should -Be 0
+        $fn = $ast.Find({ param($n)
+            $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $n.Name -eq 'Get-PrimaryCategory' }, $true)
+        $fn | Should -Not -BeNullOrEmpty   # non-vacuity: the function exists
+        # A real delegation CALL node -- comment mentions are not CommandAsts, and the
+        # assertion survives any rename of the local result variable.
+        $delegation = $fn.Body.FindAll({ param($n)
+            $n -is [System.Management.Automation.Language.CommandAst] -and
+            $n.GetCommandName() -eq 'Get-WinningRecommendation' }, $true)
+        @($delegation).Count | Should -BeGreaterThan 0
+        # The unstable sort is banned from THIS function's body only -- as a call node, so
+        # Import-Scenarios' legitimate load-time Sort-Object and any future comment merely
+        # mentioning Sort-Object are both out of scope.
+        $sortCalls = $fn.Body.FindAll({ param($n)
+            $n -is [System.Management.Automation.Language.CommandAst] -and
+            $n.GetCommandName() -eq 'Sort-Object' }, $true)
+        @($sortCalls).Count | Should -Be 0
+    }
 }
 
 # ============================================================
@@ -344,5 +374,61 @@ Describe 'BF-046 -- run-level scenario error accumulator' {
         $results = Invoke-Scenarios -Scenarios @($script:bf46Throw, $script:bf46Fire) -Context (New-Bf46Ctx 'shape@contoso.com') -WarningAction SilentlyContinue
         @($results).Count | Should -Be 1
         $results[0] | Should -BeOfType ([Recommendation])
+    }
+}
+
+Describe 'DEAD-001 -- legacy string recommendations are no longer wrapped' {
+    BeforeAll {
+        $script:legacyStringScenario = @{
+            Tag = 'STRING_RET'; Category = 'String Legacy'; Tier = 2; Confidence = 'Review'; Priority = 10
+            DependsOn = @(); _SourceFile = 'test-legacy-string.ps1'
+            Evaluate = { param($ctx, $prior, $tenant) return 'legacy text finding' }
+        }
+    }
+
+    It 'drops the string result and logs the UNEXPECTED warning instead of wrapping it' {
+        Mock -ModuleName ScenarioEngine Write-Log {}
+        $ctx = [UserContext]::new()
+        $ctx.UPN = 'legacy@test.local'
+        # BF-126 fixture contract: direct [UserContext]::new() fixtures set the three policy
+        # fields to '' as the orchestrator does (class default $null flips -ne '' gates).
+        $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''
+        $results = Invoke-Scenarios -Scenarios @($script:legacyStringScenario) -Context $ctx -TenantContext @{}
+        @($results).Count | Should -Be 0
+        Should -Invoke Write-Log -ModuleName ScenarioEngine -Times 1 -ParameterFilter {
+            $Level -eq 'WARN' -and $Message -match 'UNEXPECTED' -and $Message -match 'String'
+        }
+    }
+}
+
+Describe 'OPT-001 -- per-user RESULT summary logs at DEBUG, not INFO' {
+    BeforeAll {
+        $script:resultLevelScenario = @{
+            Tag = 'FIRES'; Category = 'Fires'; Tier = 2; Confidence = 'High'; Priority = 10
+            DependsOn = @(); _SourceFile = 'test-result-level.ps1'
+            Evaluate = {
+                param($ctx, $prior, $tenant)
+                $r = [Recommendation]::new()
+                $r.Tag = 'FIRES'; $r.Category = 'Fires'; $r.Text = 'fixture finding'
+                $r.Tier = 2; $r.Confidence = 'High'; $r.Priority = 10; $r.Savings = 12.34
+                return $r
+            }
+        }
+    }
+
+    It 'the findings RESULT line goes to DEBUG and never to INFO' {
+        Mock -ModuleName ScenarioEngine Write-Log {}
+        $ctx = [UserContext]::new()
+        $ctx.UPN = 'result-level@test.local'
+        # BF-126 fixture contract: see the DEAD-001 fixture above.
+        $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''
+        $results = Invoke-Scenarios -Scenarios @($script:resultLevelScenario) -Context $ctx -TenantContext @{}
+        @($results).Count | Should -Be 1
+        Should -Invoke Write-Log -ModuleName ScenarioEngine -Times 1 -ParameterFilter {
+            $Message -match '\bRESULT:' -and $Level -eq 'DEBUG'
+        }
+        Should -Invoke Write-Log -ModuleName ScenarioEngine -Times 0 -ParameterFilter {
+            $Message -match '\bRESULT:' -and $Level -eq 'INFO'
+        }
     }
 }

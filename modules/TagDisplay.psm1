@@ -420,7 +420,7 @@ function Get-LoaNeverPrimaryWithPeersTags {
         Recommendation that carries it is emitted at a rec Priority STRICTLY GREATER
         than every rec Priority any other scenario can emit. The primary category is
         the category of the LOWEST-Priority fired rec (ScenarioEngine's
-        Get-PrimaryCategory / OutputWriter's Get-WinningRecommendation), so such a tag
+        Get-PrimaryCategory / Helpers' Get-WinningRecommendation), so such a tag
         loses the primary slot to ANY peer -- it can never be primary unless it fires
         alone. That is a proof, not an observation, and it is enforced mechanically:
         tests/TagDisplay.Tests.ps1 re-derives this set straight from scenarios\*.ps1

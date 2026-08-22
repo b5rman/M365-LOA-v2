@@ -162,7 +162,7 @@
         # here rather than in 050, whose zero-activity top gate would need restructuring and whose
         # Priority 50 would let a savings-0 hygiene card steal the primary slot).
         #
-        # PLACED LAST ON PURPOSE. OutputWriter's Get-WinningRecommendation is
+        # PLACED LAST ON PURPOSE. Helpers' Get-WinningRecommendation (used by Build-UserRow) is
         # first-encountered-wins on a Priority tie, so the quota-ceiling branches above keep the
         # primary slot whenever both fire on one user -- a real quota ceiling outranks a hygiene
         # observation.

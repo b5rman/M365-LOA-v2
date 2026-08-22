@@ -5712,3 +5712,50 @@ Describe 'Wave 3 / BF-076 -- SPE_E3_RPA1 is not a Copilot add-on in the shared S
         (Resolve-SkuFriendlyName 'SPE_E3_RPA1') | Should -Not -Be 'SPE_E3_RPA1'
     }
 }
+
+Describe 'DEAD-002 -- Initialize-SkuData no longer carries the rule-pack payload' {
+    BeforeAll {
+        $repoRoot = Split-Path $PSScriptRoot -Parent
+        $script:d2Sku = Initialize-SkuData -ScriptRoot $repoRoot -WarningAction SilentlyContinue
+    }
+
+    It 'returns no RulePackData / ManualRules / RulePackDocs keys' {
+        $script:d2Sku.ContainsKey('RulePackData') | Should -BeFalse
+        $script:d2Sku.ContainsKey('ManualRules')  | Should -BeFalse
+        $script:d2Sku.ContainsKey('RulePackDocs') | Should -BeFalse
+    }
+
+    It 'still loads the SKU catalogue (positive control -- the removal must not gut the function)' {
+        $script:d2Sku.SkuDataLoaded | Should -BeTrue
+        $script:d2Sku.MonthlyPrices.Count | Should -BeGreaterThan 50
+    }
+
+    It 'no longer exposes a -RulePackPath parameter' {
+        (Get-Command Initialize-SkuData).Parameters.ContainsKey('RulePackPath') | Should -BeFalse
+    }
+}
+
+Describe 'OPT-003 -- Get-WinningRecommendation is the canonical winner selection' {
+    It 'returns $null for null and empty input' {
+        Get-WinningRecommendation -Recommendations $null | Should -BeNullOrEmpty
+        Get-WinningRecommendation -Recommendations @() | Should -BeNullOrEmpty
+    }
+
+    It 'picks the lowest Priority' {
+        $a = [pscustomobject]@{ Priority = 50;  Category = 'Later' }
+        $b = [pscustomobject]@{ Priority = 10;  Category = 'Winner' }
+        $c = [pscustomobject]@{ Priority = 170; Category = 'Last' }
+        (Get-WinningRecommendation -Recommendations @($a, $b, $c)).Category | Should -Be 'Winner'
+    }
+
+    It 'first-encountered wins on a Priority tie (the 170-StorageWarnings contract)' {
+        $first  = [pscustomobject]@{ Priority = 170; Category = 'Mailbox Storage' }
+        $second = [pscustomobject]@{ Priority = 170; Category = 'Storage Warning' }
+        (Get-WinningRecommendation -Recommendations @($first, $second)).Category | Should -Be 'Mailbox Storage'
+    }
+
+    It 'handles a single unwrapped object' {
+        $a = [pscustomobject]@{ Priority = 10; Category = 'Solo' }
+        (Get-WinningRecommendation -Recommendations $a).Category | Should -Be 'Solo'
+    }
+}

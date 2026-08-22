@@ -1955,8 +1955,6 @@ function Initialize-SkuData {
         Days threshold for staleness warning (default: 90).
     .PARAMETER ForceSkuRefresh
         If set, abort when SKU data is missing or stale.
-    .PARAMETER RulePackPath
-        Optional override path for LOA_RulePack_M365.json.
     #>
     [CmdletBinding()]
     param(
@@ -1965,8 +1963,7 @@ function Initialize-SkuData {
         [string]$PricingCsvPath,
         [string]$SkuDataPath,
         [int]$SkuStalenessDays = 90,
-        [switch]$ForceSkuRefresh,
-        [string]$RulePackPath
+        [switch]$ForceSkuRefresh
     )
 
     # -- Minimal fallback friendly names --
@@ -2161,27 +2158,6 @@ function Initialize-SkuData {
         Write-Host "  Loaded licensing matrices: $($suiteIncludes.Count) suites, $($planCapabilities.Count) capability profiles, $($planCapabilityAliases.Count) aliases" -ForegroundColor Green
     } elseif (-not $skuDataLoaded) {
         Write-Warning "M365SkuData.json not loaded - using minimal inline fallbacks."
-    }
-
-    # -- LOA Rule Pack --
-    $rulePackData  = $null
-    $manualRules   = @()
-    $rulePackDocs  = @{}
-    $rulePackJsonPath = if ($RulePackPath) { $RulePackPath } else { Join-Path $ScriptRoot "LOA_RulePack_M365.json" }
-    if (Test-Path $rulePackJsonPath) {
-        try {
-            $rulePackRaw  = Get-Content $rulePackJsonPath -Raw -ErrorAction Stop
-            $rulePackData = $rulePackRaw | ConvertFrom-Json
-            $manualRules  = @($rulePackData.rules | Where-Object { $_.automationLevel -eq "MANUAL" })
-            if ($rulePackData.docs) {
-                foreach ($doc in $rulePackData.docs) { $rulePackDocs[$doc.id] = $doc }
-            }
-            Write-Host "  LOA Rule Pack loaded: $($rulePackData.rules.Count) rules ($($manualRules.Count) manual audit items)." -ForegroundColor Green
-        } catch {
-            Write-Warning "  Could not load LOA Rule Pack: $($_.Exception.Message)"
-            $rulePackData = $null
-            $manualRules  = @()
-        }
     }
 
     # -- Static reference lists --
@@ -2495,9 +2471,6 @@ function Initialize-SkuData {
         SkuDataLoaded        = $skuDataLoaded
         SkuDataDate          = $skuDataDate
         SkuDataAge           = $skuDataAge
-        RulePackData         = $rulePackData
-        ManualRules          = $manualRules
-        RulePackDocs         = $rulePackDocs
     }
 
     return $script:SkuData
@@ -2770,6 +2743,41 @@ function Test-SkuClaimedByPrior {
         }
     }
     return $false
+}
+
+function Get-WinningRecommendation {
+    <#
+    .SYNOPSIS
+        Canonical winner selection: the recommendation with the LOWEST Priority wins;
+        on a Priority tie the FIRST-ENCOUNTERED recommendation wins.
+    .DESCRIPTION
+        Single source of truth shared by OutputWriter's Build-UserRow (row winner: Tier,
+        Confidence, NoActRightsizeSave metadata) and ScenarioEngine's Get-PrimaryCategory
+        (Assessment Category). The two previously carried independent implementations and
+        Get-PrimaryCategory's used an unqualified Sort-Object, which PowerShell does NOT
+        guarantee stable (PR #47 lesson) -- on a Priority tie the CSV's category could name
+        a different rec than the same row's Tier/Confidence. The first-encountered tie-break
+        is load-bearing: 170-StorageWarnings deliberately emits its bare STORAGE_WARNING
+        branch LAST so a real quota card wins the primary tie.
+        The parameter is deliberately UNTYPED: Helpers.psm1 carries no 'using module
+        Classes.psm1', and standalone importers (ExcelWriter guard-import, the remediation
+        post-processors) must parse this file without the [Recommendation] type loaded.
+        Only the numeric Priority property is read.
+    .PARAMETER Recommendations
+        Recommendation objects (anything with a numeric Priority property), an array or a
+        single object.
+    .OUTPUTS
+        The winning recommendation object, or $null when the input is null or empty.
+    #>
+    param($Recommendations)
+    $recList = @($Recommendations)
+    if ($recList.Count -eq 0) { return $null }
+    $winner = $null
+    foreach ($rec in $recList) {
+        if ($null -eq $rec) { continue }
+        if ($null -eq $winner -or $rec.Priority -lt $winner.Priority) { $winner = $rec }
+    }
+    return $winner
 }
 
 function Get-PriorClaimedSkus {
@@ -3970,6 +3978,7 @@ Export-ModuleMember -Function @(
     'Get-AvailableDataTokens',
     'Test-DisabledForRemoval',
     'Test-SkuClaimedByPrior',
+    'Get-WinningRecommendation',
     'Get-PriorClaimedSkus',
     'Test-SkuBundlesEntraP2',
     'Test-SkuIsNoTeams',
