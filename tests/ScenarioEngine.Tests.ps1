@@ -273,6 +273,20 @@ Describe 'Get-PrimaryCategory' {
     It 'Returns empty string for null results' {
         Get-PrimaryCategory -Results $null | Should -Be ''
     }
+
+    It 'first-encountered wins on a Priority tie (stable tie-break, OPT-003)' {
+        $r1 = [Recommendation]::new(); $r1.Priority = 170; $r1.Category = 'Mailbox Storage'
+        $r2 = [Recommendation]::new(); $r2.Priority = 170; $r2.Category = 'Storage Warning'
+        Get-PrimaryCategory -Results @($r1, $r2) | Should -Be 'Mailbox Storage'
+    }
+
+    It 'delegates to the canonical Helpers winner and carries no Sort-Object (source pin)' {
+        $src = Get-Content "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Raw
+        $src | Should -Match 'function Get-PrimaryCategory'   # non-vacuity: the function exists
+        $fnBody = ($src -split 'function Get-PrimaryCategory', 2)[1]
+        $fnBody | Should -Match 'Get-WinningRecommendation'   # non-vacuity: delegation present
+        $fnBody | Should -Not -Match 'Sort-Object'            # the unstable sort is banned
+    }
 }
 
 # ============================================================

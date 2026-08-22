@@ -256,7 +256,10 @@ function Get-PrimaryCategory {
     <#
     .SYNOPSIS
         Determines the primary recommendation category from a set of results.
-        The recommendation with the lowest Priority number wins.
+        The recommendation with the lowest Priority number wins; on a tie the
+        first-encountered recommendation wins (delegates to Helpers.psm1's canonical
+        Get-WinningRecommendation, the same implementation Build-UserRow uses, so the
+        Assessment Category column can never disagree with the row's winning rec).
     .PARAMETER Results
         Array of [Recommendation] objects from Invoke-Scenarios.
     .OUTPUTS
@@ -270,8 +273,9 @@ function Get-PrimaryCategory {
 
     if (-not $Results -or $Results.Count -eq 0) { return '' }
 
-    $winner = $Results | Sort-Object Priority | Select-Object -First 1
-    return $winner.Category
+    $winner = Get-WinningRecommendation -Recommendations $Results
+    if ($winner) { return $winner.Category }
+    return ''
 }
 
 Export-ModuleMember -Function Import-Scenarios, Invoke-Scenarios, Get-PrimaryCategory, Get-ScenarioErrorTotal, Reset-ScenarioErrorTotal

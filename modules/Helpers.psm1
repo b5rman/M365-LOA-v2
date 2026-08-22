@@ -2745,6 +2745,41 @@ function Test-SkuClaimedByPrior {
     return $false
 }
 
+function Get-WinningRecommendation {
+    <#
+    .SYNOPSIS
+        Canonical winner selection: the recommendation with the LOWEST Priority wins;
+        on a Priority tie the FIRST-ENCOUNTERED recommendation wins.
+    .DESCRIPTION
+        Single source of truth shared by OutputWriter's Build-UserRow (row winner: Tier,
+        Confidence, NoActRightsizeSave metadata) and ScenarioEngine's Get-PrimaryCategory
+        (Assessment Category). The two previously carried independent implementations and
+        Get-PrimaryCategory's used an unqualified Sort-Object, which PowerShell does NOT
+        guarantee stable (PR #47 lesson) -- on a Priority tie the CSV's category could name
+        a different rec than the same row's Tier/Confidence. The first-encountered tie-break
+        is load-bearing: 170-StorageWarnings deliberately emits its bare STORAGE_WARNING
+        branch LAST so a real quota card wins the primary tie.
+        The parameter is deliberately UNTYPED: Helpers.psm1 carries no 'using module
+        Classes.psm1', and standalone importers (ExcelWriter guard-import, the remediation
+        post-processors) must parse this file without the [Recommendation] type loaded.
+        Only the numeric Priority property is read.
+    .PARAMETER Recommendations
+        Recommendation objects (anything with a numeric Priority property), an array or a
+        single object.
+    .OUTPUTS
+        The winning recommendation object, or $null when the input is null or empty.
+    #>
+    param($Recommendations)
+    $recList = @($Recommendations)
+    if ($recList.Count -eq 0) { return $null }
+    $winner = $null
+    foreach ($rec in $recList) {
+        if ($null -eq $rec) { continue }
+        if (-not $winner -or $rec.Priority -lt $winner.Priority) { $winner = $rec }
+    }
+    return $winner
+}
+
 function Get-PriorClaimedSkus {
     <#
     .SYNOPSIS
@@ -3943,6 +3978,7 @@ Export-ModuleMember -Function @(
     'Get-AvailableDataTokens',
     'Test-DisabledForRemoval',
     'Test-SkuClaimedByPrior',
+    'Get-WinningRecommendation',
     'Get-PriorClaimedSkus',
     'Test-SkuBundlesEntraP2',
     'Test-SkuIsNoTeams',

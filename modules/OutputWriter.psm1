@@ -4,21 +4,10 @@
 
 using module .\Classes.psm1
 
-# Private helper: "lowest Priority wins" tie-break, shared by every winner-selection
-# call site below (primary Tier, Confidence, and the NoActRightsizeSave metadata
-# winner) so a future tweak to the tie-break rule can't silently diverge between them.
-# Stable-sort semantics: on a Priority tie, the first-encountered rec wins (matches
-# Sort-Object's stable sort, confirmed equivalent to Get-PrimaryCategory's own
-# independent winner selection in ScenarioEngine.psm1).
-function Get-WinningRecommendation {
-    param([Recommendation[]]$Recommendations)
-    if (-not $Recommendations -or $Recommendations.Count -eq 0) { return $null }
-    $winner = $null
-    foreach ($rec in $Recommendations) {
-        if (-not $winner -or $rec.Priority -lt $winner.Priority) { $winner = $rec }
-    }
-    return $winner
-}
+# Winner selection (lowest Priority, first-encountered wins ties) lives in Helpers.psm1's
+# exported Get-WinningRecommendation -- the canonical single implementation shared with
+# ScenarioEngine's Get-PrimaryCategory. It resolves through the session state exactly like
+# Get-CopilotActiveApps (PR #52): the orchestrator and every test file import Helpers first.
 
 function Build-UserRow {
     <#
