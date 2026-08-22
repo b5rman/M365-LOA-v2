@@ -42,12 +42,28 @@
         # Suppress when Tier-1 removal already recommended (right-sizing is moot).
         # DORMANT_ADMIN / AUTOMATION_ACCOUNT included: 040 emits these INSTEAD OF
         # plain DORMANT for those sub-cases, so the DORMANT key alone misses them.
+        #
+        # BF-136 removed two terms this list should never have carried:
+        #  - STALE_SIGNIN is not a removal at all. 040 books it at Savings 0 by construction
+        #    (a hygiene review of an actively-working account whose interactive sign-in has
+        #    gone stale behind background token refreshes), and PR #111 already narrowed it to
+        #    the MARGINAL band -- some interactive signal, every workload below the tool's own
+        #    Low bars. A zero-Teams user with a handful of emails sits squarely in that band,
+        #    so the no-Teams saving was being deleted in favour of a card that books nothing.
+        #  - DEVICE_ACCOUNT was unreachable here. 028 fires only when EVERY held SKU is
+        #    device-class (INTUNE_A_D / MDATP_XPLAT), and no device-class SKU is Teams-bundled,
+        #    so $tuSku below can never resolve on that population. Cited rather than tested:
+        #    a test for a state that cannot exist would be vacuous.
+        # ONBOARDING_WATCH / NO_ACTIVITY / BACKGROUND_SYNC stay PRESENCE-based deliberately
+        # (BF-051): 050's right-size hatch REPLACES the row total in OutputWriter, so a
+        # savings-aware term there would render euros the row discards. For the same reason
+        # this list is NOT rewritten onto Test-FullCostRemovalClaimed / Test-AnyFullRemovalClaimed,
+        # neither of which carries those three tags.
         if ($priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
-            $priorResults.ContainsKey('DISABLED_ACCOUNT') -or
-            $priorResults.ContainsKey('STALE_SIGNIN') -or $priorResults.ContainsKey('DEVICE_ACCOUNT')) { return $null }
+            $priorResults.ContainsKey('DISABLED_ACCOUNT')) { return $null }
 
         # 081-BusinessToFrontline (Priority 81) proposes an F3/F1 replacement for the SAME seat
         # this scenario would swap to a no-Teams variant. They are mutually exclusive -- and the

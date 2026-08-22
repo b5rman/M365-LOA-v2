@@ -19,11 +19,24 @@
         # is already flagged for removal (same suppression list as 090-TeamsUnbundling;
         # DORMANT_ADMIN and AUTOMATION_ACCOUNT are emitted by 040 INSTEAD OF plain
         # DORMANT for those sub-cases, so checking DORMANT alone misses them).
+        #
+        # BF-136 dropped STALE_SIGNIN and DEVICE_ACCOUNT from both lists in lockstep:
+        #  - STALE_SIGNIN is not a removal. 040 books it at Savings 0 by construction, only
+        #    for its MARGINAL band (some interactive signal, every workload below the Low
+        #    bars), so a zero-Teams user in that band lost this SKU's reclaim to a card that
+        #    books nothing.
+        #  - DEVICE_ACCOUNT was unreachable: 028 fires only when EVERY held SKU is device-class
+        #    (INTUNE_A_D / MDATP_XPLAT), which excludes the standalone Teams SKU $tsSku below
+        #    requires. Cited rather than tested -- a test for a state that cannot exist would
+        #    be vacuous.
+        # The remaining terms stay PRESENCE-based deliberately (BF-051, and see 090's own note):
+        # NO_ACTIVITY/BACKGROUND_SYNC cover 050's right-size hatch, which REPLACES the row total
+        # in OutputWriter, so this list is not rewritten onto Test-FullCostRemovalClaimed /
+        # Test-AnyFullRemovalClaimed -- neither carries those tags.
         if ($priorResults.ContainsKey('DORMANT') -or $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('DISABLED_ACCOUNT') -or
-            $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
-            $priorResults.ContainsKey('STALE_SIGNIN') -or $priorResults.ContainsKey('DEVICE_ACCOUNT')) { return $null }
+            $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT')) { return $null }
 
         $teamsStandaloneSkus = @('Microsoft_Teams_EEA_New', 'Microsoft_Teams_Enterprise_New')
         $tsSku = $ctx.SkuList | Where-Object { $_ -in $teamsStandaloneSkus } | Select-Object -First 1
@@ -143,6 +156,13 @@
             }
             $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2'))/mo) with 0 Teams activity, and no use of the bundled $idleWorkloadsList either. Reclaiming this license may be worth considering. Annual savings: $([char]0x20AC)$($tsAnnual.ToString('N2')).$tsDeviceCaveat$spAttributionNote"
             $rec.Savings = $tsAnnual; $rec.Confidence = 'Medium'; $rec.Tier = 1
+            # BF-146 producer stamp (batch-B class (b)). Inside the reclaim branch, which is
+            # the only arm that books euros -- $tsAnnual is guaranteed positive here by the
+            # price guard at :86. It stays correct through the DR-001 co-held demotion just
+            # below (Tier 1 -> 2): that demotion narrows the FIGURE's scope to this SKU, which
+            # is precisely what the stamp already names. The unpriced-SKU card (:87-91) and
+            # the bundled-active else-branch both book 0 and stay unstamped.
+            $rec.Metadata.FlaggedSkus = [string[]]@($tsSku)
 
             # DR-001 (deep-review 2026-07-19, mirrors 275-StandaloneExoShelfware's identical
             # fix): a co-held OTHER paid SKU means this rec's savings figure covers only the

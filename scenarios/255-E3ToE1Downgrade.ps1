@@ -100,7 +100,7 @@
         # this scenario does not, so any ENTERPRISEPACK a-la-carte holder with a mailbox
         # between 2 GB and 50 GB reaches both scenarios with nothing in between.
         #
-        # SAVINGS-AWARE, the standing idiom (215-WindowsLicenseWaste.ps1:26-28 for this exact
+        # SAVINGS-AWARE, the standing idiom (215-WindowsLicenseWaste.ps1:104-108 for this exact
         # tag): 185 emits no Savings=0 card today, but a hedge must never suppress a live
         # alternative and the filter costs nothing. ContainsKey first -- the indexer throws.
         #
@@ -521,6 +521,19 @@
         }
         $rec.Confidence = if ($compAddon -gt 0 -or $mailboxSizeUnknown -or -not ($exoDataVerified255 -or $holdAnswered255)) { 'Review' } else { 'Medium' }
         $rec.Tier = 2
+        # BF-146 producer stamp (batch-B class (b)). $userE3 is the FIRST held E3Suites
+        # spelling (:36) and everything downstream -- price, target, netting, name -- keys on
+        # it, so a consumer deferring to E3_TO_E1 needs that spelling named rather than the
+        # tag alone: a seat can hold two E3-family licences and a claim on the other one must
+        # not delete this finding. Held spelling, never the canonical family (:269 resolves a
+        # family only to choose a netting branch, never to identify the seat).
+        #
+        # BOOKED PATH ONLY, keyed on the figure rather than on the branch, because three
+        # different things can zero it: the two hedged arms above (EXO unverified, mailbox
+        # size unmeasured) and a compliance add-on that nets the whole delta away through the
+        # Max([decimal]0, ...) clamp at :400. The Cloud PC block card returned earlier at
+        # :243 with Savings 0 and is likewise unstamped.
+        if ($rec.Savings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]@($userE3) }
         return $rec
     }
 }

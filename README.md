@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 27 Pester test files, 4,667 tests
+tests/                                   # 27 Pester test files, 4,737 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,30 +443,31 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.140** -- latest change below; the full history (146 entries) is in
+Current: **v0.9.141** -- latest change below; the full history (147 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.140 -- Variant license spellings carry their real bundled plans; Frontline downgrade nets MDO as a precaution on unverified runs
+### v0.9.141 -- Cross-assessment deference is license-precise; add-ons are never booked twice beside a whole-account downgrade
 
-- Ten variant SKU spellings (the EEA no-Teams E5 editions including the without-Audio-Conferencing
-  and with-Calling-Minutes forms, both 500-seat HUB bundles, two no-Teams Office 365 E1
-  spellings, and the EEA E3 Unattended license) previously expanded to no bundled service plans
-  at all, so their holders were assessed as if the suite included nothing: compliance-gap
-  findings priced Entra ID P2 / MDO P1 the suite already bundles, the Frontline downgrade
-  skipped its MDO netting (roughly EUR 97.68/yr overstated per affected holder), and Cloud PC
-  prerequisite checks read Intune / Entra ID P1 as missing. Each spelling now carries its own
-  bundled-plan row derived from its family (no-Teams editions carry no Teams plan;
-  without-Audio-Conferencing editions carry no Audio Conferencing plan), and a drift guard
-  fails by name if a future spelling arrives without one.
-- The EEA no-Teams Microsoft 365 F1 row was incomplete (identity plans only) -- its holders now
-  get the SharePoint Kiosk and rights-management plans the edition includes, which also revives
-  the OneDrive Kiosk 2 GB ceiling warning for them.
-- The Frontline downgrade (E3/E5 -> F3/F1) now nets the MDO P1 replacement cost as a stated
-  precaution when Defender for Office 365 policy coverage could not be evaluated this run and
-  the source suite bundles MDO -- previously the figure was overstated by the whole replacement
-  cost on such runs. When that precaution alone erases the saving, a review card says so
-  instead of the finding disappearing.
-- **Test coverage**: 4,631 -> 4,667 Pester tests.
+- A shared mailbox, room or equipment account holding a premium suite plus an interactive
+  add-on (Copilot, Visio, Power BI, Teams Premium) was booked twice: the whole-account
+  downgrade to Exchange Online Plan 2 already prices every held license into its figure, and
+  the add-on's own shelfware/overlap assessments then booked the same add-on again -- the sum
+  hit the account's annual-cost cap and silently erased the Exchange Online remainder the
+  downgrade card promised to keep. The whole-account claim now names every priced license it
+  consumes, and the add-on assessments (shelfware, Copilot pipeline, Visio-seeded, Power BI
+  Pro/Premium-Per-User) stand down for exactly those licenses -- and only those.
+- The sign-in-hygiene review (a zero-saving observation) no longer suppresses the no-Teams
+  and standalone-Teams findings on the same seat -- real figures were being deleted by a card
+  that books nothing.
+- Cross-assessment deference between the downgrade routes is now license-precise: a claim on
+  one seat no longer deletes an unrelated co-held seat's finding (e.g. an E5 claimed for a
+  Frontline right-size no longer silently drops the co-held Office 365 E3's E3-to-E1
+  assessment), and zero-saving hedge cards no longer delete real alternatives (an email-only
+  E5 seat on a tenant without the PSTN call log now gets its standalone-Exchange assessment
+  beside the voice review, where previously it got only the review). The Windows-license
+  reclaim beside a bundle consolidation is deferred only when the consolidation actually
+  books that same Windows license.
+- **Test coverage**: 4,667 -> 4,737 Pester tests.
 
 ## License
 

@@ -139,7 +139,22 @@
         # non-suite mailbox license; both are mutually exclusive SKU-swap targets for the
         # same license as the Audio Conferencing no-PSTN swap below).
         if ($priorResults.ContainsKey('NON_HUMAN_PREMIUM')) { return $null }
-        if ($priorResults.ContainsKey('TEAMS_UNBUNDLING')) { return $null }
+        # BF-138: TEAMS_UNBUNDLING was a bare ContainsKey. 090 stamps the spelling it looked
+        # at on EVERY arm, including the informational one it takes when the held SKU has no
+        # no-Teams twin (SPE_E5_CALLINGMINUTES is in its trigger list with no map entry) --
+        # and that arm books Savings = 0 and leaves the licence exactly where it was. A card
+        # that keeps the licence cannot claim it, and on a Calling-Minutes + SPE_E5 co-hold
+        # the zero card was deleting this scenario's real EUR 77.28/yr swap on the OTHER seat.
+        #
+        # SAVINGS-AWARE and SKU-PRECISE against $userE5 (picked at :56-59, above this guard),
+        # the same shape as the BUNDLE and FRONTLINE guards below. 090 emits at most one rec,
+        # about the FIRST Teams-bundled spelling in SkuList order, which need not be the E5
+        # this scenario priced.
+        $teamsUnbundlingClaimedSkus250 = if ($priorResults.ContainsKey('TEAMS_UNBUNDLING')) {
+            @($priorResults['TEAMS_UNBUNDLING'] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+        } else { @() }
+        if ($teamsUnbundlingClaimedSkus250 -contains $userE5) { return $null }
 
         # BF-104: 185-BundleConsolidation (Priority 185, runs first) proposes replacing this
         # user's Office 365 E5 with a unified Microsoft 365 E5 bundle, while this scenario
@@ -154,7 +169,7 @@
         # incompatible suite swaps for one licence, not to protect euros.
         #
         # SAVINGS-AWARE anyway, matching the SHARED_MAILBOX guard above and the standing
-        # idiom (215:26-28), so a future Savings=0 BUNDLE hedge could never suppress this.
+        # idiom (215:104-108), so a future Savings=0 BUNDLE hedge could never suppress this.
         #
         # SKU-PRECISE (cubic PR #165): 185 stamps Metadata.FlaggedSkus naming the three
         # licences its figure consumes, and a seat can hold this scenario's E5 alongside a
@@ -241,6 +256,14 @@
             $rec = [Recommendation]::new()
             $rec.Text = "Holds $e5Name$e5PriceLabel but $usageCtx If PSTN dial-in capability is not required, $noAudioName ($([char]0x20AC)$($noAudioPrice.ToString('N2'))/mo) may be a better fit. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
             $rec.Savings = $annualSave
+            # BF-146 producer stamp (batch-B class (b)). Inside the priced-delta guard on
+            # purpose: this is the only arm that books euros, and it books them against the
+            # ONE E5 spelling picked at :56-59 (priced-target-preferred). A consumer deferring
+            # to AUDIO_CONF_SHELFWARE must be able to tell that seat from a second co-held
+            # suite -- the same SKU-precision this file already demands of its own BUNDLE and
+            # FRONTLINE guards above. The informational else-branch below books 0 and stays
+            # unstamped: no card, no claim.
+            $rec.Metadata.FlaggedSkus = [string[]]@($userE5)
         } else {
             $rec = [Recommendation]::new()
             $rec.Text = "Holds $e5Name$e5PriceLabel which includes Teams Audio Conferencing (PSTN dial-in), but $usageCtx If Audio Conferencing is not required, a license without this entitlement may be worth considering."

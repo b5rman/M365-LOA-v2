@@ -31,10 +31,15 @@
         # right-size paths below would double-claim the same euros.
         $_ppuClaimedByShelfware = $false
         if ($hasPbiPPU) {
-            $_ppuClaimedByShelfware = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('INACTIVE_ADDON', 'NON_HUMAN_ADDON') -Sku $matchedPpuSku
+            $_ppuClaimedByShelfware = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('INACTIVE_ADDON', 'NON_HUMAN_ADDON', 'NON_HUMAN_PREMIUM') -Sku $matchedPpuSku
         }
 
         # Path 1: Pro + tenant has Premium Capacity - consumers can use Free
+        # BF-134 fix round, DELIBERATE: Path 1 is Savings=0 and is gated by NEITHER claim flag,
+        # so it still renders its role-review card on a 025-claimed non-human seat. Explicitly
+        # decided (not an omission): the same pre-existing asymmetry applies to NON_HUMAN_ADDON
+        # claims today, no money moves, and suppressing it is a class-(c) consistency question
+        # for its own tracker item rather than a rider on the money fix.
         $hasPbiPremiumCapacity = if ($tenant -and $tenant.ContainsKey('HasPbiPremiumCapacity')) { $tenant.HasPbiPremiumCapacity } else { $false }
         if ($hasPbiPro -and $hasPbiPremiumCapacity) {
             $pbiProCost = [math]::Round((Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
@@ -101,7 +106,7 @@
         # gate that covers the PPU ($_ppuClaimedByShelfware above), but the euros
         # claimed here are the Pro's, not the PPU's, so guard the Pro SKU explicitly
         # in case that data relationship ever drifts.
-        $_proClaimedByDup = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON', 'NON_HUMAN_ADDON') -Sku 'POWER_BI_PRO'
+        $_proClaimedByDup = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON', 'NON_HUMAN_ADDON', 'NON_HUMAN_PREMIUM') -Sku 'POWER_BI_PRO'
         if ($hasPbiPPU -and $hasPbiPro -and -not $_proClaimedByDup -and -not $_ppuClaimedByShelfware) {
             $pbiProCost = [math]::Round((Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
             $rec = [Recommendation]::new()

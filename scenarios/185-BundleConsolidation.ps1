@@ -230,7 +230,7 @@
         # held Windows licence as "remaining separate cost" on a card that had just consolidated
         # it away. WIDENING THESE LISTS IS A SEPARATE, OWNER-GATED DECISION (BF-084b): four of the
         # five Windows spellings are deliberately hedged at Savings=0/Review by
-        # 215-WindowsLicenseWaste (215:112 VDA channel, 215:123 WIN_ENT_E5 product terms), and 215
+        # 215-WindowsLicenseWaste (215:127 VDA channel, 215:138 WIN_ENT_E5 product terms), and 215
         # defers to a savings-bearing BUNDLE -- so admitting one here would suppress exactly the
         # hedge it exists to protect.
         $winE3Skus = @("WIN10_PRO_ENT_SUB")

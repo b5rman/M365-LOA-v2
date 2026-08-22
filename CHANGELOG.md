@@ -1,10 +1,33 @@
 # Changelog
 
-Current: **v0.9.140**
+Current: **v0.9.141**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.141 -- Cross-assessment deference is license-precise; add-ons are never booked twice beside a whole-account downgrade
+
+- A shared mailbox, room or equipment account holding a premium suite plus an interactive
+  add-on (Copilot, Visio, Power BI, Teams Premium) was booked twice: the whole-account
+  downgrade to Exchange Online Plan 2 already prices every held license into its figure, and
+  the add-on's own shelfware/overlap assessments then booked the same add-on again -- the sum
+  hit the account's annual-cost cap and silently erased the Exchange Online remainder the
+  downgrade card promised to keep. The whole-account claim now names every priced license it
+  consumes, and the add-on assessments (shelfware, Copilot pipeline, Visio-seeded, Power BI
+  Pro/Premium-Per-User) stand down for exactly those licenses -- and only those.
+- The sign-in-hygiene review (a zero-saving observation) no longer suppresses the no-Teams
+  and standalone-Teams findings on the same seat -- real figures were being deleted by a card
+  that books nothing.
+- Cross-assessment deference between the downgrade routes is now license-precise: a claim on
+  one seat no longer deletes an unrelated co-held seat's finding (e.g. an E5 claimed for a
+  Frontline right-size no longer silently drops the co-held Office 365 E3's E3-to-E1
+  assessment), and zero-saving hedge cards no longer delete real alternatives (an email-only
+  E5 seat on a tenant without the PSTN call log now gets its standalone-Exchange assessment
+  beside the voice review, where previously it got only the review). The Windows-license
+  reclaim beside a bundle consolidation is deferred only when the consolidation actually
+  books that same Windows license.
+- **Test coverage**: 4,667 -> 4,737 Pester tests.
 
 ### v0.9.140 -- Variant license spellings carry their real bundled plans; Frontline downgrade nets MDO as a precaution on unverified runs
 
