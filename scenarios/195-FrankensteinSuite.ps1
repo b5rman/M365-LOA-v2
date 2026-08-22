@@ -40,8 +40,20 @@
         $crossFamilyNote = "Note: Business and Enterprise licenses can coexist but require coordination - 300-seat Business cap, separate app deployment channels, and endpoint configuration alignment apply. Consult your Microsoft partner."
 
         # -- Frankenstein Frontline - F-series base + expensive add-ons exceeding suite cost --
+        # BF-150 -- held-OR-canonical (the PR #146/#153 alias rule). The three raw literals
+        # never saw the EEA / COMM spellings of the same three products
+        # (Microsoft_365_F3_EEA_(no_Teams) -> SPE_F1, Microsoft_365_F1_EEA_(no_Teams) and
+        # M365_F1_COMM -> M365_F1, Office_365_F3_EEA_(no_Teams) -> DESKLESSPACK), so those
+        # holders were never assessed by this branch at all. Select-Object -First 1 still
+        # yields the HELD spelling, which is what Get-SkuMonthlyPrice and
+        # Resolve-SkuFriendlyName below must see -- all four newly reachable spellings carry
+        # their own M365SkuPricing.csv row, so the displayed base and add-on figures stay
+        # real. Both arms below are Savings=0 hygiene, so no money moves either way.
         $fSeriesSkus = @("SPE_F1","DESKLESSPACK","M365_F1")
-        $userFSku = $ctx.SkuList | Where-Object { $_ -in $fSeriesSkus } | Select-Object -First 1
+        $userFSku = $ctx.SkuList | Where-Object {
+            ($_ -in $fSeriesSkus) -or
+            ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $fSeriesSkus)
+        } | Select-Object -First 1
         if ($userFSku) {
             $fBasePrice = Get-SkuMonthlyPrice $userFSku
             $addOnCost = [math]::Round($ctx.MonthlyCost - $fBasePrice, 2)

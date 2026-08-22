@@ -24,9 +24,10 @@ BeforeAll {
             [string]$LitigationHold = '',
             [string]$Department = '',
             [string]$MissingSources = '',
-            [string]$Tags = ''
+            [string]$Tags = '',
+            [string]$Breakdown
         )
-        [PSCustomObject]@{
+        $row = [PSCustomObject]@{
             'User Principal Name'            = $UPN
             'Assessment Category'            = $Category
             'Annual License Cost (EUR)'      = $AnnualCost
@@ -43,6 +44,13 @@ BeforeAll {
             'Missing Data Sources'           = $MissingSources
             'All Tags'                       = $Tags
         }
+        # 'Savings Breakdown' is CSV column 98 (OutputWriter:154-160). It is added ONLY when
+        # the caller asks for it, so every pre-BF-152 fixture keeps the trimmed-CSV shape and
+        # exercises the back-compat fallback path -- the same property-guard the engine uses.
+        if ($PSBoundParameters.ContainsKey('Breakdown')) {
+            $row | Add-Member -NotePropertyName 'Savings Breakdown' -NotePropertyValue $Breakdown
+        }
+        $row
     }
 
     function New-MockSubscribedSku {
@@ -1390,14 +1398,11 @@ Describe 'Copilot Watchlist and arbitrage row money attribution (finding #3, nar
         $copilotReclaimRow.'Annual Amount (EUR)' | Should -Be 400
     }
 
-    It 'Documents current arbitrage cross-scenario attribution: E1_TO_BASIC primary with an unrelated secondary INACTIVE_ADDON tag shows the whole row on the arbitrage line (tracked structural follow-up, out of scope here)' {
-        # $tagSavings sums each tagged user's ENTIRE row savings -- it does not attempt a
-        # per-tag split. A user whose PRIMARY category is 'License Arbitrage' (E1_TO_BASIC)
-        # but who also carries an unrelated secondary INACTIVE_ADDON tag shows their full
-        # row amount on the E1_TO_BASIC line; the Unused Premium Add-Ons row counts them
-        # (tag-based Users) but shows Amount=0 for them (category-based Amount, and their
-        # primary category is not 'Shelfware'). This pin documents TODAY'S semantics --
-        # full per-tag savings attribution is a tracked structural follow-up, not fixed here.
+    It 'Trimmed CSV without column 98 keeps the whole-row arbitrage attribution (BF-152 back-compat fallback)' {
+        # BF-152 replaced $tagSavings with $tagSliceSavings on the four arbitrage rows, but a
+        # CSV trimmed of column 98 ('Savings Breakdown') carries no per-tag slices to sum, so
+        # the engine falls back to the pre-BF-152 whole-row behaviour rather than silently
+        # reporting 0 for every arbitrage row. This fixture omits the column deliberately.
         $rows = @(
             (New-MockUserRow -UPN 'arb@c.com' -AnnualCost 200 -Savings 90 -Category 'License Arbitrage' -Tags 'E1_TO_BASIC;INACTIVE_ADDON')
         )
@@ -1405,7 +1410,7 @@ Describe 'Copilot Watchlist and arbitrage row money attribution (finding #3, nar
         $e1Row = $result | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'O365 E1 to Business Basic*' }
         $addOnRow = $result | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -like 'Unused Premium Add-Ons*' }
 
-        [decimal]$e1Row.'Annual Amount (EUR)' | Should -Be ([decimal]90) -Because 'tagSavings attributes the whole row to E1_TO_BASIC'
+        [decimal]$e1Row.'Annual Amount (EUR)' | Should -Be ([decimal]90) -Because 'with no slices available the fallback attributes the whole row to E1_TO_BASIC'
         $addOnRow.Users | Should -Be 1 -Because 'tagCount picks up the secondary INACTIVE_ADDON tag'
         [decimal]$addOnRow.'Annual Amount (EUR)' | Should -Be ([decimal]0) -Because 'catSavings keys on primary category, which is License Arbitrage here, not Shelfware'
     }
@@ -1515,4 +1520,214 @@ Describe 'BF-025 -- the exec-summary device row follows 226 category' {
         [int]$row.Users | Should -Be 2 -Because 'the count is tag-based and must keep reconciling with the amount'
     }
 
+}
+
+# ════════════════════════════════════════════════════════════════
+# BF-142 -- the zero-usage exec rows span BOTH categories after the split
+# ════════════════════════════════════════════════════════════════
+# 050-NoActivity's BACKGROUND_SYNC recs now carry their own Assessment Category
+# ('Background Sync Only') so the heatmap can attribute their euros to the right
+# lens. Every reconciled figure here is primary-category-partitioned, so each site
+# that named 'No Activity' must name both categories or the split silently moves
+# money out of the Tier-1 row, the Tier-1 subtotal, and into OTHER SAVINGS (or,
+# worse, into the Tier-2 subtotal, double-booking it). Mirrors the two-category
+# precedent already used by the Teams Phone row (its two-catSavings sum in Build-ExecutiveSummary).
+Describe 'BF-142 -- Zero M365 Usage exec figures are invariant across the Background Sync category split' {
+
+    BeforeAll {
+        # Same three users and the same euros in both shapes -- only the Category of the
+        # background-sync row differs. Every figure below must be byte-identical.
+        $script:bf142Pre = @(
+            (New-MockUserRow -UPN 'noact@c.com' -AnnualCost 150 -Savings 150 -Category 'No Activity' -Tags 'NO_ACTIVITY')
+            (New-MockUserRow -UPN 'sync@c.com'  -AnnualCost 200 -Savings 200 -Category 'No Activity' -Tags 'BACKGROUND_SYNC')
+            (New-MockUserRow -UPN 'front@c.com' -AnnualCost 400 -Savings 100 -Category 'Frontline Right-Sizing' -Tags 'FRONTLINE')
+        )
+        $script:bf142Post = @(
+            (New-MockUserRow -UPN 'noact@c.com' -AnnualCost 150 -Savings 150 -Category 'No Activity' -Tags 'NO_ACTIVITY')
+            (New-MockUserRow -UPN 'sync@c.com'  -AnnualCost 200 -Savings 200 -Category 'Background Sync Only' -Tags 'BACKGROUND_SYNC')
+            (New-MockUserRow -UPN 'front@c.com' -AnnualCost 400 -Savings 100 -Category 'Frontline Right-Sizing' -Tags 'FRONTLINE')
+        )
+        $script:bf142PreSum  = Build-ExecutiveSummary -UserRows $script:bf142Pre  -SkuInventoryData @{}
+        $script:bf142PostSum = Build-ExecutiveSummary -UserRows $script:bf142Post -SkuInventoryData @{}
+
+        function script:Get-Bf142Row {
+            param($Rows, [string]$Tier, [string]$CategoryLike)
+            $Rows | Where-Object { $_.Tier -eq $Tier -and $_.Category -like $CategoryLike } | Select-Object -First 1
+        }
+    }
+
+    It 'The Tier 1 Zero M365 Usage row counts both categories users' {
+        $pre  = Get-Bf142Row -Rows $script:bf142PreSum  -Tier 'Tier 1' -CategoryLike 'Zero M365 Usage*'
+        $post = Get-Bf142Row -Rows $script:bf142PostSum -Tier 'Tier 1' -CategoryLike 'Zero M365 Usage*'
+        $pre  | Should -Not -BeNullOrEmpty
+        $post | Should -Not -BeNullOrEmpty
+        $pre.Users | Should -Be 2 -Because 'the pre-split shape is the control -- both users sat under one category'
+        $post.Users | Should -Be $pre.Users -Because 'splitting the category must not drop the background-sync user from the zero-usage row'
+    }
+
+    It 'The Tier 1 Zero M365 Usage row sums both categories savings' {
+        $pre  = Get-Bf142Row -Rows $script:bf142PreSum  -Tier 'Tier 1' -CategoryLike 'Zero M365 Usage*'
+        $post = Get-Bf142Row -Rows $script:bf142PostSum -Tier 'Tier 1' -CategoryLike 'Zero M365 Usage*'
+        [decimal]$pre.'Annual Amount (EUR)'  | Should -Be 350 -Because 'control: 150 + 200'
+        [decimal]$post.'Annual Amount (EUR)' | Should -Be ([decimal]$pre.'Annual Amount (EUR)')
+    }
+
+    It 'The Tier 1 and Tier 2 subtotals are unchanged by the split' {
+        $preT1  = Get-Bf142Row -Rows $script:bf142PreSum  -Tier 'Tier 1' -CategoryLike 'TIER 1 SUBTOTAL'
+        $postT1 = Get-Bf142Row -Rows $script:bf142PostSum -Tier 'Tier 1' -CategoryLike 'TIER 1 SUBTOTAL'
+        [decimal]$preT1.'Annual Amount (EUR)'  | Should -Be 350
+        [decimal]$postT1.'Annual Amount (EUR)' | Should -Be ([decimal]$preT1.'Annual Amount (EUR)') -Because 'the background-sync reclaim is still a full-cost Tier 1 finding'
+
+        $preT2  = Get-Bf142Row -Rows $script:bf142PreSum  -Tier 'Tier 2' -CategoryLike 'TIER 2 SUBTOTAL'
+        $postT2 = Get-Bf142Row -Rows $script:bf142PostSum -Tier 'Tier 2' -CategoryLike 'TIER 2 SUBTOTAL'
+        [decimal]$preT2.'Annual Amount (EUR)'  | Should -Be 100
+        [decimal]$postT2.'Annual Amount (EUR)' | Should -Be ([decimal]$preT2.'Annual Amount (EUR)') -Because 'a category left out of the Tier 1 list falls into Tier 2 and double-books'
+    }
+
+    It 'No OTHER SAVINGS reconciliation row appears after the split' {
+        # Tier 1 + Tier 2 already account for every euro here. A stray OTHER SAVINGS row
+        # is the visible symptom of a category that fell out of both subtotal lists.
+        $preOther  = $script:bf142PreSum  | Where-Object { $_.Category -like '*OTHER SAVINGS*' }
+        $postOther = $script:bf142PostSum | Where-Object { $_.Category -like '*OTHER SAVINGS*' }
+        $preOther  | Should -BeNullOrEmpty -Because 'control shape reconciles exactly'
+        $postOther | Should -BeNullOrEmpty -Because 'the split must not orphan the background-sync euros'
+    }
+
+    It 'The .txt narrative zero-usage line is unchanged by the split' {
+        $prePath = Export-OptimizationSummaryText -UserRows $script:bf142Pre -SummaryRows $script:bf142PreSum `
+            -OutputFolder $TestDrive -Timestamp 'BF142PRE'
+        $postPath = Export-OptimizationSummaryText -UserRows $script:bf142Post -SummaryRows $script:bf142PostSum `
+            -OutputFolder $TestDrive -Timestamp 'BF142POST'
+        $preLine  = @(Get-Content $prePath  | Where-Object { $_ -match 'Zero M365 usage \(no app activity\)' }) | Select-Object -First 1
+        $postLine = @(Get-Content $postPath | Where-Object { $_ -match 'Zero M365 usage \(no app activity\)' }) | Select-Object -First 1
+        $preLine  | Should -Not -BeNullOrEmpty
+        # Amount rendering is culture-dependent (N2 -- '350.00' or '350,00'), so pin the
+        # digits and the flagged count rather than a separator.
+        $preLine  | Should -Match '350' -Because 'control: the .txt reads the same two-category population'
+        $preLine  | Should -Match '\(2 flagged\)' -Because 'control: both users sat under one category'
+        $postLine | Should -Be $preLine
+    }
+
+    It 'The .txt Tier 1 / Tier 2 subtotal lines are unchanged by the split' {
+        # Export-OptimizationSummaryText keeps its OWN $tier1Cats list, independent of
+        # Build-ExecutiveSummary's. A category added to one and not the other moves money
+        # between the two narrative subtotals with no visible error.
+        $prePath = Export-OptimizationSummaryText -UserRows $script:bf142Pre -SummaryRows $script:bf142PreSum `
+            -OutputFolder $TestDrive -Timestamp 'BF142PRE2'
+        $postPath = Export-OptimizationSummaryText -UserRows $script:bf142Post -SummaryRows $script:bf142PostSum `
+            -OutputFolder $TestDrive -Timestamp 'BF142POST2'
+        foreach ($label in @('Tier 1 Subtotal', 'Tier 2 Subtotal', 'Total identified waste')) {
+            $rx = [regex]::Escape($label)
+            $preL  = @(Get-Content $prePath  | Where-Object { $_ -match $rx }) | Select-Object -First 1
+            $postL = @(Get-Content $postPath | Where-Object { $_ -match $rx }) | Select-Object -First 1
+            $preL  | Should -Not -BeNullOrEmpty -Because "the control narrative must contain a '$label' line for this to mean anything"
+            $postL | Should -Be $preL -Because "'$label' must not move when the background-sync rows change category"
+        }
+    }
+}
+
+Describe 'BF-152 -- arbitrage display rows book only their own tag slice (column 98)' {
+
+    BeforeAll {
+        # Column 98 'Savings Breakdown' is 'TAG=amount;TAG=amount' over the recs that booked
+        # Savings > 0, invariant-culture decimals, RAW pre-cap (OutputWriter:154-160).
+        # 'arb@c.com'  -- E1_TO_BASIC books 90, an unrelated INACTIVE_ADDON books 50.
+        # 'noslice@c.com' -- carries E3_TO_E1 as a secondary tag that booked nothing.
+        # 'legacy@c.com'  -- trimmed CSV shape (no column 98 at all).
+        $script:bf152Rows = @(
+            (New-MockUserRow -UPN 'arb@c.com' -AnnualCost 300 -Savings 140 -Category 'License Arbitrage' `
+                -Tags 'E1_TO_BASIC;INACTIVE_ADDON' -Breakdown 'E1_TO_BASIC=90.00;INACTIVE_ADDON=50.00')
+            (New-MockUserRow -UPN 'noslice@c.com' -AnnualCost 400 -Savings 400 -Category 'Dormant' `
+                -Tags 'DORMANT;E3_TO_E1' -Breakdown 'DORMANT=400.00')
+            (New-MockUserRow -UPN 'bp@c.com' -AnnualCost 500 -Savings 260 -Category 'License Arbitrage' `
+                -Tags 'E3_TO_BP;INACTIVE_ADDON' -Breakdown 'E3_TO_BP=210.00;INACTIVE_ADDON=50.00')
+            (New-MockUserRow -UPN 'apps@c.com' -AnnualCost 160 -Savings 130 -Category 'License Arbitrage' `
+                -Tags 'APPS_ARBITRAGE;INACTIVE_ADDON' -Breakdown 'APPS_ARBITRAGE=64.80;INACTIVE_ADDON=65.20')
+        )
+        $script:bf152Sum = Build-ExecutiveSummary -UserRows $script:bf152Rows -SkuInventoryData @{}
+
+        function script:Get-Bf152Row {
+            param([string]$CategoryLike)
+            $script:bf152Sum | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like $CategoryLike } | Select-Object -First 1
+        }
+    }
+
+    It 'E1 to Business Basic shows only the E1_TO_BASIC slice, not the whole row' {
+        $row = Get-Bf152Row -CategoryLike 'O365 E1 to Business Basic*'
+        $row | Should -Not -BeNullOrEmpty
+        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]90) -Because 'the other 50 belongs to the co-fired INACTIVE_ADDON finding on the same row'
+        $row.Users | Should -Be 1 -Because 'the Users column stays tag-based and must not move'
+    }
+
+    It 'A tag that booked nothing on the row contributes 0, not the row total' {
+        $row = Get-Bf152Row -CategoryLike 'E3 to E1*'
+        $row | Should -Not -BeNullOrEmpty
+        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]0) -Because 'E3_TO_E1 has no slice on that row -- the 400 is the Dormant reclaim'
+        $row.Users | Should -Be 1 -Because 'the user still carries the tag, so the count is unchanged'
+    }
+
+    It 'E3 to Business Premium shows its own slice' {
+        $row = Get-Bf152Row -CategoryLike 'M365 E3 to Business Premium*'
+        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]210) -Because 'the row total is 260 -- the extra 50 is a co-fired add-on reclaim'
+    }
+
+    It 'Apps arbitrage shows its own slice and parses invariant-culture decimals' {
+        $row = Get-Bf152Row -CategoryLike 'Apps Enterprise to Apps Business*'
+        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]64.80) -Because 'the 65.20 belongs to a co-fired add-on finding'
+    }
+
+    It 'Mixes slice rows and trimmed rows without column 98 in one run' {
+        # A trimmed row falls back to its whole-row savings; a column-98 row contributes only
+        # its slice. Both must land on the same display row.
+        $mixed = @(
+            (New-MockUserRow -UPN 'arb@c.com' -AnnualCost 300 -Savings 140 -Category 'License Arbitrage' `
+                -Tags 'E1_TO_BASIC;INACTIVE_ADDON' -Breakdown 'E1_TO_BASIC=90.00;INACTIVE_ADDON=50.00')
+            (New-MockUserRow -UPN 'legacy@c.com' -AnnualCost 200 -Savings 60 -Category 'License Arbitrage' -Tags 'E1_TO_BASIC')
+        )
+        $sum = Build-ExecutiveSummary -UserRows $mixed -SkuInventoryData @{}
+        $row = $sum | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'O365 E1 to Business Basic*' } | Select-Object -First 1
+        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]150) -Because '90 from the slice plus the trimmed row''s whole 60'
+        $row.Users | Should -Be 2
+    }
+
+    It 'A present-but-empty column 98 contributes 0 rather than falling back to the row total' {
+        # An empty cell is a MEASURED answer: no rec on that row booked Savings > 0. Falling
+        # back there would re-import the very whole-row attribution BF-152 removes.
+        $rows = @(
+            (New-MockUserRow -UPN 'empty@c.com' -AnnualCost 300 -Savings 120 -Category 'Compliance Gap' -Tags 'COMPLIANCE_GAP;E1_TO_BASIC' -Breakdown '')
+        )
+        $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $row = $sum | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'O365 E1 to Business Basic*' } | Select-Object -First 1
+        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]0)
+    }
+
+    It 'The .txt narrative arbitrage lines agree with the exec CSV rows' {
+        $txtPath = Export-OptimizationSummaryText -UserRows $script:bf152Rows -SummaryRows $script:bf152Sum `
+            -OutputFolder $TestDrive -Timestamp 'BF152TXT'
+        $e1Line   = @(Get-Content $txtPath | Where-Object { $_ -match 'O365 E1 -> Biz Basic' })   | Select-Object -First 1
+        $e3E1Line = @(Get-Content $txtPath | Where-Object { $_ -match 'O365 E3 -> E1' })          | Select-Object -First 1
+        $bpLine   = @(Get-Content $txtPath | Where-Object { $_ -match 'M365 E3 -> Biz Premium' }) | Select-Object -First 1
+        $appsLine = @(Get-Content $txtPath | Where-Object { $_ -match 'Apps Enterprise -> Apps Business' }) | Select-Object -First 1
+        $e1Line   | Should -Not -BeNullOrEmpty
+        # N2 rendering is culture-dependent ('90.00' or '90,00'), so pin the digits only.
+        $e1Line   | Should -Match '90[.,]00' -Because 'the .txt twin must show the slice, not the 140 row total'
+        $e1Line   | Should -Not -Match '140[.,]00'
+        $e3E1Line | Should -Match '0[.,]00'
+        $e3E1Line | Should -Not -Match '400[.,]00'
+        $bpLine   | Should -Match '210[.,]00'
+        $appsLine | Should -Match '64[.,]80'
+    }
+
+    It 'The Copilot Reclaim row deliberately keeps the whole-row PR #31 behaviour (recorded scope decision)' {
+        # BF-152 changed EXACTLY the four arbitrage rows. $tagSavings itself is untouched, so
+        # the Copilot rows still sum the tag-carrier's whole row. Pinned so a future sweep of
+        # the helper has to make that call deliberately.
+        $rows = @(
+            (New-MockUserRow -UPN 'cp@c.com' -AnnualCost 400 -Savings 400 -Category 'Dormant' `
+                -Tags 'DORMANT;COPILOT_RECLAIM' -Breakdown 'DORMANT=400.00')
+        )
+        $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $row = $sum | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Reclaim (zero Copilot, zero M365)' } | Select-Object -First 1
+        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]400)
+    }
 }

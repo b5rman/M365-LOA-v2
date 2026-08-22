@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 27 Pester test files, 4,775 tests
+tests/                                   # 27 Pester test files, 4,839 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,34 +443,35 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.142** -- latest change below; the full history (148 entries) is in
+Current: **v0.9.143** -- latest change below; the full history (149 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.142 -- A failed apps-usage report never reads as "no desktop"; Copilot evidence is product- and read-aware
+### v0.9.143 -- Dashboard tiles put euros on the right card; exec arbitrage rows show their own money; variant spellings reach five more assessments
 
-- When the Microsoft 365 Apps usage report was not collected, every user's desktop-usage flags
-  read as false, so the E3-to-E1 downgrade booked its full delta on an unmeasured "web/mobile
-  only" premise and the Exchange-only downgrade failed to stand down for real web-app users.
-  The E3-to-E1 assessment now presents a review card naming the gap (with the figure as a
-  conditional only -- and, for a Windows 365 Enterprise holder whose suite supplies the Cloud
-  PC prerequisites, the condition also names that dependency, which is measured even when app
-  usage is not); the Exchange-only downgrade stands down entirely, mirroring its existing
-  Teams-device handling. A user merely absent from a collected report is still a measured
-  zero -- behaviour there is unchanged.
-- The Business Premium downgrade now nets the Defender for Office 365 P1 replacement cost as
-  a stated precaution when policy coverage could not be evaluated this run (previously the
-  gross delta was booked), reading the user's actual entitlements so a disabled service plan
-  is never counted; the disabled-shared-mailbox reclaim gained the same "MDO policy scope was
-  not evaluated" note its shared-mailbox sibling already carried.
-- Microsoft 365 Copilot for Sales (a Dynamics 365 product whose usage is invisible to the
-  M365 Copilot report) is no longer swept into the M365 Copilot assessment: a Sales-only seat
-  previously booked a full reclaim at High confidence off the wrong report, and a Sales seat
-  next to an unpriced education Copilot could be quoted at the Dynamics price. Dynamics
-  Copilot products are outside this audit's scope and are no longer assessed.
-- A mailbox with recorded reads but no sends or receives is no longer reclaimed as "zero M365
-  workload activity" -- somebody is opening that mailbox, so the Copilot seat routes to the
-  watchlist instead, and the watchlist card names the reads as its evidence.
-- **Test coverage**: 4,737 -> 4,775 Pester tests.
+- The dashboard's dormant Cloud PC and background-sync findings now carry their own assessment
+  categories on every surface: previously a dormant Cloud PC's full-cost figure was booked
+  under the "Under 10 connected hours" tile (with the Dormant Cloud PC tile listing the same
+  users and no money), and background-sync seats' euros sat under Zero M365 Usage. The
+  executive summary's Tier-1 totals are unchanged by construction (the zero-usage row now sums
+  both categories), the customer XLSX shows the two Cloud PC lenses as separate pivot rows,
+  and tile membership no longer leaks onboarding-watch users into unrelated tiles (the tile
+  map now derives each row's primary finding the same way the savings gate does).
+- The four license-arbitrage lines in the executive summary (E1-to-Basic, E3-to-E1,
+  E3-to-Business-Premium, Apps arbitrage) now show only their own finding's figure, read from
+  the per-finding savings breakdown, instead of each user's whole-row total -- euros belonging
+  to co-fired findings no longer inflate those display lines. Reconciled subtotals were
+  already correct and are pinned unchanged.
+- A Cloud PC edition with no row in the current price list is no longer presented as a
+  High-confidence removal candidate showing EUR 0.00 -- the card names the pricing gap and
+  asks for the cost to be confirmed before acting.
+- Five assessments now recognise the modern, EEA, no-Teams, HUB and COMM license spellings
+  they always meant to cover: the disabled-account litigation-hold guidance (including the
+  correction that Microsoft 365 F3 / F1 editions cannot do Inactive Mailbox conversion), the
+  MDO-P1-in-E3 packaging caveat, the E3 compliance-coverage review, the OneDrive-ceiling
+  remedy (no more suggesting an E3/E5 upgrade to a no-Teams E3 holder), and the
+  frontline-stack review. The Plan-1-plus-Archiving reclaim path also recognises the real
+  standalone archiving add-on part number.
+- **Test coverage**: 4,775 -> 4,839 Pester tests.
 
 ## License
 

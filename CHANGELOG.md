@@ -1,10 +1,37 @@
 # Changelog
 
-Current: **v0.9.142**
+Current: **v0.9.143**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.143 -- Dashboard tiles put euros on the right card; exec arbitrage rows show their own money; variant spellings reach five more assessments
+
+- The dashboard's dormant Cloud PC and background-sync findings now carry their own assessment
+  categories on every surface: previously a dormant Cloud PC's full-cost figure was booked
+  under the "Under 10 connected hours" tile (with the Dormant Cloud PC tile listing the same
+  users and no money), and background-sync seats' euros sat under Zero M365 Usage. The
+  executive summary's Tier-1 totals are unchanged by construction (the zero-usage row now sums
+  both categories), the customer XLSX shows the two Cloud PC lenses as separate pivot rows,
+  and tile membership no longer leaks onboarding-watch users into unrelated tiles (the tile
+  map now derives each row's primary finding the same way the savings gate does).
+- The four license-arbitrage lines in the executive summary (E1-to-Basic, E3-to-E1,
+  E3-to-Business-Premium, Apps arbitrage) now show only their own finding's figure, read from
+  the per-finding savings breakdown, instead of each user's whole-row total -- euros belonging
+  to co-fired findings no longer inflate those display lines. Reconciled subtotals were
+  already correct and are pinned unchanged.
+- A Cloud PC edition with no row in the current price list is no longer presented as a
+  High-confidence removal candidate showing EUR 0.00 -- the card names the pricing gap and
+  asks for the cost to be confirmed before acting.
+- Five assessments now recognise the modern, EEA, no-Teams, HUB and COMM license spellings
+  they always meant to cover: the disabled-account litigation-hold guidance (including the
+  correction that Microsoft 365 F3 / F1 editions cannot do Inactive Mailbox conversion), the
+  MDO-P1-in-E3 packaging caveat, the E3 compliance-coverage review, the OneDrive-ceiling
+  remedy (no more suggesting an E3/E5 upgrade to a no-Teams E3 holder), and the
+  frontline-stack review. The Plan-1-plus-Archiving reclaim path also recognises the real
+  standalone archiving add-on part number.
+- **Test coverage**: 4,775 -> 4,839 Pester tests.
 
 ### v0.9.142 -- A failed apps-usage report never reads as "no desktop"; Copilot evidence is product- and read-aware
 

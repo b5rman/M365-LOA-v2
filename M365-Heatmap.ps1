@@ -280,12 +280,17 @@ $_tagDisplayMap = (Get-LoaTagDisplay).DisplayMap
 $_tagRouteMap = (Get-LoaTagDisplay).RouteMap
 
 # ── The assessable-row set: SINGLE SOURCE OF TRUTH for every assessment view ──
-# One filtered set, consumed by BOTH the per-user data ($userData -> the USERS embed, the
-# by-user table, the dept/category filters, the workload matrix) AND the tile-counting loop
-# further down. They previously filtered independently -- $userData here, tiles against the
-# raw $rows -- so a row dropped from one but not the other made a tile advertise N users and
-# list fewer on click. Deriving both from this set means the badge and its drill-down are
-# structurally incapable of disagreeing.
+# One filtered set with FIVE consumers, all of which must read it and none of which may
+# re-derive its own filter from the raw $rows:
+#   1. $userData          -- the USERS embed, by-user table, dept/category filters, matrix
+#   2. $liveCategories    -- which categories enter the tile grid at all
+#   3. $_tagToRows        -- the tag index behind every tile's secondary membership
+#   4. $_catToFirstTags   -- which tags each category auto-tile claims as its own (BF-141)
+#   5. $primaryMatched    -- the tile-counting loop's primary (money-bearing) membership
+# These previously filtered independently -- $userData here, tiles against the raw $rows --
+# so a row dropped from one but not the other made a tile advertise N users and list fewer
+# on click. Deriving them all from this set means badge and drill-down are structurally
+# incapable of disagreeing.
 #
 # Excluded:
 #   1. No Findings / blank / Unlicensed -- nothing to assess.
@@ -445,15 +450,23 @@ $tileDefs = @(
     [PSCustomObject]@{ Label='Guest w/ Paid Licenses'; Desc='B2B guest holding a paid license'; CatKey='guest';                            TagKey=@('GUEST_REVIEW');           Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Automation Accounts';    Desc='Service/automation account';       CatKey='^automation.account$';             TagKey=@('AUTOMATION_ACCOUNT');     Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Dormant Admin Accounts'; Desc='Admin with no sign-in detected';   CatKey='dormant.admin';                    TagKey=@('DORMANT_ADMIN');          Color='#3ddad7'; Tier=1 }
-    # CPC_DORMANT/CPC_NEVER_SIGNED_IN keep 150's default category 'Cloud PC Review', so
-    # this tile is tag-driven (its old '^dormant.cloud.pc$' CatKey matched no category).
-    [PSCustomObject]@{ Label='Dormant Cloud PC';       Desc='0 hours in the connection report window'; CatKey='';                          TagKey=@('CPC_DORMANT','CPC_NEVER_SIGNED_IN'); Color='#3ddad7'; Tier=1 }
+    # BF-142: 150-CloudPcUtilization's CPC_DORMANT / CPC_NEVER_SIGNED_IN arms now set their
+    # own rec.Category ('Dormant Cloud PC'), so this tile owns those rows by CatKey AND by
+    # tag -- exactly the Onboarding Watch tile's shape above. Before the scenario carried a
+    # category the CatKey matched nothing and 'Cloud PC Review' below primary-matched the
+    # dormant rows instead, booking a 0-hour full reclaim under "Under 10 connected hours
+    # recorded" while this tile listed the same users with no money at all.
+    [PSCustomObject]@{ Label='Dormant Cloud PC';       Desc='0 hours in the connection report window'; CatKey='^dormant.cloud.pc$';        TagKey=@('CPC_DORMANT','CPC_NEVER_SIGNED_IN'); Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Cloud PC Review';        Desc='Under 10 connected hours recorded';    CatKey='^cloud.pc.review$';           TagKey=@('CPC_LOW_USAGE');          Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Unused Add-Ons';           Desc='No activation detected';          CatKey='^shelfware$';                     TagKey=@('INACTIVE_ADDON');         Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Copilot Reclaim';        Desc='Zero usage & zero readiness';      CatKey='^copilot.reclaim$';               TagKey=@('COPILOT_RECLAIM');        Color='#3ddad7'; Tier=1 }
-    # COLD_STORAGE/BACKGROUND_SYNC keep 050's default category 'No Activity' -- tag-driven.
-    # (COLD_STORAGE now lives in the Tier-2 section below -- see its own note there.)
-    [PSCustomObject]@{ Label='Background Sync Only';   Desc='Sync traffic, no user interaction';        CatKey='';                         TagKey=@('BACKGROUND_SYNC');        Color='#3ddad7'; Tier=1 }
+    # COLD_STORAGE keeps 050's default category 'No Activity' -- tag-driven, and it lives in
+    # the Tier-2 section below (see its own note there).
+    # BF-142: BACKGROUND_SYNC no longer does. 050 now stamps 'Background Sync Only' on both
+    # its sync arms, so this tile owns them by CatKey as well as by tag; before that, 'Zero
+    # M365 Usage' primary-matched the abandoned-device reclaim and rendered it as "No app
+    # activity in period", which is the one thing a syncing device demonstrably is not.
+    [PSCustomObject]@{ Label='Background Sync Only';   Desc='Sync traffic, no user interaction';        CatKey='^background.sync.only$';   TagKey=@('BACKGROUND_SYNC');        Color='#3ddad7'; Tier=1 }
 
     # ── Tier 2: Right-sizing (partial savings via downgrade/swap) ────────────
     # BF-033 (2026-08-14): moved here from the Tier-1 section, Tier 1 -> 2 in lockstep with
@@ -605,9 +618,16 @@ $_autoTileDesc = @{
     # flagged as auto-tiled (via category default or a tag not claimed by a predefined
     # tileDefs entry) with no subtitle -- each verified against its emitting scenario's
     # current Evaluate block, not assumed from the label name alone.
+    # BF-142: both labels also exist as PREDEFINED tiles, and since their scenarios now
+    # emit matching categories the predefined CatKey claims them -- so these entries are
+    # never read at runtime. They are kept (and kept semantically aligned with the tile's
+    # own Desc) for the same reason the guard requires them of every other label-matched
+    # tag tile: coverage must stay complete if the runtime label-match path ever changes.
+    'Background Sync Only'             = 'Sync traffic, no user interaction'
     'Cloud PC Prerequisite'            = 'Cloud PC missing base license'
     'Cloud PC Review'                  = 'Low Cloud PC connection activity'
     'Copilot Security'                 = 'Security Copilot license holder'
+    'Dormant Cloud PC'                 = '0 hours in the connection report window'
     # E5_CONSOLIDATION fires from TWO 085 branches: priced delta<=0 (non-exceeding
     # confirmed) AND the price-guard (unpriced -- comparison never computed), so the
     # subtitle must not assert the comparison's outcome.
@@ -665,14 +685,29 @@ foreach ($_r in $assessableRows) {
     }
 }
 
-# Empirical first-tag map: for rows where a tag is FIRST in All Tags, the row's primary
-# category is that tag's category (OutputWriter emits tags in scenario-priority order).
-# Used to hand each category auto-tile the tags that belong to it.
+# Empirical primary-tag map: for rows whose PRIMARY tag is T, the row's primary category
+# is T's category. Used to hand each category auto-tile the tags that belong to it.
+#
+# BF-141: this used to take the RAW first entry of 'All Tags'. OutputWriter emits tags in
+# scenario FILE order, which is only a PROXY for rec-Priority order -- 030-NeverSignedIn's
+# ONBOARDING_WATCH (rec Priority 9999, file position 030) leads the cell while a later,
+# lower-Priority finding owns the row's real primary category. One such row therefore put
+# ONBOARDING_WATCH on the OTHER category's auto-tile TagKey, and secondary matching then
+# pulled EVERY onboarding-watch user into that tile's badge and drill-down. Money stayed
+# primary-only, so this was a user-count defect, not a money one. Get-LoaPrimaryTag
+# (modules/TagDisplay.psm1) is the single source of truth for the derivation and was
+# already used by the tile savings route gate below and by ExcelWriter's pivot.
+#
+# Built over $assessableRows, not $rows -- the same contract as $liveCategories and
+# $_tagToRows. This map is the FIFTH consumer of that set (see its comment at the top of
+# this file): off the raw rows, a row the assessment views deliberately exclude (a PURE
+# Copilot-Active row) could still donate a tag to a tile's TagKey and widen its
+# membership beyond anything the drill-down can list.
 $_catToFirstTags = @{}
-foreach ($_r in $rows) {
+foreach ($_r in $assessableRows) {
     $_at = $_r.'All Tags'
     if (-not $_at) { continue }
-    $_first = (($_at -split ';\s*')[0]).Trim()
+    $_first = Get-LoaPrimaryTag -AllTags "$_at"
     if (-not $_first) { continue }
     $_c = $_r.'Assessment Category'
     if (-not $_c -or $_skipCats.Contains($_c)) { continue }
@@ -3290,6 +3325,12 @@ const CAT_COLORS = {
   'dormant':              '#ef6ea7',       // pink
   'disabled':             '#ff8a65',       // warm peach
   'no activity':          '#ffb380',       // light peach
+  // BF-142: 050's BACKGROUND_SYNC recs used to arrive here as 'No Activity' and pick up the
+  // light peach below. They now carry their own category, which matched no key at all and
+  // fell through to the muted default -- the same rows, suddenly greyed out. Same colour as
+  // its zero-usage sibling on purpose: the split changed which tile owns the euros, not
+  // which family of finding this is. Substring-safe (it collides with no other key).
+  'background sync':      '#ffb380',       // light peach
   'zero':                 '#ffb380',       // light peach
   'never signed':         '#f0a070',       // amber peach
   'inactive hold':        '#ff8a65',       // warm peach

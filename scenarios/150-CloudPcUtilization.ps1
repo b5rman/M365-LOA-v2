@@ -149,6 +149,29 @@
             $cpcAnnualCost = [math]::Round($cpcMonthlyCost * 12, 2)
             $cpcFriendly = ($userCpcSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
 
+            # BF-153: CPC_LVL_* is a genuine Cloud PC Enterprise spelling (Test-CpcEnterpriseSku
+            # accepts it, and the catalogue carries friendly names for it) with no row in
+            # M365SkuPricing.csv. The two absence-based blocks below (0 connected hours, and no
+            # usage row for the user at all) therefore rendered
+            # "(EUR 0.00/mo) ... Annual cost: EUR 0.00" at High/Medium confidence -- a confident
+            # reclaim of a real product quoting zero euros. Switch the price parenthetical and
+            # the money tail to the repo's unpriced convention (100-CopilotAdoption's BF-127
+            # shape) and demote to Review: an unpriced reclaim cannot be High. No booked figure
+            # moves -- Savings on those arms is $cpcAnnualCost, which is already 0 when unpriced.
+            #
+            # The under-10-hours arm below is deliberately NOT routed through these: its own
+            # Get-CpcFamilyFloorPrice guard already lands an unpriced holder on a truthful
+            # Savings=0/Review card naming the price-catalogue gap (RC1 ord 54).
+            $cpcPriced = $cpcMonthlyCost -gt 0
+            $cpcPriceTag = if ($cpcPriced) {
+                "($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo)"
+            } else { "(not in the current price list)" }
+            $cpcCostTail = if ($cpcPriced) {
+                " Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))."
+            } else {
+                " No annual cost is shown because this Cloud PC has no row in the current price list -- confirm its cost before acting."
+            }
+
             # Activity context
             $cpcActivityParts = @()
             if ($ctx.CpcDaysSinceSignIn -ne $null -and $ctx.CpcDaysSinceSignIn -ne '') {
@@ -192,18 +215,31 @@
                     # sends only select/top/skip), so the window is fixed by the API, not by
                     # -ReportPeriod. Mirrors RC1 ord 54's already-shipped phrasing (:151/:156).
                     if ($ctx.IsDormant -or ($ctx.SignInDataLoaded -and $ctx.LastSignIn -eq '')) {
+                        # BF-142: a dormant / never-connected Cloud PC is a DIFFERENT finding
+                        # from the low-usage right-size this scenario defaults to, so it gets
+                        # its own Category (030's ONBOARDING_WATCH precedent). Leaving the
+                        # default 'Cloud PC Review' let the heatmap's "Under 10 connected
+                        # hours recorded" tile primary-match -- and book the full reclaim of --
+                        # rows that recorded ZERO hours, while the Dormant Cloud PC tile
+                        # listed the same users with no money. KEEP IN LOCKSTEP with the
+                        # sibling no-usage-row arm below and with M365-Heatmap.ps1's
+                        # '^dormant.cloud.pc$' tile CatKey.
                         $rec.Tag = if ($ctx.CpcNeverSignedIn) { 'CPC_NEVER_SIGNED_IN' } else { 'CPC_DORMANT' }
-                        $rec.Confidence = 'High'
-                        $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) has 0 connected hours in the Cloud PC connection report's recent window and no recent sign-in activity.$cpcNeverNote$cpcActivityStr The Cloud PC license may be a candidate for removal or reassignment. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))."
+                        $rec.Category = 'Dormant Cloud PC'
+                        # BF-153: an unpriced Cloud PC cannot carry a High-confidence reclaim.
+                        $rec.Confidence = if ($cpcPriced) { 'High' } else { 'Review' }
+                        $rec.Text = "$cpcFriendly $cpcPriceTag has 0 connected hours in the Cloud PC connection report's recent window and no recent sign-in activity.$cpcNeverNote$cpcActivityStr The Cloud PC license may be a candidate for removal or reassignment.$cpcCostTail"
                     } else {
-                        $rec.Tag = 'CPC_LOW_USAGE'; $rec.Confidence = 'Medium'
+                        $rec.Tag = 'CPC_LOW_USAGE'
+                        # BF-153: Review when the held Cloud PC has no price row (see $cpcPriced above).
+                        $rec.Confidence = if ($cpcPriced) { 'Medium' } else { 'Review' }
                         # BF-075: $cpcNeverNote is rendered here as well as on the dormant arm
                         # above. This arm is precisely the one the BF-075 fix makes reachable --
                         # a user active in Entra whose Cloud PC has never been connected to --
                         # and omitting the strongest evidence the card now has would leave the
                         # reader with '0 connected hours' and no explanation of why. Additive:
                         # the note is empty for every account without the flag.
-                        $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) has 0 connected hours in the Cloud PC connection report's recent window, but $cpcActivityClaim.$cpcNeverNote$cpcActivityStr Consider whether the Cloud PC is still needed. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))."
+                        $rec.Text = "$cpcFriendly $cpcPriceTag has 0 connected hours in the Cloud PC connection report's recent window, but $cpcActivityClaim.$cpcNeverNote$cpcActivityStr Consider whether the Cloud PC is still needed.$cpcCostTail"
                     }
                     $results.Add($rec)
                 } elseif ($cpcHours -lt 10) {
@@ -253,9 +289,13 @@
                 $rec = [Recommendation]::new()
                 $rec.Savings = $cpcAnnualCost
                 if ($ctx.IsDormant -or ($ctx.SignInDataLoaded -and $ctx.LastSignIn -eq '')) {
+                    # BF-142 lockstep twin of the 0-connected-hours arm above -- same tags,
+                    # same dormancy lens, so the same dedicated Category.
                     $rec.Tag = if ($ctx.CpcNeverSignedIn) { 'CPC_NEVER_SIGNED_IN' } else { 'CPC_DORMANT' }
-                    $rec.Confidence = 'High'
-                    $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) is provisioned but no connection data was returned for this user, and there is no recent sign-in activity.$cpcNeverNote$cpcActivityStr The license may be a candidate for removal or reassignment. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))."
+                    $rec.Category = 'Dormant Cloud PC'
+                    # BF-153: an unpriced Cloud PC cannot carry a High-confidence reclaim.
+                    $rec.Confidence = if ($cpcPriced) { 'High' } else { 'Review' }
+                    $rec.Text = "$cpcFriendly $cpcPriceTag is provisioned but no connection data was returned for this user, and there is no recent sign-in activity.$cpcNeverNote$cpcActivityStr The license may be a candidate for removal or reassignment.$cpcCostTail"
                 } else {
                     # RC6 ord 53: same evidence-gated claim as the CPC_LOW_USAGE branch above.
                     # BF-075 (cubic r1): $cpcNeverNote belongs on this arm too. The BF-075 guard
@@ -265,8 +305,10 @@
                     # returned", which reads as a collection gap when the audit in fact has a
                     # measured answer. Same splice position as the three sibling arms; additive,
                     # empty for every account without the flag.
-                    $rec.Tag = 'CPC_LOW_USAGE'; $rec.Confidence = 'Medium'
-                    $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) is provisioned but no connection data was returned for this user, and $cpcActivityClaim.$cpcNeverNote$cpcActivityStr Consider whether the Cloud PC assignment is still needed. Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))."
+                    $rec.Tag = 'CPC_LOW_USAGE'
+                    # BF-153: Review when the held Cloud PC has no price row (see $cpcPriced above).
+                    $rec.Confidence = if ($cpcPriced) { 'Medium' } else { 'Review' }
+                    $rec.Text = "$cpcFriendly $cpcPriceTag is provisioned but no connection data was returned for this user, and $cpcActivityClaim.$cpcNeverNote$cpcActivityStr Consider whether the Cloud PC assignment is still needed.$cpcCostTail"
                 }
                 $results.Add($rec)
             }

@@ -149,9 +149,24 @@
                 # Deliberately no Get-HoldDisclosure call: the helper's suffix qualifies
                 # REMOVAL advice, and this arm gives none (BF-006 added it to the arm below
                 # for exactly that reason).
+                # BF-142: BOTH sync arms carry their own Category. Background sync is a
+                # different finding from zero usage -- the account IS transmitting, which is
+                # exactly what the heatmap's 'Zero M365 Usage' tile ("No app activity in
+                # period") denies. While these recs kept the default 'No Activity' that tile
+                # primary-matched them and booked their euros, leaving the Background Sync
+                # Only tile listing the same users with no money. KEEP IN LOCKSTEP with
+                # M365-Heatmap.ps1's '^background.sync.only$' tile CatKey and with the FIVE
+                # SummaryEngine.psm1 sites that name 'Background Sync Only' beside
+                # 'No Activity' (the exec Zero-M365-Usage row, the exec Tier-1 inclusion
+                # list, the exec Tier-2 -notin EXCLUSION list -- the independent array whose
+                # omission double-books across both subtotals -- and the .txt narrative's own
+                # $noActivity* counters and $tier1Cats).
+                # Every reconciled exec figure there is primary-category-partitioned, so a
+                # category named at only some of those sites moves money silently.
+                # COLD_STORAGE and NO_ACTIVITY deliberately keep 'No Activity'.
                 if ($hasRecentSignIn) {
                     $rec = [Recommendation]::new()
-                    $rec.Tag = 'BACKGROUND_SYNC'; $rec.Category = 'No Activity'
+                    $rec.Tag = 'BACKGROUND_SYNC'; $rec.Category = 'Background Sync Only'
                     $rec.Text = "User shows 0 interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $($ctx.ODSynced) file(s) in the background. The last Entra sign-in was $($ctx.DaysSinceSignIn) days ago, which contradicts the abandoned-device reading this pattern usually indicates. Review device status and whether the account is actively used -- no saving is claimed on this evidence."
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                     return $rec
@@ -163,7 +178,7 @@
                 # at full AnnualCost regardless (the helper never touches Savings itself).
                 $hold050bg = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
                 $rec = [Recommendation]::new()
-                $rec.Tag = 'BACKGROUND_SYNC'; $rec.Category = 'No Activity'
+                $rec.Tag = 'BACKGROUND_SYNC'; $rec.Category = 'Background Sync Only'
                 $rec.Text = "User shows 0 interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $($ctx.ODSynced) file(s) in the background. This usually indicates an abandoned, powered-on device. Review device status and whether the account is actively used before considering license removal.$($hold050bg.Suffix)"
                 $rec.Savings = $ctx.AnnualCost; $rec.Confidence = if ($hold050bg.Demote) { 'Review' } else { 'Medium' }; $rec.Tier = 1
                 return $rec

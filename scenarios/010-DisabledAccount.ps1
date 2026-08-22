@@ -108,15 +108,57 @@
                 # Frontline (F1/F3) does NOT qualify -- 2 GB Kiosk mailbox + no native
                 # Litigation Hold capability. Recommending Inactive Mailbox on F-series would
                 # drive a license-removal action that destroys mailbox content after 30-day grace.
+                # BF-147 -- membership is HELD-OR-CANONICAL (the PR #146/#153 alias rule).
+                # The closed literal list below could only ever match the spellings named in
+                # it, so a MICROSOFT365_E3 holder (Microsoft's modern partnumber) or any
+                # EEA / no-Teams / HUB variant on hold read as "no qualifying subscription"
+                # and got the generic verify-the-entitlement text instead of the confident
+                # Inactive-Mailbox path -- while the very same product spelled SPE_E3 got it.
+                # Resolve-SkuCanonicalBase brings that whole family in generically
+                # (MICROSOFT365_E3 -> SPE_E3, Microsoft_365_E5_(no_Teams) -> SPE_E5,
+                # O365_w/o Teams Bundle_M3 -> SPE_E3, Office_365_E3_(no_Teams) ->
+                # ENTERPRISEPACK, and so on) rather than by growing the list again.
+                # MICROSOFT365_E3 / MICROSOFT365_E5 are ALSO named literally: a literal
+                # guarantee is never traded for a catalogue dependency (PR #164's rule), so
+                # the two most common modern spellings still match on a degraded alias map.
+                # OUT -- M365_E5_SUITE_COMPONENTS is the ONLY alias key resolving into this
+                # set that is not a base suite at all. Learn ("Understand the Microsoft 365
+                # E3 and E5 Extra Features license") describes it as an add-on assigned on
+                # top of an E3/E5 Original Enterprise Agreement subscription, and its
+                # service-plan list carries no Exchange plan, so it can never be the
+                # subscription that entitles Inactive-Mailbox conversion. Same reasoning that
+                # keeps its E3 twin (Microsoft_365_E3_Extra_Features) out of six other sites
+                # in this repo -- and excluding it here is behaviour-preserving, since the
+                # old literal list never matched it either.
                 $expensiveHoldSkus = @(
-                    "SPE_E5","SPE_E3","ENTERPRISEPACK","ENTERPRISEPREMIUM",
+                    "SPE_E5","SPE_E3","MICROSOFT365_E3","MICROSOFT365_E5","ENTERPRISEPACK","ENTERPRISEPREMIUM",
                     "M365EDU_A3_FACULTY","M365EDU_A3_STUDENT","M365EDU_A5_FACULTY","M365EDU_A5_STUDENT",
                     "ENTERPRISEPACK_GOV","ENTERPRISEPREMIUM_GOV"
                 )
-                $hasExpensiveHoldSku = @($ctx.SkuList | Where-Object { $_ -in $expensiveHoldSkus }).Count -gt 0
+                $notBaseSuiteSkus010 = @("M365_E5_SUITE_COMPONENTS")
+                $hasExpensiveHoldSku = @($ctx.SkuList | Where-Object {
+                    ($_ -notin $notBaseSuiteSkus010) -and (
+                        ($_ -in $expensiveHoldSkus) -or
+                        ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $expensiveHoldSkus)
+                    )
+                }).Count -gt 0
                 # Detect F-series-only base for the "Inactive Mailbox not available" path.
-                $fSeriesSkus = @("SPE_F1","SPE_F3","DESKLESSPACK","M365_F1","M365_F3")
-                $hasFSeries = @($ctx.SkuList | Where-Object { $_ -in $fSeriesSkus }).Count -gt 0
+                # BF-147: "SPE_F3" and "M365_F3" are NOT Microsoft partnumbers -- Microsoft 365
+                # F3 is SPE_F1 and Office 365 F3 is DESKLESSPACK (Learn's
+                # licensing-service-plan-reference; neither fake appears in M365SkuData.json).
+                # Two of the five literals could therefore never match: DROPPED rather than
+                # migrated, the 270/271 dead-literal precedent. M365_F1_COMM joins the real
+                # ones (140:335's own F list already carries it), and membership is
+                # held-OR-canonical so the EEA spellings finally reach this branch
+                # (Microsoft_365_F3_EEA_(no_Teams) -> SPE_F1, Microsoft_365_F1_EEA_(no_Teams) /
+                # M365_F1_COMM -> M365_F1, Office_365_F3_EEA_(no_Teams) -> DESKLESSPACK) --
+                # they were taking the generic branch's High-confidence "conversion proceeds"
+                # wording, which is exactly the advice F-series cannot support.
+                $fSeriesSkus = @("SPE_F1","DESKLESSPACK","M365_F1","M365_F1_COMM")
+                $hasFSeries = @($ctx.SkuList | Where-Object {
+                    ($_ -in $fSeriesSkus) -or
+                    ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $fSeriesSkus)
+                }).Count -gt 0
                 $rec = [Recommendation]::new()
                 $rec.Tag  = 'INACTIVE_HOLD'
                 $rec.Tier = 1
@@ -147,9 +189,22 @@
                 # pre-existing elseif-ordering issue tracked alongside parked MEDIUM #97,
                 # deliberately not widened here.)
                 $hasExoP2Hold = @($ctx.SkuList | Where-Object { $_ -eq 'EXCHANGEENTERPRISE' }).Count -gt 0
+                # BF-147: the archive half accepted only the token 'EXCHANGE_ARCHIVE', which
+                # 210-ArchiveWaste:61-67 documents as the SERVICE-PLAN id bundled inside
+                # suites -- not a partnumber, so it can never appear in SkuList and this leg
+                # was dead. EXCHANGEARCHIVE_ADDON ("Exchange Online Archiving for Exchange
+                # Online", Learn) is the real standalone add-on that, next to Exchange Online
+                # Plan 1, gives the hold-capable archive an Inactive-Mailbox conversion needs.
+                # The token is kept alongside it (inert, cannot occur) rather than removed, so
+                # any caller populating SkuList from an expanded plan set still reads true.
+                # DELIBERATELY NOT admitted: the legacy 'EXCHANGEARCHIVE' spelling is
+                # "Exchange Online Archiving for Exchange SERVER" (210:63) -- an on-premises
+                # primary mailbox is not the Plan 1 + cloud archiving combination Microsoft
+                # names for Inactive Mailbox, and admitting it would suppress the Review
+                # demotion on an account that has no cloud reclaim path after all.
                 $hasExoP1ArchiveHold = (
                     @($ctx.SkuList | Where-Object { $_ -eq 'EXCHANGESTANDARD' }).Count -gt 0 -and
-                    @($ctx.SkuList | Where-Object { $_ -eq 'EXCHANGE_ARCHIVE' }).Count -gt 0
+                    @($ctx.SkuList | Where-Object { $_ -in @('EXCHANGE_ARCHIVE','EXCHANGEARCHIVE_ADDON') }).Count -gt 0
                 )
                 $hasInactiveMailboxEntitlement = $hasExpensiveHoldSku -or $hasExoP2Hold -or $hasExoP1ArchiveHold
                 if ($hasFSeries -and -not $hasInactiveMailboxEntitlement) { $rec.Confidence = 'Review' }

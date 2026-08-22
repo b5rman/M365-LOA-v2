@@ -202,7 +202,20 @@
         # add-on. Individual tenants may not have the service plan provisioned until
         # the rollout completes, so the claim ships with a verify-before-acting note.
         if ($alreadyFlagged.Contains("ATP_ENTERPRISE")) {
-            $hasE3Suite = @($ctx.SkuList | Where-Object { $_ -match '^(SPE_E3|ENTERPRISEPACK|Microsoft_365_E3|Office_365_E3|O365_w/o)' }).Count -gt 0
+            # BF-150 -- held-OR-canonical (the PR #146/#153 alias rule). The prefix pattern is
+            # kept as the HELD leg exactly as it was, so today's population is untouched; the
+            # canonical hop is added beside it because MICROSOFT365_E3 (Microsoft's modern
+            # partnumber for the very product this caveat is about) matched none of the
+            # prefixes and so shipped the duplicate claim with no rollout-timing note at all.
+            # The hop resolves that family generically -- MICROSOFT365_E3 -> SPE_E3, the HUB /
+            # no-Teams M3 spellings likewise. Education A3 cannot reach this block even though
+            # it aliases to SPE_E3: its suiteIncludes carries no ATP_ENTERPRISE, so the
+            # duplicate pass above never flags the add-on for an A3 holder in the first place.
+            $e3CaveatBases070 = @('SPE_E3','ENTERPRISEPACK')
+            $hasE3Suite = @($ctx.SkuList | Where-Object {
+                ($_ -match '^(SPE_E3|ENTERPRISEPACK|Microsoft_365_E3|Office_365_E3|O365_w/o)') -or
+                ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $e3CaveatBases070)
+            }).Count -gt 0
             if ($hasE3Suite) {
                 $caveat = [Recommendation]::new()
                 $caveat.Tag = 'DUPLICATE_NOTE'

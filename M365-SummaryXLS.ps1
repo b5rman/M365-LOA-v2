@@ -9,7 +9,7 @@
       post-rename workbook's source tab is already named "Assessments")
     - Renames column headers (Recommendation → Assessment; legacy-workbook tolerance --
       post-rename workbooks already carry Assessment* column headers)
-    - Renames category values (Dormant Cloud PC → Cloud PC Review, OK → No Findings)
+    - Renames category values (OK → No Findings)
     - Removes "Copilot Active" and zero-cost rows from the Assessments summary tab
     - Rebuilds category tabs by primary Assessment Category (consistent with HTML)
     - Fixes conditional formatting (OK → No Findings)
@@ -110,9 +110,15 @@ $headerRenames = @{
     'Recommendation Tier'       = 'Assessment Tier'
 }
 
+# BF-142: the 'Dormant Cloud PC' -> 'Cloud PC Review' entry is GONE. It was a v0.7-monolith
+# compatibility shim from a time when nothing in v0.8 emitted 'Dormant Cloud PC'. That
+# changed: 150-CloudPcUtilization now stamps it deliberately, because a 0-hour dormant
+# Cloud PC is a different finding from an under-10-hours right-size and the two must not
+# share a lens. Keeping the shim would have folded the split back together in the customer
+# workbook alone -- the merge pass below would have summed both pivot rows under the
+# low-usage label, which is precisely the conflation the split exists to remove.
 $categoryRenames = @{
-    'Dormant Cloud PC' = 'Cloud PC Review'
-    'OK'               = 'No Findings'
+    'OK' = 'No Findings'
 }
 
 $removeCategories = [System.Collections.Generic.HashSet[string]]::new(
@@ -246,6 +252,9 @@ $catCellColors = @{
     'Unlicensed With Data'     = [System.Drawing.Color]::FromArgb(248, 215, 230)
     # deep pink #d94070 — cloud PC, compliance, trial, storage warnings
     'Cloud PC Review'          = [System.Drawing.Color]::FromArgb(245, 205, 220)
+    # BF-142: 150's dormancy arms now emit this as their own category; same family colour as
+    # its low-usage sibling above, so the two Cloud PC lenses still read as one product area.
+    'Dormant Cloud PC'         = [System.Drawing.Color]::FromArgb(245, 205, 220)
     'Licensing Compliance Gap' = [System.Drawing.Color]::FromArgb(245, 205, 220)
     'Compliance Gap'           = [System.Drawing.Color]::FromArgb(245, 205, 220)
     'Mailbox Storage Warning'  = [System.Drawing.Color]::FromArgb(245, 205, 220)
@@ -381,7 +390,10 @@ if ($recTab -and $recTab.Dimension) {
         }
     }
 
-    # ── Merge duplicate category rows (caused by category renames, e.g. Dormant Cloud PC → Cloud PC Review) ──
+    # ── Merge duplicate category rows (caused by category renames, e.g. OK → No Findings; the
+    # old Dormant Cloud PC → Cloud PC Review shim was REMOVED in BF-142, which split those two
+    # lenses on every surface -- re-adding a rename here would fold them back together in the
+    # customer workbook alone, guarded by a source-invariant test) ──
     $mergeLastRow = $recTab.Dimension.End.Row
     # Find all numeric columns (Users count, Annual Amount) for summing
     $pivotUserCol = -1

@@ -49,7 +49,34 @@
         # Prefix patterns include the EEA (no Teams) and w/o-Teams-Bundle partnumber variants
         # (e.g. Microsoft_365_Business_Standard_EEA_(no_Teams), Office_365_w/o_Teams_Bundle_Business_Premium)
         $onBusiness = @($ctx.SkuList | Where-Object { $_ -match '^(SPB|O365_BUSINESS|SMB_BUSINESS|M365_BUSINESS|MICROSOFT_BUSINESS|Microsoft_365_Business|Office_365_w/o_Teams_Bundle_Business)' }).Count -gt 0
-        $onE3 = @($ctx.SkuList | Where-Object { $_ -match '^(SPE_E3|ENTERPRISEPACK|MICROSOFT365_E3|Microsoft_365_E3)' }).Count -gt 0
+        # BF-150 -- held-OR-canonical (the PR #146/#153 alias rule), with the BF-054
+        # exclusions. Two independent defects lived in the old prefix pattern:
+        #   (a) '^Microsoft_365_E3' admitted Microsoft_365_E3_Extra_Features, which is an
+        #       ADD-ON carrying no base plans (Learn f5b15d67) -- the BF-054 poison, already
+        #       excluded at six other sites in this repo. A holder of the add-on ALONE was
+        #       given the "E3 already includes DLP for Exchange, SharePoint, and OneDrive"
+        #       card about a licence that includes none of those. (In practice the add-on
+        #       only ships beside an E3/E5 Original subscription, so the real E3 spelling is
+        #       normally co-held and still matches -- pinned by a test.)
+        #   (b) the HUB / w/o-Teams-Bundle M3 spellings matched no prefix at all, so genuine
+        #       Microsoft 365 E3 holders got no card.
+        # The prefix stays as the HELD leg (it also carries the sovereign-cloud
+        # SPE_E3_USGOV_* / ENTERPRISEPACK_GOV spellings, which this Savings=0 informational
+        # card has always served -- a DIVERGENCE from 140's $isE3, whose USGOV exclusion is
+        # money-bearing there because the commercial Defender Suite is not sold in those
+        # clouds; nothing is booked here, so narrowing the population was not this fix's job).
+        # Education A3 is excluded from the hop for 140's own fourth reason: A3 has its own
+        # A3 -> A5 path and this card's E3 arm names an E5 upgrade. That is also
+        # behaviour-preserving -- no EDU spelling matched the old prefix either.
+        $e3PurviewBases142  = @('SPE_E3','ENTERPRISEPACK')
+        $e3NotABaseSuite142 = @('Microsoft_365_E3_Extra_Features')
+        $e3EduSpellings142  = @('M365EDU_A3_FACULTY','M365EDU_A3_STUDENT')
+        $onE3 = @($ctx.SkuList | Where-Object {
+            ($_ -notin $e3NotABaseSuite142) -and ($_ -notin $e3EduSpellings142) -and (
+                ($_ -match '^(SPE_E3|ENTERPRISEPACK|MICROSOFT365_E3|Microsoft_365_E3)') -or
+                ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $e3PurviewBases142)
+            )
+        }).Count -gt 0
         if (-not ($onBusiness -or $onE3)) { return $null }
 
         $rec = [Recommendation]::new()
