@@ -4655,6 +4655,182 @@ Describe 'Resolve-SkuCanonicalBase (BF-011/013 shared alias hop)' {
     }
 }
 
+# =====================================================================================
+# BF-135 / BF-144 -- every aliased suite spelling carries its OWN suiteIncludes row.
+#
+# UserContext.psm1's EffectiveSkuSet expansion (:588-596) is HELD-SPELLING-ONLY: it looks the
+# partnumber up in suiteIncludes and expands nothing when there is no row. It cannot use
+# Resolve-SkuCanonicalBase, and deliberately must not -- eleven aliased spellings are no-Teams
+# or without-Audio-Conferencing editions, so handing them their canonical's row wholesale would
+# grant TEAMS1 / MCOMEETADV to products that do not include them, and 090-TeamsUnbundling gates
+# on HasTeamsEntitlement. The fix is therefore CATALOGUE DATA -- a per-spelling row derived
+# from the canonical minus exactly what the spelling's name says it drops -- and this block is
+# the guard that keeps it complete.
+#
+# Consequences of a missing row, all measured on real spellings: 080's standard-path MDO
+# netting never fires (EUR 97.68/yr/user overstated on the one priced spelling),
+# 110-ComplianceGaps books CA/MDO/PIM compliance cost against entitlements the suite already
+# includes, and 150's Cloud PC prerequisite legs read false-missing.
+#
+# Parsed from the JSON SOURCE rather than from Initialize-SkuData's loaded view: the guard is
+# about what the catalogue file says, and a loader change must not be able to mask it.
+# =====================================================================================
+Describe 'BF-135 / BF-144 -- aliased suite spellings all carry their own suiteIncludes row' {
+    BeforeAll {
+        # $PSScriptRoot does NOT resolve inside an It block -- resolve every path here.
+        $script:bf135JsonPath = Join-Path (Split-Path $PSScriptRoot -Parent) 'M365SkuData.json'
+        $bf135Doc = (Get-Content -LiteralPath $script:bf135JsonPath -Raw) | ConvertFrom-Json
+        # PSObject.Properties for an explicit, ordered walk of the raw keys. NOTE the
+        # destination @{} folds case (unlike -AsHashtable's case-sensitive OrderedHashtable) --
+        # verified no case-only key collisions exist in the catalogue today, so nothing folds;
+        # a future case-colliding spelling would be silently merged here.
+        $script:bf135Si = @{}
+        foreach ($p in $bf135Doc.suiteIncludes.PSObject.Properties) { $script:bf135Si[$p.Name] = @($p.Value) }
+        $script:bf135Alias = @{}
+        foreach ($p in $bf135Doc.planCapabilityAliases.PSObject.Properties) { $script:bf135Alias[$p.Name] = [string]$p.Value }
+
+        # THE ALLOWLIST. M365_E5_SUITE_COMPONENTS is an add-on / component SKU rather than a
+        # full suite, so giving it SPE_E5's row wholesale would OVER-GRANT -- it would tell
+        # every consumer its holder is entitled to a complete E5 stack. Establishing what it
+        # actually contains needs its own verification pass against Microsoft's own
+        # documentation, so it is deliberately left row-less and named here. Anything else
+        # arriving in this set is a real gap and must fail this guard by name.
+        $script:bf135Allowlist = @('M365_E5_SUITE_COMPONENTS')
+
+        # The spellings this change filled in (10 new rows + the BF-144 replacement), each
+        # with the canonical its row was derived from.
+        $script:bf135Filled = @(
+            @{ Sku = 'Microsoft_365_E3_EEA_(no_Teams)_Unattended_License';                          Canon = 'SPE_E3' }
+            @{ Sku = 'Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes';                        Canon = 'SPE_E5' }
+            @{ Sku = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing';                  Canon = 'SPE_E5' }
+            @{ Sku = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing_(500_seats_min)_HUB'; Canon = 'SPE_E5' }
+            @{ Sku = 'Microsoft_365_E5_without_Audio_Conferencing';                                 Canon = 'SPE_E5' }
+            @{ Sku = 'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB';                                Canon = 'SPE_E3' }
+            @{ Sku = 'O365_w/o_Teams_Bundle_M5_(500_seats_min)_HUB';                                Canon = 'SPE_E5' }
+            @{ Sku = 'Office_365_E1_(no_Teams)';                                                    Canon = 'STANDARDPACK' }
+            @{ Sku = 'Office_365_w/o_Teams_Bundle_E1';                                              Canon = 'STANDARDPACK' }
+            @{ Sku = 'Office_365_E5_EEA_(no_Teams)_without_Audio_Conferencing';                     Canon = 'ENTERPRISEPREMIUM' }
+            @{ Sku = 'Microsoft_365_F1_EEA_(no_Teams)';                                             Canon = 'M365_F1' }
+        )
+    }
+
+    It 'NON-VACUITY: the parse really read the catalogue' {
+        # A guard that scanned nothing would report a clean set for every assertion below.
+        $script:bf135Si.Keys.Count    | Should -BeGreaterThan 50 -Because 'a trimmed or failed parse must not read as "no gaps"'
+        $script:bf135Alias.Keys.Count | Should -BeGreaterThan 20 -Because 'the alias map is what this guard enumerates'
+        $script:bf135Si.ContainsKey('SPE_E5') | Should -BeTrue
+        $script:bf135Alias['Microsoft_365_E3_(no_Teams)'] | Should -Be 'SPE_E3'
+    }
+
+    It 'DRIFT GUARD: the ONLY aliased spelling without a row of its own is the documented allowlist entry' {
+        # SCOPE: the set below requires the CANONICAL to have a row -- an alias whose canonical
+        # is itself rowless (today only SMB_BUSINESS -> O365_BUSINESS, both standalone Apps
+        # SKUs with no suite bundle to derive a row from) never enters it and is excused by
+        # this predicate, not by the allowlist. The allowlist is complete only for the
+        # canonical-has-a-row population this guard is about.
+        $rowless = @($script:bf135Alias.Keys | Where-Object {
+            -not $script:bf135Si.ContainsKey($_) -and $script:bf135Si.ContainsKey($script:bf135Alias[$_])
+        } | Sort-Object)
+        $rowless -join ', ' | Should -Be (($script:bf135Allowlist | Sort-Object) -join ', ') `
+            -Because 'a spelling with no row of its own gets an EffectiveSkuSet of just its own partnumber -- 080 nets nothing, 110 books compliance cost for entitlements the suite already includes, and 150 reads its Cloud PC prerequisites as missing'
+    }
+
+    It 'DRIFT GUARD: the allowlist entry is still genuinely row-less (so the allowlist is not stale)' {
+        # The other direction. If someone fills this row without removing it from the list, the
+        # allowlist silently starts excusing nothing and a future gap could hide behind it.
+        foreach ($sku in $script:bf135Allowlist) {
+            $script:bf135Alias.ContainsKey($sku) | Should -BeTrue -Because "$sku must still be an alias key"
+            $script:bf135Si.ContainsKey($sku)    | Should -BeFalse -Because "$sku now has a row -- drop it from the allowlist"
+        }
+    }
+
+    It 'Every spelling this change filled in has a row, and its canonical does too' {
+        $script:bf135Filled.Count | Should -Be 11 -Because 'ten new rows plus the BF-144 replacement'
+        foreach ($e in $script:bf135Filled) {
+            $script:bf135Si.ContainsKey($e.Sku)   | Should -BeTrue -Because "$($e.Sku) must carry its own row"
+            @($script:bf135Si[$e.Sku]).Count      | Should -BeGreaterThan 0 -Because "$($e.Sku) must not be an empty row"
+            $script:bf135Alias[$e.Sku]            | Should -Be $e.Canon -Because "$($e.Sku) must still alias where its row was derived from"
+            $script:bf135Si.ContainsKey($e.Canon) | Should -BeTrue
+        }
+    }
+
+    It 'THE FIX: each filled spelling carries the entitlement tokens its canonical carries -- iff, in both directions' {
+        # These four are the tokens the consumers BF-135 exists for actually read:
+        # AAD_PREMIUM (110's Conditional Access leg, 150's Entra prerequisite),
+        # ATP_ENTERPRISE (110's MDO leg, 080's netting), INTUNE_A (150's Intune prerequisite,
+        # 225), SHAREPOINTDESKLESS (235's OneDrive Kiosk gate -- the BF-144 case).
+        # Asserted as an IFF so the guard fails both on a missing token (the defect) and on an
+        # invented one (the over-grant the rejected runtime-fallback fix would have caused).
+        $tokens = @('AAD_PREMIUM', 'ATP_ENTERPRISE', 'INTUNE_A', 'SHAREPOINTDESKLESS')
+        $required = 0
+        foreach ($e in $script:bf135Filled) {
+            $row   = @($script:bf135Si[$e.Sku])
+            $canon = @($script:bf135Si[$e.Canon])
+            foreach ($t in $tokens) {
+                if ($canon -contains $t) {
+                    $required++
+                    $row | Should -Contain $t -Because "$($e.Sku) must not lose $t -- its canonical $($e.Canon) bundles it"
+                } else {
+                    $row | Should -Not -Contain $t -Because "$($e.Sku) must not gain $t -- its canonical $($e.Canon) does not bundle it"
+                }
+            }
+        }
+        $required | Should -BeGreaterThan 10 -Because 'non-vacuity: the positive half of the iff must actually be exercised'
+    }
+
+    It 'INVARIANT: a row whose NAME says no Teams never carries a Teams client plan' {
+        # The load-bearing negative, and the reason the fix is data rather than a runtime hop
+        # to the canonical row: 090-TeamsUnbundling gates on HasTeamsEntitlement, so handing a
+        # no-Teams edition TEAMS1 would suppress a real finding for its holders.
+        $noTeams = @($script:bf135Si.Keys | Where-Object { $_ -match '(?i)(no[_ ]teams|w/o[_ ]teams)' })
+        $noTeams.Count | Should -BeGreaterThan 20 -Because 'non-vacuity: the name predicate must actually match the no-Teams family'
+        $bad = @($noTeams | Where-Object { @($script:bf135Si[$_]) -match '^TEAMS' } | Sort-Object)
+        $bad -join ', ' | Should -BeNullOrEmpty -Because 'these no-Teams editions carry a Teams client plan'
+    }
+
+    It 'INVARIANT: a row whose NAME says without Audio Conferencing never carries MCOMEETADV' {
+        # The second half of the same rule. 250-AudioConfShelfware and 180-E5VoiceShelfware both
+        # reason about Audio Conferencing entitlement, and the without-AC editions exist
+        # precisely because a plain no-Teams suite still bundles it.
+        $noAc = @($script:bf135Si.Keys | Where-Object { $_ -match '(?i)(without[_ ]audio[_ ]conferencing|NOPSTNCONF)' })
+        $noAc.Count | Should -BeGreaterThan 4 -Because 'non-vacuity: the name predicate must actually match the without-AC family'
+        $bad = @($noAc | Where-Object { @($script:bf135Si[$_]) -contains 'MCOMEETADV' } | Sort-Object)
+        $bad -join ', ' | Should -BeNullOrEmpty -Because 'these without-Audio-Conferencing editions carry Audio Conferencing'
+    }
+
+    It 'INVARIANT: an aliased spelling never grants MORE than the canonical family it resolves to' {
+        # A variant edition is its family minus what its name drops -- never plus. This is what
+        # would catch a row copied from the wrong family, or a token invented while deriving one.
+        # SPE_F5_COMP is the one documented exception and predates this change: its row names
+        # INFORMATION_PROTECTION_COMPLIANCE, which is also the partnumber of its own canonical,
+        # so the containment reads as an over-grant when it is really a self-reference.
+        $exceptions = @('SPE_F5_COMP')
+        $checked = 0
+        $bad = @()
+        foreach ($sku in $script:bf135Alias.Keys) {
+            if ($exceptions -contains $sku) { continue }
+            $canon = $script:bf135Alias[$sku]
+            if (-not $script:bf135Si.ContainsKey($sku) -or -not $script:bf135Si.ContainsKey($canon)) { continue }
+            $checked++
+            $extra = @(@($script:bf135Si[$sku]) | Where-Object { @($script:bf135Si[$canon]) -notcontains $_ })
+            if ($extra.Count -gt 0) { $bad += "$sku (+$($extra -join '/'))" }
+        }
+        $checked | Should -BeGreaterThan 20 -Because 'non-vacuity: a scan that skipped every spelling would pass'
+        $bad -join ', ' | Should -BeNullOrEmpty -Because 'a variant edition must be its family minus what its name drops, never plus'
+    }
+
+    It 'BF-144: the EEA no-Teams F1 row is exactly M365_F1 minus the Teams client plans' {
+        # It used to be @("AAD_PREMIUM","INTUNE_A") -- missing SHAREPOINTDESKLESS, which is the
+        # token 235-OneDriveKioskWaste gates on, so that scenario was dead for every holder of
+        # this spelling. Derived from M365_F1 rather than from an F3 row: F1 and F3 differ (F1
+        # has no mailbox at all), and pairing the two F-spellings by label is the naming trap
+        # PR #119 documented.
+        $expected = @(@($script:bf135Si['M365_F1']) | Where-Object { $_ -notmatch '^TEAMS' })
+        $expected | Should -Contain 'SHAREPOINTDESKLESS' -Because 'non-vacuity: the token 235 gates on must be in the derivation'
+        (@($script:bf135Si['Microsoft_365_F1_EEA_(no_Teams)']) -join ',') | Should -Be ($expected -join ',')
+    }
+}
+
 Describe 'Resolve-SkuCanonicalBase tolerates blank SkuList entries (self-review finding)' {
     BeforeAll {
         Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
@@ -4699,6 +4875,28 @@ Describe 'Test-SkuBundlesCpcPrereq (shared Cloud PC prerequisite read for 255/25
     BeforeAll {
         Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
         $script:cpcSkuData = & (Get-Module Helpers) { $script:SkuData }
+
+        # BF-135 (catalogue fill-in): every real alias spelling now carries its own
+        # suiteIncludes row, so the canonical fallback can no longer be exercised from live
+        # catalogue data. It is still the load-bearing branch for any spelling that lands in
+        # planCapabilityAliases before it lands in suiteIncludes, so the two fallback cases
+        # below run against a CLONED catalogue carrying synthetic alias keys with no rows of
+        # their own (PR #171 pattern). The clone copies the alias map it mutates and shares
+        # every other sub-hashtable read-only -- the shared fixture is never modified.
+        function script:New-CpcRowlessSkuData {
+            $copy = @{}
+            foreach ($k in $script:cpcSkuData.Keys) { $copy[$k] = $script:cpcSkuData[$k] }
+            $aliases = @{}
+            foreach ($k in $script:cpcSkuData.PlanCapabilityAliases.Keys) {
+                $aliases[$k] = $script:cpcSkuData.PlanCapabilityAliases[$k]
+            }
+            # Two synthetic spellings: one aliasing to a base that DOES bundle the
+            # prerequisites, one to a base that does NOT. Neither gets a suiteIncludes row.
+            $aliases['LOA_SYNTHETIC_E3_VARIANT_NO_ROW'] = 'SPE_E3'
+            $aliases['LOA_SYNTHETIC_E1_VARIANT_NO_ROW'] = 'STANDARDPACK'
+            $copy.PlanCapabilityAliases = $aliases
+            return $copy
+        }
     }
 
     It 'SPE_E3 bundles Intune and Entra ID P1 in its own entry -- downgrading off it strips Cloud PC prerequisites' {
@@ -4725,22 +4923,49 @@ Describe 'Test-SkuBundlesCpcPrereq (shared Cloud PC prerequisite read for 255/25
         Test-SkuBundlesCpcPrereq -Sku 'SPB' -SkuData $script:cpcSkuData | Should -BeTrue
     }
 
-    It 'The HUB M3 spelling has NO suiteIncludes entry and reads TRUE through the CANONICAL FALLBACK to SPE_E3' {
+    It 'The HUB M3 spelling reads TRUE off its OWN suiteIncludes row (BF-135 filled it in; the answer is unchanged)' {
         # Verified: 'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB' (spaces inside "w/o Teams
-        # Bundle", underscores elsewhere) is a planCapabilityAliases key with no suiteIncludes
-        # entry of its own, and its canonical base SPE_E3 carries both tokens. So the fallback
-        # -- not the fail-closed default -- is what produces $true here. The negative-through-
-        # fallback case below is what proves the hop actually runs.
+        # Bundle", underscores elsewhere) used to be a planCapabilityAliases key with no
+        # suiteIncludes entry, so this read came through the canonical fallback to SPE_E3.
+        # BF-135 gave it a real row (SPE_E3's minus the Teams client plans) because
+        # UserContext's EffectiveSkuSet expansion is held-spelling-only and could not use the
+        # fallback at all. The row carries INTUNE_A and AAD_PREMIUM, so the answer is the same
+        # -- now established held-first. The fallback itself is exercised synthetically below.
+        $script:cpcSkuData.SuiteIncludes.ContainsKey('O365_w/o Teams Bundle_M3_(500_seats_min)_HUB') |
+            Should -BeTrue -Because 'BF-135 filled this row in; a removal must fail here, not silently re-route through the hop'
         Test-SkuBundlesCpcPrereq -Sku 'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB' -SkuData $script:cpcSkuData |
             Should -BeTrue
     }
 
-    It 'Office_365_E1_(no_Teams) has no own entry and reads FALSE via the canonical hop to STANDARDPACK -- proves the fallback runs' {
-        # THE discriminating case for the fallback. Every other entry-less spelling in the
-        # catalogue aliases to a base that DOES bundle the prerequisites, so deleting the hop
-        # would be masked by the fail-closed default ($true either way). This one aliases to
-        # STANDARDPACK, which carries neither token, so a missing hop flips the answer.
+    It 'Office_365_E1_(no_Teams) reads FALSE off its OWN row -- an E1 bundle supplies no Cloud PC prerequisite' {
+        # Also filled in by BF-135 (STANDARDPACK's row minus the Teams client plans =
+        # Exchange + SharePoint + Skype only), so this is now a held-first read. It stays
+        # here as the real-catalogue negative: the answer must not drift when the row moves.
+        $script:cpcSkuData.SuiteIncludes.ContainsKey('Office_365_E1_(no_Teams)') |
+            Should -BeTrue -Because 'BF-135 filled this row in'
         Test-SkuBundlesCpcPrereq -Sku 'Office_365_E1_(no_Teams)' -SkuData $script:cpcSkuData | Should -BeFalse
+    }
+
+    It 'SYNTHETIC: a spelling with no row of its own reads TRUE through the CANONICAL FALLBACK to SPE_E3' {
+        # The positive half of the fallback. On its own it cannot prove the hop runs -- the
+        # fail-closed default for an unknown SKU is $true too -- which is what the negative
+        # case below is for.
+        $sd = New-CpcRowlessSkuData
+        $sd.SuiteIncludes.ContainsKey('LOA_SYNTHETIC_E3_VARIANT_NO_ROW') | Should -BeFalse -Because 'non-vacuity: the whole point is a spelling with no row'
+        (Resolve-SkuCanonicalBase -Sku 'LOA_SYNTHETIC_E3_VARIANT_NO_ROW' -SkuData $sd) | Should -Be 'SPE_E3'
+        Test-SkuBundlesCpcPrereq -Sku 'LOA_SYNTHETIC_E3_VARIANT_NO_ROW' -SkuData $sd | Should -BeTrue
+    }
+
+    It 'SYNTHETIC: a row-less spelling aliasing to STANDARDPACK reads FALSE -- proves the fallback actually runs' {
+        # THE discriminating case for the fallback, kept alive after BF-135 filled in every
+        # real row-less spelling. A base that bundles the prerequisites would be masked by the
+        # fail-closed default ($true either way); STANDARDPACK carries neither token, so
+        # deleting the hop flips this answer from $false to $true.
+        $sd = New-CpcRowlessSkuData
+        $sd.SuiteIncludes.ContainsKey('LOA_SYNTHETIC_E1_VARIANT_NO_ROW') | Should -BeFalse -Because 'non-vacuity: the whole point is a spelling with no row'
+        (Resolve-SkuCanonicalBase -Sku 'LOA_SYNTHETIC_E1_VARIANT_NO_ROW' -SkuData $sd) | Should -Be 'STANDARDPACK'
+        @($sd.SuiteIncludes['STANDARDPACK']) | Should -Not -Contain 'INTUNE_A' -Because 'non-vacuity: the canonical must genuinely lack the tokens'
+        Test-SkuBundlesCpcPrereq -Sku 'LOA_SYNTHETIC_E1_VARIANT_NO_ROW' -SkuData $sd | Should -BeFalse
     }
 
     It 'An unknown SKU fails CLOSED to $true -- "no catalogue entry" must never read as "bundles nothing"' {
@@ -4891,10 +5116,16 @@ Describe 'Test-SkuBundlesCpcPrereq (shared Cloud PC prerequisite read for 255/25
         $si.ContainsKey('ENTERPRISEPACK') | Should -BeTrue
         $si['ENTERPRISEPACK'] | Should -Not -Contain 'INTUNE_A'
         $si['ENTERPRISEPACK'] | Should -Not -Contain 'AAD_PREMIUM'
-        # And the entry-less spellings really are entry-less -- otherwise the two fallback
-        # cases above would be silently testing the held-first path instead.
-        $si.ContainsKey('O365_w/o Teams Bundle_M3_(500_seats_min)_HUB') | Should -BeFalse
-        $si.ContainsKey('Office_365_E1_(no_Teams)') | Should -BeFalse
+        # BF-135: the two spellings that used to anchor the fallback cases now have their own
+        # rows, so the fallback is pinned synthetically instead (see the two SYNTHETIC cases
+        # above). What is pinned here is that their rows really carry what the held-first read
+        # now settles the answer on -- otherwise those cases would pass for the wrong reason.
+        $si.ContainsKey('O365_w/o Teams Bundle_M3_(500_seats_min)_HUB') | Should -BeTrue
+        $si['O365_w/o Teams Bundle_M3_(500_seats_min)_HUB'] | Should -Contain 'INTUNE_A'
+        $si['O365_w/o Teams Bundle_M3_(500_seats_min)_HUB'] | Should -Contain 'AAD_PREMIUM'
+        $si.ContainsKey('Office_365_E1_(no_Teams)') | Should -BeTrue
+        $si['Office_365_E1_(no_Teams)'] | Should -Not -Contain 'INTUNE_A'
+        $si['Office_365_E1_(no_Teams)'] | Should -Not -Contain 'AAD_PREMIUM'
         $script:cpcSkuData.PlanCapabilityAliases['Office_365_E1_(no_Teams)'] | Should -Be 'STANDARDPACK'
     }
 

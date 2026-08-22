@@ -286,7 +286,8 @@
         # Scenarios.Tests.ps1 rather than a behavioural test, since an unpriced SKU cannot
         # reach a savings assertion.
         #
-        # A spelling with NO SuiteIncludes entry at all (the HUB M3 variant) falls back to its
+        # A spelling with NO SuiteIncludes entry at all (the HUB M3 variant, before BF-135/PR 2
+        # gave it a row) falls back to its
         # canonical family's bundle: unknown capabilities must not read as "bundles nothing",
         # which would skip netting entirely and OVERSTATE savings -- the worse direction.
         $e3SrcIncludes = @(
