@@ -278,7 +278,20 @@
                 # truth). ENTERPRISEPACK does NOT bundle Entra P1/Intune/AIP, so only the MDO
                 # leg applies here; the ENTERPRISEPACK SKU itself establishes the entitlement,
                 # so MdoCoverageNonBuiltIn (in-scope coverage) is the only additional gate.
-                $o365Net = Get-ComplianceNettingAddon -AddCaLeg $false -AddMdoLeg ([bool]$ctx.MdoCoverageNonBuiltIn)
+                #
+                # FU-13 twin (Fable residuals review HIGH): 255's ENTERPRISEPACK leg gained the
+                # survivor conjunct in this same PR -- the twins rule ("both must net or the
+                # finding half-closes; fixed together in the same PR") requires this leg to
+                # match, or the same licence shape nets on one side of the 45 GB band and
+                # releases on the other with contradictory prose. A prior-claimed licence is
+                # never a survivor (Get-PriorClaimedSkus, ASSIGN-then-filter -- PR #165
+                # contract; piping nests the leading-comma array).
+                $dp190 = if ($tenant -and $tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap -and
+                             $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
+                $claimed190 = Get-PriorClaimedSkus -PriorResults $priorResults
+                $pool190 = @($ctx.SkuList | Where-Object { $_ -notin $claimed190 })
+                $survivesMdo190 = Test-ComplianceTokenSurvives -SkuList $pool190 -RemovedSku 'ENTERPRISEPACK' -Token 'ATP_ENTERPRISE' -SkuData $tenant.SkuData -DisabledPlans $dp190
+                $o365Net = Get-ComplianceNettingAddon -AddCaLeg $false -AddMdoLeg ([bool]$ctx.MdoCoverageNonBuiltIn -and -not $survivesMdo190)
                 $o365MdoAddon = $o365Net.MonthlyAddon
                 $o365E3Save = [math]::Max([decimal]0, [math]::Round(($o365Delta - $o365MdoAddon) * 12, 2))
                 if ($o365E3Save -gt 0) {
@@ -290,10 +303,15 @@
                     # audit determined about MDO scope (Get-MdoDependencyFinding) instead of
                     # asking the reader to check a signal already collected from EXO.
                     $mdoFinding190 = Get-MdoDependencyFinding -Ctx $ctx -Tenant $tenant
+                    # 255's byte-identical survivor sentence (the twins rule): rendered only on
+                    # a genuine release -- in scope AND a surviving provider killed the netting.
+                    $survivorNote190 = if ([bool]$ctx.MdoCoverageNonBuiltIn -and $survivesMdo190) {
+                        " Another licence on this account already provides Defender for Office 365 (MDO P1), so that protection is not lost by this downgrade."
+                    } else { "" }
                     $mdoNote = if ($o365MdoAddon -gt 0) {
                         " Note: Office 365 E3 includes Defender for Office 365 (MDO P1), which E1 does not. The replacement MDO P1 add-on cost ($([char]0x20AC)$($o365MdoAddon.ToString('N2'))/mo) has been netted out of the savings figure below.$mdoFinding190$entraP1Note190"
                     } else {
-                        " Note: Office 365 E3 includes Defender for Office 365 (MDO P1), which E1 does not.$mdoFinding190$entraP1Note190"
+                        " Note: Office 365 E3 includes Defender for Office 365 (MDO P1), which E1 does not.$survivorNote190$mdoFinding190$entraP1Note190"
                     }
                     $o365MonthlyShown = [math]::Round($o365Delta - $o365MdoAddon, 2)
                     # RC6 ord 66: ctx.UsesDesktop is populated purely from the M365 Apps USAGE
@@ -342,6 +360,26 @@
                         $rec.Savings = 0
                         $rec.Confidence = 'Review'
                     }
+                    # FU-12: the Activations report answers a question this card's own premise
+                    # depends on and never asked. "Desktop app access ... may not be needed" is
+                    # inferred from the M365 Apps USAGE report (opened in the window), while the
+                    # activations report says whether desktop Office is INSTALLED and activated
+                    # -- and Office 365 E1 has no desktop apps at all, so any activation is
+                    # something the change would deactivate. TEXT-ONLY by decision: the figure is
+                    # unchanged on every path and the reader is told what to retire first.
+                    #
+                    # Gated on the token, never on the count alone: with the report missing,
+                    # "0 activations" is indistinguishable from a genuine zero (BF-109), so the
+                    # card makes NO activation claim there and its pre-existing usage-based
+                    # wording -- which is already truthful -- stands. RC6 ord 66 removed a
+                    # "(no desktop activations)" claim from this very sentence precisely because
+                    # nothing read the report; reading it makes the claim legitimate again.
+                    # Wording is byte-identical to 255-E3ToE1Downgrade's (the twins rule).
+                    $actKnown190 = ($tenant -and $tenant.ContainsKey('AvailableData') -and @($tenant.AvailableData) -contains 'ActivationsData')
+                    $actCount190 = Get-DesktopActivationCount -Lookups $tenant.Lookups -Upn $ctx.UPN
+                    $rec.Text += if (-not $actKnown190) { "" }
+                                 elseif ($actCount190 -gt 0) { " Note: $actCount190 desktop activation(s) exist for this account; verify they are no longer used before the change." }
+                                 else { " No desktop Office activations are recorded for this account either." }
                     $rec.Tier = 2
                     # BF-146 producer stamp (batch-B class (b)). This branch's subject SKU is
                     # the fixed literal ENTERPRISEPACK its own gate at :194 tests for, so a

@@ -612,16 +612,28 @@ function Get-TargetLicenseBlockers {
         }
     }
 
-    # -- A5: Windows 365 Enterprise prerequisite FLOOR (never keep-current -- 080 GUARD 3's shipped
+    # -- A5: Windows 365 prerequisite FLOOR (never keep-current -- 080 GUARD 3's shipped
     # E5 -> E3 saving must survive). Intune + Entra ID P1 + Windows Enterprise (150:42-57): M365 F3
     # (SPE_F1) carries all three (150:57, 080:180) and SPB does on the Business ladder; E1 /
-    # Business Basic / Business Standard / F1 do not. Enterprise detection is the shared
-    # Test-CpcEnterpriseSku predicate (Helpers) -- never re-inline the pattern here.
-    if (@($held | Where-Object { Test-CpcEnterpriseSku $_ }).Count -gt 0) {
+    # Business Basic / Business Standard / F1 do not.
+    #
+    # FU-18: the trigger is Test-CpcRequiresSuitePrereq, not the EDITION predicate
+    # Test-CpcEnterpriseSku this floor used to call. The question a floor asks is "does the seat
+    # hold a Cloud PC whose licensing prerequisites a lower rung would strip", and Windows 365
+    # Frontline / Shared Use (Windows 365 Flex since May 2026) answers yes on Learn's own Flex
+    # licensing page -- the same three licences, unchanged. Windows 365 BUSINESS stays out: it
+    # has no licensing prerequisites at all, so flooring for it would push a seat off the rung
+    # its usage supports. Widening a FLOOR's trigger set is conservative BY CONTRACT (floors
+    # only ever RAISE), which is why this is safe to do here and not a money change.
+    # Shared Helpers predicate, never a re-inlined pattern -- lockstep-guarded across six sites.
+    if (@($held | Where-Object { Test-CpcRequiresSuitePrereq -Sku $_ }).Count -gt 0) {
         [void]$floors.Add($(if ($Family -eq 'Business') { 'BusinessPremium' } else { 'F3' }))
         $review = $true
         [void]$codes.Add('VDI_OR_CLOUD_PC')
-        [void]$notes.Add('a Windows 365 Enterprise license is held, which requires Intune, Entra ID P1 and Windows Enterprise -- the lowest rungs carry none of them')
+        # FU-18: "Enterprise" dropped from the wording now that Frontline / Shared Use raises the
+        # same floor -- naming an edition the seat does not hold would be a licensing claim the
+        # customer's own portal contradicts (the PR #189 naming rule). Reads correctly for both.
+        [void]$notes.Add('a Windows 365 Cloud PC license is held, which requires Intune, Entra ID P1 and Windows Enterprise -- the lowest rungs carry none of them')
     }
 
     # -- A6 (evidence half ONLY; the "floor at E1" rule is rejected -- F1 and F3 both include the

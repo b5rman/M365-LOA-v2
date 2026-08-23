@@ -610,6 +610,31 @@
         $bundlesEntraP1 = (-not $bundlesEntraP2) -and ($suiteComponents -contains 'AAD_PREMIUM')
         $bundlesMdo = $suiteComponents -contains 'ATP_ENTERPRISE'
 
+        # FU-13: the survivor conjunct 080's GUARD-1 rescue and 260 already carry (PR #188).
+        # Netting a replacement answers "what does this seat LOSE by moving to a standalone
+        # Exchange plan", and a seat that draws Entra ID P1 from a co-held EMS, or Defender for
+        # Office 365 from a co-held Office 365 E3, loses nothing -- subtracting a replacement
+        # that was never owed UNDERSTATES the saving by the whole add-on price. Asked PER NETTED
+        # TOKEN, because these capabilities come from different licences, and on the identity leg
+        # the token is whichever tier the SOURCE actually bundles: a P2-bundling suite is only
+        # released by a surviving P2 (the helper's satisfier map lets a kept P2 satisfy a P1
+        # question, never the reverse). Fails CLOSED to "no survivor" -- keep netting, understate.
+        #
+        # A licence a prior card already books for REMOVAL cannot be a survivor (the PR #188
+        # DO-NOT-SHIP class): 070 runs first and books a standalone AAD_PREMIUM / ATP_ENTERPRISE
+        # as redundant-with-suite, and releasing this netting on the strength of that same
+        # licence would leave the seat with neither, while OutputWriter sums both recs on one
+        # row. ASSIGN then filter -- piping Get-PriorClaimedSkus nests the leading-comma array
+        # (PR #165 contract). The claimed set is savings-aware but STAMP-wide, which can only
+        # flip survives true->false (keep netting) -- money-safe in the understating direction.
+        $disabledPlans256 = if ($tenant -and $tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap -and
+                                $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
+        $claimedSkus256 = Get-PriorClaimedSkus -PriorResults $priorResults
+        $survivorPool256 = @($ctx.SkuList | Where-Object { $_ -notin $claimedSkus256 })
+        $entraToken256 = if ($bundlesEntraP2) { 'AAD_PREMIUM_P2' } else { 'AAD_PREMIUM' }
+        $survivesEntra256 = Test-ComplianceTokenSurvives -SkuList $survivorPool256 -RemovedSku $userSuite -Token $entraToken256   -SkuData $tenant.SkuData -DisabledPlans $disabledPlans256
+        $survivesMdo256   = Test-ComplianceTokenSurvives -SkuList $survivorPool256 -RemovedSku $userSuite -Token 'ATP_ENTERPRISE' -SkuData $tenant.SkuData -DisabledPlans $disabledPlans256
+
         # BF-022a: the CA netting leg below reads ctx.CaPolicies alone. A failed Entra CA
         # fetch empties that field for EVERY user, so the leg silently skips and the note it
         # would have produced never renders -- the $compAddon -gt 0 guard is precisely what
@@ -656,12 +681,12 @@
         $mdoUnpricedMeasured = $false
         if ($bundlesEntraP1 -or $bundlesEntraP2 -or $bundlesMdo) {
             $depParts = [System.Collections.Generic.List[string]]::new()
-            if (($bundlesEntraP1 -or $bundlesEntraP2) -and $ctx.CaPolicies -and $ctx.CaPolicies -ne '') {
-                $p1Sku = if ($bundlesEntraP2) { 'AAD_PREMIUM_P2' } else { 'AAD_PREMIUM' }
+            if (($bundlesEntraP1 -or $bundlesEntraP2) -and $ctx.CaPolicies -and $ctx.CaPolicies -ne '' -and -not $survivesEntra256) {
+                $p1Sku = $entraToken256
                 $compAddon += Get-SkuMonthlyPrice $p1Sku
                 [void]$depParts.Add("Conditional Access")
             }
-            if ($bundlesMdo -and ($ctx.MdoCoverageNonBuiltIn -or -not $exoVerified)) {
+            if ($bundlesMdo -and ($ctx.MdoCoverageNonBuiltIn -or -not $exoVerified) -and -not $survivesMdo256) {
                 $mdoPrice256 = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
                 $compAddon += $mdoPrice256
                 [void]$depParts.Add("Defender for Office 365 coverage")
@@ -682,6 +707,21 @@
             if ($compAddon -gt 0) {
                 $complianceNote = " Note: $(Resolve-SkuFriendlyName $userSuite) also bundles identity and security add-ons ($($depParts -join ' and ')) not included in a standalone Exchange plan; that cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of any savings estimate."
             }
+        }
+        # FU-13: when a co-held licence is what released a netting, SAY SO (260's BF-162 rule) --
+        # the card otherwise simply falls silent about a capability the standalone Exchange plan
+        # demonstrably does not carry, and a reader cannot tell a considered release from a
+        # forgotten one. Gated on the survivor being the DECIDING term (in scope / on the basis
+        # the netting would have used, source bundles it, something else supplies it afterwards),
+        # so it can never narrate a release that did not happen. Its OWN sentences, appended
+        # outside $complianceNote for the callout reason documented directly below, and
+        # capitalised: both dashboards split prose into bullets on (?<=[.!?])\s+(?=[A-Z0-9]).
+        $survivorNote256 = ""
+        if (($bundlesEntraP1 -or $bundlesEntraP2) -and $ctx.CaPolicies -and $ctx.CaPolicies -ne '' -and $survivesEntra256) {
+            $survivorNote256 += " Another licence on this account already provides Microsoft Entra ID P1, so the Conditional Access dependency adds no replacement cost to this change."
+        }
+        if ($bundlesMdo -and ($ctx.MdoCoverageNonBuiltIn -or -not $exoVerified) -and $survivesMdo256) {
+            $survivorNote256 += " Another licence on this account already provides Defender for Office 365 (MDO P1), so that protection is not lost by this change."
         }
         # Its OWN sentence, deliberately not folded into $complianceNote: that note opens
         # with the "Note:" callout token, and formatRecBody tags only the sentence carrying
@@ -850,7 +890,7 @@
         # reusing it keeps one code path for one meaning instead of a confident-branch text
         # that promises a saving the rec then does not book.
         if ($netAnnualSave -gt 0 -and -not $activationsUncertain -and -not $mdoUnpricedNoSaving -and $suiteBundleKnown) {
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote -- zero Teams, desktop apps, SharePoint, or OneDrive. $(Resolve-SkuFriendlyName $targetSku) ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) may be worth considering.$routingNote$caUnknownNote256$mdoPrecautionNote$complianceNote$exoTeamsAddonNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote -- zero Teams, desktop apps, SharePoint, or OneDrive. $(Resolve-SkuFriendlyName $targetSku) ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) may be worth considering.$routingNote$caUnknownNote256$mdoPrecautionNote$complianceNote$survivorNote256$exoTeamsAddonNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
             $rec.Savings = $netAnnualSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
         } else {
             $uncertainNote = if ($hasDesktopActivation) {
@@ -875,7 +915,7 @@
             # $mdoUnpricedNote renders only in this arm by construction -- the flag that sets it
             # is the same flag that forces this arm, so adding it to the confident text above
             # would be dead code.
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote. A standalone $(Resolve-SkuFriendlyName $targetSku) may be worth reviewing.$routingNote$uncertainNote$caUnknownNote256$mdoPrecautionNote$mdoUnpricedNote$bundleUnknownNote$complianceNote$exoTeamsAddonNote$annualCostNote"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote. A standalone $(Resolve-SkuFriendlyName $targetSku) may be worth reviewing.$routingNote$uncertainNote$caUnknownNote256$mdoPrecautionNote$mdoUnpricedNote$bundleUnknownNote$complianceNote$survivorNote256$exoTeamsAddonNote$annualCostNote"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         }
 

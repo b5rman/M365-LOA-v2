@@ -2531,7 +2531,10 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline' {
         $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $tenant = New-TestTenantContext
-        $tenant.AvailableData = @('SignInData', 'ActivityData')  # ActivationsData absent
+        # FU-14: 'M365AppUsageData' stays -- this test's subject is the ACTIVATIONS token, and
+        # since 080's app-platform precondition became REPORT-level, dropping both tokens would
+        # silence the scenario for an unrelated reason and stop the assertion biting.
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'M365AppUsageData')  # ActivationsData absent
         $results = Invoke-Scenarios -Scenarios @($script:scenario080) -Context $ctx -TenantContext $tenant
         $results.Count | Should -Be 1
         $results[0].Tag | Should -Be 'FRONTLINE'
@@ -22175,9 +22178,13 @@ Describe 'Review 2026-07 -- 145-BusinessDowngrade additional coverage' {
         }
     }
     It 'Demotes to BIZ_BASIC_REVIEW (savings=0, Review) when M365 app-platform data is missing' {
+        # FU-14: "missing" is now the REPORT-level state (the token), not an absent per-user
+        # row -- a loaded report with no row for this user is a measured zero, not missing data.
         $ctx = New-Bd145Ctx
         $ctx.M365App = $null
-        $results = Invoke-Scenarios -Scenarios @($script:t145) -Context $ctx -TenantContext $script:tenant145
+        $tenantNoApps = New-TestTenantContext
+        $tenantNoApps.AvailableData = @($tenantNoApps.AvailableData | Where-Object { $_ -ne 'M365AppUsageData' })
+        $results = Invoke-Scenarios -Scenarios @($script:t145) -Context $ctx -TenantContext $tenantNoApps
         $rec = $results | Where-Object { $_.Tag -eq 'BIZ_BASIC_REVIEW' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Savings | Should -Be 0
@@ -29594,7 +29601,9 @@ Describe 'Same-seat fix -- 090-TeamsUnbundling defers to 080-FrontlinePipeline (
     It 'Does NOT defer to FRONTLINE when it fired with Savings=0 (activations report unavailable)' {
         $ctx = New-Ssf090Vs080Ctx
         $tenant = New-TestTenantContext
-        $tenant.AvailableData = @('SignInData', 'ActivityData')  # ActivationsData absent
+        # FU-14: the apps token stays (see the 080 T1-gate test) -- only ActivationsData is
+        # withheld, which is the Review branch this test exercises.
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'M365AppUsageData')  # ActivationsData absent
         $results = Invoke-Scenarios -Scenarios @($script:ssf080, $script:ssf090) -Context $ctx -TenantContext $tenant
         $fl = $results | Where-Object { $_.Tag -eq 'FRONTLINE' }
         $fl | Should -Not -BeNullOrEmpty -Because 'FRONTLINE must actually fire for this test to prove anything'
@@ -29710,9 +29719,16 @@ Describe 'Same-seat fix -- 145-BusinessDowngrade defers to 090-TeamsUnbundling' 
         # cubic PR #142: the SKU-precise guard must gate only the real, priced
         # BIZ_DOWNGRADE branch -- not the earlier Review-only branches, which carry no
         # savings and don't conflict with 090's claim at all.
+        # FU-14: the BIZ_BASIC_REVIEW data-missing branch is now REPORT-level -- a loaded
+        # report with no row for this user is a measured zero, so the withheld token is what
+        # reaches that branch. The subject of this test (a Savings=0 card must survive 090's
+        # same-SKU claim) is unchanged.
         $ctx = New-Ssf145Ctx -Skus @('M365_BUSINESS_STANDARD')
         $ctx.M365App = $null   # missing app-platform data -> BIZ_BASIC_REVIEW branch
-        $results = Invoke-Scenarios -Scenarios @($script:ssf090b, $script:ssf145) -Context $ctx -TenantContext $script:ssfTenant145
+        $tNoApps145 = New-TestTenantContext
+        foreach ($k in $script:ssfTenant145.Keys) { $tNoApps145[$k] = $script:ssfTenant145[$k] }
+        $tNoApps145.AvailableData = @($tNoApps145.AvailableData | Where-Object { $_ -ne 'M365AppUsageData' })
+        $results = Invoke-Scenarios -Scenarios @($script:ssf090b, $script:ssf145) -Context $ctx -TenantContext $tNoApps145
         $tu = $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
         $tu | Should -Not -BeNullOrEmpty -Because 'TEAMS_UNBUNDLING must fire (about the SAME M365_BUSINESS_STANDARD SKU) for this test to prove anything'
         $tu.Savings | Should -BeGreaterThan 0
@@ -30016,7 +30032,8 @@ Describe 'Same-seat fix -- 260-BizPremiumSecurityWaste defers to 080-FrontlinePi
         $ctx = New-Ssf260Ctx
         $tenant = New-TestTenantContext
         $tenant.ManagedDevicesLoaded = $true
-        $tenant.AvailableData = @('SignInData', 'ActivityData')  # ActivationsData absent
+        # FU-14: apps token retained -- ActivationsData alone is what this test withholds.
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'M365AppUsageData')  # ActivationsData absent
         $results = Invoke-Scenarios -Scenarios @($script:ssf080e, $script:ssf260e) -Context $ctx -TenantContext $tenant
         $fl = $results | Where-Object { $_.Tag -eq 'FRONTLINE' }
         $fl | Should -Not -BeNullOrEmpty; $fl.Savings | Should -Be 0
@@ -37751,7 +37768,8 @@ Describe 'Batch B wave 2 (BF-083) -- 140s Defender arbitrage stands down on a bo
         $ctx = New-B2w83WebOnly @('SPE_E3', 'MDATP_XPLAT', 'THREAT_INTELLIGENCE', 'ATA', 'ADALLOM_STANDALONE')
         $ctx.Capabilities = @{ MdoP1 = $true; MdoP2 = $true; MdeP1 = $true; MdeP2OrBusiness = $true; Mdi = $true; MdcApps = $true }
         $tenant = New-TestTenantContext
-        $tenant.AvailableData = @('SignInData', 'ActivityData')   # ActivationsData withheld
+        # FU-14: apps token retained -- ActivationsData alone is what this test withholds.
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'M365AppUsageData')   # ActivationsData withheld
         $results = Invoke-Scenarios -Scenarios @($script:b2w83S080, $script:b2w83S140) -Context $ctx -TenantContext $tenant
         $fl = @($results | Where-Object { $_.Tag -eq 'FRONTLINE' })
         $fl.Count | Should -Be 1; $fl[0].Savings | Should -Be 0
@@ -44686,7 +44704,10 @@ Describe 'BF-146 / BF-134 -- FlaggedSkus producer stamps (booked paths only)' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @($stdSku)
             $ctx.M365App = $null
-            $results = @(Invoke-Scenarios -Scenarios @($script:pr3s145) -Context $ctx -TenantContext (New-TestTenantContext))
+            # FU-14: the card's trigger is the REPORT-level token, not the per-user row.
+            $tNoApps = New-TestTenantContext
+            $tNoApps.AvailableData = @($tNoApps.AvailableData | Where-Object { $_ -ne 'M365AppUsageData' })
+            $results = @(Invoke-Scenarios -Scenarios @($script:pr3s145) -Context $ctx -TenantContext $tNoApps)
             $rec = $results | Where-Object { $_.Tag -eq 'BIZ_BASIC_REVIEW' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
             $rec.Savings | Should -Be 0
@@ -48206,17 +48227,27 @@ Describe 'Round-4 PR 2 -- an unread Microsoft 365 Apps usage report is never a m
             $r[0].Tier | Should -Be 2
         }
 
-        It 'SCOPE LIMIT: the E1 right-size arm is untouched -- it still books its delta on an unread run' {
-            # BF-169 covers the ENTRY gates that decide "no activity at all", not the right-size
-            # arms: those leave a cheaper licence on the seat and book a delta, not full cost.
+        It 'SCOPE CLOSED BY FU-15: the E1 right-size arm no longer books its delta on an unread run' {
+            # PR #187 deliberately stopped at the ENTRY gates that decide "no activity at all"
+            # and left the right-size arms booking their deltas, on the reasoning that a
+            # right-size leaves a cheaper licence on the seat. FU-15 (round-4 residuals) closed
+            # that: the delta's premise is "web/mobile access covers this account", which is
+            # exactly the axis the unread report measures. The card stays, the figure moves into
+            # conditional prose, and the exact-zero NoActRightsizeSave hatch keeps OutputWriter
+            # from falling back to the full AnnualCost. Kept HERE, rewritten rather than
+            # deleted, so the scope decision and its later reversal stay legible in one place;
+            # the full case set lives in the FU-15 Describe.
             $ctx = New-R4P2ZeroActivityCtx
             $ctx.DaysSinceSignIn = 10
             $ctx.MonthlyCost = 39.67
             $r = @(Invoke-Scenarios -Scenarios @($script:r4p2s050) -Context $ctx -TenantContext (New-R4P2NoAppTenant) |
                    Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
             $r.Count | Should -Be 1
-            $r[0].Savings | Should -BeGreaterThan 0
-            $r[0].Text | Should -Match 'may be oversized'
+            $r[0].Savings | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Metadata['NoActRightsizeSave'] | Should -Be 0
+            $r[0].Text | Should -Match 'the Microsoft 365 Apps usage report was not collected'
+            $r[0].Text | Should -Match 'would free approximately'
         }
 
         It 'SCOPE LIMIT: the 050:81 to 170:228 literal complement is untouched -- a mail reader still exits at the gate' {
@@ -49193,6 +49224,991 @@ Describe 'BF-165 -- 050 right-size cards do not close with removal advice' {
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'candidate for removal or reassignment'
             $rec.Text | Should -Match ([regex]::Escape(' Note: removing this license would remove Conditional Access (current license provides Entra ID P1) coverage. Exclude the user from these policies first, or retain the license.'))
+        }
+    }
+}
+
+# ============================================================
+# Round-4 residuals (FU-13) -- the survivor conjunct on the remaining netting sites.
+# PR #188 gave 080's GUARD-1 rescue and 260 the three-variable netting
+#   $addX = $inXScope -and $srcBundlesX -and -not $survivesX
+# and the MANDATORY prior-claim exclusion (a licence a sibling card books for REMOVAL
+# cannot be the survivor). The sites below were left on the two-variable form, so a seat
+# that keeps the entitlement through a co-held licence still had a replacement add-on
+# netted out of its delta. Direction everywhere: RELEASE of an understated saving.
+# ============================================================
+Describe 'FU-13 -- 080-FrontlinePipeline standard F3/F1 path nets MDO only when the seat actually loses it' {
+    BeforeAll {
+        $script:f13s080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+
+        # The STANDARD path shape: web/mobile-only, no archive, both sizes measured and under
+        # the 2 GB kiosk ceiling, mailbox big enough that F3 (not F1) is the target.
+        function script:New-F13Ctx {
+            param([string[]]$SkuList = @('SPE_E3'), [string[]]$DisabledPlans = @())
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $SkuList
+            $ctx.HasAnyActivity = $true
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.ArchiveStatus = 'None'
+            $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 200
+            $ctx.EmailTotal = 40; $ctx.EmailRead = 10
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            return (Set-CtxEffectiveFromRows -Ctx $ctx -DisabledPlans $DisabledPlans)
+        }
+
+        function script:New-F13Tenant {
+            param([string[]]$DisabledPlans = @(), [bool]$MdoChecked = $true)
+            $t = New-TestTenantContext
+            $t.MdoCoverageChecked = $MdoChecked
+            $t.UserDisabledPlansMap = @{}
+            if ($DisabledPlans.Count -gt 0) {
+                $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                foreach ($p in $DisabledPlans) { [void]$set.Add($p) }
+                $t.UserDisabledPlansMap['testuser@contoso.com'] = $set
+            }
+            return $t
+        }
+
+        function script:Get-F13Rec {
+            param($Ctx, $Tenant, $Scenarios = $null)
+            $sc = if ($Scenarios) { $Scenarios } else { @($script:f13s080) }
+            $res = Invoke-Scenarios -Scenarios $sc -Context $Ctx -TenantContext $Tenant
+            return @($res | Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+        }
+
+        $script:f13Gross = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'SPE_F1')) * 12, 2)
+        $script:f13Netted = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'SPE_F1') - (Get-SkuMonthlyPrice 'ATP_ENTERPRISE')) * 12, 2)
+    }
+
+    It 'NON-VACUITY: the catalogue and price facts every case below leans on' {
+        $si = $script:minimalSkuData.SuiteIncludes
+        $si['SPE_E3'] | Should -Contain 'ATP_ENTERPRISE'
+        $si['ENTERPRISEPACK'] | Should -Contain 'ATP_ENTERPRISE'
+        (Get-SkuMonthlyPrice 'ATP_ENTERPRISE') | Should -BeGreaterThan 0
+        $script:f13Gross | Should -BeGreaterThan $script:f13Netted
+    }
+
+    It 'CONTAINMENT CONTROL: a plain Microsoft 365 E3 seat in MDO scope with no survivor still nets MDO P1' {
+        $ctx = New-F13Ctx
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $rec = Get-F13Rec -Ctx $ctx -Tenant (New-F13Tenant)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $script:f13Netted
+        $rec.Text | Should -Match 'netted out of the savings figure'
+    }
+
+    It 'RELEASE: a co-held Office 365 E3 still supplies MDO P1 after the F3 downgrade, so nothing is netted' {
+        $ctx = New-F13Ctx -SkuList @('SPE_E3', 'ENTERPRISEPACK')
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $rec = Get-F13Rec -Ctx $ctx -Tenant (New-F13Tenant)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $script:f13Gross -Because 'the seat keeps Defender for Office 365 through the co-held suite, so no replacement cost is owed'
+        $rec.Text | Should -Not -Match 'netted out of the savings figure'
+        $rec.Text | Should -Match 'already provides Defender for Office 365'
+    }
+
+    It 'CLAIMED SURVIVOR: a standalone MDO P1 that 070 already books as redundant is NOT a survivor -- the netting stays, chained' {
+        # 070-DuplicateDetection runs first (Priority 70) and books the standalone
+        # ATP_ENTERPRISE at full cost as redundant-with-suite. Releasing this netting on the
+        # strength of a licence the same row removes would leave the seat on F3 with NO
+        # Defender for Office 365 while the policy scope still applies.
+        $s070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $ctx = New-F13Ctx -SkuList @('SPE_E3', 'ATP_ENTERPRISE')
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $res = @(Invoke-Scenarios -Scenarios @($s070, $script:f13s080) -Context $ctx -TenantContext (New-F13Tenant))
+        $dup = @($res | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })[0]
+        $dup | Should -Not -BeNullOrEmpty -Because '070 must genuinely claim the standalone for this direction to prove anything'
+        $dup.Savings | Should -BeGreaterThan 0
+        $dup.Metadata.FlaggedSkus | Should -Contain 'ATP_ENTERPRISE'
+        $rec = @($res | Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $script:f13Netted -Because 'the claimed licence is excluded from the survivor pool, so the netting stands'
+        $rec.Text | Should -Not -Match 'already provides Defender for Office 365'
+    }
+
+    It 'CLAIMED SURVIVOR CONTROL: a Savings=0 prior claim on the standalone does NOT strip it from the survivor pool' {
+        $stub = New-B2wClaim -Tag 'DUPLICATE' -Sku 'ATP_ENTERPRISE' -Savings 0
+        $ctx = New-F13Ctx -SkuList @('SPE_E3', 'ATP_ENTERPRISE')
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $rec = Get-F13Rec -Ctx $ctx -Tenant (New-F13Tenant) -Scenarios @($stub, $script:f13s080)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $script:f13Gross -Because 'a zero prior is a retain, not a claim -- the standalone genuinely survives'
+    }
+
+    It 'DISABLED PLAN: an admin-disabled ATP_ENTERPRISE on the source means nothing is lost, so nothing is netted' {
+        $ctx = New-F13Ctx -DisabledPlans @('ATP_ENTERPRISE')
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $rec = Get-F13Rec -Ctx $ctx -Tenant (New-F13Tenant -DisabledPlans @('ATP_ENTERPRISE'))
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $script:f13Gross
+        $rec.Text | Should -Not -Match 'netted out of the savings figure'
+    }
+
+    It 'DISABLED SURVIVOR: a co-held suite whose ATP_ENTERPRISE plan is switched off is no survivor, so the netting stays' {
+        # The helper treats a disabled token as supplied by nobody on BOTH the partnumber and
+        # the bundle path -- with no per-SKU attribution available, "keep netting" is the only
+        # reading that cannot invent a saving.
+        $ctx = New-F13Ctx -SkuList @('SPE_E3', 'ENTERPRISEPACK')
+        $ctx.MdoCoverageNonBuiltIn = $true
+        [void]$ctx.EffectiveSkuSet.Add('ATP_ENTERPRISE')
+        $rec = Get-F13Rec -Ctx $ctx -Tenant (New-F13Tenant -DisabledPlans @('ATP_ENTERPRISE'))
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $script:f13Netted
+        $rec.Text | Should -Match 'netted out of the savings figure'
+    }
+
+    It 'PRECAUTION released: an unmeasured MDO run whose seat keeps MDO through a co-held suite nets nothing' {
+        $ctx = New-F13Ctx -SkuList @('SPE_E3', 'ENTERPRISEPACK')
+        $rec = Get-F13Rec -Ctx $ctx -Tenant (New-F13Tenant -MdoChecked $false)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $script:f13Gross
+        $rec.Text | Should -Not -Match 'as a precaution'
+    }
+
+    It 'PRECAUTION CONTROL: an unmeasured MDO run with no survivor still nets as a precaution' {
+        $ctx = New-F13Ctx
+        $rec = Get-F13Rec -Ctx $ctx -Tenant (New-F13Tenant -MdoChecked $false)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $script:f13Netted
+        $rec.Text | Should -Match 'as a precaution'
+    }
+
+    It 'SURVIVOR IS PER-SEAT: a second Microsoft 365 E3 seat on the same account survives the first' {
+        $ctx = New-F13Ctx -SkuList @('SPE_E3', 'SPE_E3')
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $rec = Get-F13Rec -Ctx $ctx -Tenant (New-F13Tenant)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $script:f13Gross
+        $rec.Text | Should -Not -Match 'netted out of the savings figure'
+    }
+}
+
+Describe 'FU-13 -- 255-E3ToE1Downgrade nets only what the downgrade actually takes away' {
+    # Both netting branches (the SPE_E3-family CA + MDO legs and the ENTERPRISEPACK MDO leg)
+    # read the SOURCE row and the policy scope, and neither asked whether another held licence
+    # still supplies the entitlement after the swap. An SPE_E3 + EMS seat therefore had Entra ID
+    # P1 netted out of its E1 delta although EMS keeps supplying it -- an understatement of the
+    # whole AAD_PREMIUM price on every such seat.
+    BeforeAll {
+        $script:f13s255 = $script:allScenarios | Where-Object { $_.Tag -eq 'E3_TO_E1' }
+
+        function script:New-F13E3Ctx {
+            param([string[]]$SkuList = @('SPE_E3'), [string[]]$DisabledPlans = @())
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $SkuList
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true
+            $ctx.MailboxSizeMB = 5000
+            $ctx.ArchiveStatus = 'None'; $ctx.HasArchiveMailbox = $false
+            return (Set-CtxEffectiveFromRows -Ctx $ctx -DisabledPlans $DisabledPlans)
+        }
+
+        function script:New-F13E3Tenant {
+            param([string[]]$DisabledPlans = @())
+            $t = New-TestTenantContext
+            $t.UserDisabledPlansMap = @{}
+            if ($DisabledPlans.Count -gt 0) {
+                $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                foreach ($p in $DisabledPlans) { [void]$set.Add($p) }
+                $t.UserDisabledPlansMap['testuser@contoso.com'] = $set
+            }
+            return $t
+        }
+
+        function script:Get-F13E3Rec {
+            param($Ctx, $Tenant, $Scenarios = $null)
+            $sc = if ($Scenarios) { $Scenarios } else { @($script:f13s255) }
+            return @(@(Invoke-Scenarios -Scenarios $sc -Context $Ctx -TenantContext $Tenant) |
+                Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+        }
+
+        $script:f13E3Gross = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2)
+        $script:f13EpGross = [math]::Round(((Get-SkuMonthlyPrice 'ENTERPRISEPACK') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2)
+        $script:f13EpNetted = [math]::Round(((Get-SkuMonthlyPrice 'ENTERPRISEPACK') - (Get-SkuMonthlyPrice 'STANDARDPACK') - (Get-SkuMonthlyPrice 'ATP_ENTERPRISE')) * 12, 2)
+    }
+
+    It 'NON-VACUITY: the catalogue facts these cases lean on' {
+        $si = $script:minimalSkuData.SuiteIncludes
+        $si['SPE_E3'] | Should -Contain 'AAD_PREMIUM'
+        $si['SPE_E3'] | Should -Contain 'ATP_ENTERPRISE'
+        $si['EMS'] | Should -Contain 'AAD_PREMIUM'
+        $si['EMS'] | Should -Not -Contain 'ATP_ENTERPRISE'
+        $si['ENTERPRISEPACK'] | Should -Contain 'ATP_ENTERPRISE'
+        $si['ENTERPRISEPACK'] | Should -Not -Contain 'AAD_PREMIUM'
+    }
+
+    Context 'The 190 twin (Fable residuals review HIGH): 190s ENTERPRISEPACK E3-to-E1 leg carries the same survivor conjunct' {
+        # The repo rule for this exact pair: "both must net or the finding half-closes; fixed
+        # together in the same PR" (190 owns <45 GB, 255 owns 45-50 GB). Without the mirror,
+        # the same licence shape netted below the band and released above it, with
+        # contradictory prose selected by mailbox size.
+        BeforeAll {
+            $script:f13s190 = $script:allScenarios | Where-Object { $_.Tag -eq 'ARBITRAGE' }
+        }
+
+        It 'CONTAINMENT CONTROL: ENTERPRISEPACK in MDO scope with no survivor still nets MDO P1' {
+            $ctx = New-F13E3Ctx -SkuList @('ENTERPRISEPACK')
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }   # 190's gate reads it; 255's does not
+            $rec = Get-F13E3Rec -Ctx $ctx -Tenant (New-F13E3Tenant) -Scenarios @($script:f13s190)
+            $rec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: 190s E3-to-E1 branch must fire on this shape'
+            $rec.Savings | Should -Be $script:f13EpNetted
+            $rec.Text | Should -Match 'has been netted out of the savings figure'
+        }
+
+        It 'RELEASE (MDO survivor): a co-held standalone MDO P2 keeps the protection, so nothing is netted' {
+            # THREAT_INTELLIGENCE satisfies the ATP_ENTERPRISE token via the P2-supersets-P1
+            # satisfier map, and 070 cannot claim it beside ENTERPRISEPACK (the E3 row lacks it).
+            $ctx = New-F13E3Ctx -SkuList @('ENTERPRISEPACK', 'THREAT_INTELLIGENCE')
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $rec = Get-F13E3Rec -Ctx $ctx -Tenant (New-F13E3Tenant) -Scenarios @($script:f13s190)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be $script:f13EpGross -Because 'the seat keeps MDO through the P2 standalone, so no replacement cost is owed'
+            $rec.Text | Should -Match 'that protection is not lost by this downgrade'
+            $rec.Text | Should -Not -Match 'has been netted out'
+        }
+
+        It 'CLAIMED SURVIVOR: a prior claim booking the P2 standalone for removal keeps the netting' {
+            $stub = @{ Tag = 'DUPLICATE'; Category = 'Stub'; Tier = 2; Confidence = 'High'; Priority = 70; DependsOn = @(); Evaluate = {
+                param($ctx, $pr, $tenant)
+                $r = [Recommendation]::new(); $r.Tag = 'DUPLICATE'; $r.Text = 'stub'
+                $r.Savings = 300; $r.Confidence = 'High'; $r.Tier = 2
+                $r.Metadata = @{ FlaggedSkus = [string[]]@('THREAT_INTELLIGENCE') }
+                return $r
+            } }
+            $ctx = New-F13E3Ctx -SkuList @('ENTERPRISEPACK', 'THREAT_INTELLIGENCE')
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $rec = Get-F13E3Rec -Ctx $ctx -Tenant (New-F13E3Tenant) -Scenarios @($stub, $script:f13s190)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be $script:f13EpNetted -Because 'a licence another card books for removal cannot be the survivor that releases this netting'
+        }
+    }
+
+    It 'CONTAINMENT CONTROL (M365 E3 family): a seat in CA and MDO scope with no survivor still nets both legs' {
+        $ctx = New-F13E3Ctx
+        $ctx.CaPolicies = 'Require MFA for all users'
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $rec = Get-F13E3Rec -Ctx $ctx -Tenant (New-F13E3Tenant)
+        $rec | Should -Not -BeNullOrEmpty
+        $ca = Get-SkuMonthlyPrice 'AAD_PREMIUM'; $mdo = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
+        $rec.Savings | Should -Be ([math]::Max([decimal]0, [math]::Round((((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) - $ca - $mdo) * 12, 2)))
+        $rec.Text | Should -Match 'has been netted out of the savings figure'
+    }
+
+    It 'RELEASE (CA): a co-held EMS keeps Entra ID P1 after the E1 downgrade, so the CA leg is not netted' {
+        $ctx = New-F13E3Ctx -SkuList @('SPE_E3', 'EMS')
+        $ctx.CaPolicies = 'Require MFA for all users'
+        $rec = Get-F13E3Rec -Ctx $ctx -Tenant (New-F13E3Tenant)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $script:f13E3Gross -Because 'EMS still supplies Entra ID P1, so no replacement is owed'
+        $rec.Text | Should -Not -Match 'has been netted out of the savings figure'
+        $rec.Text | Should -Match 'already provides Microsoft Entra ID P1'
+    }
+
+    It 'ASYMMETRY: the same EMS co-hold does NOT release the MDO leg (EMS carries no ATP_ENTERPRISE)' {
+        $ctx = New-F13E3Ctx -SkuList @('SPE_E3', 'EMS')
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $rec = Get-F13E3Rec -Ctx $ctx -Tenant (New-F13E3Tenant)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeLessThan $script:f13E3Gross
+        $rec.Text | Should -Match 'has been netted out of the savings figure'
+    }
+
+    It 'CONTAINMENT CONTROL (Office 365 E3 leg): an ENTERPRISEPACK seat in MDO scope with no survivor still nets MDO P1' {
+        $ctx = New-F13E3Ctx -SkuList @('ENTERPRISEPACK')
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $rec = Get-F13E3Rec -Ctx $ctx -Tenant (New-F13E3Tenant)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $script:f13EpNetted
+        $rec.Text | Should -Match 'has been netted out of the savings figure'
+    }
+
+    It 'RELEASE (Office 365 E3 leg): a co-held Microsoft 365 E3 keeps MDO P1, so the ENTERPRISEPACK leg nets nothing' {
+        $ctx = New-F13E3Ctx -SkuList @('ENTERPRISEPACK', 'SPE_E3')
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $rec = Get-F13E3Rec -Ctx $ctx -Tenant (New-F13E3Tenant)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $script:f13EpGross
+        $rec.Text | Should -Not -Match 'has been netted out of the savings figure'
+        $rec.Text | Should -Match 'already provides Defender for Office 365'
+    }
+
+    It 'CLAIMED SURVIVOR: a standalone Entra ID P1 that 070 already books as redundant is NOT a survivor, chained' {
+        $s070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $ctx = New-F13E3Ctx -SkuList @('SPE_E3', 'AAD_PREMIUM')
+        $ctx.CaPolicies = 'Require MFA for all users'
+        $res = @(Invoke-Scenarios -Scenarios @($s070, $script:f13s255) -Context $ctx -TenantContext (New-F13E3Tenant))
+        $dup = @($res | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })[0]
+        $dup | Should -Not -BeNullOrEmpty -Because '070 must genuinely claim the standalone for this direction to prove anything'
+        $dup.Savings | Should -BeGreaterThan 0
+        $dup.Metadata.FlaggedSkus | Should -Contain 'AAD_PREMIUM'
+        $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeLessThan $script:f13E3Gross -Because 'the claimed licence is excluded from the survivor pool, so the CA netting stands'
+        $rec.Text | Should -Not -Match 'already provides Microsoft Entra ID P1'
+    }
+
+    It 'CLAIMED SURVIVOR CONTROL: a Savings=0 prior claim on the standalone does NOT strip it from the survivor pool' {
+        $stub = New-B2wClaim -Tag 'DUPLICATE' -Sku 'AAD_PREMIUM' -Savings 0
+        $ctx = New-F13E3Ctx -SkuList @('SPE_E3', 'AAD_PREMIUM')
+        $ctx.CaPolicies = 'Require MFA for all users'
+        $rec = Get-F13E3Rec -Ctx $ctx -Tenant (New-F13E3Tenant) -Scenarios @($stub, $script:f13s255)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $script:f13E3Gross
+    }
+
+    It 'DISABLED SURVIVOR: a co-held EMS whose AAD_PREMIUM plan is switched off is no survivor, so the CA netting stays' {
+        $ctx = New-F13E3Ctx -SkuList @('SPE_E3', 'EMS')
+        $ctx.CaPolicies = 'Require MFA for all users'
+        $rec = Get-F13E3Rec -Ctx $ctx -Tenant (New-F13E3Tenant -DisabledPlans @('AAD_PREMIUM'))
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeLessThan $script:f13E3Gross
+        $rec.Text | Should -Match 'has been netted out of the savings figure'
+    }
+}
+
+Describe 'FU-13 -- 256-ExoOnlyDowngrade nets only what the downgrade actually takes away' {
+    # 256's netting is data-driven off the source suite's own suiteIncludes, per token
+    # (Entra ID P1/P2 and MDO P1). It never asked whether a co-held licence keeps supplying
+    # the token after the move to a standalone Exchange plan.
+    BeforeAll {
+        $script:f13s256 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }
+
+        function script:New-F13ExoCtx {
+            param([string[]]$SkuList = @('SPE_E3'), [string[]]$DisabledPlans = @())
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $SkuList
+            $ctx.EmailTotal = 120; $ctx.EmailRead = 40
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.TeamsCalls = 0; $ctx.TeamsPrivateMsg = 0; $ctx.TeamsMeetingsOrganized = 0
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $false; $ctx.TeamsUsesMobile = $false
+            $ctx.MailboxSizeMB = 5000
+            $ctx.ArchiveStatus = 'None'; $ctx.HasArchiveMailbox = $false
+            $ctx.HasAnyActivity = $true
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            return (Set-CtxEffectiveFromRows -Ctx $ctx -DisabledPlans $DisabledPlans)
+        }
+
+        function script:New-F13ExoTenant {
+            param([string[]]$DisabledPlans = @())
+            $t = New-TestTenantContext
+            $t.UserDisabledPlansMap = @{}
+            if ($DisabledPlans.Count -gt 0) {
+                $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                foreach ($p in $DisabledPlans) { [void]$set.Add($p) }
+                $t.UserDisabledPlansMap['testuser@contoso.com'] = $set
+            }
+            return $t
+        }
+
+        function script:Get-F13ExoRec {
+            param($Ctx, $Tenant, $Scenarios = $null)
+            $sc = if ($Scenarios) { $Scenarios } else { @($script:f13s256) }
+            return @(@(Invoke-Scenarios -Scenarios $sc -Context $Ctx -TenantContext $Tenant) |
+                Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })[0]
+        }
+    }
+
+    It 'CONTAINMENT CONTROL: an M365 E3 seat in CA scope with no survivor still nets Entra ID P1' {
+        $ctx = New-F13ExoCtx
+        $ctx.CaPolicies = 'Require MFA for all users'
+        $rec = Get-F13ExoRec -Ctx $ctx -Tenant (New-F13ExoTenant)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'netted out of any savings estimate'
+        $script:f13ExoNetted = $rec.Savings
+    }
+
+    It 'RELEASE (CA): a co-held EMS keeps Entra ID P1, so the identity leg is not netted' {
+        $ctxCtl = New-F13ExoCtx -SkuList @('SPE_E3', 'EMS')
+        $ctlRec = Get-F13ExoRec -Ctx $ctxCtl -Tenant (New-F13ExoTenant)
+        $ctlRec | Should -Not -BeNullOrEmpty
+
+        $ctx = New-F13ExoCtx -SkuList @('SPE_E3', 'EMS')
+        $ctx.CaPolicies = 'Require MFA for all users'
+        $rec = Get-F13ExoRec -Ctx $ctx -Tenant (New-F13ExoTenant)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $ctlRec.Savings -Because 'EMS still supplies Entra ID P1, so the CA dependency costs this downgrade nothing'
+        $rec.Text | Should -Not -Match 'netted out of any savings estimate'
+        $rec.Text | Should -Match 'already provides Microsoft Entra ID P1'
+    }
+
+    It 'RELEASE (MDO): a co-held Office 365 E3 keeps MDO P1 after the move to a standalone Exchange plan' {
+        $ctxCtl = New-F13ExoCtx -SkuList @('SPE_E3', 'ENTERPRISEPACK')
+        $ctlRec = Get-F13ExoRec -Ctx $ctxCtl -Tenant (New-F13ExoTenant)
+        $ctlRec | Should -Not -BeNullOrEmpty
+
+        $ctx = New-F13ExoCtx -SkuList @('SPE_E3', 'ENTERPRISEPACK')
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $rec = Get-F13ExoRec -Ctx $ctx -Tenant (New-F13ExoTenant)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $ctlRec.Savings
+        $rec.Text | Should -Not -Match 'Defender for Office 365 coverage\)'
+        $rec.Text | Should -Match 'already provides Defender for Office 365'
+    }
+
+    It 'CONTAINMENT CONTROL (MDO): the same seat without the co-held suite still nets MDO P1' {
+        $ctx = New-F13ExoCtx
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $rec = Get-F13ExoRec -Ctx $ctx -Tenant (New-F13ExoTenant)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'netted out of any savings estimate'
+        $rec.Text | Should -Match 'Defender for Office 365 coverage'
+    }
+
+    It 'CLAIMED SURVIVOR: a standalone Entra ID P1 that 070 already books as redundant is NOT a survivor, chained' {
+        $s070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $ctx = New-F13ExoCtx -SkuList @('SPE_E3', 'AAD_PREMIUM')
+        $ctx.CaPolicies = 'Require MFA for all users'
+        $res = @(Invoke-Scenarios -Scenarios @($s070, $script:f13s256) -Context $ctx -TenantContext (New-F13ExoTenant))
+        $dup = @($res | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })[0]
+        $dup | Should -Not -BeNullOrEmpty
+        $dup.Metadata.FlaggedSkus | Should -Contain 'AAD_PREMIUM'
+        $rec = @($res | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'netted out of any savings estimate'
+        $rec.Text | Should -Not -Match 'already provides Microsoft Entra ID P1'
+    }
+
+    It 'TIER MATTERS: on a P2-bundling source a co-held P1-only licence is NOT a survivor -- the netting stays' {
+        # The identity leg nets whichever tier the SOURCE bundles, so the survivor question has
+        # to be asked on that same token. Microsoft 365 E5 bundles Entra ID P2; a co-held EMS
+        # supplies P1 only, so the seat genuinely loses P2 and its replacement is still owed.
+        # (The helper's satisfier map runs the other way -- a kept P2 answers a P1 question --
+        # which is the direction that cannot invent a saving.)
+        $ctx = New-F13ExoCtx -SkuList @('SPE_E5', 'EMS')
+        $ctx.CaPolicies = 'Require MFA for all users'
+        $rec = Get-F13ExoRec -Ctx $ctx -Tenant (New-F13ExoTenant)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'netted out of any savings estimate'
+        $rec.Text | Should -Not -Match 'already provides Microsoft Entra ID P1'
+    }
+
+    It 'TIER MATTERS: a co-held standalone Entra ID P2 DOES release the same leg' {
+        $ctx = New-F13ExoCtx -SkuList @('SPE_E5', 'AAD_PREMIUM_P2')
+        $ctx.CaPolicies = 'Require MFA for all users'
+        $rec = Get-F13ExoRec -Ctx $ctx -Tenant (New-F13ExoTenant)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'netted out of any savings estimate'
+        $rec.Text | Should -Match 'already provides Microsoft Entra ID P1'
+    }
+
+    It 'DISABLED SURVIVOR: a co-held EMS whose AAD_PREMIUM plan is switched off is no survivor, so the netting stays' {
+        $ctx = New-F13ExoCtx -SkuList @('SPE_E3', 'EMS')
+        $ctx.CaPolicies = 'Require MFA for all users'
+        $rec = Get-F13ExoRec -Ctx $ctx -Tenant (New-F13ExoTenant -DisabledPlans @('AAD_PREMIUM'))
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'netted out of any savings estimate'
+    }
+}
+
+# ============================================================
+# Round-4 residuals (FU-12) -- activations evidence on the E3->E1 family (190 + 255).
+# Both cards assert a desktop-strip consequence ("Desktop app access ... may not be needed")
+# from the M365 Apps USAGE report alone, while the Activations report -- collected on the same
+# run -- says whether desktop Office is actually installed and activated on this account.
+# TEXT-ONLY by design: the figure is unchanged on every path, and the note names the count so
+# the reader can retire the activations before acting. Applied IDENTICALLY to both scenarios
+# (the twins rule), and only where the token proves the report was collected.
+# ============================================================
+Describe 'FU-12 -- the E3 to E1 family states what the activations report showed' {
+    BeforeAll {
+        $script:f12s190 = $script:allScenarios | Where-Object { $_.Tag -eq 'ARBITRAGE' }
+        $script:f12s255 = $script:allScenarios | Where-Object { $_.Tag -eq 'E3_TO_E1' }
+
+        function script:New-F12Tenant {
+            param([int]$Activations = 0, [switch]$TokenAbsent)
+            $t = New-TestTenantContext
+            if ($TokenAbsent) {
+                $t.AvailableData = @($t.AvailableData | Where-Object { $_ -ne 'ActivationsData' })
+            }
+            if ($Activations -gt 0) {
+                $t.Lookups = @{ Activations = @{ 'testuser@contoso.com' = @(
+                    [PSCustomObject]@{ 'Product Type' = 'Microsoft 365 Apps for enterprise'; 'Windows' = $Activations; 'Mac' = 0 }
+                ) } }
+            }
+            return $t
+        }
+
+        function script:New-F12E3Ctx {
+            param([string]$Sku = 'ENTERPRISEPACK')
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @($Sku)
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.MailboxSizeMB = 5000; $ctx.IsAdmin = $false
+            $ctx.ArchiveStatus = 'None'; $ctx.HasArchiveMailbox = $false
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            return $ctx
+        }
+
+        function script:Get-F12Rec {
+            param($Scenario, $Ctx, $Tenant)
+            return @(@(Invoke-Scenarios -Scenarios @($Scenario) -Context $Ctx -TenantContext $Tenant) |
+                Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+        }
+
+        $script:f12ActNote = ' Note: 3 desktop activation(s) exist for this account; verify they are no longer used before the change.'
+        $script:f12ZeroNote = ' No desktop Office activations are recorded for this account either.'
+    }
+
+    Context '190-Arbitrage (the Office 365 E3 -> E1 branch)' {
+        It 'Names the activation count when the report was collected and activations exist' {
+            $rec = Get-F12Rec -Scenario $script:f12s190 -Ctx (New-F12E3Ctx) -Tenant (New-F12Tenant -Activations 3)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match ([regex]::Escape($script:f12ActNote))
+        }
+
+        It 'States the corroborating zero when the report was collected and no activations exist' {
+            $rec = Get-F12Rec -Scenario $script:f12s190 -Ctx (New-F12E3Ctx) -Tenant (New-F12Tenant)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match ([regex]::Escape($script:f12ZeroNote))
+        }
+
+        It 'Makes NO activation claim when the report was not collected (token absent)' {
+            $rec = Get-F12Rec -Scenario $script:f12s190 -Ctx (New-F12E3Ctx) -Tenant (New-F12Tenant -TokenAbsent)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'activation'
+        }
+
+        It 'MONEY PIN: the figure is identical across all three activation states (text-only)' {
+            $withAct = Get-F12Rec -Scenario $script:f12s190 -Ctx (New-F12E3Ctx) -Tenant (New-F12Tenant -Activations 3)
+            $zeroAct = Get-F12Rec -Scenario $script:f12s190 -Ctx (New-F12E3Ctx) -Tenant (New-F12Tenant)
+            $noToken = Get-F12Rec -Scenario $script:f12s190 -Ctx (New-F12E3Ctx) -Tenant (New-F12Tenant -TokenAbsent)
+            $withAct.Savings | Should -Be $zeroAct.Savings
+            $withAct.Savings | Should -Be $noToken.Savings
+            $withAct.Savings | Should -BeGreaterThan 0
+            $withAct.Confidence | Should -Be $zeroAct.Confidence
+        }
+    }
+
+    Context '255-E3ToE1Downgrade (the twin)' {
+        It 'Names the activation count when the report was collected and activations exist' {
+            $rec = Get-F12Rec -Scenario $script:f12s255 -Ctx (New-F12E3Ctx -Sku 'SPE_E3') -Tenant (New-F12Tenant -Activations 3)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match ([regex]::Escape($script:f12ActNote))
+        }
+
+        It 'States the corroborating zero when the report was collected and no activations exist' {
+            $rec = Get-F12Rec -Scenario $script:f12s255 -Ctx (New-F12E3Ctx -Sku 'SPE_E3') -Tenant (New-F12Tenant)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match ([regex]::Escape($script:f12ZeroNote))
+        }
+
+        It 'Makes NO activation claim when the report was not collected (token absent)' {
+            $rec = Get-F12Rec -Scenario $script:f12s255 -Ctx (New-F12E3Ctx -Sku 'SPE_E3') -Tenant (New-F12Tenant -TokenAbsent)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'activation'
+        }
+
+        It 'MONEY PIN: the figure is identical across all three activation states (text-only)' {
+            $withAct = Get-F12Rec -Scenario $script:f12s255 -Ctx (New-F12E3Ctx -Sku 'SPE_E3') -Tenant (New-F12Tenant -Activations 3)
+            $zeroAct = Get-F12Rec -Scenario $script:f12s255 -Ctx (New-F12E3Ctx -Sku 'SPE_E3') -Tenant (New-F12Tenant)
+            $noToken = Get-F12Rec -Scenario $script:f12s255 -Ctx (New-F12E3Ctx -Sku 'SPE_E3') -Tenant (New-F12Tenant -TokenAbsent)
+            $withAct.Savings | Should -Be $zeroAct.Savings
+            $withAct.Savings | Should -Be $noToken.Savings
+            $withAct.Savings | Should -BeGreaterThan 0
+            $withAct.Confidence | Should -Be $zeroAct.Confidence
+        }
+    }
+
+    It 'TWINS: both scenarios render the SAME sentence for the same evidence' {
+        $r190 = Get-F12Rec -Scenario $script:f12s190 -Ctx (New-F12E3Ctx) -Tenant (New-F12Tenant -Activations 3)
+        $r255 = Get-F12Rec -Scenario $script:f12s255 -Ctx (New-F12E3Ctx -Sku 'SPE_E3') -Tenant (New-F12Tenant -Activations 3)
+        $r190.Text | Should -Match ([regex]::Escape($script:f12ActNote))
+        $r255.Text | Should -Match ([regex]::Escape($script:f12ActNote))
+    }
+}
+
+# ============================================================
+# Round-4 residuals (FU-15) -- 050's right-size deltas on a run that never read the
+# Microsoft 365 Apps usage report. PR #187 closed the two FULL-COST arms (the flat removal
+# and the abandoned-device claim); the two SAVINGS-BEARING right-size arms were left booking
+# a delta whose premise -- that web/mobile access is enough for this account -- rests on the
+# very report that did not download. Routed to the file's existing Review / Savings 0 shape
+# with the exact-zero NoActRightsizeSave hatch (the D5 trap: a bare Savings 0 on a Tier-1 rec
+# reads as UNSET and falls back to the FULL AnnualCost), figure kept as conditional prose.
+# ============================================================
+Describe 'FU-15 -- 050-NoActivity right-size arms on an unread Microsoft 365 Apps report' {
+    BeforeAll {
+        $script:f15s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+
+        function script:New-F15Tenant {
+            param([switch]$AppsUnmeasured)
+            $t = New-TestTenantContext
+            if ($AppsUnmeasured) {
+                $t.AvailableData = @($t.AvailableData | Where-Object { $_ -ne 'M365AppUsageData' })
+            }
+            return $t
+        }
+
+        function script:New-F15Ctx {
+            param([switch]$Cpc, [switch]$NoAppRow)
+            $c = New-BaseUserContext
+            $c.HasAnyActivity = $false
+            $c.EmailTotal = 0; $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0; $c.EmailRead = 0
+            $c.TeamsCalls = 0; $c.TeamsPrivateMsg = 0; $c.TeamsMeetingsOrganized = 0
+            $c.ODSynced = 0; $c.ODViewed = 0; $c.ODShared = 0; $c.SPViewed = 0
+            $c.DaysSinceSignIn = 5
+            $c.MailboxSizeMB = 1024; $c.ArchiveStatus = 'None'; $c.HasArchiveMailbox = $false
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            if (-not $NoAppRow) { $c.M365App = [PSCustomObject]@{ 'User Principal Name' = $c.UPN } }
+            if ($Cpc) {
+                $c.SkuList = @('SPE_E5', 'CPC_E_2C_8GB_128GB')
+                $c.HasCpcEnterprise = $true
+                $c.MonthlyCost = 61.04 + (Get-SkuMonthlyPrice 'CPC_E_2C_8GB_128GB')
+            } else {
+                $c.SkuList = @('SPE_E5')
+                $c.MonthlyCost = 61.04
+            }
+            $c.AnnualCost = [math]::Round($c.MonthlyCost * 12, 2)
+            return $c
+        }
+
+        function script:Get-F15Rec {
+            param($Ctx, $Tenant)
+            return @(@(Invoke-Scenarios -Scenarios @($script:f15s050) -Context $Ctx -TenantContext $Tenant) |
+                Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+        }
+    }
+
+    Context 'The Cloud PC / E3 right-size arm' {
+        It 'CONTAINMENT CONTROL: a healthy run books the delta exactly as before' {
+            $rec = Get-F15Rec -Ctx (New-F15Ctx -Cpc) -Tenant (New-F15Tenant)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -BeGreaterThan 0
+            $rec.Text | Should -Match 'Potential savings'
+            $rec.Text | Should -Not -Match 'Microsoft 365 Apps usage report was not collected'
+        }
+
+        It 'THE FIX: an unread apps report books nothing and keeps the figure as a conditional' {
+            $healthy = Get-F15Rec -Ctx (New-F15Ctx -Cpc) -Tenant (New-F15Tenant)
+            $rec = Get-F15Rec -Ctx (New-F15Ctx -Cpc) -Tenant (New-F15Tenant -AppsUnmeasured)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Match 'the Microsoft 365 Apps usage report was not collected'
+            $rec.Text | Should -Match 'would free approximately'
+            $rec.Text | Should -Not -Match 'Potential savings'
+            # The figure itself is still shown, so the reader can act once the report is back.
+            $rec.Text | Should -Match ([regex]::Escape($healthy.Savings.ToString('N2')))
+        }
+
+        It 'D5 HATCH: the exact-zero NoActRightsizeSave is stamped, so OutputWriter cannot fall back to the full AnnualCost' {
+            $rec = Get-F15Rec -Ctx (New-F15Ctx -Cpc) -Tenant (New-F15Tenant -AppsUnmeasured)
+            $rec.Tier | Should -Be 1
+            $rec.Metadata.ContainsKey('NoActRightsizeSave') | Should -BeTrue
+            $rec.Metadata['NoActRightsizeSave'] | Should -Be 0
+            $rec.Metadata['NoActRightsizeSave'] | Should -BeOfType [decimal]
+        }
+
+        It 'BF-109 CONTROL: a LOADED report with no row for this user is a measured zero -- the original card is unchanged' {
+            $withRow = Get-F15Rec -Ctx (New-F15Ctx -Cpc) -Tenant (New-F15Tenant)
+            $noRow = Get-F15Rec -Ctx (New-F15Ctx -Cpc -NoAppRow) -Tenant (New-F15Tenant)
+            $noRow | Should -Not -BeNullOrEmpty
+            $noRow.Savings | Should -Be $withRow.Savings
+            $noRow.Text | Should -Be $withRow.Text
+        }
+    }
+
+    Context 'The Office 365 E1 right-size arm' {
+        It 'CONTAINMENT CONTROL: a healthy run books the delta exactly as before' {
+            $rec = Get-F15Rec -Ctx (New-F15Ctx) -Tenant (New-F15Tenant)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -BeGreaterThan 0
+            $rec.Text | Should -Match 'Potential savings'
+            $rec.Text | Should -Not -Match 'Microsoft 365 Apps usage report was not collected'
+        }
+
+        It 'THE FIX: an unread apps report books nothing and keeps the figure as a conditional' {
+            $healthy = Get-F15Rec -Ctx (New-F15Ctx) -Tenant (New-F15Tenant)
+            $rec = Get-F15Rec -Ctx (New-F15Ctx) -Tenant (New-F15Tenant -AppsUnmeasured)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Match 'the Microsoft 365 Apps usage report was not collected'
+            $rec.Text | Should -Match 'would free approximately'
+            $rec.Text | Should -Not -Match 'Potential savings'
+            $rec.Text | Should -Match ([regex]::Escape($healthy.Savings.ToString('N2')))
+        }
+
+        It 'D5 HATCH: the exact-zero NoActRightsizeSave is stamped' {
+            $rec = Get-F15Rec -Ctx (New-F15Ctx) -Tenant (New-F15Tenant -AppsUnmeasured)
+            $rec.Tier | Should -Be 1
+            $rec.Metadata['NoActRightsizeSave'] | Should -Be 0
+            $rec.Metadata['NoActRightsizeSave'] | Should -BeOfType [decimal]
+        }
+
+        It 'BF-109 CONTROL: a LOADED report with no row for this user is a measured zero -- the original card is unchanged' {
+            $withRow = Get-F15Rec -Ctx (New-F15Ctx) -Tenant (New-F15Tenant)
+            $noRow = Get-F15Rec -Ctx (New-F15Ctx -NoAppRow) -Tenant (New-F15Tenant)
+            $noRow | Should -Not -BeNullOrEmpty
+            $noRow.Savings | Should -Be $withRow.Savings
+            $noRow.Text | Should -Be $withRow.Text
+        }
+    }
+
+    It 'SCOPE: the flat-removal branch (no recent sign-in, no Cloud PC) keeps its own PR #187 wording' {
+        $c = New-F15Ctx
+        $c.DaysSinceSignIn = 60
+        $rec = Get-F15Rec -Ctx $c -Tenant (New-F15Tenant -AppsUnmeasured)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Tier | Should -Be 2 -Because 'PR #187 routes the flat-removal branch to Tier 2, and this change must not disturb it'
+        $rec.Text | Should -Match 'candidate for removal or reassignment'
+    }
+
+    It 'BF-165 NOTE FORMS: the right-size storage note still follows $rightSize050Fired on an unread run' {
+        $c = New-F15Ctx
+        $c.ODStorageMB = 3000
+        $rec = Get-F15Rec -Ctx $c -Tenant (New-F15Tenant -AppsUnmeasured)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match ([regex]::Escape("verify the replacement plan's storage and retention limits cover it before changing the license"))
+        $rec.Text | Should -Not -Match 'before removing the license'
+    }
+}
+
+# ============================================================
+# Round-4 residuals (FU-14) -- the last two PER-USER M365App guards become REPORT-level.
+# `if (-not $ctx.M365App) { return $null }` conflates two states the rest of the repo has
+# separated since BF-109: the report did not download (unmeasured -- stay silent), and the
+# report downloaded but has no row for this user (a MEASURED zero -- assess normally). The
+# released population is real: a Teams-web-only holder generates no m365AppDetail row at all.
+# ============================================================
+Describe 'FU-14 -- the M365 Apps guard reads the report token, not the per-user row' {
+    BeforeAll {
+        $script:f14s080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $script:f14s145 = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+
+        function script:New-F14Tenant {
+            param([switch]$TokenAbsent)
+            $t = New-TestTenantContext
+            if ($TokenAbsent) {
+                $t.AvailableData = @($t.AvailableData | Where-Object { $_ -ne 'M365AppUsageData' })
+            }
+            return $t
+        }
+    }
+
+    Context '080-FrontlinePipeline' {
+        BeforeAll {
+            function script:New-F14Ctx080 {
+                param([switch]$WithAppRow)
+                $ctx = New-BaseUserContext
+                $ctx.SkuList = @('SPE_E3')
+                $ctx.HasAnyActivity = $true
+                # The released shape: NO Office apps row at all, web use proven by the Teams
+                # device report instead (a separate report with its own row).
+                $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+                $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+                $ctx.HasArchiveMailbox = $false; $ctx.ArchiveStatus = 'None'
+                $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 200
+                $ctx.EmailTotal = 40; $ctx.EmailRead = 10
+                $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+                if ($WithAppRow) { $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN } }
+                return (Set-CtxEffectiveFromRows -Ctx $ctx)
+            }
+
+            function script:Get-F14Rec080 {
+                param($Ctx, $Tenant)
+                return @(@(Invoke-Scenarios -Scenarios @($script:f14s080) -Context $Ctx -TenantContext $Tenant) |
+                    Where-Object { $_.Tag -in @('FRONTLINE', 'FRONTLINE_RESCUE', 'FRONTLINE_BLOCKED') })[0]
+            }
+        }
+
+        It 'RELEASE: a loaded report with no row for this user is a measured zero -- the finding now fires' {
+            $rec = Get-F14Rec080 -Ctx (New-F14Ctx080) -Tenant (New-F14Tenant)
+            $rec | Should -Not -BeNullOrEmpty -Because 'no Office apps row on a LOADED report means no desktop app usage, which is exactly this population'
+            $rec.Savings | Should -BeGreaterThan 0
+        }
+
+        It 'UNMEASURED CONTROL: with the report missing the scenario stays silent, now for the right reason' {
+            $rec = Get-F14Rec080 -Ctx (New-F14Ctx080) -Tenant (New-F14Tenant -TokenAbsent)
+            $rec | Should -BeNullOrEmpty
+        }
+
+        It 'UNMEASURED CONTROL: an existing app row does not rescue a run whose report was never collected' {
+            $rec = Get-F14Rec080 -Ctx (New-F14Ctx080 -WithAppRow) -Tenant (New-F14Tenant -TokenAbsent)
+            $rec | Should -BeNullOrEmpty
+        }
+
+        It 'CONTAINMENT CONTROL: the ordinary measured shape (row present, report loaded) is unchanged' {
+            $rec = Get-F14Rec080 -Ctx (New-F14Ctx080 -WithAppRow) -Tenant (New-F14Tenant)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -BeGreaterThan 0
+        }
+    }
+
+    Context '145-BusinessDowngrade' {
+        BeforeAll {
+            function script:New-F14Ctx145 {
+                param([switch]$WithAppRow)
+                $ctx = New-BaseUserContext
+                $ctx.SkuList = @('O365_BUSINESS_PREMIUM')
+                $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+                $ctx.TeamsUsesWeb = $true
+                $ctx.EmailTotal = 40
+                if ($WithAppRow) { $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN } }
+                return $ctx
+            }
+
+            function script:Get-F14Rec145 {
+                param($Ctx, $Tenant)
+                return @(@(Invoke-Scenarios -Scenarios @($script:f14s145) -Context $Ctx -TenantContext $Tenant) |
+                    Where-Object { $_.Tag -in @('BIZ_DOWNGRADE', 'BIZ_BASIC_REVIEW') })[0]
+            }
+        }
+
+        It 'RELEASE: a loaded report with no row no longer produces the false "app platform usage data is missing" card' {
+            $rec = Get-F14Rec145 -Ctx (New-F14Ctx145) -Tenant (New-F14Tenant)
+            $rec | Should -BeNullOrEmpty -Because 'the data is NOT missing -- the user simply has no Office apps activity, which is a measured zero'
+        }
+
+        It 'UNMEASURED CONTROL: with the report missing the data-missing card still fires' {
+            $rec = Get-F14Rec145 -Ctx (New-F14Ctx145) -Tenant (New-F14Tenant -TokenAbsent)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Tag | Should -Be 'BIZ_BASIC_REVIEW'
+            $rec.Savings | Should -Be 0
+            $rec.Text | Should -Match 'app platform usage data is missing'
+        }
+
+        It 'UNMEASURED CONTROL: an existing app row does not rescue a run whose report was never collected' {
+            $rec = Get-F14Rec145 -Ctx (New-F14Ctx145 -WithAppRow) -Tenant (New-F14Tenant -TokenAbsent)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Tag | Should -Be 'BIZ_BASIC_REVIEW'
+        }
+
+        It 'CONTAINMENT CONTROL: the ordinary measured downgrade is unchanged' {
+            $ctx = New-F14Ctx145 -WithAppRow
+            $ctx.UsesWeb = $true
+            $rec = Get-F14Rec145 -Ctx $ctx -Tenant (New-F14Tenant)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Tag | Should -Be 'BIZ_DOWNGRADE'
+            $rec.Savings | Should -BeGreaterThan 0
+        }
+    }
+}
+
+# ============================================================
+# Round-4 residuals (FU-18) -- the last two Enterprise-only Cloud PC sites.
+# PR #189 gave 050/255/256/265 the wider Test-CpcRequiresSuitePrereq predicate: Windows 365
+# Frontline / Shared Use (renamed Windows 365 Flex, May 2026) carries the SAME three licensing
+# prerequisites as Enterprise (Windows 10/11 Enterprise + Intune + Entra ID P1), so a swap that
+# strips them breaks the Cloud PC assignment either way. 080's GUARD 3 and TargetLicense's A5
+# floor were still keyed to the EDITION predicate. Both are defensive: GUARD 3 routes a Flex
+# holder to the same E3 recommendation an Enterprise holder already gets, and a FLOOR only ever
+# raises the target rung.
+#
+# SYNTHETIC BY NECESSITY, exactly as PR #189 recorded: Learn describes Flex licences as pooled
+# at the tenant level and never assigned to individual users, and the reference tenant holds no
+# Windows_365_S_* assignment, so no fixture here can be drawn from live data.
+# ============================================================
+Describe 'FU-18 -- 080 GUARD 3 routes every prerequisite-bearing Cloud PC to the E3 target' {
+    BeforeAll {
+        $script:f18s080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+
+        function script:New-F18Ctx {
+            param([string[]]$Cpc = @(), [switch]$Enterprise)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5') + $Cpc
+            $ctx.MonthlyCost = (Get-SkuMonthlyPrice 'SPE_E5')
+            $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
+            $ctx.HasAnyActivity = $true
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.ArchiveStatus = 'None'
+            $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 200
+            $ctx.EmailTotal = 40; $ctx.EmailRead = 10
+            $ctx.HasCpcEnterprise = [bool]$Enterprise
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            return (Set-CtxEffectiveFromRows -Ctx $ctx)
+        }
+
+        function script:Get-F18Rec {
+            param($Ctx)
+            return @(@(Invoke-Scenarios -Scenarios @($script:f18s080) -Context $Ctx -TenantContext (New-TestTenantContext)) |
+                Where-Object { $_.Tag -in @('FRONTLINE', 'FRONTLINE_BLOCKED') })[0]
+        }
+
+        $script:f18E3Save = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E5') - (Get-SkuMonthlyPrice 'SPE_E3')) * 12, 2)
+        $script:f18F3Save = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E5') - (Get-SkuMonthlyPrice 'SPE_F1')) * 12, 2)
+    }
+
+    It 'NON-VACUITY: the two routes really do differ in target and figure' {
+        $script:f18E3Save | Should -BeGreaterThan 0
+        $script:f18F3Save | Should -BeGreaterThan $script:f18E3Save
+        Test-CpcRequiresSuitePrereq -Sku 'Windows_365_S_2vCPU_4GB_64GB' | Should -BeTrue
+        Test-CpcEnterpriseSku 'Windows_365_S_2vCPU_4GB_64GB' | Should -BeFalse
+    }
+
+    It 'CONTAINMENT CONTROL: an Enterprise Cloud PC holder keeps the existing card, byte for byte' {
+        $rec = Get-F18Rec (New-F18Ctx -Cpc @('CPC_E_2C_8GB_128GB') -Enterprise)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $script:f18E3Save
+        $rec.Text | Should -Match ([regex]::Escape('User also has a Cloud PC Enterprise license (Windows 365 Enterprise 2 vCPU 8 GB 128 GB)'))
+    }
+
+    It 'THE FIX: a Windows 365 Frontline / Shared Use holder takes the same E3 route, named for its own edition' {
+        $rec = Get-F18Rec (New-F18Ctx -Cpc @('Windows_365_S_2vCPU_4GB_64GB'))
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $script:f18E3Save -Because 'the Frontline seat needs the same prerequisite-carrying target as an Enterprise one'
+        $rec.Text | Should -Match 'Windows 365 Frontline / Shared Use Cloud PC license'
+        $rec.Text | Should -Match ([regex]::Escape('Windows 365 Shared Use 2 vCPU 4 GB 64 GB'))
+        $rec.Text | Should -Not -Match 'Cloud PC Enterprise license'
+    }
+
+    It 'LADDER PRESERVED: a Windows 365 BUSINESS holder is untouched -- it has no licensing prerequisites at all' {
+        $rec = Get-F18Rec (New-F18Ctx -Cpc @('CPC_B_2C_4RAM_128GB'))
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $script:f18F3Save -Because 'Windows 365 Business carries no prerequisites, so the ordinary Frontline route still applies'
+    }
+
+    It 'A seat holding BOTH editions is named for the Enterprise one (the existing wording wins)' {
+        $rec = Get-F18Rec (New-F18Ctx -Cpc @('CPC_E_2C_8GB_128GB', 'Windows_365_S_2vCPU_4GB_64GB') -Enterprise)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'Cloud PC Enterprise license'
+    }
+
+    Context 'GUARD-3 fall-through (Fable residuals review MEDIUM): a same-suite E3 + Frontline holder keeps the standard F3 finding' {
+        # GUARD 3 with an SPE_E3 holder picks SPE_E3 as its own target (delta 0) -- the old
+        # bare return there silently deleted the standard F3 card for a Frontline holder,
+        # although Microsoft 365 F3 is ON Learn's Flex qualifying list (the E3 swap is
+        # licensing-clean). An ENTERPRISE holder keeps the pre-existing silence: F-series
+        # targets are absent from Windows 365 Enterprise's qualifying terms.
+        BeforeAll {
+            function script:New-F18E3Ctx {
+                param([string[]]$Cpc = @(), [switch]$Enterprise)
+                $ctx = New-F18Ctx -Cpc $Cpc -Enterprise:$Enterprise
+                $ctx.SkuList = @('SPE_E3') + $Cpc
+                $ctx.MonthlyCost = (Get-SkuMonthlyPrice 'SPE_E3')
+                $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
+                return $ctx
+            }
+        }
+
+        It 'THE FIX: an SPE_E3 + Frontline holder falls through to the standard path and books the F3 delta' {
+            $rec = Get-F18Rec (New-F18E3Ctx -Cpc @('Windows_365_S_2vCPU_4GB_64GB'))
+            $rec | Should -Not -BeNullOrEmpty -Because 'the standard F3 finding this guard previously deleted is a real, licensing-clean saving'
+            $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'SPE_F1')) * 12, 2))
+        }
+
+        It 'ENTERPRISE CONTROL: an SPE_E3 + Enterprise Cloud PC holder stays silent, exactly as before' {
+            $res = @(Invoke-Scenarios -Scenarios @($script:f18s080) -Context (New-F18E3Ctx -Cpc @('CPC_E_2C_8GB_128GB') -Enterprise) -TenantContext (New-TestTenantContext))
+            @($res | Where-Object { $_.Tag -in @('FRONTLINE', 'FRONTLINE_BLOCKED', 'FRONTLINE_RESCUE') }).Count | Should -Be 0 -Because 'F-series targets are absent from Windows 365 Enterprise qualifying terms -- the pre-existing silence stands'
+        }
+
+        It 'F1 GUARD: the fallen-through Frontline holder with the F1 shape gets F3, never F1 -- F1 is absent from the Flex qualifying list' {
+            $c = New-F18E3Ctx -Cpc @('Windows_365_S_2vCPU_4GB_64GB')
+            $c.EmailTotal = 0; $c.EmailRead = 0; $c.ODTotal = 0; $c.SPTotal = 0
+            $c.MailboxSizeMB = 2
+            $c.Email = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            $c.OneDrive = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            $rec = Get-F18Rec $c
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'SPE_F1')) * 12, 2)) -Because 'the F1 delta would be larger -- selecting it would break the Flex Cloud PC'
         }
     }
 }

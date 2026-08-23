@@ -44,7 +44,16 @@
         $hasBizStandard = @($ctx.SkuList | Where-Object { $_ -in $businessStandardSkus }).Count -gt 0
         if (-not $hasBizStandard) { return $null }
 
-        if (-not $ctx.M365App) {
+        # FU-14: REPORT-level, not the per-user row. `-not $ctx.M365App` conflated "the
+        # m365AppDetail report did not download" with "this user has no row in it" -- and the
+        # second is a MEASURED zero (BF-109), not missing data. On a healthy run this card told
+        # the reader that data was missing when it was not; the seat now falls through to the
+        # ordinary assessment, which needs measured web/mobile use to propose anything and
+        # otherwise stays silent. The card itself is unchanged for the state it was written
+        # for. Byte-identical token read to 255:292 / 256:451 / 280:110 / 050:123 / 080:122.
+        $m365AppMeasured145 = ($tenant.ContainsKey('AvailableData') -and
+                               @($tenant.AvailableData) -contains 'M365AppUsageData')
+        if (-not $m365AppMeasured145) {
             $rec = [Recommendation]::new()
             $rec.Tag = 'BIZ_BASIC_REVIEW'
             $rec.Text = "Has Business Standard but M365 app platform usage data is missing. Review desktop app dependency before considering a downgrade."
