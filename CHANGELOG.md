@@ -28,7 +28,7 @@ Pester test count the change was gated on. The current release is summarised in
   coverage count, so its absence cannot change any assessment's answer.
 - The run output now warns which policy families failed when MDO scope ends up unmeasured,
   alongside the existing per-query skipped-data entries.
-- **Test coverage**: 4,843 -> 4,853 Pester tests.
+- **Test coverage**: 4,843 -> 4,856 Pester tests.
 
 ### v0.9.143 -- Dashboard tiles put euros on the right card; exec arbitrage rows show their own money; variant spellings reach five more assessments
 

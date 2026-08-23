@@ -214,6 +214,27 @@ Describe 'Get-ExoData MDO coverage fidelity (FU-01)' {
                 $result.MdoCoverageByUpn['user@contoso.com'].Count | Should -Be 5
                 ($result.MdoCoverageByUpn['user@contoso.com'] -join ';') | Should -BeLike '*SafeLinks:SLGood*'
             }
+
+            # cubic #185 P3: the per-rule flag flip shipped in FOUR stages -- pin the other
+            # three the same way, so a broken inner catch in any of them cannot hide behind
+            # the Safe Links test.
+            It 'A <Stage> rule whose per-rule evaluation throws marks the stage not-loaded, while the healthy rule still contributes' -ForEach @(
+                @{ Stage = 'Preset Security Policy'; Cmdlet = 'Get-ATPProtectionPolicyRule'; Flag = 'MdoPresetLoaded';     HealthyName = 'PGood';  HealthyPolicy = 'GoodPolicy'; HealthyLike = '*Preset:GoodPolicy*' }
+                @{ Stage = 'Safe Attachments';      Cmdlet = 'Get-SafeAttachmentRule';      Flag = 'MdoSafeAttachLoaded'; HealthyName = 'SAGood'; HealthyPolicy = '';           HealthyLike = '*SafeAttach:SAGood*' }
+                @{ Stage = 'Anti-Phishing';         Cmdlet = 'Get-AntiPhishRule';           Flag = 'MdoAntiPhishLoaded';  HealthyName = 'APGood'; HealthyPolicy = '';           HealthyLike = '*AntiPhish:APGood*' }
+            ) {
+                $bad = [PSCustomObject]@{ Name = 'BadRule' }
+                $bad | Add-Member -MemberType ScriptProperty -Name 'State' -Value { throw 'rule evaluation exploded' }
+                Mock -CommandName $Cmdlet -MockWith { @($bad, (New-TenantWideRule -Name $HealthyName -Policy $HealthyPolicy)) }
+
+                $result = Get-ExoData -ExoConnected $true -SkipEXO $false -SkuInventoryData (New-ExoSkuFixture) -WarningAction SilentlyContinue
+
+                $result[$Flag]             | Should -BeFalse -Because 'a rule whose evaluation threw leaves coverage genuinely under-evaluated'
+                $result.MdoCoverageChecked | Should -BeFalse
+                # All five sources still present: the healthy sibling rule kept contributing.
+                $result.MdoCoverageByUpn['user@contoso.com'].Count | Should -Be 5
+                ($result.MdoCoverageByUpn['user@contoso.com'] -join ';') | Should -BeLike $HealthyLike
+            }
         }
 
         Context 'Run-output evidence' {

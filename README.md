@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 28 Pester test files, 4,853 tests
+tests/                                   # 28 Pester test files, 4,856 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -468,7 +468,7 @@ Current: **v0.9.144** -- latest change below; the full history (150 entries) is 
   coverage count, so its absence cannot change any assessment's answer.
 - The run output now warns which policy families failed when MDO scope ends up unmeasured,
   alongside the existing per-query skipped-data entries.
-- **Test coverage**: 4,843 -> 4,853 Pester tests.
+- **Test coverage**: 4,843 -> 4,856 Pester tests.
 
 ## License
 
