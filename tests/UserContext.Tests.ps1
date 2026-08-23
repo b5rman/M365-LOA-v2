@@ -1034,3 +1034,92 @@ Describe 'BF-135 / BF-144 -- aliased suite spellings expand into a real Effectiv
         $ctx.EffectiveSkuSet.Contains('AAD_PREMIUM')    | Should -BeTrue -Because 'non-vacuity: the rest of the row still expanded'
     }
 }
+
+# ---------------------------------------------------------------------------------------------
+# FU-06 -- the CONSUMER side of the catalogue rows PR C completed.
+#
+# The drift-guard Describe in Helpers.Tests.ps1 asserts what the JSON says; this one asserts
+# that a real holder's EffectiveSkuSet actually changes, because that expansion
+# (UserContext.psm1:588-596) is the single mechanism every token consumer reads through. A
+# catalogue edit that no context read would be a no-op dressed as a fix.
+# (SPE_E3_RPA1's own row is PARKED as FU-24 -- see the FU-06 Describe in Helpers.Tests.ps1.)
+# ---------------------------------------------------------------------------------------------
+Describe 'FU-06 -- the completed rows reach a real EffectiveSkuSet' {
+    BeforeAll {
+        # LOCAL helper by design: a function parked in another Describe's BeforeAll is invisible
+        # under -FullNameFilter (this repo's documented Pester trap).
+        function script:New-FuCtx {
+            param([string]$Sku, [string[]]$Disabled = @())
+            $inv = New-MockSkuInventoryData
+            $inv.UserLicenseMap['user@contoso.com'] = $Sku
+            if ($Disabled.Count -gt 0) { $inv.UserDisabledPlansMap['user@contoso.com'] = $Disabled }
+            return Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData $inv -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)
+        }
+        $script:fuE5NoTeams = @(
+            'Microsoft_365_E5_(no_Teams)'
+            'Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes'
+            'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
+            'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing_(500_seats_min)_HUB'
+            'O365_w/o_Teams_Bundle_M5'
+            'O365_w/o_Teams_Bundle_M5_(500_seats_min)_HUB'
+        )
+    }
+
+    It 'FU-06: every no-Teams E5 holder now carries the four family tokens their edition never dropped' {
+        # RIGHTSMANAGEMENT is the one that moves money: it is the token 070-DuplicateDetection
+        # needs before it can see a co-held standalone Azure Information Protection P1 (a
+        # priced row) as covered by the suite. The other three are free SKUs, so they change
+        # coverage wording and 225's independent-provider disclosure, never a figure.
+        foreach ($sku in $script:fuE5NoTeams) {
+            $ctx = New-FuCtx $sku
+            foreach ($t in @('RIGHTSMANAGEMENT', 'STREAM', 'FLOW_FREE', 'POWERAPPS_VIRAL')) {
+                $ctx.EffectiveSkuSet.Contains($t) | Should -BeTrue -Because "$sku is Microsoft 365 E5 minus Teams -- it does not drop $t"
+            }
+        }
+    }
+
+    It 'FU-06 CONTROL: the four tokens arrived without a Teams client or Audio Conferencing entitlement' {
+        # The whole reason BF-135 chose catalogue data over a runtime canonical hop. Adding
+        # four tokens must not have quietly re-granted the two the editions exist to drop --
+        # 090-TeamsUnbundling gates on HasTeamsEntitlement and would go silent for every one
+        # of these holders.
+        foreach ($sku in $script:fuE5NoTeams) {
+            $ctx = New-FuCtx $sku
+            $ctx.EffectiveSkuSet.Contains('TEAMS1') | Should -BeFalse -Because "$sku is a no-Teams edition"
+            $ctx.HasTeamsEntitlement                | Should -BeFalse -Because "$sku -- 090 gates on exactly this flag"
+        }
+        # And the without-Audio-Conferencing members still have no MCOMEETADV, while the
+        # with-Calling-Minutes member keeps it. Same-family pair, opposite answers.
+        (New-FuCtx 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing').EffectiveSkuSet.Contains('MCOMEETADV') | Should -BeFalse
+        (New-FuCtx 'Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes').EffectiveSkuSet.Contains('MCOMEETADV')       | Should -BeTrue -Because 'non-vacuity: the negative above is a real distinction, not a blanket absence'
+    }
+
+    It 'FU-06 CONTROL: an Office 365 E5 no-Teams holder gains no Azure Rights Management' {
+        # Office 365 E5 (ENTERPRISEPREMIUM) bundles none, so its no-Teams spellings must not
+        # either -- otherwise 070 books a standalone AIP P1 as redundant against a suite that
+        # does not cover it. The three free tokens ARE on that family and stay.
+        foreach ($sku in @('Office_365_E5_EEA_(no_Teams)_without_Audio_Conferencing', 'Office_365_w/o_Teams_Bundle_E5')) {
+            $ctx = New-FuCtx $sku
+            $ctx.EffectiveSkuSet.Contains('RIGHTSMANAGEMENT') | Should -BeFalse -Because "$sku is on the Office 365 ladder"
+            $ctx.EffectiveSkuSet.Contains('STREAM')           | Should -BeTrue -Because "non-vacuity: $sku did expand"
+        }
+    }
+
+    It 'FU-24 PARKED: an SPE_E3_RPA1 holder still carries only the bare partnumber' {
+        # The verifier pulled the built row from this PR: it makes the unattended RPA
+        # licence a co-held SURVIVOR that releases other seats' compliance nettings
+        # (Test-ComplianceTokenSurvives / Get-CpcPrereqSurvivors / Test-SkuGrantsMailbox
+        # all read suiteIncludes generically) -- an owner product decision, parked as
+        # FU-24. This pin makes the parked state deliberate at the CONSUMER level too.
+        $ctx = New-FuCtx 'SPE_E3_RPA1'
+        # cubic PR #192 P3: the bare-partnumber COUNT is the pin -- ANY row, whatever
+        # tokens it carries, expands the set past 1 and fails here (the AAD_PREMIUM line
+        # below names the token the real FU-24 candidate row would carry, but the count is
+        # what makes "adding a row without revisiting FU-24 fails here" true for every
+        # possible row, matching the Helpers-level ContainsKey pin).
+        $ctx.EffectiveSkuSet.Count | Should -Be 1 -Because 'a rowless holder carries exactly the bare partnumber -- any expansion means a row came back without revisiting FU-24'
+        $ctx.EffectiveSkuSet.Contains('AAD_PREMIUM') | Should -BeFalse -Because 'the parked Learn-verified row (SPE_E3 minus ATP_ENTERPRISE) would carry this token'
+    }
+}

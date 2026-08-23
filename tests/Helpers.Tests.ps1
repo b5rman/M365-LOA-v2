@@ -2915,6 +2915,13 @@ Describe 'Test-CpcRequiresSuitePrereq (BF-163)' {
             )
         }
 
+        BeforeAll {
+            # ONE declaration consumed by BOTH the live sweep and the guard-the-guard It
+            # below (PR C verify finding 4: a re-declared copy keeps passing against stale
+            # patterns when the real assertions are edited).
+            $script:cpcPrereqBanPatterns = @('Windows_365_S_?\|', '\|Windows_365_S', '\^\(?Windows_365_S')
+        }
+
         It 'Every consumer whose swap strips the prerequisites calls the shared predicate' {
             foreach ($site in $script:cpcPrereqSites) {
                 Test-Path -LiteralPath $site | Should -BeTrue -Because 'a renamed scenario file would make this guard scan nothing'
@@ -2922,14 +2929,53 @@ Describe 'Test-CpcRequiresSuitePrereq (BF-163)' {
             }
         }
 
-        It 'No module or scenario re-inlines the Frontline/Shared-Use alternation (Helpers.psm1 owns the only copy)' {
+        It 'No module or scenario re-inlines the Frontline/Shared-Use detector (Helpers.psm1 owns the only copy)' {
+            # FU-19: the ban used to require an alternation pipe AND a trailing underscore, so
+            # a lone `-match '^Windows_365_S'` -- the simplest way to re-inline this detector,
+            # and the one a single-family copy would actually take -- walked straight through
+            # it. The three forms below cover a copy whether it is anchored, alternated, or
+            # both, with the trailing underscore optional in every position.
+            #
+            # Deliberately NOT a bare `Windows_365_S` ban: four scenario files name the family
+            # as `Windows_365_S_*` in PROSE (050:600, 255:266, 256:819, 265:124), and those
+            # comments are what tell the next reader why the shared predicate exists. Every
+            # pattern below requires a REGEX metacharacter adjacent to the token, which prose
+            # never has.
             $sources = @(Get-ChildItem "$PSScriptRoot\..\modules\*.psm1") + @(Get-ChildItem "$PSScriptRoot\..\scenarios\*.ps1")
             $sources.Count | Should -BeGreaterThan 50 -Because 'a broken glob would make this sweep vacuous'
+            $script:cpcPrereqBanPatterns.Count | Should -Be 3 -Because 'non-vacuity: the shared ban set must be the full three-form tightened set'
             foreach ($f in $sources) {
                 if ($f.Name -eq 'Helpers.psm1') { continue }
                 $raw = Get-Content -LiteralPath $f.FullName -Raw
-                $raw | Should -Not -Match 'Windows_365_S_\|' -Because "$($f.Name) must not carry its own prerequisite-detector alternation -- extend Test-CpcRequiresSuitePrereq instead"
-                $raw | Should -Not -Match '\|Windows_365_S_' -Because "$($f.Name) must not carry its own prerequisite-detector alternation -- extend Test-CpcRequiresSuitePrereq instead"
+                foreach ($pat in $script:cpcPrereqBanPatterns) {
+                    $raw | Should -Not -Match $pat -Because "$($f.Name) must not carry its own prerequisite-detector copy (pattern: $pat) -- extend Test-CpcRequiresSuitePrereq instead"
+                }
+            }
+        }
+
+        It 'GUARD-THE-GUARD: the tightened ban actually rejects each re-inlined form, and still accepts the prose comments' {
+            # Mutation coverage expressed as data rather than as a temporary source edit,
+            # over the SAME $script:cpcPrereqBanPatterns the live sweep consumes -- a
+            # re-declared copy here would keep passing against stale patterns when the real
+            # assertions change (PR C verify finding 4).
+            $banned = @(
+                "if (`$sku -match '^Windows_365_S') { }"            # FU-19's named escape
+                "if (`$sku -match '^Windows_365_S_') { }"           # ... and its underscored twin
+                "if (`$sku -match '^(CPC_E_|Windows_365_S_)') { }"  # the alternation the old ban caught
+                "if (`$sku -match '^(CPC_E_|Windows_365_S)') { }"   # ... without the underscore
+                "if (`$sku -match '^(Windows_365_S_|CPC_E_)') { }"  # ... leading the alternation
+            )
+            $allowed = @(
+                '# Frontline / Shared Use (Windows_365_S_*, renamed Windows 365 Flex in May 2026)'
+                '# the reference tenant carries no Windows_365_S_* assignment'
+            )
+            foreach ($body in $banned) {
+                $hit = [bool]($script:cpcPrereqBanPatterns | Where-Object { $body -match $_ })
+                $hit | Should -BeTrue -Because "the ban must reject: $body"
+            }
+            foreach ($body in $allowed) {
+                $hit = [bool]($script:cpcPrereqBanPatterns | Where-Object { $body -match $_ })
+                $hit | Should -BeFalse -Because "the ban must not fire on prose: $body"
             }
         }
     }
@@ -5028,6 +5074,119 @@ Describe 'BF-135 / BF-144 -- aliased suite spellings all carry their own suiteIn
         $expected = @(@($script:bf135Si['M365_F1']) | Where-Object { $_ -notmatch '^TEAMS' })
         $expected | Should -Contain 'SHAREPOINTDESKLESS' -Because 'non-vacuity: the token 235 gates on must be in the derivation'
         (@($script:bf135Si['Microsoft_365_F1_EEA_(no_Teams)']) -join ',') | Should -Be ($expected -join ',')
+    }
+}
+
+# =====================================================================================
+# FU-06 -- the E5 no-Teams family row drift BF-135 left behind.
+#
+# FU-06: BF-135 derived each new no-Teams E5 row from an EXISTING variant row rather than
+# from SPE_E5 itself, and the row it copied was already short of four family tokens --
+# RIGHTSMANAGEMENT (AIP P1), STREAM, FLOW_FREE, POWERAPPS_VIRAL. Six spellings carried the
+# drift (the two the tracker named plus four siblings). The direction is missed-finding
+# only: a token the row does not carry is an entitlement no consumer can see, so 070's
+# suite-covers-standalone claim, 225's independent-provider disclosure and every capability
+# read simply went silent for these holders.
+#
+# SPE_E3_RPA1 (Microsoft 365 E3 - Unattended License, priced EUR 84.00/mo) has the same
+# defect class -- no row at all -- but its row is PARKED as FU-24 (round-4 tracker): the
+# verifier measured that a row makes the unattended licence a co-held SURVIVOR that
+# releases other seats' compliance nettings, which is an owner product decision, not a
+# catalogue fact. The last It below pins the parked state.
+#
+# Parsed from the JSON SOURCE, like the BF-135 block above, so a loader change cannot mask
+# a catalogue regression. The no-Teams / without-Audio-Conferencing INVARIANTS are not
+# restated here -- BF-135's own two invariant tests sweep every row in the file, these six
+# included, and a duplicate would drift.
+# =====================================================================================
+Describe 'FU-06 -- catalogue completion' {
+    BeforeAll {
+        # $PSScriptRoot does NOT resolve inside an It block -- resolve every path here.
+        $script:fu06JsonPath = Join-Path (Split-Path $PSScriptRoot -Parent) 'M365SkuData.json'
+        $fu06Doc = (Get-Content -LiteralPath $script:fu06JsonPath -Raw) | ConvertFrom-Json
+        $script:fu06Si = @{}
+        foreach ($p in $fu06Doc.suiteIncludes.PSObject.Properties) { $script:fu06Si[$p.Name] = @($p.Value) }
+        $script:fu06Alias = @{}
+        foreach ($p in $fu06Doc.planCapabilityAliases.PSObject.Properties) { $script:fu06Alias[$p.Name] = [string]$p.Value }
+
+        # The four tokens, and ONLY these four. Other families carry unrelated pre-existing
+        # gaps against the same tokens (the EDU A3/A5 spellings, M365_F1_COMM, the Business
+        # Premium no-Teams pair, Microsoft_365_F3_EEA_(no_Teams), DEVELOPERPACK_E5). Each
+        # needs its own product verification, so FU-06 deliberately did not touch them and
+        # this guard is deliberately not widened to them.
+        $script:fu06Tokens = @('RIGHTSMANAGEMENT', 'STREAM', 'FLOW_FREE', 'POWERAPPS_VIRAL')
+
+        # THE POPULATION: aliased spellings resolving to SPE_E5 whose NAME says no Teams.
+        # Derived, not listed -- a seventh such spelling added later joins the guard by
+        # itself. DEVELOPERPACK_E5 also resolves to SPE_E5 and shares the drift, but it is a
+        # Developer subscription rather than a no-Teams edition (its row is short of TEAMS1
+        # too, which Test-SkuIsNoTeams's docstring records as a catalogue quirk it works
+        # around); completing it is a separate product question, so the name predicate keeps
+        # it out.
+        $script:fu06Pop = @($script:fu06Alias.Keys | Where-Object {
+            $script:fu06Alias[$_] -eq 'SPE_E5' -and $_ -match '(?i)(no[_ ]teams|w/o[_ ]teams)'
+        } | Sort-Object)
+    }
+
+    It 'NON-VACUITY: the parse read the catalogue and the derived population is the real one' {
+        $script:fu06Si.Keys.Count | Should -BeGreaterThan 50 -Because 'a trimmed or failed parse must not read as "no gaps"'
+        $script:fu06Pop.Count     | Should -Be 6 -Because 'six spellings carried the FU-06 drift; a derivation returning fewer would assert nothing'
+        $script:fu06Pop           | Should -Contain 'Microsoft_365_E5_(no_Teams)' -Because 'the first spelling the tracker names'
+        $script:fu06Pop           | Should -Contain 'O365_w/o_Teams_Bundle_M5_(500_seats_min)_HUB' -Because 'the HUB M5 spelling the tracker names'
+    }
+
+    It 'THE FIX: every no-Teams E5 spelling carries the four family tokens SPE_E5 carries -- iff, in both directions' {
+        # Asserted as an iff against the LIVE canonical row rather than against a literal
+        # list, so the guard also fails if a token is ever dropped from SPE_E5 and left
+        # behind on a variant.
+        $canon = @($script:fu06Si['SPE_E5'])
+        $required = 0
+        foreach ($sku in $script:fu06Pop) {
+            $row = @($script:fu06Si[$sku])
+            foreach ($t in $script:fu06Tokens) {
+                if ($canon -contains $t) {
+                    $required++
+                    $row | Should -Contain $t -Because "$sku must not lose $t -- SPE_E5 bundles it and this edition drops only Teams"
+                } else {
+                    $row | Should -Not -Contain $t -Because "$sku must not gain $t -- SPE_E5 does not bundle it"
+                }
+            }
+        }
+        $required | Should -Be 24 -Because 'non-vacuity: all four tokens are on SPE_E5, so all six rows must be checked positively'
+    }
+
+    It 'CONTROL: the Office 365 E5 no-Teams spellings still carry NO RIGHTSMANAGEMENT' {
+        # The discriminating negative for the whole item. These two spellings resolve to
+        # ENTERPRISEPREMIUM, which bundles no Azure Rights Management, so a sweep that had
+        # keyed on "E5-ish name" instead of on the canonical would have manufactured an AIP
+        # P1 entitlement here -- and 070 would then book a standalone AIP P1 (EUR 2.00/mo,
+        # a priced row) as redundant against a suite that does not cover it.
+        foreach ($sku in @('Office_365_E5_EEA_(no_Teams)_without_Audio_Conferencing', 'Office_365_w/o_Teams_Bundle_E5')) {
+            $script:fu06Alias[$sku] | Should -Be 'ENTERPRISEPREMIUM' -Because "non-vacuity: $sku must still be on the O365 ladder for this control to bite"
+            @($script:fu06Si['ENTERPRISEPREMIUM']) | Should -Not -Contain 'RIGHTSMANAGEMENT'
+            @($script:fu06Si[$sku])                | Should -Not -Contain 'RIGHTSMANAGEMENT' -Because "$sku must never grant what its own family lacks"
+            # The other three ARE on ENTERPRISEPREMIUM and were already present -- pinned so
+            # a future "tidy-up" cannot strip them while chasing the RIGHTSMANAGEMENT rule.
+            foreach ($t in @('STREAM', 'FLOW_FREE', 'POWERAPPS_VIRAL')) {
+                @($script:fu06Si[$sku]) | Should -Contain $t -Because "$sku -- ENTERPRISEPREMIUM bundles $t"
+            }
+        }
+    }
+
+    It 'PARKED: SPE_E3_RPA1 stays ROWLESS pending the owner decision recorded as FU-24' {
+        # A Learn-verified row (SPE_E3 minus ATP_ENTERPRISE) was built and then PULLED from
+        # this PR by its independent verifier: the row's real blast radius is not 070 but
+        # the CO-HELD SURVIVOR role -- Test-ComplianceTokenSurvives / Get-CpcPrereqSurvivors
+        # / Test-SkuGrantsMailbox read suiteIncludes generically, so the row lets an
+        # unattended RPA licence (contractually scoped to a single OSE for robotic process
+        # automation) release another seat's compliance netting and RAISE quoted savings
+        # (measured: 260 went EUR 0 -> 76.32 on an SPB+RPA1 fixture). Whether an unattended
+        # licence may stand in as a human seat's surviving Entra P1 / Intune / mailbox
+        # entitlement is a product judgment, parked as FU-24 in the round-4 tracker. This
+        # pin makes the parked state DELIBERATE: adding the row without revisiting FU-24
+        # fails here.
+        $script:fu06Si.ContainsKey('SPE_E3_RPA1') | Should -BeFalse
+        $script:fu06Alias.ContainsKey('SPE_E3_RPA1') | Should -BeFalse -Because 'an alias to SPE_E3 would pull unattended RPA seats into 255/256/270/271''s held-OR-canonical downgrade populations -- their unattended exclusions key on the ''unattended'' SPELLING, which this partnumber does not contain'
     }
 }
 

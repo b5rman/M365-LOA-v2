@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 28 Pester test files, 5,108 tests
+tests/                                   # 28 Pester test files, 5,121 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,20 +443,23 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.150** -- latest change below; the full history (156 entries) is in
+Current: **v0.9.151** -- latest change below; the full history (157 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.150 -- A failed identity lookup can no longer read as zero Defender coverage
+### v0.9.151 -- The Teams-free Microsoft 365 E5 editions regain family entitlements the catalogue had dropped
 
-- When the audit cannot resolve a recipient or expand a group that scopes a Defender for
-  Office 365 policy (a throttled or failed lookup rather than a confirmed "does not
-  exist"), the affected policy stage is now reported as unmeasured for that run instead of
-  silently contributing zero coverage -- the same hedged treatment a failed policy fetch
-  already receives. Assessments that key on Defender coverage (compliance gaps, downgrade
-  netting) hedge accordingly instead of overstating savings or flagging false gaps.
-- A recipient the service confirms does not exist stays a measured negative (unchanged),
-  and a transient lookup failure is no longer remembered for the rest of the run.
-- **Test coverage**: 5,091 -> 5,108 Pester tests.
+- Six Microsoft 365 E5 no-Teams catalogue rows were missing four entitlements every
+  with-Teams edition of the same family carries (Azure Information Protection P1, Stream,
+  and the two free Power Platform plans). Coverage reads and the redundant-license check
+  now see them: a standalone AIP P1 held next to one of these suites is correctly assessed
+  as covered by the suite, and a co-held E3-family or Office 365 E5 no-Teams suite is now
+  recognised as fully covered by one of these editions (the same suite-covers-suite
+  behavior the with-Teams family has always had). The Office 365 E5 no-Teams editions are
+  deliberately unchanged -- that family does not bundle AIP P1.
+- Guard hardening, no assessment change: a chained test now pins the
+  zero-usage-to-Cloud-PC hand-off end to end, and the source-scan ban on re-inlined Cloud
+  PC detector patterns catches the anchored single-family form it previously missed.
+- **Test coverage**: 5,108 -> 5,121 Pester tests.
 
 ## License
 
