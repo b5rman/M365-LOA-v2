@@ -1114,6 +1114,12 @@ Describe 'FU-06 -- the completed rows reach a real EffectiveSkuSet' {
         # all read suiteIncludes generically) -- an owner product decision, parked as
         # FU-24. This pin makes the parked state deliberate at the CONSUMER level too.
         $ctx = New-FuCtx 'SPE_E3_RPA1'
-        $ctx.EffectiveSkuSet.Contains('AAD_PREMIUM') | Should -BeFalse -Because 'no row means no expansion -- adding one without revisiting FU-24 fails here'
+        # cubic PR #192 P3: the bare-partnumber COUNT is the pin -- ANY row, whatever
+        # tokens it carries, expands the set past 1 and fails here (the AAD_PREMIUM line
+        # below names the token the real FU-24 candidate row would carry, but the count is
+        # what makes "adding a row without revisiting FU-24 fails here" true for every
+        # possible row, matching the Helpers-level ContainsKey pin).
+        $ctx.EffectiveSkuSet.Count | Should -Be 1 -Because 'a rowless holder carries exactly the bare partnumber -- any expansion means a row came back without revisiting FU-24'
+        $ctx.EffectiveSkuSet.Contains('AAD_PREMIUM') | Should -BeFalse -Because 'the parked Learn-verified row (SPE_E3 minus ATP_ENTERPRISE) would carry this token'
     }
 }
