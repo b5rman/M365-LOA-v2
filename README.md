@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 28 Pester test files, 5,004 tests
+tests/                                   # 28 Pester test files, 5,091 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,36 +443,45 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.148** -- latest change below; the full history (154 entries) is in
+Current: **v0.9.149** -- latest change below; the full history (155 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.148 -- Windows 365 Frontline gets the same downgrade guard as Enterprise; unpriced Cloud PC text and right-size wording cleaned up
+### v0.9.149 -- Every compliance netting now asks whether another license keeps the capability; activation evidence reaches the E3-to-E1 cards
 
-- Downgrades that strip Intune, Entra ID P1 or Windows Enterprise (the zero-usage E1
-  right-size, E3-to-E1, the Exchange-only downgrade, F3-to-F1) already refused to fire for a
-  Windows 365 Enterprise holder, whose Cloud PC needs those prerequisites. Windows 365
-  Frontline / Shared Use has the same requirements per Microsoft's licensing but was
-  invisible to that guard -- a Frontline holder could be offered a swap that would break the
-  Cloud PC. All four assessments now share one prerequisite check covering both editions,
-  and the cards name the edition actually held instead of calling every Cloud PC "Windows
-  365 Enterprise". Windows 365 Business needs no prerequisites and is deliberately
-  unaffected. Microsoft pools Frontline licenses at the tenant level rather than assigning
-  them to users, so this is defensive hardening -- no live tenant figure changes.
-- The under-10-hours Cloud PC card no longer renders "(EUR 0.00/mo)" or "a full reclaim
-  would free EUR 0.00/yr" for a Cloud PC edition missing from the price list -- it names the
-  pricing gap instead, and a mixed priced+unpriced holder gets one clear figures disclaimer
-  at Review instead of two overlapping notes at Medium.
-- The zero-usage right-size cards' storage and compliance notes no longer close with
-  "before removing the license" on cards that keep a license: the storage note now asks the
-  reader to verify the replacement plan's storage limits, and the compliance note states
-  that the replacement plan must still carry the Entra ID P1 / MDO P1 entitlement (or the
-  account be excluded from those policies first). The full-removal card keeps its original
-  wording unchanged.
-- The license right-sizing view now names the no-Teams Office 365 E5 target by its real
-  Microsoft part number, so the dashboard shows "Office 365 E5 EEA (no Teams)" instead of a
-  raw internal spelling; the price list's duplicate row for the misspelled variant was
-  removed (same price, one product).
-- **Test coverage**: 4,970 -> 5,004 Pester tests.
+- The remaining downgrade assessments that subtract replacement security-license costs (the
+  frontline review's standard path, both E3-to-E1 assessments, the Exchange-only downgrade)
+  now ask whether another held license keeps providing the capability after the swap --
+  and whether that license is itself already booked for removal by another finding. A seat
+  keeping Defender for Office 365 through a co-held license no longer has a replacement
+  cost subtracted, releasing understated savings; a license another card removes never
+  counts as the keeper. The Business Standard downgrade was verified to owe no such
+  netting at all.
+- Both E3-to-E1 cards now state what the Activations report actually shows: existing
+  desktop activations are named with a verify note, a confirmed zero strengthens the
+  no-desktop evidence, and nothing is claimed when the report was not collected. Figures
+  are unchanged -- this is evidence on the card, not a money change.
+- The zero-usage right-size figures are no longer booked when the Microsoft 365 Apps usage
+  report was not collected -- the card presents the figure as a conditional review instead,
+  completing the v0.9.146 treatment for the last two arms that still booked on that state.
+- A user absent from a successfully collected apps report is a measured zero again in the
+  frontline review and the Business Standard downgrade (previously silently skipped or
+  given a false "data is missing" card).
+- A Windows 365 Frontline / Shared Use holder is now routed like an Enterprise holder by
+  the frontline review's Cloud PC guard -- and where the held suite already is the guard's
+  E3 answer, the seat keeps its standard F3 finding (licensing-clean for Frontline) instead
+  of being silently dropped, with F1 never offered (it is absent from the Frontline
+  qualifying list).
+- Repo hygiene: the last trace of the never-used Supabase scaffold left .gitignore.
+- The frontline review's archive rescue is now Cloud PC dependency-aware: a Cloud PC holder
+  (Enterprise or Frontline / Shared Use) whose prerequisites come from the suite being
+  downgraded is routed to the archive-capable E3 target that keeps them, instead of an
+  E1/Business Basic rescue that would break the Cloud PC -- with a review card, never a
+  booked figure, when no cheaper target satisfies both constraints.
+- The E3-to-E1 Cloud PC block card now carries the same activation evidence as the main
+  card, and the zero-usage review's two remaining no-figure arms (a blocked or
+  break-even downgrade) hedge their zero-activity claim when the apps report was not
+  collected -- text only, no figures move.
+- **Test coverage**: 5,004 -> 5,091 Pester tests.
 
 ## License
 

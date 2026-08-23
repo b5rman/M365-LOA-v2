@@ -551,6 +551,26 @@ Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/
                                 'Exchange: Sent'='0'; 'Exchange: Received'='0' } -Cur 'BusinessPremium' -Base 'SPB'
             $u.FloorTier | Should -Be 'BusinessPremium'
         }
+        # -- A5 (FU-18): the floor follows the PREREQUISITE question, not the edition ----------
+        # Windows 365 Frontline / Shared Use (Windows 365 Flex since May 2026) requires the same
+        # Windows Enterprise + Intune + Entra ID P1 that Enterprise does, so a target rung
+        # carrying none of them breaks the Cloud PC assignment identically. A floor only ever
+        # RAISES the rung, so widening its trigger set is conservative by construction.
+        # SYNTHETIC: Flex licences are pooled at tenant level and never appear on a user row in
+        # the reference data (PR #189's own note) -- every Windows_365_S_* case is constructed.
+        It 'A5 (FU-18): a Windows 365 Frontline / Shared Use holder raises the same floor as an Enterprise one' {
+            $u = Get-BlkTier @{ 'Assigned Licenses'='SPE_E3; Windows_365_S_2vCPU_4GB_64GB'; 'Mailbox Size (MB)'='2'
+                                'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+            $u.FloorTier  | Should -Be 'F3'
+            $u.Tier       | Should -Be 'F3'
+            $u.BlockCodes | Should -Contain 'VDI_OR_CLOUD_PC'
+        }
+        It 'A5 (FU-18): Windows 365 BUSINESS still raises NO floor -- Learn states it has no licensing prerequisites' {
+            $u = Get-BlkTier @{ 'Assigned Licenses'='SPE_E3; CPC_B_2C_4RAM_128GB'; 'Mailbox Size (MB)'='2'
+                                'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+            $u.BlockCodes | Should -Not -Contain 'VDI_OR_CLOUD_PC'
+            $u.Tier       | Should -Be 'F1' -Because 'a Business Cloud PC must not push this seat off the rung its usage supports'
+        }
         It 'A5 is a FLOOR, not a keep-current block -- a Cloud PC holder is still right-sized to a rung above the floor' {
             $u = Get-BlkTier @{ 'Assigned Licenses'='SPE_E5; CPC_E_2C_8GB_128GB'; 'Mailbox Size (MB)'='9000' } -Cur 'E5' -Base 'SPE_E5'
             $u.Tier    | Should -Be 'E1'

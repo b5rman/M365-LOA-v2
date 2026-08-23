@@ -305,6 +305,19 @@
             }
         }
         $cpcSupplyVerb = if ($cpcCapKnown) { 'supplies' } else { 'appears to supply' }
+        # FU-12 note, built ONCE for every card path that claims web/mobile-only usage
+        # (cubic PR #190 P2: the Cloud PC block card below returns before the main path's
+        # append, so it was omitting activation evidence even with ActivationsData loaded).
+        # Gated on the token, never on the count alone: with the report missing, "0
+        # activations" is indistinguishable from a genuine zero (BF-109), so no activation
+        # claim is made there and the pre-existing usage-based wording stands. The
+        # apps-unmeasured hedge card deliberately does NOT carry it -- that card makes no
+        # web/mobile-only claim for the note's "either" to corroborate.
+        $actKnown255 = ($tenant -and $tenant.ContainsKey('AvailableData') -and @($tenant.AvailableData) -contains 'ActivationsData')
+        $actCount255 = Get-DesktopActivationCount -Lookups $tenant.Lookups -Upn $ctx.UPN
+        $actNote255 = if (-not $actKnown255) { "" }
+                      elseif ($actCount255 -gt 0) { " Note: $actCount255 desktop activation(s) exist for this account; verify they are no longer used before the change." }
+                      else { " No desktop Office activations are recorded for this account either." }
         # CAPITALISED and its own sentence: both dashboards split prose into bullets on
         # (?<=[.!?])\s+(?=[A-Z0-9]), so a lowercase-initial sentence is glued onto the
         # previous bullet (the PR #107 class).
@@ -422,7 +435,9 @@
                 'Microsoft Intune and Entra ID P1 prerequisites'
             }
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop). This account also holds $cpcProductName255, and $e3Name $cpcSupplyVerb its $cpcPrereqList, which $e1Name does not include -- acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately. If the Cloud PC dependency is ruled out, the downgrade would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr (before any compliance add-on netting)."
+            # cubic PR #190 P2: this card makes the same web/mobile-only claim as the main
+            # path, so it carries the same FU-12 activation note (built once above).
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop). This account also holds $cpcProductName255, and $e3Name $cpcSupplyVerb its $cpcPrereqList, which $e1Name does not include -- acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately. If the Cloud PC dependency is ruled out, the downgrade would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr (before any compliance add-on netting).$actNote255"
             $rec.Savings = 0
             $rec.Confidence = 'Review'
             $rec.Tier = 2
@@ -483,6 +498,51 @@
         $srcBundlesEntraP1 = $e3SrcIncludes -contains 'AAD_PREMIUM'
         $srcBundlesMdo     = $e3SrcIncludes -contains 'ATP_ENTERPRISE'
 
+        # FU-13: conjunct (B), the survivor -- the third variable 080's GUARD-1 rescue and 260
+        # already read (PR #188) and both branches below were left without. Netting a
+        # replacement add-on answers "what does this seat LOSE by moving to E1", and a seat that
+        # draws Entra ID P1 from a co-held EMS, or Defender for Office 365 from a co-held Office
+        # 365 E3, loses nothing: the replacement was never owed and subtracting it UNDERSTATES
+        # the saving by the whole add-on price. Asked PER TOKEN, because the two capabilities
+        # come from different licences (EMS carries AAD_PREMIUM and no ATP_ENTERPRISE;
+        # ENTERPRISEPACK the reverse). Helpers' Test-ComplianceTokenSurvives fails CLOSED to
+        # "no survivor" -- keep netting, understate -- so an unknown co-held SKU can never invent
+        # a saving, and an admin-disabled plan counts for nobody.
+        #
+        # A licence a prior card already books for REMOVAL cannot be a survivor (the PR #188
+        # DO-NOT-SHIP class): 070-DuplicateDetection runs first and books a standalone
+        # AAD_PREMIUM / ATP_ENTERPRISE at full cost as redundant-with-suite, and releasing this
+        # netting on the strength of that same licence would leave the seat on E1 with neither
+        # -- while OutputWriter sums both Tier-2 recs on the one row. ASSIGN then filter --
+        # piping Get-PriorClaimedSkus nests the leading-comma array (PR #165 contract).
+        # PRECISION NOTE: the claimed set is savings-aware but STAMP-wide -- a downgrade
+        # producer's stamp (whose target may retain the token) also lands here. That can only
+        # flip survives true->false, i.e. keep a netting (understate) -- money-safe.
+        $disabledPlans255 = if ($tenant -and $tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap -and
+                                $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
+        $claimedSkus255 = Get-PriorClaimedSkus -PriorResults $priorResults
+        $survivorPool255 = @($ctx.SkuList | Where-Object { $_ -notin $claimedSkus255 })
+        $survivesCa255  = Test-ComplianceTokenSurvives -SkuList $survivorPool255 -RemovedSku $userE3 -Token 'AAD_PREMIUM'    -SkuData $tenant.SkuData -DisabledPlans $disabledPlans255
+        $survivesMdo255 = Test-ComplianceTokenSurvives -SkuList $survivorPool255 -RemovedSku $userE3 -Token 'ATP_ENTERPRISE' -SkuData $tenant.SkuData -DisabledPlans $disabledPlans255
+        # Hoisted out of the M365-E3-family branch so the ENTERPRISEPACK leg and the survivor
+        # disclosure below read the same two scope facts. Pure ctx reads, unchanged in value.
+        $inCaScope  = [bool]($ctx.CaPolicies -and $ctx.CaPolicies -ne '')
+        $inMdoScope = [bool]$ctx.MdoCoverageNonBuiltIn
+        # When a co-held licence is what released a netting, SAY SO (260's BF-162 rule): the card
+        # states the dependency and then quotes the full delta, which reads as a contradiction to
+        # anyone who knows Office 365 E1 carries neither capability. Gated on the survivor being
+        # the DECIDING term -- in scope, source grants it, something else supplies it afterwards
+        # -- so it can never narrate a release that did not happen. Capitalised: both dashboards
+        # split prose into bullets on (?<=[.!?])\s+(?=[A-Z0-9]).
+        $survivorNote255 = ""
+        $survivorNoteApplied255 = $false
+        if ($inCaScope -and $srcBundlesEntraP1 -and $survivesCa255) {
+            $survivorNote255 += " Another licence on this account already provides Microsoft Entra ID P1, so the Conditional Access dependency adds no replacement cost to this downgrade."
+        }
+        if ($inMdoScope -and $srcBundlesMdo -and $survivesMdo255) {
+            $survivorNote255 += " Another licence on this account already provides Defender for Office 365 (MDO P1), so that protection is not lost by this downgrade."
+        }
+
         [decimal]$compAddon = 0; $complianceNote = ""
         if ($userE3Family -in @('SPE_E3', 'MICROSOFT365_E3')) {
             # cubic PR #153 (round 3): SOURCE CAPABILITY and OBSERVED DEPENDENCY are two
@@ -494,10 +554,11 @@
             # assert "No Defender for Office 365 policy scope was found for this account"
             # about an account that IS in MDO scope and merely holds a suite that never
             # bundled MDO -- a flat contradiction of the tenant data on the same card.
-            $inCaScope  = [bool]($ctx.CaPolicies -and $ctx.CaPolicies -ne '')
-            $inMdoScope = [bool]$ctx.MdoCoverageNonBuiltIn
-            $addCa  = $inCaScope  -and $srcBundlesEntraP1
-            $addMdo = $inMdoScope -and $srcBundlesMdo
+            # ($inCaScope / $inMdoScope are resolved once above the branch chain -- FU-13.)
+            # FU-13 adds the third conjunct: a replacement is BOUGHT only where nothing else
+            # the seat holds still supplies the capability after the downgrade.
+            $addCa  = $inCaScope  -and $srcBundlesEntraP1 -and -not $survivesCa255
+            $addMdo = $inMdoScope -and $srcBundlesMdo     -and -not $survivesMdo255
             $netInfo = Get-ComplianceNettingAddon -AddCaLeg $addCa -AddMdoLeg $addMdo
             $compAddon = $netInfo.MonthlyAddon; $depParts = $netInfo.DepParts
             # Option 1 (2026-07-26): this branch asked the reader to "Verify no Conditional
@@ -566,7 +627,7 @@
             } else {
                 $complianceNote = " Note: $e3Name also includes $srcCapList -- none of which are in $e1Name.$negFinding$intuneFinding$caUnknownNote$aipAsk"
             }
-        } elseif ($userE3Family -eq 'ENTERPRISEPACK' -and $ctx.MdoCoverageNonBuiltIn -and $srcBundlesMdo) {
+        } elseif ($userE3Family -eq 'ENTERPRISEPACK' -and $inMdoScope -and $srcBundlesMdo -and -not $survivesMdo255) {
             $netInfo = Get-ComplianceNettingAddon -AddCaLeg $false -AddMdoLeg $true
             $compAddon = $netInfo.MonthlyAddon
             # The MDO dependency is a question this audit has already answered from collected
@@ -575,9 +636,21 @@
             # to ask on this branch immediately after asserting the user IS in MDO scope,
             # contradicting itself in one sentence.
             $complianceNote = " Note: $e3Name includes Defender for Office 365 (MDO P1), which $e1Name does not. The replacement MDO P1 add-on cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of the savings figure below.$(Get-MdoDependencyFinding -Ctx $ctx -Tenant $tenant)$entraP1Note"
+        } elseif ($userE3Family -eq 'ENTERPRISEPACK' -and $inMdoScope -and $srcBundlesMdo -and $survivesMdo255) {
+            # cubic PR #190 P2: the survivor release renders its OWN branch so the
+            # explanation sits directly beside the loss fact ("which E1 does not... another
+            # licence already provides it") instead of trailing the co-held-Entra note --
+            # mirrors 190's twin arm ordering. $survivorNote255 is consumed HERE, so the
+            # catch-all append below must not double it.
+            $complianceNote = " Note: $e3Name includes Defender for Office 365 (MDO P1), which $e1Name does not.$survivorNote255$(Get-MdoDependencyFinding -Ctx $ctx -Tenant $tenant)$entraP1Note"
+            $survivorNoteApplied255 = $true
         } elseif ($userE3Family -eq 'ENTERPRISEPACK') {
             $complianceNote = " Note: $e3Name includes Defender for Office 365 (MDO P1), which $e1Name does not.$(Get-MdoDependencyFinding -Ctx $ctx -Tenant $tenant)$entraP1Note"
         }
+        # FU-13: appended after the chain so every branch that a survivor released carries the
+        # disclosure (the M365-E3-family arms). The ENTERPRISEPACK survivor branch above
+        # consumes it inline for sentence ordering and sets the flag so it is never doubled.
+        if (-not $survivorNoteApplied255) { $complianceNote += $survivorNote255 }
 
         # NOTE: the zero MUST be typed [decimal] -- with a bare int 0 the .NET binder can pick
         # the Math.Max(int, int) overload and silently truncate the decimal result to a whole
@@ -705,6 +778,17 @@
             $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$e1ActNote Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading. If clear, $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost, freeing approximately $([char]0x20AC)$($netAnnualSave.ToString('N2'))/yr.$complianceNote"
             $rec.Savings = 0
         }
+        # FU-12: the twin of 190-Arbitrage's identical addition, byte-identical wording. This
+        # card's "Desktop app access and Plan 2 features may not be needed for this user" is
+        # inferred from the M365 Apps USAGE report (opened in the window); the Activations
+        # report -- collected on the same run and never read here -- says whether desktop
+        # Office is INSTALLED and activated, which is what a move to Office 365 E1 would
+        # deactivate. TEXT-ONLY by decision: the figure is unchanged on every path.
+        #
+        # $actNote255 itself is built ONCE above the Cloud PC block (cubic PR #190 P2 --
+        # that block's card makes the same web/mobile-only claim and returns before this
+        # line, so it appends the same note there).
+        $rec.Text += $actNote255
         $rec.Confidence = if ($compAddon -gt 0 -or $mailboxSizeUnknown -or -not ($exoDataVerified255 -or $holdAnswered255)) { 'Review' } else { 'Medium' }
         $rec.Tier = 2
         # BF-146 producer stamp (batch-B class (b)). $userE3 is the FIRST held E3Suites

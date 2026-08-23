@@ -60,9 +60,6 @@ Golden Image/
 # SKU/plan reference matrix (not used by LOA at runtime)
 matrix/
 
-# Supabase JS client (requires .env secrets to use)
-lib/
-
 # Internal review / backlog docs
 BUGS/
 

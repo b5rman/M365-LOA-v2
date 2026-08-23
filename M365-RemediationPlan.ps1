@@ -1456,7 +1456,7 @@ function rsBlockCodeProse(c) {
     'HOLD_OR_ARCHIVE': 'a litigation hold or an active archive mailbox is present',
     'MAILBOX_QUOTA': 'the mailbox is larger than the lower base can hold',
     'TEAMS_ADDON_DEPENDENCY': 'a held Teams-dependent add-on requires the Teams entitlement the current base supplies',
-    'VDI_OR_CLOUD_PC': 'a held Windows 365 Enterprise license requires Intune, Entra ID P1 and Windows Enterprise, which the lowest rungs do not carry',
+    'VDI_OR_CLOUD_PC': 'a held Windows 365 Cloud PC license requires Intune, Entra ID P1 and Windows Enterprise, which the lowest rungs do not carry',
     'TEAMS_DESKTOP_CLIENT': 'the Teams desktop client is in use, so this is not a web-only or mobile-only profile',
     'INTUNE_ENTITLEMENT': 'the lower base does not carry the Intune device management the current one provides',
     'RISK_CA_P2': 'risk-based Conditional Access is in scope and the lower base does not carry Entra ID P2'

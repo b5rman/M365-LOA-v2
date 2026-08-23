@@ -1,10 +1,47 @@
 # Changelog
 
-Current: **v0.9.148**
+Current: **v0.9.149**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.149 -- Every compliance netting now asks whether another license keeps the capability; activation evidence reaches the E3-to-E1 cards
+
+- The remaining downgrade assessments that subtract replacement security-license costs (the
+  frontline review's standard path, both E3-to-E1 assessments, the Exchange-only downgrade)
+  now ask whether another held license keeps providing the capability after the swap --
+  and whether that license is itself already booked for removal by another finding. A seat
+  keeping Defender for Office 365 through a co-held license no longer has a replacement
+  cost subtracted, releasing understated savings; a license another card removes never
+  counts as the keeper. The Business Standard downgrade was verified to owe no such
+  netting at all.
+- Both E3-to-E1 cards now state what the Activations report actually shows: existing
+  desktop activations are named with a verify note, a confirmed zero strengthens the
+  no-desktop evidence, and nothing is claimed when the report was not collected. Figures
+  are unchanged -- this is evidence on the card, not a money change.
+- The zero-usage right-size figures are no longer booked when the Microsoft 365 Apps usage
+  report was not collected -- the card presents the figure as a conditional review instead,
+  completing the v0.9.146 treatment for the last two arms that still booked on that state.
+- A user absent from a successfully collected apps report is a measured zero again in the
+  frontline review and the Business Standard downgrade (previously silently skipped or
+  given a false "data is missing" card).
+- A Windows 365 Frontline / Shared Use holder is now routed like an Enterprise holder by
+  the frontline review's Cloud PC guard -- and where the held suite already is the guard's
+  E3 answer, the seat keeps its standard F3 finding (licensing-clean for Frontline) instead
+  of being silently dropped, with F1 never offered (it is absent from the Frontline
+  qualifying list).
+- Repo hygiene: the last trace of the never-used Supabase scaffold left .gitignore.
+- The frontline review's archive rescue is now Cloud PC dependency-aware: a Cloud PC holder
+  (Enterprise or Frontline / Shared Use) whose prerequisites come from the suite being
+  downgraded is routed to the archive-capable E3 target that keeps them, instead of an
+  E1/Business Basic rescue that would break the Cloud PC -- with a review card, never a
+  booked figure, when no cheaper target satisfies both constraints.
+- The E3-to-E1 Cloud PC block card now carries the same activation evidence as the main
+  card, and the zero-usage review's two remaining no-figure arms (a blocked or
+  break-even downgrade) hedge their zero-activity claim when the apps report was not
+  collected -- text only, no figures move.
+- **Test coverage**: 5,004 -> 5,091 Pester tests.
 
 ### v0.9.148 -- Windows 365 Frontline gets the same downgrade guard as Enterprise; unpriced Cloud PC text and right-size wording cleaned up
 

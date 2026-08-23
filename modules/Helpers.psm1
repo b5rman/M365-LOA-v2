@@ -1688,9 +1688,10 @@ function Test-CpcRequiresSuitePrereq {
         shared by 050-NoActivity's Office 365 E1 right-size arm and the three downgrade
         scenarios (255-E3ToE1Downgrade, 256-ExoOnlyDowngrade, 265-F3ToF1Downgrade). It is
         deliberately WIDER than Test-CpcEnterpriseSku, which answers a different question
-        ("is this an ENTERPRISE Cloud PC") and is the right predicate for edition naming,
-        the CPC_PREREQUISITE compliance card and the TargetLicense A5 floor -- do not
-        conflate the two.
+        ("is this an ENTERPRISE Cloud PC") and remains the right predicate for edition
+        naming and the CPC_PREREQUISITE compliance card -- do not conflate the two. The
+        TargetLicense A5 floor and 080's GUARD 3 consume THIS predicate (round-4 residuals
+        PR): both ask the prerequisite question, not the edition question.
 
         Catalogue basis (Microsoft Learn, verified 2026-08-23):
           * Windows 365 ENTERPRISE (CPC_E_* and the level-based CPC_LVL_1/2/3 "(Preview)"
@@ -3448,6 +3449,54 @@ function Test-ComplianceTokenSurvives {
     return $false
 }
 
+function Get-DesktopActivationCount {
+    <#
+    .SYNOPSIS
+        Total Windows + Mac desktop Office activations recorded for one user in the
+        Office activations report. Returns [int]; 0 when there is nothing to read.
+    .DESCRIPTION
+        FU-12. The Activations report answers a different question from the M365 Apps
+        USAGE report every downgrade scenario already reads: usage says whether the
+        desktop apps were OPENED in the window, activations say whether they are
+        INSTALLED and activated on a device. A card that proposes taking desktop Office
+        away is more useful when it can name the installs the change would deactivate.
+
+        This read was already duplicated in 080-FrontlinePipeline (GUARD 2's multi-PC
+        gate) and 082-FrontlineComplianceBreach; 190/255 made it four copies, which is
+        the drift class this repo has been consolidating out ever since BF-008. 082
+        keeps its own loop deliberately -- it also collects the product NAMES for its
+        rec text, so it reads more than a count.
+
+        CALLERS MUST GATE ON THE 'ActivationsData' TOKEN THEMSELVES. A zero from this
+        helper is "no activation rows for this user", which on a run where the report
+        failed to download is indistinguishable from a genuine zero -- the BF-109 rule.
+        The helper deliberately does not read tenant.AvailableData: 080's GUARD 2 needs
+        the count and the token separately (it hedges rather than blocking when the
+        report is missing), and folding them would take that choice away.
+    .OUTPUTS
+        System.Int32
+    #>
+    param(
+        # Null-tolerant on both parameters, and failing OPEN to 0: this is called from
+        # inside scenario Evaluate blocks, where ScenarioEngine SWALLOWS a throw and the
+        # user's whole assessment would silently vanish rather than merely losing a note.
+        [AllowNull()] $Lookups,
+        [AllowEmptyString()] [AllowNull()] [string]$Upn
+    )
+    if ($null -eq $Lookups -or [string]::IsNullOrWhiteSpace($Upn)) { return 0 }
+    $act = $Lookups.Activations
+    if ($null -eq $act -or -not ($act -is [System.Collections.IDictionary]) -or -not $act.Contains($Upn)) { return 0 }
+    $total = 0
+    foreach ($ar in $act[$Upn]) {
+        if ($null -eq $ar) { continue }
+        # Same product filter and the same Windows + Mac sum as 080:476-480 / 082:68-73.
+        if ($ar.'Product Type' -match 'Office|Microsoft 365 Apps|M365 Apps') {
+            $total += [int]($ar.'Windows' -as [int]) + [int]($ar.'Mac' -as [int])
+        }
+    }
+    return $total
+}
+
 function Get-DuplicateNameLookup {
     <#
     .SYNOPSIS
@@ -4165,6 +4214,7 @@ Export-ModuleMember -Function @(
     'Test-SkuEntitlesWindowsEnterprise',
     'Get-CpcPrereqSurvivors',
     'Test-ComplianceTokenSurvives',
+    'Get-DesktopActivationCount',
     'Test-FullCostRemovalClaimed',
     'Test-AnyFullRemovalClaimed',
     'Test-ExoDataVerified',

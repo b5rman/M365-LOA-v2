@@ -2717,11 +2717,19 @@ Describe 'Test-CpcEnterpriseSku (PR #135 final review M-1/M-2)' {
         Test-CpcEnterpriseSku "CPC_$([char]0x200B)E_2C_8GB_128GB" | Should -BeTrue
     }
 
-    Context 'Four-site lockstep (the drift that motivated the consolidation)' {
+    Context 'Three-site lockstep (the drift that motivated the consolidation)' {
         BeforeAll {
+            # FU-18: TargetLicense.psm1 LEFT this list rather than being dropped from a guard.
+            # Its A5 floor asked the EDITION question ("is this Windows 365 Enterprise") when the
+            # question a floor actually asks is the PREREQUISITE one, so it now calls
+            # Test-CpcRequiresSuitePrereq and appears in that predicate's own lockstep Context
+            # below instead. It holds no Enterprise-detector call any more, and asserting a
+            # match on a file that no longer has one would be a guard pinned to a comment.
+            # 080-FrontlinePipeline.ps1 stays here: GUARD 3 widened to the prerequisite predicate
+            # but still uses the edition predicate to NAME the held Enterprise Cloud PC, so it is
+            # legitimately in both lists.
             $script:cpcDetectorSites = @(
                 "$PSScriptRoot\..\modules\UserContext.psm1"
-                "$PSScriptRoot\..\modules\TargetLicense.psm1"
                 "$PSScriptRoot\..\scenarios\080-FrontlinePipeline.ps1"
                 "$PSScriptRoot\..\scenarios\150-CloudPcUtilization.ps1"
             )
@@ -2806,13 +2814,18 @@ Describe 'Test-CpcRequiresSuitePrereq (BF-163)' {
             Should -BeGreaterThan 0 -Because 'the Windows_365_S_ spellings are exactly the population BF-163 closes'
     }
 
-    Context 'Four-site lockstep (the same drift class the Enterprise predicate already guards)' {
+    Context 'Six-site lockstep (the same drift class the Enterprise predicate already guards)' {
         BeforeAll {
+            # FU-18 grew this from four to six: 080-FrontlinePipeline's GUARD 3 (which routes a
+            # prerequisite-bearing Cloud PC to the E3 target instead of F3) and TargetLicense's
+            # A5 floor were the last two sites still keyed to the EDITION predicate.
             $script:cpcPrereqSites = @(
                 "$PSScriptRoot\..\scenarios\050-NoActivity.ps1"
+                "$PSScriptRoot\..\scenarios\080-FrontlinePipeline.ps1"
                 "$PSScriptRoot\..\scenarios\255-E3ToE1Downgrade.ps1"
                 "$PSScriptRoot\..\scenarios\256-ExoOnlyDowngrade.ps1"
                 "$PSScriptRoot\..\scenarios\265-F3ToF1Downgrade.ps1"
+                "$PSScriptRoot\..\modules\TargetLicense.psm1"
             )
         }
 
@@ -6230,5 +6243,49 @@ Describe 'OPT-003 -- Get-WinningRecommendation is the canonical winner selection
     It 'handles a single unwrapped object' {
         $a = [pscustomobject]@{ Priority = 10; Category = 'Solo' }
         (Get-WinningRecommendation -Recommendations $a).Category | Should -Be 'Solo'
+    }
+}
+
+Describe 'Get-DesktopActivationCount (FU-12)' {
+    # The Windows + Mac sum 080's GUARD 2 and 082 have always done, extracted so 190/255 read
+    # the activations report through one implementation instead of a fourth copy (the BF-008
+    # drift class). Fails OPEN to 0 on every absent input, because a throw inside a scenario
+    # Evaluate block is swallowed by ScenarioEngine and would delete the user's whole
+    # assessment rather than just a note.
+    It 'Sums Windows and Mac activations across rows for the named user' {
+        $lk = @{ Activations = @{ 'a@x.com' = @(
+            [PSCustomObject]@{ 'Product Type' = 'Microsoft 365 Apps for enterprise'; 'Windows' = 2; 'Mac' = 1 },
+            [PSCustomObject]@{ 'Product Type' = 'Office 365 ProPlus'; 'Windows' = 3; 'Mac' = 0 }
+        ) } }
+        Get-DesktopActivationCount -Lookups $lk -Upn 'a@x.com' | Should -Be 6
+    }
+
+    It 'Ignores rows whose Product Type is not an Office desktop product' {
+        $lk = @{ Activations = @{ 'a@x.com' = @(
+            [PSCustomObject]@{ 'Product Type' = 'Project Plan 3'; 'Windows' = 5; 'Mac' = 5 }
+        ) } }
+        Get-DesktopActivationCount -Lookups $lk -Upn 'a@x.com' | Should -Be 0
+    }
+
+    It 'Returns 0 for a user with no activation rows, an empty lookup, or a null lookup' {
+        $lk = @{ Activations = @{ 'someone@x.com' = @() } }
+        Get-DesktopActivationCount -Lookups $lk -Upn 'a@x.com' | Should -Be 0
+        Get-DesktopActivationCount -Lookups @{} -Upn 'a@x.com' | Should -Be 0
+        Get-DesktopActivationCount -Lookups $null -Upn 'a@x.com' | Should -Be 0
+    }
+
+    It 'Returns 0 rather than throwing on a blank or null UPN (a throw inside Evaluate is swallowed and would delete the assessment)' {
+        $lk = @{ Activations = @{ 'a@x.com' = @([PSCustomObject]@{ 'Product Type' = 'Office'; 'Windows' = 1; 'Mac' = 0 }) } }
+        Get-DesktopActivationCount -Lookups $lk -Upn '' | Should -Be 0
+        Get-DesktopActivationCount -Lookups $lk -Upn $null | Should -Be 0
+    }
+
+    It 'Matches the UPN case-insensitively, as every other partnumber/UPN lookup in this codebase does' {
+        $lk = @{ Activations = @{ 'a@x.com' = @([PSCustomObject]@{ 'Product Type' = 'M365 Apps'; 'Windows' = 4; 'Mac' = 0 }) } }
+        Get-DesktopActivationCount -Lookups $lk -Upn 'A@X.COM' | Should -Be 4
+    }
+
+    It 'Tolerates a non-dictionary Activations value instead of throwing' {
+        Get-DesktopActivationCount -Lookups @{ Activations = 'not a lookup' } -Upn 'a@x.com' | Should -Be 0
     }
 }

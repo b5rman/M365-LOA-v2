@@ -462,6 +462,11 @@
 
             $rec = [Recommendation]::new()
             $e1ReviewOnly = $false
+            # FU-15: set by either right-size arm when the Microsoft 365 Apps usage report was
+            # not collected this run. Initialised here because Set-StrictMode makes an
+            # unassigned read throw, and the Confidence ternary at the end of this block reads
+            # it on EVERY path (including the arms that never touch it).
+            $rsAppsUnmeasured050 = $false
             # BF-091: both right-size targets below (M365 E3 on the Cloud PC leg, Office 365 E1
             # on the other) were hardcoded WITH-Teams literals, so a customer who deliberately
             # unbundled Teams was quoted a delta against a product that re-bundles it -- and,
@@ -510,7 +515,24 @@
                 # this leg's own sentence says the target meets the Cloud PC prerequisites, so
                 # the Cloud PC is retained and its price was never this suite swap's to claim.
                 $netSave = if ($e3Price -gt 0) { [math]::Round((($ctx.MonthlyCost - $cpcMonthly050) - $e3Price) * 12, 2) } else { [decimal]0 }
-                if ($netSave -gt 0) {
+                if ($netSave -gt 0 -and -not $m365AppMeasured050) {
+                    # FU-15: PR #187 closed the two FULL-COST claims in this file on a run where
+                    # the m365AppDetail report never downloaded; this delta was left booked. The
+                    # right-size premise is not "the seat is idle" (the counters say that much)
+                    # but "a cheaper suite covers what this account actually does" -- and desktop,
+                    # web and mobile app usage is exactly the axis nothing measured, so an Office
+                    # web session that would contradict the downgrade cannot be ruled out.
+                    #
+                    # Shape follows the $e1Blocked arm below verbatim: keep the card, keep the
+                    # figure as CONDITIONAL prose, book nothing, and stamp the exact-zero
+                    # NoActRightsizeSave -- OutputWriter's first-priority hatch. A bare Savings 0
+                    # on this Tier-1 rec would read as UNSET and fall back to the FULL AnnualCost
+                    # (the D5 trap), which is the opposite of what this arm is for.
+                    $rec.Text = "No email, Teams, OneDrive or SharePoint activity was recorded for this account, and the user has recent activity ($activityStr). Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so whether the current suite is oversized for this account cannot be established -- no saving is claimed on this evidence. If app usage is confirmed absent, $e3TargetName ($([char]0x20AC)$($e3Price.ToString('N2'))/mo, meets Cloud PC prerequisites) would free approximately $([char]0x20AC)$($netSave.ToString('N2'))/yr.$cpcRetainedNote050$storageWarning$powerPlatNote$copilotNote"
+                    $rec.Savings = 0
+                    $rec.Metadata['NoActRightsizeSave'] = [decimal]0
+                    $rsAppsUnmeasured050 = $true
+                } elseif ($netSave -gt 0) {
                     $rec.Text = "No M365 workload activity detected but recent sign-in ($activityStr). Current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider $e3TargetName ($([char]0x20AC)$($e3Price.ToString('N2'))/mo, meets Cloud PC prerequisites).$cpcRetainedNote050$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$($netSave.ToString('N2'))/yr."
                     $rec.Savings = $netSave
                     $rec.Metadata['NoActRightsizeSave'] = $netSave
@@ -527,7 +549,19 @@
                     } else {
                         "Review whether the usage pattern justifies the current license stack."
                     }
-                    $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). $noSuiteSentence050$storageWarning$powerPlatNote$copilotNote"
+                    # cubic PR #190 P2 (second round): the FU-15 hedge arms above intercept
+                    # only the booked path, so this no-figure arm (unpriced target, or a
+                    # non-positive delta) still asserted "No M365 workload activity detected"
+                    # as measured fact on an unread-apps run. No money rides here (Savings
+                    # already 0, hatch already exact-zero) -- the lead hedges and Confidence
+                    # follows to Review via $rsAppsUnmeasured050, mirroring the E1 twin's
+                    # no-figure arm below.
+                    if (-not $m365AppMeasured050) {
+                        $rsAppsUnmeasured050 = $true
+                        $rec.Text = "No M365 workload activity was recorded, but user has recent activity ($activityStr) -- and Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active app session cannot be ruled out. $noSuiteSentence050$storageWarning$powerPlatNote$copilotNote"
+                    } else {
+                        $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). $noSuiteSentence050$storageWarning$powerPlatNote$copilotNote"
+                    }
                     $rec.Savings = 0
                     $rec.Metadata['NoActRightsizeSave'] = [decimal]0
                 }
@@ -623,7 +657,18 @@
                     # Enterprise + Intune + Entra ID P1 (an Office 365 E3 base supplies none),
                     # so on those cards the example could name a non-resolving target.
                     $e1AltExample050 = if ($cpcPrereqHeld050) { "" } else { " (e.g. the current-tier suite)" }
-                    $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). A downgrade to $e1TargetName is not viable: $($blockers -join '; '). Review whether resolving the blocker(s) first, or $e1AltTarget050$e1AltExample050, would open a downgrade path.$storageWarning$powerPlatNote$copilotNote"
+                    # cubic PR #190 P2 (second round): this blocked arm still asserted the
+                    # measured-zero lead on an unread-apps run. Only the LEAD sentence moves --
+                    # the blockers themselves (hold/archive/quota/Cloud PC) are independent of
+                    # the apps report and stay stated as fact. $rsAppsUnmeasured050 is set for
+                    # the demotion-cause trail even though $e1ReviewOnly already forces Review.
+                    if (-not $m365AppMeasured050) { $rsAppsUnmeasured050 = $true }
+                    $e1BlockedLead050 = if (-not $m365AppMeasured050) {
+                        "No M365 workload activity was recorded, but user has recent activity ($activityStr) -- and Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active app session cannot be ruled out."
+                    } else {
+                        "No M365 workload activity detected, but user has recent activity ($activityStr)."
+                    }
+                    $rec.Text = "$e1BlockedLead050 A downgrade to $e1TargetName is not viable: $($blockers -join '; '). Review whether resolving the blocker(s) first, or $e1AltTarget050$e1AltExample050, would open a downgrade path.$storageWarning$powerPlatNote$copilotNote"
                     $rec.Savings = 0
                     $rec.Metadata['NoActRightsizeSave'] = [decimal]0
                     $e1ReviewOnly = $true
@@ -785,7 +830,23 @@
                     } elseif (-not $exoDataVerified050) {
                         " Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm the mailbox is not on hold before downgrading."
                     } else { "" }
-                    if ($netSave -gt 0) {
+                    if ($netSave -gt 0 -and -not $m365AppMeasured050) {
+                        # FU-15, the E1 twin of the Cloud PC arm above -- same reasoning, same
+                        # shape, same exact-zero NoActRightsizeSave hatch (stamped explicitly
+                        # here: the shared stamp lives inside the priced arm below, which this
+                        # branch bypasses, and a bare Savings 0 on this Tier-1 rec would read as
+                        # UNSET and fall back to the FULL AnnualCost -- the D5 trap). The premise
+                        # this arm cannot establish is specifically "basic web/mobile access
+                        # would cover this account", which is the axis the unread report measures.
+                        # Checked BEFORE the EXO/hold fork on purpose: that fork chooses between
+                        # two ways of stating a downgrade, and this one is about whether the
+                        # downgrade can be proposed at all. $holdUnverifiedNote is still rendered
+                        # so a determined or unverified hold state is disclosed either way.
+                        $rec.Text = "No email, Teams, OneDrive or SharePoint activity was recorded for this account, and the user has recent activity ($activityStr). Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so whether basic web/mobile access would cover this account cannot be established -- no saving is claimed on this evidence. If app usage is confirmed absent, replacing the current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) with $e1TargetName ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) would free approximately $([char]0x20AC)$($netSave.ToString('N2'))/yr.$noActCompNote$holdUnverifiedNote$cpcRetainedNote050$storageWarning$powerPlatNote$copilotNote"
+                        $rec.Savings = 0
+                        $rec.Metadata['NoActRightsizeSave'] = [decimal]0
+                        $rsAppsUnmeasured050 = $true
+                    } elseif ($netSave -gt 0) {
                         # Task 7 mandatory check: this sub-branch IS reachable for a
                         # determined no-cloud-mailbox account (unlike 130's EmailTotal-gated
                         # population, 050's HasAnyActivity==false gate says nothing about
@@ -818,14 +879,24 @@
                         # way), but Confidence must not stay demoted once the question is
                         # determined rather than merely unmeasured (mirrors 130's Check 3).
                         if (-not $exoDataVerified050 -and -not $holdAnswered050) { $e1ReviewOnly = $true }
-                        $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license may warrant further review.$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote$complianceNote"
+                        # cubic PR #190 P2: the FU-15 hedge arms only intercept the two
+                        # savings-bearing paths, so this no-figure arm still asserted "No M365
+                        # workload activity detected" as measured fact on an unread-apps run.
+                        # No money rides here (Savings already 0, hatch already exact-zero) --
+                        # the lead hedges and Confidence follows via $rsAppsUnmeasured050.
+                        if (-not $m365AppMeasured050) {
+                            $rsAppsUnmeasured050 = $true
+                            $rec.Text = "No M365 workload activity was recorded, but user has recent activity ($activityStr) -- and Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active app session cannot be ruled out. The current license may warrant further review.$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote$complianceNote"
+                        } else {
+                            $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license may warrant further review.$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote$complianceNote"
+                        }
                         $rec.Savings = 0
                         $rec.Metadata['NoActRightsizeSave'] = [decimal]0
                     }
                 }
             }
             $rec.Tag = 'NO_ACTIVITY'; $rec.Category = 'No Activity'
-            $rec.Confidence = if ($e1ReviewOnly -or $powerPlatNote -or $copilotDemotes) { 'Review' } else { 'Medium' }
+            $rec.Confidence = if ($e1ReviewOnly -or $rsAppsUnmeasured050 -or $powerPlatNote -or $copilotDemotes) { 'Review' } else { 'Medium' }
             $rec.Tier = 1
             $results.Add($rec)
         } else {
