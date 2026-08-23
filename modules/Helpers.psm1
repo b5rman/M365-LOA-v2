@@ -2549,10 +2549,22 @@ function Resolve-GroupMembersWithCache {
         The Entra ID group object ID.
     .PARAMETER NoCircuitBreaker
         If set, skips the >10K member circuit breaker (used by PIM which needs full expansion).
+    .PARAMETER ResolutionFailed
+        Optional [ref] to a bool. Set to $true ONLY when the expansion failed and the caller
+        is therefore handed an empty/partial set that is NOT evidence of a small group
+        (FU-11). The caller decides what an unmeasured membership means for its own answer;
+        ExoCollection turns it into an under-evaluated MDO stage. Deliberately NOT set on the
+        cache-hit, circuit-breaker or [ALL_TENANT]-fallback paths -- each of those returns a
+        usable, measured answer.
+        The default is deliberately UNSET (never "= $null"): a [ref] parameter's default
+        expression goes through the same type transformation as a supplied argument, and
+        $null cannot transform into [ref], which would throw for every caller that omits it
+        (PR #91). Every write is guarded on $PSBoundParameters.
     #>
     param(
         [string]$GroupId,
-        [switch]$NoCircuitBreaker
+        [switch]$NoCircuitBreaker,
+        [ref]$ResolutionFailed
     )
     if (-not $GroupId) { return ,[System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
 
@@ -2570,6 +2582,7 @@ function Resolve-GroupMembersWithCache {
 
     $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $success = $false
+    $expansionFailed = $false
 
     try {
         if (-not $NoCircuitBreaker) {
@@ -2599,6 +2612,7 @@ function Resolve-GroupMembersWithCache {
         }
         $success = $true
     } catch {
+        $expansionFailed = $true
         Write-Log "Group member expansion failed for $GroupId" -Level WARN
     }
 
@@ -2615,9 +2629,17 @@ function Resolve-GroupMembersWithCache {
         # the cache itself is left untouched (still holds the prior successful
         # [ALL_TENANT] result for the next caller).
         Write-Log "Group $GroupId full expansion failed but was previously known to be massive -- returning [ALL_TENANT] instead of an incomplete member set" -Level WARN
+        # No FU-11 failure signal here: this path answers the caller's question
+        # conservatively (covers everyone) instead of handing back an unmeasured set.
         $fallback = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         [void]$fallback.Add("[ALL_TENANT]")
         return ,$fallback
+    }
+
+    # FU-11: the empty/partial $set below is indistinguishable from a genuinely small group,
+    # so an opted-in caller is told the difference explicitly.
+    if ($expansionFailed -and $PSBoundParameters.ContainsKey('ResolutionFailed')) {
+        $ResolutionFailed.Value = $true
     }
     return ,$set
 }

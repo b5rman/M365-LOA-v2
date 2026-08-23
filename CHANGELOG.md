@@ -1,10 +1,22 @@
 # Changelog
 
-Current: **v0.9.149**
+Current: **v0.9.150**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.150 -- A failed identity lookup can no longer read as zero Defender coverage
+
+- When the audit cannot resolve a recipient or expand a group that scopes a Defender for
+  Office 365 policy (a throttled or failed lookup rather than a confirmed "does not
+  exist"), the affected policy stage is now reported as unmeasured for that run instead of
+  silently contributing zero coverage -- the same hedged treatment a failed policy fetch
+  already receives. Assessments that key on Defender coverage (compliance gaps, downgrade
+  netting) hedge accordingly instead of overstating savings or flagging false gaps.
+- A recipient the service confirms does not exist stays a measured negative (unchanged),
+  and a transient lookup failure is no longer remembered for the rest of the run.
+- **Test coverage**: 5,091 -> 5,108 Pester tests.
 
 ### v0.9.149 -- Every compliance netting now asks whether another license keeps the capability; activation evidence reaches the E3-to-E1 cards
 

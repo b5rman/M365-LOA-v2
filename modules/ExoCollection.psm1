@@ -3,6 +3,22 @@
 # Contains: MDO Built-in Protection, Preset policies, Safe Links/Attachments,
 #           Anti-Phishing rules, per-UPN coverage mapping.
 
+# FU-11 recipient-lookup classifier -- ONE definition, consumed only by the catch in
+# Resolve-RecipientObjectId. A match means the lookup DETERMINED that the recipient does not
+# exist (a measured negative, safe to cache and no reason to doubt the stage); anything else
+# (throttle, transport, auth) is an UNMEASURED lookup. The default direction is deliberately
+# FAILURE: a false "under-evaluated" flag only hedges wording, while a false "determinate
+# negative" books silent zero coverage -- the money-worse direction.
+# `.` stands in for the apostrophe so the ASCII-only source (house rule) still matches the
+# Unicode right single quote Exchange uses in some locales.
+# The uncontracted "could not be found" is deliberately ABSENT (Fable review, this branch):
+# it is subject-agnostic -- "A valid certificate could not be found in the certificate
+# store" would classify an infra failure as a determinate recipient negative, cache the
+# null and skip the signal, resurrecting the exact silent-zero state FU-11 closes. EXO V3
+# REST recipient not-founds use the contracted forms; localized messages are covered by
+# the exception TYPE name leg.
+$script:MdoRecipientNotFoundPattern = 'ManagementObjectNotFound|couldn.t be found|wasn.t found'
+
 function Get-ExoData {
     <#
     .SYNOPSIS
@@ -88,10 +104,20 @@ function Get-ExoData {
         [void]$smtpCoverage[$s].Add($Source)
     }
 
+    # FU-11 per-stage identity-resolution failure counter. The two resolvers below sit BELOW
+    # the per-rule catches: they swallow their own failures and return an empty answer, so a
+    # rule whose scope could not be resolved evaluates without throwing and contributes zero
+    # coverage while its stage still reads "fully evaluated". Reset at the start of every
+    # participating stage, read after that stage's rule loop.
+    $script:__mdoResolutionFailures = 0
+
     # ── Group member resolution (delegates to shared cache in Helpers.psm1) ──
     function Get-GroupMemberUpns {
         param([string]$GroupId)
-        return ,(Resolve-GroupMembersWithCache -GroupId $GroupId)
+        $expansionFailed = $false
+        $members = Resolve-GroupMembersWithCache -GroupId $GroupId -ResolutionFailed ([ref]$expansionFailed)
+        if ($expansionFailed) { $script:__mdoResolutionFailures++ }
+        return ,$members
     }
 
     function Get-RulePropArray {
@@ -127,7 +153,17 @@ function Get-ExoData {
             $script:__recipientCache[$Identity] = $result
             return $result
         } catch {
-            $script:__recipientCache[$Identity] = $null
+            $evidence = ''
+            try { $evidence = "$($_.Exception.GetType().FullName) $($_.Exception.Message)" } catch { }
+            if ($evidence -match $script:MdoRecipientNotFoundPattern) {
+                # Determinate negative: the recipient provably does not exist. Measured, so
+                # the $null is cached exactly as before.
+                $script:__recipientCache[$Identity] = $null
+                return $null
+            }
+            # Unmeasured (throttle / transport / auth). Deliberately NOT cached: a transient
+            # blip must not poison every later lookup of the same identity in this run.
+            $script:__mdoResolutionFailures++
             return $null
         }
     }
@@ -283,7 +319,11 @@ function Get-ExoData {
     }
 
     # ── 2) Preset security policy rules ──
+    # The four stages below each reset the FU-11 counter first, so a resolution failure is
+    # attributed to the stage that suffered it -- and Built-in Protection (stage 1, excluded
+    # from MdoCoverageChecked) cannot leak its failures into a participating stage.
     $mdoPresetLoaded = $true
+    $script:__mdoResolutionFailures = 0
     try {
         $presetRules = @(Get-ATPProtectionPolicyRule -ErrorAction Stop)
         for ($ri = 0; $ri -lt $presetRules.Count; $ri++) {
@@ -318,9 +358,17 @@ function Get-ExoData {
         Write-Log "MDO Preset Security Policy evaluation failed" -Level ERROR -ErrorRecord $_
         if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("MDO Preset Security Policies - $($_.Exception.Message)") }
     }
+    # FU-11: recorded once per STAGE (HashSet), never once per failed lookup -- the rollup
+    # entry is emitted by the existing INCOMPLETE block, which is the only append site.
+    if ($script:__mdoResolutionFailures -gt 0) {
+        $mdoPresetLoaded = $false
+        [void]$mdoInnerFailedStages.Add('Preset Security Policies')
+        Write-Log "MDO Preset rule scope under-evaluated: $($script:__mdoResolutionFailures) identity resolution failure(s)" -Level WARN
+    }
 
     # ── 3) Custom Safe Links rules ──
     $mdoSafeLinksLoaded = $true
+    $script:__mdoResolutionFailures = 0
     try {
         $slRules = @(Get-SafeLinksRule -ErrorAction Stop)
         for ($ri = 0; $ri -lt $slRules.Count; $ri++) {
@@ -346,9 +394,15 @@ function Get-ExoData {
         Write-Log "MDO Safe Links evaluation failed" -Level ERROR -ErrorRecord $_
         if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("MDO Safe Links rules - $($_.Exception.Message)") }
     }
+    if ($script:__mdoResolutionFailures -gt 0) {
+        $mdoSafeLinksLoaded = $false
+        [void]$mdoInnerFailedStages.Add('Safe Links')
+        Write-Log "MDO Safe Links rule scope under-evaluated: $($script:__mdoResolutionFailures) identity resolution failure(s)" -Level WARN
+    }
 
     # ── 4) Custom Safe Attachments rules ──
     $mdoSafeAttachLoaded = $true
+    $script:__mdoResolutionFailures = 0
     try {
         $saRules = @(Get-SafeAttachmentRule -ErrorAction Stop)
         for ($ri = 0; $ri -lt $saRules.Count; $ri++) {
@@ -374,9 +428,15 @@ function Get-ExoData {
         Write-Log "MDO Safe Attachments evaluation failed" -Level ERROR -ErrorRecord $_
         if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("MDO Safe Attachments rules - $($_.Exception.Message)") }
     }
+    if ($script:__mdoResolutionFailures -gt 0) {
+        $mdoSafeAttachLoaded = $false
+        [void]$mdoInnerFailedStages.Add('Safe Attachments')
+        Write-Log "MDO Safe Attachments rule scope under-evaluated: $($script:__mdoResolutionFailures) identity resolution failure(s)" -Level WARN
+    }
 
     # ── 5) Custom Anti-Phishing rules ──
     $mdoAntiPhishLoaded = $true
+    $script:__mdoResolutionFailures = 0
     try {
         $apRules = @(Get-AntiPhishRule -ErrorAction Stop)
         for ($ri = 0; $ri -lt $apRules.Count; $ri++) {
@@ -401,6 +461,11 @@ function Get-ExoData {
         [void]$mdoOuterFailedStages.Add('Anti-Phishing')
         Write-Log "MDO Anti-Phishing evaluation failed" -Level ERROR -ErrorRecord $_
         if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("MDO Anti-Phishing rules - $($_.Exception.Message)") }
+    }
+    if ($script:__mdoResolutionFailures -gt 0) {
+        $mdoAntiPhishLoaded = $false
+        [void]$mdoInnerFailedStages.Add('Anti-Phishing')
+        Write-Log "MDO Anti-Phishing rule scope under-evaluated: $($script:__mdoResolutionFailures) identity resolution failure(s)" -Level WARN
     }
 
     # ── Convert SMTP coverage to UPN-keyed coverage ──

@@ -300,6 +300,203 @@ Describe 'Get-ExoData MDO coverage fidelity (FU-01)' {
             }
         }
 
+        # FU-11: PR #185 made the stage flags derive from the per-rule catches, but the two
+        # IDENTITY RESOLUTION helpers swallow their own failures BELOW those catches --
+        # Resolve-RecipientObjectId returned (and CACHED) $null, and Get-GroupMemberUpns
+        # passed on the empty set Resolve-GroupMembersWithCache returns after a failed
+        # expansion. The rule then evaluates without throwing and contributes ZERO coverage
+        # while the stage flag still reads "fully evaluated" -- 110 false MDO gaps and
+        # un-netted (overstated) savings in 010/020/050/080/260, with no hedge anywhere.
+        Context 'Identity resolution failures (FU-11)' {
+
+            BeforeAll {
+                # A rule scoped to a GROUP by display name: not a GUID and not an SMTP, so
+                # Resolve-IdentityToMailboxSmtps falls through to Resolve-RecipientObjectId
+                # and then to Get-GroupMemberUpns -- the two swallowing helpers under test.
+                function New-GroupScopedRule {
+                    param([string]$Name)
+                    return [PSCustomObject]@{ State = 'Enabled'; Name = $Name; SentToMemberOf = @('MarketingGroup') }
+                }
+                # Same identity twice, so the caching behaviour of the recipient resolver is
+                # observable through the mock's invocation count.
+                function New-RecipientScopedRule {
+                    param([string]$Name)
+                    return [PSCustomObject]@{ State = 'Enabled'; Name = $Name; SentTo = @('GhostRecipient', 'GhostRecipient') }
+                }
+            }
+
+            BeforeEach {
+                Mock Get-EXORecipient {
+                    [PSCustomObject]@{ ExternalDirectoryObjectId = '11111111-1111-1111-1111-111111111111' }
+                }
+            }
+
+            It 'CONTAINMENT: a group-scoped rule that resolves cleanly keeps every stage flag true and contributes coverage' {
+                # Non-vacuity for the whole context: the group plumbing really does reach
+                # coverage, so the failure assertions below are about the failure, not about
+                # a fixture that never covered anyone.
+                Mock Resolve-GroupMembersWithCache {
+                    $s = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                    [void]$s.Add('user@contoso.com')
+                    return ,$s
+                }
+                Mock Get-SafeLinksRule { New-GroupScopedRule -Name 'SLGroup' }
+
+                $warns  = [System.Collections.Generic.List[string]]::new()
+                $result = Get-ExoData -ExoConnected $true -SkipEXO $false -SkuInventoryData (New-ExoSkuFixture) -SkippedWarnings $warns -WarningAction SilentlyContinue
+
+                $result.MdoCoverageChecked  | Should -BeTrue
+                $result.MdoSafeLinksLoaded  | Should -BeTrue
+                $result.MdoCoverageByUpn['user@contoso.com'].Count | Should -Be 5
+                ($result.MdoCoverageByUpn['user@contoso.com'] -join ';') | Should -BeLike '*SafeLinks:SLGroup*'
+                @($warns).Count | Should -Be 0
+            }
+
+            It 'A group-scoped rule whose member expansion FAILS marks that stage not-loaded and MdoCoverageChecked false' {
+                Mock Resolve-GroupMembersWithCache {
+                    if ($null -ne $ResolutionFailed) { $ResolutionFailed.Value = $true }
+                    return ,([System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase))
+                }
+                Mock Get-SafeLinksRule { New-GroupScopedRule -Name 'SLGroup' }
+
+                $warns  = [System.Collections.Generic.List[string]]::new()
+                $result = Get-ExoData -ExoConnected $true -SkipEXO $false -SkuInventoryData (New-ExoSkuFixture) -SkippedWarnings $warns -WarningAction SilentlyContinue
+
+                $result.MdoSafeLinksLoaded  | Should -BeFalse -Because 'an expansion that failed leaves the rule scope under-evaluated -- the rule itself never threw, so the per-rule catch cannot see it'
+                $result.MdoCoverageChecked  | Should -BeFalse
+                # The counter is per STAGE: the sibling stages resolved nothing and must stay true.
+                $result.MdoPresetLoaded     | Should -BeTrue
+                $result.MdoSafeAttachLoaded | Should -BeTrue
+                $result.MdoAntiPhishLoaded  | Should -BeTrue
+                # Measured positives from the healthy stages survive.
+                $result.MdoCoverageByUpn['user@contoso.com'].Count | Should -Be 4
+                # ONE rollup entry, emitted by the existing FU-01 INCOMPLETE block -- no new
+                # append site inside the per-rule loop.
+                @($warns).Count | Should -Be 1
+                @($warns)[0] | Should -BeLike '*MDO coverage INCOMPLETE*Safe Links*'
+            }
+
+            It 'BOUNDED: several group-scoped rules failing in one stage still produce exactly ONE rollup entry' {
+                Mock Resolve-GroupMembersWithCache {
+                    if ($null -ne $ResolutionFailed) { $ResolutionFailed.Value = $true }
+                    return ,([System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase))
+                }
+                Mock Get-SafeLinksRule { @((New-GroupScopedRule -Name 'SLG1'), (New-GroupScopedRule -Name 'SLG2'), (New-GroupScopedRule -Name 'SLG3')) }
+
+                $warns = [System.Collections.Generic.List[string]]::new()
+                $null  = Get-ExoData -ExoConnected $true -SkipEXO $false -SkuInventoryData (New-ExoSkuFixture) -SkippedWarnings $warns -WarningAction SilentlyContinue
+
+                @($warns).Count | Should -Be 1 -Because 'three failing expansions are one under-evaluated stage, not three warnings'
+            }
+
+            It 'DETERMINATE not-found recipient is a MEASURED negative -- stage flags stay true and the null is cached' {
+                Mock Get-EXORecipient { throw "The operation couldn't be performed because object 'GhostRecipient' couldn't be found." }
+                Mock Get-SafeLinksRule { New-RecipientScopedRule -Name 'SLGhost' }
+
+                $warns  = [System.Collections.Generic.List[string]]::new()
+                $result = Get-ExoData -ExoConnected $true -SkipEXO $false -SkuInventoryData (New-ExoSkuFixture) -SkippedWarnings $warns -WarningAction SilentlyContinue
+
+                $result.MdoSafeLinksLoaded | Should -BeTrue -Because 'a recipient that provably does not exist is an answer, not a failed lookup'
+                $result.MdoCoverageChecked | Should -BeTrue
+                @($warns).Count | Should -Be 0
+                # Cached: the identity appears twice in the rule, and a measured negative is
+                # resolved once (pre-existing behaviour, preserved).
+                Should -Invoke Get-EXORecipient -Times 1 -Exactly -ParameterFilter { $Identity -eq 'GhostRecipient' }
+            }
+
+            It 'TYPE-NAME LEG: a ManagementObjectNotFound exception with a localized (non-matching) message is still a MEASURED negative' {
+                # Fable review (this branch): the classifier's type-name leg was untested --
+                # a mutant deleting 'ManagementObjectNotFound|' survived the suite. The
+                # message here deliberately matches NO message leg, so only the exception
+                # TYPE name can classify it; the test fails (flag flips, cache skipped) if
+                # that leg is removed.
+                if (-not ('FU11ManagementObjectNotFoundException' -as [type])) {
+                    Add-Type -TypeDefinition 'public class FU11ManagementObjectNotFoundException : System.Exception { public FU11ManagementObjectNotFoundException(string m) : base(m) {} }'
+                }
+                Mock Get-EXORecipient { throw [FU11ManagementObjectNotFoundException]::new("Das Objekt 'GhostRecipient' wurde nicht gefunden.") }
+                Mock Get-SafeLinksRule { New-RecipientScopedRule -Name 'SLGhostLocalized' }
+
+                $warns  = [System.Collections.Generic.List[string]]::new()
+                $result = Get-ExoData -ExoConnected $true -SkipEXO $false -SkuInventoryData (New-ExoSkuFixture) -SkippedWarnings $warns -WarningAction SilentlyContinue
+
+                $result.MdoSafeLinksLoaded | Should -BeTrue
+                $result.MdoCoverageChecked | Should -BeTrue
+                @($warns).Count | Should -Be 0
+                Should -Invoke Get-EXORecipient -Times 1 -Exactly -ParameterFilter { $Identity -eq 'GhostRecipient' }
+            }
+
+            It 'CLASSIFIER SCOPE: a subject-agnostic infra "could not be found" message is a FAILURE, never a determinate negative' {
+                # Fable review MEDIUM (this branch): the uncontracted "could not be found"
+                # leg was dropped from the pattern -- "A valid certificate could not be
+                # found in the certificate store" is an infra failure, and classifying it
+                # determinate would cache the null and skip the signal, resurrecting the
+                # exact silent-zero state FU-11 closes. Pins the leg's ABSENCE.
+                Mock Get-EXORecipient { throw 'A valid certificate could not be found in the certificate store.' }
+                Mock Get-SafeLinksRule { New-RecipientScopedRule -Name 'SLCertFail' }
+
+                $warns  = [System.Collections.Generic.List[string]]::new()
+                $result = Get-ExoData -ExoConnected $true -SkipEXO $false -SkuInventoryData (New-ExoSkuFixture) -SkippedWarnings $warns -WarningAction SilentlyContinue
+
+                $result.MdoSafeLinksLoaded | Should -BeFalse
+                $result.MdoCoverageChecked | Should -BeFalse
+                @($warns).Count | Should -Be 1
+            }
+
+            It 'TRANSIENT recipient failure flips the stage flag AND is not cached (a later lookup re-queries)' {
+                Mock Get-EXORecipient { throw 'The request was throttled by the service (429). Please retry.' }
+                Mock Get-SafeLinksRule { New-RecipientScopedRule -Name 'SLThrottled' }
+
+                $warns  = [System.Collections.Generic.List[string]]::new()
+                $result = Get-ExoData -ExoConnected $true -SkipEXO $false -SkuInventoryData (New-ExoSkuFixture) -SkippedWarnings $warns -WarningAction SilentlyContinue
+
+                $result.MdoSafeLinksLoaded | Should -BeFalse
+                $result.MdoCoverageChecked | Should -BeFalse
+                @($warns).Count | Should -Be 1
+                @($warns)[0] | Should -BeLike '*MDO coverage INCOMPLETE*Safe Links*'
+                # Both occurrences hit the cmdlet: caching a transient $null poisons every
+                # later lookup of the same identity for the rest of the run.
+                Should -Invoke Get-EXORecipient -Times 2 -Exactly -ParameterFilter { $Identity -eq 'GhostRecipient' }
+            }
+
+            It 'BUILT-IN EXCLUSION HOLDS: a resolution failure reached only through Built-in Protection leaves MdoCoverageChecked true' {
+                # Stage 1 is excluded from the derived flag (PR #185 discriminator); the
+                # counter is reset at the start of every participating stage so a built-in
+                # resolution failure cannot leak into the Preset stage's verdict.
+                Mock Get-EXORecipient { throw 'The request was throttled by the service (429). Please retry.' }
+                Mock Get-ATPBuiltInProtectionRule {
+                    [PSCustomObject]@{ State = 'Enabled'; Name = 'BuiltIn'; ExceptIfSentTo = @('GhostRecipient') }
+                }
+
+                $warns  = [System.Collections.Generic.List[string]]::new()
+                $result = Get-ExoData -ExoConnected $true -SkipEXO $false -SkuInventoryData (New-ExoSkuFixture) -SkippedWarnings $warns -WarningAction SilentlyContinue
+
+                $result.MdoCoverageChecked  | Should -BeTrue
+                $result.MdoPresetLoaded     | Should -BeTrue
+                $result.MdoSafeLinksLoaded  | Should -BeTrue
+                $result.MdoSafeAttachLoaded | Should -BeTrue
+                $result.MdoAntiPhishLoaded  | Should -BeTrue
+                @($warns).Count | Should -Be 0
+            }
+
+            It 'Each participating stage flips independently: a failure in <Stage> leaves the other three true' -ForEach @(
+                @{ Stage = 'Preset';          Cmdlet = 'Get-ATPProtectionPolicyRule'; Flag = 'MdoPresetLoaded';     Others = @('MdoSafeLinksLoaded','MdoSafeAttachLoaded','MdoAntiPhishLoaded') }
+                @{ Stage = 'Safe Attachments'; Cmdlet = 'Get-SafeAttachmentRule';      Flag = 'MdoSafeAttachLoaded'; Others = @('MdoPresetLoaded','MdoSafeLinksLoaded','MdoAntiPhishLoaded') }
+                @{ Stage = 'Anti-Phishing';    Cmdlet = 'Get-AntiPhishRule';           Flag = 'MdoAntiPhishLoaded';  Others = @('MdoPresetLoaded','MdoSafeLinksLoaded','MdoSafeAttachLoaded') }
+            ) {
+                Mock Resolve-GroupMembersWithCache {
+                    if ($null -ne $ResolutionFailed) { $ResolutionFailed.Value = $true }
+                    return ,([System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase))
+                }
+                Mock -CommandName $Cmdlet -MockWith { New-GroupScopedRule -Name 'GroupRule' }
+
+                $result = Get-ExoData -ExoConnected $true -SkipEXO $false -SkuInventoryData (New-ExoSkuFixture) -WarningAction SilentlyContinue
+
+                $result[$Flag]             | Should -BeFalse
+                $result.MdoCoverageChecked | Should -BeFalse
+                foreach ($o in $Others) { $result[$o] | Should -BeTrue -Because "$o resolved nothing and must not inherit another stage's failure" }
+            }
+        }
+
         Context 'Run-output evidence' {
 
             It 'A partial-failure run writes the INCOMPLETE warning naming the failed stage(s)' {
