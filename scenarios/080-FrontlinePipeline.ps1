@@ -657,10 +657,27 @@
         # coverage -- net a standalone MDO P1 add-on out of the delta (mirrors the
         # FRONTLINE_RESCUE branch and 255's ENTERPRISEPACK leg, priced via the shared
         # Get-ComplianceNettingAddon helper). F3/F1 retain Entra ID P1, so no CA/P1 netting
-        # here. The EffectiveSkuSet.Contains('ATP_ENTERPRISE') gate keeps a source suite that
-        # does NOT bundle MDO (e.g. O365_BUSINESS_PREMIUM, the String ID for Microsoft 365
-        # Business Standard) from being falsely netted.
-        $mdoScopedStd080 = [bool]($ctx.MdoCoverageNonBuiltIn -and $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('ATP_ENTERPRISE'))
+        # here.
+        #
+        # cubic PR #190 P2: the gate reads the SOURCE suite's own supply, never the bare
+        # EffectiveSkuSet union -- the union is true whenever ANY co-held SKU carries the
+        # token, so a source that does NOT bundle MDO could be netted for a capability the
+        # downgrade never removes (reachable when the co-held supplier is prior-claimed and
+        # therefore excluded from the survivor pool). $stdSrcBundlesMdo080 is the rescue
+        # branch's exact conjunct-(A) shape: the held row (canonical only when rowless --
+        # unknown must not read as bundles-nothing, the BF-120 other half) AND, where the
+        # row exists, the disabled-aware EffectiveSkuSet (an admin-disabled ATP_ENTERPRISE
+        # plan grants this user nothing -- 050's BF-120 rule; the co-held-supplier
+        # re-admission the intersect cannot see is resolved by the survivor conjunct below).
+        $stdSuiteMap080 = if ($tenant.SkuData -and $tenant.SkuData.SuiteIncludes) { $tenant.SkuData.SuiteIncludes } else { $null }
+        $stdFamily080 = if ($stdSuiteMap080) { Resolve-SkuCanonicalBase -Sku $userPremiumSku -SkuData $tenant.SkuData } else { $userPremiumSku }
+        $stdHeldRow080 = [bool]($stdSuiteMap080 -and $stdSuiteMap080.ContainsKey($userPremiumSku))
+        $stdSuiteIncludes080 = if ($stdHeldRow080) { @($stdSuiteMap080[$userPremiumSku]) }
+                               elseif ($stdSuiteMap080 -and $stdFamily080 -ne $userPremiumSku -and $stdSuiteMap080.ContainsKey($stdFamily080)) { @($stdSuiteMap080[$stdFamily080]) }
+                               else { @() }
+        $stdSrcBundlesMdo080 = [bool](($stdSuiteIncludes080 -contains 'ATP_ENTERPRISE') -and
+                                      ((-not $stdHeldRow080) -or ($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('ATP_ENTERPRISE'))))
+        $mdoScopedStd080 = [bool]($ctx.MdoCoverageNonBuiltIn -and $stdSrcBundlesMdo080)
         # BF-135 (BF-102's missing twin on THIS path). ctx.MdoCoverageNonBuiltIn is
         # EXO-POLICY-sourced: when the MDO policy collection fails it reads FALSE for EVERY user
         # in the tenant, so the measured gate above silently skips the netting and this delta is
@@ -699,24 +716,6 @@
         # established MDO to replace, and subtracting a replacement cost for an entitlement the
         # account may never have held would UNDERSTATE the saving for every such holder on every
         # run where the policy fetch fails.
-        $stdSuiteMap080 = if ($tenant.SkuData -and $tenant.SkuData.SuiteIncludes) { $tenant.SkuData.SuiteIncludes } else { $null }
-        $stdFamily080 = if ($stdSuiteMap080) { Resolve-SkuCanonicalBase -Sku $userPremiumSku -SkuData $tenant.SkuData } else { $userPremiumSku }
-        # cubic PR #181 P2: the held leg reads the DISABLED-AWARE EffectiveSkuSet, never the
-        # raw suiteIncludes row -- an admin-disabled ATP_ENTERPRISE service plan grants this
-        # user nothing, they lose nothing by the downgrade, and netting its replacement would
-        # understate the saving by the MDO P1 price. That keeps this leg byte-consistent with
-        # the MEASURED leg's RC5 entitlement gate above and with 050's BF-120 rule ("a
-        # disabled service plan is never re-admitted"). The RAW canonical-family row is
-        # consulted ONLY when the held spelling has no suiteIncludes row of its own -- the
-        # future-rowless-spelling fallback, where EffectiveSkuSet holds just the partnumber
-        # and no per-user disabled-plan information exists to respect.
-        $stdHeldRow080 = [bool]($stdSuiteMap080 -and $stdSuiteMap080.ContainsKey($userPremiumSku))
-        $stdSrcBundlesMdo080 = [bool](
-            ($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('ATP_ENTERPRISE')) -or
-            ((-not $stdHeldRow080) -and $stdSuiteMap080 -and $stdFamily080 -ne $userPremiumSku -and
-             $stdSuiteMap080.ContainsKey($stdFamily080) -and
-             (@($stdSuiteMap080[$stdFamily080]) -contains 'ATP_ENTERPRISE'))
-        )
         # FU-13: conjunct (B), the survivor -- the third variable the GUARD-1 rescue branch and
         # 260 already read, which this path was left without. Netting the MDO P1 replacement
         # answers "what does this seat LOSE by moving to F3/F1", and a seat that draws Defender

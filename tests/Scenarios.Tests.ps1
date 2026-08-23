@@ -49383,6 +49383,69 @@ Describe 'FU-13 -- 080-FrontlinePipeline standard F3/F1 path nets MDO only when 
         $rec.Savings | Should -Be $script:f13Gross
         $rec.Text | Should -Not -Match 'netted out of the savings figure'
     }
+
+    Context 'SOURCE-SUPPLIES gate (cubic PR #190 P2): the measured netting never charges a source that does not bundle MDO' {
+        It 'A source stripped of ATP_ENTERPRISE (synthetic catalogue) is not netted even when a claimed co-held standalone put the token in EffectiveSkuSet' {
+            # The union read was true via the co-held standalone; with that standalone
+            # prior-claimed (excluded from the survivor pool) the old gate netted a
+            # capability this downgrade never removes. SYNTHETIC: no live premium suite
+            # lacks ATP_ENTERPRISE post-July-2026 -- the clone strips it (PR #171 pattern).
+            $sdClone = @{}
+            foreach ($k in $script:minimalSkuData.Keys) { $sdClone[$k] = $script:minimalSkuData[$k] }
+            $siClone = @{}
+            foreach ($k in $script:minimalSkuData.SuiteIncludes.Keys) { $siClone[$k] = $script:minimalSkuData.SuiteIncludes[$k] }
+            $siClone['SPE_E5'] = @($siClone['SPE_E5'] | Where-Object { $_ -ne 'ATP_ENTERPRISE' })
+            $sdClone.SuiteIncludes = $siClone
+            ($siClone['SPE_E5'] -contains 'ATP_ENTERPRISE') | Should -BeFalse -Because 'non-vacuity: the clone must really strip the token'
+
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'ATP_ENTERPRISE')
+            $ctx.HasAnyActivity = $true
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.ArchiveStatus = 'None'
+            $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 200
+            $ctx.EmailTotal = 40; $ctx.EmailRead = 10
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.MdoCoverageNonBuiltIn = $true
+            # EffectiveSkuSet from the CLONE, plus the standalone partnumber -- the exact
+            # union state the old gate misread as the source supplying MDO.
+            [void]$ctx.EffectiveSkuSet.Add('SPE_E5')
+            foreach ($tok in $siClone['SPE_E5']) { [void]$ctx.EffectiveSkuSet.Add($tok) }
+            [void]$ctx.EffectiveSkuSet.Add('ATP_ENTERPRISE')
+
+            $stub = @{ Tag = 'DUPLICATE'; Category = 'Stub'; Tier = 2; Confidence = 'High'; Priority = 70; DependsOn = @(); Evaluate = {
+                param($c, $pr, $t)
+                $r = [Recommendation]::new(); $r.Tag = 'DUPLICATE'; $r.Text = 'stub'
+                $r.Savings = 300; $r.Confidence = 'High'; $r.Tier = 2
+                $r.Metadata = @{ FlaggedSkus = [string[]]@('ATP_ENTERPRISE') }
+                return $r
+            } }
+            $t = New-F13Tenant
+            $t.SkuData = $sdClone
+            $rec = @(@(Invoke-Scenarios -Scenarios @($stub, $script:f13s080) -Context $ctx -TenantContext $t) |
+                Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E5') - (Get-SkuMonthlyPrice 'SPE_F1')) * 12, 2)) -Because 'a source that never supplied MDO owes no replacement, whatever the union says'
+            $rec.Text | Should -Not -Match 'netted out of the savings figure'
+        }
+
+        It 'CONTROL: on the real catalogue the same claimed co-hold keeps the netting -- the source genuinely bundles MDO' {
+            $ctx = New-F13Ctx -SkuList @('SPE_E3', 'ATP_ENTERPRISE')
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $stub = @{ Tag = 'DUPLICATE'; Category = 'Stub'; Tier = 2; Confidence = 'High'; Priority = 70; DependsOn = @(); Evaluate = {
+                param($c, $pr, $t)
+                $r = [Recommendation]::new(); $r.Tag = 'DUPLICATE'; $r.Text = 'stub'
+                $r.Savings = 300; $r.Confidence = 'High'; $r.Tier = 2
+                $r.Metadata = @{ FlaggedSkus = [string[]]@('ATP_ENTERPRISE') }
+                return $r
+            } }
+            $rec = @(@(Invoke-Scenarios -Scenarios @($stub, $script:f13s080) -Context $ctx -TenantContext (New-F13Tenant)) |
+                Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be $script:f13Netted -Because 'the source itself supplies MDO and the claimed standalone is no survivor -- the netting is genuinely owed'
+        }
+    }
 }
 
 Describe 'FU-13 -- 255-E3ToE1Downgrade nets only what the downgrade actually takes away' {
@@ -49468,6 +49531,15 @@ Describe 'FU-13 -- 255-E3ToE1Downgrade nets only what the downgrade actually tak
             $rec.Savings | Should -Be $script:f13EpGross -Because 'the seat keeps MDO through the P2 standalone, so no replacement cost is owed'
             $rec.Text | Should -Match 'that protection is not lost by this downgrade'
             $rec.Text | Should -Not -Match 'has been netted out'
+        }
+
+        It 'ORDERING (cubic #190 P2): 255s own release renders the survivor sentence beside the loss fact, once' {
+            $ctx = New-F13E3Ctx -SkuList @('ENTERPRISEPACK', 'THREAT_INTELLIGENCE')
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $rec = Get-F13E3Rec -Ctx $ctx -Tenant (New-F13E3Tenant)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'does not\. Another licence on this account already provides Defender' -Because 'the explanation sits directly beside the loss fact, not trailing the co-held-Entra note'
+            ([regex]::Matches($rec.Text, [regex]::Escape('Another licence on this account already provides Defender'))).Count | Should -Be 1 -Because 'the dedicated branch consumes the note; the catch-all append must not double it'
         }
 
         It 'CLAIMED SURVIVOR: a prior claim booking the P2 standalone for removal keeps the netting' {
@@ -49968,6 +50040,27 @@ Describe 'FU-15 -- 050-NoActivity right-size arms on an unread Microsoft 365 App
         $rec.Text | Should -Match ([regex]::Escape("verify the replacement plan's storage and retention limits cover it before changing the license"))
         $rec.Text | Should -Not -Match 'before removing the license'
     }
+    It 'NO-FIGURE ARM (cubic #190 P2): a non-positive delta on an unread-apps run hedges the zero-activity claim at Review' {
+        # The FU-15 hedge arms only intercept the savings-bearing paths -- the no-figure arm
+        # still asserted "No M365 workload activity detected" as measured fact at Medium.
+        # No money rides here (Savings 0, exact-zero hatch); the LEAD and the chip change.
+        $c = New-F15Ctx
+        $c.MonthlyCost = 5; $c.AnnualCost = 60   # below the E1 price -> netSave <= 0
+        $rec = Get-F15Rec -Ctx $c -Tenant (New-F15Tenant -AppsUnmeasured)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'may warrant further review' -Because 'non-vacuity: this fixture must land on the no-figure arm'
+        $rec.Text | Should -Match 'could not be measured this run'
+        $rec.Text | Should -Not -Match 'No M365 workload activity detected'
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Savings | Should -Be 0
+        $rec.Metadata['NoActRightsizeSave'] | Should -Be ([decimal]0)
+
+        # Healthy-run control: the original sentence and chip, byte-preserved.
+        $ctrl = Get-F15Rec -Ctx (New-F15Ctx | ForEach-Object { $_.MonthlyCost = 5; $_.AnnualCost = 60; $_ }) -Tenant (New-F15Tenant)
+        $ctrl.Text | Should -Match 'No M365 workload activity detected'
+        $ctrl.Text | Should -Not -Match 'could not be measured this run'
+    }
+
 }
 
 # ============================================================
@@ -50185,7 +50278,11 @@ Describe 'FU-18 -- 080 GUARD 3 routes every prerequisite-bearing Cloud PC to the
                 $ctx.SkuList = @('SPE_E3') + $Cpc
                 $ctx.MonthlyCost = (Get-SkuMonthlyPrice 'SPE_E3')
                 $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
-                return $ctx
+                # cubic PR #190 P3: EffectiveSkuSet must be re-derived AFTER the SkuList
+                # rewiring -- New-F18Ctx already ran Set-CtxEffectiveFromRows on the SPE_E5
+                # list, and a stale set is exactly the BF-162 fixture trap (netting legs read
+                # it; a divergent set green-washes them).
+                return (Set-CtxEffectiveFromRows -Ctx $ctx)
             }
         }
 

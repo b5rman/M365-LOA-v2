@@ -856,7 +856,17 @@
                         # way), but Confidence must not stay demoted once the question is
                         # determined rather than merely unmeasured (mirrors 130's Check 3).
                         if (-not $exoDataVerified050 -and -not $holdAnswered050) { $e1ReviewOnly = $true }
-                        $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license may warrant further review.$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote$complianceNote"
+                        # cubic PR #190 P2: the FU-15 hedge arms only intercept the two
+                        # savings-bearing paths, so this no-figure arm still asserted "No M365
+                        # workload activity detected" as measured fact on an unread-apps run.
+                        # No money rides here (Savings already 0, hatch already exact-zero) --
+                        # the lead hedges and Confidence follows via $rsAppsUnmeasured050.
+                        if (-not $m365AppMeasured050) {
+                            $rsAppsUnmeasured050 = $true
+                            $rec.Text = "No M365 workload activity was recorded, but user has recent activity ($activityStr) -- and Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active app session cannot be ruled out. The current license may warrant further review.$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote$complianceNote"
+                        } else {
+                            $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license may warrant further review.$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote$complianceNote"
+                        }
                         $rec.Savings = 0
                         $rec.Metadata['NoActRightsizeSave'] = [decimal]0
                     }

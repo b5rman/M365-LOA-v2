@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 28 Pester test files, 5,077 tests
+tests/                                   # 28 Pester test files, 5,081 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -472,7 +472,7 @@ Current: **v0.9.149** -- latest change below; the full history (155 entries) is 
   of being silently dropped, with F1 never offered (it is absent from the Frontline
   qualifying list).
 - Repo hygiene: the last trace of the never-used Supabase scaffold left .gitignore.
-- **Test coverage**: 5,004 -> 5,077 Pester tests.
+- **Test coverage**: 5,004 -> 5,081 Pester tests.
 
 ## License
 

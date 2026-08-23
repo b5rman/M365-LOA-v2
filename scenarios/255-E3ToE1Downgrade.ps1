@@ -520,6 +520,7 @@
         # -- so it can never narrate a release that did not happen. Capitalised: both dashboards
         # split prose into bullets on (?<=[.!?])\s+(?=[A-Z0-9]).
         $survivorNote255 = ""
+        $survivorNoteApplied255 = $false
         if ($inCaScope -and $srcBundlesEntraP1 -and $survivesCa255) {
             $survivorNote255 += " Another licence on this account already provides Microsoft Entra ID P1, so the Conditional Access dependency adds no replacement cost to this downgrade."
         }
@@ -620,13 +621,21 @@
             # to ask on this branch immediately after asserting the user IS in MDO scope,
             # contradicting itself in one sentence.
             $complianceNote = " Note: $e3Name includes Defender for Office 365 (MDO P1), which $e1Name does not. The replacement MDO P1 add-on cost ($([char]0x20AC)$($compAddon.ToString('N2'))/mo) has been netted out of the savings figure below.$(Get-MdoDependencyFinding -Ctx $ctx -Tenant $tenant)$entraP1Note"
+        } elseif ($userE3Family -eq 'ENTERPRISEPACK' -and $inMdoScope -and $srcBundlesMdo -and $survivesMdo255) {
+            # cubic PR #190 P2: the survivor release renders its OWN branch so the
+            # explanation sits directly beside the loss fact ("which E1 does not... another
+            # licence already provides it") instead of trailing the co-held-Entra note --
+            # mirrors 190's twin arm ordering. $survivorNote255 is consumed HERE, so the
+            # catch-all append below must not double it.
+            $complianceNote = " Note: $e3Name includes Defender for Office 365 (MDO P1), which $e1Name does not.$survivorNote255$(Get-MdoDependencyFinding -Ctx $ctx -Tenant $tenant)$entraP1Note"
+            $survivorNoteApplied255 = $true
         } elseif ($userE3Family -eq 'ENTERPRISEPACK') {
             $complianceNote = " Note: $e3Name includes Defender for Office 365 (MDO P1), which $e1Name does not.$(Get-MdoDependencyFinding -Ctx $ctx -Tenant $tenant)$entraP1Note"
         }
         # FU-13: appended after the chain so every branch that a survivor released carries the
-        # disclosure -- including the ENTERPRISEPACK leg, whose release drops it into the
-        # no-netting arm directly above. Empty string when no survivor decided anything.
-        $complianceNote += $survivorNote255
+        # disclosure (the M365-E3-family arms). The ENTERPRISEPACK survivor branch above
+        # consumes it inline for sentence ordering and sets the flag so it is never doubled.
+        if (-not $survivorNoteApplied255) { $complianceNote += $survivorNote255 }
 
         # NOTE: the zero MUST be typed [decimal] -- with a bare int 0 the .NET binder can pick
         # the Math.Max(int, int) overload and silently truncate the decimal result to a whole

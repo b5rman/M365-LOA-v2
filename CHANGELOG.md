@@ -32,7 +32,7 @@ Pester test count the change was gated on. The current release is summarised in
   of being silently dropped, with F1 never offered (it is absent from the Frontline
   qualifying list).
 - Repo hygiene: the last trace of the never-used Supabase scaffold left .gitignore.
-- **Test coverage**: 5,004 -> 5,077 Pester tests.
+- **Test coverage**: 5,004 -> 5,081 Pester tests.
 
 ### v0.9.148 -- Windows 365 Frontline gets the same downgrade guard as Enterprise; unpriced Cloud PC text and right-size wording cleaned up
 
