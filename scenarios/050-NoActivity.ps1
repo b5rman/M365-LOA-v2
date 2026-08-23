@@ -549,7 +549,19 @@
                     } else {
                         "Review whether the usage pattern justifies the current license stack."
                     }
-                    $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). $noSuiteSentence050$storageWarning$powerPlatNote$copilotNote"
+                    # cubic PR #190 P2 (second round): the FU-15 hedge arms above intercept
+                    # only the booked path, so this no-figure arm (unpriced target, or a
+                    # non-positive delta) still asserted "No M365 workload activity detected"
+                    # as measured fact on an unread-apps run. No money rides here (Savings
+                    # already 0, hatch already exact-zero) -- the lead hedges and Confidence
+                    # follows to Review via $rsAppsUnmeasured050, mirroring the E1 twin's
+                    # no-figure arm below.
+                    if (-not $m365AppMeasured050) {
+                        $rsAppsUnmeasured050 = $true
+                        $rec.Text = "No M365 workload activity was recorded, but user has recent activity ($activityStr) -- and Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active app session cannot be ruled out. $noSuiteSentence050$storageWarning$powerPlatNote$copilotNote"
+                    } else {
+                        $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). $noSuiteSentence050$storageWarning$powerPlatNote$copilotNote"
+                    }
                     $rec.Savings = 0
                     $rec.Metadata['NoActRightsizeSave'] = [decimal]0
                 }
@@ -645,7 +657,18 @@
                     # Enterprise + Intune + Entra ID P1 (an Office 365 E3 base supplies none),
                     # so on those cards the example could name a non-resolving target.
                     $e1AltExample050 = if ($cpcPrereqHeld050) { "" } else { " (e.g. the current-tier suite)" }
-                    $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). A downgrade to $e1TargetName is not viable: $($blockers -join '; '). Review whether resolving the blocker(s) first, or $e1AltTarget050$e1AltExample050, would open a downgrade path.$storageWarning$powerPlatNote$copilotNote"
+                    # cubic PR #190 P2 (second round): this blocked arm still asserted the
+                    # measured-zero lead on an unread-apps run. Only the LEAD sentence moves --
+                    # the blockers themselves (hold/archive/quota/Cloud PC) are independent of
+                    # the apps report and stay stated as fact. $rsAppsUnmeasured050 is set for
+                    # the demotion-cause trail even though $e1ReviewOnly already forces Review.
+                    if (-not $m365AppMeasured050) { $rsAppsUnmeasured050 = $true }
+                    $e1BlockedLead050 = if (-not $m365AppMeasured050) {
+                        "No M365 workload activity was recorded, but user has recent activity ($activityStr) -- and Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active app session cannot be ruled out."
+                    } else {
+                        "No M365 workload activity detected, but user has recent activity ($activityStr)."
+                    }
+                    $rec.Text = "$e1BlockedLead050 A downgrade to $e1TargetName is not viable: $($blockers -join '; '). Review whether resolving the blocker(s) first, or $e1AltTarget050$e1AltExample050, would open a downgrade path.$storageWarning$powerPlatNote$copilotNote"
                     $rec.Savings = 0
                     $rec.Metadata['NoActRightsizeSave'] = [decimal]0
                     $e1ReviewOnly = $true

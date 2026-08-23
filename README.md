@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 28 Pester test files, 5,081 tests
+tests/                                   # 28 Pester test files, 5,090 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -472,7 +472,16 @@ Current: **v0.9.149** -- latest change below; the full history (155 entries) is 
   of being silently dropped, with F1 never offered (it is absent from the Frontline
   qualifying list).
 - Repo hygiene: the last trace of the never-used Supabase scaffold left .gitignore.
-- **Test coverage**: 5,004 -> 5,081 Pester tests.
+- The frontline review's archive rescue is now Cloud PC dependency-aware: a Cloud PC holder
+  (Enterprise or Frontline / Shared Use) whose prerequisites come from the suite being
+  downgraded is routed to the archive-capable E3 target that keeps them, instead of an
+  E1/Business Basic rescue that would break the Cloud PC -- with a review card, never a
+  booked figure, when no cheaper target satisfies both constraints.
+- The E3-to-E1 Cloud PC block card now carries the same activation evidence as the main
+  card, and the zero-usage review's two remaining no-figure arms (a blocked or
+  break-even downgrade) hedge their zero-activity claim when the apps report was not
+  collected -- text only, no figures move.
+- **Test coverage**: 5,004 -> 5,090 Pester tests.
 
 ## License
 

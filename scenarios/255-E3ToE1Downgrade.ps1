@@ -305,6 +305,19 @@
             }
         }
         $cpcSupplyVerb = if ($cpcCapKnown) { 'supplies' } else { 'appears to supply' }
+        # FU-12 note, built ONCE for every card path that claims web/mobile-only usage
+        # (cubic PR #190 P2: the Cloud PC block card below returns before the main path's
+        # append, so it was omitting activation evidence even with ActivationsData loaded).
+        # Gated on the token, never on the count alone: with the report missing, "0
+        # activations" is indistinguishable from a genuine zero (BF-109), so no activation
+        # claim is made there and the pre-existing usage-based wording stands. The
+        # apps-unmeasured hedge card deliberately does NOT carry it -- that card makes no
+        # web/mobile-only claim for the note's "either" to corroborate.
+        $actKnown255 = ($tenant -and $tenant.ContainsKey('AvailableData') -and @($tenant.AvailableData) -contains 'ActivationsData')
+        $actCount255 = Get-DesktopActivationCount -Lookups $tenant.Lookups -Upn $ctx.UPN
+        $actNote255 = if (-not $actKnown255) { "" }
+                      elseif ($actCount255 -gt 0) { " Note: $actCount255 desktop activation(s) exist for this account; verify they are no longer used before the change." }
+                      else { " No desktop Office activations are recorded for this account either." }
         # CAPITALISED and its own sentence: both dashboards split prose into bullets on
         # (?<=[.!?])\s+(?=[A-Z0-9]), so a lowercase-initial sentence is glued onto the
         # previous bullet (the PR #107 class).
@@ -422,7 +435,9 @@
                 'Microsoft Intune and Entra ID P1 prerequisites'
             }
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop). This account also holds $cpcProductName255, and $e3Name $cpcSupplyVerb its $cpcPrereqList, which $e1Name does not include -- acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately. If the Cloud PC dependency is ruled out, the downgrade would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr (before any compliance add-on netting)."
+            # cubic PR #190 P2: this card makes the same web/mobile-only claim as the main
+            # path, so it carries the same FU-12 activation note (built once above).
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop). This account also holds $cpcProductName255, and $e3Name $cpcSupplyVerb its $cpcPrereqList, which $e1Name does not include -- acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately. If the Cloud PC dependency is ruled out, the downgrade would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr (before any compliance add-on netting).$actNote255"
             $rec.Savings = 0
             $rec.Confidence = 'Review'
             $rec.Tier = 2
@@ -770,14 +785,10 @@
         # Office is INSTALLED and activated, which is what a move to Office 365 E1 would
         # deactivate. TEXT-ONLY by decision: the figure is unchanged on every path.
         #
-        # Gated on the token, never on the count alone: with the report missing, "0
-        # activations" is indistinguishable from a genuine zero (BF-109), so no activation
-        # claim is made there and the pre-existing usage-based wording stands.
-        $actKnown255 = ($tenant -and $tenant.ContainsKey('AvailableData') -and @($tenant.AvailableData) -contains 'ActivationsData')
-        $actCount255 = Get-DesktopActivationCount -Lookups $tenant.Lookups -Upn $ctx.UPN
-        $rec.Text += if (-not $actKnown255) { "" }
-                     elseif ($actCount255 -gt 0) { " Note: $actCount255 desktop activation(s) exist for this account; verify they are no longer used before the change." }
-                     else { " No desktop Office activations are recorded for this account either." }
+        # $actNote255 itself is built ONCE above the Cloud PC block (cubic PR #190 P2 --
+        # that block's card makes the same web/mobile-only claim and returns before this
+        # line, so it appends the same note there).
+        $rec.Text += $actNote255
         $rec.Confidence = if ($compAddon -gt 0 -or $mailboxSizeUnknown -or -not ($exoDataVerified255 -or $holdAnswered255)) { 'Review' } else { 'Medium' }
         $rec.Tier = 2
         # BF-146 producer stamp (batch-B class (b)). $userE3 is the FIRST held E3Suites

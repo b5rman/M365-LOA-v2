@@ -50061,6 +50061,59 @@ Describe 'FU-15 -- 050-NoActivity right-size arms on an unread Microsoft 365 App
         $ctrl.Text | Should -Not -Match 'could not be measured this run'
     }
 
+    It 'E3-LEG NO-FIGURE ARM (cubic #190 round 2): a non-positive Cloud PC delta on an unread-apps run hedges the zero-activity claim at Review' {
+        # The Cloud PC / E3 right-size leg's else arm (unpriced target or netSave <= 0) was
+        # the E3 twin of the E1 no-figure arm fixed above -- same measured-zero lead asserted
+        # at Medium on a run where the apps report never downloaded. No money rides here.
+        $c = New-F15Ctx -Cpc
+        # Residual (MonthlyCost - Cloud PC subtotal) pinned to exactly the E3 target price ->
+        # netSave 0 -> the else arm. Re-derived from prices, never hand-typed (house rule).
+        $c.MonthlyCost = (Get-SkuMonthlyPrice 'SPE_E3') + (Get-SkuMonthlyPrice 'CPC_E_2C_8GB_128GB')
+        $c.AnnualCost = [math]::Round($c.MonthlyCost * 12, 2)
+        $rec = Get-F15Rec -Ctx $c -Tenant (New-F15Tenant -AppsUnmeasured)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'review whether the usage pattern justifies the current suite' -Because 'non-vacuity: this fixture must land on the E3 leg''s no-figure arm'
+        $rec.Text | Should -Match 'could not be measured this run'
+        $rec.Text | Should -Not -Match 'No M365 workload activity detected'
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Savings | Should -Be 0
+        $rec.Metadata['NoActRightsizeSave'] | Should -Be ([decimal]0)
+
+        # Healthy-run control: the original sentence and chip, byte-preserved.
+        $cc = New-F15Ctx -Cpc
+        $cc.MonthlyCost = (Get-SkuMonthlyPrice 'SPE_E3') + (Get-SkuMonthlyPrice 'CPC_E_2C_8GB_128GB')
+        $cc.AnnualCost = [math]::Round($cc.MonthlyCost * 12, 2)
+        $ctrl = Get-F15Rec -Ctx $cc -Tenant (New-F15Tenant)
+        $ctrl.Text | Should -Match 'No M365 workload activity detected'
+        $ctrl.Text | Should -Not -Match 'could not be measured this run'
+        $ctrl.Confidence | Should -Be 'Medium'
+    }
+
+    It 'E1-BLOCKED ARM (cubic #190 round 2): a blocked downgrade on an unread-apps run hedges the LEAD only -- the blockers stay stated as fact' {
+        # The blocked arm ($e1Blocked: hold/archive/quota/Cloud PC) already forces Review via
+        # $e1ReviewOnly, but its lead sentence still asserted the measured zero. Only the lead
+        # moves; the blocker facts are independent of the apps report.
+        $c = New-F15Ctx
+        $c.IsLitigationHold = $true
+        $rec = Get-F15Rec -Ctx $c -Tenant (New-F15Tenant -AppsUnmeasured)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'is not viable' -Because 'non-vacuity: this fixture must land on the blocked arm'
+        $rec.Text | Should -Match 'litigation hold'
+        $rec.Text | Should -Match 'could not be measured this run'
+        $rec.Text | Should -Not -Match 'No M365 workload activity detected'
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Savings | Should -Be 0
+        $rec.Metadata['NoActRightsizeSave'] | Should -Be ([decimal]0)
+
+        # Healthy-run control: the original lead, byte-preserved.
+        $cc = New-F15Ctx
+        $cc.IsLitigationHold = $true
+        $ctrl = Get-F15Rec -Ctx $cc -Tenant (New-F15Tenant)
+        $ctrl.Text | Should -Match 'No M365 workload activity detected, but user has recent activity'
+        $ctrl.Text | Should -Match 'is not viable'
+        $ctrl.Text | Should -Not -Match 'could not be measured this run'
+    }
+
 }
 
 # ============================================================
@@ -50307,5 +50360,138 @@ Describe 'FU-18 -- 080 GUARD 3 routes every prerequisite-bearing Cloud PC to the
             $rec | Should -Not -BeNullOrEmpty
             $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'SPE_F1')) * 12, 2)) -Because 'the F1 delta would be larger -- selecting it would break the Flex Cloud PC'
         }
+    }
+}
+
+# ============================================================
+# cubic PR #190 P1 (round 2) -- GUARD 1's archive rescue runs BEFORE GUARD 3, so a Cloud PC
+# holder with a small-archive mailbox was booked an E1/Business Basic rescue that strips the
+# Cloud PC's licensing prerequisites (neither rescue target carries Windows 10/11 Enterprise,
+# Intune or Entra ID P1, nor sits on Learn's Flex qualifying-licence list). The dependency
+# check mirrors 255:275-291's three-variable discipline; the archive-capable target that
+# keeps the prerequisites is GUARD 3's own variant-aware E3 pick.
+# ============================================================
+Describe 'cubic PR #190 -- 080 GUARD 1 archive rescue is Cloud PC dependency-aware' {
+    BeforeAll {
+        $script:g1s080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+
+        function script:New-G1ArchiveCtx {
+            param([string[]]$SkuList = @('SPE_E5'))
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $SkuList
+            $ctx.HasAnyActivity = $true
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+            $ctx.HasArchiveMailbox = $true; $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            return (Set-CtxEffectiveFromRows -Ctx $ctx)
+        }
+
+        function script:Get-G1Rec {
+            param($Ctx)
+            $t = New-TestTenantContext
+            # Enterprise family pinned so the pre-existing rescue's target is deterministically
+            # O365 E1 (the '50 GB mailbox + 50 GB archive' wording the controls assert on).
+            $t.TenantFamily = 'Enterprise'
+            return @(Invoke-Scenarios -Scenarios @($script:g1s080) -Context $Ctx -TenantContext $t) |
+                Where-Object { $_.Tag -in @('FRONTLINE_RESCUE', 'FRONTLINE_BLOCKED') } | Select-Object -First 1
+        }
+    }
+
+    It 'THE FIX: an E5 + Frontline Cloud PC archive holder is routed to E3 (archive-capable, keeps prerequisites) instead of the E1/Business Basic rescue' {
+        $rec = Get-G1Rec (New-G1ArchiveCtx -SkuList @('SPE_E5', 'Windows_365_S_2vCPU_4GB_64GB'))
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tag | Should -Be 'FRONTLINE_RESCUE'
+        $rec.Text | Should -Match 'Windows 365 Frontline / Shared Use Cloud PC'
+        $rec.Text | Should -Match 'keeps both the archive rights and the Cloud PC prerequisites'
+        # MONEY: the E3 delta, never the (larger, Cloud-PC-breaking) E1/Business Basic delta.
+        $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E5') - (Get-SkuMonthlyPrice 'SPE_E3')) * 12, 2))
+    }
+
+    It 'ENTERPRISE EDITION: the same route fires for a Cloud PC Enterprise holder, named by its own edition' {
+        $c = New-G1ArchiveCtx -SkuList @('SPE_E5', 'CPC_E_2C_8GB_128GB')
+        $c.HasCpcEnterprise = $true
+        $rec = Get-G1Rec $c
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tag | Should -Be 'FRONTLINE_RESCUE'
+        $rec.Text | Should -Match 'Cloud PC Enterprise'
+        $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E5') - (Get-SkuMonthlyPrice 'SPE_E3')) * 12, 2))
+    }
+
+    It 'SURVIVORS CONTROL: a co-held suite that keeps all three prerequisites leaves the pre-existing E1 rescue untouched' {
+        $rec = Get-G1Rec (New-G1ArchiveCtx -SkuList @('SPE_E5', 'Windows_365_S_2vCPU_4GB_64GB', 'SPE_E3'))
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tag | Should -Be 'FRONTLINE_RESCUE'
+        $rec.Text | Should -Match '50 GB mailbox \+ 50 GB archive' -Because 'SPE_E3 survives the removal and supplies all three legs, so the E1 rescue is Cloud-PC-safe'
+        $rec.Text | Should -Not -Match 'keeps both the archive rights'
+    }
+
+    It 'SAME-TIER BLOCK: an E3 + Frontline Cloud PC archive holder gets a Review/0 card, never a booked rescue that breaks the Cloud PC' {
+        $rec = Get-G1Rec (New-G1ArchiveCtx -SkuList @('SPE_E3', 'Windows_365_S_2vCPU_4GB_64GB'))
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tag | Should -Be 'FRONTLINE_BLOCKED'
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'No lower-cost target satisfies both'
+    }
+
+    It 'SOURCE-SUPPLIES CONTROL: an ENTERPRISEPACK source bundles no prerequisites, so its archive rescue stands even beside a Frontline Cloud PC' {
+        $rec = Get-G1Rec (New-G1ArchiveCtx -SkuList @('ENTERPRISEPACK', 'Windows_365_S_2vCPU_4GB_64GB'))
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tag | Should -Be 'FRONTLINE_RESCUE'
+        $rec.Text | Should -Match '50 GB mailbox \+ 50 GB archive'
+        $rec.Text | Should -Not -Match 'Cloud PC'
+    }
+}
+
+# ============================================================
+# cubic PR #190 P2 (round 2) -- 255's Cloud PC prerequisite block card returns before the
+# main path's FU-12 append, so it was omitting activation evidence even with ActivationsData
+# loaded. The note is now built once above the block and appended to both card paths; the
+# apps-unmeasured hedge card deliberately does NOT carry it (it makes no web/mobile-only
+# claim for the note's "either" to corroborate).
+# ============================================================
+Describe 'cubic PR #190 -- 255 Cloud PC block card carries the FU-12 activation note' {
+    BeforeAll {
+        $script:g2s255 = $script:allScenarios | Where-Object { $_.Tag -eq 'E3_TO_E1' }
+
+        function script:New-G2CpcCtx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.MailboxSizeMB = 5000; $ctx.IsAdmin = $false
+            $ctx.ArchiveStatus = 'None'; $ctx.HasArchiveMailbox = $false
+            $ctx.HasCpcEnterprise = $true
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            return $ctx
+        }
+
+        function script:Get-G2Rec {
+            param([int]$Activations = 0)
+            $t = New-TestTenantContext
+            if ($Activations -gt 0) {
+                $t.Lookups = @{ Activations = @{ 'testuser@contoso.com' = @(
+                    [PSCustomObject]@{ 'Product Type' = 'Microsoft 365 Apps for enterprise'; 'Windows' = $Activations; 'Mac' = 0 }
+                ) } }
+            }
+            return @(@(Invoke-Scenarios -Scenarios @($script:g2s255) -Context (New-G2CpcCtx) -TenantContext $t) |
+                Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+        }
+    }
+
+    It 'Names the activation count on the Cloud PC block card when the report was collected and activations exist' {
+        $rec = Get-G2Rec -Activations 3
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'break the Cloud PC assignment' -Because 'non-vacuity: this fixture must land on the Cloud PC block card'
+        $rec.Text | Should -Match ([regex]::Escape(' Note: 3 desktop activation(s) exist for this account; verify they are no longer used before the change.'))
+        $rec.Savings | Should -Be 0 -Because 'the note is TEXT-ONLY -- the block card books nothing either way'
+    }
+
+    It 'States the corroborating zero on the Cloud PC block card when no activations exist' {
+        $rec = Get-G2Rec
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'break the Cloud PC assignment'
+        $rec.Text | Should -Match ([regex]::Escape(' No desktop Office activations are recorded for this account either.'))
     }
 }

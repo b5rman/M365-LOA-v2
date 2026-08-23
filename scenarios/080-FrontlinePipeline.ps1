@@ -207,6 +207,11 @@
             return $rec
         }
 
+        # Held Cloud-PC-prerequisite licences, resolved ONCE for GUARD 1's dependency check
+        # below and GUARD 3 further down (cubic PR #190 P1 hoisted this from GUARD 3 -- the
+        # rationale for the predicate choice lives with GUARD 3's own comment block).
+        $cpcPrereqSkus080 = @($ctx.SkuList | Where-Object { Test-CpcRequiresSuitePrereq -Sku $_ })
+
         # -- GUARD 1: Archive mailbox -> F3 Kiosk has zero archive rights --
         # BF-062: the two-field house check (canonical spelling at 255:51, live at nine other
         # sites incl. 030/040/050/130/170/190/205/256). HasArchiveMailbox is derived from the
@@ -231,6 +236,73 @@
                 return $rec
             }
             if ($null -eq $ctx.MailboxSizeMB -or $ctx.MailboxSizeMB -lt 45000) {
+                # A licence a prior card already books for REMOVAL cannot be a survivor
+                # (round-4 PR 3 verify-agent HIGH): on an SPE_E3+EMS seat 070 books the EMS as
+                # redundant-with-suite -- counting it as the survivor would release a netting on
+                # top of 070's claim (the OutputWriter row sums both). ASSIGN then filter --
+                # piping Get-PriorClaimedSkus nests the leading-comma array (PR #165 contract).
+                # PRECISION NOTE: the claimed set is savings-aware but STAMP-wide -- a downgrade
+                # producer's stamp (whose target may retain the token) also lands here. That can
+                # only flip survives true->false, i.e. keep a block/netting (understate) --
+                # money-safe, never a release on unowed grounds. Computed ONCE here for BOTH the
+                # Cloud PC dependency check below and the compliance netting further down
+                # (cubic PR #190 P1 hoisted it from the netting block).
+                $claimedSkus080 = Get-PriorClaimedSkus -PriorResults $priorResults
+                $survivorPool080 = @($ctx.SkuList | Where-Object { $_ -notin $claimedSkus080 })
+
+                # cubic PR #190 P1: GUARD 1 runs BEFORE GUARD 3, so a Cloud PC holder with a
+                # small-archive mailbox was booked an E1/Business Basic rescue -- and neither
+                # rescue target carries Windows 10/11 Enterprise, Intune or Entra ID P1, nor
+                # sits on Learn's Flex qualifying-licence list, so acting on that card breaks
+                # the Cloud PC assignment (Enterprise AND Frontline/Shared Use alike; Windows
+                # 365 BUSINESS never enters via the shared predicate). Same three-variable
+                # discipline as 255:275-291: the dependency is LIVE only when a CPC-prereq
+                # licence is held AND the source suite supplies the prerequisites
+                # (Test-SkuBundlesCpcPrereq, fail-CLOSED -- an ENTERPRISEPACK source bundles
+                # none, so O365-family archive seats keep the pre-existing rescue untouched)
+                # AND not all three legs survive the removal via other held SKUs
+                # (Get-CpcPrereqSurvivors over the prior-claim-filtered pool).
+                $cpcRescueDependency080 = $false
+                if (($ctx.HasCpcEnterprise -or $cpcPrereqSkus080.Count -gt 0) -and
+                    (Test-SkuBundlesCpcPrereq -Sku $userPremiumSku -SkuData $tenant.SkuData)) {
+                    $cpcSurvG1 = Get-CpcPrereqSurvivors -SkuList $survivorPool080 -RemovedSku $userPremiumSku -SkuData $tenant.SkuData
+                    $cpcRescueDependency080 = -not ($cpcSurvG1.Intune -and $cpcSurvG1.Entra -and $cpcSurvG1.Windows)
+                }
+                if ($cpcRescueDependency080) {
+                    # The archive-capable target that also keeps the prerequisites is E3 --
+                    # GUARD 3's own variant-aware pick (KEEP IN SYNC with GUARD 3's
+                    # $e3TargetSku): its Exchange Plan 2 tier carries the archive natively, so
+                    # the <45 GB primary gate above is already enough. E5->E3 keeps Entra ID P1
+                    # and MDO P1, so no compliance netting is owed on this move (GUARD 3's own
+                    # card nets nothing for the same reason).
+                    $cpcE3Sku080 = if ($srcNoTeams080) { 'Microsoft_365_E3_(no_Teams)' } else { 'SPE_E3' }
+                    $cpcE3Name080 = Resolve-SkuFriendlyName $cpcE3Sku080
+                    $cpcE3Price080 = Get-SkuMonthlyPrice $cpcE3Sku080
+                    $cpcE3Save080 = if ($cpcE3Price080 -gt 0) { [math]::Round(($currentPrice - $cpcE3Price080) * 12, 2) } else { [decimal]0 }
+                    $cpcG1Label080 = if ($ctx.HasCpcEnterprise) { 'Cloud PC Enterprise' } else { 'Windows 365 Frontline / Shared Use Cloud PC' }
+                    $rec = [Recommendation]::new()
+                    $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
+                    if ($cpcE3Save080 -gt 0) {
+                        $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
+                        $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable, and this account also holds a $cpcG1Label080 license -- $currentSuiteName supplies Cloud PC licensing prerequisites (Windows 10/11 Enterprise, Microsoft Intune and Entra ID P1) that an E1/Business Basic rescue would remove, breaking the Cloud PC assignment. $cpcE3Name080 ($([char]0x20AC)$($cpcE3Price080.ToString('N2'))/mo) keeps both the archive rights and the Cloud PC prerequisites. A downgrade may be worth considering. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $cpcE3Price080, 2).ToString('N2'))/mo ($([char]0x20AC)$($cpcE3Save080.ToString('N2'))/yr). Note: verify current archive size is under 50 GB before downgrading -- archive size isn't available in the collected usage reports."
+                        $rec.Savings = $cpcE3Save080; $rec.Confidence = 'Medium'; $rec.Tier = 2
+                        if (-not ($exoDataVerified080 -or $holdAnswered080)) {
+                            $rec.Text += " Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading."
+                            $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
+                        }
+                        return $rec
+                    }
+                    $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
+                    if ($cpcE3Price080 -le 0) {
+                        # Price guard (R9): a card, never a silent drop -- name the product.
+                        $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable, and this account also holds a $cpcG1Label080 license whose prerequisites rule out an E1/Business Basic rescue -- the target satisfying both constraints is $cpcE3Name080, which has no price in the current catalogue, so the saving could not be quantified. Review once current pricing for that edition is confirmed."
+                    } else {
+                        $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable, and this account also holds a $cpcG1Label080 license -- $currentSuiteName supplies Cloud PC licensing prerequisites that an E1/Business Basic rescue would remove. No lower-cost target satisfies both the archive and the Cloud PC prerequisites at current pricing, so the current suite appears to be the fitting tier for this combination -- review whether the archive and the Cloud PC are both still required."
+                    }
+                    $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                    return $rec
+                }
+
                 $tenantFamily = if ($tenant.ContainsKey('TenantFamily')) { $tenant.TenantFamily } else { 'Enterprise' }
                 # 250-seat safety buffer (300-seat hard limit minus headroom) -- mirrors
                 # 190-Arbitrage's cross-family eligibility gate. A Mixed tenant that genuinely
@@ -372,17 +444,9 @@
                 $rescueSrcBundlesCa  = [bool](($rescueSuiteIncludes -contains 'AAD_PREMIUM') -and
                                               ((-not $rescueHeldRow080) -or
                                                ($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('AAD_PREMIUM'))))
-                # A licence a prior card already books for REMOVAL cannot be a survivor
-                # (round-4 PR 3 verify-agent HIGH): on an SPE_E3+EMS seat 070 books the EMS as
-                # redundant-with-suite -- counting it as the survivor would release this netting
-                # on top of 070's claim (the OutputWriter row sums both). ASSIGN then filter --
-                # piping Get-PriorClaimedSkus nests the leading-comma array (PR #165 contract).
-                # PRECISION NOTE: the claimed set is savings-aware but STAMP-wide -- a downgrade
-                # producer's stamp (whose target may retain the token) also lands here. That can
-                # only flip survives true->false, i.e. keep a netting (understate) -- money-safe,
-                # never a release on unowed grounds.
-                $claimedSkus080 = Get-PriorClaimedSkus -PriorResults $priorResults
-                $survivorPool080 = @($ctx.SkuList | Where-Object { $_ -notin $claimedSkus080 })
+                # $claimedSkus080 / $survivorPool080 are computed once at the top of this
+                # branch (cubic PR #190 P1 reuses them for the Cloud PC dependency check);
+                # the survivor rationale and PRECISION NOTE live there.
                 $rescueSurvivesMdo = Test-ComplianceTokenSurvives -SkuList $survivorPool080 -RemovedSku $userPremiumSku -Token 'ATP_ENTERPRISE' -SkuData $tenant.SkuData -DisabledPlans $disabledPlans080
                 $rescueSurvivesCa  = Test-ComplianceTokenSurvives -SkuList $survivorPool080 -RemovedSku $userPremiumSku -Token 'AAD_PREMIUM'   -SkuData $tenant.SkuData -DisabledPlans $disabledPlans080
                 $rescueBundlesMdo = [bool]($rescueSrcBundlesMdo -and -not $rescueSurvivesMdo)
@@ -517,7 +581,7 @@
         # states it has no licensing prerequisites at all -- routing it here would swap a
         # larger, correct saving for a smaller one. The shared Helpers predicate, never a local
         # -match: the four PR #189 consumers plus this site are lockstep-guarded.
-        $cpcPrereqSkus080 = @($ctx.SkuList | Where-Object { Test-CpcRequiresSuitePrereq -Sku $_ })
+        # $cpcPrereqSkus080 itself is computed ONCE above GUARD 1 (cubic PR #190 P1).
         if ($ctx.HasCpcEnterprise -or $cpcPrereqSkus080.Count -gt 0) {
             # BF-091: variant-aware E3 target (see $srcNoTeams080). Microsoft_365_E3_(no_Teams)
             # carries INTUNE_A + AAD_PREMIUM + ATP_ENTERPRISE, byte-identical to SPE_E3, and
