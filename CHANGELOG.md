@@ -1,10 +1,34 @@
 # Changelog
 
-Current: **v0.9.145**
+Current: **v0.9.146**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.146 -- A failed Microsoft 365 Apps usage report never reads as measured-zero app usage in four more assessments
+
+- When the Microsoft 365 Apps usage report fails to download, every user's desktop, web and
+  mobile app-usage flags read as false -- indistinguishable from a measured zero. Four
+  assessments still treated that state as evidence: the E1/Business-Basic-to-Frontline
+  downgrade booked its delta on an unestablished "web/mobile only" premise (when Teams
+  device data survived the failure), the standalone-Teams reclaim asserted "no use of
+  Office for the Web" and booked the full license cost, the stale-activation review claimed
+  "zero app usage" as fact, and the zero-usage assessment's full-cost paths (including the
+  abandoned-device reading) counted the unmeasured flags as confirmed silence.
+- All four now check whether the report was actually collected. On a run where it was not:
+  the Frontline downgrade presents a review card with the figure as a conditional and the
+  surviving Teams evidence named; the standalone-Teams reclaim routes to its existing
+  review card, which no longer claims the bundled workloads "show activity" when nothing
+  was measured; the stale-activation card states that usage could not be measured (and its
+  active-elsewhere note no longer concludes "stale device activations" from evidence the
+  same card declares unestablishable); and the zero-usage full-cost paths present review
+  cards naming the unread report. A user merely absent from a successfully collected
+  report is still a measured zero -- nothing changes on healthy runs.
+- The Frontline review card for a Microsoft 365 F1 target now carries the same
+  capability warning as its measured siblings (no mailbox rights, view-only web apps, no
+  Power Apps/Automate) -- a price figure alone cannot convey what that plan strips.
+- **Test coverage**: 4,898 -> 4,925 Pester tests.
 
 ### v0.9.145 -- Five assessments stop deleting live findings over unrelated or zero-value cards; Audio Conferencing aligns its evidence standard
 

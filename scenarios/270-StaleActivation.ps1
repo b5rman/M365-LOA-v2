@@ -71,10 +71,47 @@
         if ($ctx.ODTotal -gt 0)    { $saParts += "$($ctx.ODTotal) OneDrive actions" }
         if ($ctx.SPTotal -gt 0)    { $saParts += "$($ctx.SPTotal) SharePoint actions" }
         if ($ctx.SignInDataLoaded -and $ctx.LastSignIn) { $saParts += "last interactive sign-in $($ctx.DaysSinceSignIn) days ago" }
-        $saContrastNote = if ($saParts.Count -gt 0) { " The user remains active elsewhere ($($saParts -join ', ')), which points to stale device activations rather than an unused account." } else { "" }
+        # Hoisted above the contrast note, which needs it (Fable round-4 PR 2 review): the
+        # "points to stale device activations" inference needs the measured zero-usage half --
+        # on an unread run, active-elsewhere only rules out "user left" and must not restate
+        # the conclusion the hedge below declares unestablishable.
+        $m365AppMeasured270 = $tenant -and $tenant.ContainsKey('AvailableData') -and
+                              (@($tenant.AvailableData) -contains 'M365AppUsageData')
+        $saContrastNote = if ($saParts.Count -gt 0) {
+            if ($m365AppMeasured270) {
+                " The user remains active elsewhere ($($saParts -join ', ')), which points to stale device activations rather than an unused account."
+            } else {
+                " The user remains active elsewhere ($($saParts -join ', ')), which shows the account itself remains in use."
+            }
+        } else { "" }
+        # BF-168 (RC2): the :38 gate and the sentence below both rest on
+        # ctx.UsesDesktop / UsesWeb / UsesMobile, which UserContext leaves $false for EVERY
+        # user when the m365AppDetail report did not download (UserContext.psm1:126-146 sets
+        # them only inside `if ($app)`). DependsOn cannot express this -- 'ActivationsData'
+        # and the four 'ActivityData' reports are separate ReportLoadStatus keys from
+        # m365AppDetail -- so the report-level 'M365AppUsageData' token is checked here.
+        # 280:110 is the shape this copies (text swap, no suppression); 095:316 is the second
+        # precedent. Savings is 0 on both arms, so nothing rides on the choice financially --
+        # but the activations half of the finding IS measured and stays actionable, which is
+        # why the card survives rather than being suppressed.
+        #
+        # REPORT-level token, never ctx.M365App or the per-user 'M365AppPlatform' token: an
+        # activated-but-idle user legitimately has no m365AppDetail row on a LOADED report, so
+        # per-user absence is a measured zero and keying on it would delete the whole finding
+        # (BF-109). Sibling 271 does key per-user, but its output is already a truthful
+        # cannot-confirm statement -- it is NOT an instance of this class, leave it alone.
+        #
+        # Confidence follows the text. Both precedents sit at Review on their hedged arm, and
+        # asserting Medium on a premise the run could not establish is itself the defect -- a
+        # text swap alone would leave the confidence chip contradicting the sentence.
+        $usageClaim270 = if ($m365AppMeasured270) {
+            "but shows zero app usage in the last $rpDays days. The activations may be on devices no longer in active use."
+        } else {
+            "but app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so whether those activations are still in use could not be established -- verify app usage before acting."
+        }
         $rec = [Recommendation]::new()
-        $rec.Text = "Has M365 Apps activated on $platformLabel but shows zero app usage in the last $rpDays days. The activations may be on devices no longer in active use.$saContrastNote Desktop app access may be worth reviewing for this user."
-        $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
+        $rec.Text = "Has M365 Apps activated on $platformLabel $usageClaim270$saContrastNote Desktop app access may be worth reviewing for this user."
+        $rec.Savings = 0; $rec.Confidence = if ($m365AppMeasured270) { 'Medium' } else { 'Review' }; $rec.Tier = 2
         return $rec
     }
 }

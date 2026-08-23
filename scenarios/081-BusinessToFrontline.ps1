@@ -147,6 +147,89 @@
         if ($ctx.ODTotal -gt 0)    { [void]$activityParts.Add("$($ctx.ODTotal) OneDrive actions") }
         $activityNote = if ($activityParts.Count -gt 0) { " Activity in the last $rpDays days: $($activityParts -join ', ')." } else { "" }
 
+        # -- BF-157 (RC2): the "no desktop" half of this scenario's premise reads
+        #    ctx.UsesDesktop / UsesWeb / UsesMobile, and UserContext leaves all three $false for
+        #    EVERY user when the m365AppDetail report did not download (UserContext.psm1:126-146
+        #    sets them only inside `if ($app)`). A failed download therefore made every E1 /
+        #    Business Basic holder look desktop-free, and the booked leg below RENDERED
+        #    "no desktop Office or Teams desktop usage in the last N days" as a measured fact
+        #    while booking the full F3/F1 delta at Medium.
+        #
+        #    REPORT-level token, never ctx.M365App or the per-user 'M365AppPlatform' token
+        #    (BF-109): a light web/mobile user legitimately has a thin or absent m365AppDetail
+        #    row on a LOADED report, and that is exactly this scenario's target population, so
+        #    per-user absence is a measured zero. Byte-identical read to 255:292 / 256:451.
+        #
+        #    A HEDGE, not 256's suppression. 190-Arbitrage's E1_TO_BASIC leg is gated off above
+        #    250 combined arbitrage seats, which is the reason this scenario exists at all
+        #    (:2-3), so a silent return leaves the seat with NO assessment on precisely the
+        #    tenants 081 was written for. The card is also genuinely true rather than noise:
+        #    reaching this line on an unmeasured run REQUIRES TeamsUsesWeb or TeamsUsesMobile
+        #    (once UsesWeb/UsesMobile read false the :79 gate cannot be satisfied any other
+        #    way), so the Teams half of the claim IS measured and the only open question is
+        #    Office desktop use.
+        #
+        #    PLACEMENT is load-bearing and mirrors 255:250-254: below the removal deference
+        #    (:67-70), below the archive/hold and 2 GB storage returns (:95-115) and below the
+        #    price guard (:138), so a seat already claimed by a Tier-1 removal -- or one the
+        #    mailbox rules out anyway, or one where the swap saves nothing -- never collects a
+        #    noise card. ABOVE the SharePoint and unmeasured-size hedges below, because each of
+        #    those restates the same unmeasured "uses web/mobile apps only" premise in its own
+        #    lead sentence; their conditions fold into this card instead (255's $hedgeConds255
+        #    idiom) so nothing they would have said is lost.
+        $m365AppMeasured081 = $tenant -and $tenant.ContainsKey('AvailableData') -and
+                              (@($tenant.AvailableData) -contains 'M365AppUsageData')
+        if (-not $m365AppMeasured081) {
+            $hedgeHoldAnswered081 = Test-HoldQuestionAnswered -Ctx $ctx
+            $hedgeExoOk081 = (Test-ExoDataVerified -Tenant $tenant -Ctx $ctx) -or $hedgeHoldAnswered081
+            # Same RC2 token form the two hedges below use: null WITH the report's own
+            # missing-data token is unmeasured, null WITHOUT it is measured-absent.
+            $hedgeMbxUnknown081 = ($null -eq $ctx.MailboxSizeMB) -and (@($ctx.MissingDataSources) -contains 'MailboxUsage') -and (-not $hedgeHoldAnswered081)
+            $hedgeOdUnknown081  = ($null -eq $ctx.ODStorageMB) -and (@($ctx.MissingDataSources) -contains 'OneDriveUsage')
+            $hedgeSizeParts081 = [System.Collections.Generic.List[string]]::new()
+            if ($hedgeMbxUnknown081) { [void]$hedgeSizeParts081.Add('mailbox size') }
+            if ($hedgeOdUnknown081)  { [void]$hedgeSizeParts081.Add('OneDrive size') }
+            $hedgeSizeList081 = $hedgeSizeParts081 -join ' and '
+            $hedgeSizeVerb081 = if ($hedgeSizeParts081.Count -gt 1) { 'are' } else { 'is' }
+            $hedgeSpLive081 = (-not $isF1) -and ($ctx.SPTotal -gt 0)
+
+            $hedgeConds081 = [System.Collections.Generic.List[string]]::new()
+            if (-not $hedgeExoOk081) { [void]$hedgeConds081.Add('no litigation hold or active archive applies') }
+            if ($hedgeSizeParts081.Count -gt 0) { [void]$hedgeConds081.Add("the $hedgeSizeList081 $hedgeSizeVerb081 within the 2 GB Frontline kiosk ceiling") }
+            if ($hedgeSpLive081) { [void]$hedgeConds081.Add('the SharePoint activity does not depend on capabilities the Frontline plan lacks') }
+            $hedgeCondClause081 = if ($hedgeConds081.Count -gt 0) { " and " + ($hedgeConds081 -join ' and ') } else { "" }
+
+            # Stated from the flags themselves rather than from the code path, so the sentence
+            # is true even for a hand-built context that could not occur on real data.
+            $hedgeTeamsNote081 = if ($ctx.TeamsUsesWeb -or $ctx.TeamsUsesMobile) {
+                " The Teams device usage report was collected and records this account on Teams web or mobile clients only."
+            } else { "" }
+            $hedgeExoNote081 = if (-not $hedgeExoOk081) {
+                " Exchange Online mailbox data is not available for this account, so litigation hold and archive state could not be verified -- confirm neither applies before considering a downgrade."
+            } else { "" }
+            $hedgeSizeNote081 = if ($hedgeSizeParts081.Count -gt 0) {
+                " The $hedgeSizeList081 could not be measured this run either, so the fit against the 2 GB Frontline kiosk ceiling is unverified."
+            } else { "" }
+            $hedgeSpNote081 = if ($hedgeSpLive081) {
+                " Note: this account also shows $($ctx.SPTotal) SharePoint action(s) in the period, and Frontline plans provide only Kiosk-tier SharePoint and OneDrive (no personal site, no site mailbox, 2 GB OneDrive cap) -- review that activity as well."
+            } else { "" }
+            # The F1 target strips capabilities the reader cannot infer from a price figure --
+            # both measured F1 legs carry this warning, and the hedge names the same target
+            # (Fable round-4 PR 2 review).
+            $hedgeF1Note081 = if ($isF1) {
+                " Note: $targetName has NO mailbox rights, view-only Office web apps, and no Power Apps or Power Automate for Microsoft 365 -- confirm the user does not rely on these before any change."
+            } else { "" }
+
+            $rec = [Recommendation]::new()
+            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo), but the Microsoft 365 Apps usage report was not collected this run, so Office desktop app usage could not be measured.$hedgeTeamsNote081$activityNote A move to $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) rests on this account using only web and mobile apps -- verify Office desktop app usage before considering it. If desktop apps are confirmed unused$hedgeCondClause081, the change would free up to approximately $([char]0x20AC)$($delta.ToString('N2'))/yr.$hedgeF1Note081$hedgeExoNote081$hedgeSizeNote081$hedgeSpNote081"
+            $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
+            # Stamped like the file's other Review/0 arms (:100, :161, :210). A zero stamp is
+            # deliberately not a claim under PR #165's Get-PriorClaimedSkus, so no consumer
+            # reads this as the seat being spoken for.
+            $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku) }
+            return $rec
+        }
+
         # -- SharePoint-activity hedge (F3 path only; F1 requires SPTotal=0). F3 web and mobile
         #    apps DO support editing (Microsoft Learn: F3 users have full access to Microsoft 365
         #    for the web and mobile apps; only F1 is read-only), so "view-only" is NOT the correct

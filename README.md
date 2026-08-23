@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 28 Pester test files, 4,898 tests
+tests/                                   # 28 Pester test files, 4,925 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,33 +443,32 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.145** -- latest change below; the full history (151 entries) is in
+Current: **v0.9.146** -- latest change below; the full history (152 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.145 -- Five assessments stop deleting live findings over unrelated or zero-value cards; Audio Conferencing aligns its evidence standard
+### v0.9.146 -- A failed Microsoft 365 Apps usage report never reads as measured-zero app usage in four more assessments
 
-- Five cross-assessment deferrals (E5 Voice, Audio Conferencing shelfware, E3-to-E1
-  downgrade, Exchange-only downgrade, bundle consolidation) previously stood down whenever
-  certain other assessments produced ANY card for the user -- including cards that booked no
-  savings, kept the license in place, or concerned a completely different license the user
-  also holds. Each deferral now checks that the earlier finding actually books savings AND
-  names the same license before standing down. Ordinary shapes this releases: an E3 seat
-  co-held with Power BI Pro (where the E5-consolidation review card, which books nothing,
-  deleted the E3-to-E1 downgrade outright), a two-suite holder where the frontline review
-  claimed the E5 while the E3's downgrade vanished, and every Audio Conferencing finding on
-  tenants without PSTN call-log consent.
-- Two deferral terms were removed outright rather than refined: the frontline "blocked"
-  review and the E5-consolidation review always book zero and always keep the source
-  license, so no refinement of those terms could ever have an effect.
-- The Audio Conferencing shelfware assessment now applies the same evidence standard as its
-  E5 Voice sibling: on tenants where the PSTN call log was not collected, Teams VoIP
-  activity cannot establish that dial-in conferencing is unused, so the card presents its
-  figure as a conditional review instead of booking it. Findings backed by the real call
-  log are unchanged.
-- The E3-to-E1 downgrade now also defers to the duplicate-license finding when that finding
-  already books the same license's full cost as redundant -- the two cards were
-  contradictory advice about one license.
-- **Test coverage**: 4,856 -> 4,898 Pester tests.
+- When the Microsoft 365 Apps usage report fails to download, every user's desktop, web and
+  mobile app-usage flags read as false -- indistinguishable from a measured zero. Four
+  assessments still treated that state as evidence: the E1/Business-Basic-to-Frontline
+  downgrade booked its delta on an unestablished "web/mobile only" premise (when Teams
+  device data survived the failure), the standalone-Teams reclaim asserted "no use of
+  Office for the Web" and booked the full license cost, the stale-activation review claimed
+  "zero app usage" as fact, and the zero-usage assessment's full-cost paths (including the
+  abandoned-device reading) counted the unmeasured flags as confirmed silence.
+- All four now check whether the report was actually collected. On a run where it was not:
+  the Frontline downgrade presents a review card with the figure as a conditional and the
+  surviving Teams evidence named; the standalone-Teams reclaim routes to its existing
+  review card, which no longer claims the bundled workloads "show activity" when nothing
+  was measured; the stale-activation card states that usage could not be measured (and its
+  active-elsewhere note no longer concludes "stale device activations" from evidence the
+  same card declares unestablishable); and the zero-usage full-cost paths present review
+  cards naming the unread report. A user merely absent from a successfully collected
+  report is still a measured zero -- nothing changes on healthy runs.
+- The Frontline review card for a Microsoft 365 F1 target now carries the same
+  capability warning as its measured siblings (no mailbox rights, view-only web apps, no
+  Power Apps/Automate) -- a price figure alone cannot convey what that plan strips.
+- **Test coverage**: 4,898 -> 4,925 Pester tests.
 
 ## License
 
