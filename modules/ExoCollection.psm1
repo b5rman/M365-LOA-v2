@@ -30,6 +30,17 @@ function Get-ExoData {
     $mdoPolicyDomains     = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $mdoCoverageChecked   = $false
 
+    # Per-stage fetch outcome flags (PR #47 ComplianceCollection precedent). Each of the five
+    # MDO fetch stages below runs in its own try/catch, so one can fail (an RBAC role gap on a
+    # single cmdlet) while the others succeed. All five start $false and only their own stage
+    # flips them $true, so the early not-connected return below carries the same contract with
+    # every flag reading "not evaluated" -- consumers read these keys without ContainsKey guards.
+    $mdoBuiltInLoaded     = $false
+    $mdoPresetLoaded      = $false
+    $mdoSafeLinksLoaded   = $false
+    $mdoSafeAttachLoaded  = $false
+    $mdoAntiPhishLoaded   = $false
+
     if (-not $ExoConnected) {
         if ($SkipEXO) {
             Write-Host "  MDO policy coverage skipped (-SkipEXO)." -ForegroundColor DarkGray
@@ -43,6 +54,11 @@ function Get-ExoData {
             MdoPolicyDomains     = $mdoPolicyDomains
             MdoAllTenantSources  = $mdoAllTenantSources
             MdoCoverageChecked   = $mdoCoverageChecked
+            MdoBuiltInLoaded     = $mdoBuiltInLoaded
+            MdoPresetLoaded      = $mdoPresetLoaded
+            MdoSafeLinksLoaded   = $mdoSafeLinksLoaded
+            MdoSafeAttachLoaded  = $mdoSafeAttachLoaded
+            MdoAntiPhishLoaded   = $mdoAntiPhishLoaded
         }
     }
 
@@ -217,6 +233,7 @@ function Get-ExoData {
     }
 
     # ── 1) Built-in protection ──
+    $mdoBuiltInLoaded = $true
     try {
         $bi = @(Get-ATPBuiltInProtectionRule -ErrorAction Stop)
         if ($bi.Count -gt 0) {
@@ -246,12 +263,14 @@ function Get-ExoData {
             foreach ($smtp in $covered) { Add-MdoCoverage -Smtp $smtp -Source "BuiltInProtection" }
         }
     } catch {
+        $mdoBuiltInLoaded = $false
         Write-Log "MDO Built-in Protection evaluation failed" -Level ERROR -ErrorRecord $_
         Write-Warning "    MDO Built-in Protection failed: $($_.Exception.Message)"
         if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("MDO Built-in Protection - $($_.Exception.Message)") }
     }
 
     # ── 2) Preset security policy rules ──
+    $mdoPresetLoaded = $true
     try {
         $presetRules = @(Get-ATPProtectionPolicyRule -ErrorAction Stop)
         for ($ri = 0; $ri -lt $presetRules.Count; $ri++) {
@@ -269,14 +288,23 @@ function Get-ExoData {
                 if ($polP -and $polP.Value) { $rName = "Preset:$($polP.Value.ToString())" }
                 elseif ($namP -and $namP.Value) { $rName = "Preset:$($namP.Value.ToString())" }
                 foreach ($smtp in $scope) { Add-MdoCoverage -Smtp $smtp -Source $rName }
-            } catch { Write-Log "MDO Preset rule evaluation failed: $($_.Exception.Message)" -Level WARN }
+            } catch {
+                # An ENABLED rule whose scope evaluation threw leaves this stage's coverage
+                # genuinely under-evaluated: a user reading as zero-coverage might be covered by
+                # exactly this rule. So the stage is not "checked" either -- fail-safe direction,
+                # consumers hedge / net precautionarily rather than booking savings.
+                $mdoPresetLoaded = $false
+                Write-Log "MDO Preset rule evaluation failed: $($_.Exception.Message)" -Level WARN
+            }
         }
     } catch {
+        $mdoPresetLoaded = $false
         Write-Log "MDO Preset Security Policy evaluation failed" -Level ERROR -ErrorRecord $_
         if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("MDO Preset Security Policies - $($_.Exception.Message)") }
     }
 
     # ── 3) Custom Safe Links rules ──
+    $mdoSafeLinksLoaded = $true
     try {
         $slRules = @(Get-SafeLinksRule -ErrorAction Stop)
         for ($ri = 0; $ri -lt $slRules.Count; $ri++) {
@@ -289,14 +317,20 @@ function Get-ExoData {
                 $rName = 'SafeLinks'; $namP = $r.PSObject.Properties['Name']
                 if ($namP -and $namP.Value) { $rName = "SafeLinks:$($namP.Value.ToString())" }
                 foreach ($smtp in $scope) { Add-MdoCoverage -Smtp $smtp -Source $rName }
-            } catch { Write-Log "MDO Safe Links rule evaluation failed: $($_.Exception.Message)" -Level WARN }
+            } catch {
+                # Under-evaluated stage -- see the Preset stage's rationale above.
+                $mdoSafeLinksLoaded = $false
+                Write-Log "MDO Safe Links rule evaluation failed: $($_.Exception.Message)" -Level WARN
+            }
         }
     } catch {
+        $mdoSafeLinksLoaded = $false
         Write-Log "MDO Safe Links evaluation failed" -Level ERROR -ErrorRecord $_
         if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("MDO Safe Links rules - $($_.Exception.Message)") }
     }
 
     # ── 4) Custom Safe Attachments rules ──
+    $mdoSafeAttachLoaded = $true
     try {
         $saRules = @(Get-SafeAttachmentRule -ErrorAction Stop)
         for ($ri = 0; $ri -lt $saRules.Count; $ri++) {
@@ -309,14 +343,20 @@ function Get-ExoData {
                 $rName = 'SafeAttach'; $namP = $r.PSObject.Properties['Name']
                 if ($namP -and $namP.Value) { $rName = "SafeAttach:$($namP.Value.ToString())" }
                 foreach ($smtp in $scope) { Add-MdoCoverage -Smtp $smtp -Source $rName }
-            } catch { Write-Log "MDO Safe Attachments rule evaluation failed: $($_.Exception.Message)" -Level WARN }
+            } catch {
+                # Under-evaluated stage -- see the Preset stage's rationale above.
+                $mdoSafeAttachLoaded = $false
+                Write-Log "MDO Safe Attachments rule evaluation failed: $($_.Exception.Message)" -Level WARN
+            }
         }
     } catch {
+        $mdoSafeAttachLoaded = $false
         Write-Log "MDO Safe Attachments evaluation failed" -Level ERROR -ErrorRecord $_
         if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("MDO Safe Attachments rules - $($_.Exception.Message)") }
     }
 
     # ── 5) Custom Anti-Phishing rules ──
+    $mdoAntiPhishLoaded = $true
     try {
         $apRules = @(Get-AntiPhishRule -ErrorAction Stop)
         for ($ri = 0; $ri -lt $apRules.Count; $ri++) {
@@ -329,9 +369,14 @@ function Get-ExoData {
                 $rName = 'AntiPhish'; $namP = $r.PSObject.Properties['Name']
                 if ($namP -and $namP.Value) { $rName = "AntiPhish:$($namP.Value.ToString())" }
                 foreach ($smtp in $scope) { Add-MdoCoverage -Smtp $smtp -Source $rName }
-            } catch { Write-Log "MDO Anti-Phishing rule evaluation failed: $($_.Exception.Message)" -Level WARN }
+            } catch {
+                # Under-evaluated stage -- see the Preset stage's rationale above.
+                $mdoAntiPhishLoaded = $false
+                Write-Log "MDO Anti-Phishing rule evaluation failed: $($_.Exception.Message)" -Level WARN
+            }
         }
     } catch {
+        $mdoAntiPhishLoaded = $false
         Write-Log "MDO Anti-Phishing evaluation failed" -Level ERROR -ErrorRecord $_
         if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("MDO Anti-Phishing rules - $($_.Exception.Message)") }
     }
@@ -348,15 +393,39 @@ function Get-ExoData {
         foreach ($src in $smtpCoverage[$smtp]) { [void]$lkpMdoCoverageByUpn[$covUpn].Add($src) }
     }
 
-    $mdoCoverageChecked = $true
+    # MdoCoverageChecked answers "is this tenant's MDO policy scope fully evaluated", so it is
+    # DERIVED from the stages that actually succeeded -- not from "the MDO stage ran". A partial
+    # RBAC failure otherwise reads as a measured-zero-coverage tenant for every consumer.
+    # Built-in Protection (stage 1) is deliberately EXCLUDED from this AND: every consumer's
+    # question is about NON-built-in coverage (BuiltInProtection is excluded from the NonBuiltIn
+    # computation and from every policy count, PR #147/RC6), so a failed built-in fetch cannot
+    # change any gated answer. Folding it in would add precautionary MDO netting (understated
+    # savings) and "not evaluated" hedges tenant-wide for a failure that provably affects nothing.
+    $mdoCoverageChecked = $mdoPresetLoaded -and $mdoSafeLinksLoaded -and $mdoSafeAttachLoaded -and $mdoAntiPhishLoaded
     Write-Host "  MDO coverage mapped for $($lkpMdoCoverageByUpn.Count) mailbox(es)." -ForegroundColor Green
     Write-Log "MDO coverage: $($lkpMdoCoverageByUpn.Count) total, $($mdoAllTenantSources.Count) tenant-wide source(s)"
+
+    if (-not $mdoCoverageChecked) {
+        $mdoFailedStages = @()
+        if (-not $mdoPresetLoaded)     { $mdoFailedStages += 'Preset Security Policies' }
+        if (-not $mdoSafeLinksLoaded)  { $mdoFailedStages += 'Safe Links' }
+        if (-not $mdoSafeAttachLoaded) { $mdoFailedStages += 'Safe Attachments' }
+        if (-not $mdoAntiPhishLoaded)  { $mdoFailedStages += 'Anti-Phishing' }
+        $mdoIncompleteMsg = "MDO coverage INCOMPLETE (failed: $($mdoFailedStages -join ', ')) -- MDO policy scope treated as unmeasured for this run."
+        Write-Host "  $mdoIncompleteMsg" -ForegroundColor Yellow
+        Write-Log $mdoIncompleteMsg -Level WARN
+    }
 
     return @{
         MdoCoverageByUpn     = $lkpMdoCoverageByUpn
         MdoPolicyDomains     = $mdoPolicyDomains
         MdoAllTenantSources  = $mdoAllTenantSources
         MdoCoverageChecked   = $mdoCoverageChecked
+        MdoBuiltInLoaded     = $mdoBuiltInLoaded
+        MdoPresetLoaded      = $mdoPresetLoaded
+        MdoSafeLinksLoaded   = $mdoSafeLinksLoaded
+        MdoSafeAttachLoaded  = $mdoSafeAttachLoaded
+        MdoAntiPhishLoaded   = $mdoAntiPhishLoaded
     }
 }
 

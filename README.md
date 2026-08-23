@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 27 Pester test files, 4,843 tests
+tests/                                   # 28 Pester test files, 4,853 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,35 +443,32 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.143** -- latest change below; the full history (149 entries) is in
+Current: **v0.9.144** -- latest change below; the full history (150 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.143 -- Dashboard tiles put euros on the right card; exec arbitrage rows show their own money; variant spellings reach five more assessments
+### v0.9.144 -- A partly failed Defender for Office 365 policy collection now reads as unmeasured, not as confirmed-zero coverage
 
-- The dashboard's dormant Cloud PC and background-sync findings now carry their own assessment
-  categories on every surface: previously a dormant Cloud PC's full-cost figure was booked
-  under the "Under 10 connected hours" tile (with the Dormant Cloud PC tile listing the same
-  users and no money), and background-sync seats' euros sat under Zero M365 Usage. The
-  executive summary's Tier-1 totals are unchanged by construction (the zero-usage row now sums
-  both categories), the customer XLSX shows the two Cloud PC lenses as separate pivot rows,
-  and tile membership no longer leaks onboarding-watch users into unrelated tiles (the tile
-  map now derives each row's primary finding the same way the savings gate does).
-- The four license-arbitrage lines in the executive summary (E1-to-Basic, E3-to-E1,
-  E3-to-Business-Premium, Apps arbitrage) now show only their own finding's figure, read from
-  the per-finding savings breakdown, instead of each user's whole-row total -- euros belonging
-  to co-fired findings no longer inflate those display lines. Reconciled subtotals were
-  already correct and are pinned unchanged.
-- A Cloud PC edition with no row in the current price list is no longer presented as a
-  High-confidence removal candidate showing EUR 0.00 -- the card names the pricing gap and
-  asks for the cost to be confirmed before acting.
-- Five assessments now recognise the modern, EEA, no-Teams, HUB and COMM license spellings
-  they always meant to cover: the disabled-account litigation-hold guidance (including the
-  correction that Microsoft 365 F3 / F1 editions cannot do Inactive Mailbox conversion), the
-  MDO-P1-in-E3 packaging caveat, the E3 compliance-coverage review, the OneDrive-ceiling
-  remedy (no more suggesting an E3/E5 upgrade to a no-Teams E3 holder), and the
-  frontline-stack review. The Plan-1-plus-Archiving reclaim path also recognises the real
-  standalone archiving add-on part number.
-- **Test coverage**: 4,775 -> 4,843 Pester tests.
+- The Defender for Office 365 policy evaluation queries four policy families (preset security
+  policies, Safe Links, Safe Attachments, anti-phishing). Previously, if any of those queries
+  failed -- for example an RBAC role gap on one cmdlet -- the run still reported MDO scope as
+  fully evaluated, so a user whose covering policy sat in the failed query read as having
+  confirmed-zero MDO coverage. The five assessments that key their safeguards on that state
+  (shared-mailbox removal, disabled-account removal, zero-usage right-sizing, the frontline
+  review, and the Business Premium security review) then presented confident figures with no
+  MDO caveat and no precautionary netting.
+- Each policy family's collection outcome is now tracked individually, and MDO scope is
+  reported as evaluated only when all four succeeded (a rule that could not be individually
+  evaluated also counts as a failure of its family). On a partial failure the five
+  assessments' existing hedges and precautionary netting engage, exactly as on a run where
+  Exchange Online was never connected -- no assessment wording changed, only when the
+  safeguards fire. Policies that WERE collected still count in full: a measured positive is
+  never discarded because a sibling query failed.
+- A failure of the built-in-protection query alone deliberately does not flip the state:
+  Microsoft's free built-in preset creates no licensing dependency and is excluded from every
+  coverage count, so its absence cannot change any assessment's answer.
+- The run output now warns which policy families failed when MDO scope ends up unmeasured,
+  alongside the existing per-query skipped-data entries.
+- **Test coverage**: 4,843 -> 4,853 Pester tests.
 
 ## License
 

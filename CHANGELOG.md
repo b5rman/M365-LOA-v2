@@ -1,10 +1,34 @@
 # Changelog
 
-Current: **v0.9.143**
+Current: **v0.9.144**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.144 -- A partly failed Defender for Office 365 policy collection now reads as unmeasured, not as confirmed-zero coverage
+
+- The Defender for Office 365 policy evaluation queries four policy families (preset security
+  policies, Safe Links, Safe Attachments, anti-phishing). Previously, if any of those queries
+  failed -- for example an RBAC role gap on one cmdlet -- the run still reported MDO scope as
+  fully evaluated, so a user whose covering policy sat in the failed query read as having
+  confirmed-zero MDO coverage. The five assessments that key their safeguards on that state
+  (shared-mailbox removal, disabled-account removal, zero-usage right-sizing, the frontline
+  review, and the Business Premium security review) then presented confident figures with no
+  MDO caveat and no precautionary netting.
+- Each policy family's collection outcome is now tracked individually, and MDO scope is
+  reported as evaluated only when all four succeeded (a rule that could not be individually
+  evaluated also counts as a failure of its family). On a partial failure the five
+  assessments' existing hedges and precautionary netting engage, exactly as on a run where
+  Exchange Online was never connected -- no assessment wording changed, only when the
+  safeguards fire. Policies that WERE collected still count in full: a measured positive is
+  never discarded because a sibling query failed.
+- A failure of the built-in-protection query alone deliberately does not flip the state:
+  Microsoft's free built-in preset creates no licensing dependency and is excluded from every
+  coverage count, so its absence cannot change any assessment's answer.
+- The run output now warns which policy families failed when MDO scope ends up unmeasured,
+  alongside the existing per-query skipped-data entries.
+- **Test coverage**: 4,843 -> 4,853 Pester tests.
 
 ### v0.9.143 -- Dashboard tiles put euros on the right card; exec arbitrage rows show their own money; variant spellings reach five more assessments
 
