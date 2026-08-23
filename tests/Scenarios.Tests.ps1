@@ -50443,6 +50443,32 @@ Describe 'cubic PR #190 -- 080 GUARD 1 archive rescue is Cloud PC dependency-awa
         $rec.Text | Should -Match '50 GB mailbox \+ 50 GB archive'
         $rec.Text | Should -Not -Match 'Cloud PC'
     }
+
+    It 'UNKNOWN-BUNDLE (synthetic catalogue): a rowless source spelling gets a Review/0 card that names the assumption, never a booked figure or a determination' {
+        # Structurally unreachable on the real catalogue (every premium suite has its own
+        # suiteIncludes row post-BF-135) -- pinned synthetically because the fail-closed gate
+        # must assume the dependency WITHOUT rendering it as a determination or booking money
+        # on it (the RC2 rule; cubic PR #190 round 3).
+        $t = New-TestTenantContext
+        $t.TenantFamily = 'Enterprise'
+        $sd = @{}
+        foreach ($k in @($t.SkuData.Keys)) { $sd[$k] = $t.SkuData[$k] }
+        $si = @{}
+        foreach ($k in @($t.SkuData.SuiteIncludes.Keys)) { if ($k -ne 'SPE_E5') { $si[$k] = $t.SkuData.SuiteIncludes[$k] } }
+        $sd.SuiteIncludes = $si
+        $t.SkuData = $sd
+        $ctx = New-G1ArchiveCtx -SkuList @('SPE_E5', 'Windows_365_S_2vCPU_4GB_64GB')
+        $rec = @(Invoke-Scenarios -Scenarios @($script:g1s080) -Context $ctx -TenantContext $t) |
+            Where-Object { $_.Tag -in @('FRONTLINE_RESCUE', 'FRONTLINE_BLOCKED') } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tag | Should -Be 'FRONTLINE_BLOCKED'
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'assumed as a precaution'
+        $rec.Text | Should -Match 'would free up to approximately' -Because 'the priced E3 figure stays visible as a conditional'
+        $rec.Text | Should -Not -Match 'Potential savings'
+        $rec.Text | Should -Not -Match 'supplies Cloud PC licensing prerequisites'
+    }
 }
 
 # ============================================================

@@ -280,8 +280,42 @@
                     $cpcE3Price080 = Get-SkuMonthlyPrice $cpcE3Sku080
                     $cpcE3Save080 = if ($cpcE3Price080 -gt 0) { [math]::Round(($currentPrice - $cpcE3Price080) * 12, 2) } else { [decimal]0 }
                     $cpcG1Label080 = if ($ctx.HasCpcEnterprise) { 'Cloud PC Enterprise' } else { 'Windows 365 Frontline / Shared Use Cloud PC' }
+                    # RC2 rule (cubic PR #190 round 3, mirroring 255's $cpcCapKnown machinery
+                    # and this file's own $rescueBundleKnown gate below):
+                    # Test-SkuBundlesCpcPrereq fails CLOSED to $true when neither the held
+                    # spelling nor its canonical has a suiteIncludes row -- right for the
+                    # GATE, but a fail-closed default must never be RENDERED as a
+                    # determination or book money on it. Known = a row exists for the held
+                    # spelling or its canonical. Structurally empty on today's catalogue
+                    # (every premium suite has its own row post-BF-135) -- pinned by a
+                    # synthetic-catalogue test because the real one cannot reach it.
+                    $cpcG1SuiteMap = if ($tenant.SkuData -and $tenant.SkuData.SuiteIncludes) { $tenant.SkuData.SuiteIncludes } else { $null }
+                    $cpcG1CapKnown = $false
+                    if ($cpcG1SuiteMap) {
+                        if ($cpcG1SuiteMap.ContainsKey($userPremiumSku)) {
+                            $cpcG1CapKnown = $true
+                        } else {
+                            $cpcG1Canonical = Resolve-SkuCanonicalBase -Sku $userPremiumSku -SkuData $tenant.SkuData
+                            $cpcG1CapKnown = ($cpcG1Canonical -ne $userPremiumSku) -and $cpcG1SuiteMap.ContainsKey($cpcG1Canonical)
+                        }
+                    }
                     $rec = [Recommendation]::new()
                     $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
+                    if (-not $cpcG1CapKnown) {
+                        # Unknown bundle: the dependency stays ASSUMED (the gate's fail-closed
+                        # posture is correct -- an unknown must never release the larger,
+                        # potentially Cloud-PC-breaking E1/Business Basic delta), but the card
+                        # says so honestly and books nothing. Cause-neutral wording copied
+                        # from the rescue's own no-bundle-detail arm below (256:743's idiom);
+                        # the E3 figure stays as a conditional when it is priced.
+                        $cpcG1CondFigure080 = if ($cpcE3Save080 -gt 0) {
+                            " If the dependency is confirmed, a move to $cpcE3Name080 ($([char]0x20AC)$($cpcE3Price080.ToString('N2'))/mo) would free up to approximately $([char]0x20AC)$($cpcE3Save080.ToString('N2'))/yr."
+                        } else { "" }
+                        $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
+                        $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable, and this account also holds a $cpcG1Label080 license. The licensing data available to this audit holds no bundle detail for this licence edition, so whether the current suite supplies the Cloud PC's licensing prerequisites could not be confirmed and is assumed as a precaution -- an E1/Business Basic rescue is not proposed, and no savings figure is booked here.$cpcG1CondFigure080"
+                        $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                        return $rec
+                    }
                     if ($cpcE3Save080 -gt 0) {
                         $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
                         $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable, and this account also holds a $cpcG1Label080 license -- $currentSuiteName supplies Cloud PC licensing prerequisites (Windows 10/11 Enterprise, Microsoft Intune and Entra ID P1) that an E1/Business Basic rescue would remove, breaking the Cloud PC assignment. $cpcE3Name080 ($([char]0x20AC)$($cpcE3Price080.ToString('N2'))/mo) keeps both the archive rights and the Cloud PC prerequisites. A downgrade may be worth considering. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $cpcE3Price080, 2).ToString('N2'))/mo ($([char]0x20AC)$($cpcE3Save080.ToString('N2'))/yr). Note: verify current archive size is under 50 GB before downgrading -- archive size isn't available in the collected usage reports."

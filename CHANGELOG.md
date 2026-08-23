@@ -41,7 +41,7 @@ Pester test count the change was gated on. The current release is summarised in
   card, and the zero-usage review's two remaining no-figure arms (a blocked or
   break-even downgrade) hedge their zero-activity claim when the apps report was not
   collected -- text only, no figures move.
-- **Test coverage**: 5,004 -> 5,090 Pester tests.
+- **Test coverage**: 5,004 -> 5,091 Pester tests.
 
 ### v0.9.148 -- Windows 365 Frontline gets the same downgrade guard as Enterprise; unpriced Cloud PC text and right-size wording cleaned up
 

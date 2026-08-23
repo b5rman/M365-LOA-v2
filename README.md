@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 28 Pester test files, 5,090 tests
+tests/                                   # 28 Pester test files, 5,091 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -481,7 +481,7 @@ Current: **v0.9.149** -- latest change below; the full history (155 entries) is 
   card, and the zero-usage review's two remaining no-figure arms (a blocked or
   break-even downgrade) hedge their zero-activity claim when the apps report was not
   collected -- text only, no figures move.
-- **Test coverage**: 5,004 -> 5,090 Pester tests.
+- **Test coverage**: 5,004 -> 5,091 Pester tests.
 
 ## License
 
