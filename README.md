@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,126 tests
+tests/                                   # 29 Pester test files, 5,128 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -452,7 +452,7 @@ Current: **v0.9.152** -- latest change below; the full history (158 entries) is 
   length against the dashboards' own sentence rules (run-on option lists in source; CSV
   segments over 7 sentences or carrying a 40+ word sentence). Groundwork for the
   assessment-text compaction series -- no card text, figure, or assessment changes.
-- **Test coverage**: 5,121 -> 5,126 Pester tests (29th test file).
+- **Test coverage**: 5,121 -> 5,128 Pester tests (29th test file).
 
 ## License
 

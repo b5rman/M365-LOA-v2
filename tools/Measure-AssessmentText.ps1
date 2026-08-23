@@ -20,11 +20,15 @@
     The dashboards split prose on `([.!?])\s+(?=[A-Z0-9])` (M365-Heatmap.ps1 /
     M365-RemediationPlan.ps1). PowerShell's -split would interleave a capture group into
     the results, so this script uses the lookbehind form `(?<=[.!?])\s+(?=[A-Z0-9])` --
-    identical boundaries, no interleaving.
+    identical boundaries, no interleaving -- applied with -csplit, because the JS regex
+    is case-SENSITIVE and PowerShell's default is not (a lowercase-initial follow-on
+    glues onto the previous bullet in the renderer, and must here too).
 
-    Callout sentences (NOTE:/SECURITY:/CAUTION:/IMPORTANT: leads) are exempt from the
-    word budget: formatRecBody ejects them into styled blocks, and the plan budgets them
-    separately (count, not length, at this stage).
+    Callout sentences are exempt from the word budget: formatRecBody ejects them into
+    styled blocks, and the plan budgets them separately (count, not length, at this
+    stage). The callout test is the renderers' own: \b(NOTE|SECURITY|CAUTION|IMPORTANT):
+    with the colon, case-insensitive -- keyword-only prose like "Important guidance" is
+    NOT a callout and counts toward the word budget.
 .OUTPUTS
     A hashtable: OptionsRunOns (source hits), LongSegments (flagged CSV segments),
     ByTag (per-tag aggregation of LongSegments), Summary (counts). The human-readable
@@ -42,11 +46,19 @@ param(
     [int]$WordBudget = 40
 )
 
-Set-StrictMode -Version 2
+Set-StrictMode -Version Latest
 
 # The dashboards' sentence boundary, in non-interleaving lookbehind form (see .DESCRIPTION).
+# CASE-SENSITIVITY IS LOAD-BEARING (cubic PR #193): the JS splitter has no /i flag, so a
+# lowercase-initial follow-on GLUES onto the previous bullet (the PR #107 class) -- but
+# PowerShell regex is case-INSENSITIVE by default and would split there, under-counting
+# merged sentence lengths vs what the dashboard actually renders. Every use below is
+# -csplit / -cmatch to mirror the renderer exactly.
 $splitter = '(?<=[.!?])\s+(?=[A-Z0-9])'
-$calloutLead = '^(NOTE|SECURITY|CAUTION|IMPORTANT)\b'
+# The renderers' own isCallout (M365-Heatmap.ps1:2869): \b-anchored WITH the colon, /i --
+# a keyword-only lead like "Important guidance" is NOT a callout and must count toward
+# the word budget; the /i means plain -match (case-insensitive) is the faithful mirror.
+$calloutLead = '\b(NOTE|SECURITY|CAUTION|IMPORTANT):'
 
 function Get-TokenCount {
     param([string]$Sentence)
@@ -88,7 +100,7 @@ if ($CsvPath) {
             $segmentsWalked++
             $seg = $segments[$i]
             $tag = if ($i -lt $tags.Count -and $tags[$i]) { $tags[$i] } else { '(untagged)' }
-            $sentences = @($seg -split $splitter)
+            $sentences = @($seg -csplit $splitter)
             $nonCallout = @($sentences | Where-Object { $_ -notmatch $calloutLead })
             $wordCounts = @($nonCallout | ForEach-Object { Get-TokenCount $_ })
             $overWord = @($wordCounts | Where-Object { $_ -gt $WordBudget })

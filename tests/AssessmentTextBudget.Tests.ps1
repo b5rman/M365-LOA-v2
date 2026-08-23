@@ -23,7 +23,7 @@ Describe 'Measure-AssessmentText -- the Task 0 measurement harness' {
         @(
             [PSCustomObject]@{ 'User Principal Name' = 'a@contoso.com'; 'Assessment' = 'One short sentence. And a second one.'; 'All Tags' = 'DORMANT' }
             [PSCustomObject]@{ 'User Principal Name' = 'b@contoso.com'; 'Assessment' = $eight; 'All Tags' = 'NO_ACTIVITY' }
-            [PSCustomObject]@{ 'User Principal Name' = 'c@contoso.com'; 'Assessment' = "Holds a licence. $longSentence"; 'All Tags' = 'E3_TO_E1' }
+            [PSCustomObject]@{ 'User Principal Name' = 'c@contoso.com'; 'Assessment' = $longSentence; 'All Tags' = 'E3_TO_E1' }
             [PSCustomObject]@{ 'User Principal Name' = 'd@contoso.com'; 'Assessment' = "Holds a licence. $calloutLong"; 'All Tags' = 'FRONTLINE' }
             [PSCustomObject]@{ 'User Principal Name' = 'e@contoso.com'; 'Assessment' = "First finding here. | $eight"; 'All Tags' = 'COPILOT;NO_ACTIVITY' }
         ) | Export-Csv -LiteralPath $script:csvPath -NoTypeInformation
@@ -77,5 +77,31 @@ Describe 'Measure-AssessmentText -- the Task 0 measurement harness' {
         $flag.Count | Should -Be 1
         $flag[0].Sentences | Should -Be 1 -Because 'the splitter must not break on (a)/(b) -- that is exactly why run-ons render as one oversized bullet'
         $flag[0].OverWordSentences | Should -Be 1
+    }
+
+    It 'a lowercase-initial follow-on GLUES onto the previous sentence -- the splitter is case-sensitive like the renderer (PR #107 class)' {
+        # cubic PR #193 round: the JS splitter has no /i flag, but PowerShell regex is
+        # case-insensitive by default -- an uncorrected -split would break at
+        # "licence. word" where the dashboard glues, under-counting the rendered bullet.
+        $csv3 = Join-Path $TestDrive 'glue.csv'
+        $glued = 'Holds a licence. ' + ('word ' * 44).Trim() + ' end.'
+        @([PSCustomObject]@{ 'User Principal Name' = 'g@contoso.com'; 'Assessment' = $glued; 'All Tags' = 'DORMANT' }) |
+            Export-Csv -LiteralPath $csv3 -NoTypeInformation
+        $r = & $script:toolPath -CsvPath $csv3 6>$null
+        $flag = @($r.LongSegments)
+        $flag.Count | Should -Be 1
+        $flag[0].Sentences | Should -Be 1 -Because 'the renderer does not split before a lowercase token, so neither may the measurement'
+        $flag[0].LongestWords | Should -Be 48 -Because '3 prefix tokens glue onto the 45-word sentence exactly as the dashboard renders them'
+    }
+
+    It 'keyword-only prose is NOT a callout -- the colon is required, like the renderers'' own isCallout' {
+        # cubic PR #193 round: isCallout is /\b(NOTE|SECURITY|CAUTION|IMPORTANT):/i --
+        # "Important guidance ..." stays a body sentence and counts toward the word budget.
+        $csv4 = Join-Path $TestDrive 'colon.csv'
+        $keywordOnly = 'Important guidance ' + ('word ' * 45).Trim() + '.'
+        @([PSCustomObject]@{ 'User Principal Name' = 'h@contoso.com'; 'Assessment' = $keywordOnly; 'All Tags' = 'FRONTLINE' }) |
+            Export-Csv -LiteralPath $csv4 -NoTypeInformation
+        $r = & $script:toolPath -CsvPath $csv4 6>$null
+        @($r.LongSegments).Count | Should -Be 1 -Because 'without the colon the sentence is body prose -- exempting it would hide an over-budget sentence'
     }
 }
