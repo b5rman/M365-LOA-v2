@@ -59,6 +59,18 @@ $splitter = '(?<=[.!?])\s+(?=[A-Z0-9])'
 # a keyword-only lead like "Important guidance" is NOT a callout and must count toward
 # the word budget; the /i means plain -match (case-insensitive) is the faithful mirror.
 $calloutLead = '\b(NOTE|SECURITY|CAUTION|IMPORTANT):'
+# The renderers' extractAmount (M365-Heatmap.ps1:2731-2750), mirrored verbatim: a trailing
+# money sentence is STRIPPED into a chip before formatRecBody ever sees the text, so
+# counting it as a rendered bullet over-counts (cubic PR #193 round 2). Same order, first
+# match wins, case-insensitive like the /i; euro via char code (ASCII-only source rule).
+$eur = [char]0x20AC
+$amountPatterns = @(
+    "\.\s*((?:Potential |Estimated )?(?:savings|cost|waste):\s*$eur[\d.,]+/mo\s*\($eur[\d.,]+/yr\))\.?$"
+    "\.\s*(Annual (?:waste|cost|overlap cost|savings|compliance cost|licensing cost):\s*$eur[\d.,]+(?:/yr)?)\.?$"
+    "\.\s*(Saves?\s*$eur[\d.,]+/mo\s*\($eur[\d.,]+/yr\))\.?$"
+    "\.\s*(Estimated compliance cost:\s*$eur[\d.,]+(?:/yr)?)\.?$"
+    "\.\s*((?:Annual |Estimated )?(?:cost|savings):\s*$eur[\d.,]+(?:/yr)?)\.?$"
+)
 
 function Get-TokenCount {
     param([string]$Sentence)
@@ -100,6 +112,20 @@ if ($CsvPath) {
             $segmentsWalked++
             $seg = $segments[$i]
             $tag = if ($i -lt $tags.Count -and $tags[$i]) { $tags[$i] } else { '(untagged)' }
+            # formatRec's secondary COPILOT_ACTIVE skip, mirrored exactly (the CLAUDE.md
+            # PR #134 contract: `tag === 'COPILOT_ACTIVE' && i > 0 && parts.length > 1`) --
+            # the dashboard never renders these segments on assessment cards, so measuring
+            # them reports false over-budget findings (cubic PR #193 round 2).
+            if ($tag -eq 'COPILOT_ACTIVE' -and $i -gt 0 -and $segments.Count -gt 1) { continue }
+            # extractAmount mirror: strip the chipped trailing money sentence the way the
+            # renderer does (replace with '.', collapse the doubled period) BEFORE
+            # splitting -- it renders as a badge, not a bullet.
+            foreach ($rx in $amountPatterns) {
+                if ($seg -match $rx) {
+                    $seg = (($seg -replace $rx, '.') -replace '\.\s*\.$', '.').Trim()
+                    break
+                }
+            }
             $sentences = @($seg -csplit $splitter)
             $nonCallout = @($sentences | Where-Object { $_ -notmatch $calloutLead })
             $wordCounts = @($nonCallout | ForEach-Object { Get-TokenCount $_ })
