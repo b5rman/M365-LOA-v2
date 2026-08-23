@@ -3273,6 +3273,104 @@ function Get-CpcPrereqSurvivors {
     return $survivors
 }
 
+function Test-ComplianceTokenSurvives {
+    <#
+    .SYNOPSIS
+        After removing ONE instance of $RemovedSku from the held list, does any REMAINING
+        held SKU still supply $Token to this user? Returns [bool].
+    .DESCRIPTION
+        BF-162 / BF-167 conjunct (B). The compliance netting in 080/260 (and the wider
+        family 145/255/256) answers "what does this user LOSE by this swap", which takes
+        two independent facts: (A) the SOURCE suite grants the entitlement today -- each
+        caller's own held-row read INTERSECTED with the disabled-aware EffectiveSkuSet --
+        and (B) no OTHER held licence still supplies it once the source is gone. Only (A)
+        existed anywhere in the repo. A Business Premium seat drawing Entra ID P1 from a
+        co-held EMS therefore had Entra ID P1 netted out of its downgrade delta as though
+        the downgrade removed it, which on the live price list (AAD_PREMIUM 6.41 against a
+        6.36 delta) clamped the entire EUR 76.32/yr card to zero.
+
+        Per remaining SKU the token is satisfied by either the partnumber itself (the
+        service-plan names double as standalone partnumbers -- AAD_PREMIUM, ATP_ENTERPRISE)
+        or a KNOWN suiteIncludes entry, read HELD-SPELLING FIRST with the canonical family
+        row consulted only when the held spelling has no row of its own (PR #153 rule (d):
+        spellings sharing a canonical base do not necessarily share its bundle).
+
+        FAILS CLOSED to $false -- an unknown SKU, an absent catalogue, a blank token and an
+        empty list all read "no survivor". This is the OPPOSITE of Get-CpcPrereqSurvivors'
+        fail-open $false-per-leg only in appearance: both obey the one rule that "unknown"
+        must never be the value that lets a saving through. There a survivor UNBLOCKS a
+        downgrade, so $false is the cautious answer; here a survivor RELEASES a netting and
+        RAISES the quoted saving, so $false -- keep netting, understate -- is the cautious
+        answer. The two defaults agree on the rule and differ only in what the rule implies.
+
+        -DisabledPlans takes the per-user UserDisabledPlansMap entry (a FLAT set of disabled
+        service-plan ids with no per-SKU attribution -- 070:168 documents that limitation).
+        A disabled token is treated as supplied by nobody, on BOTH the partnumber and the
+        bundle path. That is deliberately STRICTER than UserContext.psm1:586-598, which
+        filters only the expanded plans and always seeds the held partnumber: with no
+        attribution available, "some licence has this plan switched off" cannot be resolved
+        to a particular licence, and the conservative reading -- no survivor, keep the
+        netting -- is the one that cannot invent a saving.
+
+        Only ONE occurrence of $RemovedSku is dropped: a user can hold two seats of the same
+        partnumber and the second genuinely survives the first's removal.
+    .OUTPUTS
+        System.Boolean
+    #>
+    param(
+        # Same non-Mandatory, empty-tolerant shape as Get-CpcPrereqSurvivors above:
+        # ScenarioEngine SWALLOWS exceptions thrown inside an Evaluate block, so a bind-time
+        # rejection of one blank SkuList entry would silently delete a user's whole assessment.
+        [AllowEmptyCollection()] [AllowNull()] [string[]]$SkuList,
+        [AllowEmptyString()] [AllowNull()] [string]$RemovedSku,
+        [AllowEmptyString()] [AllowNull()] [string]$Token,
+        $SkuData,
+        [AllowNull()] $DisabledPlans
+    )
+    if ([string]::IsNullOrWhiteSpace($Token)) { return $false }
+    if ($null -eq $SkuList -or $SkuList.Count -eq 0) { return $false }
+
+    # Filled by foreach rather than the IEnumerable constructor: that overload throws on a
+    # null collection, and this parameter must fail OPEN to "nothing disabled" (the absent
+    # map is the normal case for every fixture and for a tenant with no disabled plans).
+    $disabledSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    if ($null -ne $DisabledPlans) { foreach ($p in $DisabledPlans) { if ($p) { [void]$disabledSet.Add([string]$p) } } }
+    if ($disabledSet.Contains($Token)) { return $false }
+
+    # Drop exactly one occurrence of the SKU under assessment (-eq is case-insensitive,
+    # matching every other partnumber comparison in this codebase).
+    $remaining = [System.Collections.Generic.List[string]]::new()
+    $dropped = $false
+    foreach ($s in $SkuList) {
+        if (-not $dropped -and $s -eq $RemovedSku) { $dropped = $true; continue }
+        [void]$remaining.Add($s)
+    }
+
+    $suiteIncludes = if ($null -ne $SkuData -and $SkuData.ContainsKey('SuiteIncludes')) { $SkuData.SuiteIncludes } else { $null }
+
+    foreach ($s in $remaining) {
+        if ([string]::IsNullOrWhiteSpace($s)) { continue }
+
+        # -- partnumber-level read: the standalone licence for the plan itself --
+        if ($s -eq $Token) { return $true }
+
+        # -- bundle read: held spelling first, canonical only when the held one is absent --
+        if ($null -eq $suiteIncludes) { continue }
+        $entry = $null
+        if ($suiteIncludes.ContainsKey($s)) {
+            $entry = $suiteIncludes[$s]
+        } else {
+            $canonical = Resolve-SkuCanonicalBase -Sku $s -SkuData $SkuData
+            if ($canonical -ne $s -and $suiteIncludes.ContainsKey($canonical)) { $entry = $suiteIncludes[$canonical] }
+        }
+        # An entry-less SKU contributes nothing -- the fail-closed default above stands.
+        if ($null -eq $entry) { continue }
+        if ($entry -contains $Token) { return $true }
+    }
+
+    return $false
+}
+
 function Get-DuplicateNameLookup {
     <#
     .SYNOPSIS
@@ -3988,6 +4086,7 @@ Export-ModuleMember -Function @(
     'Test-SkuGrantsMailbox',
     'Test-SkuEntitlesWindowsEnterprise',
     'Get-CpcPrereqSurvivors',
+    'Test-ComplianceTokenSurvives',
     'Test-FullCostRemovalClaimed',
     'Test-AnyFullRemovalClaimed',
     'Test-ExoDataVerified',

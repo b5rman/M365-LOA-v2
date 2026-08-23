@@ -206,34 +206,91 @@ Describe 'Get-ExoData MDO coverage fidelity (FU-01)' {
                 # continued past the inner catch.
                 Mock Get-SafeLinksRule { @($bad, (New-TenantWideRule -Name 'SLGood')) }
 
-                $result = Get-ExoData -ExoConnected $true -SkipEXO $false -SkuInventoryData (New-ExoSkuFixture) -WarningAction SilentlyContinue
+                $warns  = [System.Collections.Generic.List[string]]::new()
+                $result = Get-ExoData -ExoConnected $true -SkipEXO $false -SkuInventoryData (New-ExoSkuFixture) -SkippedWarnings $warns -WarningAction SilentlyContinue
 
                 $result.MdoSafeLinksLoaded | Should -BeFalse -Because 'a rule whose evaluation threw leaves coverage genuinely under-evaluated'
                 $result.MdoCoverageChecked | Should -BeFalse
                 # All five sources still present: the healthy Safe Links rule kept contributing.
                 $result.MdoCoverageByUpn['user@contoso.com'].Count | Should -Be 5
                 ($result.MdoCoverageByUpn['user@contoso.com'] -join ';') | Should -BeLike '*SafeLinks:SLGood*'
+                # FU-01 residual: an inner per-rule failure reaches the END-OF-RUN ROLLUP, which
+                # is what the consultant actually reads back -- before this it existed only in
+                # the transient console line and the log file.
+                @($warns) -join '|' | Should -BeLike '*MDO coverage INCOMPLETE*Safe Links*'
             }
 
             # cubic #185 P3: the per-rule flag flip shipped in FOUR stages -- pin the other
             # three the same way, so a broken inner catch in any of them cannot hide behind
             # the Safe Links test.
             It 'A <Stage> rule whose per-rule evaluation throws marks the stage not-loaded, while the healthy rule still contributes' -ForEach @(
-                @{ Stage = 'Preset Security Policy'; Cmdlet = 'Get-ATPProtectionPolicyRule'; Flag = 'MdoPresetLoaded';     HealthyName = 'PGood';  HealthyPolicy = 'GoodPolicy'; HealthyLike = '*Preset:GoodPolicy*' }
-                @{ Stage = 'Safe Attachments';      Cmdlet = 'Get-SafeAttachmentRule';      Flag = 'MdoSafeAttachLoaded'; HealthyName = 'SAGood'; HealthyPolicy = '';           HealthyLike = '*SafeAttach:SAGood*' }
-                @{ Stage = 'Anti-Phishing';         Cmdlet = 'Get-AntiPhishRule';           Flag = 'MdoAntiPhishLoaded';  HealthyName = 'APGood'; HealthyPolicy = '';           HealthyLike = '*AntiPhish:APGood*' }
+                @{ Stage = 'Preset Security Policy'; Cmdlet = 'Get-ATPProtectionPolicyRule'; Flag = 'MdoPresetLoaded';     HealthyName = 'PGood';  HealthyPolicy = 'GoodPolicy'; HealthyLike = '*Preset:GoodPolicy*'; RollupNames = 'Preset Security Policies' }
+                @{ Stage = 'Safe Attachments';      Cmdlet = 'Get-SafeAttachmentRule';      Flag = 'MdoSafeAttachLoaded'; HealthyName = 'SAGood'; HealthyPolicy = '';           HealthyLike = '*SafeAttach:SAGood*'; RollupNames = 'Safe Attachments' }
+                @{ Stage = 'Anti-Phishing';         Cmdlet = 'Get-AntiPhishRule';           Flag = 'MdoAntiPhishLoaded';  HealthyName = 'APGood'; HealthyPolicy = '';           HealthyLike = '*AntiPhish:APGood*'; RollupNames = 'Anti-Phishing' }
             ) {
                 $bad = [PSCustomObject]@{ Name = 'BadRule' }
                 $bad | Add-Member -MemberType ScriptProperty -Name 'State' -Value { throw 'rule evaluation exploded' }
                 Mock -CommandName $Cmdlet -MockWith { @($bad, (New-TenantWideRule -Name $HealthyName -Policy $HealthyPolicy)) }
 
-                $result = Get-ExoData -ExoConnected $true -SkipEXO $false -SkuInventoryData (New-ExoSkuFixture) -WarningAction SilentlyContinue
+                $warns  = [System.Collections.Generic.List[string]]::new()
+                $result = Get-ExoData -ExoConnected $true -SkipEXO $false -SkuInventoryData (New-ExoSkuFixture) -SkippedWarnings $warns -WarningAction SilentlyContinue
 
                 $result[$Flag]             | Should -BeFalse -Because 'a rule whose evaluation threw leaves coverage genuinely under-evaluated'
                 $result.MdoCoverageChecked | Should -BeFalse
                 # All five sources still present: the healthy sibling rule kept contributing.
                 $result.MdoCoverageByUpn['user@contoso.com'].Count | Should -Be 5
                 ($result.MdoCoverageByUpn['user@contoso.com'] -join ';') | Should -BeLike $HealthyLike
+                # FU-01 residual: the rollup entry names this stage, in every stage that has an
+                # inner per-rule loop -- not just the Safe Links one above.
+                @($warns) -join '|' | Should -BeLike "*MDO coverage INCOMPLETE*$RollupNames*"
+            }
+
+            It 'BOUNDED: many failing rules in one stage still produce exactly ONE rollup entry' {
+                # Why the inner catches do not append directly (and why the original author left
+                # them flag-only): they sit inside a per-rule loop, so a systematically-failing
+                # property read would flood the end-of-run rollup with one line per rule. The
+                # stage is recorded once and the single entry is emitted from the INCOMPLETE
+                # block, which already names every failed stage.
+                $bads = 1..6 | ForEach-Object {
+                    $b = [PSCustomObject]@{ Name = "BadRule$_" }
+                    $b | Add-Member -MemberType ScriptProperty -Name 'State' -Value { throw 'rule evaluation exploded' }
+                    $b
+                }
+                Mock Get-SafeLinksRule { $bads }
+
+                $warns = [System.Collections.Generic.List[string]]::new()
+                $null  = Get-ExoData -ExoConnected $true -SkipEXO $false -SkuInventoryData (New-ExoSkuFixture) -SkippedWarnings $warns -WarningAction SilentlyContinue
+
+                @($warns).Count | Should -Be 1 -Because 'six failing rules are one under-evaluated stage, not six warnings'
+                @($warns)[0] | Should -BeLike '*MDO coverage INCOMPLETE*Safe Links*'
+            }
+
+            It 'NO DUPLICATE: a stage that failed at the OUTER catch adds no second rollup entry' {
+                # The outer catch already recorded the cmdlet exception for that stage, which is
+                # the more specific message; the INCOMPLETE entry exists for the stages that have
+                # no outer entry at all.
+                Mock Get-SafeLinksRule { throw 'UnauthorizedAccessException: missing role' }
+
+                $warns = [System.Collections.Generic.List[string]]::new()
+                $null  = Get-ExoData -ExoConnected $true -SkipEXO $false -SkuInventoryData (New-ExoSkuFixture) -SkippedWarnings $warns -WarningAction SilentlyContinue
+
+                @($warns).Count | Should -Be 1
+                @($warns)[0] | Should -BeLike '*MDO Safe Links rules*'
+                (@($warns) -join '|') | Should -Not -BeLike '*INCOMPLETE*'
+            }
+
+            It 'MIXED: an outer failure in one stage and an inner failure in another give one entry each' {
+                Mock Get-AntiPhishRule { throw 'UnauthorizedAccessException: missing role' }
+                $bad = [PSCustomObject]@{ Name = 'BadRule' }
+                $bad | Add-Member -MemberType ScriptProperty -Name 'State' -Value { throw 'rule evaluation exploded' }
+                Mock Get-SafeLinksRule { @($bad, (New-TenantWideRule -Name 'SLGood')) }
+
+                $warns = [System.Collections.Generic.List[string]]::new()
+                $null  = Get-ExoData -ExoConnected $true -SkipEXO $false -SkuInventoryData (New-ExoSkuFixture) -SkippedWarnings $warns -WarningAction SilentlyContinue
+
+                @($warns).Count | Should -Be 2
+                (@($warns) -join '|') | Should -BeLike '*MDO Anti-Phishing rules*'
+                (@($warns) -join '|') | Should -BeLike '*MDO coverage INCOMPLETE*'
             }
         }
 

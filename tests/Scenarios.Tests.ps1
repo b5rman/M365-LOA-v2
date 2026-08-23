@@ -74,6 +74,29 @@ BeforeAll {
         return $ctx
     }
 
+    # BF-162 fixture contract, the sibling trap to BF-126 above. New-BaseUserContext leaves
+    # EffectiveSkuSet EMPTY, but a real holder's set carries the held partnumber plus every
+    # ENABLED plan of its own suiteIncludes row (UserContext.psm1:586-598). Any test whose
+    # subject is an ENTITLEMENT gate -- "does this suite grant the user MDO / Entra ID P1
+    # today" -- reads false on the empty default and silently exercises the wrong branch.
+    # DERIVED from the catalogue rather than hand-seeded on purpose: a hand-typed
+    # EffectiveSkuSet.Add('ATP_ENTERPRISE') keeps passing when the row it is meant to prove
+    # has gone away.
+    function script:Set-CtxEffectiveFromRows {
+        param([UserContext]$Ctx, [string[]]$DisabledPlans = @())
+        $Ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $si = $script:minimalSkuData.SuiteIncludes
+        foreach ($sku in $Ctx.SkuList) {
+            [void]$Ctx.EffectiveSkuSet.Add($sku)
+            if ($si.ContainsKey($sku)) {
+                foreach ($inc in $si[$sku]) {
+                    if ($DisabledPlans -notcontains $inc) { [void]$Ctx.EffectiveSkuSet.Add($inc) }
+                }
+            }
+        }
+        return $Ctx
+    }
+
     # Batch B wave 2 -- a stub producer emitting ONE rec under $Tag, stamping $Sku, with the
     # given Savings. Used by the same-seat deference tests for the Savings=0 and cross-SKU
     # halves, where the real producer cannot be steered into the exact shape without also
@@ -8225,6 +8248,9 @@ Describe 'Scenario evaluation -- 260-BizPremiumSecurityWaste' {
         $ctx.SkuList = @('SPB')
         $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
         $ctx.CaPolicies = 'CA: Require MFA (all users)'   # tenant-wide CA -> Entra P1 dependency
+        # BF-162: the netting now also asks whether the SOURCE grants Entra ID P1 today, so the
+        # fixture must carry the entitlement a real SPB holder has (see Set-CtxEffectiveFromRows).
+        $null = Set-CtxEffectiveFromRows -Ctx $ctx
         $tenant = New-TestTenantContext
         $tenant.ManagedDevicesLoaded = $true
         $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
@@ -8247,6 +8273,8 @@ Describe 'Scenario evaluation -- 260-BizPremiumSecurityWaste' {
         $ctx.SkuList = @('SPB')
         $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
         $ctx.MdoCoverageNonBuiltIn = $true
+        # BF-162: the MDO entitlement must come from the catalogue row, not from an empty set.
+        $null = Set-CtxEffectiveFromRows -Ctx $ctx
         $tenant = New-TestTenantContext
         $tenant.ManagedDevicesLoaded = $true
         $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
@@ -8264,6 +8292,8 @@ Describe 'Scenario evaluation -- 260-BizPremiumSecurityWaste' {
         $ctx.SkuList = @('SPB')
         $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
         $ctx.CaPolicies = 'CA: Require MFA (all users)'; $ctx.MdoCoverageNonBuiltIn = $true
+        # BF-162: both entitlements come from SPB's own row (see Set-CtxEffectiveFromRows).
+        $null = Set-CtxEffectiveFromRows -Ctx $ctx
         $tenant = New-TestTenantContext
         $tenant.ManagedDevicesLoaded = $true
         $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
@@ -16241,6 +16271,8 @@ Describe 'Batch 2 -- 260-BizPremiumSecurityWaste canonical BusinessPremiumSkus r
         $inCa.SkuList = @('SPB')
         $inCa.MatchedScopedCaPolicy = $false; $inCa.ManagedDeviceCount = 0
         $inCa.CaPolicies = 'CA: Require MFA (all users)'
+        # BF-162: netting now also needs the Entra ID P1 entitlement SPB really grants.
+        $null = Set-CtxEffectiveFromRows -Ctx $inCa
         $resInCa = Invoke-Scenarios -Scenarios @($script:b2s260) -Context $inCa -TenantContext $script:b2Tenant
         $recInCa = $resInCa | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }
         $recInCa.Text | Should -Match 'netted out'
@@ -40816,7 +40848,7 @@ Describe 'BF-102 / BF-119 -- unknown suite components fall back to the canonical
         $script:d2b102s080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
 
         function script:New-D2RescueCtx {
-            param([string]$Sku)
+            param([string]$Sku, $SkuData = $null)
             $ctx = New-BaseUserContext
             $ctx.SkuList = @($Sku)
             $ctx.HasAnyActivity = $true
@@ -40827,7 +40859,17 @@ Describe 'BF-102 / BF-119 -- unknown suite components fall back to the canonical
             $ctx.CaPolicies = 'Require MFA'; $ctx.MdoCoverageNonBuiltIn = $true
             $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
             $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
-            [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM'); [void]$ctx.EffectiveSkuSet.Add('ATP_ENTERPRISE')
+            # PRODUCTION-FAITHFUL EffectiveSkuSet (Fable round-4 PR 3 review HIGH): derive from
+            # the catalogue actually handed to the tenant -- UserContext expands HELD rows only,
+            # so a rowless-clone tenant's holder carries just the partnumber, and hand-seeding
+            # the compliance tokens here is a set UserContext cannot produce. That hand-seed is
+            # exactly what let the MONEY pin below stay green while the rescue's bare
+            # intersection silently skipped the canonical-fallback netting.
+            $d2Si = if ($SkuData) { $SkuData.SuiteIncludes } else { $script:minimalSkuData.SuiteIncludes }
+            [void]$ctx.EffectiveSkuSet.Add($Sku)
+            if ($d2Si -and $d2Si.ContainsKey($Sku)) {
+                foreach ($inc in @($d2Si[$Sku])) { [void]$ctx.EffectiveSkuSet.Add($inc) }
+            }
             return $ctx
         }
 
@@ -40916,8 +40958,8 @@ Describe 'BF-102 / BF-119 -- unknown suite components fall back to the canonical
         # Row-less shape built on a clone since BF-135 (see New-D2NoOwnRowTenant) -- this is
         # the fallback branch itself, which no live spelling can reach any more.
         $held = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
-        $ctx = New-D2RescueCtx -Sku $held
         $entTenant = New-D2NoOwnRowTenant $held
+        $ctx = New-D2RescueCtx -Sku $held -SkuData $entTenant.SkuData
         $entTenant.SkuData.SuiteIncludes.ContainsKey($held) | Should -BeFalse -Because 'non-vacuity: the fallback only runs when the held spelling has no row'
         $results = @(Invoke-Scenarios -Scenarios @($script:d2b102s080) -Context $ctx -TenantContext $entTenant)
         $rec = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' })[0]
@@ -40953,7 +40995,7 @@ Describe 'BF-102 / BF-119 -- unknown suite components fall back to the canonical
         @($script:minimalSkuData.SuiteIncludes['SPE_E5']) | Should -Contain 'ATP_ENTERPRISE' `
             -Because 'non-vacuity: the family row must disagree with the held row, or the orderings coincide'
 
-        $ctx = New-D2RescueCtx -Sku $held
+        $ctx = New-D2RescueCtx -Sku $held -SkuData $sdCopy
         $entTenant = New-TestTenantContext; $entTenant.TenantFamily = 'Enterprise'; $entTenant.SkuData = $sdCopy
         $results = @(Invoke-Scenarios -Scenarios @($script:d2b102s080) -Context $ctx -TenantContext $entTenant)
         $rec = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' })[0]
@@ -41121,6 +41163,11 @@ Describe 'BF-102 (a) -- unmeasured CA and MDO signals in 050 and 080' {
         $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $ctx.CaPolicies = ''; $ctx.MdoCoverageNonBuiltIn = $false   # MDO reads false BECAUSE the fetch failed
+        # BF-167: the rescue precaution is owed only by a source that grants ATP_ENTERPRISE to
+        # THIS user, so the fixture must carry the entitlement a real E3 holder has -- the
+        # empty EffectiveSkuSet default would silently make the precaution unreachable and
+        # green-wash this test rather than exercise it.
+        $null = Set-CtxEffectiveFromRows -Ctx $ctx
 
         $entTenant = New-TestTenantContext; $entTenant.TenantFamily = 'Enterprise'
         $baseRec = @(@(Invoke-Scenarios -Scenarios @($script:d2b102aS080) -Context $ctx -TenantContext $entTenant) |
@@ -48153,5 +48200,511 @@ Describe 'Round-4 PR 2 -- an unread Microsoft 365 Apps usage report is never a m
             $r = @(Invoke-Scenarios -Scenarios @($script:r4p2s050) -Context $ctx -TenantContext (New-R4P2NoAppTenant))
             @($r | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }).Count | Should -Be 0 -Because 'a measured mail read routes the seat out of 050 entirely, unmeasured apps or not'
         }
+    }
+}
+
+# ============================================================
+# Round-4 PR 3 -- BF-162 (FU-02): 260's compliance netting reads THREE variables
+# ============================================================
+Describe 'BF-162 -- 260-BizPremiumSecurityWaste nets only what the downgrade actually takes away' {
+    # Before this fix $addCa was `CaPolicies -ne ''` and $addMdo was `MdoCoverageNonBuiltIn`:
+    # pure DEPENDENCY signals with no entitlement and no survivor reasoning at all. Both legs
+    # now read the same three variables so they cannot disagree:
+    #   $addX = $inXScope -and $srcBundlesX260 -and -not $survivesX260
+    # (A) source grants it -- the disabled-aware EffectiveSkuSet with a canonical-row fallback
+    #     only when the held spelling is rowless (the PR #181 union shape; equivalent to
+    #     080-rescue's intersection on every spelling with its own row);
+    # (B) survivor -- another held licence still supplies it afterwards, EXCLUDING any licence
+    #     a prior card already books for removal (the verify-agent HIGH below).
+    # Money direction of the fix is RELEASE: the CA leg alone (AAD_PREMIUM 6.41/mo against a
+    # 6.36/mo delta) clamped the whole EUR 76.32/yr card to zero on any tenant-wide-CA seat.
+    BeforeAll {
+        $script:b162s260 = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }
+
+        # Mirrors UserContext.psm1:586-598 exactly -- seed each held partnumber, expand ONLY
+        # from its own suiteIncludes row, and drop admin-disabled plans from the expansion.
+        # Deriving the set rather than hand-seeding tokens is what makes these tests bite: a
+        # hand-typed EffectiveSkuSet.Add('ATP_ENTERPRISE') would pass with the catalogue read
+        # broken, and an EMPTY one (New-BaseUserContext's default) makes every entitlement
+        # gate read false and green-washes the release cases.
+        function script:New-B162Ctx {
+            param([string[]]$SkuList, [string[]]$DisabledPlans = @())
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $SkuList
+            $ctx.MatchedScopedCaPolicy = $false
+            $ctx.ManagedDeviceCount = 0
+            return (Set-CtxEffectiveFromRows -Ctx $ctx -DisabledPlans $DisabledPlans)
+        }
+
+        function script:New-B162Tenant {
+            param([string[]]$DisabledPlans = @(), [bool]$MdoChecked = $true)
+            $t = New-TestTenantContext
+            $t.ManagedDevicesLoaded = $true
+            $t.MdoCoverageChecked = $MdoChecked
+            $t.UserDisabledPlansMap = @{}
+            if ($DisabledPlans.Count -gt 0) {
+                $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                foreach ($p in $DisabledPlans) { [void]$set.Add($p) }
+                $t.UserDisabledPlansMap['testuser@contoso.com'] = $set
+            }
+            return $t
+        }
+
+        function script:Get-B162Rec {
+            param($Ctx, $Tenant)
+            $res = Invoke-Scenarios -Scenarios @($script:b162s260) -Context $Ctx -TenantContext $Tenant
+            return @($res | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -notmatch 'Defender Suite' })[0]
+        }
+
+        $script:b162Full = [math]::Round(((Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM')) * 12, 2)
+    }
+
+    It 'NON-VACUITY: the catalogue facts every case below leans on' {
+        $si = $script:minimalSkuData.SuiteIncludes
+        $si['SPB'] | Should -Contain 'AAD_PREMIUM'
+        $si['SPB'] | Should -Contain 'ATP_ENTERPRISE'
+        $si['EMS'] | Should -Contain 'AAD_PREMIUM'
+        $si['ENTERPRISEPACK'] | Should -Contain 'ATP_ENTERPRISE'
+        # The clamp is real only because Entra ID P1 costs more than the delta itself.
+        (Get-SkuMonthlyPrice 'AAD_PREMIUM') | Should -BeGreaterThan ((Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM'))
+        $script:b162Full | Should -BeGreaterThan 0
+    }
+
+    It 'CONTAINMENT CONTROL: a plain SPB seat in CA and MDO scope with no survivors still nets BOTH legs' {
+        # The population the netting was written for is unchanged -- this is the byte-comparable
+        # control that stops the fix from being a blanket "stop netting".
+        $ctx = New-B162Ctx -SkuList @('SPB')
+        $ctx.CaPolicies = 'CA: Require MFA (all users)'
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $rec = Get-B162Rec -Ctx $ctx -Tenant (New-B162Tenant)
+        $rec | Should -Not -BeNullOrEmpty
+        $prem = Get-SkuMonthlyPrice 'SPB'; $std = Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM'
+        $ca = Get-SkuMonthlyPrice 'AAD_PREMIUM'; $mdo = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
+        $rec.Savings | Should -Be ([math]::Max([decimal]0, [math]::Round(($prem - $std - $ca - $mdo) * 12, 2)))
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'netted out'
+        $rec.Text | Should -Match 'Entra ID P1'
+        $rec.Text | Should -Match 'MDO P1'
+    }
+
+    It 'RELEASE (CA): a co-held EMS still supplies Entra ID P1 after the downgrade, so the CA leg is not netted and the EUR 76.32/yr card un-clamps' {
+        $ctx = New-B162Ctx -SkuList @('SPB', 'EMS')
+        $ctx.CaPolicies = 'CA: Require MFA (all users)'
+        $rec = Get-B162Rec -Ctx $ctx -Tenant (New-B162Tenant)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $script:b162Full -Because 'the user keeps Entra ID P1 through EMS, so no replacement cost is owed'
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Text | Should -Not -Match 'netted out'
+        # PROSE SPLIT (the 255:395-397 lesson): the SCOPE fact is still true and must still be
+        # stated -- only the MONEY claim follows the netting variables.
+        $rec.Text | Should -Match 'tenant-wide Conditional Access policy applies'
+        $rec.Text | Should -Not -Match 'No Conditional Access policy scoped to this user was detected'
+        $rec.Text | Should -Match 'already provides Microsoft Entra ID P1'
+    }
+
+    It 'CLAIMED SURVIVOR (verify-agent HIGH): a standalone Entra ID P1 that 070 already books as redundant is NOT a survivor -- the CA netting stays, chained' {
+        # SPB + standalone AAD_PREMIUM: 070 (Priority 70, runs first) books the standalone at
+        # full cost as redundant-with-suite. Counting that same licence as the survivor would
+        # release this netting ON TOP of 070's claim -- OutputWriter sums both Tier-2 recs, and
+        # following both cards leaves the seat on Business Standard with NO Entra ID P1 while
+        # the tenant-wide CA policy still applies. The claimed licence is excluded from the
+        # survivor pool, so the CA leg nets and the delta clamps to zero exactly as pre-PR.
+        $s070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $ctx = New-B162Ctx -SkuList @('SPB', 'AAD_PREMIUM')
+        $ctx.CaPolicies = 'CA: Require MFA (all users)'
+        $res = @(Invoke-Scenarios -Scenarios @($s070, $script:b162s260) -Context $ctx -TenantContext (New-B162Tenant))
+        $dup = @($res | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })[0]
+        $dup | Should -Not -BeNullOrEmpty -Because '070 must genuinely claim the standalone for this direction to prove anything'
+        $dup.Savings | Should -BeGreaterThan 0
+        $dup.Metadata.FlaggedSkus | Should -Contain 'AAD_PREMIUM'
+        $rec = @($res | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -notmatch 'Defender Suite' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0 -Because 'the CA netting clamps the delta; releasing it on the strength of a licence 070 removes would double-book the row'
+        $rec.Text | Should -Not -Match 'already provides Microsoft Entra ID P1'
+    }
+
+    It 'CLAIMED SURVIVOR CONTROL: a Savings=0 prior claim on the standalone does NOT strip it from the survivor pool' {
+        # Get-PriorClaimedSkus is savings-aware by contract -- a zero card is a retain, not a
+        # claim, so the survivor release stands (mirror of the class rule everywhere else).
+        $stub = @{ Tag = 'DUPLICATE'; Category = 'Stub'; Tier = 2; Confidence = 'High'; Priority = 60; DependsOn = @(); Evaluate = {
+            param($ctx, $pr, $tenant)
+            $r = [Recommendation]::new(); $r.Tag = 'DUPLICATE'; $r.Text = 'stub'
+            $r.Savings = 0; $r.Confidence = 'Review'; $r.Tier = 2
+            $r.Metadata = @{ FlaggedSkus = [string[]]@('AAD_PREMIUM') }
+            return $r
+        } }
+        $ctx = New-B162Ctx -SkuList @('SPB', 'AAD_PREMIUM')
+        $ctx.CaPolicies = 'CA: Require MFA (all users)'
+        $res = @(Invoke-Scenarios -Scenarios @($stub, $script:b162s260) -Context $ctx -TenantContext (New-B162Tenant))
+        $rec = @($res | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -notmatch 'Defender Suite' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $script:b162Full -Because 'a zero prior is a retain -- the standalone genuinely survives and the release stands'
+    }
+
+    It 'RELEASE (MDO): an admin-DISABLED ATP_ENTERPRISE plan means the seat loses no MDO, so the MDO leg is not netted' {
+        # Conjunct (A): the intersection with the disabled-aware EffectiveSkuSet. The union
+        # read alone said "SPB bundles MDO" and netted a replacement for coverage this user
+        # never had.
+        $ctx = New-B162Ctx -SkuList @('SPB') -DisabledPlans @('ATP_ENTERPRISE')
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $rec = Get-B162Rec -Ctx $ctx -Tenant (New-B162Tenant -DisabledPlans @('ATP_ENTERPRISE'))
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $script:b162Full
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Text | Should -Not -Match 'netted out'
+    }
+
+    It 'RELEASE (MDO survivor): a co-held Office 365 E3 keeps MDO P1 after the Business Premium downgrade' {
+        $ctx = New-B162Ctx -SkuList @('SPB', 'ENTERPRISEPACK')
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $rec = Get-B162Rec -Ctx $ctx -Tenant (New-B162Tenant)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $script:b162Full
+        $rec.Text | Should -Not -Match 'netted out'
+        $rec.Text | Should -Match 'already provides Defender for Office 365'
+    }
+
+    It 'ASYMMETRY: the same Office 365 E3 co-hold does NOT release the CA leg (ENTERPRISEPACK carries no Entra ID P1)' {
+        # Per-token survivorship is why the helper takes a Token rather than answering
+        # "compliance" as one lump.
+        $ctx = New-B162Ctx -SkuList @('SPB', 'ENTERPRISEPACK')
+        $ctx.CaPolicies = 'CA: Require MFA (all users)'
+        $rec = Get-B162Rec -Ctx $ctx -Tenant (New-B162Tenant)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeLessThan $script:b162Full
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'Entra ID P1'
+    }
+
+    It 'PRECAUTION follows the same three variables: it fires on an unmeasured run with no survivor' {
+        $ctx = New-B162Ctx -SkuList @('SPB')
+        $rec = Get-B162Rec -Ctx $ctx -Tenant (New-B162Tenant -MdoChecked $false)
+        $rec | Should -Not -BeNullOrEmpty
+        $prem = Get-SkuMonthlyPrice 'SPB'; $std = Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM'; $mdo = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
+        $rec.Savings | Should -Be ([math]::Max([decimal]0, [math]::Round(($prem - $std - $mdo) * 12, 2)))
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'as a precaution'
+    }
+
+    It 'PRECAUTION released: an unmeasured run whose seat keeps MDO through a co-held Office 365 E3 nets nothing' {
+        $ctx = New-B162Ctx -SkuList @('SPB', 'ENTERPRISEPACK')
+        $rec = Get-B162Rec -Ctx $ctx -Tenant (New-B162Tenant -MdoChecked $false)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $script:b162Full
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Text | Should -Not -Match 'as a precaution'
+    }
+
+    It 'PRECAUTION released: an unmeasured run whose ATP_ENTERPRISE plan is admin-disabled nets nothing' {
+        $ctx = New-B162Ctx -SkuList @('SPB') -DisabledPlans @('ATP_ENTERPRISE')
+        $rec = Get-B162Rec -Ctx $ctx -Tenant (New-B162Tenant -DisabledPlans @('ATP_ENTERPRISE') -MdoChecked $false)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $script:b162Full
+        $rec.Text | Should -Not -Match 'as a precaution'
+    }
+
+    It 'SURVIVOR IS PER-SEAT: a second Business Premium seat on the same account survives the first' {
+        # The one-instance removal rule, exercised through the scenario rather than the helper.
+        $ctx = New-B162Ctx -SkuList @('SPB', 'SPB')
+        $ctx.CaPolicies = 'CA: Require MFA (all users)'
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $rec = Get-B162Rec -Ctx $ctx -Tenant (New-B162Tenant)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $script:b162Full
+        $rec.Text | Should -Not -Match 'netted out'
+    }
+}
+
+# ============================================================
+# Round-4 PR 3 -- BF-167: 080's GUARD-1 rescue nets from what the USER holds, not the row
+# ============================================================
+Describe 'BF-167 -- 080-FrontlinePipeline rescue netting reads the entitlement, not the catalogue row alone' {
+    # The rescue branch gated both compliance legs on the RAW suiteIncludes row while the
+    # standard F3/F1 path in the same file (080:612-618) had already been moved onto the
+    # disabled-aware EffectiveSkuSet. So an admin-disabled ATP_ENTERPRISE plan -- a routine
+    # tenant configuration -- still had its replacement netted out of the rescue delta, and no
+    # leg asked whether a co-held licence supplies the entitlement after the downgrade.
+    # Both directions of the fix UNDERSTATED the saving, up to EUR 97.68/yr/user.
+    BeforeAll {
+        $script:b167s080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+
+        # The GUARD-1 rescue shape: web/mobile-only, active archive, primary mailbox under the
+        # 45 GB gate. Tenant family left at the default so the rescue target is Office 365 E1.
+        function script:New-B167Ctx {
+            param([string[]]$SkuList = @('SPE_E3'), [string[]]$DisabledPlans = @())
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $SkuList
+            $ctx.HasAnyActivity = $true
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+            $ctx.HasArchiveMailbox = $true; $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            return (Set-CtxEffectiveFromRows -Ctx $ctx -DisabledPlans $DisabledPlans)
+        }
+
+        function script:New-B167Tenant {
+            param([string[]]$DisabledPlans = @(), [bool]$CaLoaded = $true)
+            $t = New-TestTenantContext
+            $t.CaDataLoaded = $CaLoaded
+            $t.UserDisabledPlansMap = @{}
+            if ($DisabledPlans.Count -gt 0) {
+                $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                foreach ($p in $DisabledPlans) { [void]$set.Add($p) }
+                $t.UserDisabledPlansMap['testuser@contoso.com'] = $set
+            }
+            return $t
+        }
+
+        function script:Get-B167Rescue {
+            param($Ctx, $Tenant)
+            $res = Invoke-Scenarios -Scenarios @($script:b167s080) -Context $Ctx -TenantContext $Tenant
+            return @($res | Where-Object { $_.Tag -in @('FRONTLINE_RESCUE', 'FRONTLINE_BLOCKED') })[0]
+        }
+    }
+
+    It 'NON-VACUITY: the prices and rows these cases lean on' {
+        $si = $script:minimalSkuData.SuiteIncludes
+        $si['SPE_E3'] | Should -Contain 'ATP_ENTERPRISE'
+        $si['SPE_E3'] | Should -Contain 'AAD_PREMIUM'
+        $si['ENTERPRISEPACK'] | Should -Not -Contain 'AAD_PREMIUM' -Because 'this is what makes the RC4 case safe by construction'
+        $si['EMS'] | Should -Contain 'AAD_PREMIUM'
+        (Get-SkuMonthlyPrice 'AAD_PREMIUM') | Should -BeGreaterThan 0
+        (Get-SkuMonthlyPrice 'ATP_ENTERPRISE') | Should -BeGreaterThan 0
+    }
+
+    It 'CONTAINMENT CONTROL: a plain E3 seat in CA and MDO scope with no survivors still nets BOTH legs' {
+        $ctx = New-B167Ctx
+        $ctx.CaPolicies = 'CA: Require MFA (all users)'
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $rec = Get-B167Rescue -Ctx $ctx -Tenant (New-B167Tenant)
+        $rec.Tag | Should -Be 'FRONTLINE_RESCUE'
+        $ca = Get-SkuMonthlyPrice 'AAD_PREMIUM'; $mdo = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
+        $expected = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK') - $ca - $mdo) * 12, 2)
+        $rec.Savings | Should -Be $expected
+        $rec.Text | Should -Match 'compliance add-ons'
+    }
+
+    It 'RC4 PRESERVATION: an Office 365 E3 + EMS seat in CA scope still nets NO Entra ID P1 (its own row never carried it)' {
+        # The intersection can only turn true -> false, so RC4 is preserved by construction:
+        # ENTERPRISEPACK's row has no AAD_PREMIUM, so the first conjunct was already false and
+        # the EMS-supplied token in EffectiveSkuSet cannot pull it back in. Pinned because the
+        # ORIGINAL bug in this branch (PR #37 era) was exactly this over-net.
+        $ctx = New-B167Ctx -SkuList @('ENTERPRISEPACK', 'EMS')
+        $ctx.CaPolicies = 'CA: Require MFA (all users)'
+        $ctx.EffectiveSkuSet.Contains('AAD_PREMIUM') | Should -BeTrue -Because 'EMS puts the token in the union -- the whole point of gating on the source row first'
+        $rec = Get-B167Rescue -Ctx $ctx -Tenant (New-B167Tenant)
+        $rec.Tag | Should -Be 'FRONTLINE_RESCUE'
+        $expected = [math]::Round(((Get-SkuMonthlyPrice 'ENTERPRISEPACK') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2)
+        $rec.Savings | Should -Be $expected
+        $rec.Text | Should -Not -Match 'compliance add-ons'
+    }
+
+    It 'RELEASE (disabled plan): an admin-DISABLED ATP_ENTERPRISE means the seat loses no MDO, so the rescue delta is not netted' {
+        $ctx = New-B167Ctx -DisabledPlans @('ATP_ENTERPRISE')
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $rec = Get-B167Rescue -Ctx $ctx -Tenant (New-B167Tenant -DisabledPlans @('ATP_ENTERPRISE'))
+        $rec.Tag | Should -Be 'FRONTLINE_RESCUE'
+        $expected = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2)
+        $rec.Savings | Should -Be $expected
+        $rec.Text | Should -Not -Match 'compliance add-ons'
+    }
+
+    It 'RELEASE (CA survivor): a co-held EMS keeps Entra ID P1 after the E3 -> E1 rescue, so the CA leg is not netted' {
+        $ctx = New-B167Ctx -SkuList @('SPE_E3', 'EMS')
+        $ctx.CaPolicies = 'CA: Require MFA (all users)'
+        $rec = Get-B167Rescue -Ctx $ctx -Tenant (New-B167Tenant)
+        $rec.Tag | Should -Be 'FRONTLINE_RESCUE'
+        $expected = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2)
+        $rec.Savings | Should -Be $expected
+        $rec.Text | Should -Not -Match 'compliance add-ons'
+    }
+
+    It 'RELEASE (MDO survivor): a co-held standalone MDO P1 keeps the protection after the rescue' {
+        $ctx = New-B167Ctx -SkuList @('SPE_E3', 'ATP_ENTERPRISE')
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $rec = Get-B167Rescue -Ctx $ctx -Tenant (New-B167Tenant)
+        $rec.Tag | Should -Be 'FRONTLINE_RESCUE'
+        $expected = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2)
+        $rec.Savings | Should -Be $expected
+        $rec.Text | Should -Not -Match 'compliance add-ons'
+    }
+
+    It 'CLAIMED SURVIVOR (verify-agent HIGH): the same standalone MDO P1 booked by 070 as redundant is NOT a survivor -- the netting stays, chained' {
+        # SPE_E3 + ATP_ENTERPRISE: 070 (Priority 70, runs first) books the standalone at full
+        # cost as redundant-with-suite. Releasing the rescue netting on the strength of that
+        # very licence surviving would sum both claims on one row -- so a prior-claimed SKU is
+        # excluded from the survivor pool and the netting stays, exactly as pre-PR.
+        $s070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $ctx = New-B167Ctx -SkuList @('SPE_E3', 'ATP_ENTERPRISE')
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $res = @(Invoke-Scenarios -Scenarios @($s070, $script:b167s080) -Context $ctx -TenantContext (New-B167Tenant))
+        $dup = @($res | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })[0]
+        $dup | Should -Not -BeNullOrEmpty -Because '070 must genuinely claim the standalone for this direction to prove anything'
+        $dup.Savings | Should -BeGreaterThan 0
+        $dup.Metadata.FlaggedSkus | Should -Contain 'ATP_ENTERPRISE'
+        $rec = @($res | Where-Object { $_.Tag -in @('FRONTLINE_RESCUE', 'FRONTLINE_BLOCKED') })[0]
+        $rec.Tag | Should -Be 'FRONTLINE_RESCUE'
+        $netted = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK') - (Get-SkuMonthlyPrice 'ATP_ENTERPRISE')) * 12, 2)
+        $rec.Savings | Should -Be $netted -Because 'the MDO netting must stay while 070 books the standalone for removal'
+    }
+
+    It 'SCOPE PIN: $rescueBundleKnown stays ROW-ONLY -- disabling every bundled plan does not make the bundle unknowable' {
+        # It answers "is the bundle detail KNOWABLE from the catalogue", not "does the user
+        # hold it". Intersecting it would route a perfectly ordinary seat into the
+        # no-bundle-detail BLOCKED arm and delete a real savings figure.
+        $ctx = New-B167Ctx -DisabledPlans @('ATP_ENTERPRISE', 'AAD_PREMIUM')
+        $rec = Get-B167Rescue -Ctx $ctx -Tenant (New-B167Tenant -DisabledPlans @('ATP_ENTERPRISE', 'AAD_PREMIUM'))
+        $rec.Tag | Should -Be 'FRONTLINE_RESCUE'
+        $rec.Text | Should -Not -Match 'holds no bundle detail for this licence edition'
+        $rec.Savings | Should -BeGreaterThan 0
+    }
+
+    It 'SCOPE PIN: $caUnknownNote080 stays ROW-ONLY -- a disabled plan does not un-ask the CA question' {
+        # The note exists because a failed Entra fetch empties ctx.CaPolicies for EVERY user,
+        # so the CA leg silently skips. Gating it on the entitlement would hide the failure on
+        # exactly the seats whose CA dependency could not be checked.
+        $ctx = New-B167Ctx -DisabledPlans @('AAD_PREMIUM')
+        $rec = Get-B167Rescue -Ctx $ctx -Tenant (New-B167Tenant -DisabledPlans @('AAD_PREMIUM') -CaLoaded $false)
+        $rec.Text | Should -Match 'Conditional Access policies could not be collected this run'
+    }
+}
+
+# ============================================================
+# Round-4 PR 3 -- BF-166: 010's generic disabled card hedges an unevaluated MDO scope
+# ============================================================
+Describe 'BF-166 -- 010 DISABLED_ACCOUNT hedges when MDO policy scope was never evaluated' {
+    # The sibling DISABLED_SHARED_MAILBOX branch got this hedge in BF-148; the generic
+    # "standard disabled account with paid license" fall-through -- the Tier-1, full-AnnualCost
+    # card every ordinary disabled+licensed account receives, and the ONLY card that population
+    # gets (110 skips them at :20) -- never did. Its MDO clause is a POSITIVE-only read of
+    # ctx.MdoCoverageNonBuiltIn, which reads false for every user in the tenant when the policy
+    # collection failed, so the card advised a full-cost removal with nothing on it to say the
+    # coverage check never ran.
+    BeforeAll {
+        $script:bf166s010 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $script:bf166Sentence = ' Note: MDO policy scope was not evaluated - verify this mailbox is not covered by Defender policies before removing license.'
+
+        # Disabled, licensed, paid, NOT a shared mailbox / room -- the generic fall-through.
+        # MailboxType is set so Test-ExoDataVerified's per-user depth check is satisfied and
+        # the branch is actually reached.
+        function script:New-Bf166Ctx {
+            param([string]$MailboxType = 'UserMailbox', [string]$MailboxLocation = 'Cloud')
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsLicensed = $true
+            $ctx.IsLitigationHold = $false
+            $ctx.MailboxType = $MailboxType
+            $ctx.MailboxLocation = $MailboxLocation
+            $ctx.MailboxSizeMB = 2000
+            $ctx.ArchiveStatus = 'None'
+            return $ctx
+        }
+
+        function script:Get-Bf166Rec {
+            param($Ctx, $Tenant)
+            @(@(Invoke-Scenarios -Scenarios @($script:bf166s010) -Context $Ctx -TenantContext $Tenant) |
+                Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' })[0]
+        }
+    }
+
+    It 'appends 020s verbatim hedge when MdoCoverageChecked is false, leaving money, tier and confidence untouched' {
+        $checkedRec = Get-Bf166Rec -Ctx (New-Bf166Ctx) -Tenant (New-TestTenantContext)
+        $checkedRec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the fixture must reach the generic disabled branch'
+
+        $tenant = New-TestTenantContext; $tenant.MdoCoverageChecked = $false
+        $rec = Get-Bf166Rec -Ctx (New-Bf166Ctx) -Tenant $tenant
+        $rec.Text | Should -Match ([regex]::Escape($script:bf166Sentence))
+        # HEDGE IN TEXT, KEEP THE MONEY -- and zeroing would be doubly wrong here: this rec is
+        # Tier 1, where OutputWriter's D5 rule restores the full AnnualCost anyway.
+        $rec.Savings    | Should -Be $checkedRec.Savings
+        $rec.Savings    | Should -BeGreaterThan 0 -Because 'non-vacuity: there must be a figure for the pin to protect'
+        $rec.Tier       | Should -Be 1
+        $rec.Confidence | Should -Be 'High'
+    }
+
+    It 'places the hedge BEFORE the data-backup callout, which both dashboards eject last' {
+        $tenant = New-TestTenantContext; $tenant.MdoCoverageChecked = $false
+        $rec = Get-Bf166Rec -Ctx (New-Bf166Ctx) -Tenant $tenant
+        $hedgeAt  = $rec.Text.IndexOf('MDO policy scope was not evaluated')
+        $backupAt = $rec.Text.IndexOf('IMPORTANT')
+        $hedgeAt  | Should -BeGreaterThan 0
+        $backupAt | Should -BeGreaterThan 0 -Because 'non-vacuity: the data-backup callout must really be on this card'
+        $hedgeAt  | Should -BeLessThan $backupAt
+    }
+
+    It 'GATE PIN: an account with NO mailbox record still hedges -- the gate is the mailbox LOCATION, never MailboxType' {
+        # MailboxType is EXO-sourced and empty for every user on a -SkipEXO run, i.e. exactly
+        # when MdoCoverageChecked is false, so a MailboxType gate would be dead on this hedge's
+        # own population. MailboxLocation 'Unknown' is the honest "we did not establish it"
+        # state (a failed recipient sweep) and must keep the question open.
+        $ctx = New-Bf166Ctx -MailboxType '' -MailboxLocation 'Unknown'
+        $ctx.SkuList = @('AAD_PREMIUM')   # no mailbox evidence, so the per-user EXO depth check still passes
+        $tenant = New-TestTenantContext; $tenant.MdoCoverageChecked = $false
+        $rec = Get-Bf166Rec -Ctx $ctx -Tenant $tenant
+        $rec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: this fixture must still reach the generic branch'
+        $rec.Text | Should -Match ([regex]::Escape($script:bf166Sentence))
+    }
+
+    It 'DETERMINED-ABSENT: an account Exchange Online holds no mailbox for gets no hedge (there is no mailbox to verify)' {
+        $ctx = New-Bf166Ctx -MailboxType 'MailUser' -MailboxLocation 'OnPremises'
+        $tenant = New-TestTenantContext; $tenant.MdoCoverageChecked = $false
+        $rec = Get-Bf166Rec -Ctx $ctx -Tenant $tenant
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'There is no Exchange Online mailbox for this account'
+        $rec.Text | Should -Not -Match 'MDO policy scope was not evaluated' -Because 'the sentence says "this mailbox", and there is none -- the same determination that drops the litigation-hold line'
+    }
+
+    It '-SkipEXO POPULATION (Fable review MEDIUM): the EXO-unverified early return carries the same hedge -- the generic branch is unreachable there' {
+        # On -SkipEXO every cloud-mailbox disabled account takes the DISABLED_ACCOUNT_REVIEW
+        # early return and never reaches the generic fall-through, so without this the hedge
+        # rendered for ZERO users on exactly the population the tracker named as HIGH-reach.
+        $ctx = New-Bf166Ctx -MailboxType '' -MailboxLocation 'Cloud'
+        $tenant = New-TestTenantContext; $tenant.ExoConnected = $false; $tenant.MdoCoverageChecked = $false
+        $res = @(Invoke-Scenarios -Scenarios @($script:bf166s010) -Context $ctx -TenantContext $tenant)
+        $rec = @($res | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT_REVIEW' })[0]
+        $rec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the EXO-unverified early return must fire on this shape'
+        $rec.Text | Should -Match ([regex]::Escape($script:bf166Sentence))
+        $rec.Text | Should -Match 'litigation hold status could not be checked'
+
+        # Checked-run control on the same early return: no hedge.
+        $ctrlTenant = New-TestTenantContext; $ctrlTenant.ExoConnected = $false
+        $ctrl = @(@(Invoke-Scenarios -Scenarios @($script:bf166s010) -Context (New-Bf166Ctx -MailboxType '' -MailboxLocation 'Cloud') -TenantContext $ctrlTenant) |
+            Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT_REVIEW' })[0]
+        $ctrl | Should -Not -BeNullOrEmpty
+        $ctrl.Text | Should -Not -Match 'MDO policy scope was not evaluated'
+    }
+
+    It 'CONTROL: a checked run and an absent key are byte-identical and carry no hedge' {
+        $checkedRec = Get-Bf166Rec -Ctx (New-Bf166Ctx) -Tenant (New-TestTenantContext)
+        $checkedRec.Text | Should -Not -Match 'MDO policy scope was not evaluated'
+
+        $absentTenant = New-TestTenantContext
+        $absentTenant.Remove('MdoCoverageChecked')
+        $absentTenant.ContainsKey('MdoCoverageChecked') | Should -BeFalse -Because 'non-vacuity: the key must really be gone'
+        $absentRec = Get-Bf166Rec -Ctx (New-Bf166Ctx) -Tenant $absentTenant
+        $absentRec.Text | Should -BeExactly $checkedRec.Text
+        $absentRec.Savings | Should -Be $checkedRec.Savings
+    }
+
+    It 'DRIFT PIN: all three copies of the unevaluated-MDO sentence are byte-identical' {
+        # Third hand-copy of one literal (020:196, 010's shared-mailbox branch, and now 010's
+        # generic branch). A source-scan pin is chosen over extracting a Helpers function
+        # deliberately: the sentence is a leaf string with no logic attached, the pin costs one
+        # test, and an extraction would touch two shipped cards for no behavioural gain. If a
+        # FOURTH copy ever appears, extract instead.
+        $files = @(
+            (Join-Path $script:scenarioDir '010-DisabledAccount.ps1'),
+            (Join-Path $script:scenarioDir '020-SharedMailbox.ps1')
+        )
+        $needle = 'Note: MDO policy scope was not evaluated - verify this mailbox is not covered by Defender policies before removing license.'
+        $counts = @{}
+        foreach ($f in $files) {
+            Test-Path $f | Should -BeTrue -Because 'non-vacuity: the scan must really read the scenario sources'
+            $src = Get-Content -Raw $f
+            $counts[[IO.Path]::GetFileName($f)] = ([regex]::Matches($src, [regex]::Escape($needle))).Count
+        }
+        $counts['010-DisabledAccount.ps1'] | Should -Be 3 -Because 'the EXO-unverified early return, the shared-mailbox fall-through and the generic disabled card all carry it (the first covers the -SkipEXO population, which never reaches the other two)'
+        $counts['020-SharedMailbox.ps1']   | Should -Be 1
     }
 }

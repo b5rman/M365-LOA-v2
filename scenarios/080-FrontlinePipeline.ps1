@@ -307,6 +307,13 @@
                 # catalogue reaches this state. It is a structural guard for the spelling that has
                 # not shipped yet, and it is pinned by a synthetic-catalogue test because the real
                 # one cannot reach it.
+                #
+                # BF-167 SCOPE PIN: this stays ROW-ONLY and must NOT be intersected with
+                # EffectiveSkuSet like the two netting legs below. It answers "is the bundle
+                # detail KNOWABLE from the catalogue", not "does this user hold it" -- an
+                # admin-disabled plan is a perfectly known bundle. Intersecting it would route
+                # an ordinary seat into the no-bundle-detail BLOCKED arm (:360/:382) and delete
+                # a real savings figure. Pinned by test.
                 $rescueBundleKnown = [bool]($rescueSuiteMap -and
                                             ($rescueSuiteMap.ContainsKey($userPremiumSku) -or $rescueSuiteMap.ContainsKey($rescueFamily)))
                 # BF-102 (a), MDO half: ctx.MdoCoverageNonBuiltIn is EXO-sourced and reads false
@@ -319,8 +326,54 @@
                 # do not route the card to Savings 0. Default $true keeps every existing run and
                 # fixture byte-identical (020:195's back-compat gate).
                 $mdoChecked080 = if ($tenant -and $tenant.ContainsKey('MdoCoverageChecked')) { [bool]$tenant.MdoCoverageChecked } else { $true }
-                $rescueBundlesMdo = [bool]($rescueSuiteIncludes -contains 'ATP_ENTERPRISE')
-                $rescueCaInScope  = [bool]($ctx.CaPolicies -and $ctx.CaPolicies -ne '' -and ($rescueSuiteIncludes -contains 'AAD_PREMIUM'))
+                # BF-167: both legs used to stop at the RAW catalogue row, while the standard
+                # F3/F1 path further down this same file (:612-618) had already moved onto the
+                # disabled-aware EffectiveSkuSet. Two independent facts are needed, and both
+                # legs now read the same three variables so they cannot disagree:
+                #   $addX = $inXScope -and $rescueSrcBundlesX -and -not $rescueSurvivesX
+                # (A) the SOURCE grants it TODAY -- the row AND, where the held spelling has
+                #     its OWN suiteIncludes row, the disabled-aware EffectiveSkuSet: an
+                #     admin-disabled service plan grants this user nothing and its replacement
+                #     is not owed (050's BF-120 rule). The EffectiveSkuSet conjunct applies
+                #     ONLY when the held row exists (Fable round-4 PR 3 review HIGH): for a
+                #     ROWLESS spelling $rescueSuiteIncludes resolves via the canonical family
+                #     but EffectiveSkuSet holds just the partnumber, so a bare intersection
+                #     would read "grants nothing" and skip a netting that is genuinely owed --
+                #     the BF-102/BF-119 EUR 97.68/yr overstatement this branch's canonical
+                #     fallback exists to close. RC4 stays safe either way: ENTERPRISEPACK's
+                #     row carries no AAD_PREMIUM, so the row conjunct is already false and the
+                #     EMS-supplied token in the union can never pull it back in.
+                # (B) nothing ELSE the user holds still supplies it after the downgrade --
+                #     Helpers' Test-ComplianceTokenSurvives, which fails CLOSED to "no
+                #     survivor" (keep netting, understate) so an unknown co-held SKU can never
+                #     invent a saving. This is RC4's own concern generalised: RC4 closed the
+                #     ENTERPRISEPACK+EMS case through the row, but an SPE_E3+EMS seat -- whose
+                #     row DOES carry AAD_PREMIUM -- kept its Entra ID P1 through EMS and was
+                #     netted anyway.
+                $disabledPlans080 = if ($tenant -and $tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap -and
+                                        $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
+                $rescueHeldRow080 = [bool]($rescueSuiteMap -and $rescueSuiteMap.ContainsKey($userPremiumSku))
+                $rescueSrcBundlesMdo = [bool](($rescueSuiteIncludes -contains 'ATP_ENTERPRISE') -and
+                                              ((-not $rescueHeldRow080) -or
+                                               ($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('ATP_ENTERPRISE'))))
+                $rescueSrcBundlesCa  = [bool](($rescueSuiteIncludes -contains 'AAD_PREMIUM') -and
+                                              ((-not $rescueHeldRow080) -or
+                                               ($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('AAD_PREMIUM'))))
+                # A licence a prior card already books for REMOVAL cannot be a survivor
+                # (round-4 PR 3 verify-agent HIGH): on an SPE_E3+EMS seat 070 books the EMS as
+                # redundant-with-suite -- counting it as the survivor would release this netting
+                # on top of 070's claim (the OutputWriter row sums both). ASSIGN then filter --
+                # piping Get-PriorClaimedSkus nests the leading-comma array (PR #165 contract).
+                # PRECISION NOTE: the claimed set is savings-aware but STAMP-wide -- a downgrade
+                # producer's stamp (whose target may retain the token) also lands here. That can
+                # only flip survives true->false, i.e. keep a netting (understate) -- money-safe,
+                # never a release on unowed grounds.
+                $claimedSkus080 = Get-PriorClaimedSkus -PriorResults $priorResults
+                $survivorPool080 = @($ctx.SkuList | Where-Object { $_ -notin $claimedSkus080 })
+                $rescueSurvivesMdo = Test-ComplianceTokenSurvives -SkuList $survivorPool080 -RemovedSku $userPremiumSku -Token 'ATP_ENTERPRISE' -SkuData $tenant.SkuData -DisabledPlans $disabledPlans080
+                $rescueSurvivesCa  = Test-ComplianceTokenSurvives -SkuList $survivorPool080 -RemovedSku $userPremiumSku -Token 'AAD_PREMIUM'   -SkuData $tenant.SkuData -DisabledPlans $disabledPlans080
+                $rescueBundlesMdo = [bool]($rescueSrcBundlesMdo -and -not $rescueSurvivesMdo)
+                $rescueCaInScope  = [bool]($ctx.CaPolicies -and $ctx.CaPolicies -ne '' -and $rescueSrcBundlesCa -and -not $rescueSurvivesCa)
                 $rescueMdoInScope = [bool]($rescueBundlesMdo -and ($ctx.MdoCoverageNonBuiltIn -or -not $mdoChecked080))
                 $rescueNetting = Get-ComplianceNettingAddon -AddCaLeg $rescueCaInScope -AddMdoLeg $rescueMdoInScope
                 [decimal]$compAddon = $rescueNetting.MonthlyAddon
@@ -340,6 +393,11 @@
                 # Deliberately OUTSIDE the $compAddon guard: the whole point is that the netting
                 # did not happen. Capitalised, like every sibling: both dashboards split prose
                 # into bullets on (?<=[.!?])\s+(?=[A-Z0-9]).
+                # BF-167 SCOPE PIN: the row read below stays ROW-ONLY for the same reason
+                # $rescueBundleKnown does -- this is a HEDGE, not money. A disabled service plan
+                # (or a co-held survivor) does not make the CA question un-askable; gating the
+                # note on the entitlement would hide the fetch failure on exactly the seats
+                # whose CA dependency could not be checked. Pinned by test.
                 $caLoaded080 = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
                 $caUnknownNote080 = if (($rescueSuiteIncludes -contains 'AAD_PREMIUM') -and -not $caLoaded080) {
                     " Conditional Access policies could not be collected this run, so CA dependency could not be checked."

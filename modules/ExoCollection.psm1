@@ -232,6 +232,19 @@ function Get-ExoData {
         return ,$included
     }
 
+    # FU-01 residual. The four per-rule inner catches below set their stage flag and WARN to
+    # the log, but nothing reached $SkippedWarnings -- so on a per-rule-only failure the
+    # end-of-run rollup, which is what the consultant actually reads back, said nothing at all
+    # (the INCOMPLETE block itself only wrote to the console and the log). They must NOT append
+    # directly: they sit inside a loop over every rule, so one systematically-failing property
+    # read would flood the rollup with a line per rule -- the original author's reason for
+    # leaving them flag-only. Instead each stage is recorded AT MOST ONCE here, and a SINGLE
+    # entry is emitted from the INCOMPLETE block below for the stages that have no outer-catch
+    # entry already (the outer entry names the cmdlet exception, which is the more specific
+    # message; duplicating it adds noise, not information).
+    $mdoInnerFailedStages = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $mdoOuterFailedStages = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+
     # ── 1) Built-in protection ──
     $mdoBuiltInLoaded = $true
     try {
@@ -294,11 +307,14 @@ function Get-ExoData {
                 # exactly this rule. So the stage is not "checked" either -- fail-safe direction,
                 # consumers hedge / net precautionarily rather than booking savings.
                 $mdoPresetLoaded = $false
+                # Recorded once per STAGE (HashSet), never once per rule -- see the note above.
+                [void]$mdoInnerFailedStages.Add('Preset Security Policies')
                 Write-Log "MDO Preset rule evaluation failed: $($_.Exception.Message)" -Level WARN
             }
         }
     } catch {
         $mdoPresetLoaded = $false
+        [void]$mdoOuterFailedStages.Add('Preset Security Policies')
         Write-Log "MDO Preset Security Policy evaluation failed" -Level ERROR -ErrorRecord $_
         if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("MDO Preset Security Policies - $($_.Exception.Message)") }
     }
@@ -320,11 +336,13 @@ function Get-ExoData {
             } catch {
                 # Under-evaluated stage -- see the Preset stage's rationale above.
                 $mdoSafeLinksLoaded = $false
+                [void]$mdoInnerFailedStages.Add('Safe Links')
                 Write-Log "MDO Safe Links rule evaluation failed: $($_.Exception.Message)" -Level WARN
             }
         }
     } catch {
         $mdoSafeLinksLoaded = $false
+        [void]$mdoOuterFailedStages.Add('Safe Links')
         Write-Log "MDO Safe Links evaluation failed" -Level ERROR -ErrorRecord $_
         if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("MDO Safe Links rules - $($_.Exception.Message)") }
     }
@@ -346,11 +364,13 @@ function Get-ExoData {
             } catch {
                 # Under-evaluated stage -- see the Preset stage's rationale above.
                 $mdoSafeAttachLoaded = $false
+                [void]$mdoInnerFailedStages.Add('Safe Attachments')
                 Write-Log "MDO Safe Attachments rule evaluation failed: $($_.Exception.Message)" -Level WARN
             }
         }
     } catch {
         $mdoSafeAttachLoaded = $false
+        [void]$mdoOuterFailedStages.Add('Safe Attachments')
         Write-Log "MDO Safe Attachments evaluation failed" -Level ERROR -ErrorRecord $_
         if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("MDO Safe Attachments rules - $($_.Exception.Message)") }
     }
@@ -372,11 +392,13 @@ function Get-ExoData {
             } catch {
                 # Under-evaluated stage -- see the Preset stage's rationale above.
                 $mdoAntiPhishLoaded = $false
+                [void]$mdoInnerFailedStages.Add('Anti-Phishing')
                 Write-Log "MDO Anti-Phishing rule evaluation failed: $($_.Exception.Message)" -Level WARN
             }
         }
     } catch {
         $mdoAntiPhishLoaded = $false
+        [void]$mdoOuterFailedStages.Add('Anti-Phishing')
         Write-Log "MDO Anti-Phishing evaluation failed" -Level ERROR -ErrorRecord $_
         if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("MDO Anti-Phishing rules - $($_.Exception.Message)") }
     }
@@ -414,6 +436,18 @@ function Get-ExoData {
         $mdoIncompleteMsg = "MDO coverage INCOMPLETE (failed: $($mdoFailedStages -join ', ')) -- MDO policy scope treated as unmeasured for this run."
         Write-Host "  $mdoIncompleteMsg" -ForegroundColor Yellow
         Write-Log $mdoIncompleteMsg -Level WARN
+        # FU-01 residual: ONE rollup entry for the stages whose failure was per-rule only. A
+        # stage that also failed at its outer catch already contributed a more specific entry
+        # naming the cmdlet exception, so it is excluded rather than reported twice. Reusing
+        # $mdoIncompleteMsg keeps the rollup line identical to the console/log one, which
+        # already names every failed stage. `$null -ne` guard, never bare truthiness: an empty
+        # [List[string]] coerces to $false (PR #56, swept by SkippedWarningsGuard.Tests.ps1).
+        $mdoInnerOnlyStages = @($mdoFailedStages | Where-Object {
+            $mdoInnerFailedStages.Contains($_) -and -not $mdoOuterFailedStages.Contains($_)
+        })
+        if ($mdoInnerOnlyStages.Count -gt 0 -and $null -ne $SkippedWarnings) {
+            [void]$SkippedWarnings.Add($mdoIncompleteMsg)
+        }
     }
 
     return @{

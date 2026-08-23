@@ -5376,6 +5376,127 @@ Describe 'Get-CpcPrereqSurvivors (do the REMAINING SKUs still supply the Cloud P
     }
 }
 
+Describe 'Test-ComplianceTokenSurvives (does another held licence still supply the token after the swap?)' {
+    # BF-162 / BF-167 conjunct (B). The compliance netting asks "what does this user LOSE by
+    # the downgrade" -- which needs BOTH "the source grants it today" (conjunct A, each
+    # scenario's own EffectiveSkuSet-intersected row read) and "no OTHER held licence still
+    # supplies it afterwards". No scenario asked the second question before this helper; 260
+    # therefore netted Entra ID P1 out of a Business Premium seat that draws it from a
+    # co-held EMS as well, clamping the whole EUR 76.32/yr card to zero.
+    #
+    # FAIL DIRECTION IS THE OPPOSITE OF Get-CpcPrereqSurvivors' and deliberately so: there a
+    # survivor UNBLOCKS a downgrade, here a survivor RELEASES a netting and RAISES the quoted
+    # saving. Both obey the same rule -- "unknown" must never be the value that lets a saving
+    # through -- which lands this one on fail-CLOSED $false ("no survivor" -> keep netting ->
+    # understate).
+    BeforeAll {
+        Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
+        $script:ctsSkuData = & (Get-Module Helpers) { $script:SkuData }
+    }
+
+    It 'A co-held EMS survives an SPB removal and still supplies Entra ID P1' {
+        Test-ComplianceTokenSurvives -SkuList @('SPB', 'EMS') -RemovedSku 'SPB' -Token 'AAD_PREMIUM' -SkuData $script:ctsSkuData |
+            Should -BeTrue -Because 'EMS carries AAD_PREMIUM in its own suiteIncludes row and is untouched by the Business Premium downgrade'
+    }
+
+    It 'A co-held ENTERPRISEPACK survives an SPB removal for MDO but NOT for Entra ID P1' {
+        # The asymmetry is a real catalogue fact and is what makes per-token survivorship
+        # necessary: Office 365 E3 carries ATP_ENTERPRISE and no AAD_PREMIUM.
+        Test-ComplianceTokenSurvives -SkuList @('SPB', 'ENTERPRISEPACK') -RemovedSku 'SPB' -Token 'ATP_ENTERPRISE' -SkuData $script:ctsSkuData |
+            Should -BeTrue
+        Test-ComplianceTokenSurvives -SkuList @('SPB', 'ENTERPRISEPACK') -RemovedSku 'SPB' -Token 'AAD_PREMIUM' -SkuData $script:ctsSkuData |
+            Should -BeFalse
+    }
+
+    It 'The standalone partnumber counts directly, with no suiteIncludes row involved' {
+        Test-ComplianceTokenSurvives -SkuList @('SPB', 'AAD_PREMIUM') -RemovedSku 'SPB' -Token 'AAD_PREMIUM' -SkuData $script:ctsSkuData |
+            Should -BeTrue
+    }
+
+    It 'REMOVED-SKU PIN: the SKU under assessment never counts as its own survivor' {
+        # SPB's own row carries both tokens, so without the removal every caller would read
+        # "a survivor exists" for every Business Premium holder and the netting would vanish
+        # tenant-wide -- an OVERSTATEMENT, the direction that actually costs the customer.
+        Test-ComplianceTokenSurvives -SkuList @('SPB') -RemovedSku 'SPB' -Token 'AAD_PREMIUM' -SkuData $script:ctsSkuData |
+            Should -BeFalse
+        Test-ComplianceTokenSurvives -SkuList @('SPB') -RemovedSku 'SPB' -Token 'ATP_ENTERPRISE' -SkuData $script:ctsSkuData |
+            Should -BeFalse
+    }
+
+    It 'Removes exactly ONE occurrence -- a second seat of the same partnumber genuinely survives' {
+        Test-ComplianceTokenSurvives -SkuList @('SPB', 'SPB') -RemovedSku 'SPB' -Token 'AAD_PREMIUM' -SkuData $script:ctsSkuData |
+            Should -BeTrue
+    }
+
+    It 'FAIL-CLOSED PIN: an unknown co-held SKU is not a survivor' {
+        Test-ComplianceTokenSurvives -SkuList @('SPB', 'TOTALLY_UNKNOWN_SKU_XYZ') -RemovedSku 'SPB' -Token 'AAD_PREMIUM' -SkuData $script:ctsSkuData |
+            Should -BeFalse -Because 'no catalogue data must never read as "it supplies the token": that would release a netting and OVERSTATE the saving'
+        # A missing catalogue altogether is the same answer, not an exception.
+        Test-ComplianceTokenSurvives -SkuList @('SPB', 'EMS') -RemovedSku 'SPB' -Token 'AAD_PREMIUM' -SkuData $null |
+            Should -BeFalse
+        Test-ComplianceTokenSurvives -SkuList @('SPB', 'EMS') -RemovedSku 'SPB' -Token '' -SkuData $script:ctsSkuData |
+            Should -BeFalse
+    }
+
+    It 'An admin-DISABLED plan on the surviving licence is not a survivor' {
+        # UserDisabledPlansMap is a FLAT per-user set with no per-SKU attribution (070:168), so
+        # a disabled token means "as far as this audit can tell the user has this capability
+        # from no held licence" -- and the conservative read is the one that keeps the netting.
+        # Deliberately stricter than UserContext's EffectiveSkuSet expansion, which filters only
+        # the expanded plans and always seeds the partnumber itself.
+        Test-ComplianceTokenSurvives -SkuList @('SPB', 'EMS') -RemovedSku 'SPB' -Token 'AAD_PREMIUM' -SkuData $script:ctsSkuData -DisabledPlans @('AAD_PREMIUM') |
+            Should -BeFalse
+        # ... and an unrelated disabled plan changes nothing.
+        Test-ComplianceTokenSurvives -SkuList @('SPB', 'EMS') -RemovedSku 'SPB' -Token 'AAD_PREMIUM' -SkuData $script:ctsSkuData -DisabledPlans @('INTUNE_A') |
+            Should -BeTrue
+        # The standalone-partnumber path obeys the same filter.
+        Test-ComplianceTokenSurvives -SkuList @('SPB', 'AAD_PREMIUM') -RemovedSku 'SPB' -Token 'AAD_PREMIUM' -SkuData $script:ctsSkuData -DisabledPlans @('AAD_PREMIUM') |
+            Should -BeFalse
+    }
+
+    It 'A rowless co-held spelling falls back to its canonical family row (held-first, PR #153 rule d)' {
+        # Counterfactual catalogue: drop EMS's own row so only the alias hop can answer. The
+        # real catalogue gives EMS a row, so this shape cannot be reached with it.
+        $si = @{}
+        foreach ($k in $script:ctsSkuData.SuiteIncludes.Keys) { if ($k -ne 'EMS') { $si[$k] = $script:ctsSkuData.SuiteIncludes[$k] } }
+        $clone = @{}
+        foreach ($k in $script:ctsSkuData.Keys) { $clone[$k] = $script:ctsSkuData[$k] }
+        $clone['SuiteIncludes'] = $si
+        $clone['PlanCapabilityAliases'] = @{ 'EMS_SOME_FUTURE_EEA_SPELLING' = 'EMS' }
+        # Non-vacuity: with EMS's row gone the direct read genuinely cannot answer.
+        $si.ContainsKey('EMS') | Should -BeFalse
+        Test-ComplianceTokenSurvives -SkuList @('SPB', 'EMS_SOME_FUTURE_EEA_SPELLING') -RemovedSku 'SPB' -Token 'AAD_PREMIUM' -SkuData $clone |
+            Should -BeFalse -Because 'the canonical target row was dropped too, so nothing is knowable'
+        # Restore EMS's row: the alias hop now resolves the rowless spelling to it.
+        $si['EMS'] = $script:ctsSkuData.SuiteIncludes['EMS']
+        Test-ComplianceTokenSurvives -SkuList @('SPB', 'EMS_SOME_FUTURE_EEA_SPELLING') -RemovedSku 'SPB' -Token 'AAD_PREMIUM' -SkuData $clone |
+            Should -BeTrue
+    }
+
+    It 'A null, empty or blank SkuList reads false and MUST NOT THROW (ScenarioEngine swallows Evaluate exceptions)' {
+        { Test-ComplianceTokenSurvives -SkuList $null -RemovedSku 'SPB' -Token 'AAD_PREMIUM' -SkuData $script:ctsSkuData } | Should -Not -Throw
+        { Test-ComplianceTokenSurvives -SkuList @() -RemovedSku 'SPB' -Token 'AAD_PREMIUM' -SkuData $script:ctsSkuData } | Should -Not -Throw
+        { Test-ComplianceTokenSurvives -SkuList @('', $null) -RemovedSku '' -Token 'AAD_PREMIUM' -SkuData $script:ctsSkuData } | Should -Not -Throw
+        { Test-ComplianceTokenSurvives -SkuList @('SPB', 'EMS') -RemovedSku $null -Token $null -SkuData $null -DisabledPlans $null } | Should -Not -Throw
+        Test-ComplianceTokenSurvives -SkuList $null -RemovedSku 'SPB' -Token 'AAD_PREMIUM' -SkuData $script:ctsSkuData | Should -BeFalse
+    }
+
+    It 'NON-VACUITY: the catalogue really carries the rows these cases lean on' {
+        $si = $script:ctsSkuData.SuiteIncludes
+        $si | Should -Not -BeNullOrEmpty
+        $si['SPB'] | Should -Contain 'AAD_PREMIUM'
+        $si['SPB'] | Should -Contain 'ATP_ENTERPRISE'
+        $si['EMS'] | Should -Contain 'AAD_PREMIUM'
+        $si['ENTERPRISEPACK'] | Should -Contain 'ATP_ENTERPRISE'
+        $si['ENTERPRISEPACK'] | Should -Not -Contain 'AAD_PREMIUM'
+    }
+
+    It 'Is exported from the module (consumers are separate scenario files)' {
+        (Get-Command -Module Helpers -Name 'Test-ComplianceTokenSurvives' -ErrorAction SilentlyContinue) |
+            Should -Not -BeNullOrEmpty
+    }
+}
+
 Describe 'Console progress policy -- the Graph SDK must not pin a banner to the console' {
     # The Graph SDK emits a Write-Progress record per request (activity
     # WriteRequestProgressActivity, "Graph Request completed. (Number of bytes processed: N)")

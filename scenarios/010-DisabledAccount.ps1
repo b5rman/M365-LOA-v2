@@ -236,9 +236,19 @@
         # exception: it IS licensed and cloud-resident, so those accounts keep the hedge.
         $noCloudMailbox = (Test-NoCloudMailbox -Ctx $ctx) -and -not $ctx.HasCrossPremisesArchive
         if (-not (Test-ExoDataVerified -Tenant $tenant -Ctx $ctx) -and -not $noCloudMailbox) {
+            # BF-166's -SkipEXO population lands HERE, not on the generic fall-through below
+            # (Fable round-4 PR 3 review MEDIUM): on an EXO-unverified run every cloud-mailbox
+            # disabled account takes this early return, and its card hedged litigation hold
+            # while saying nothing about MDO -- whose policy fetch also never ran. Same
+            # default-true absent-key gate as the two sibling hedges; the byte-identical
+            # 020:196 sentence keeps the three-copy drift pin honest.
+            $earlyMdoChecked010 = if ($tenant -and $tenant.ContainsKey('MdoCoverageChecked')) { [bool]$tenant.MdoCoverageChecked } else { $true }
+            $earlyMdoWarning010 = if (-not $earlyMdoChecked010) {
+                " Note: MDO policy scope was not evaluated - verify this mailbox is not covered by Defender policies before removing license."
+            } else { "" }
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_ACCOUNT_REVIEW'
-            $rec.Text       = "Account sign-in is blocked. Exchange Online mailbox data is not available for this account, so litigation hold status could not be checked. Review whether active holds exist before removing the license to avoid data loss.$dataBackupNote"
+            $rec.Text       = "Account sign-in is blocked. Exchange Online mailbox data is not available for this account, so litigation hold status could not be checked. Review whether active holds exist before removing the license to avoid data loss.$earlyMdoWarning010$dataBackupNote"
             $rec.Confidence = 'Review'
             $rec.Tier       = 1
             $rec.Savings    = $userAnnualCost
@@ -449,6 +459,34 @@
             if ($compParts.Count -gt 0) {
                 $compWarning = " Note: this account is $($compParts -join '; and '). Review policy scope before removing the license."
             }
+            # BF-166: the MDO clause above is a POSITIVE-only read of ctx.MdoCoverageNonBuiltIn,
+            # which is EXO-POLICY-sourced and reads false for EVERY user in the tenant when the
+            # policy collection failed (or partly failed -- FU-01 made MdoCoverageChecked
+            # per-stage). This card is the ONLY assessment its population gets (110:20 skips
+            # disabled+licensed accounts outright) and it books the FULL AnnualCost at Tier 1,
+            # so it advised a removal with nothing on it to say the coverage check never ran.
+            # 020:195-198 has carried this hedge since BF-148, as has this file's own
+            # DISABLED_SHARED_MAILBOX fall-through (:418-421); the sentence is that one VERBATIM
+            # (three copies now, pinned byte-identical by a source-scan test).
+            #
+            # TEXT-ONLY by design (HEDGE IN TEXT, KEEP THE MONEY -- 255/256/260's shared
+            # posture); zeroing a Tier-1 rec would in any case fall back to full AnnualCost in
+            # OutputWriter's D5 rule. Default $true on an absent key (020:195's back-compat
+            # idiom) keeps every pre-existing fixture byte-identical.
+            #
+            # GATED ON $noCloudMailbox, NEVER ON ctx.MailboxType (which is what the MDO clause
+            # above uses for its own quite different purpose -- counting real policies). The
+            # sentence says "this mailbox", so it must not be printed for an account Exchange
+            # Online demonstrably holds no mailbox for -- the same determination that drops the
+            # litigation-hold line from $daHoldLead below. MailboxType would be the WRONG gate:
+            # it is EXO-sourced and empty for every user on a -SkipEXO run, precisely when
+            # MdoCoverageChecked is false, so keying on it would make the hedge dead on its own
+            # primary population. $noCloudMailbox is positive-form, so 'Unknown' (a failed
+            # recipient sweep) fails closed and keeps the question open.
+            $daMdoChecked010 = if ($tenant -and $tenant.ContainsKey('MdoCoverageChecked')) { [bool]$tenant.MdoCoverageChecked } else { $true }
+            $daMdoWarning010 = if ((-not $daMdoChecked010) -and -not $noCloudMailbox) {
+                " Note: MDO policy scope was not evaluated - verify this mailbox is not covered by Defender policies before removing license."
+            } else { "" }
 
             # Batch 3 Item 2: account-specific anchors so 76 byte-identical cards become
             # individually gradable. Phrasing mirrors 040-Dormant's $workloadHistoryNote
@@ -483,7 +521,9 @@
             } else {
                 "Account sign-in is blocked, no litigation hold detected."
             }
-            $rec.Text       = "$daHoldLead Review whether the license can be removed to reduce costs.$compWarning$daSignInNote$daWorkloadNote$daMailboxNote$dataBackupNote"
+            # $daMdoWarning010 sits before $dataBackupNote: both dashboards eject the IMPORTANT
+            # callout from the bullet list, so it must stay last.
+            $rec.Text       = "$daHoldLead Review whether the license can be removed to reduce costs.$compWarning$daSignInNote$daWorkloadNote$daMailboxNote$daMdoWarning010$dataBackupNote"
             $rec.Savings    = $userAnnualCost
             $rec.Confidence = 'High'
             $rec.Tier       = 1

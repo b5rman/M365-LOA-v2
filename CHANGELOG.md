@@ -1,10 +1,37 @@
 # Changelog
 
-Current: **v0.9.146**
+Current: **v0.9.147**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.147 -- Compliance netting asks what a downgrade actually takes away; disabled-account cards disclose an unevaluated Defender check
+
+- The Business Premium review and the Frontline rescue path both subtract the cost of
+  replacement security licenses (Entra ID P1, Defender for Office 365 P1) from their
+  downgrade savings. Both previously netted on the dependency signal alone -- without asking
+  whether the seat actually LOSES the capability. Both now ask three questions before
+  netting: is the user in scope, does the license being downgraded actually grant the
+  capability to this user (an admin-disabled service plan grants nothing), and does another
+  held license keep providing it afterwards. A Business Premium seat that also holds EMS
+  keeps Entra ID P1 through it, so no replacement cost is owed -- previously that single
+  netting silently zeroed the entire downgrade figure on any tenant with a tenant-wide
+  Conditional Access policy (up to EUR 76.32 per seat per year released).
+- A license that another finding on the same user already books for removal (for example a
+  standalone Entra ID P1 flagged as redundant with the suite) does not count as a surviving
+  provider -- otherwise the report would book the removal and a release that depends on that
+  same license staying, and following both would leave the seat without the capability.
+- The survivor check is a new shared helper that fails closed: an unknown or unpriceable
+  co-held license keeps the netting (understates, never invents a saving).
+- Disabled-account cards now carry the "MDO policy scope was not evaluated" note on runs
+  where the Defender policy collection failed or Exchange Online was skipped -- including
+  the early review card that every cloud-mailbox disabled account receives on a -SkipEXO
+  run, which previously hedged litigation hold but said nothing about MDO.
+- A partial Defender policy collection failure (a rule that could not be evaluated while
+  its query succeeded) now also reaches the end-of-run warning summary, once per run,
+  instead of only the transient console line.
+- **Test coverage**: 4,925 -> 4,967 Pester tests.
 
 ### v0.9.146 -- A failed Microsoft 365 Apps usage report never reads as measured-zero app usage in four more assessments
 
