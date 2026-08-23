@@ -265,7 +265,12 @@ Describe 'Scenario evaluation -- 050-NoActivity' {
         $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 
         $noActScenario = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
-        $tenant = @{ SkuData = $script:minimalSkuData; AvailableData = @('SignInData', 'ActivityData') }
+        # BF-169: 'M365AppUsageData' stated explicitly. This test's subject is the flat-removal
+        # arm firing at all, and 050 now withholds the money when the m365AppDetail report did
+        # not download -- a bespoke AvailableData array that happens to omit the token would
+        # silently retarget the test onto the hedge instead (the BF-139/BF-109 fixture lesson
+        # recorded on New-TestTenantContext).
+        $tenant = @{ SkuData = $script:minimalSkuData; AvailableData = @('SignInData', 'ActivityData', 'M365AppUsageData') }
         $results = Invoke-Scenarios -Scenarios @($noActScenario) -Context $ctx -TenantContext $tenant
         $results.Count | Should -Be 1
         $results[0].Tier | Should -Be 1
@@ -36049,7 +36054,11 @@ Describe 'BF-057 -- every Teams signal reaches the zero-Teams gates (090/091), a
         It 'Hedges the "0 Teams activity" claim when TeamsDeviceData is withheld, money untouched' {
             $ctx = New-Bf57091Ctx
             $tenant = New-TestTenantContext
-            $tenant.AvailableData = @('SignInData', 'ActivityData')
+            # BF-164: 'M365AppUsageData' stays PRESENT. This row's subject is the TeamsDeviceData
+            # caveat and its "money untouched" claim; 091 now withholds the money when the
+            # m365AppDetail report did not download, so an array that drops both tokens would
+            # silently retarget the row onto the other hedge.
+            $tenant.AvailableData = @('SignInData', 'ActivityData', 'M365AppUsageData')
             $r = @(Invoke-Scenarios -Scenarios @($script:bf57s091) -Context $ctx -TenantContext $tenant |
                    Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' })
             $r.Count | Should -Be 1
@@ -36064,7 +36073,9 @@ Describe 'BF-057 -- every Teams signal reaches the zero-Teams gates (090/091), a
             $ctx = New-Bf57091Ctx
             $ctx.EmailTotal = 40
             $tenant = New-TestTenantContext
-            $tenant.AvailableData = @('SignInData', 'ActivityData')
+            # BF-164: same reason as its twin above -- this row reaches the bundled-active
+            # branch through MEASURED email traffic, and that is what it must keep testing.
+            $tenant.AvailableData = @('SignInData', 'ActivityData', 'M365AppUsageData')
             $r = @(Invoke-Scenarios -Scenarios @($script:bf57s091) -Context $ctx -TenantContext $tenant |
                    Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' })
             $r.Count | Should -Be 1
@@ -47708,6 +47719,439 @@ Describe 'Round-4 PR 1 -- cross-scenario defers become savings-aware and SKU-pre
                 $src | Should -Not -Match "ContainsKey\('SUITE_INVERSION'\) *\) *\{ *return" -Because "$file : the bare presence form must be gone"
                 $src | Should -Match "SUITE_INVERSION" -Because "$file : the tag survives inside the savings-aware collection"
             }
+        }
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Round-4 PR 2 -- an unread m365AppDetail report is never a measured zero
+# (BF-157 / BF-164 / BF-168 / BF-169)
+#
+# ONE mechanism, four consumers. UserContext.psm1:126-146 initialises
+# UsesDesktop / UsesWeb / UsesMobile to $false and only ever sets them inside
+# `if ($app)`, so when the m365AppDetail report fails to download all three read
+# $false for EVERY user -- indistinguishable from a measured zero. The report-level
+# token that separates the two states is 'M365AppUsageData' (Helpers.psm1
+# Get-AvailableDataTokens); it is deliberately NOT a DependsOn gate, so each
+# consumer checks it itself (255:292 / 256:451 / 280:110 / 095:316 are the
+# in-repo precedents).
+#
+# BF-109 IS ABSOLUTE and every item below carries its own negative control: a user
+# with no m365AppDetail ROW on a LOADED report is a MEASURED zero (the quiet-tenant
+# convention), so neither ctx.M365App nor the per-user 'M365AppPlatform'
+# missing-data token may change any outcome. For 091 and 270 that absent-row
+# population is precisely the target population.
+# ---------------------------------------------------------------------------
+Describe 'Round-4 PR 2 -- an unread Microsoft 365 Apps usage report is never a measured zero' {
+    BeforeAll {
+        $script:r4p2s081 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' }
+        $script:r4p2s091 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }
+        $script:r4p2s270 = $script:allScenarios | Where-Object { $_.Tag -eq 'STALE_ACTIVATION' }
+        $script:r4p2s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $script:r4p2s081 | Should -Not -BeNullOrEmpty
+        $script:r4p2s091 | Should -Not -BeNullOrEmpty
+        $script:r4p2s270 | Should -Not -BeNullOrEmpty
+        $script:r4p2s050 | Should -Not -BeNullOrEmpty
+
+        # The default fixture with ONLY 'M365AppUsageData' withheld -- every other token it
+        # ships stays present, so a failure here can only be about this one token
+        # (New-Bf139NoAppTenant carries the same contract; restated locally so the two
+        # Describes stay independently readable and independently runnable).
+        function script:New-R4P2NoAppTenant {
+            $t = New-TestTenantContext
+            $t.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'EmailAppUsageData', 'TeamsDeviceData')
+            return $t
+        }
+
+        # BF-109 shape: the report LOADED, but this user has no row in it. That is the
+        # measured-zero state, and it must be indistinguishable from the default fixture in
+        # every assertion below.
+        function script:Set-R4P2NoAppRow {
+            param($Ctx)
+            $Ctx.M365App = $null
+            $Ctx.MissingDataSources = @('M365AppPlatform')
+            return $Ctx
+        }
+    }
+
+    Context 'Fixture non-vacuity -- the token really is present/absent as claimed' {
+        It 'the default tenant carries M365AppUsageData and the withheld fixture does not' {
+            @((New-TestTenantContext).AvailableData) | Should -Contain 'M365AppUsageData'
+            @((New-R4P2NoAppTenant).AvailableData) | Should -Not -Contain 'M365AppUsageData'
+            # Everything else the withheld fixture needs is still there -- otherwise a test
+            # could pass for the wrong reason (a missing ActivityData token would gate the
+            # scenarios off entirely).
+            @((New-R4P2NoAppTenant).AvailableData) | Should -Contain 'ActivityData'
+            @((New-R4P2NoAppTenant).AvailableData) | Should -Contain 'TeamsDeviceData'
+            @((New-R4P2NoAppTenant).AvailableData) | Should -Contain 'ActivationsData'
+        }
+    }
+
+    # =====================================================================
+    # BF-157 -- 081-BusinessToFrontline booked the F3/F1 delta on unread data
+    # =====================================================================
+    Context 'BF-157 -- 081 hedges instead of booking the Frontline delta' {
+        BeforeAll {
+            # The ONLY shape that reaches 081 on an unmeasured-apps run: UsesWeb/UsesMobile are
+            # $false for everyone, so $hasWebMobile (081:79) can be satisfied only by the Teams
+            # device report own flags. That asymmetry is what makes a Review card TRUE here --
+            # the Teams half of the "no desktop" claim is genuinely measured.
+            function script:New-R4P2FrontlineCtx {
+                $c = New-BaseUserContext
+                $c.SkuList = @('STANDARDPACK')
+                $c.UsesDesktop = $false; $c.UsesWeb = $false; $c.UsesMobile = $false
+                $c.TeamsUsesDesktop = $false; $c.TeamsUsesWeb = $true
+                $c.EmailTotal = 10; $c.MailboxSizeMB = 500; $c.ODStorageMB = 100
+                $c.ArchiveStatus = 'None'
+                $c.MissingDataSources = @()
+                return $c
+            }
+        }
+
+        It 'CONTROL: with the report collected, an Office-web user still books the delta at Medium' {
+            $ctx = New-R4P2FrontlineCtx
+            $ctx.UsesWeb = $true
+            $r = @(Invoke-Scenarios -Scenarios @($script:r4p2s081) -Context $ctx -TenantContext (New-TestTenantContext) |
+                   Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+            $r[0].Confidence | Should -Be 'Medium'
+            $r[0].Text | Should -Match 'Potential annual savings'
+            $r[0].Text | Should -Not -Match 'could not be measured'
+        }
+
+        It 'With the report withheld, the card hedges at Savings 0 and names the unread report' {
+            $ctx = New-R4P2FrontlineCtx
+            $r = @(Invoke-Scenarios -Scenarios @($script:r4p2s081) -Context $ctx -TenantContext (New-R4P2NoAppTenant) |
+                   Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' })
+            $r.Count | Should -Be 1 -Because '081 exists for the >250-seat population where 190 is gated off -- silence deletes the only assessment'
+            $r[0].Savings | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Tier | Should -Be 2
+            $r[0].Text | Should -Match 'Microsoft 365 Apps usage report'
+            $r[0].Text | Should -Match 'desktop app usage could not be measured'
+            $r[0].Text | Should -Not -Match 'Potential annual savings'
+            $r[0].Metadata.FlaggedSkus | Should -Contain 'STANDARDPACK' -Because 'shape-consistent with the other Review/0 arms in the file; PR #165 Get-PriorClaimedSkus ignores a zero stamp'
+        }
+
+        It 'The hedge keeps the figure in prose as a conditional, never as a booked amount' {
+            $ctx = New-R4P2FrontlineCtx
+            $r = @(Invoke-Scenarios -Scenarios @($script:r4p2s081) -Context $ctx -TenantContext (New-R4P2NoAppTenant) |
+                   Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' })
+            $r[0].Text | Should -Match 'would free up to approximately'
+            # STANDARDPACK 8.70 - DESKLESSPACK 3.68 = 5.02/mo = 60.24/yr. ToString('N2') follows
+            # the current culture, so match either decimal separator.
+            $r[0].Text | Should -Match '60[.,]24'
+            $r[0].Savings | Should -Be 0
+        }
+
+        It 'The hedge states the surviving Teams evidence rather than claiming a bare no-desktop zero' {
+            $ctx = New-R4P2FrontlineCtx
+            $r = @(Invoke-Scenarios -Scenarios @($script:r4p2s081) -Context $ctx -TenantContext (New-R4P2NoAppTenant) |
+                   Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' })
+            $r[0].Text | Should -Match 'Teams device usage report'
+        }
+
+        It 'BF-109 NEGATIVE CONTROL: a loaded report with no row for this user still books the delta' {
+            # The per-user signal must change NOTHING. A light web/mobile user legitimately has
+            # a thin or absent m365AppDetail row, which is exactly the target population of 081.
+            $ctx = Set-R4P2NoAppRow (New-R4P2FrontlineCtx)
+            $ctx.UsesWeb = $true
+            $r = @(Invoke-Scenarios -Scenarios @($script:r4p2s081) -Context $ctx -TenantContext (New-TestTenantContext) |
+                   Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+            $r[0].Confidence | Should -Be 'Medium'
+        }
+
+        It 'PLACEMENT: a claimed Tier-1 removal still wins -- no hedge noise card on a reclaimed seat' {
+            $ctx = New-R4P2FrontlineCtx
+            $stub = New-B3wTagStub -Tag 'DORMANT' -Savings ([decimal]400)
+            $r = @(Invoke-Scenarios -Scenarios @($stub, $script:r4p2s081) -Context $ctx -TenantContext (New-R4P2NoAppTenant) |
+                   Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' })
+            $r.Count | Should -Be 0
+        }
+
+        It 'PLACEMENT: the archive/hold blocked card still wins over the apps hedge' {
+            $ctx = New-R4P2FrontlineCtx
+            $ctx.HasArchiveMailbox = $true
+            $r = @(Invoke-Scenarios -Scenarios @($script:r4p2s081) -Context $ctx -TenantContext (New-R4P2NoAppTenant) |
+                   Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' })
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -Match 'archive'
+            $r[0].Savings | Should -Be 0
+        }
+
+        It 'PLACEMENT: an over-ceiling mailbox stays SILENT -- the hedge adds no card there' {
+            $ctx = New-R4P2FrontlineCtx
+            $ctx.MailboxSizeMB = 3000
+            $r = @(Invoke-Scenarios -Scenarios @($script:r4p2s081) -Context $ctx -TenantContext (New-R4P2NoAppTenant) |
+                   Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' })
+            $r.Count | Should -Be 0
+        }
+    }
+
+    # =====================================================================
+    # BF-164 -- 091 booked a Tier-1 standalone Teams reclaim on unread data
+    # =====================================================================
+    Context 'BF-164 -- 091 routes the unmeasured seat into its existing Tier-2 arm' {
+        BeforeAll {
+            function script:New-R4P2TeamsCtx {
+                $c = New-BaseUserContext
+                $c.SkuList = @('Microsoft_Teams_Enterprise_New')
+                $c.TeamsTotal = 0; $c.EmailTotal = 0; $c.EmailRead = 0
+                $c.UsesWeb = $false; $c.ODTotal = 0; $c.SPTotal = 0
+                $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+                $c.MissingDataSources = @()
+                return $c
+            }
+        }
+
+        It 'CONTROL: with the report collected, the sole-SKU seat books the Tier-1 reclaim' {
+            $ctx = New-R4P2TeamsCtx
+            $r = @(Invoke-Scenarios -Scenarios @($script:r4p2s091) -Context $ctx -TenantContext (New-TestTenantContext) |
+                   Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' })
+            $r.Count | Should -Be 1
+            $r[0].Tier | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+            $r[0].Confidence | Should -Be 'Medium'
+            $r[0].Metadata.FlaggedSkus | Should -Contain 'Microsoft_Teams_Enterprise_New'
+        }
+
+        It 'With the report withheld, the seat routes to Tier 2 / Savings 0 / Review' {
+            $ctx = New-R4P2TeamsCtx
+            $r = @(Invoke-Scenarios -Scenarios @($script:r4p2s091) -Context $ctx -TenantContext (New-R4P2NoAppTenant) |
+                   Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' })
+            $r.Count | Should -Be 1
+            $r[0].Tier | Should -Be 2 -Because 'D5: a Tier-1 rec with Savings 0 is re-read as the full AnnualCost'
+            $r[0].Savings | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+        }
+
+        It 'The unmeasured arm must NOT claim the bundled workloads show activity' {
+            $ctx = New-R4P2TeamsCtx
+            $r = @(Invoke-Scenarios -Scenarios @($script:r4p2s091) -Context $ctx -TenantContext (New-R4P2NoAppTenant) |
+                   Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' })
+            $r[0].Text | Should -Not -Match 'shows activity' -Because 'nothing was measured on an unread run -- swapping a false negative for a false positive is the same RC2 defect'
+            $r[0].Text | Should -Match 'Microsoft 365 Apps usage report'
+            $r[0].Text | Should -Match 'could not be measured'
+        }
+
+        It 'A genuinely active bundled workload keeps the original measured wording even on an unread run' {
+            # The measured half of $bundledActive is unaffected: a mailbox with real traffic
+            # DOES show activity, and that sentence stays true.
+            $ctx = New-R4P2TeamsCtx
+            $ctx.EmailTotal = 20
+            $r = @(Invoke-Scenarios -Scenarios @($script:r4p2s091) -Context $ctx -TenantContext (New-R4P2NoAppTenant) |
+                   Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' })
+            $r[0].Text | Should -Match 'shows activity'
+            $r[0].Savings | Should -Be 0
+        }
+
+        It 'BF-109 NEGATIVE CONTROL: a loaded report with no row for this user still books the reclaim' {
+            # The target population of 091 is a zero-everything user, who legitimately has no
+            # m365AppDetail row -- keying on the per-user signal would silence the scenario for
+            # exactly the people it exists for.
+            $ctx = Set-R4P2NoAppRow (New-R4P2TeamsCtx)
+            $r = @(Invoke-Scenarios -Scenarios @($script:r4p2s091) -Context $ctx -TenantContext (New-TestTenantContext) |
+                   Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' })
+            $r.Count | Should -Be 1
+            $r[0].Tier | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+        }
+    }
+
+    # =====================================================================
+    # BF-168 -- 270 asserted confirmed-zero app usage from unmeasured flags
+    # =====================================================================
+    Context 'BF-168 -- 270 swaps the zero-usage claim and demotes the confidence chip' {
+        BeforeAll {
+            function script:New-R4P2StaleActivationCtx {
+                $c = New-BaseUserContext
+                $c.SkuList = @('SPE_E3')
+                $c.ActivatedPlatforms = 'Windows'
+                $c.UsesDesktop = $false; $c.UsesWeb = $false; $c.UsesMobile = $false
+                $c.EmailSend = 5
+                $c.MissingDataSources = @()
+                return $c
+            }
+        }
+
+        It 'CONTROL: with the report collected, the card keeps its Medium zero-usage claim' {
+            $ctx = New-R4P2StaleActivationCtx
+            $r = @(Invoke-Scenarios -Scenarios @($script:r4p2s270) -Context $ctx -TenantContext (New-TestTenantContext) |
+                   Where-Object { $_.Tag -eq 'STALE_ACTIVATION' })
+            $r.Count | Should -Be 1
+            $r[0].Confidence | Should -Be 'Medium'
+            $r[0].Savings | Should -Be 0
+            $r[0].Text | Should -Match 'shows zero app usage in the last 90 days'
+            $r[0].Text | Should -Not -Match 'could not be measured'
+        }
+
+        It 'With the report withheld, the claim is reworded and the confidence drops to Review' {
+            $ctx = New-R4P2StaleActivationCtx
+            $r = @(Invoke-Scenarios -Scenarios @($script:r4p2s270) -Context $ctx -TenantContext (New-R4P2NoAppTenant) |
+                   Where-Object { $_.Tag -eq 'STALE_ACTIVATION' })
+            $r.Count | Should -Be 1 -Because 'the activations half of the finding is measured and still actionable'
+            $r[0].Confidence | Should -Be 'Review' -Because 'a text swap alone leaves the confidence chip contradicting the sentence (280:118 and 095 both sit at Review)'
+            $r[0].Savings | Should -Be 0
+            $r[0].Tier | Should -Be 2
+            $r[0].Text | Should -Not -Match 'shows zero app usage'
+            $r[0].Text | Should -Match 'Microsoft 365 Apps usage report'
+            $r[0].Text | Should -Match 'could not be measured'
+        }
+
+        It 'The measured contrast evidence survives the swap' {
+            $ctx = New-R4P2StaleActivationCtx
+            $r = @(Invoke-Scenarios -Scenarios @($script:r4p2s270) -Context $ctx -TenantContext (New-R4P2NoAppTenant) |
+                   Where-Object { $_.Tag -eq 'STALE_ACTIVATION' })
+            $r[0].Text | Should -Match '5 emails sent' -Because 'the activations and workload counters are measured either way'
+            $r[0].Text | Should -Match 'Windows'
+        }
+
+        It 'BF-109 NEGATIVE CONTROL: a loaded report with no row for this user keeps the Medium card' {
+            $ctx = Set-R4P2NoAppRow (New-R4P2StaleActivationCtx)
+            $r = @(Invoke-Scenarios -Scenarios @($script:r4p2s270) -Context $ctx -TenantContext (New-TestTenantContext) |
+                   Where-Object { $_.Tag -eq 'STALE_ACTIVATION' })
+            $r.Count | Should -Be 1
+            $r[0].Confidence | Should -Be 'Medium'
+            $r[0].Text | Should -Match 'shows zero app usage'
+        }
+    }
+
+    # =====================================================================
+    # BF-169 -- 050 booked TIER 1 FULL COST on unread app flags
+    # =====================================================================
+    Context 'BF-169 -- 050 routes its two Tier-1 full-cost arms to a hedge' {
+        BeforeAll {
+            # Flat-removal shape. DaysSinceSignIn is STATED, not inherited: the shared helper
+            # ships 10, which is a RECENT sign-in and routes to the right-size block instead.
+            function script:New-R4P2ZeroActivityCtx {
+                $c = New-BaseUserContext
+                $c.SkuList = @('SPE_E3')
+                $c.HasAnyActivity = $false
+                $c.EmailTotal = 0; $c.EmailRead = 0; $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+                $c.TeamsCalls = 0; $c.TeamsPrivateMsg = 0; $c.TeamsMeetingsOrganized = 0
+                $c.UsesDesktop = $false; $c.UsesWeb = $false; $c.UsesMobile = $false
+                $c.DaysSinceSignIn = 60
+                $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+                $c.AnnualCost = 400
+                $c.ArchiveStatus = 'None'
+                $c.MissingDataSources = @()
+                return $c
+            }
+
+            # Passive-sync shape: the abandoned-device arm, with no recent sign-in and no
+            # Cloud PC so the two hand-offs BF-133 added stay out of the way.
+            function script:New-R4P2PassiveSyncCtx {
+                $c = New-R4P2ZeroActivityCtx
+                $c.HasAnyActivity = $true
+                $c.ODSynced = 5; $c.ODViewed = 0; $c.ODShared = 0; $c.SPViewed = 0
+                return $c
+            }
+        }
+
+        It 'CONTROL: with the report collected, the flat-removal arm books full cost at Tier 1' {
+            $ctx = New-R4P2ZeroActivityCtx
+            $r = @(Invoke-Scenarios -Scenarios @($script:r4p2s050) -Context $ctx -TenantContext (New-TestTenantContext) |
+                   Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+            $r.Count | Should -Be 1
+            $r[0].Tier | Should -Be 1
+            $r[0].Savings | Should -Be 400
+            $r[0].Confidence | Should -Be 'High'
+            $r[0].Text | Should -Match 'No M365 workload activity detected in report period'
+        }
+
+        It 'With the report withheld, the flat-removal arm books NOTHING and hedges' {
+            $ctx = New-R4P2ZeroActivityCtx
+            $r = @(Invoke-Scenarios -Scenarios @($script:r4p2s050) -Context $ctx -TenantContext (New-R4P2NoAppTenant) |
+                   Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+            $r.Count | Should -Be 1 -Because 'the seat still needs an assessment -- route, never delete'
+            $r[0].Savings | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Tier | Should -Be 2 -Because 'D5: an exact-zero Savings on a Tier-1 rec is re-read as the full AnnualCost'
+            $r[0].Text | Should -Match 'Microsoft 365 Apps usage report'
+            $r[0].Text | Should -Match 'could not be measured'
+            $r[0].Text | Should -Not -Match 'No M365 workload activity detected in report period'
+        }
+
+        It 'The hedge keeps the figure in prose as a conditional' {
+            $ctx = New-R4P2ZeroActivityCtx
+            $r = @(Invoke-Scenarios -Scenarios @($script:r4p2s050) -Context $ctx -TenantContext (New-R4P2NoAppTenant) |
+                   Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+            $r[0].Text | Should -Match '400[.,]00'
+            $r[0].Savings | Should -Be 0
+        }
+
+        It 'BF-109 NEGATIVE CONTROL: a loaded report with no row for this user still books full cost' {
+            $ctx = Set-R4P2NoAppRow (New-R4P2ZeroActivityCtx)
+            $r = @(Invoke-Scenarios -Scenarios @($script:r4p2s050) -Context $ctx -TenantContext (New-TestTenantContext) |
+                   Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+            $r.Count | Should -Be 1
+            $r[0].Tier | Should -Be 1
+            $r[0].Savings | Should -Be 400
+        }
+
+        It 'DECISION (BACKGROUND_SYNC IS gated): CONTROL -- with the report collected the abandoned-device arm books full cost at Tier 1' {
+            $ctx = New-R4P2PassiveSyncCtx
+            $r = @(Invoke-Scenarios -Scenarios @($script:r4p2s050) -Context $ctx -TenantContext (New-TestTenantContext) |
+                   Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' })
+            $r.Count | Should -Be 1
+            $r[0].Tier | Should -Be 1
+            $r[0].Savings | Should -Be 400
+            $r[0].Confidence | Should -Be 'Medium'
+            $r[0].Text | Should -Match 'abandoned, powered-on device'
+        }
+
+        It 'DECISION (BACKGROUND_SYNC IS gated): with the report withheld the abandoned-device claim books nothing' {
+            # $isPassiveSyncOnly requires all three Uses* flags false (050:119), so an unread
+            # report makes the abandoned-device gate strictly EASIER to satisfy while the claim
+            # it renders -- "0 interactive M365 activity ... an abandoned, powered-on device" --
+            # is exactly what an Office web session falsifies. Same money direction, same Tier-1
+            # severity and the same D5-safe shape as the BF-133 (b) recent-sign-in demotion, so
+            # it is gated rather than left alone. The term is NOT folded into $isPassiveSyncOnly:
+            # that would make the gate FAIL and drop the finding at 050:186 entirely.
+            $ctx = New-R4P2PassiveSyncCtx
+            $r = @(Invoke-Scenarios -Scenarios @($script:r4p2s050) -Context $ctx -TenantContext (New-R4P2NoAppTenant) |
+                   Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' })
+            $r.Count | Should -Be 1 -Because 'the sync traffic is still worth surfacing -- only the reclaim claim goes'
+            $r[0].Savings | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Tier | Should -Be 2
+            $r[0].Category | Should -Be 'Background Sync Only'
+            $r[0].Text | Should -Match 'Microsoft 365 Apps usage report'
+            $r[0].Text | Should -Not -Match 'This usually indicates an abandoned, powered-on device'
+        }
+
+        It 'The BF-133 recent-sign-in demotion still wins over the apps hedge (byte-pinned wording)' {
+            $ctx = New-R4P2PassiveSyncCtx
+            $ctx.DaysSinceSignIn = 10
+            $r = @(Invoke-Scenarios -Scenarios @($script:r4p2s050) -Context $ctx -TenantContext (New-R4P2NoAppTenant) |
+                   Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' })
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -Match 'contradicts the abandoned-device reading'
+            $r[0].Savings | Should -Be 0
+            $r[0].Tier | Should -Be 2
+        }
+
+        It 'SCOPE LIMIT: the E1 right-size arm is untouched -- it still books its delta on an unread run' {
+            # BF-169 covers the ENTRY gates that decide "no activity at all", not the right-size
+            # arms: those leave a cheaper licence on the seat and book a delta, not full cost.
+            $ctx = New-R4P2ZeroActivityCtx
+            $ctx.DaysSinceSignIn = 10
+            $ctx.MonthlyCost = 39.67
+            $r = @(Invoke-Scenarios -Scenarios @($script:r4p2s050) -Context $ctx -TenantContext (New-R4P2NoAppTenant) |
+                   Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+            $r[0].Text | Should -Match 'may be oversized'
+        }
+
+        It 'SCOPE LIMIT: the 050:81 to 170:228 literal complement is untouched -- a mail reader still exits at the gate' {
+            $ctx = New-R4P2ZeroActivityCtx
+            $ctx.EmailRead = 12
+            $r = @(Invoke-Scenarios -Scenarios @($script:r4p2s050) -Context $ctx -TenantContext (New-R4P2NoAppTenant))
+            @($r | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }).Count | Should -Be 0 -Because 'a measured mail read routes the seat out of 050 entirely, unmeasured apps or not'
         }
     }
 }

@@ -100,6 +100,29 @@
         $userCpcSkus050 = @($ctx.SkuList | ForEach-Object { $_ -replace '[\u200B\uFEFF]', '' } | Where-Object { $_ -match '^(CPC_|Windows_365_)' })
         $hasCpcSku050 = ($userCpcSkus050.Count -gt 0)
 
+        # BF-169: ctx.HasAnyActivity ORs UsesDesktop / UsesWeb / UsesMobile (UserContext.psm1:646)
+        # and $isPassiveSyncOnly below requires all three to be FALSE -- but UserContext leaves
+        # all three $false for EVERY user when the m365AppDetail report did not download
+        # (UserContext.psm1:126-146 sets them only inside `if ($app)`). So on such a run an
+        # Office-web/mobile-only user with zero counters elsewhere falls out of the gate below
+        # into the flat-removal branch's TIER-1 full-AnnualCost claim, and the abandoned-device
+        # gate becomes strictly EASIER to satisfy -- both booking the whole licence on a premise
+        # nothing measured, on the tool's most expensive card class.
+        #
+        # REPORT-level token, never ctx.M365App or the per-user 'M365AppPlatform' token: a
+        # zero-activity user legitimately has no m365AppDetail row on a LOADED report, and that
+        # absence is a measured zero (BF-109). Byte-identical read to 255:292 / 256:451 / 280:110.
+        #
+        # SCOPE: exactly the two arms that book FULL cost. The right-size arms further down
+        # leave a cheaper licence on the seat and book only a delta (their NoActRightsizeSave
+        # hatch semantics are untouched), and the entry gate at :81 and its literal complement
+        # at 170:228 are likewise untouched -- this term is an additional guard on the two
+        # full-cost outcomes, never a rewrite of what routes where. Note it needs no
+        # "and every other signal is zero" qualifier on the flat branch: reaching the else side
+        # of the gate below already means every measured counter is zero by construction.
+        $m365AppMeasured050 = $tenant -and $tenant.ContainsKey('AvailableData') -and
+                              (@($tenant.AvailableData) -contains 'M365AppUsageData')
+
         # Check for any workload activity
         if ($ctx.HasAnyActivity -or $hasHumanTeams050 -or $hasMailReads050) {
             # -- Passive OneDrive Sync detection ("Ghost in the Machine") --
@@ -168,6 +191,36 @@
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'BACKGROUND_SYNC'; $rec.Category = 'Background Sync Only'
                     $rec.Text = "User shows 0 interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $($ctx.ODSynced) file(s) in the background. The last Entra sign-in was $($ctx.DaysSinceSignIn) days ago, which contradicts the abandoned-device reading this pattern usually indicates. Review device status and whether the account is actively used -- no saving is claimed on this evidence."
+                    $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                    return $rec
+                }
+
+                # BF-169 (the BACKGROUND_SYNC half -- DECIDED to gate, not to leave alone).
+                # $isPassiveSyncOnly above requires all three Uses* flags false, so an unread
+                # apps report makes this gate strictly EASIER to satisfy, while the card it
+                # renders claims "0 interactive M365 activity" and "an abandoned, powered-on
+                # device" and books full AnnualCost at Tier 1. An Office web or mobile session
+                # is precisely what falsifies both sentences -- a person working in Word on the
+                # web with OneDrive syncing is the opposite of an abandoned device -- so the
+                # premise is unestablished in exactly the way the (b) arm above already treats
+                # as disqualifying, at the same severity and in the same money direction.
+                #
+                # Shape follows (b) verbatim: keep the card (the sync traffic is still worth
+                # surfacing), drop only the reclaim claim, and emit at TIER 2 -- OutputWriter's
+                # D5 rule reads an exact-zero Savings on a Tier-1 rec as UNSET and falls back
+                # to the full AnnualCost, which would re-book the very figure this arm removes.
+                #
+                # The term is deliberately NOT folded into $isPassiveSyncOnly: that would make
+                # the gate FAIL and drop the seat straight through the `return $null` at the
+                # end of this block, deleting the finding instead of hedging it.
+                #
+                # Ordered AFTER the (b) recent-sign-in arm on purpose: a measured recent
+                # sign-in is a stronger, fully-measured contradiction of the same claim, so
+                # that arm keeps its wording byte-identical on an unread run.
+                if (-not $m365AppMeasured050) {
+                    $rec = [Recommendation]::new()
+                    $rec.Tag = 'BACKGROUND_SYNC'; $rec.Category = 'Background Sync Only'
+                    $rec.Text = "User shows 0 recorded interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $($ctx.ODSynced) file(s) in the background. Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active Office web or mobile session cannot be ruled out -- and one would contradict the abandoned-device reading this pattern usually indicates. Review device status and whether the account is actively used -- no saving is claimed on this evidence."
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                     return $rec
                 }
@@ -717,10 +770,30 @@
             }
             $rec = [Recommendation]::new()
             $rec.Tag = 'NO_ACTIVITY'; $rec.Category = 'No Activity'
-            $rec.Text = "No M365 workload activity detected in report period. The license may be a candidate for removal or reassignment.$storageWarning$powerPlatNote$copilotNote$complianceNote$holdWarning"
-            $rec.Savings = $ctx.AnnualCost
-            $rec.Confidence = if ($hold050.Demote) { 'Review' } elseif ($powerPlatNote -or $copilotDemotes) { 'Review' } else { 'High' }
-            $rec.Tier = 1
+            # BF-169 (the flat-removal half): reaching this branch means every MEASURED signal
+            # is zero -- the gate above already establishes that -- so on a run without the
+            # m365AppDetail report the only remaining evidence for "no workload activity" is
+            # three flags nothing populated. This is the file's single most expensive claim
+            # (full AnnualCost at Tier 1, at up to High confidence), so it becomes a card that
+            # states what the run could and could not see, with the figure kept in prose as a
+            # conditional. TIER 2, NOT 1 -- D5 reads an exact-zero Savings on a Tier-1 rec as
+            # UNSET and falls back to the full AnnualCost, re-booking the figure this removes.
+            # The card is NOT dropped: the seat still needs an assessment, and every contextual
+            # note below (storage, Power Platform, Copilot, compliance, hold) is measured and
+            # stays exactly as it is. The sibling COLD_STORAGE card further down is deliberately
+            # untouched -- it books nothing, and its evidence (mailbox/OneDrive size) is
+            # measured independently of this report.
+            if (-not $m365AppMeasured050) {
+                $rec.Text = "Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), and no email, Teams, OneDrive or SharePoint activity was recorded for this account. The zero-usage reading therefore rests in part on data this run did not collect -- verify app usage before treating the license as a candidate for removal or reassignment. If app usage is confirmed absent, the license would free approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr.$storageWarning$powerPlatNote$copilotNote$complianceNote$holdWarning"
+                $rec.Savings = 0
+                $rec.Confidence = 'Review'
+                $rec.Tier = 2
+            } else {
+                $rec.Text = "No M365 workload activity detected in report period. The license may be a candidate for removal or reassignment.$storageWarning$powerPlatNote$copilotNote$complianceNote$holdWarning"
+                $rec.Savings = $ctx.AnnualCost
+                $rec.Confidence = if ($hold050.Demote) { 'Review' } elseif ($powerPlatNote -or $copilotDemotes) { 'Review' } else { 'High' }
+                $rec.Tier = 1
+            }
             $results.Add($rec)
         }
 

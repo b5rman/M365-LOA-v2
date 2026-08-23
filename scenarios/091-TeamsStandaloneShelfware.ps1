@@ -125,7 +125,27 @@
         # 0 as unset and falls back to full AnnualCost): the term routes the account into the
         # existing else, which is already Tier 2 / Savings 0 / Review and already says the
         # bundled mailbox shows activity.
-        $bundledActive = ($ctx.EmailTotal -gt 0) -or ([int]$ctx.EmailRead -gt 0) -or $ctx.UsesWeb -or ($ctx.ODTotal -gt 0) -or $spCountsAsBundled
+        # BF-164: ctx.UsesWeb is the Office-for-the-Web term above, and UserContext leaves it
+        # $false for EVERY user when the m365AppDetail report did not download
+        # (UserContext.psm1:126-146 sets it only inside `if ($app)`). On such a run the reclaim
+        # branch below booked TIER 1 full cost -- which on a sole-paid-SKU seat REPLACES the
+        # whole row total under OutputWriter's D5 rule -- while asserting "no use of the bundled
+        # ... Office for the Web ... either", a sentence nothing had measured.
+        #
+        # REPORT-level token, never ctx.M365App or the per-user 'M365AppPlatform' token: this
+        # scenario's target population is a zero-everything user, who legitimately has no
+        # m365AppDetail row, so keying per-user would silence the finding for exactly the
+        # people it exists for (BF-109, the regression it fixed in 256's sibling guard).
+        # Same read as $tsDeviceMeasured above and as 255:292 / 256:451.
+        $m365AppMeasured091 = $tenant -and $tenant.ContainsKey('AvailableData') -and
+                              (@($tenant.AvailableData) -contains 'M365AppUsageData')
+        # The MEASURED half is kept as its own variable because the else-branch text below
+        # turns on it, not on $bundledActive: "shows activity" is TRUE only when something was
+        # actually measured, and rendering it on an unread run would swap a false negative for
+        # a false positive (the same RC2 rule in the opposite direction -- BF-073's precedent
+        # does NOT transfer, since there the read that routed the seat WAS activity).
+        $bundledMeasuredActive091 = ($ctx.EmailTotal -gt 0) -or ([int]$ctx.EmailRead -gt 0) -or $ctx.UsesWeb -or ($ctx.ODTotal -gt 0) -or $spCountsAsBundled
+        $bundledActive = $bundledMeasuredActive091 -or (-not $m365AppMeasured091)
 
         # Disclosure appended to the reclaim branch when SharePoint activity exists but is
         # attributable to a co-held, independently SharePoint-providing SKU instead of this
@@ -177,7 +197,18 @@
                 $rec.Text += " This assessment covers only the standalone Teams license -- the account's other paid licenses ($($otherPaidSkus -join ', ')) are not included in this figure."
             }
         } else {
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2'))/mo) with 0 Teams activity, but the bundled Exchange Online Kiosk mailbox, Office for the Web, SharePoint, or OneDrive shows activity. Full removal would also remove mailbox/web/file access -- review whether Teams is genuinely needed before reclaiming. Annual cost: $([char]0x20AC)$($tsAnnual.ToString('N2')).$tsDeviceCaveat"
+            # BF-164 second half: this arm is now reachable for two different reasons, and only
+            # one of them justifies the original sentence. Measured activity keeps it
+            # byte-identical; an unread apps report gets a wording that states what actually
+            # happened -- the bundled workloads could not be ruled out, rather than a claim
+            # that they were seen in use. Conditional-text idiom copied from
+            # $idleWorkloadsList above and $tsDeviceCaveat at :73-75.
+            $bundledClause091 = if ($bundledMeasuredActive091) {
+                "but the bundled Exchange Online Kiosk mailbox, Office for the Web, SharePoint, or OneDrive shows activity. Full removal would also remove mailbox/web/file access -- review whether Teams is genuinely needed before reclaiming."
+            } else {
+                "but Office for the Web usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so the bundled workloads cannot be confirmed idle. Full removal would also remove mailbox/web/file access -- confirm the bundled Exchange Online Kiosk mailbox, Office for the Web, SharePoint and OneDrive are unused before reclaiming."
+            }
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2'))/mo) with 0 Teams activity, $bundledClause091 Annual cost: $([char]0x20AC)$($tsAnnual.ToString('N2')).$tsDeviceCaveat"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         }
         return $rec
