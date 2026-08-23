@@ -47252,18 +47252,6 @@ Describe 'Round-4 PR 1 -- cross-scenario defers become savings-aware and SKU-pre
             return $ctx
         }
 
-        # A complete, confirmed-zero getPstnCalls profile. This is what makes 180 book and
-        # 250 confident -- without it both are on the Teams VoIP/meeting proxy.
-        function script:New-R4PstnTenant {
-            $t = New-TestTenantContext
-            $t.AvailableData = @($t.AvailableData) + 'PstnData'
-            $t.PstnCallProfile = @{ 'testuser@contoso.com' = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0; Conference = 0; DirectRouting = 0 } }
-            $t.PstnDataComplete = $true
-            $t.PstnDirectRoutingLoaded = $true
-            $t.PstnDirectRoutingComplete = $true
-            $t.PstnWindowDays = 90
-            return $t
-        }
     }
 
     # -------------------------------------------------------------------------------------
@@ -47271,7 +47259,7 @@ Describe 'Round-4 PR 1 -- cross-scenario defers become savings-aware and SKU-pre
     # -------------------------------------------------------------------------------------
     Context 'BF-155 -- 180 E5 Voice vs 090 Teams unbundling' {
         It 'CONTROL: 180 books the No-PSTN swap and stamps SPE_E5 when nothing claimed the seat' {
-            $results = @(Invoke-Scenarios -Scenarios @($script:r4s180) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-R4PstnTenant))
+            $results = @(Invoke-Scenarios -Scenarios @($script:r4s180) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-AuthoritativePstnTenant))
             $rec = @($results | Where-Object { $_.Tag -eq 'E5_VOICE' })[0]
             $rec | Should -Not -BeNullOrEmpty
             $rec.Savings | Should -BeGreaterThan 0
@@ -47279,7 +47267,7 @@ Describe 'Round-4 PR 1 -- cross-scenario defers become savings-aware and SKU-pre
         }
 
         It 'SUPPRESS: a booked 090 no-Teams swap on the SAME E5 still deletes the E5 Voice card, chained' {
-            $results = @(Invoke-Scenarios -Scenarios @($script:r4s090, $script:r4s180) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-R4PstnTenant))
+            $results = @(Invoke-Scenarios -Scenarios @($script:r4s090, $script:r4s180) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-AuthoritativePstnTenant))
             $tu = @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })[0]
             $tu | Should -Not -BeNullOrEmpty -Because '090 must genuinely fire for this direction to prove anything'
             $tu.Savings | Should -BeGreaterThan 0
@@ -47292,7 +47280,7 @@ Describe 'Round-4 PR 1 -- cross-scenario defers become savings-aware and SKU-pre
             # SPE_E3 and prices its no-Teams twin, while 180's candidate set is SkuList
             # intersected with its own seven E5 spellings, so it prices SPE_E5. Two
             # licences, two figures -- the bare tag deleted the second outright.
-            $results = @(Invoke-Scenarios -Scenarios @($script:r4s090, $script:r4s180) -Context (New-R4E5Ctx @('SPE_E3', 'SPE_E5')) -TenantContext (New-R4PstnTenant))
+            $results = @(Invoke-Scenarios -Scenarios @($script:r4s090, $script:r4s180) -Context (New-R4E5Ctx @('SPE_E3', 'SPE_E5')) -TenantContext (New-AuthoritativePstnTenant))
             $tu = @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })[0]
             $tu | Should -Not -BeNullOrEmpty -Because '090 must genuinely book for this release case to prove anything'
             $tu.Savings | Should -BeGreaterThan 0
@@ -47307,7 +47295,7 @@ Describe 'Round-4 PR 1 -- cross-scenario defers become savings-aware and SKU-pre
             # SPE_E5_CALLINGMINUTES is in 090's trigger list with no no-Teams map entry, so
             # 090 takes its informational arm -- which stamps that spelling and books 0,
             # leaving the licence exactly where it was.
-            $results = @(Invoke-Scenarios -Scenarios @($script:r4s090, $script:r4s180) -Context (New-R4E5Ctx @('SPE_E5_CALLINGMINUTES', 'SPE_E5')) -TenantContext (New-R4PstnTenant))
+            $results = @(Invoke-Scenarios -Scenarios @($script:r4s090, $script:r4s180) -Context (New-R4E5Ctx @('SPE_E5_CALLINGMINUTES', 'SPE_E5')) -TenantContext (New-AuthoritativePstnTenant))
             $tu = @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })[0]
             $tu | Should -Not -BeNullOrEmpty -Because '090 must genuinely emit its zero card for this chain to prove anything'
             $tu.Savings | Should -Be 0
@@ -47318,11 +47306,11 @@ Describe 'Round-4 PR 1 -- cross-scenario defers become savings-aware and SKU-pre
 
         It 'SAVINGS-AWARENESS: a Savings=0 TEAMS_UNBUNDLING card naming this very E5 leaves 180 alive' {
             $stub = New-B2wClaim -Tag 'TEAMS_UNBUNDLING' -Sku 'SPE_E5' -Savings ([decimal]0)
-            $results = @(Invoke-Scenarios -Scenarios @($stub, $script:r4s180) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-R4PstnTenant))
+            $results = @(Invoke-Scenarios -Scenarios @($stub, $script:r4s180) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-AuthoritativePstnTenant))
             @($results | Where-Object { $_.Tag -eq 'E5_VOICE' }).Count | Should -Be 1 -Because 'a hedge that retains the suite is not a claim on it'
 
             $stubPaying = New-B2wClaim -Tag 'TEAMS_UNBUNDLING' -Sku 'SPE_E5' -Savings ([decimal]300)
-            $resultsPaying = @(Invoke-Scenarios -Scenarios @($stubPaying, $script:r4s180) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-R4PstnTenant))
+            $resultsPaying = @(Invoke-Scenarios -Scenarios @($stubPaying, $script:r4s180) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-AuthoritativePstnTenant))
             @($resultsPaying | Where-Object { $_.Tag -eq 'E5_VOICE' }).Count | Should -Be 0
         }
 
@@ -47354,7 +47342,7 @@ Describe 'Round-4 PR 1 -- cross-scenario defers become savings-aware and SKU-pre
         }
 
         It 'SUPPRESS: a booked 180 claim on the SAME E5 still deletes the Audio Conferencing card, chained' {
-            $results = @(Invoke-Scenarios -Scenarios @($script:r4s180, $script:r4s250) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-R4PstnTenant))
+            $results = @(Invoke-Scenarios -Scenarios @($script:r4s180, $script:r4s250) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-AuthoritativePstnTenant))
             $voice = @($results | Where-Object { $_.Tag -eq 'E5_VOICE' })[0]
             $voice.Savings | Should -BeGreaterThan 0
             $voice.Metadata.FlaggedSkus | Should -Contain 'SPE_E5'
@@ -47369,17 +47357,17 @@ Describe 'Round-4 PR 1 -- cross-scenario defers become savings-aware and SKU-pre
             # guard rots into decoration. The stub supplies the divergent-pick shape a
             # change to either scan would start producing.
             $stub = New-B2wClaim -Tag 'E5_VOICE' -Sku 'ENTERPRISEPREMIUM' -Savings ([decimal]77.28)
-            $results = @(Invoke-Scenarios -Scenarios @($stub, $script:r4s250) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-R4PstnTenant))
+            $results = @(Invoke-Scenarios -Scenarios @($stub, $script:r4s250) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-AuthoritativePstnTenant))
             @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 1 -Because 'a claim on another licence is different euros'
         }
 
         It 'SAVINGS-AWARENESS: a Savings=0 E5_VOICE card naming this very E5 leaves 250 alive' {
             $stub = New-B2wClaim -Tag 'E5_VOICE' -Sku 'SPE_E5' -Savings ([decimal]0)
-            $results = @(Invoke-Scenarios -Scenarios @($stub, $script:r4s250) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-R4PstnTenant))
+            $results = @(Invoke-Scenarios -Scenarios @($stub, $script:r4s250) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-AuthoritativePstnTenant))
             @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 1
 
             $stubPaying = New-B2wClaim -Tag 'E5_VOICE' -Sku 'SPE_E5' -Savings ([decimal]77.28)
-            $resultsPaying = @(Invoke-Scenarios -Scenarios @($stubPaying, $script:r4s250) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-R4PstnTenant))
+            $resultsPaying = @(Invoke-Scenarios -Scenarios @($stubPaying, $script:r4s250) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-AuthoritativePstnTenant))
             @($resultsPaying | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 0
         }
     }
@@ -47408,7 +47396,7 @@ Describe 'Round-4 PR 1 -- cross-scenario defers become savings-aware and SKU-pre
         }
 
         It 'AUTHORITATIVE CONTROL: a confirmed-zero PSTN log still books the delta at Medium and stamps the E5' {
-            $results = @(Invoke-Scenarios -Scenarios @($script:r4s250) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-R4PstnTenant))
+            $results = @(Invoke-Scenarios -Scenarios @($script:r4s250) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-AuthoritativePstnTenant))
             $rec = @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' })[0]
             $rec | Should -Not -BeNullOrEmpty
             $rec.Savings | Should -BeGreaterThan 0
@@ -47421,7 +47409,7 @@ Describe 'Round-4 PR 1 -- cross-scenario defers become savings-aware and SKU-pre
         It 'PROVENANCE: a collected-but-incomplete PSTN log says so rather than claiming the records were unavailable' {
             # Task B2's distinction, mirrored from 180:199-203. Naming the wrong provenance
             # state is a false claim when the data exists and is merely truncated.
-            $t = New-R4PstnTenant
+            $t = New-AuthoritativePstnTenant
             $t.PstnDataComplete = $false
             $results = @(Invoke-Scenarios -Scenarios @($script:r4s250) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext $t)
             $rec = @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' })[0]
