@@ -462,6 +462,92 @@ Describe 'Resolve-GroupMembersWithCache' {
         $third = Resolve-GroupMembersWithCache -GroupId '00000000-0000-0000-0000-000000000007'
         $third.Contains('[ALL_TENANT]') | Should -BeTrue
     }
+
+    # FU-11: the catch below returns the empty/partial $set with nothing but a WARN, so a
+    # group-scoped MDO rule whose expansion failed read as "covers nobody" while the stage
+    # flag still said "fully evaluated". The opt-in [ref] is the signal; it must stay a
+    # strict no-op for every caller that omits it (EntraCollection's two PIM/CA call sites).
+    It 'FU-11: omitting -ResolutionFailed leaves behavior unchanged -- a failed expansion still returns the empty set without throwing' {
+        Mock Invoke-MgGraphRequest -ModuleName Helpers { return $null }
+        Mock Invoke-GraphWithRetry -ModuleName Helpers { throw 'Simulated transient Graph failure' }
+
+        $result = $null
+        { $result = Resolve-GroupMembersWithCache -GroupId '00000000-0000-0000-0000-00000000000a' } | Should -Not -Throw
+        $result.Count | Should -Be 0
+        # The [ref] parameter's default is deliberately UNSET (never "= $null"): a [ref]
+        # default expression goes through the same type transformation as a supplied
+        # argument and $null cannot transform into [ref], throwing for every omitting
+        # caller (PR #91 lesson).
+    }
+
+    It 'FU-11: -ResolutionFailed is set true when the member expansion throws' {
+        Mock Invoke-MgGraphRequest -ModuleName Helpers { return $null }
+        Mock Invoke-GraphWithRetry -ModuleName Helpers { throw 'Simulated transient Graph failure' }
+
+        $failed = $false
+        $result = Resolve-GroupMembersWithCache -GroupId '00000000-0000-0000-0000-00000000000b' -ResolutionFailed ([ref]$failed)
+        $result.Count | Should -Be 0
+        $failed | Should -BeTrue -Because 'an empty set from a FAILED expansion is not evidence that the group covers nobody'
+    }
+
+    It 'FU-11: -ResolutionFailed stays false on a successful expansion' {
+        Mock Invoke-MgGraphRequest -ModuleName Helpers { return $null }
+        Mock Invoke-GraphWithRetry -ModuleName Helpers {
+            return @{
+                'value' = @( @{ 'userPrincipalName' = 'ok@contoso.com' } )
+                '@odata.nextLink' = $null
+            }
+        }
+
+        $failed = $false
+        $result = Resolve-GroupMembersWithCache -GroupId '00000000-0000-0000-0000-00000000000c' -ResolutionFailed ([ref]$failed)
+        $result.Contains('ok@contoso.com') | Should -BeTrue
+        $failed | Should -BeFalse
+    }
+
+    It 'FU-11: -ResolutionFailed stays false on the >10K circuit-breaker path' {
+        # [ALL_TENANT] is a MEASURED, usable answer (covers everyone), not a failure.
+        Mock Invoke-MgGraphRequest -ModuleName Helpers { return 15000 }
+
+        $failed = $false
+        $result = Resolve-GroupMembersWithCache -GroupId '00000000-0000-0000-0000-00000000000d' -ResolutionFailed ([ref]$failed)
+        $result.Contains('[ALL_TENANT]') | Should -BeTrue
+        $failed | Should -BeFalse
+    }
+
+    It 'FU-11: -ResolutionFailed is NOT set on the [ALL_TENANT] fallback after a failed re-expansion' {
+        # That path returns a conservative, USABLE answer (over-inclusive is the safe
+        # direction for MDO coverage), so it must not drive a stage into "unmeasured".
+        Mock Invoke-MgGraphRequest -ModuleName Helpers { return 20000 }
+        Resolve-GroupMembersWithCache -GroupId '00000000-0000-0000-0000-00000000000e' | Out-Null
+
+        Mock Invoke-GraphWithRetry -ModuleName Helpers { throw 'Simulated transient Graph failure' }
+        $failed = $false
+        $result = Resolve-GroupMembersWithCache -GroupId '00000000-0000-0000-0000-00000000000e' -NoCircuitBreaker -ResolutionFailed ([ref]$failed)
+
+        $result.Contains('[ALL_TENANT]') | Should -BeTrue
+        $failed | Should -BeFalse -Because 'the fallback answers the question conservatively -- it is not an unmeasured scope'
+    }
+
+    It 'FU-11: -ResolutionFailed stays false on a cache hit' {
+        Mock Invoke-MgGraphRequest -ModuleName Helpers { return $null }
+        Mock Invoke-GraphWithRetry -ModuleName Helpers {
+            return @{
+                'value' = @( @{ 'userPrincipalName' = 'cached@contoso.com' } )
+                '@odata.nextLink' = $null
+            }
+        }
+        Resolve-GroupMembersWithCache -GroupId '00000000-0000-0000-0000-00000000000f' | Out-Null
+
+        $failed = $false
+        $result = Resolve-GroupMembersWithCache -GroupId '00000000-0000-0000-0000-00000000000f' -ResolutionFailed ([ref]$failed)
+        $result.Contains('cached@contoso.com') | Should -BeTrue
+        $failed | Should -BeFalse
+        # Fable review (this branch): the title claims a CACHE HIT, so pin it -- without
+        # this the second call could re-expand successfully and the assertion above would
+        # still pass, proving nothing about the cached path.
+        Should -Invoke Invoke-GraphWithRetry -ModuleName Helpers -Times 1 -Exactly
+    }
 }
 
 # ============================================================
