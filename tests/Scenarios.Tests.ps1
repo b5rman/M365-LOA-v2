@@ -6201,6 +6201,10 @@ Describe 'Scenario evaluation -- 050-NoActivity extended' {
             $rec.Confidence | Should -Be 'Review'
             $rec.Text | Should -Match 'not viable'
             $rec.Text | Should -Match 'litigation hold'
+            # cubic PR #189 P2 retained-example control: on a mailbox-only block the
+            # current-tier suite demonstrably satisfies the hold it carries, so the example
+            # stays; the CPC-blocked arms drop it (pinned in the BF-163 Describe).
+            $rec.Text | Should -Match 'current-tier suite'
         }
 
         It 'Blocks the E1 downgrade when an active archive mailbox is provisioned' {
@@ -48859,6 +48863,7 @@ Describe 'BF-163 -- a Frontline / Shared Use Cloud PC blocks the same swaps an E
             # Cloud-PC-only block the mailbox wording would be a confusing suggestion.
             $rec.Text | Should -Match 'a target that carries the Cloud PC prerequisites'
             $rec.Text | Should -Not -Match 'hold/archive-capable target'
+            $rec.Text | Should -Not -Match 'current-tier suite' -Because 'nothing establishes the current suite supplies the Cloud PC prerequisites (cubic PR #189 P2)'
         }
 
         It 'MIXED BLOCKERS (cubic #189 P2): a Frontline Cloud PC plus a litigation hold names an alternative that resolves BOTH' {
@@ -48871,6 +48876,7 @@ Describe 'BF-163 -- a Frontline / Shared Use Cloud PC blocks the same swaps an E
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'is not viable'
             $rec.Text | Should -Match 'a target that is hold/archive-capable and carries the Cloud PC prerequisites' -Because 'suggesting only a hold/archive-capable target beside a named Cloud PC blocker offers an alternative that does not resolve it'
+            $rec.Text | Should -Not -Match 'current-tier suite' -Because 'the example is dropped whenever the Cloud PC blocker fired'
         }
 
         It 'D5: the blocked card stamps the exact-zero NoActRightsizeSave hatch, so Tier 1 cannot re-book the stack' {

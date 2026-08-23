@@ -617,7 +617,13 @@
                     } else {
                         "a hold/archive-capable target"
                     }
-                    $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). A downgrade to $e1TargetName is not viable: $($blockers -join '; '). Review whether resolving the blocker(s) first, or $e1AltTarget050 (e.g. the current-tier suite), would open a downgrade path.$storageWarning$powerPlatNote$copilotNote"
+                    # The "(e.g. the current-tier suite)" example is dropped whenever the
+                    # Cloud PC blocker fired (cubic PR #189 P2): the current suite demonstrably
+                    # satisfies a hold it carries, but nothing establishes it supplies Windows
+                    # Enterprise + Intune + Entra ID P1 (an Office 365 E3 base supplies none),
+                    # so on those cards the example could name a non-resolving target.
+                    $e1AltExample050 = if ($cpcPrereqHeld050) { "" } else { " (e.g. the current-tier suite)" }
+                    $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). A downgrade to $e1TargetName is not viable: $($blockers -join '; '). Review whether resolving the blocker(s) first, or $e1AltTarget050$e1AltExample050, would open a downgrade path.$storageWarning$powerPlatNote$copilotNote"
                     $rec.Savings = 0
                     $rec.Metadata['NoActRightsizeSave'] = [decimal]0
                     $e1ReviewOnly = $true
