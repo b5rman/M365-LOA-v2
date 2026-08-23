@@ -100,6 +100,39 @@ Describe 'Measure-AssessmentText -- the Task 0 measurement harness' {
         $flags[0].Tag | Should -Be 'COPILOT_ACTIVE'
     }
 
+    It 'the source scan reads STRING tokens only -- line, inline, and block comments never report a run-on' {
+        # cubic PR #193 round 3: only string tokens can reach rec.Text, so the tokenizer
+        # excludes every comment class at once; a line-based filter missed inline and
+        # <# block #> comments.
+        $dir = Join-Path $TestDrive 'scen'
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        @'
+# Options: (1) a line-comment decoy
+$x = 1  # trailing decoy: Options: (2) inline
+<#
+   Options: (a) block-comment decoy
+#>
+$rec = "Real card text. Options: (a) keep it or (b) drop it."
+'@ | Set-Content -LiteralPath (Join-Path $dir '999-Fixture.ps1')
+        $r = & $script:toolPath -ScenariosPath $dir 6>$null
+        @($r.OptionsRunOns).Count | Should -Be 1 -Because 'three comment decoys, one real string'
+        @($r.OptionsRunOns)[0].Line | Should -Be 6
+    }
+
+    It 'each " -- " separator and semicolon renders one token lighter -- cleanBody''s own rule' {
+        # cubic PR #193 round 3: the renderer runs cleanBody before splitting, turning
+        # " -- " and "; " into attached commas. A sentence measuring 41 raw tokens with
+        # one " -- " separator renders at 40 -- inside budget, and flagging it would
+        # misdirect the worklist.
+        $csv7 = Join-Path $TestDrive 'sep.csv'
+        # 39 words + ' -- ' + 1 word = 41 raw whitespace tokens, 40 after cleanBody.
+        $sep = ('word ' * 39).Trim() + ' -- last.'
+        @([PSCustomObject]@{ 'User Principal Name' = 'm@contoso.com'; 'Assessment' = $sep; 'All Tags' = 'DORMANT' }) |
+            Export-Csv -LiteralPath $csv7 -NoTypeInformation
+        $r = & $script:toolPath -CsvPath $csv7 6>$null
+        @($r.LongSegments).Count | Should -Be 0 -Because 'the rendered sentence is exactly at the 40-word budget once the separator collapses'
+    }
+
     It 'a chipped trailing money sentence does not count as a rendered bullet -- extractAmount''s own rule' {
         # cubic PR #193 round 2: the renderer strips the trailing money sentence into a
         # badge BEFORE formatRecBody splits the text, so a 7-bullet card with a money chip

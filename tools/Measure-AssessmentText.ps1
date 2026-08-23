@@ -78,17 +78,29 @@ function Get-TokenCount {
 }
 
 # -- 1. Source scan: Options run-ons the splitter cannot break --
+# TOKENIZER, not line grep (cubic PR #193 round 3): only STRING tokens can reach
+# rec.Text, so scanning them excludes every comment class at once -- line comments,
+# INLINE trailing comments, and <# block #> comments (two scenarios carry the pattern
+# only in comments DESCRIBING the July PR C reshape, and listing those would misdirect
+# the Task 2 worklist at exactly the files already fixed).
+$stringKinds = @(
+    [System.Management.Automation.Language.TokenKind]::StringLiteral
+    [System.Management.Automation.Language.TokenKind]::StringExpandable
+    [System.Management.Automation.Language.TokenKind]::HereStringLiteral
+    [System.Management.Automation.Language.TokenKind]::HereStringExpandable
+)
 $optionsRunOns = @(Get-ChildItem (Join-Path $ScenariosPath '*.ps1') | ForEach-Object {
     $file = $_
-    # Comment lines are excluded: two scenarios carry "Options: (1) ..." only inside
-    # comments DESCRIBING the July PR C reshape, and listing those would misdirect the
-    # Task 2 worklist at exactly the files already fixed.
-    Select-String -LiteralPath $file.FullName -Pattern 'Options:\s*\(' |
-        Where-Object { $_.Line.TrimStart() -notmatch '^#' } | ForEach-Object {
-        [PSCustomObject]@{
-            File    = $file.Name
-            Line    = $_.LineNumber
-            Preview = (($_.Line.Trim() -replace '\s+', ' ').Substring(0, [Math]::Min(100, ($_.Line.Trim() -replace '\s+', ' ').Length)))
+    $fileTokens = $null; $parseErrors = $null
+    [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$fileTokens, [ref]$parseErrors) | Out-Null
+    foreach ($t in $fileTokens) {
+        if ($t.Kind -in $stringKinds -and $t.Text -match 'Options:\s*\(') {
+            $flat = ($t.Text -replace '\s+', ' ').Trim()
+            [PSCustomObject]@{
+                File    = $file.Name
+                Line    = $t.Extent.StartLineNumber
+                Preview = $flat.Substring(0, [Math]::Min(100, $flat.Length))
+            }
         }
     }
 })
@@ -117,6 +129,17 @@ if ($CsvPath) {
             # the dashboard never renders these segments on assessment cards, so measuring
             # them reports false over-budget findings (cubic PR #193 round 2).
             if ($tag -eq 'COPILOT_ACTIVE' -and $i -gt 0 -and $segments.Count -gt 1) { continue }
+            # cleanBody mirror, FIRST -- the renderer's order is cleanBody -> extractAmount
+            # -> split (M365-Heatmap.ps1:2894-2895). Each " -- " separator and semicolon
+            # becomes an attached comma, so the RENDERED text is one token lighter per
+            # separator than the raw CSV; counting raw tokens overstates (cubic PR #193
+            # round 3). Em-dash via char code (ASCII-only source rule).
+            $seg = $seg.Trim()
+            $seg = $seg -replace "\s*$([char]0x2014)\s*", ', '
+            $seg = $seg -replace '\s*--\s*', ', '
+            $seg = $seg -replace ';\s*', ', '
+            $seg = $seg -replace ',\s*,', ','
+            $seg = $seg -replace '^,\s*', ''
             # extractAmount mirror: strip the chipped trailing money sentence the way the
             # renderer does (replace with '.', collapse the doubled period) BEFORE
             # splitting -- it renders as a badge, not a bullet.

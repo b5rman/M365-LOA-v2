@@ -12,7 +12,7 @@ Pester test count the change was gated on. The current release is summarised in
   length against the dashboards' own sentence rules (run-on option lists in source; CSV
   segments over 7 sentences or carrying a 40+ word sentence). Groundwork for the
   assessment-text compaction series -- no card text, figure, or assessment changes.
-- **Test coverage**: 5,121 -> 5,131 Pester tests (29th test file).
+- **Test coverage**: 5,121 -> 5,133 Pester tests (29th test file).
 
 ### v0.9.151 -- The Teams-free Microsoft 365 E5 editions regain family entitlements the catalogue had dropped
 
