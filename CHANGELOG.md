@@ -1,10 +1,25 @@
 # Changelog
 
-Current: **v0.9.150**
+Current: **v0.9.151**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.151 -- The Teams-free Microsoft 365 E5 editions regain family entitlements the catalogue had dropped
+
+- Six Microsoft 365 E5 no-Teams catalogue rows were missing four entitlements every
+  with-Teams edition of the same family carries (Azure Information Protection P1, Stream,
+  and the two free Power Platform plans). Coverage reads and the redundant-license check
+  now see them: a standalone AIP P1 held next to one of these suites is correctly assessed
+  as covered by the suite, and a co-held E3-family or Office 365 E5 no-Teams suite is now
+  recognised as fully covered by one of these editions (the same suite-covers-suite
+  behavior the with-Teams family has always had). The Office 365 E5 no-Teams editions are
+  deliberately unchanged -- that family does not bundle AIP P1.
+- Guard hardening, no assessment change: a chained test now pins the
+  zero-usage-to-Cloud-PC hand-off end to end, and the source-scan ban on re-inlined Cloud
+  PC detector patterns catches the anchored single-family form it previously missed.
+- **Test coverage**: 5,108 -> 5,121 Pester tests.
 
 ### v0.9.150 -- A failed identity lookup can no longer read as zero Defender coverage
 

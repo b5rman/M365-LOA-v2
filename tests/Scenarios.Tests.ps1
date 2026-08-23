@@ -43712,6 +43712,144 @@ Describe 'BF-133 -- 050 BACKGROUND_SYNC yields to a Cloud PC and hedges on a rec
 }
 
 # ============================================================
+# FU-07 -- the 050 -> 150 hand-off, asserted at the CHAIN level.
+#
+# BF-133 arm (a) made 050 return $null for a passive-sync seat holding a Cloud PC partnumber,
+# on the reasoning that 150-CloudPcUtilization defers on the PRESENCE of BACKGROUND_SYNC
+# (150:30-31) and so would go silent if 050 emitted one. Both halves shipped tested in
+# isolation, and neither test could see the property that actually matters: that the seat
+# ends up assessed by SOMEBODY. A hand-off is only correct if the receiver accepts -- the
+# CpcStatus-only case in the BF-133 block above is the same bug in the opposite direction,
+# where a wider hand-off predicate dropped the seat into a gap.
+#
+# Fixtures are LOCAL (this file's documented trap: a helper in another Describe's BeforeAll
+# is invisible under -FullNameFilter).
+# ============================================================
+Describe 'FU-07 -- a passive-sync Cloud PC seat is handed from 050 to 150, and 150 accepts it' {
+    BeforeAll {
+        $script:fu07s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $script:fu07s150 = $script:allScenarios | Where-Object { $_.Tag -eq 'CLOUD_PC' }
+        # Non-vacuity: several assertions below are absence assertions, and a scenario that
+        # failed to load would satisfy every one of them for the wrong reason.
+        $script:fu07s050 | Should -Not -BeNullOrEmpty
+        $script:fu07s150 | Should -Not -BeNullOrEmpty
+        $script:fu07s050.Priority | Should -BeLessThan $script:fu07s150.Priority -Because 'the real per-user loop runs 050 first -- the chain order below has to be the production order'
+
+        # The BF-133 arm-(a) shape: OneDrive syncing in the background, nothing else, and a
+        # PRICED Cloud PC Enterprise partnumber in the SkuList. Every counter the
+        # $isPassiveSyncOnly predicate reads is stated rather than inherited.
+        function script:New-Fu07Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C_8GB_128GB')
+            $ctx.HasCpcEnterprise = $true
+            # 150's prerequisite leg reads these; supplied so the only card in play is the
+            # utilization assessment this test is about.
+            [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
+            [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
+            [void]$ctx.EffectiveSkuSet.Add('WIN10_PRO_ENT_SUB')
+            $ctx.HasAnyActivity = $true
+            $ctx.ODSynced = 5; $ctx.ODViewed = 0; $ctx.ODShared = 0
+            $ctx.EmailTotal = 0; $ctx.TeamsTotal = 0; $ctx.SPViewed = 0
+            $ctx.EmailRead = 0
+            $ctx.TeamsCalls = 0; $ctx.TeamsPrivateMsg = 0; $ctx.TeamsMeetingsOrganized = 0
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.AnnualCost = 400
+            # A STALE sign-in on purpose: this is the arm that, without the Cloud PC hand-off,
+            # would book the full Tier-1 abandoned-device reclaim (the BF-133 CONTROL case
+            # above pins exactly that on the same shape minus the Cloud PC). So the hand-off,
+            # not the recent-sign-in demotion, is what this test is measuring.
+            #
+            # IsDormant stays FALSE and LastSignIn stays non-empty, and both are load-bearing:
+            # 050 early-returns on either one (050:21-22), so a fixture carrying them would
+            # satisfy the "050 is silent" assertion below for a reason that has nothing to do
+            # with the hand-off. That constraint is also why the receiving card is
+            # CPC_LOW_USAGE rather than CPC_DORMANT -- 150's dormant arm (150:234) keys on
+            # exactly the two states 050 refuses to assess, so no seat can reach the hand-off
+            # and that arm at once.
+            $ctx.DaysSinceSignIn = 60
+            return $ctx
+        }
+
+        function script:New-Fu07Tenant {
+            $t = New-TestTenantContext
+            $t.CloudPcUsageLoaded = $true
+            $t.LkpCloudPcUsageHours = @{ 'testuser@contoso.com' = [decimal]0 }
+            # >= 14 so the recency guard reads "not recently connected" from the Cloud PC's
+            # own report and never falls back to the Entra sign-in proxy.
+            $t.LkpCloudPcDaysSinceSignIn = @{ 'testuser@contoso.com' = 120 }
+            return $t
+        }
+    }
+
+    It 'THE CHAIN: 050 stays silent and 150 books the Cloud PC assessment for the same seat' {
+        $ctx = New-Fu07Ctx
+        $results = @(Invoke-Scenarios -Scenarios @($script:fu07s050, $script:fu07s150) -Context $ctx -TenantContext (New-Fu07Tenant))
+
+        # Half one: 050 produced nothing at all for this seat -- not the abandoned-device
+        # reclaim, not a hedged card, not a cold-storage escalation.
+        @($results | Where-Object { $_.Tag -in @('BACKGROUND_SYNC', 'NO_ACTIVITY', 'COLD_STORAGE') }) | Should -BeNullOrEmpty `
+            -Because '050 hands a Cloud PC seat over rather than booking the whole licence on an abandoned-device premise the provisioned Cloud PC contradicts'
+
+        # Half two -- the half BF-133 never asserted: the receiver actually took it, WITH money.
+        $cpc = @($results | Where-Object { $_.Tag -in @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN', 'CPC_LOW_USAGE') })
+        $cpc.Count | Should -Be 1 -Because 'the seat has to be assessed by somebody -- a hand-off into silence is the failure mode this test exists for'
+        $cpc[0].Tag      | Should -Be 'CPC_LOW_USAGE' -Because 'this seat is neither dormant nor never-signed-in -- see the fixture note'
+        $cpc[0].Savings  | Should -BeGreaterThan 0 -Because "150's deferral flag reads NO_ACTIVITY/BACKGROUND_SYNC presence, so a card from 050 would have zeroed this seat's only remaining figure"
+        $cpc[0].Savings  | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'CPC_E_2C_8GB_128GB') * 12, 2)) -Because 'the figure is the Cloud PC annual cost, not the suite'
+        # And no prerequisite noise: the fixture supplies all three, so the one card above is
+        # the only thing 150 has to say about this seat.
+        @($results | Where-Object { $_.Tag -eq 'CPC_PREREQUISITE' }) | Should -BeNullOrEmpty
+    }
+
+    It 'THE COUPLING: a BACKGROUND_SYNC prior really does silence 150s money card' {
+        # Why the hand-off had to be a return-null rather than a hedge. Injected through a
+        # stand-in scenario so the coupling is proven against 150's REAL deferral code on a
+        # ctx 150 otherwise assesses -- 050 itself can no longer produce this combination.
+        $prior = @{
+            Tag = 'BACKGROUND_SYNC'; Category = 'Background Sync Only'; Tier = 1
+            Confidence = 'Medium'; Priority = 49; DependsOn = @()
+            Evaluate = {
+                param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+                $r = [Recommendation]::new()
+                $r.Tag = 'BACKGROUND_SYNC'; $r.Category = 'Background Sync Only'
+                $r.Text = 'stand-in for the card 050 no longer emits on a Cloud PC seat'
+                $r.Savings = $ctx.AnnualCost; $r.Confidence = 'Medium'; $r.Tier = 1
+                return $r
+            }
+        }
+        $ctx = New-Fu07Ctx
+        $results = @(Invoke-Scenarios -Scenarios @($prior, $script:fu07s150) -Context $ctx -TenantContext (New-Fu07Tenant))
+        @($results | Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' }).Count | Should -Be 1 -Because 'non-vacuity: the stand-in must actually have fired'
+        @($results | Where-Object { $_.Tag -in @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN', 'CPC_LOW_USAGE') }) | Should -BeNullOrEmpty `
+            -Because '150 defers on BACKGROUND_SYNC presence -- this is the assessment the hand-off preserves'
+    }
+
+    It 'CONTROL: 150 alone reaches the same card, so the chain adds no suppression of its own' {
+        $ctx = New-Fu07Ctx
+        $results = @(Invoke-Scenarios -Scenarios @($script:fu07s150) -Context $ctx -TenantContext (New-Fu07Tenant))
+        @($results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }).Count | Should -Be 1
+    }
+
+    It 'FIXTURE CONTROL: the same shape minus the Cloud PC still takes 050s full-reclaim arm -- the Describe verifies its own fixture' {
+        # Fable review MEDIUM (this branch): THE CHAIN only exercises the hand-off if the
+        # fixture satisfies 050's $isPassiveSyncOnly. If the fixture drifts (someone sets
+        # ODViewed or EmailRead while adjusting it), 050 goes silent via a DIFFERENT branch,
+        # 150 still books its card, and all three Its above keep passing while testing
+        # nothing. This control runs 050 on the SAME fixture minus the Cloud PC and demands
+        # the full-reclaim BACKGROUND_SYNC -- so a drifted fixture fails here first.
+        $ctx = New-Fu07Ctx
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.HasCpcEnterprise = $false
+        $results = @(Invoke-Scenarios -Scenarios @($script:fu07s050) -Context $ctx -TenantContext (New-Fu07Tenant))
+        $bg = @($results | Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' })
+        $bg.Count      | Should -Be 1 -Because 'the fixture must still be the passive-sync shape 050s hand-off gate reads'
+        $bg[0].Tier    | Should -Be 1
+        $bg[0].Savings | Should -Be 400 -Because 'the stale-sign-in arm books the full AnnualCost -- the figure the hand-off exists to withhold from a Cloud PC seat'
+    }
+}
+
+# ============================================================
 # BF-132 -- 050-NoActivity's right-size deltas book the retained Cloud PC as suite waste
 # ============================================================
 Describe 'BF-132 -- 050 right-size deltas exclude the retained Cloud PC licence' {
