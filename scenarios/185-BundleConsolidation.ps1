@@ -168,7 +168,24 @@
         # second literal list to drift out of step with $e3TargetOf / $e5BundleMap.
         $hasUnifiedM365 = @($ctx.SkuList | Where-Object { $_ -in @("SPE_E3","SPE_E5","MICROSOFT365_E3","MICROSOFT365_E5","Microsoft_365_E3_Extra_Features") }).Count -gt 0
         if ($hasUnifiedM365) { return $null }
-        if ($priorResults.ContainsKey('SUITE_INVERSION') -or $priorResults.ContainsKey('E5_CONSOLIDATION')) { return $null }
+        # BF-160: E5_CONSOLIDATION DROPPED, and SUITE_INVERSION moved into the SKU-precise
+        # collection below.
+        #
+        # 085-SuiteInversion emits E5_CONSOLIDATION on both of its non-booking exits
+        # (085:242 unpriced, 085:291 "not cheaper"), always at Savings = 0 and never stamped,
+        # so a savings-aware or SKU-precise form of the term could never fire and the bare
+        # form was pure deletion. The two cards are not in conflict either: 085 books nothing
+        # and names no action to take, while this scenario books a real figure for a
+        # DIFFERENT target (a unified Microsoft 365 bundle, not an Office 365 E5), and the
+        # standing rule is that a prior booking 0 is a retain rather than a claim (026/D3,
+        # 070/BF-015). The both-options directive says release it. Zero-and-demote is NOT the
+        # answer here, unlike 145<->195 or 232: that contract applies when a competing route
+        # has actually claimed the seat, and 085 has claimed nothing -- zeroing this card
+        # would discard the only costed figure on it, which is deletion by another name.
+        #
+        # Reachability is ordinary: an Office 365 E3 trio holder co-holding one priced
+        # E5-absorbed add-on (ENTERPRISEPACK 27.58 + Power BI Pro 12.10 against an
+        # ENTERPRISEPREMIUM at 43.49) lands on 085's zero arm.
 
         # BF-104 (same-seat class a). Both branches below propose replacing the user's
         # Office 365 suite as part of a three-licence consolidation, and two earlier
@@ -190,9 +207,19 @@
         # must not delete this consolidation, so each branch matches its own selected
         # source SKU against these lists rather than trusting the tag alone.
         #
+        # BF-160 adds a fourth producer to the same list. 085-SuiteInversion prices
+        # consolidating a base suite plus its paid add-ons INTO an E5, and since cubic
+        # PR #165 (085:289) its savings-bearing arm stamps that BASE alongside the absorbed
+        # add-ons -- so when the base is the very Office 365 suite one of the branches below
+        # picked, the two cards are competing replacements for one licence and this branch
+        # stands down; when 085 landed on a DIFFERENT co-held suite, this consolidation is
+        # untouched. The zero-savings E5_CONSOLIDATION arm carries no stamp, so the
+        # `Savings -gt 0` filter drops it here exactly as it drops FRONTLINE_BLOCKED --
+        # which is the whole reason the tag needed no term of its own above.
+        #
         # Collected ONCE here; the E3 and E5 branches below each test their own pick.
         $claimedSuiteSkus185 = @()
-        foreach ($claimKey185 in @('FRONTLINE', 'FRONTLINE_RESCUE', 'TEAMS_UNBUNDLING')) {
+        foreach ($claimKey185 in @('FRONTLINE', 'FRONTLINE_RESCUE', 'TEAMS_UNBUNDLING', 'SUITE_INVERSION')) {
             if ($priorResults.ContainsKey($claimKey185)) {
                 $claimedSuiteSkus185 += @($priorResults[$claimKey185] | Where-Object { $_.Savings -gt 0 } |
                     ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })

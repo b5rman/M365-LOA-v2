@@ -69,6 +69,12 @@
         $pstnAvailable = ($tenant -and $tenant.ContainsKey('AvailableData') -and
                           @($tenant.AvailableData) -contains 'PstnData' -and
                           $tenant.ContainsKey('PstnCallProfile'))
+        # Provenance, captured BEFORE the completeness gate below can flip $pstnAvailable
+        # back to $false: "the records were never collected" and "they were collected but
+        # truncated" are different facts about this run, and naming the wrong one is a false
+        # claim when the data does exist. 180:196-198 (Task B2) draws the same distinction
+        # for the same reason; the proxy arm's verify note at the bottom reads this flag.
+        $pstnCollected250 = $pstnAvailable
         $pstnCallCtx = ""
         if ($pstnAvailable) {
             $pstnProfile = $null
@@ -187,7 +193,7 @@
         # same fix, and MORE money at stake here because this scenario books $annualSave on
         # both arms while 180's proxy arm books 0 since BF-085).
         #
-        # FRONTLINE_BLOCKED DROPPED, not made savings-aware: all nine of 080's emissions of it
+        # FRONTLINE_BLOCKED DROPPED, not made savings-aware: all ten of 080's emissions of it
         # book Savings = 0 and every one KEEPS the source suite, so it can neither
         # double-count nor void an Audio Conferencing swap -- and a `Savings -gt 0` filter over
         # a tag that is 0 by construction is a guard that can never fire. The removal is the
@@ -210,12 +216,31 @@
         }
         if ($frontlineClaimedSkus250 -contains $userE5) { return $null }
 
-        # Suppress if already flagged for Tier 1 removal or E5 Voice already covers this
+        # BF-154: E5_VOICE was the last term of the Tier-1-removal chain below, as a bare
+        # ContainsKey -- and it does not belong in that chain at all. 180-E5VoiceShelfware
+        # proposes the same No-PSTN swap this scenario does (for SPE_E5/MICROSOFT365_E5 it
+        # even resolves the IDENTICAL target, SPE_E5_NOPSTNCONF), so when it BOOKS, the two
+        # cards are literally the same euros and the defer is right. But since BF-085 its
+        # VoIP-proxy arm books 0 and stays unstamped, because a Teams VoIP/video call count
+        # cannot establish Audio Conferencing dial-in either way -- and 180's trigger list and
+        # proxy predicate are byte-identical to this file's, so on every tenant without a
+        # complete getPstnCalls log that zero card preceded, and silently deleted, this
+        # scenario's own card.
+        #
+        # SAVINGS-AWARE and SKU-PRECISE against $userE5 (picked at :56-59, above this guard --
+        # no move needed here, unlike in 180), the same shape as the TEAMS_UNBUNDLING, BUNDLE
+        # and FRONTLINE guards above.
+        $e5VoiceClaimedSkus250 = if ($priorResults.ContainsKey('E5_VOICE')) {
+            @($priorResults['E5_VOICE'] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+        } else { @() }
+        if ($e5VoiceClaimedSkus250 -contains $userE5) { return $null }
+
+        # Suppress if already flagged for Tier 1 removal
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
-            $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or
-            $priorResults.ContainsKey('E5_VOICE')) { return $null }
+            $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
 
         $e5Name = Resolve-SkuFriendlyName $userE5
         $e5Price = Get-SkuMonthlyPrice $userE5
@@ -251,11 +276,50 @@
         # spelling, no pricing row) must not render a factually false "(EUR 0.00/mo)" --
         # omit the price parenthetical entirely (232's price-guard convention).
         $e5PriceLabel = if ($e5Price -gt 0) { " ($([char]0x20AC)$($e5Price.ToString('N2'))/mo)" } else { "" }
+        # Round-4 PR 1 (owner decision) -- the VoIP-proxy arm books nothing.
+        #
+        # This scenario and 180-E5VoiceShelfware reached OPPOSITE money verdicts on
+        # byte-identical evidence: the same seven-spelling trigger list, the same
+        # `TeamsCalls -gt 0 -or TeamsMeetingsOrganized -gt 0` predicate, and on the E5-family
+        # spellings the same swap target. 180 has booked 0 on that evidence since BF-085,
+        # with the reasoning stated at 180:206-210 -- a Teams VoIP/video call count and a
+        # meeting-organizer count cannot establish Audio Conferencing DIAL-IN either way, so
+        # the delta is not a figure the audit can stand behind. This scenario booked it at
+        # Medium anyway. BF-154's fix is what releases that population to customers, so the
+        # inconsistency would have been rendered rather than hidden; the repo's every prior
+        # call on this question (BF-085 itself, RC6 ord 62/63, PR #111's MCOMEETADV branch in
+        # 095) ranks evidence honesty above booked volume.
+        #
+        # The AUTHORITATIVE arm is UNTOUCHED: a complete getPstnCalls log with a zero
+        # Conference counter is a confirmed absence of dial-in, and that still books at
+        # Medium and still stamps.
+        #
+        # Only the arm that BOOKED money changes. The informational (zero-delta) branch
+        # below already books nothing and makes no dial-in claim beyond the measured
+        # counters it prints, so it needs no demotion -- a scope boundary, pinned by test.
+        $acProxyOnly250 = -not $pstnAvailable
+        $acConfidence250 = 'Medium'
+        # Provenance-correct verify note, mirroring 180:199-203 rather than asserting the
+        # records were absent when they were merely truncated.
+        $acVerifyNote250 = if ($pstnCollected250) {
+            " PSTN call records were collected but incomplete for this run, so this finding rests on the Teams meeting and call counts as a proxy -- verify actual dial-in conferencing usage before switching."
+        } else {
+            " PSTN call records were not available, so this finding rests on the Teams meeting and call counts as a proxy -- verify actual dial-in conferencing usage before switching."
+        }
         if ($noAudioSku -and $noAudioPrice -gt 0 -and $annualSave -gt 0) {
             $noAudioName = Resolve-SkuFriendlyName $noAudioSku
+            # The figure stays visible either way -- on the proxy path it is rendered as the
+            # conditional it always was (the 215-WindowsLicenseWaste RC1 / 265-F3ToF1 RC1 /
+            # 180:212 wording precedent), never in the booking voice.
+            $acSavingsClaim250 = if ($acProxyOnly250) {
+                "A confirmed downgrade would reduce spend by $([char]0x20AC)$($annualSave.ToString('N2'))/yr.$acVerifyNote250"
+            } else {
+                "Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
+            }
+            if ($acProxyOnly250) { $acConfidence250 = 'Review' }
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $e5Name$e5PriceLabel but $usageCtx If PSTN dial-in capability is not required, $noAudioName ($([char]0x20AC)$($noAudioPrice.ToString('N2'))/mo) may be a better fit. Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
-            $rec.Savings = $annualSave
+            $rec.Text = "Holds $e5Name$e5PriceLabel but $usageCtx If PSTN dial-in capability is not required, $noAudioName ($([char]0x20AC)$($noAudioPrice.ToString('N2'))/mo) may be a better fit. $acSavingsClaim250"
+            $rec.Savings = if ($acProxyOnly250) { [decimal]0 } else { $annualSave }
             # BF-146 producer stamp (batch-B class (b)). Inside the priced-delta guard on
             # purpose: this is the only arm that books euros, and it books them against the
             # ONE E5 spelling picked at :56-59 (priced-target-preferred). A consumer deferring
@@ -263,13 +327,19 @@
             # suite -- the same SKU-precision this file already demands of its own BUNDLE and
             # FRONTLINE guards above. The informational else-branch below books 0 and stays
             # unstamped: no card, no claim.
-            $rec.Metadata.FlaggedSkus = [string[]]@($userE5)
+            #
+            # Round-4 PR 1: keyed on the FIGURE rather than on the branch, exactly as 180:227
+            # already is. The proxy arm above lives inside this same priced-delta guard but
+            # books 0, and an unbooked card claims nothing -- so a consumer deferring to
+            # AUDIO_CONF_SHELFWARE (256:125-128) reads no claim there and keeps its own
+            # alternative alive.
+            if ($rec.Savings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]@($userE5) }
         } else {
             $rec = [Recommendation]::new()
             $rec.Text = "Holds $e5Name$e5PriceLabel which includes Teams Audio Conferencing (PSTN dial-in), but $usageCtx If Audio Conferencing is not required, a license without this entitlement may be worth considering."
             $rec.Savings = 0
         }
-        $rec.Confidence = 'Medium'; $rec.Tier = 2
+        $rec.Confidence = $acConfidence250; $rec.Tier = 2
         return $rec
     }
 }

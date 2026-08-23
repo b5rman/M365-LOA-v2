@@ -56,22 +56,47 @@
         # Metadata.FlaggedSkus and every one of them prices exactly ONE licence. The claimed
         # sets are collected below beside $bundleClaimedSkus256 and tested against $userSuite
         # once the suite pick exists; FRONTLINE_BLOCKED is DROPPED rather than made
-        # savings-aware (all nine of 080's emissions book 0 and keep the source suite, so a
+        # savings-aware (all ten of 080's emissions book 0 and keep the source suite, so a
         # `Savings -gt 0` term over it could never fire -- the G+H rule that a guard must be
-        # able to fail). Everything still listed here stays PRESENCE-based deliberately:
-        # 085's two tags stamp nothing for the whole stack they price, and 130/135/145/190's
-        # legs are contradictory-advice cases rather than double-count ones.
+        # able to fail).
+        #
+        # BF-160 lifted a sixth term, E5_CONSOLIDATION, and DROPPED it for the same reason
+        # FRONTLINE_BLOCKED was dropped: 085-SuiteInversion emits it on both of its
+        # non-booking exits (085:242, 085:291), always at Savings = 0 and never stamped, so
+        # no savings-aware or SKU-precise form of it could ever fire and the bare form was
+        # pure deletion. Its own card says the E5 move is "not cheaper" and KEEPS the suite,
+        # which makes this standalone-Exchange swap a live ALTERNATIVE rather than void
+        # advice -- the reading 200:91-95 already records for this tag. SUITE_INVERSION, its
+        # co-located twin, does claim and IS stamped (085:289), so it moved to the SKU-precise
+        # set below instead. Everything still listed here stays PRESENCE-based deliberately:
+        # 130/135/145/190's legs are contradictory-advice cases rather than double-count ones,
+        # and their producers stamp nothing this scenario could match on.
         if ($priorResults.ContainsKey('BIZ_DOWNGRADE') -or
             $priorResults.ContainsKey('E1_TO_BASIC') -or
             $priorResults.ContainsKey('E3_TO_BP') -or $priorResults.ContainsKey('APPS_ARBITRAGE') -or
-            $priorResults.ContainsKey('LEGACY_SERVICE') -or $priorResults.ContainsKey('FORWARDING_MAILBOX') -or
-            $priorResults.ContainsKey('SUITE_INVERSION') -or $priorResults.ContainsKey('E5_CONSOLIDATION')) { return $null }
-        # Savings-aware: 090 also fires TEAMS_UNBUNDLING with Savings=0 in some branches
-        # (its unpriced/no-map-entry fallback) -- only defer when it carried real savings.
-        if ($priorResults.ContainsKey('TEAMS_UNBUNDLING')) {
-            $tuHasSavings = @($priorResults['TEAMS_UNBUNDLING'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0
-            if ($tuHasSavings) { return $null }
-        }
+            $priorResults.ContainsKey('LEGACY_SERVICE') -or $priorResults.ContainsKey('FORWARDING_MAILBOX')) { return $null }
+        # BF-158: the LAST of this scenario's five suite-swap defers still tested tag-wide.
+        # The `Savings -gt 0` filter is load-bearing and stays (090 fires TEAMS_UNBUNDLING at
+        # Savings=0 on its unpriced/no-map-entry fallback, which keeps the licence), but the
+        # SKU test was missing: 090 takes the FIRST Teams-bundled entry in SkuList order
+        # (090:186) while this scenario takes the first USABLE suite (:311-314) -- two
+        # different selection algorithms over one SkuList, so on a co-hold they can land on
+        # different seats and a claim on the other one must not delete this card. Collected
+        # here with its four siblings; tested below, where the pick exists.
+        $teamsUnbundlingClaimedSkus256 = if ($priorResults.ContainsKey('TEAMS_UNBUNDLING')) {
+            @($priorResults['TEAMS_UNBUNDLING'] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+        } else { @() }
+        # BF-160 consumer half: SUITE_INVERSION prices consolidating a base suite plus its
+        # paid add-ons INTO an E5, and 085:289 stamps that base alongside the absorbed
+        # add-ons. When the base IS the suite this scenario priced, the two are mutually
+        # exclusive replacements for one licence; when it is a different suite on the same
+        # seat, this finding stands. Same collect-here / test-after-the-pick placement rule
+        # as its four siblings (090:112-115 is the reference idiom).
+        $suiteInversionClaimedSkus256 = if ($priorResults.ContainsKey('SUITE_INVERSION')) {
+            @($priorResults['SUITE_INVERSION'] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+        } else { @() }
         # BF-138: 080-FrontlinePipeline proposes an F3/F1 replacement for the SAME suite this
         # scenario would swap for a standalone Exchange plan. SAVINGS-AWARE (a hedged 080 card
         # retains the licence, so the alternative stands) and SKU-PRECISE against $userSuite --
@@ -325,6 +350,11 @@
         if ($e5VoiceClaimedSkus256 -contains $userSuite) { return $null }
         if ($e3ToE1ClaimedSkus256 -contains $userSuite) { return $null }
         if ($audioConfClaimedSkus256 -contains $userSuite) { return $null }
+        # BF-158 / BF-160, same placement rule and same reason: 090 and 085 each price ONE
+        # licence and stamp it, so each claim is tested against the suite THIS scenario
+        # priced rather than against the tag alone.
+        if ($teamsUnbundlingClaimedSkus256 -contains $userSuite) { return $null }
+        if ($suiteInversionClaimedSkus256 -contains $userSuite) { return $null }
         # BF-107 (cubic P2): the fail-closed fallback above can hand back a PRICED candidate
         # whose bundle composition is unestablishable -- no suiteIncludes row of its own AND
         # none via its canonical. The netting below then finds nothing to net (every

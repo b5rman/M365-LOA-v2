@@ -8,10 +8,11 @@
         if (-not $ctx.IsLicensed) { return $null }
         # Suppress when contradictory scenarios already fired
         if ($priorResults.ContainsKey('NON_HUMAN_PREMIUM')) { return $null }
-        if ($priorResults.ContainsKey('TEAMS_UNBUNDLING')) { return $null }
         # BF-067 / BF-093: the frontline defer moved DOWN, below the SKU pick -- see the guard
         # after $e5Sku is resolved. It is savings-aware and SKU-precise there, and it no longer
         # names FRONTLINE_BLOCKED at all.
+        # BF-155: the TEAMS_UNBUNDLING defer moved DOWN with it, for the same two reasons and
+        # by the same precedent -- see the guard beside the frontline one below.
         # Defer when 010 has claimed this account for license REMOVAL (DISABLED_ACCOUNT /
         # DISABLED_ACCOUNT_REVIEW / DISABLED_SHARED_MAILBOX / INACTIVE_HOLD) -- a voice
         # downgrade rec on top would contradict it and double-claim savings. NOT suppressed
@@ -98,7 +99,7 @@
         # ContainsKey over FRONTLINE / FRONTLINE_RESCUE / FRONTLINE_BLOCKED at the top of the
         # file, and both halves of that were wrong.
         #
-        # FRONTLINE_BLOCKED IS DROPPED OUTRIGHT, not made savings-aware (BF-067). All NINE of
+        # FRONTLINE_BLOCKED IS DROPPED OUTRIGHT, not made savings-aware (BF-067). All TEN of
         # 080's FRONTLINE_BLOCKED emissions book Savings = 0, Review, Tier 2, and every one of
         # them KEEPS the source suite -- the tag means "this seat is NOT a viable F-series
         # candidate", so nothing about it makes an Audio-Conferencing swap void or
@@ -131,6 +132,33 @@
             }
         }
         if ($frontlineClaimedSkus180 -contains $e5Sku) { return $null }
+
+        # BF-155 -- the TEAMS_UNBUNDLING defer, rewritten and RELOCATED here from the top of
+        # the file, where it was a bare `ContainsKey(...) { return $null }`. Both halves of
+        # that were wrong, and the SKU half is the bigger one.
+        #
+        # SKU-PRECISE, which is why it had to move: 090-TeamsUnbundling emits at most one rec
+        # about the FIRST Teams-bundled spelling in SkuList order (090:186), while this
+        # scenario picks $e5Sku at :92-95 through a three-tier priced-target-preferred scan
+        # over its own seven E5 spellings. On an ordinary mixed-licence co-hold -- SPE_E3
+        # ahead of SPE_E5 -- 090 books a real no-Teams swap on the E3 and the bare tag
+        # deleted this scenario's EUR 77.28/yr finding on a licence 090 never looked at.
+        # $e5Sku does not exist at the top of the file, so the guard could not live there.
+        #
+        # SAVINGS-AWARE: 090 stamps on EVERY arm (090:286 sits above its :296 priced/unpriced
+        # split), including the informational one it takes when the held spelling has no
+        # no-Teams twin -- SPE_E5_CALLINGMINUTES is in its trigger list with no map entry.
+        # That arm books 0 and leaves the licence exactly where it was, so it claims nothing
+        # and this swap is still live. Both layers are load-bearing here, and each is
+        # exercised on its own.
+        #
+        # Idiom copied verbatim from the frontline guard directly above; sibling consumers
+        # 250:153-157 and 255:86-89 carry the same shape for this same tag.
+        $teamsUnbundlingClaimedSkus180 = if ($priorResults.ContainsKey('TEAMS_UNBUNDLING')) {
+            @($priorResults['TEAMS_UNBUNDLING'] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+        } else { @() }
+        if ($teamsUnbundlingClaimedSkus180 -contains $e5Sku) { return $null }
 
         $e5Price = Get-SkuMonthlyPrice $e5Sku
         $noVoiceSku = if ($noVoiceMap.ContainsKey($e5Sku)) { $noVoiceMap[$e5Sku] } else { $null }
