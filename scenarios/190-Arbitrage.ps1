@@ -206,7 +206,7 @@
         #    SkuList order -- and stamps that spelling. On an SPE_E5 + ENTERPRISEPACK
         #    co-hold it claims the E5, which says nothing about the Office 365 E3 seat this
         #    branch downgrades, and the tag-wide form deleted that finding outright.
-        #  - FRONTLINE_BLOCKED was never a claim. All nine of 080's emissions book
+        #  - FRONTLINE_BLOCKED was never a claim. All ten of 080's emissions book
         #    Savings = 0 and every one KEEPS the source suite, so it is a hedge; it drops
         #    out of the union for free through the `Savings -gt 0` filter rather than
         #    needing a term of its own (185:182-185 records the same reasoning), which is

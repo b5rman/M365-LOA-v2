@@ -33,6 +33,25 @@ BeforeAll {
         }
     }
 
+    # Round-4 PR 1: a COMPLETE, confirmed-zero getPstnCalls profile. 250-AudioConfShelfware's
+    # savings-bearing arm books only on this authoritative evidence now -- its VoIP-proxy arm
+    # books 0 and stays unstamped, aligned with 180-E5VoiceShelfware since BF-085, because a
+    # Teams VoIP/video call count cannot establish Audio Conferencing dial-in either way. A
+    # test whose subject is the SKU mapping, the target price or the producer stamp -- rather
+    # than the evidence path itself -- states its evidence explicitly through this helper so
+    # the assertion keeps biting on what it was written to check.
+    function script:New-AuthoritativePstnTenant {
+        param([string]$Upn = 'testuser@contoso.com')
+        $t = New-TestTenantContext
+        $t.AvailableData = @($t.AvailableData) + 'PstnData'
+        $t.PstnCallProfile = @{ $Upn = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0; Conference = 0; DirectRouting = 0 } }
+        $t.PstnDataComplete = $true
+        $t.PstnDirectRoutingLoaded = $true
+        $t.PstnDirectRoutingComplete = $true
+        $t.PstnWindowDays = 90
+        return $t
+    }
+
     function script:New-BaseUserContext {
         $ctx = [UserContext]::new()
         $ctx.UPN = 'testuser@contoso.com'
@@ -13179,11 +13198,16 @@ Describe 'Logic-audit regressions -- suppression and savings fixes' {
     }
 
     It '250 maps SPE_E5 to SPE_E5_NOPSTNCONF and reports a real savings delta' {
+        # REBASELINED by Round-4 PR 1: the tenant is now an authoritative confirmed-zero PSTN
+        # log rather than the default (proxy) fixture. The subject of this test is the SKU
+        # MAPPING and its delta, and 250's proxy arm books 0 since the owner-decided demote
+        # aligned it with 180/BF-085 -- so the evidence path is stated explicitly and the
+        # mapping assertion keeps biting.
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E5')
         $ctx.TeamsCalls = 0
         $ctx.TeamsMeetingsOrganized = 0
-        $results = Invoke-Scenarios -Scenarios @($script:la250) -Context $ctx -TenantContext $script:laTenant
+        $results = Invoke-Scenarios -Scenarios @($script:la250) -Context $ctx -TenantContext (New-AuthoritativePstnTenant)
         $rec = $results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Savings | Should -BeGreaterThan 0
@@ -13429,7 +13453,21 @@ Describe 'Batch B -- contradictory-recommendation suppression' {
         function script:Get-ScenarioByTag { param([string]$Tag) $script:allScenarios | Where-Object { $_.Tag -eq $Tag } }
     }
 
-    Context '#2 -- 255-E3ToE1 defers to 085 SUITE_INVERSION / E5_CONSOLIDATION' {
+    # REBASELINED by Round-4 PR 1 (BF-160), on the BF-094 precedent recorded immediately
+    # below for the identical pair of tags at 200-EntraP2Downgrade. Both halves of the
+    # original assertion were wrong for the same reasons:
+    #   * E5_CONSOLIDATION is Savings=0 on BOTH of 085's exits (085:242, 085:291) and carries
+    #     no FlaggedSkus stamp, so neither a savings-aware nor a SKU-precise form of the term
+    #     could ever fire -- and the card's own text says the E5 move is "not cheaper" while
+    #     KEEPING the E3, which makes this downgrade a live ALTERNATIVE rather than void
+    #     advice. The term is DROPPED, and an ordinary E3 + Power BI Pro seat is enough to
+    #     reach 085's zero arm, so the deletion was high-volume.
+    #   * SUITE_INVERSION does claim, and since cubic PR #165 (085:289) it stamps its BASE --
+    #     so the defer survives, savings-aware and SKU-precise. New-StubScenario stamps
+    #     nothing, which is exactly what an unclaimed prior looks like, so that row now
+    #     asserts the release; the suppression direction is covered against the REAL 085 in
+    #     the 'Round-4 PR 1' Describe at the end of this file.
+    Context '#2 -- 255-E3ToE1 defers to 085 SUITE_INVERSION (SKU-precise since BF-160)' {
         BeforeAll {
             $script:s255 = Get-ScenarioByTag 'E3_TO_E1'
             function script:New-E3E1Ctx {
@@ -13438,18 +13476,36 @@ Describe 'Batch B -- contradictory-recommendation suppression' {
                 $ctx.MailboxSizeMB = 500; $ctx.ArchiveStatus = 'None'; $ctx.IsAdmin = $false
                 return $ctx
             }
+            # New-StubScenario stamps no Metadata.FlaggedSkus -- a SKU-precise defer needs a
+            # stamping stub to be suppressed by (the BF-094 New-P2ClaimStub idiom below).
+            function script:New-E3E1ClaimStub {
+                param([string]$Tag, [string[]]$Skus = @(), [decimal]$Savings = 300)
+                $sb = {
+                    param($ctx, $pr, $tenant)
+                    $r = [Recommendation]::new(); $r.Tag = $Tag; $r.Text = 'stub'
+                    $r.Savings = $Savings; $r.Confidence = 'High'; $r.Tier = 2
+                    if ($Skus.Count -gt 0) { $r.Metadata = @{ FlaggedSkus = [string[]]$Skus } }
+                    return $r
+                }.GetNewClosure()
+                return @{ Tag = $Tag; Category = "Stub $Tag"; Tier = 2; Confidence = 'High'; Priority = 85; DependsOn = @(); Evaluate = $sb }
+            }
         }
         It 'Fires E3_TO_E1 with no prior suite-inversion' {
             $results = Invoke-Scenarios -Scenarios @($script:s255) -Context (New-E3E1Ctx) -TenantContext $script:bTenant
             ($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }) | Should -Not -BeNullOrEmpty
         }
-        It 'Suppresses E3_TO_E1 when SUITE_INVERSION already fired' {
-            $results = Invoke-Scenarios -Scenarios @((New-StubScenario 'SUITE_INVERSION'), $script:s255) -Context (New-E3E1Ctx) -TenantContext $script:bTenant
+        It 'Suppresses E3_TO_E1 when SUITE_INVERSION claimed this very E3' {
+            $stub = New-E3E1ClaimStub -Tag 'SUITE_INVERSION' -Skus @('POWER_BI_PRO', 'SPE_E3')
+            $results = Invoke-Scenarios -Scenarios @($stub, $script:s255) -Context (New-E3E1Ctx) -TenantContext $script:bTenant
             ($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }) | Should -BeNullOrEmpty
         }
-        It 'Suppresses E3_TO_E1 when E5_CONSOLIDATION already fired' {
+        It 'REBASELINED: an unstamped SUITE_INVERSION card no longer suppresses E3_TO_E1' {
+            $results = Invoke-Scenarios -Scenarios @((New-StubScenario 'SUITE_INVERSION'), $script:s255) -Context (New-E3E1Ctx) -TenantContext $script:bTenant
+            ($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }) | Should -Not -BeNullOrEmpty
+        }
+        It 'REBASELINED: E5_CONSOLIDATION no longer suppresses E3_TO_E1 -- 085 books 0 and keeps the E3' {
             $results = Invoke-Scenarios -Scenarios @((New-StubScenario 'E5_CONSOLIDATION'), $script:s255) -Context (New-E3E1Ctx) -TenantContext $script:bTenant
-            ($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }) | Should -BeNullOrEmpty
+            ($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }) | Should -Not -BeNullOrEmpty
         }
     }
 
@@ -13520,7 +13576,7 @@ Describe 'Batch B -- contradictory-recommendation suppression' {
         }
         # REBASELINED by BF-067 / BF-093 (batch G/H wave 2). The Context title's claim that 180
         # "completes the FRONTLINE suppression set" is what got corrected: FRONTLINE_BLOCKED is
-        # Savings=0 at all nine of 080's emission sites and every one KEEPS the source suite,
+        # Savings=0 at all ten of 080's emission sites and every one KEEPS the source suite,
         # so it never justified suppressing an Audio-Conferencing swap; and the surviving two
         # tags only claim the seat when they book money AND name this scenario's own E5.
         function script:New-FrontStub180 {
@@ -14196,7 +14252,7 @@ Describe 'Scenario evaluation -- 190-Arbitrage (audit-fix regressions)' {
         #  - the stub STAMPS Metadata.FlaggedSkus, because the guard is SKU-precise -- a claim
         #    that names no licence is not a claim about this seat (the two-seat co-hold and the
         #    tag-only shapes are covered in the 'BF-138 / BF-143' Describe);
-        #  - FRONTLINE_BLOCKED left the loop, because 080 books Savings = 0 under it at all nine
+        #  - FRONTLINE_BLOCKED left the loop, because 080 books Savings = 0 under it at all ten
         #    of its emission sites and every one KEEPS the source suite. Its own NO-OP EVIDENCE
         #    row lives in that same Describe; keeping it here would pin the deleted behaviour.
         # The test's original purpose -- a real frontline claim on this licence still wins the
@@ -14886,7 +14942,11 @@ Describe 'Scenario evaluation -- 091-TeamsStandaloneShelfware (deep-review money
 Describe 'Scenario evaluation -- 250-AudioConfShelfware (audit-fix regressions)' {
     BeforeAll {
         $script:s250fix = $script:allScenarios | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
-        $script:tenant250fix = New-TestTenantContext
+        # REBASELINED by Round-4 PR 1: authoritative PSTN evidence. This Describe's subject is
+        # SUPPRESSION, and its no-over-suppression control asserts a real savings figure --
+        # which 250 now books only on a complete getPstnCalls log (its proxy arm books 0,
+        # aligned with 180/BF-085). Stating the evidence keeps the control discriminating.
+        $script:tenant250fix = New-AuthoritativePstnTenant
         function script:New-AudioConf250Ctx {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E5')
@@ -17154,9 +17214,13 @@ Describe 'PR-2 Task 18 -- SKU trigger-list completions (DR-020a/c/d, DR-010)' {
         # First-match order dependence (same class as the Extra Features HIGH): the
         # unmapped informational SKU ahead of a genuinely downgradable SPE_E5 must not
         # degrade the whole assessment to the savings-0 branch.
+        # REBASELINED by Round-4 PR 1: authoritative PSTN evidence, because the PICK is this
+        # test's subject and 250 books a delta only on a complete getPstnCalls log now (its
+        # proxy arm books 0, aligned with 180/BF-085). On the proxy fixture both candidates
+        # would read Savings 0 and the preference could no longer be observed.
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes', 'SPE_E5')
-        $results = Invoke-Scenarios -Scenarios @($script:t18s250) -Context $ctx -TenantContext $script:t18Tenant
+        $results = Invoke-Scenarios -Scenarios @($script:t18s250) -Context $ctx -TenantContext (New-AuthoritativePstnTenant)
         $rec = @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' })
         $rec.Count | Should -Be 1
         $rec[0].Savings | Should -BeGreaterThan 0 -Because 'the mappable SPE_E5 -> SPE_E5_NOPSTNCONF delta must win over the unmapped spelling'
@@ -21421,13 +21485,23 @@ Describe 'Review 2026-07 -- 250-AudioConfShelfware is PSTN-aware (M1)' {
         @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 0
     }
 
-    It 'Proxy fallback preserved without PstnData: zero meetings/calls still fires' {
+    It 'Proxy fallback preserved without PstnData: zero meetings/calls still fires, now as a Review card booking nothing' {
+        # REBASELINED by Round-4 PR 1 (owner decision). The FALLBACK itself is unchanged and
+        # that is what this test guards -- the card still fires on the Teams meeting/call
+        # proxy. What changed is the money: 180-E5VoiceShelfware has booked 0 on byte-identical
+        # proxy evidence since BF-085 (a VoIP/video call count cannot establish Audio
+        # Conferencing dial-in either way), while this scenario booked the same delta at
+        # Medium for the same swap on the same trigger list. BF-154's fix is what released
+        # that population to customers, so the two are aligned: the figure survives as the
+        # conditional it always was, and only a complete getPstnCalls log books it.
         $ctx = New-250PstnCtx -Meetings 0 -Calls 0
         $tenant = New-TestTenantContext
         $results = Invoke-Scenarios -Scenarios @($script:s250pstn) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'A confirmed downgrade would reduce spend by'
     }
 }
 
@@ -24233,6 +24307,12 @@ Describe 'External-review money batch (2026-07-12) -- double-claim fixes' {
             # service plan) so its interceptor role is bypassed -- the exact hole 256's own
             # E5_VOICE defer above already protects against for that scenario; this proves
             # the equivalent protection for 250's real (non-stubbed) rec.
+            #
+            # REBASELINED by Round-4 PR 1: authoritative PSTN evidence. This test's subject is
+            # 256's defer to a REAL, money-bearing 250 rec, and since the owner-decided proxy
+            # demote (aligning 250 with 180/BF-085) only a complete getPstnCalls log produces
+            # one. On the default proxy fixture 250 would now book 0 and stamp nothing, so 256
+            # would correctly fire and the defer would no longer be under test at all.
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('MICROSOFT365_E5')
             $ctx.HasTeamsEntitlement = $false
@@ -24242,7 +24322,7 @@ Describe 'External-review money batch (2026-07-12) -- double-claim fixes' {
             $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
             $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
             $ctx.MailboxSizeMB = 1000
-            $results = Invoke-Scenarios -Scenarios @($script:xr090, $script:xr250, $script:xr256) -Context $ctx -TenantContext $script:xrTenant
+            $results = Invoke-Scenarios -Scenarios @($script:xr090, $script:xr250, $script:xr256) -Context $ctx -TenantContext (New-AuthoritativePstnTenant)
             $ac = @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' })
             $ac.Count | Should -Be 1 -Because '250 must actually fire with real savings for this test to prove anything'
             $ac[0].Savings | Should -BeGreaterThan 0
@@ -36970,7 +37050,12 @@ Describe 'Batch B wave 1 -- same-seat shared-mailbox stackers' {
         }
 
         It 'BASELINE: the no-Audio-Conferencing swap is offered when nothing claimed the seat' {
-            $r = @(Invoke-Scenarios -Scenarios @($script:bwS250) -Context (New-BwAcCtx) -TenantContext $script:bwTenant |
+            # REBASELINED by Round-4 PR 1: authoritative PSTN evidence. This Context's subject
+            # is BF-082's shared-mailbox suppression, and its baseline asserts a real figure --
+            # which 250 books only on a complete getPstnCalls log since the owner-decided proxy
+            # demote aligned it with 180/BF-085. The suppression rows below are unaffected
+            # (they assert absence), but the baseline must keep showing the money it protects.
+            $r = @(Invoke-Scenarios -Scenarios @($script:bwS250) -Context (New-BwAcCtx) -TenantContext (New-AuthoritativePstnTenant) |
                    Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' })
             $r.Count | Should -Be 1
             $r[0].Savings | Should -BeGreaterThan 0
@@ -39021,10 +39106,15 @@ Describe 'Batch C1 -- BF-072: 180 and 250 recognise the HUB M5 spelling (no euro
     }
 
     It 'P2 REGRESSION: a HUB M5 co-hold must not degrade a real SPE_E5 saving to informational (250)' {
+        # REBASELINED by Round-4 PR 1: the tenant is now the authoritative confirmed-zero PSTN
+        # fixture this Describe already uses for its 180 twin. 250's proxy arm books 0 since
+        # the owner-decided demote aligned it with 180/BF-085, and on the proxy fixture the
+        # SPE_E5 and HUB candidates would both read Savings 0 -- the pick this row exists to
+        # pin would no longer be observable.
         $ctx = New-BaseUserContext
         $ctx.SkuList = @($script:c1hubM5, 'SPE_E5')
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
-        $results = Invoke-Scenarios -Scenarios @($script:c1s250) -Context $ctx -TenantContext $script:c1tBF072
+        $results = Invoke-Scenarios -Scenarios @($script:c1s250) -Context $ctx -TenantContext (New-C1PstnZeroTenant $ctx.UPN)
         $rec = @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' })[0]
         $rec | Should -Not -BeNullOrEmpty
         $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E5') - (Get-SkuMonthlyPrice 'SPE_E5_NOPSTNCONF')) * 12, 2))
@@ -39041,10 +39131,14 @@ Describe 'Batch C1 -- BF-072: 180 and 250 recognise the HUB M5 spelling (no euro
     }
 
     It 'REGRESSION: the plain SPE_E5 swap figure is unchanged in 250' {
+        # REBASELINED by Round-4 PR 1: authoritative PSTN evidence, matching the 180 twin
+        # directly above. The FIGURE is what this row pins and it is unchanged; only the
+        # evidence that books it narrowed (owner-decided proxy demote, aligning 250 with
+        # 180/BF-085).
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E5'); $ctx.TeamsCalls = 0
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
-        $results = Invoke-Scenarios -Scenarios @($script:c1s250) -Context $ctx -TenantContext $script:c1tBF072
+        $results = Invoke-Scenarios -Scenarios @($script:c1s250) -Context $ctx -TenantContext (New-C1PstnZeroTenant $ctx.UPN)
         $rec = @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' })[0]
         $rec | Should -Not -BeNullOrEmpty
         $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E5') - (Get-SkuMonthlyPrice 'SPE_E5_NOPSTNCONF')) * 12, 2))
@@ -42187,7 +42281,7 @@ Describe 'Wave 2 / BF-098 -- 160 respects 070''s claims and stamps its own; 200 
 
 Describe 'Wave 2 / BF-067 NO-OP EVIDENCE -- the dropped term against the REAL emitter' {
     # The tracker asked for FRONTLINE_BLOCKED to be made savings-aware. It could not be: 080
-    # emits that tag at Savings = 0 at all nine of its emission sites, so a `Savings -gt 0`
+    # emits that tag at Savings = 0 at all ten of its emission sites, so a `Savings -gt 0`
     # filter over it is a guard that can NEVER fire -- the vacuous-guard shape this repo bans.
     # The removal is therefore the fix, and this block is the evidence at the data level: a
     # real 080 card, not a stub, showing Savings = 0 while 180 and 250 stay live beside it.
@@ -44550,10 +44644,15 @@ Describe 'BF-146 / BF-134 -- FlaggedSkus producer stamps (booked paths only)' {
 
     Context '250-AudioConfShelfware -- the priced-delta arm stamps its selected E5 spelling' {
         It 'Stamps the selected E5 on the priced no-Audio-Conferencing swap' {
+            # REBASELINED by Round-4 PR 1: authoritative PSTN evidence. The stamp is
+            # figure-keyed (250's `if ($rec.Savings -gt 0)`, mirroring 180:227), and since the
+            # owner-decided proxy demote only a complete getPstnCalls log books -- so the
+            # BOOKED path this row is about now has to state its evidence. The Savings=0
+            # no-stamp twin directly below covers the other side.
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E5')
             $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 0
-            $results = @(Invoke-Scenarios -Scenarios @($script:pr3s250) -Context $ctx -TenantContext (New-TestTenantContext))
+            $results = @(Invoke-Scenarios -Scenarios @($script:pr3s250) -Context $ctx -TenantContext (New-AuthoritativePstnTenant))
             $rec = $results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
             $rec.Savings | Should -BeGreaterThan 0
@@ -45277,7 +45376,7 @@ Describe 'BF-138 / BF-143 -- cross-scenario defers become SKU-precise' {
         }
 
         It 'NO-OP EVIDENCE: FRONTLINE_BLOCKED no longer suppresses at ANY savings level (the term is gone, not savings-aware)' {
-            # 080 books Savings = 0 under this tag at all nine of its emission sites and every
+            # 080 books Savings = 0 under this tag at all ten of its emission sites and every
             # one KEEPS the source suite, so a `Savings -gt 0` filter over it could never fire.
             # The Savings>0 row is a tripwire: if some future 080 branch starts booking money
             # under FRONTLINE_BLOCKED its premise changes and this row forces the revisit.
@@ -45421,7 +45520,12 @@ Describe 'BF-138 / BF-143 -- cross-scenario defers become SKU-precise' {
         }
 
         It 'AUDIO_CONF SUPPRESS: the real 250, booking on the suite 256 priced, still deletes the card' {
-            $results = @(Invoke-Scenarios -Scenarios @($script:bfxS250, $script:bfxS256) -Context (New-BfxEmailOnlyCtx @('SPE_E5')) -TenantContext (New-TestTenantContext))
+            # REBASELINED by Round-4 PR 1: authoritative PSTN evidence. Both AUDIO_CONF rows in
+            # this Context turn on 250 emitting a REAL, money-bearing, stamped claim, and since
+            # the owner-decided proxy demote (aligning 250 with 180/BF-085) only a complete
+            # getPstnCalls log produces one. On the default proxy fixture 250 books 0 and
+            # stamps nothing, so 256 correctly fires and neither direction is under test.
+            $results = @(Invoke-Scenarios -Scenarios @($script:bfxS250, $script:bfxS256) -Context (New-BfxEmailOnlyCtx @('SPE_E5')) -TenantContext (New-BfxPstnTenant))
             $ac = @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' })[0]
             $ac.Savings | Should -BeGreaterThan 0
             $ac.Metadata.FlaggedSkus | Should -Contain 'SPE_E5'
@@ -45429,7 +45533,8 @@ Describe 'BF-138 / BF-143 -- cross-scenario defers become SKU-precise' {
         }
 
         It 'AUDIO_CONF RELEASE: 250 booking a co-held E5 leaves 256 claim on the E3 seat alive, chained' {
-            $results = @(Invoke-Scenarios -Scenarios @($script:bfxS250, $script:bfxS256) -Context (New-BfxEmailOnlyCtx @('SPE_E3', 'SPE_E5')) -TenantContext (New-TestTenantContext))
+            # REBASELINED by Round-4 PR 1 -- see the SUPPRESS row directly above.
+            $results = @(Invoke-Scenarios -Scenarios @($script:bfxS250, $script:bfxS256) -Context (New-BfxEmailOnlyCtx @('SPE_E3', 'SPE_E5')) -TenantContext (New-BfxPstnTenant))
             $ac = @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' })[0]
             $ac | Should -Not -BeNullOrEmpty -Because '250 must genuinely book for this release case to prove anything'
             $ac.Metadata.FlaggedSkus | Should -Contain 'SPE_E5'
@@ -45451,20 +45556,30 @@ Describe 'BF-138 / BF-143 -- cross-scenario defers become SKU-precise' {
             $listEnd = $src.IndexOf('{ return $null }', $listStart)
             $listEnd | Should -BeGreaterThan $listStart
             $presenceChain = $src.Substring($listStart, $listEnd - $listStart)
-            foreach ($gone in @('FRONTLINE', 'FRONTLINE_RESCUE', 'FRONTLINE_BLOCKED', 'E3_TO_E1', 'E5_VOICE')) {
+            # REBASELINED by Round-4 PR 1: SUITE_INVERSION moved from the kept list to the
+            # gone list (BF-160 -- 085:289 stamps its base, so the defer is savings-aware and
+            # SKU-precise now), TEAMS_UNBUNDLING joined the gone list (BF-158 -- it was
+            # savings-aware but tag-wide, the last of the five), and E5_CONSOLIDATION was
+            # DROPPED OUTRIGHT rather than upgraded, so it now sits with FRONTLINE_BLOCKED in
+            # the whole-file ban below: 085 books 0 and stamps nothing under it on both of its
+            # exits, which makes any form of the term a guard that cannot fail.
+            foreach ($gone in @('FRONTLINE', 'FRONTLINE_RESCUE', 'FRONTLINE_BLOCKED', 'E3_TO_E1', 'E5_VOICE', 'TEAMS_UNBUNDLING', 'SUITE_INVERSION')) {
                 $presenceChain | Should -Not -Match "ContainsKey\('$gone'\)" -Because "$gone is SKU-precise now, not a bare presence term"
             }
             # The terms that deliberately stay presence-based must not have been swept along.
-            foreach ($kept in @('BIZ_DOWNGRADE', 'E1_TO_BASIC', 'E3_TO_BP', 'APPS_ARBITRAGE', 'LEGACY_SERVICE', 'FORWARDING_MAILBOX', 'SUITE_INVERSION', 'E5_CONSOLIDATION')) {
+            foreach ($kept in @('BIZ_DOWNGRADE', 'E1_TO_BASIC', 'E3_TO_BP', 'APPS_ARBITRAGE', 'LEGACY_SERVICE', 'FORWARDING_MAILBOX')) {
                 $presenceChain | Should -Match "ContainsKey\('$kept'\)" -Because "$kept was not in scope and must stay exactly as it was"
             }
-            # FRONTLINE_BLOCKED is DROPPED outright, so unlike the other four it must not
-            # appear anywhere in the file -- not even as a collection guard.
+            # FRONTLINE_BLOCKED and E5_CONSOLIDATION are DROPPED outright, so unlike the
+            # upgraded terms they must not appear anywhere in the file -- not even as a
+            # collection guard.
             $src | Should -Not -Match "ContainsKey\('FRONTLINE_BLOCKED'\)"
+            $src | Should -Not -Match "ContainsKey\('E5_CONSOLIDATION'\)"
 
             $pickIdx = $src.IndexOf('$userSuite = @($suiteCandidates')
             $pickIdx | Should -BeGreaterThan 0
-            foreach ($guardVar in @('$frontlineClaimedSkus256', '$e5VoiceClaimedSkus256', '$e3ToE1ClaimedSkus256', '$audioConfClaimedSkus256')) {
+            foreach ($guardVar in @('$frontlineClaimedSkus256', '$e5VoiceClaimedSkus256', '$e3ToE1ClaimedSkus256', '$audioConfClaimedSkus256',
+                                    '$teamsUnbundlingClaimedSkus256', '$suiteInversionClaimedSkus256')) {
                 $testIdx = $src.IndexOf("if ($guardVar -contains `$userSuite)")
                 $testIdx | Should -BeGreaterThan $pickIdx -Because "$guardVar has nothing to compare against until the suite is picked"
             }
@@ -45473,12 +45588,17 @@ Describe 'BF-138 / BF-143 -- cross-scenario defers become SKU-precise' {
 
     Context 'BF-138 (c) -- 250 Audio Conferencing vs 090-TeamsUnbundling' {
         It 'CONTROL: 250 books the no-Audio-Conferencing swap on the co-held SPE_E5 with no priors' {
+            # REBASELINED by Round-4 PR 1: authoritative PSTN evidence. This Context is about
+            # 250's SKU-precise TEAMS_UNBUNDLING guard, and both its control and its
+            # zero-card release row assert a real 250 figure -- which since the owner-decided
+            # proxy demote (aligning 250 with 180/BF-085) only a complete getPstnCalls log
+            # produces. The SUPPRESS row below asserts absence and is left as it was.
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E5_CALLINGMINUTES', 'SPE_E5')
             $ctx.HasTeamsEntitlement = $true
             $ctx.TeamsTotal = 0; $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 0
             $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
-            $results = @(Invoke-Scenarios -Scenarios @($script:bfxS250) -Context $ctx -TenantContext (New-TestTenantContext))
+            $results = @(Invoke-Scenarios -Scenarios @($script:bfxS250) -Context $ctx -TenantContext (New-BfxPstnTenant))
             $rec = @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' })[0]
             $rec | Should -Not -BeNullOrEmpty
             $rec.Savings | Should -BeGreaterThan 0
@@ -45495,7 +45615,9 @@ Describe 'BF-138 / BF-143 -- cross-scenario defers become SKU-precise' {
             $ctx.HasTeamsEntitlement = $true
             $ctx.TeamsTotal = 0; $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 0
             $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
-            $results = @(Invoke-Scenarios -Scenarios @($script:bfxS090, $script:bfxS250) -Context $ctx -TenantContext (New-TestTenantContext))
+            # REBASELINED by Round-4 PR 1 -- see the CONTROL row above for why the evidence is
+            # now stated explicitly.
+            $results = @(Invoke-Scenarios -Scenarios @($script:bfxS090, $script:bfxS250) -Context $ctx -TenantContext (New-BfxPstnTenant))
             $tu = @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })[0]
             $tu | Should -Not -BeNullOrEmpty -Because '090 must genuinely emit its zero card for this chain to prove anything'
             $tu.Savings | Should -Be 0
@@ -45874,7 +45996,12 @@ Describe 'BF-139 -- an unread M365 Apps usage report is not a measured "no deskt
             # conditional (review-round MEDIUM): computation, then token check, then card.
             $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\255-E3ToE1Downgrade.ps1" -Raw
             $src.Length | Should -BeGreaterThan 5000 -Because 'non-vacuity: the scenario source must actually have been read'
-            $deferIdx = $src.IndexOf("`$priorResults.ContainsKey('FRONTLINE')")
+            # REBASELINED by Round-4 PR 1 (BF-156): the deference block's first term is no
+            # longer a bare `ContainsKey('FRONTLINE')` -- the frontline trio became a
+            # savings-aware, SKU-precise union and FRONTLINE_BLOCKED was dropped. The
+            # remaining presence chain still opens the block, so the ordering it anchors is
+            # unchanged; only the literal that locates it moved.
+            $deferIdx = $src.IndexOf("`$priorResults.ContainsKey('DORMANT')")
             $holdIdx  = $src.IndexOf('if ($ctx.IsLitigationHold) { return $null }')
             $priceIdx = $src.IndexOf('if ($e3Price -le 0 -or $e1Price -le 0) { return $null }')
             $tokenIdx = $src.IndexOf('$m365AppMeasured255 = $tenant')
@@ -47052,5 +47179,535 @@ Describe 'BF-150d -- 195 F-series base detection is held-OR-canonical' {
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'SPE_F1')))
         $rec.Savings | Should -Be 0
+    }
+}
+
+# =========================================================================================
+# Round-4 PR 1 -- defer precision: BF-154, BF-155, BF-156, BF-158, BF-160, plus the
+# owner-decided 250 proxy-arm demote.
+#
+# ONE class, two halves. A cross-scenario defer that keys on a TAG ALONE deletes a finding
+# about a DIFFERENT licence when the two scenarios scan SkuList independently; a defer that
+# keys on a tag whose producer books NOTHING deletes a finding on the strength of a hedge
+# that leaves the licence exactly where it was. Every guard touched here is exercised in
+# BOTH directions -- the claimed SKU still suppresses, a claim on another seat does not --
+# and every dropped term carries a no-op-evidence row with a Savings>0 tripwire, so a
+# producer that ever starts booking under it forces the revisit.
+# =========================================================================================
+Describe 'Round-4 PR 1 -- cross-scenario defers become savings-aware and SKU-precise' {
+    BeforeAll {
+        $script:r4s080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $script:r4s085 = $script:allScenarios | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $script:r4s090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $script:r4s180 = $script:allScenarios | Where-Object { $_.Tag -eq 'E5_VOICE' }
+        $script:r4s185 = $script:allScenarios | Where-Object { $_.Tag -eq 'BUNDLE' }
+        $script:r4s250 = $script:allScenarios | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+        $script:r4s255 = $script:allScenarios | Where-Object { $_.Tag -eq 'E3_TO_E1' }
+        $script:r4s256 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }
+        $script:r4s070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+
+        # Fixtures live HERE rather than being borrowed from the BF-138 Describe: a helper
+        # parked in a sibling Describe's BeforeAll is invisible when Pester runs this one
+        # under -FullNameFilter, which once contaminated a whole mutation run.
+
+        # Zero-Teams, zero-telephony E5 seat: what 090, 180 and 250 all accept.
+        function script:New-R4E5Ctx {
+            param([string[]]$SkuList)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $SkuList
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.HasTeamsEntitlement = $true
+            $ctx.TeamsTotal = 0; $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 0
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.M365App = $true
+            $ctx.MailboxSizeMB = 1000; $ctx.ArchiveStatus = 'None'
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            return $ctx
+        }
+
+        # 080's and 255's shared profile: web/mobile only, small mailbox, no archive, no hold.
+        function script:New-R4WebMobileCtx {
+            param([string[]]$SkuList)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $SkuList
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.M365App = $true
+            $ctx.MailboxSizeMB = 1000; $ctx.ArchiveStatus = 'None'
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            return $ctx
+        }
+
+        # 256's "nothing but email" profile.
+        function script:New-R4EmailOnlyCtx {
+            param([string[]]$SkuList)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $SkuList
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
+            $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false; $ctx.ArchiveStatus = 'None'
+            $ctx.MailboxSizeMB = 1000
+            $ctx.TeamsCalls = 0; $ctx.TeamsMeetingsOrganized = 0
+            return $ctx
+        }
+
+    }
+
+    # -------------------------------------------------------------------------------------
+    # BF-155 -- 180's TEAMS_UNBUNDLING defer was a bare ContainsKey ABOVE the E5 pick.
+    # -------------------------------------------------------------------------------------
+    Context 'BF-155 -- 180 E5 Voice vs 090 Teams unbundling' {
+        It 'CONTROL: 180 books the No-PSTN swap and stamps SPE_E5 when nothing claimed the seat' {
+            $results = @(Invoke-Scenarios -Scenarios @($script:r4s180) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-AuthoritativePstnTenant))
+            $rec = @($results | Where-Object { $_.Tag -eq 'E5_VOICE' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -BeGreaterThan 0
+            $rec.Metadata.FlaggedSkus | Should -Contain 'SPE_E5' -Because 'the consumer guards on the other side of this pair read exactly this stamp'
+        }
+
+        It 'SUPPRESS: a booked 090 no-Teams swap on the SAME E5 still deletes the E5 Voice card, chained' {
+            $results = @(Invoke-Scenarios -Scenarios @($script:r4s090, $script:r4s180) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-AuthoritativePstnTenant))
+            $tu = @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })[0]
+            $tu | Should -Not -BeNullOrEmpty -Because '090 must genuinely fire for this direction to prove anything'
+            $tu.Savings | Should -BeGreaterThan 0
+            $tu.Metadata.FlaggedSkus | Should -Contain 'SPE_E5'
+            @($results | Where-Object { $_.Tag -eq 'E5_VOICE' }).Count | Should -Be 0 -Because 'a no-Teams E5 and a No-PSTN E5 are contradictory replacements for one licence'
+        }
+
+        It 'RELEASE: a booked 090 claim on a co-held E3 leaves the E5 Voice finding alive (the SKU term, exercised against the real producer)' {
+            # The broad shape, and it is not savings-related at all: 090 first-matches
+            # SPE_E3 and prices its no-Teams twin, while 180's candidate set is SkuList
+            # intersected with its own seven E5 spellings, so it prices SPE_E5. Two
+            # licences, two figures -- the bare tag deleted the second outright.
+            $results = @(Invoke-Scenarios -Scenarios @($script:r4s090, $script:r4s180) -Context (New-R4E5Ctx @('SPE_E3', 'SPE_E5')) -TenantContext (New-AuthoritativePstnTenant))
+            $tu = @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })[0]
+            $tu | Should -Not -BeNullOrEmpty -Because '090 must genuinely book for this release case to prove anything'
+            $tu.Savings | Should -BeGreaterThan 0
+            $tu.Metadata.FlaggedSkus | Should -Contain 'SPE_E3'
+            $voice = @($results | Where-Object { $_.Tag -eq 'E5_VOICE' })[0]
+            $voice | Should -Not -BeNullOrEmpty -Because 'a claim on the E3 seat says nothing about the E5 seat'
+            $voice.Savings | Should -BeGreaterThan 0
+            $voice.Metadata.FlaggedSkus | Should -Contain 'SPE_E5'
+        }
+
+        It 'RELEASE: a 090 Savings=0 card about the Calling-Minutes seat no longer deletes the E5 Voice swap, chained' {
+            # SPE_E5_CALLINGMINUTES is in 090's trigger list with no no-Teams map entry, so
+            # 090 takes its informational arm -- which stamps that spelling and books 0,
+            # leaving the licence exactly where it was.
+            $results = @(Invoke-Scenarios -Scenarios @($script:r4s090, $script:r4s180) -Context (New-R4E5Ctx @('SPE_E5_CALLINGMINUTES', 'SPE_E5')) -TenantContext (New-AuthoritativePstnTenant))
+            $tu = @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })[0]
+            $tu | Should -Not -BeNullOrEmpty -Because '090 must genuinely emit its zero card for this chain to prove anything'
+            $tu.Savings | Should -Be 0
+            $voice = @($results | Where-Object { $_.Tag -eq 'E5_VOICE' })[0]
+            $voice | Should -Not -BeNullOrEmpty -Because 'a card that keeps the licence cannot claim it'
+            $voice.Savings | Should -BeGreaterThan 0
+        }
+
+        It 'SAVINGS-AWARENESS: a Savings=0 TEAMS_UNBUNDLING card naming this very E5 leaves 180 alive' {
+            $stub = New-B2wClaim -Tag 'TEAMS_UNBUNDLING' -Sku 'SPE_E5' -Savings ([decimal]0)
+            $results = @(Invoke-Scenarios -Scenarios @($stub, $script:r4s180) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-AuthoritativePstnTenant))
+            @($results | Where-Object { $_.Tag -eq 'E5_VOICE' }).Count | Should -Be 1 -Because 'a hedge that retains the suite is not a claim on it'
+
+            $stubPaying = New-B2wClaim -Tag 'TEAMS_UNBUNDLING' -Sku 'SPE_E5' -Savings ([decimal]300)
+            $resultsPaying = @(Invoke-Scenarios -Scenarios @($stubPaying, $script:r4s180) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-AuthoritativePstnTenant))
+            @($resultsPaying | Where-Object { $_.Tag -eq 'E5_VOICE' }).Count | Should -Be 0
+        }
+
+        It 'SOURCE PIN: the bare TEAMS_UNBUNDLING presence term is gone and the new guard sits BELOW the E5 pick' {
+            $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\180-E5VoiceShelfware.ps1" -Raw
+            $src.Length | Should -BeGreaterThan 5000 -Because 'non-vacuity: the scenario source must actually have been read'
+            $src | Should -Not -Match "if \(\`$priorResults\.ContainsKey\('TEAMS_UNBUNDLING'\)\) \{ return \`$null \}"
+            $pickIdx = $src.IndexOf('$e5Sku = $e5VoiceCandidates')
+            $pickIdx | Should -BeGreaterThan 0 -Because 'non-vacuity: the pick must still exist to be ordered against'
+            $testIdx = $src.IndexOf('$teamsUnbundlingClaimedSkus180 -contains $e5Sku')
+            $testIdx | Should -BeGreaterThan $pickIdx -Because 'the guard has nothing to compare against until $e5Sku is resolved'
+        }
+    }
+
+    # -------------------------------------------------------------------------------------
+    # BF-154 -- 250's E5_VOICE defer was a bare ContainsKey, and 180's proxy arm books 0.
+    # -------------------------------------------------------------------------------------
+    Context 'BF-154 -- 250 Audio Conferencing vs 180 E5 Voice' {
+        It 'CHAIN: on proxy evidence 180 books nothing and 250 keeps its own card (the BF-154 + BF-155 ordering hazard, post-fix)' {
+            # Without PstnData 180 falls back to the Teams VoIP proxy, which has booked 0
+            # since BF-085 and stamps nothing. The E5 stays on the seat, so the Audio
+            # Conferencing question is still live -- the bare tag deleted it anyway.
+            $results = @(Invoke-Scenarios -Scenarios @($script:r4s180, $script:r4s250) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-TestTenantContext))
+            $voice = @($results | Where-Object { $_.Tag -eq 'E5_VOICE' })[0]
+            $voice | Should -Not -BeNullOrEmpty -Because '180 must genuinely emit its proxy card for this chain to prove anything'
+            $voice.Savings | Should -Be 0
+            $voice.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'no booking, no claim'
+            @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 1 -Because 'an unbooked, unstamped hedge cannot claim the seat'
+        }
+
+        It 'SUPPRESS: a booked 180 claim on the SAME E5 still deletes the Audio Conferencing card, chained' {
+            $results = @(Invoke-Scenarios -Scenarios @($script:r4s180, $script:r4s250) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-AuthoritativePstnTenant))
+            $voice = @($results | Where-Object { $_.Tag -eq 'E5_VOICE' })[0]
+            $voice.Savings | Should -BeGreaterThan 0
+            $voice.Metadata.FlaggedSkus | Should -Contain 'SPE_E5'
+            @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 0
+        }
+
+        It 'RELEASE: an E5_VOICE claim naming a DIFFERENT E5 spelling leaves the Audio Conferencing card alive (the SKU term, exercised with a stub)' {
+            # Deliberately a stub, and the reason is worth stating: 180 and 250 read the
+            # SAME seven-spelling trigger list through the SAME three-tier
+            # priced-target-preferred scan, so against the real 180 they always land on one
+            # seat and the SKU term could never be shown to do anything -- exactly how a
+            # guard rots into decoration. The stub supplies the divergent-pick shape a
+            # change to either scan would start producing.
+            $stub = New-B2wClaim -Tag 'E5_VOICE' -Sku 'ENTERPRISEPREMIUM' -Savings ([decimal]77.28)
+            $results = @(Invoke-Scenarios -Scenarios @($stub, $script:r4s250) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-AuthoritativePstnTenant))
+            @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 1 -Because 'a claim on another licence is different euros'
+        }
+
+        It 'SAVINGS-AWARENESS: a Savings=0 E5_VOICE card naming this very E5 leaves 250 alive' {
+            $stub = New-B2wClaim -Tag 'E5_VOICE' -Sku 'SPE_E5' -Savings ([decimal]0)
+            $results = @(Invoke-Scenarios -Scenarios @($stub, $script:r4s250) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-AuthoritativePstnTenant))
+            @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 1
+
+            $stubPaying = New-B2wClaim -Tag 'E5_VOICE' -Sku 'SPE_E5' -Savings ([decimal]77.28)
+            $resultsPaying = @(Invoke-Scenarios -Scenarios @($stubPaying, $script:r4s250) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-AuthoritativePstnTenant))
+            @($resultsPaying | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 0
+        }
+    }
+
+    # -------------------------------------------------------------------------------------
+    # 250's proxy arm -- owner decision, Round-4 PR 1. 180 and 250 reached OPPOSITE money
+    # verdicts on byte-identical evidence: the same trigger list, the same
+    # TeamsCalls==0 -and TeamsMeetingsOrganized==0 predicate, and for SPE_E5 the very same
+    # swap target -- yet 180 books 0 (BF-085: a VoIP/video call count cannot establish
+    # Audio Conferencing dial-in either way) while 250 booked the delta at Medium. BF-154's
+    # fix is what makes that population visible to customers, so the two are aligned here:
+    # the proxy arm books nothing, states its provenance, and keeps the figure as the
+    # conditional it always was. The AUTHORITATIVE arm is untouched.
+    # -------------------------------------------------------------------------------------
+    Context '250 proxy-arm demote -- evidence honesty aligned with 180 / BF-085' {
+        It 'PROXY: the VoIP-proxy arm books nothing, sits at Review, and renders the figure as a conditional' {
+            $results = @(Invoke-Scenarios -Scenarios @($script:r4s250) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-TestTenantContext))
+            $rec = @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Match 'A confirmed downgrade would reduce spend by'
+            $rec.Text | Should -Not -Match 'Potential annual savings'
+            $rec.Text | Should -Match 'PSTN call records were not available'
+            $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'no booking, no claim -- the same figure-keyed rule 180 already applies'
+        }
+
+        It 'AUTHORITATIVE CONTROL: a confirmed-zero PSTN log still books the delta at Medium and stamps the E5' {
+            $results = @(Invoke-Scenarios -Scenarios @($script:r4s250) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext (New-AuthoritativePstnTenant))
+            $rec = @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -BeGreaterThan 0
+            $rec.Confidence | Should -Be 'Medium'
+            $rec.Text | Should -Match 'Potential annual savings'
+            $rec.Text | Should -Not -Match 'A confirmed downgrade would reduce spend by'
+            $rec.Metadata.FlaggedSkus | Should -Contain 'SPE_E5'
+        }
+
+        It 'PROVENANCE: a collected-but-incomplete PSTN log says so rather than claiming the records were unavailable' {
+            # Task B2's distinction, mirrored from 180:199-203. Naming the wrong provenance
+            # state is a false claim when the data exists and is merely truncated.
+            $t = New-AuthoritativePstnTenant
+            $t.PstnDataComplete = $false
+            $results = @(Invoke-Scenarios -Scenarios @($script:r4s250) -Context (New-R4E5Ctx @('SPE_E5')) -TenantContext $t)
+            $rec = @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Match 'collected but incomplete'
+            $rec.Text | Should -Not -Match 'PSTN call records were not available'
+        }
+
+        It 'SCOPE BOUNDARY: the informational zero-delta arm is untouched -- it books nothing either way and makes no dial-in claim' {
+            # ENTERPRISEPREMIUM and its NOPSTNCONF twin are priced identically, so this seat
+            # takes the informational branch on both evidence paths. Only the arm that
+            # BOOKED money changes; a card that never claimed anything needs no demotion.
+            $results = @(Invoke-Scenarios -Scenarios @($script:r4s250) -Context (New-R4E5Ctx @('ENTERPRISEPREMIUM')) -TenantContext (New-TestTenantContext))
+            $rec = @($results | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Medium'
+            $rec.Text | Should -Not -Match 'A confirmed downgrade would reduce spend by'
+            $rec.Text | Should -Not -Match 'Potential annual savings'
+        }
+    }
+
+    # -------------------------------------------------------------------------------------
+    # BF-156 -- 255's FRONTLINE trio was three bare keys.
+    # -------------------------------------------------------------------------------------
+    Context 'BF-156 -- 255 E3 to E1 vs 080 Frontline' {
+        It 'CONTROL: 255 books the E3 -> E1 downgrade and stamps SPE_E3 when nothing claimed it' {
+            $results = @(Invoke-Scenarios -Scenarios @($script:r4s255) -Context (New-R4WebMobileCtx @('SPE_E3')) -TenantContext (New-TestTenantContext))
+            $rec = @($results | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -BeGreaterThan 0
+            $rec.Metadata.FlaggedSkus | Should -Contain 'SPE_E3'
+        }
+
+        It 'SUPPRESS: a booked 080 claim on the SAME E3 still deletes the downgrade, chained' {
+            $results = @(Invoke-Scenarios -Scenarios @($script:r4s080, $script:r4s255) -Context (New-R4WebMobileCtx @('SPE_E3')) -TenantContext (New-TestTenantContext))
+            $front = @($results | Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+            $front | Should -Not -BeNullOrEmpty -Because '080 must genuinely fire for this direction to prove anything'
+            $front.Savings | Should -BeGreaterThan 0
+            $front.Metadata.FlaggedSkus | Should -Contain 'SPE_E3'
+            @($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }).Count | Should -Be 0
+        }
+
+        It 'RELEASE: 080 claiming a co-held E5 leaves the E3 downgrade alive, chained (the discriminating shape)' {
+            # SPE_E5 + SPE_E3, deliberately, not the tracker's SPE_E5 + ENTERPRISEPACK:
+            # 190's own E1 leg is ENTERPRISEPACK-only, so on THIS shape 255 is the sole
+            # owner of the finding and its deletion was unrecovered.
+            $results = @(Invoke-Scenarios -Scenarios @($script:r4s080, $script:r4s255) -Context (New-R4WebMobileCtx @('SPE_E5', 'SPE_E3')) -TenantContext (New-TestTenantContext))
+            $front = @($results | Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+            $front | Should -Not -BeNullOrEmpty -Because '080 must genuinely book for this release case to prove anything'
+            $front.Savings | Should -BeGreaterThan 0
+            $front.Metadata.FlaggedSkus | Should -Contain 'SPE_E5'
+            $e3 = @($results | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $e3 | Should -Not -BeNullOrEmpty -Because 'an F-series claim on the E5 seat says nothing about the E3 seat'
+            $e3.Savings | Should -BeGreaterThan 0
+            $e3.Metadata.FlaggedSkus | Should -Contain 'SPE_E3'
+        }
+
+        # Round-4 PR 1 review HIGH (Fable): the RELEASE above newly reaches a band where
+        # 070-DuplicateDetection ALSO claims the co-held SPE_E3 at full cost -- 255 was the
+        # only E3->E1 owner without the PR #49 DUPLICATE defer (190:195 / 256's candidate
+        # filter both carry it). Chained against the REAL 070.
+        It 'SUPPRESS: a prior 070 DUPLICATE claim on the SAME E3 deletes the downgrade, chained' {
+            $results = @(Invoke-Scenarios -Scenarios @($script:r4s070, $script:r4s255) -Context (New-R4WebMobileCtx @('SPE_E5', 'SPE_E3')) -TenantContext (New-TestTenantContext))
+            $dup = @($results | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })[0]
+            $dup | Should -Not -BeNullOrEmpty -Because '070 must genuinely claim the co-held E3 for this direction to prove anything'
+            $dup.Savings | Should -BeGreaterThan 0
+            $dup.Metadata.FlaggedSkus | Should -Contain 'SPE_E3'
+            @($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }).Count | Should -Be 0 -Because '070 already books the full cost of this licence as redundant -- a downgrade delta beside it over-sums and contradicts'
+        }
+
+        It 'RELEASE: a DUPLICATE claim naming a DIFFERENT SKU leaves the E3 downgrade alive' {
+            $stub = New-B2wClaim -Tag 'DUPLICATE' -Sku 'ENTERPRISEPACK' -Savings ([decimal]300)
+            $results = @(Invoke-Scenarios -Scenarios @($stub, $script:r4s255) -Context (New-R4WebMobileCtx @('SPE_E3')) -TenantContext (New-TestTenantContext))
+            @($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }).Count | Should -Be 1 -Because 'a claim on another seat says nothing about this E3'
+        }
+
+        It 'NO-OP EVIDENCE: FRONTLINE_BLOCKED no longer suppresses 255 at ANY savings level (the term is gone, not savings-aware)' {
+            # All TEN of 080's FRONTLINE_BLOCKED emissions book Savings = 0, sit at Review
+            # and KEEP the source suite, so a `Savings -gt 0` filter over the tag could
+            # never fire -- the guard-that-cannot-fail this repo bans. The Savings>0 row is
+            # a tripwire: if some future 080 branch starts booking under the tag, its
+            # premise has changed and this row forces the revisit. Matches 190's own
+            # adjudication for the identical STANDARDPACK target (BF-138).
+            foreach ($sav in @([decimal]0, [decimal]300)) {
+                $stub = New-B2wClaim -Tag 'FRONTLINE_BLOCKED' -Sku 'SPE_E3' -Savings $sav
+                $results = @(Invoke-Scenarios -Scenarios @($stub, $script:r4s255) -Context (New-R4WebMobileCtx @('SPE_E3')) -TenantContext (New-TestTenantContext))
+                @($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }).Count | Should -Be 1 -Because "a FRONTLINE_BLOCKED hedge booking $sav retains the suite, so the downgrade stands"
+            }
+        }
+
+        It 'SAVINGS-AWARENESS: a Savings=0 FRONTLINE hedge naming SPE_E3 leaves the downgrade alive' {
+            $stub = New-B2wClaim -Tag 'FRONTLINE' -Sku 'SPE_E3' -Savings ([decimal]0)
+            $results = @(Invoke-Scenarios -Scenarios @($stub, $script:r4s255) -Context (New-R4WebMobileCtx @('SPE_E3')) -TenantContext (New-TestTenantContext))
+            @($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }).Count | Should -Be 1
+        }
+
+        It 'FRONTLINE_RESCUE is carried in the union for shape-consistency and still suppresses when it books this seat' {
+            # Structurally unreachable against the real 080 -- RESCUE needs an active
+            # archive and 255 returns null on the same predicate -- so it is exercised
+            # with a stub, exactly as 190's twin test is.
+            $stub = New-B2wClaim -Tag 'FRONTLINE_RESCUE' -Sku 'SPE_E3' -Savings ([decimal]300)
+            $results = @(Invoke-Scenarios -Scenarios @($stub, $script:r4s255) -Context (New-R4WebMobileCtx @('SPE_E3')) -TenantContext (New-TestTenantContext))
+            @($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }).Count | Should -Be 0
+
+            $stubOther = New-B2wClaim -Tag 'FRONTLINE_RESCUE' -Sku 'SPE_E5' -Savings ([decimal]300)
+            $resultsOther = @(Invoke-Scenarios -Scenarios @($stubOther, $script:r4s255) -Context (New-R4WebMobileCtx @('SPE_E5', 'SPE_E3')) -TenantContext (New-TestTenantContext))
+            @($resultsOther | Where-Object { $_.Tag -eq 'E3_TO_E1' }).Count | Should -Be 1
+        }
+
+        It 'SOURCE PIN: 255 no longer carries a bare FRONTLINE / FRONTLINE_RESCUE / FRONTLINE_BLOCKED presence term' {
+            $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\255-E3ToE1Downgrade.ps1" -Raw
+            $src.Length | Should -BeGreaterThan 5000 -Because 'non-vacuity: the scenario source must actually have been read'
+            $src | Should -Not -Match "ContainsKey\('FRONTLINE'\)"
+            $src | Should -Not -Match "ContainsKey\('FRONTLINE_RESCUE'\)"
+            $src | Should -Not -Match "ContainsKey\('FRONTLINE_BLOCKED'\)"
+            # The dormancy terms are NOT in scope and must not have been swept along.
+            foreach ($kept in @('DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'NO_ACTIVITY', 'BACKGROUND_SYNC', 'NEVER_SIGNED_IN', 'ONBOARDING_WATCH', 'E3_TO_BP', 'E3_TO_E1')) {
+                $src | Should -Match "ContainsKey\('$kept'\)" -Because "$kept was not in scope and must stay exactly as it was"
+            }
+        }
+    }
+
+    # -------------------------------------------------------------------------------------
+    # BF-160 -- E5_CONSOLIDATION is Savings=0 and unstamped on BOTH of 085's exits, so a
+    # defer on it can never be anything but a deletion. SUITE_INVERSION, co-located at all
+    # three sites, DOES claim -- and since cubic PR #165 it stamps its base -- so it stays,
+    # savings-aware and SKU-precise.
+    # -------------------------------------------------------------------------------------
+    Context 'BF-160 -- E5_CONSOLIDATION dropped, SUITE_INVERSION made SKU-precise' {
+        It 'PREMISE: 085 emits E5_CONSOLIDATION at Savings 0 with no stamp on an ordinary E3 + Power BI Pro seat' {
+            # 39.67 + 12.10 = 51.77 against an SPE_E5 at 61.04, so the delta is negative and
+            # 085 takes its "not cheaper" arm. This is an ordinary licence stack, which is
+            # why the deletion it caused was high-volume rather than exotic.
+            $results = @(Invoke-Scenarios -Scenarios @($script:r4s085) -Context (New-R4WebMobileCtx @('SPE_E3', 'POWER_BI_PRO')) -TenantContext (New-TestTenantContext))
+            $rec = @($results | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        }
+
+        It '255: a real E5_CONSOLIDATION card no longer deletes the E3 -> E1 downgrade, chained' {
+            $results = @(Invoke-Scenarios -Scenarios @($script:r4s085, $script:r4s255) -Context (New-R4WebMobileCtx @('SPE_E3', 'POWER_BI_PRO')) -TenantContext (New-TestTenantContext))
+            @($results | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' }).Count | Should -Be 1 -Because '085 must genuinely fire for this chain to prove anything'
+            $e3 = @($results | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $e3 | Should -Not -BeNullOrEmpty -Because '085 declined the upgrade and kept the E3, so the downgrade is a live alternative'
+            $e3.Savings | Should -BeGreaterThan 0
+        }
+
+        It '255 NO-OP EVIDENCE: E5_CONSOLIDATION suppresses at NO savings level (dropped, not made savings-aware)' {
+            foreach ($sav in @([decimal]0, [decimal]300)) {
+                $stub = New-B2wClaim -Tag 'E5_CONSOLIDATION' -Sku 'SPE_E3' -Savings $sav
+                $results = @(Invoke-Scenarios -Scenarios @($stub, $script:r4s255) -Context (New-R4WebMobileCtx @('SPE_E3')) -TenantContext (New-TestTenantContext))
+                @($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }).Count | Should -Be 1 -Because "085 books 0 under this tag on both its exits; the Savings>0 row is the tripwire if that ever changes"
+            }
+        }
+
+        It '255: a booked SUITE_INVERSION naming this very E3 still deletes the downgrade, chained against the real 085' {
+            # 39.67 + 12.10 + 9.14 + 2.31 = 63.22 against an SPE_E5 at 61.04 -- a genuine
+            # inversion, so 085 books and stamps its base alongside the absorbed add-ons.
+            $ctx = New-R4WebMobileCtx @('SPE_E3', 'POWER_BI_PRO', 'AAD_PREMIUM_P2', 'MCOMEETADV')
+            $results = @(Invoke-Scenarios -Scenarios @($script:r4s085, $script:r4s255) -Context $ctx -TenantContext (New-TestTenantContext))
+            $inv = @($results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' })[0]
+            $inv | Should -Not -BeNullOrEmpty -Because '085 must genuinely book for this direction to prove anything'
+            $inv.Savings | Should -BeGreaterThan 0
+            $inv.Metadata.FlaggedSkus | Should -Contain 'SPE_E3'
+            @($results | Where-Object { $_.Tag -eq 'E3_TO_E1' }).Count | Should -Be 0
+        }
+
+        It '255: a booked SUITE_INVERSION naming a co-held OTHER E3 leaves the downgrade alive' {
+            # 255 prices the FIRST E3Suites spelling in SkuList order (SPE_E3 here); 085
+            # emits at most one rec about its own pick. A claim on the other seat is
+            # different euros. Stubbed so the two picks can be forced apart.
+            $stub = New-B2wClaim -Tag 'SUITE_INVERSION' -Sku 'ENTERPRISEPACK' -Savings ([decimal]300)
+            $results = @(Invoke-Scenarios -Scenarios @($stub, $script:r4s255) -Context (New-R4WebMobileCtx @('SPE_E3', 'ENTERPRISEPACK')) -TenantContext (New-TestTenantContext))
+            $e3 = @($results | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $e3 | Should -Not -BeNullOrEmpty
+            $e3.Metadata.FlaggedSkus | Should -Contain 'SPE_E3'
+        }
+
+        It '256: a real E5_CONSOLIDATION card no longer deletes the standalone-Exchange downgrade, chained' {
+            $results = @(Invoke-Scenarios -Scenarios @($script:r4s085, $script:r4s256) -Context (New-R4EmailOnlyCtx @('SPE_E3', 'POWER_BI_PRO')) -TenantContext (New-TestTenantContext))
+            @($results | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' }).Count | Should -Be 1 -Because '085 must genuinely fire for this chain to prove anything'
+            $exo = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })[0]
+            $exo | Should -Not -BeNullOrEmpty
+            $exo.Savings | Should -BeGreaterThan 0
+        }
+
+        It '256 NO-OP EVIDENCE: E5_CONSOLIDATION suppresses at NO savings level' {
+            foreach ($sav in @([decimal]0, [decimal]300)) {
+                $stub = New-B2wClaim -Tag 'E5_CONSOLIDATION' -Sku 'SPE_E3' -Savings $sav
+                $results = @(Invoke-Scenarios -Scenarios @($stub, $script:r4s256) -Context (New-R4EmailOnlyCtx @('SPE_E3')) -TenantContext (New-TestTenantContext))
+                @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 1
+            }
+        }
+
+        It '256: a booked SUITE_INVERSION naming the suite 256 priced still deletes the card, chained against the real 085' {
+            $ctx = New-R4EmailOnlyCtx @('SPE_E3', 'POWER_BI_PRO', 'AAD_PREMIUM_P2', 'MCOMEETADV')
+            $results = @(Invoke-Scenarios -Scenarios @($script:r4s085, $script:r4s256) -Context $ctx -TenantContext (New-TestTenantContext))
+            $inv = @($results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' })[0]
+            $inv | Should -Not -BeNullOrEmpty
+            $inv.Metadata.FlaggedSkus | Should -Contain 'SPE_E3'
+            @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0
+        }
+
+        It '256: a booked SUITE_INVERSION naming a co-held suite 256 did NOT price leaves the card alive' {
+            $stub = New-B2wClaim -Tag 'SUITE_INVERSION' -Sku 'STANDARDPACK' -Savings ([decimal]300)
+            $results = @(Invoke-Scenarios -Scenarios @($stub, $script:r4s256) -Context (New-R4EmailOnlyCtx @('SPE_E3', 'STANDARDPACK')) -TenantContext (New-TestTenantContext))
+            $exo = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })[0]
+            $exo | Should -Not -BeNullOrEmpty
+            $exo.Metadata.FlaggedSkus | Should -Contain 'SPE_E3'
+        }
+
+        It '256 BF-158: a booked TEAMS_UNBUNDLING naming a co-held suite 256 did NOT price leaves the card alive' {
+            # The last of 256's five defers still tested tag-wide. 090 first-matches its own
+            # Teams-bundled list while 256 takes the first USABLE suite -- two different
+            # selection algorithms over one SkuList.
+            $stub = New-B2wClaim -Tag 'TEAMS_UNBUNDLING' -Sku 'STANDARDPACK' -Savings ([decimal]300)
+            $results = @(Invoke-Scenarios -Scenarios @($stub, $script:r4s256) -Context (New-R4EmailOnlyCtx @('SPE_E3', 'STANDARDPACK')) -TenantContext (New-TestTenantContext))
+            $exo = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })[0]
+            $exo | Should -Not -BeNullOrEmpty
+            $exo.Metadata.FlaggedSkus | Should -Contain 'SPE_E3'
+        }
+
+        It '256 BF-158: a booked TEAMS_UNBUNDLING naming the suite 256 priced still deletes the card, chained against the real 090' {
+            $ctx = New-R4EmailOnlyCtx @('SPE_E3')
+            $ctx.HasTeamsEntitlement = $true
+            $results = @(Invoke-Scenarios -Scenarios @($script:r4s090, $script:r4s256) -Context $ctx -TenantContext (New-TestTenantContext))
+            $tu = @($results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })[0]
+            $tu | Should -Not -BeNullOrEmpty -Because '090 must genuinely book for this direction to prove anything'
+            $tu.Savings | Should -BeGreaterThan 0
+            $tu.Metadata.FlaggedSkus | Should -Contain 'SPE_E3'
+            @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 0
+        }
+
+        It '256 BF-158: a Savings=0 TEAMS_UNBUNDLING card leaves the downgrade alive (the pre-existing filter, still load-bearing)' {
+            $stub = New-B2wClaim -Tag 'TEAMS_UNBUNDLING' -Sku 'SPE_E3' -Savings ([decimal]0)
+            $results = @(Invoke-Scenarios -Scenarios @($stub, $script:r4s256) -Context (New-R4EmailOnlyCtx @('SPE_E3')) -TenantContext (New-TestTenantContext))
+            @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }).Count | Should -Be 1
+        }
+
+        It '185 PREMISE: an Office 365 E3 trio plus Power BI Pro puts 085 on its Savings-0 arm' {
+            # 27.58 + 12.10 = 39.68 against an ENTERPRISEPREMIUM at 43.49.
+            $ctx = New-R4WebMobileCtx @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB', 'POWER_BI_PRO')
+            $results = @(Invoke-Scenarios -Scenarios @($script:r4s085) -Context $ctx -TenantContext (New-TestTenantContext))
+            $rec = @($results | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+        }
+
+        It '185: a real E5_CONSOLIDATION card no longer deletes the bundle consolidation, chained' {
+            $ctx = New-R4WebMobileCtx @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB', 'POWER_BI_PRO')
+            $results = @(Invoke-Scenarios -Scenarios @($script:r4s085, $script:r4s185) -Context $ctx -TenantContext (New-TestTenantContext))
+            @($results | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' }).Count | Should -Be 1 -Because '085 must genuinely fire for this chain to prove anything'
+            $bundle = @($results | Where-Object { $_.Tag -eq 'BUNDLE' })[0]
+            $bundle | Should -Not -BeNullOrEmpty -Because '085 names no costed action here while 185 does -- both options stay visible'
+            $bundle.Savings | Should -BeGreaterThan 0
+        }
+
+        It '185 NO-OP EVIDENCE: E5_CONSOLIDATION suppresses at NO savings level' {
+            foreach ($sav in @([decimal]0, [decimal]300)) {
+                $stub = New-B2wClaim -Tag 'E5_CONSOLIDATION' -Sku 'ENTERPRISEPACK' -Savings $sav
+                $ctx = New-R4WebMobileCtx @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB')
+                $results = @(Invoke-Scenarios -Scenarios @($stub, $script:r4s185) -Context $ctx -TenantContext (New-TestTenantContext))
+                @($results | Where-Object { $_.Tag -eq 'BUNDLE' }).Count | Should -Be 1
+            }
+        }
+
+        It '185: a booked SUITE_INVERSION naming this branch own Office 365 E3 still deletes the consolidation, chained against the real 085' {
+            # 27.58 + 12.10 + 8.70 = 48.38 against an ENTERPRISEPREMIUM at 43.49 -- an
+            # O365-family inversion, so 085 books and stamps ENTERPRISEPACK.
+            $ctx = New-R4WebMobileCtx @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB', 'POWER_BI_PRO', 'MCOEV')
+            $results = @(Invoke-Scenarios -Scenarios @($script:r4s085, $script:r4s185) -Context $ctx -TenantContext (New-TestTenantContext))
+            $inv = @($results | Where-Object { $_.Tag -eq 'SUITE_INVERSION' })[0]
+            $inv | Should -Not -BeNullOrEmpty -Because '085 must genuinely book for this direction to prove anything'
+            $inv.Metadata.FlaggedSkus | Should -Contain 'ENTERPRISEPACK'
+            @($results | Where-Object { $_.Tag -eq 'BUNDLE' }).Count | Should -Be 0
+        }
+
+        It '185: a booked SUITE_INVERSION naming a co-held suite this branch did NOT price leaves the consolidation alive' {
+            $stub = New-B2wClaim -Tag 'SUITE_INVERSION' -Sku 'STANDARDPACK' -Savings ([decimal]300)
+            $ctx = New-R4WebMobileCtx @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB', 'STANDARDPACK')
+            $results = @(Invoke-Scenarios -Scenarios @($stub, $script:r4s185) -Context $ctx -TenantContext (New-TestTenantContext))
+            $bundle = @($results | Where-Object { $_.Tag -eq 'BUNDLE' })[0]
+            $bundle | Should -Not -BeNullOrEmpty
+            $bundle.Savings | Should -BeGreaterThan 0
+        }
+
+        It 'SOURCE PIN: E5_CONSOLIDATION is gone from all three consumers; SUITE_INVERSION survives only as a SKU-precise test' {
+            foreach ($file in @('255-E3ToE1Downgrade.ps1', '256-ExoOnlyDowngrade.ps1', '185-BundleConsolidation.ps1')) {
+                $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\$file" -Raw
+                $src.Length | Should -BeGreaterThan 3000 -Because "non-vacuity: $file must actually have been read"
+                $src | Should -Not -Match "ContainsKey\('E5_CONSOLIDATION'\)" -Because "$file : 085 books 0 and stamps nothing under that tag on both its exits"
+                $src | Should -Not -Match "ContainsKey\('SUITE_INVERSION'\) *\) *\{ *return" -Because "$file : the bare presence form must be gone"
+                $src | Should -Match "SUITE_INVERSION" -Because "$file : the tag survives inside the savings-aware collection"
+            }
+        }
     }
 }

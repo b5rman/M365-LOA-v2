@@ -1,10 +1,35 @@
 # Changelog
 
-Current: **v0.9.144**
+Current: **v0.9.145**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.145 -- Five assessments stop deleting live findings over unrelated or zero-value cards; Audio Conferencing aligns its evidence standard
+
+- Five cross-assessment deferrals (E5 Voice, Audio Conferencing shelfware, E3-to-E1
+  downgrade, Exchange-only downgrade, bundle consolidation) previously stood down whenever
+  certain other assessments produced ANY card for the user -- including cards that booked no
+  savings, kept the license in place, or concerned a completely different license the user
+  also holds. Each deferral now checks that the earlier finding actually books savings AND
+  names the same license before standing down. Ordinary shapes this releases: an E3 seat
+  co-held with Power BI Pro (where the E5-consolidation review card, which books nothing,
+  deleted the E3-to-E1 downgrade outright), a two-suite holder where the frontline review
+  claimed the E5 while the E3's downgrade vanished, and every Audio Conferencing finding on
+  tenants without PSTN call-log consent.
+- Two deferral terms were removed outright rather than refined: the frontline "blocked"
+  review and the E5-consolidation review always book zero and always keep the source
+  license, so no refinement of those terms could ever have an effect.
+- The Audio Conferencing shelfware assessment now applies the same evidence standard as its
+  E5 Voice sibling: on tenants where the PSTN call log was not collected, Teams VoIP
+  activity cannot establish that dial-in conferencing is unused, so the card presents its
+  figure as a conditional review instead of booking it. Findings backed by the real call
+  log are unchanged.
+- The E3-to-E1 downgrade now also defers to the duplicate-license finding when that finding
+  already books the same license's full cost as redundant -- the two cards were
+  contradictory advice about one license.
+- **Test coverage**: 4,856 -> 4,898 Pester tests.
 
 ### v0.9.144 -- A partly failed Defender for Office 365 policy collection now reads as unmeasured, not as confirmed-zero coverage
 

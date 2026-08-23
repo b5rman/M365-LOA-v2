@@ -36,6 +36,14 @@
         $userE3 = $ctx.SkuList | Where-Object { $_ -in $e3Suites } | Select-Object -First 1
         if (-not $userE3) { return $null }
 
+        # PR #49 family defer, closing the gap the Round-4 PR 1 review found: 255 was the
+        # only E3->E1 owner without it (190:195 and 256's candidate filter both carry it).
+        # A prior 070 DUPLICATE/DUPLICATE_REVIEW claim on this exact E3 already books its
+        # FULL cost as redundant-SKU savings -- booking a downgrade delta for the same
+        # licence beside it over-sums and contradicts (070 says the licence is removable,
+        # this card would say downgrade it).
+        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $userE3) { return $null }
+
         # Must use web/mobile only (no desktop apps)
         if ($ctx.UsesDesktop) { return $null }
 
@@ -57,24 +65,88 @@
         # hold-bound user 190 suppresses would otherwise reach this branch unguarded.
         if ($ctx.IsLitigationHold) { return $null }
 
-        # Suppress if already flagged for frontline, Tier 1, or arbitrage.
+        # Suppress if already flagged for Tier 1 removal or arbitrage.
         # E3_TO_BP: 190-Arbitrage's E3->Business Premium path includes TeamsUsesDesktop in
         # its desktop test while this scenario checks only UsesDesktop -- without this
         # suppression a Teams-desktop-only user would get contradictory downgrade targets
         # (BP from 190 AND E1 from here). DORMANT_ADMIN/AUTOMATION_ACCOUNT: 040 emits these
         # sub-tags INSTEAD of DORMANT, so checking DORMANT alone misses them (265 already
         # lists both).
-        # SUITE_INVERSION / E5_CONSOLIDATION (085, Priority 85, runs first): that scenario
-        # recommends UPGRADING this E3 + paid add-ons to E5 -- a downgrade-to-E1 rec on the
-        # same user is the opposite advice. Defer to the authoritative E5 path.
-        if ($priorResults.ContainsKey('FRONTLINE') -or $priorResults.ContainsKey('FRONTLINE_RESCUE') -or
-            $priorResults.ContainsKey('FRONTLINE_BLOCKED') -or $priorResults.ContainsKey('DORMANT') -or
+        #
+        # These terms stay PRESENCE-based deliberately: a Tier-1 removal claims the whole
+        # seat at any savings level, and 190's two legs are contradictory-advice cases whose
+        # producers stamp nothing this scenario could match on.
+        if ($priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH') -or
-            $priorResults.ContainsKey('SUITE_INVERSION') -or $priorResults.ContainsKey('E5_CONSOLIDATION') -or
             $priorResults.ContainsKey('E3_TO_BP') -or
             $priorResults.ContainsKey('E3_TO_E1')) { return $null }
+
+        # BF-156 -- the frontline defer, lifted out of the presence chain above. It carried
+        # both of the defects this batch exists for.
+        #
+        # FRONTLINE_BLOCKED IS DROPPED OUTRIGHT rather than made savings-aware. All TEN of
+        # 080-FrontlinePipeline's emissions of it (080:190, 214, 250, 381, 405, 427, 483,
+        # 508, 546, 652) book Savings = 0, sit at Review, and every one KEEPS the source
+        # suite -- the tag means "this seat is NOT a viable F-series candidate", which
+        # neither claims euros nor makes an E1 downgrade void. A `Savings -gt 0` filter over
+        # a tag that is 0 by construction is the guard-that-cannot-fail this repo bans, so
+        # removal is the honest form. 190-Arbitrage ships the SAME Office 365 E1 target and
+        # made exactly this call in BF-138 (190:209-214); applying a different rule here
+        # would leave the two E1 scenarios disagreeing about identical evidence. Of the ten
+        # sites only :427 (multiple desktop Office activations) carries a fact an E1 target
+        # would care about, and this scenario reads no activations data at all -- as 190
+        # does not either. That residue is filed as its own follow-up covering both files
+        # together rather than patched into one of them.
+        #
+        # FRONTLINE / FRONTLINE_RESCUE stay, SAVINGS-AWARE and SKU-PRECISE against $userE3
+        # (resolved at :36, above this guard -- no move needed). 080 emits at most one rec
+        # about its OWN first premium-suite match, and both E5 and E3 spellings are
+        # premium-suite members, so on an SPE_E5 + SPE_E3 co-hold the two scans land on
+        # different seats and a claim on the E5 must not delete this E3's downgrade. That
+        # shape matters here specifically: 190's own E1 leg is ENTERPRISEPACK-only, so on
+        # the modern M365 E3 spellings this scenario is the sole owner of the finding and
+        # its deletion was unrecovered. Idiom copied verbatim from 190:218-225.
+        #
+        # FRONTLINE_RESCUE is kept for shape-consistency with 090/190/250's frontline
+        # guards, not for live cover: 080 emits RESCUE only inside its archive branch and
+        # :51 above returns null on the same predicate, so the two cannot co-occur today.
+        $frontlineClaimedSkus255 = @()
+        foreach ($frontKey255 in @('FRONTLINE', 'FRONTLINE_RESCUE')) {
+            if ($priorResults.ContainsKey($frontKey255)) {
+                $frontlineClaimedSkus255 += @($priorResults[$frontKey255] | Where-Object { $_.Savings -gt 0 } |
+                    ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+            }
+        }
+        if ($frontlineClaimedSkus255 -contains $userE3) { return $null }
+
+        # BF-160 -- 085-SuiteInversion (Priority 85, runs first) recommends UPGRADING this E3
+        # plus its paid add-ons to E5, which is the opposite advice to a downgrade-to-E1. The
+        # deference is right in principle; the two tags it was written over are not the same
+        # thing, and lumping them together deleted a great deal of live money.
+        #
+        # E5_CONSOLIDATION IS DROPPED. 085 emits it on both of its non-booking exits (085:242
+        # unpriced, 085:291 "not cheaper"), always at Savings = 0 and NEVER stamped -- so a
+        # savings-aware or SKU-precise form of the term could never fire, and the bare form
+        # was pure deletion. And the card's own text is the argument: 085 says the E5 move is
+        # not cheaper and KEEPS the E3, which makes this downgrade a live ALTERNATIVE rather
+        # than void advice -- verbatim the reading 200:91-95 already records for the same tag.
+        # Reachability is ordinary rather than exotic: an E3 seat co-holding one priced
+        # E5-absorbed add-on (Microsoft 365 E3 at 39.67 plus Power BI Pro at 12.10 against an
+        # E5 at 61.04) lands on 085's zero arm and used to delete this whole card. 190's E3
+        # branch carries no such defer at all, so the two E1 scenarios disagreed.
+        #
+        # SUITE_INVERSION STAYS -- it does claim, and since cubic PR #165 (085:289) it stamps
+        # its BASE alongside the absorbed add-ons -- but SAVINGS-AWARE and SKU-PRECISE, the
+        # same treatment the frontline pair just got and for the same reason: 085 picks its
+        # own first E3Suites match and a claim on a co-held second E3 spelling says nothing
+        # about the seat this scenario priced. 090:112-115 is the reference idiom.
+        $suiteInversionClaimedSkus255 = if ($priorResults.ContainsKey('SUITE_INVERSION')) {
+            @($priorResults['SUITE_INVERSION'] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+        } else { @() }
+        if ($suiteInversionClaimedSkus255 -contains $userE3) { return $null }
 
         # 090-TeamsUnbundling (Priority 90, runs first) may already have proposed a
         # no-Teams swap for the SAME E3 seat (SPE_E3/MICROSOFT365_E3/ENTERPRISEPACK are all
