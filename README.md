@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 28 Pester test files, 4,925 tests
+tests/                                   # 28 Pester test files, 4,970 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,32 +443,35 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.146** -- latest change below; the full history (152 entries) is in
+Current: **v0.9.147** -- latest change below; the full history (153 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.146 -- A failed Microsoft 365 Apps usage report never reads as measured-zero app usage in four more assessments
+### v0.9.147 -- Compliance netting asks what a downgrade actually takes away; disabled-account cards disclose an unevaluated Defender check
 
-- When the Microsoft 365 Apps usage report fails to download, every user's desktop, web and
-  mobile app-usage flags read as false -- indistinguishable from a measured zero. Four
-  assessments still treated that state as evidence: the E1/Business-Basic-to-Frontline
-  downgrade booked its delta on an unestablished "web/mobile only" premise (when Teams
-  device data survived the failure), the standalone-Teams reclaim asserted "no use of
-  Office for the Web" and booked the full license cost, the stale-activation review claimed
-  "zero app usage" as fact, and the zero-usage assessment's full-cost paths (including the
-  abandoned-device reading) counted the unmeasured flags as confirmed silence.
-- All four now check whether the report was actually collected. On a run where it was not:
-  the Frontline downgrade presents a review card with the figure as a conditional and the
-  surviving Teams evidence named; the standalone-Teams reclaim routes to its existing
-  review card, which no longer claims the bundled workloads "show activity" when nothing
-  was measured; the stale-activation card states that usage could not be measured (and its
-  active-elsewhere note no longer concludes "stale device activations" from evidence the
-  same card declares unestablishable); and the zero-usage full-cost paths present review
-  cards naming the unread report. A user merely absent from a successfully collected
-  report is still a measured zero -- nothing changes on healthy runs.
-- The Frontline review card for a Microsoft 365 F1 target now carries the same
-  capability warning as its measured siblings (no mailbox rights, view-only web apps, no
-  Power Apps/Automate) -- a price figure alone cannot convey what that plan strips.
-- **Test coverage**: 4,898 -> 4,925 Pester tests.
+- The Business Premium review and the Frontline rescue path both subtract the cost of
+  replacement security licenses (Entra ID P1, Defender for Office 365 P1) from their
+  downgrade savings. Both previously netted on the dependency signal alone -- without asking
+  whether the seat actually LOSES the capability. Both now ask three questions before
+  netting: is the user in scope, does the license being downgraded actually grant the
+  capability to this user (an admin-disabled service plan grants nothing), and does another
+  held license keep providing it afterwards. A Business Premium seat that also holds EMS
+  keeps Entra ID P1 through it, so no replacement cost is owed -- previously that single
+  netting silently zeroed the entire downgrade figure on any tenant with a tenant-wide
+  Conditional Access policy (up to EUR 76.32 per seat per year released).
+- A license that another finding on the same user already books for removal (for example a
+  standalone Entra ID P1 flagged as redundant with the suite) does not count as a surviving
+  provider -- otherwise the report would book the removal and a release that depends on that
+  same license staying, and following both would leave the seat without the capability.
+- The survivor check is a new shared helper that fails closed: an unknown or unpriceable
+  co-held license keeps the netting (understates, never invents a saving).
+- Disabled-account cards now carry the "MDO policy scope was not evaluated" note on runs
+  where the Defender policy collection failed or Exchange Online was skipped -- including
+  the early review card that every cloud-mailbox disabled account receives on a -SkipEXO
+  run, which previously hedged litigation hold but said nothing about MDO.
+- A partial Defender policy collection failure (a rule that could not be evaluated while
+  its query succeeded) now also reaches the end-of-run warning summary, once per run,
+  instead of only the transient console line.
+- **Test coverage**: 4,925 -> 4,970 Pester tests.
 
 ## License
 

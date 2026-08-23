@@ -149,8 +149,30 @@
         # Get-ComplianceNettingAddon helper). This only ADDS cost on a POSITIVE signal
         # (ctx.CaPolicies non-empty / ctx.MdoCoverageNonBuiltIn) -- it never asserts absence,
         # so it composes with the data-availability gating above (RC2's territory).
-        $addCa  = [bool]($ctx.CaPolicies -and $ctx.CaPolicies -ne '')
-        $addMdo = [bool]$ctx.MdoCoverageNonBuiltIn
+        #
+        # BF-162 (= FU-02): "does the user demonstrably depend on it" was the ONLY question
+        # either leg asked -- $addCa was a bare CaPolicies read and $addMdo a bare
+        # MdoCoverageNonBuiltIn read, with no entitlement and no survivor reasoning at all.
+        # Netting answers a different question: what does this seat LOSE by moving to Business
+        # Standard? That takes THREE variables, and both legs plus the precaution below now read
+        # the same three so they cannot disagree with each other:
+        #   $addX = $inXScope -and $srcBundlesX260 -and -not $survivesX260
+        #   (dependency)        (A) source grants it   (B) nothing else supplies it afterwards
+        # Conjunct (A) reads the disabled-aware EffectiveSkuSet with a canonical-row fallback
+        # ONLY when the held spelling is rowless -- the PR #181 union shape: on a rowless
+        # spelling EffectiveSkuSet holds just the partnumber, so a bare intersection would read
+        # "grants nothing" and skip a netting that is genuinely owed (overstate); the fallback
+        # keeps it (understate-safe). 080-rescue expresses the same rule the other way round
+        # (row AND EffectiveSkuSet, with the EffectiveSkuSet conjunct exempted on a rowless
+        # spelling) -- the two shapes are equivalent on every catalogue state; see the block
+        # below. Conjunct (B) is Helpers' Test-ComplianceTokenSurvives.
+        #
+        # Both legs were wrong in the UNDERSTATING direction, and the CA leg was the larger
+        # half: Entra ID P1 (6.41/mo) exceeds the whole SPB->Standard delta (6.36/mo), so a
+        # netting that was not actually owed clamped the entire EUR 76.32/yr card to zero for
+        # every Business Premium holder on a tenant with any tenant-wide CA policy.
+        $inCaScope  = [bool]($ctx.CaPolicies -and $ctx.CaPolicies -ne '')
+        $inMdoScope = [bool]$ctx.MdoCoverageNonBuiltIn
         # BF-140: ctx.MdoCoverageNonBuiltIn is EXO-POLICY-sourced, so when the MDO policy
         # collection fails (or the run was -SkipEXO) it reads FALSE for EVERY user in the
         # tenant -- and this scenario had no MdoCoverageChecked read of any kind, so an
@@ -184,6 +206,11 @@
         # MDO to replace. Every Business Premium spelling in the catalogue has its own row
         # carrying ATP_ENTERPRISE today, so the canonical fallback is defensive (pinned
         # synthetically, exactly as 080's twin is).
+        #
+        # BF-162: the MDO read below is unchanged in shape; its CA twin is NEW. The CA leg had
+        # no entitlement read whatsoever, even though the two legs strip the same suite and
+        # face the identical question -- 080's rescue branch gates its CA leg on the source
+        # row (080:323) and 255 on $srcBundlesEntraP1 (255:404); this scenario gated on nothing.
         $suiteMap260 = if ($tenant -and $tenant.SkuData -and $tenant.SkuData.SuiteIncludes) { $tenant.SkuData.SuiteIncludes } else { $null }
         $heldRow260  = [bool]($suiteMap260 -and $suiteMap260.ContainsKey($userBizPrem))
         $family260   = if ($suiteMap260) { Resolve-SkuCanonicalBase -Sku $userBizPrem -SkuData $tenant.SkuData } else { $userBizPrem }
@@ -193,7 +220,38 @@
              $suiteMap260.ContainsKey($family260) -and
              (@($suiteMap260[$family260]) -contains 'ATP_ENTERPRISE'))
         )
-        $mdoPrecaution260 = ((-not $mdoChecked260) -and $srcBundlesMdo260)
+        $srcBundlesCa260 = [bool](
+            ($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('AAD_PREMIUM')) -or
+            ((-not $heldRow260) -and $suiteMap260 -and $family260 -and $family260 -ne $userBizPrem -and
+             $suiteMap260.ContainsKey($family260) -and
+             (@($suiteMap260[$family260]) -contains 'AAD_PREMIUM'))
+        )
+        # Conjunct (B). A replacement add-on is owed only where the downgrade actually takes the
+        # capability away -- a Business Premium seat that also holds EMS keeps Entra ID P1, and
+        # one that also holds Office 365 E3 keeps MDO P1 (that spelling carries ATP_ENTERPRISE
+        # and no AAD_PREMIUM, which is why the question is asked PER TOKEN rather than once for
+        # "compliance"). The helper fails CLOSED to "no survivor" -- keep netting, understate --
+        # so an unknown co-held SKU can never invent a saving. Disabled plans come from the
+        # per-user UserDisabledPlansMap, the same flat set 070/225 read.
+        $disabledPlans260 = if ($tenant -and $tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap -and
+                                $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
+        # A licence a prior card already books for REMOVAL cannot be a survivor (round-4 PR 3
+        # verify-agent HIGH): 070-DuplicateDetection runs first and books a standalone
+        # AAD_PREMIUM's full cost as redundant-with-suite -- counting that same licence as the
+        # survivor would release this netting on top of 070's claim, and following both cards
+        # leaves the seat with NO Entra ID P1 while the CA policy still applies. ASSIGN then
+        # filter -- piping Get-PriorClaimedSkus nests the leading-comma array (PR #165 contract).
+        # PRECISION NOTE: the claimed set is savings-aware but STAMP-wide -- a downgrade
+        # producer's stamp (whose target may retain the token) also lands here. That can
+        # only flip survives true->false, i.e. keep a netting (understate) -- money-safe,
+        # never a release on unowed grounds.
+        $claimedSkus260 = Get-PriorClaimedSkus -PriorResults $priorResults
+        $survivorPool260 = @($ctx.SkuList | Where-Object { $_ -notin $claimedSkus260 })
+        $survivesCa260  = Test-ComplianceTokenSurvives -SkuList $survivorPool260 -RemovedSku $userBizPrem -Token 'AAD_PREMIUM' -SkuData $tenant.SkuData -DisabledPlans $disabledPlans260
+        $survivesMdo260 = Test-ComplianceTokenSurvives -SkuList $survivorPool260 -RemovedSku $userBizPrem -Token 'ATP_ENTERPRISE' -SkuData $tenant.SkuData -DisabledPlans $disabledPlans260
+        $addCa  = $inCaScope  -and $srcBundlesCa260  -and -not $survivesCa260
+        $addMdo = $inMdoScope -and $srcBundlesMdo260 -and -not $survivesMdo260
+        $mdoPrecaution260 = ((-not $mdoChecked260) -and $srcBundlesMdo260 -and -not $survivesMdo260)
         # BOTH figures are kept, so the measured and precautionary legs can never stack: the
         # MEASURED one decides the prose that claims observed dependency, and the difference
         # between them is the amount the precaution actually moved.
@@ -220,6 +278,22 @@
         $mdoPrecautionNote260 = if ($mdoPrecautionAmount260 -gt 0) {
             " Defender for Office 365 policy coverage could not be evaluated this run, so the MDO P1 replacement cost ($([char]0x20AC)$($mdoPrecautionAmount260.ToString('N2'))/mo) has been netted out as a precaution rather than on confirmed coverage."
         } else { "" }
+
+        # BF-162: when a co-held licence is what released a netting, say so. Without this the
+        # card states the dependency ("a tenant-wide Conditional Access policy applies to this
+        # user") and then quotes the FULL delta, which reads as a contradiction to anyone who
+        # knows Business Standard carries no Entra ID P1. Gated on the survivor actually being
+        # the deciding term -- in scope, source grants it, and something else supplies it
+        # afterwards -- so it can never narrate a release that did not happen. The MDO half
+        # covers the precautionary basis too, since an unmeasured run reaches the same fork.
+        # Capitalised: both dashboards split prose into bullets on (?<=[.!?])\s+(?=[A-Z0-9]).
+        $survivorNote260 = ""
+        if ($inCaScope -and $srcBundlesCa260 -and $survivesCa260) {
+            $survivorNote260 += " Another licence on this account already provides Microsoft Entra ID P1, so the Conditional Access dependency adds no replacement cost to this downgrade."
+        }
+        if (($inMdoScope -or -not $mdoChecked260) -and $srcBundlesMdo260 -and $survivesMdo260) {
+            $survivorNote260 += " Another licence on this account already provides Defender for Office 365 (MDO P1), so that protection is not lost by this downgrade."
+        }
 
         # Batch 2 (co-held disclosure): the Defender/Purview Suite *for Business* add-ons
         # REQUIRE the Business Premium base license (repo-verified, PR #80 remediation
@@ -252,8 +326,16 @@
         # genuinely-unscoped (200-EntraP2Downgrade hedges on the same flag, same reason).
         # This scenario already gates its Intune claim on ManagedDevicesLoaded above; the
         # CA claim had no equivalent.
+        # BF-162 PROSE SPLIT (the 255:395-397 lesson -- source capability and observed
+        # dependency are separate variables, and PR #153 (4) burned this exact failure once):
+        # this sentence states a SCOPE FACT, so it follows $inCaScope, not $addCa. A CA policy
+        # that applies to the user goes on applying whether or not a co-held licence makes the
+        # replacement cost unowed; keying it on $addCa would have made the card go silent about
+        # a policy that still governs the account the moment the survivor released the netting.
+        # Only the MONEY claim ($complianceNote above, gated on the netted amount) follows the
+        # netting variables.
         $caLoaded260 = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
-        $caStatusNote = if ($addCa) {
+        $caStatusNote = if ($inCaScope) {
             " A tenant-wide Conditional Access policy applies to this user, though none is individually scoped."
         } elseif (-not $caLoaded260) {
             " Conditional Access policies could not be collected this run, so CA dependency could not be checked."
@@ -262,7 +344,7 @@
         }
 
         $rec = [Recommendation]::new()
-        $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found.$caStatusNote If the security and device management features are not planned, $stdName260 may provide sufficient functionality.$complianceNote$mdoPrecautionNote260$spbBaseNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
+        $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found.$caStatusNote If the security and device management features are not planned, $stdName260 may provide sufficient functionality.$complianceNote$mdoPrecautionNote260$survivorNote260$spbBaseNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
         # Batch 2 judgment call (flagged in the PR body): a downgrade that would break a
         # co-held add-on's licensing prerequisite needs a human decision on the pair.
         # BF-140: this reads the TOTAL amount on purpose, so a precautionary netting demotes to
