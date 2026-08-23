@@ -692,8 +692,9 @@ function Get-TargetLicenseBlockers {
 # Pricing goes through the module's single Get-ResolvedSkuPrice path, so a target priced on NEITHER
 # its own row NOR its canonical's surfaces as Priced=$false with MonthlyEUR 0 -- a price is never
 # invented, and the caller still has the tier move to show. That flag is deliberately NOT a
-# missing-row detector, which is the sentence above's whole point: 10 of the 11 no-Teams spellings
-# alias-resolve to a PRICED with-Teams canonical, so a dropped or renamed no-Teams row does not go
+# missing-row detector, which is the sentence above's whole point: ALL 11 no-Teams spellings
+# alias-resolve to a PRICED with-Teams canonical (it was 10 of 11 until BF-159 corrected the E5
+# O365-lineage typo onto the real, aliased String ID), so a dropped or renamed no-Teams row does not go
 # Priced=$false -- the fallback quotes the with-Teams price at Priced=$true. Only the drift pin,
 # which asserts each spelling's own row, can catch that.
 # ExoOnly / anything unrecognised returns the current canonical: there is no rung below
@@ -711,7 +712,14 @@ function Resolve-TargetBaseSku {
     switch ($Tier) {
         'E5' {
             $sku = if ($lineage -eq 'M365') { if ($noTeams) { 'Microsoft_365_E5_(no_Teams)' } else { 'SPE_E5' } }
-                   else { if ($noTeams) { 'O365_w/o_Teams_Bundle_E5' } else { 'ENTERPRISEPREMIUM' } }
+                   # BF-159: 'Office_365_w/o_Teams_Bundle_E5' is the real Learn String ID; the
+                   # former 'O365_w/o_Teams_Bundle_E5' spelling exists in NO section of
+                   # M365SkuData.json (its E3 sibling, which IS real, is in all four -- which
+                   # is what proves this was a typo rather than a naming convention). It
+                   # survived because someone had priced the typo, so the 2.2.3 own-row drift
+                   # pin below stayed green; that orphan CSV row is deleted with this fix.
+                   # 090-TeamsUnbundling corrected the identical typo already.
+                   else { if ($noTeams) { 'Office_365_w/o_Teams_Bundle_E5' } else { 'ENTERPRISEPREMIUM' } }
         }
         'E3' {
             $sku = if ($lineage -eq 'M365') { if ($noTeams) { 'Microsoft_365_E3_(no_Teams)' } else { 'SPE_E3' } }

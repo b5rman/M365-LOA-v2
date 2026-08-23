@@ -864,6 +864,24 @@ Describe 'Resolve-TargetBaseSku (deterministic partnumber + priced-spelling reco
         }
     }
 
+    It 'BF-159: the O365-lineage no-Teams E5 target is the real Learn String ID, not the O365_ typo' {
+        # Resolve-SkuFriendlyName returns the RAW partnumber on a miss (Helpers.psm1), and
+        # the dashboard's rsSkuName mapper is a TOTAL lookup that likewise returns its key
+        # unchanged -- so an emitted spelling absent from the catalogue prints verbatim on
+        # the movers table and in the per-user evidence modal, violating the render contract
+        # that no raw model token may reach a rendered page. 'O365_w/o_Teams_Bundle_E5' is
+        # in NO part of M365SkuData.json (its E3 sibling, which IS a real String ID, is in
+        # all four sections -- which is what proves this was a typo rather than a naming
+        # convention). 090-TeamsUnbundling fixed the identical typo already.
+        InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
+            param($Sku)
+            $t = (Resolve-TargetBaseSku -Tier 'E5' -Teams 'NoTeams' -Family 'Enterprise' -CurrentCanonical 'ENTERPRISEPACK' -SkuData $Sku).TargetSku
+            $t | Should -Be 'Office_365_w/o_Teams_Bundle_E5'
+            (Resolve-SkuFriendlyName $t) | Should -Not -Be $t -Because 'a target the catalogue cannot name renders as a raw partnumber on the remediation dashboard'
+            (Resolve-SkuFriendlyName $t) | Should -Be 'Office 365 E5 EEA (no Teams)'
+        }
+    }
+
     It '2.2.3 drift pin: EVERY emitted no-Teams spelling is priced by its OWN row, not by the alias fallback' {
         InModuleScope TargetLicense -Parameters @{ Sku = $script:Sku } {
             param($Sku)

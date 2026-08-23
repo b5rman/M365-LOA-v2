@@ -772,7 +772,19 @@
         # because a standalone Exchange plan carries none of them, so a co-held EMS (Intune +
         # Entra, no Windows) still leaves the Cloud PC broken. Contrast 265's deliberate
         # one-leg bar, whose F1 target retains Intune and Entra -- do not unify them.
-        $cpcSourceSupplies = $ctx.HasCpcEnterprise -and (Test-SkuBundlesCpcPrereq -Sku $userSuite -SkuData $tenant.SkuData)
+        # BF-163: the HELD-Cloud-PC term is WIDER than ctx.HasCpcEnterprise -- see the twin
+        # comment in 255-E3ToE1Downgrade.ps1. That flag answers the EDITION question
+        # (Test-CpcEnterpriseSku = CPC_E_ / CPC_LVL_), while this guard asks whether the seat
+        # holds a Cloud PC whose licensing prerequisites this swap would strip; Windows 365
+        # Frontline / Shared Use (Windows_365_S_*, renamed Windows 365 Flex in May 2026 with
+        # licensing unchanged) carries the same three prerequisites and answers the edition
+        # test false. Windows 365 BUSINESS stays out -- Learn states it needs no prerequisites.
+        # ADDITIVE (`-or`), never a replacement, so a context that sets the flag alone keeps
+        # blocking exactly as today.
+        $cpcPrereqHeld256 = @($ctx.SkuList | Where-Object { Test-CpcRequiresSuitePrereq -Sku $_ }).Count -gt 0
+        $cpcSourceSupplies = ($ctx.HasCpcEnterprise -or $cpcPrereqHeld256) -and (Test-SkuBundlesCpcPrereq -Sku $userSuite -SkuData $tenant.SkuData)
+        # The card names a PRODUCT, so it follows the licence actually held (255's rule).
+        $cpcProductName256 = if ($ctx.HasCpcEnterprise) { 'Windows 365 Enterprise (Cloud PC)' } else { 'Windows 365 Frontline / Shared Use (Cloud PC)' }
         $cpcAllPrereqsSurvive = $false
         if ($cpcSourceSupplies) {
             $cpcSurvivors = Get-CpcPrereqSurvivors -SkuList $ctx.SkuList -RemovedSku $userSuite -SkuData $tenant.SkuData
@@ -820,7 +832,7 @@
             # this seat apart from a co-held one -- 260-BizPremiumSecurityWaste's
             # SKU-precise defer is the current consumer.
             $cpcRec.Metadata.FlaggedSkus = [string[]]@($userSuite)
-            $cpcRec.Text = "Holds $cpcSuiteName$suitePriceLabel but shows activity in email only$actNote. This account also holds Windows 365 Enterprise (Cloud PC), and $cpcSuiteName $cpcSupplyVerb its $cpcPrereqList, which a standalone Exchange Online plan does not include -- acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately.$cpcFigureNote"
+            $cpcRec.Text = "Holds $cpcSuiteName$suitePriceLabel but shows activity in email only$actNote. This account also holds $cpcProductName256, and $cpcSuiteName $cpcSupplyVerb its $cpcPrereqList, which a standalone Exchange Online plan does not include -- acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately.$cpcFigureNote"
             $cpcRec.Savings = 0
             $cpcRec.Confidence = 'Review'
             $cpcRec.Tier = 2

@@ -255,6 +255,22 @@
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
+        # BF-165: HOISTED here, above the contextual-note builders, from immediately inside
+        # the right-size `if` further down (where BF-151 originally set it). The two notes
+        # built below close with advice about REMOVING the licence, and every card the
+        # right-size block emits keeps one -- so the notes have to know which form of the
+        # card they are about to be spliced into, and that is exactly the question this flag
+        # already answers for $coldLicenceAdvice at the end of the file.
+        #
+        # The value is the right-size block's own condition, evaluated at a point where none
+        # of its three inputs has changed since: $hasCloudPc / $hasRecentSignIn are pure ctx
+        # reads resolved once near the top of Evaluate (BF-133), and $ctx.AnnualCost is never
+        # mutated in this scenario. So "will fire" and "did fire" are the same answer, the
+        # flat-removal branch still reads $false, and the COLD_STORAGE block at the end --
+        # which reads the flag on EVERY path, and would throw on an unassigned read under
+        # Set-StrictMode -- is unaffected.
+        $rightSize050Fired = (($hasCloudPc -or $hasRecentSignIn) -and $ctx.AnnualCost -gt 0)
+
         # -- Build contextual notes --
         # Storage warning
         $storageWarning = ""
@@ -286,7 +302,20 @@
             if ($mailboxHasData050) { $storageParts += "mailbox: $([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" }
             if ($odHasData050) { $storageParts += "OneDrive: $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB" }
             if ($storageParts.Count -gt 0) {
-                $storageWarning = " Note: user has data ($($storageParts -join ', ')) - verify data retention before removing the license."
+                # BF-165: PARALLEL forms, chosen by $rightSize050Fired -- the $coldLicenceAdvice
+                # idiom at the end of this file. Every card the right-size block emits KEEPS a
+                # licence on the account (a replacement suite, or the current one on the blocked
+                # and no-figure arms), so "before removing the license" was advice about an
+                # action that card does not propose -- the class-(c) contradictory-advice
+                # defect. The data concern itself is real on both forms and stays: on a
+                # right-size the risk is that the cheaper plan's mailbox/OneDrive quotas and
+                # retention are smaller than what this account is already storing. The removal
+                # form is byte-identical to its pre-BF-165 self (it carries pinned tests).
+                $storageWarning = if ($rightSize050Fired) {
+                    " Note: user has data ($($storageParts -join ', ')) - verify the replacement plan's storage and retention limits cover it before changing the license."
+                } else {
+                    " Note: user has data ($($storageParts -join ', ')) - verify data retention before removing the license."
+                }
             }
         }
 
@@ -352,33 +381,46 @@
         $hasDefenderForO365 = ($ctx.EffectiveSkuSet.Contains("ATP_ENTERPRISE") -or $ctx.EffectiveSkuSet.Contains("THREAT_INTELLIGENCE"))
         if (($ctx.CaPolicies -and $hasEntraP1) -or ($ctx.MdoCoverageNonBuiltIn -and $hasDefenderForO365)) {
             $loseParts = @()
+            # BF-165: the right-size form needs a DIFFERENT sentence, not a trimmed verb. The
+            # removal form's whole content is "removing this license would remove X -- exclude
+            # the user first, or retain the license", and on a card that already retains a
+            # licence every clause of that is void, not just its verb. What IS still true on a
+            # right-size is that the REPLACEMENT plan has to carry the same entitlement, which
+            # is 110-ComplianceGaps' own settled posture (it zeroes and discloses rather than
+            # restating the buy). So each leg is rendered twice: once naming what the current
+            # licence provides (removal), once naming what the replacement must carry.
+            $keepParts = @()
             if ($ctx.CaPolicies -and $hasEntraP1) {
                 $caLabel = if ($ctx.EffectiveSkuSet.Contains("AAD_PREMIUM_P2")) { "P2" } else { "P1" }
                 $loseParts += "Conditional Access (current license provides Entra ID $caLabel)"
+                $keepParts += "Conditional Access (requires Entra ID $caLabel)"
             }
             if ($ctx.MdoCoverageNonBuiltIn -and $hasDefenderForO365) {
                 $mdoLabel = if ($ctx.EffectiveSkuSet.Contains("THREAT_INTELLIGENCE")) { "MDO P2" } else { "MDO P1" }
                 $loseParts += "Defender for Office 365 (current license provides $mdoLabel)"
+                $keepParts += "Defender for Office 365 (requires $mdoLabel)"
             }
-            $complianceNote = " Note: removing this license would remove $($loseParts -join ' and ') coverage. Exclude the user from these policies first, or retain the license."
+            $keepWord = if ($keepParts.Count -gt 1) { "those entitlements" } else { "that entitlement" }
+            $complianceNote = if ($rightSize050Fired) {
+                " Note: this account is in scope for $($keepParts -join ' and ') -- the replacement plan must still carry $keepWord to preserve the coverage, or the account must be excluded from these policies first."
+            } else {
+                " Note: removing this license would remove $($loseParts -join ' and ') coverage. Exclude the user from these policies first, or retain the license."
+            }
         }
 
         # -- Cloud PC or recent sign-in: right-size instead of remove --
         # BF-133: $hasCloudPc / $hasRecentSignIn are now defined once, near the top of
         # Evaluate, so the passive-sync branch above reads the same two answers this block
         # does. Nothing between the two points mutates the ctx fields they read.
-        # BF-151: declared BEFORE the if/else so the flat-removal branch leaves it $false --
-        # PowerShell has no block scope, but an unassigned read under Set-StrictMode throws,
-        # and the COLD_STORAGE block below reads it on every path.
-        $rightSize050Fired = $false
-        if (($hasCloudPc -or $hasRecentSignIn) -and $ctx.AnnualCost -gt 0) {
-            # BF-151: set at the TOP of the block, not beside any one savings figure. EVERY
-            # card this block can emit leaves a licence on the account -- the E3 and E1 swap
-            # arms name a replacement suite, the $e1ReviewOnly "not viable" arm proposes no
-            # change at all, and the no-figure arm asks whether the CURRENT suite is
-            # justified -- so the COLD_STORAGE card below must not close with removal advice
-            # on any of them.
-            $rightSize050Fired = $true
+        # BF-151: EVERY card this block can emit leaves a licence on the account -- the E3 and
+        # E1 swap arms name a replacement suite, the $e1ReviewOnly "not viable" arm proposes
+        # no change at all, and the no-figure arm asks whether the CURRENT suite is justified
+        # -- so neither the COLD_STORAGE card at the end of the file nor the contextual notes
+        # above may close with removal advice on any of them.
+        # BF-165: $rightSize050Fired is now assigned ONCE, above the note builders, from this
+        # exact condition (see the comment there); the flat-removal branch below still reads
+        # it as $false.
+        if ($rightSize050Fired) {
             $activityDetail = @()
             if ($hasCloudPc) {
                 $cpcLastNote = if ($ctx.CpcDaysSinceSignIn) { "last Cloud PC connection $($ctx.CpcDaysSinceSignIn) days ago" } else { "Cloud PC provisioned" }
@@ -507,7 +549,34 @@
                 $hasArchive = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active')
                 $e1QuotaMB = (Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @($e1TargetSku)) * 1024
                 $mailboxOverE1Quota = ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt $e1QuotaMB)
-                $e1Blocked = ($ctx.IsLitigationHold -or $hasArchive -or $mailboxOverE1Quota)
+                # BF-163: a Cloud PC whose licensing PREREQUISITES come from a suite blocks this
+                # downgrade for the same structural reason the three above do -- Office 365 E1
+                # bundles no Windows 10/11 Enterprise, no Intune and no Entra ID P1
+                # (M365SkuData.json STANDARDPACK.suiteIncludes), so acting on the swap would
+                # break the Cloud PC assignment while the card quotes a saving for it.
+                #
+                # Reaching this arm means ctx.HasCpcEnterprise is FALSE (the Enterprise case
+                # takes the E3 arm above, which names a target that keeps the prerequisites), so
+                # the population this closes is Windows 365 Frontline / Shared Use --
+                # Windows_365_S_*, renamed Windows 365 Flex in May 2026 with licensing
+                # unchanged, and carrying the SAME three prerequisites as Enterprise per Learn's
+                # Flex licensing page. Windows 365 BUSINESS (CPC_B_* / Windows_365_Business_*)
+                # is deliberately NOT matched: Learn states it has no licensing prerequisites at
+                # all, so the pre-existing keep-and-E1 behaviour for it is correct and untouched
+                # (a pinned test holds that ladder).
+                #
+                # The shared Helpers predicate, never a local `-match`: this identical blind
+                # spot existed in 255/256/265 at the same time precisely because each had its
+                # own private Cloud PC read (the BF-008 drift class), and a source-scan lockstep
+                # guard bans a re-inlined alternation here.
+                #
+                # Routed into the EXISTING $e1Blocked machinery rather than a new card shape:
+                # that arm already books Savings 0 AND stamps Metadata['NoActRightsizeSave'] at
+                # exact zero, which is OutputWriter's first-priority exact-figure hatch -- a
+                # bare Savings=0 on this Tier-1 rec would fall back to the full AnnualCost and
+                # re-book the entire stack (the D5 trap).
+                $cpcPrereqHeld050 = @($userCpcSkus050 | Where-Object { Test-CpcRequiresSuitePrereq -Sku $_ }).Count -gt 0
+                $e1Blocked = ($ctx.IsLitigationHold -or $hasArchive -or $mailboxOverE1Quota -or $cpcPrereqHeld050)
 
                 # RC2 (finding #43 twin): only the IsLitigationHold disjunct above is fully
                 # EXO-blind (silently reads false on a -SkipEXO run, with no independent
@@ -524,7 +593,21 @@
                     if ($ctx.IsLitigationHold) { $blockers.Add("the mailbox is on litigation hold ($e1TargetName does not support Litigation Hold without a separate Exchange Online Archiving add-on)") }
                     if ($hasArchive) { $blockers.Add("an active archive mailbox is provisioned (the archive in $e1TargetName is bounded, not the auto-expanding archive the current suite may provide)") }
                     if ($mailboxOverE1Quota) { $blockers.Add("the primary mailbox ($([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB) exceeds the $([math]::Round($e1QuotaMB / 1024, 1)) GB quota in $e1TargetName") }
-                    $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). A downgrade to $e1TargetName is not viable: $($blockers -join '; '). Review whether resolving the blocker(s) first, or a hold/archive-capable target (e.g. the current-tier suite), would open a downgrade path.$storageWarning$powerPlatNote$copilotNote"
+                    if ($cpcPrereqHeld050) {
+                        $cpcPrereqNames050 = (@($userCpcSkus050 | Where-Object { Test-CpcRequiresSuitePrereq -Sku $_ }) | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
+                        $blockers.Add("the account holds $cpcPrereqNames050, a Windows 365 Frontline / Shared Use Cloud PC whose licensing prerequisites are Windows 10/11 Enterprise, Microsoft Intune and Entra ID P1 -- $e1TargetName includes none of them, so the swap would break the Cloud PC assignment")
+                    }
+                    # BF-163: the alternative-target clause names the capability the blockers
+                    # actually turn on. "A hold/archive-capable target" is the right suggestion
+                    # for the three mailbox blockers and a confusing one on a card whose only
+                    # blocker is a Cloud PC prerequisite; the mailbox wording is byte-identical
+                    # whenever any mailbox blocker fired, so the mixed case reads as before.
+                    $e1AltTarget050 = if ($cpcPrereqHeld050 -and -not ($ctx.IsLitigationHold -or $hasArchive -or $mailboxOverE1Quota)) {
+                        "a target that carries the Cloud PC prerequisites"
+                    } else {
+                        "a hold/archive-capable target"
+                    }
+                    $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). A downgrade to $e1TargetName is not viable: $($blockers -join '; '). Review whether resolving the blocker(s) first, or $e1AltTarget050 (e.g. the current-tier suite), would open a downgrade path.$storageWarning$powerPlatNote$copilotNote"
                     $rec.Savings = 0
                     $rec.Metadata['NoActRightsizeSave'] = [decimal]0
                     $e1ReviewOnly = $true

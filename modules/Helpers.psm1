@@ -1678,6 +1678,64 @@ function Test-CpcEnterpriseSku {
     return [bool]($clean -match '^(CPC_E_|CPC_LVL_)')
 }
 
+function Test-CpcRequiresSuitePrereq {
+    <#
+    .SYNOPSIS
+        BF-163: does this HELD Cloud PC partnumber require the suite-supplied licensing
+        prerequisites (Windows 10/11 Enterprise + Microsoft Intune + Entra ID P1)?
+    .DESCRIPTION
+        Single source of truth for the "would this downgrade break the Cloud PC" question,
+        shared by 050-NoActivity's Office 365 E1 right-size arm and the three downgrade
+        scenarios (255-E3ToE1Downgrade, 256-ExoOnlyDowngrade, 265-F3ToF1Downgrade). It is
+        deliberately WIDER than Test-CpcEnterpriseSku, which answers a different question
+        ("is this an ENTERPRISE Cloud PC") and is the right predicate for edition naming,
+        the CPC_PREREQUISITE compliance card and the TargetLicense A5 floor -- do not
+        conflate the two.
+
+        Catalogue basis (Microsoft Learn, verified 2026-08-23):
+          * Windows 365 ENTERPRISE (CPC_E_* and the level-based CPC_LVL_1/2/3 "(Preview)"
+            spellings) requires Windows 10/11 Enterprise, Microsoft Intune and Entra ID P1
+            per user.
+          * Windows 365 FRONTLINE / Shared Use (Windows_365_S_*) carries the SAME
+            prerequisite list ("windows-365/enterprise/windows-365-flex-license": Windows
+            10/11 Enterprise, Intune and Entra ID P1, satisfied by Microsoft 365 E3, E5,
+            F3, A3, A5, Business Premium or the EDU subscriptions -- Office 365 E1 is
+            absent from that list). Microsoft renamed Windows 365 Frontline to Windows 365
+            FLEX in the week of 4 May 2026; the "What's new in Windows 365" note states the
+            product, licensing and capabilities are unchanged, so the same prerequisite
+            fact governs both names and both partnumber generations.
+          * Windows 365 BUSINESS (CPC_B_* / Windows_365_Business_*) is deliberately
+            EXCLUDED: "There are no licensing prerequisites to set up Windows 365 Business"
+            (windows-365/business/get-started-windows-365-business), so a Business Cloud PC
+            survives a downgrade to Office 365 E1 intact and blocking it would delete a
+            valid finding.
+
+        Zero-width characters are stripped before matching, the same defence
+        Test-CpcEnterpriseSku and Get-CpcFamilyFloorPrice carry.
+
+        A shared predicate rather than four inline `-match` copies on purpose: this exact
+        blind spot existed in all four consumers at once because each had its own private
+        Cloud PC read, and a re-inlined copy of a shared read is the drift class that
+        produced BF-008. A source-scan lockstep guard in Helpers.Tests.ps1 bans the
+        alternation from every module and scenario file except this one.
+
+        REACHABILITY (stated honestly): Learn describes Windows 365 Flex licences as
+        pooled at the TENANT level and never assigned to individual users ("the Microsoft
+        365 admin center shows Windows 365 Flex licenses as assigned to zero users"), and
+        the reference tenant carries no Windows_365_S_* assignment. The catalogue
+        nonetheless prices eleven Windows_365_S_* rows, historic Frontline group-based
+        licensing did stamp per-user assignment states, and the four consumers were wrong
+        on their face -- so this is DEFENSIVE class-closure, and its tests are necessarily
+        synthetic.
+    .OUTPUTS
+        System.Boolean
+    #>
+    param([string]$Sku)
+    if ([string]::IsNullOrEmpty($Sku)) { return $false }
+    $clean = $Sku -replace '[\u200B\uFEFF]', ''
+    return [bool]($clean -match '^(CPC_E_|CPC_LVL_|Windows_365_S_)')
+}
+
 function Test-PbiPremiumCapacitySku {
     <#
     .SYNOPSIS
@@ -4064,6 +4122,7 @@ Export-ModuleMember -Function @(
     'Get-SkuMonthlyPrice',
     'Get-CpcFamilyFloorPrice',
     'Test-CpcEnterpriseSku',
+    'Test-CpcRequiresSuitePrereq',
     'Get-StandaloneAppsSkus',
     'Get-WindowsStandaloneSkus',
     'Get-IntuneStandaloneSkus',

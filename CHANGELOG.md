@@ -1,10 +1,38 @@
 # Changelog
 
-Current: **v0.9.147**
+Current: **v0.9.148**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.148 -- Windows 365 Frontline gets the same downgrade guard as Enterprise; unpriced Cloud PC text and right-size wording cleaned up
+
+- Downgrades that strip Intune, Entra ID P1 or Windows Enterprise (the zero-usage E1
+  right-size, E3-to-E1, the Exchange-only downgrade, F3-to-F1) already refused to fire for a
+  Windows 365 Enterprise holder, whose Cloud PC needs those prerequisites. Windows 365
+  Frontline / Shared Use has the same requirements per Microsoft's licensing but was
+  invisible to that guard -- a Frontline holder could be offered a swap that would break the
+  Cloud PC. All four assessments now share one prerequisite check covering both editions,
+  and the cards name the edition actually held instead of calling every Cloud PC "Windows
+  365 Enterprise". Windows 365 Business needs no prerequisites and is deliberately
+  unaffected. Microsoft pools Frontline licenses at the tenant level rather than assigning
+  them to users, so this is defensive hardening -- no live tenant figure changes.
+- The under-10-hours Cloud PC card no longer renders "(EUR 0.00/mo)" or "a full reclaim
+  would free EUR 0.00/yr" for a Cloud PC edition missing from the price list -- it names the
+  pricing gap instead, and a mixed priced+unpriced holder gets one clear figures disclaimer
+  at Review instead of two overlapping notes at Medium.
+- The zero-usage right-size cards' storage and compliance notes no longer close with
+  "before removing the license" on cards that keep a license: the storage note now asks the
+  reader to verify the replacement plan's storage limits, and the compliance note states
+  that the replacement plan must still carry the Entra ID P1 / MDO P1 entitlement (or the
+  account be excluded from those policies first). The full-removal card keeps its original
+  wording unchanged.
+- The license right-sizing view now names the no-Teams Office 365 E5 target by its real
+  Microsoft part number, so the dashboard shows "Office 365 E5 EEA (no Teams)" instead of a
+  raw internal spelling; the price list's duplicate row for the misspelled variant was
+  removed (same price, one product).
+- **Test coverage**: 4,970 -> 5,002 Pester tests.
 
 ### v0.9.147 -- Compliance netting asks what a downgrade actually takes away; disabled-account cards disclose an unevaluated Defender check
 

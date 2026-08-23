@@ -159,9 +159,14 @@
             # shape) and demote to Review: an unpriced reclaim cannot be High. No booked figure
             # moves -- Savings on those arms is $cpcAnnualCost, which is already 0 when unpriced.
             #
-            # The under-10-hours arm below is deliberately NOT routed through these: its own
-            # Get-CpcFamilyFloorPrice guard already lands an unpriced holder on a truthful
-            # Savings=0/Review card naming the price-catalogue gap (RC1 ord 54).
+            # BF-161: the under-10-hours arm below IS routed through these now. It was
+            # exempted on the reasoning that its own Get-CpcFamilyFloorPrice guard already
+            # lands an unpriced holder on a truthful Savings=0/Review card (RC1 ord 54) --
+            # true of the MONEY and the confidence, but not of the PROSE: that card still
+            # opened "(EUR 0.00/mo)" and closed "a full reclaim would free EUR 0.00/yr ...
+            # Annual cost: EUR 0.00", three fabricated zeros about a real product. Six
+            # catalogued Cloud PC spellings have no price row and only one of them is
+            # CPC_LVL_*, so the routing is keyed on $cpcPriced, never on a partnumber literal.
             $cpcPriced = $cpcMonthlyCost -gt 0
             # cubic PR #184 (FU-08): the SUM being positive does not mean every held Cloud PC
             # is priced -- a mixed priced+unpriced holder was rendering a PARTIAL total as the
@@ -281,18 +286,45 @@
                     # Mixed multi-CPC holder: an unpriced configuration contributes 0 to the delta
                     # (conservative) but must be DISCLOSED next to a partial delta, not silently
                     # narrated away (self-review 2026-07-10).
-                    $cpcPartialNote = if ($cpcDeltaUnresolved) { ' Note: at least one held Cloud PC configuration is not in the price catalogue and is not included in this delta.' } else { '' }
+                    #
+                    # BF-161: the delta-only disclosure is kept ONLY for the case $cpcMixedNote
+                    # does not already cover. When an unpriced configuration is held beside a
+                    # priced one, $cpcCostTail below now carries $cpcMixedNote, whose claim is
+                    # strictly stronger ("the figures shown cover only the priced
+                    # configuration(s)" -- and the delta is one of those figures), so rendering
+                    # both would say the same thing twice and understate it once. The residual
+                    # case is a held config that IS priced but resolves no family floor, where
+                    # only the delta is affected and the totals are complete.
+                    $cpcPartialNote = if ($cpcDeltaUnresolved -and $cpcUnpricedHeld150.Count -eq 0) { ' Note: at least one held Cloud PC configuration is not in the price catalogue and is not included in this delta.' } else { '' }
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'CPC_LOW_USAGE'
                     if ($cpcDownsizeAnnual -gt 0) {
-                        $rec.Confidence = 'Medium'
+                        # BF-161: gated on $cpcFullyPriced exactly as the two absence arms are
+                        # (BF-153/FU-08). A mixed priced+unpriced holder's $cpcMonthlyCost /
+                        # $cpcAnnualCost are PARTIAL totals narrated as the account's Cloud PC
+                        # cost -- a partial figure cannot carry Medium confidence.
+                        $rec.Confidence = if ($cpcFullyPriced) { 'Medium' } else { 'Review' }
                         $rec.Savings = $cpcDownsizeAnnual
-                        $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) shows only $cpcHoursRound connected hours in the Cloud PC connection report's recent window.$cpcActivityStr Downsizing to the smallest configuration in the same Cloud PC family may be worth exploring (approx. $([char]0x20AC)$($cpcDownsizeAnnual.ToString('N2'))/yr lower), or reclaiming the Cloud PC entirely ($([char]0x20AC)$($cpcAnnualCost.ToString('N2'))/yr) if it is no longer needed.$cpcPartialNote Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))."
+                        # BF-161: the price parenthetical and the money tail go through the
+                        # shared $cpcPriceTag / $cpcCostTail the absence arms already use,
+                        # instead of interpolating the raw figures. Keyed on $cpcPriced, NEVER
+                        # on a CPC_LVL_ literal: six catalogued Cloud PC spellings have no
+                        # M365SkuPricing.csv row and five of them are not CPC_LVL_*, so a
+                        # literal-keyed fix would miss most of the population it exists for.
+                        $rec.Text = "$cpcFriendly $cpcPriceTag shows only $cpcHoursRound connected hours in the Cloud PC connection report's recent window.$cpcActivityStr Downsizing to the smallest configuration in the same Cloud PC family may be worth exploring (approx. $([char]0x20AC)$($cpcDownsizeAnnual.ToString('N2'))/yr lower), or reclaiming the Cloud PC entirely ($([char]0x20AC)$($cpcAnnualCost.ToString('N2'))/yr) if it is no longer needed.$cpcPartialNote$cpcCostTail"
                     } else {
                         $rec.Confidence = 'Review'
                         $rec.Savings = 0
                         $cpcNoDeltaReason = if ($cpcDeltaUnresolved) { 'the held configuration is not in the price catalogue, so a downsize delta could not be quantified' } else { 'the held configuration is already the smallest in its family, so no downsize delta exists' }
-                        $rec.Text = "$cpcFriendly ($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo) shows only $cpcHoursRound connected hours in the Cloud PC connection report's recent window.$cpcActivityStr Downsizing or reclaiming may be worth exploring, but $cpcNoDeltaReason -- review whether the Cloud PC is still needed (a full reclaim would free $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))/yr). Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))."
+                        # BF-161: this is the arm an entirely-unpriced holder lands on (the
+                        # per-SKU price guard above short-circuits every unpriced config), and
+                        # it rendered "(EUR 0.00/mo) ... a full reclaim would free EUR 0.00/yr
+                        # ... Annual cost: EUR 0.00" -- three fabricated zeros about a real
+                        # product. The reclaim clause is dropped rather than reworded when there
+                        # is no price: $cpcNoDeltaReason above already states the catalogue gap,
+                        # and a second sentence about an unquantifiable reclaim adds nothing.
+                        $cpcReclaimClause = if ($cpcPriced) { " (a full reclaim would free $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))/yr)" } else { "" }
+                        $rec.Text = "$cpcFriendly $cpcPriceTag shows only $cpcHoursRound connected hours in the Cloud PC connection report's recent window.$cpcActivityStr Downsizing or reclaiming may be worth exploring, but $cpcNoDeltaReason -- review whether the Cloud PC is still needed$cpcReclaimClause.$cpcCostTail"
                     }
                     $results.Add($rec)
                 }
