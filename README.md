@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 28 Pester test files, 5,121 tests
+tests/                                   # 29 Pester test files, 5,126 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,23 +443,16 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.151** -- latest change below; the full history (157 entries) is in
+Current: **v0.9.152** -- latest change below; the full history (158 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.151 -- The Teams-free Microsoft 365 E5 editions regain family entitlements the catalogue had dropped
+### v0.9.152 -- Internal: assessment-text measurement harness (no assessment changes)
 
-- Six Microsoft 365 E5 no-Teams catalogue rows were missing four entitlements every
-  with-Teams edition of the same family carries (Azure Information Protection P1, Stream,
-  and the two free Power Platform plans). Coverage reads and the redundant-license check
-  now see them: a standalone AIP P1 held next to one of these suites is correctly assessed
-  as covered by the suite, and a co-held E3-family or Office 365 E5 no-Teams suite is now
-  recognised as fully covered by one of these editions (the same suite-covers-suite
-  behavior the with-Teams family has always had). The Office 365 E5 no-Teams editions are
-  deliberately unchanged -- that family does not bundle AIP P1.
-- Guard hardening, no assessment change: a chained test now pins the
-  zero-usage-to-Cloud-PC hand-off end to end, and the source-scan ban on re-inlined Cloud
-  PC detector patterns catches the anchored single-family form it previously missed.
-- **Test coverage**: 5,108 -> 5,121 Pester tests.
+- Adds tools/Measure-AssessmentText.ps1, a read-only measurement of assessment card
+  length against the dashboards' own sentence rules (run-on option lists in source; CSV
+  segments over 7 sentences or carrying a 40+ word sentence). Groundwork for the
+  assessment-text compaction series -- no card text, figure, or assessment changes.
+- **Test coverage**: 5,121 -> 5,126 Pester tests (29th test file).
 
 ## License
 

@@ -1,10 +1,18 @@
 # Changelog
 
-Current: **v0.9.151**
+Current: **v0.9.152**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.152 -- Internal: assessment-text measurement harness (no assessment changes)
+
+- Adds tools/Measure-AssessmentText.ps1, a read-only measurement of assessment card
+  length against the dashboards' own sentence rules (run-on option lists in source; CSV
+  segments over 7 sentences or carrying a 40+ word sentence). Groundwork for the
+  assessment-text compaction series -- no card text, figure, or assessment changes.
+- **Test coverage**: 5,121 -> 5,126 Pester tests (29th test file).
 
 ### v0.9.151 -- The Teams-free Microsoft 365 E5 editions regain family entitlements the catalogue had dropped
 
