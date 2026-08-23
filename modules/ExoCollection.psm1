@@ -438,15 +438,16 @@ function Get-ExoData {
         Write-Log $mdoIncompleteMsg -Level WARN
         # FU-01 residual: ONE rollup entry for the stages whose failure was per-rule only. A
         # stage that also failed at its outer catch already contributed a more specific entry
-        # naming the cmdlet exception, so it is excluded rather than reported twice. Reusing
-        # $mdoIncompleteMsg keeps the rollup line identical to the console/log one, which
-        # already names every failed stage. `$null -ne` guard, never bare truthiness: an empty
-        # [List[string]] coerces to $false (PR #56, swept by SkippedWarningsGuard.Tests.ps1).
+        # naming the cmdlet exception, so it is excluded rather than reported twice -- and the
+        # rollup entry names ONLY the inner-only stages (cubic PR #188 P2: reusing the full
+        # $mdoIncompleteMsg on a mixed run repeated the outer stage its own entry already
+        # covers). `$null -ne` guard, never bare truthiness: an empty [List[string]] coerces
+        # to $false (PR #56, swept by SkippedWarningsGuard.Tests.ps1).
         $mdoInnerOnlyStages = @($mdoFailedStages | Where-Object {
             $mdoInnerFailedStages.Contains($_) -and -not $mdoOuterFailedStages.Contains($_)
         })
         if ($mdoInnerOnlyStages.Count -gt 0 -and $null -ne $SkippedWarnings) {
-            [void]$SkippedWarnings.Add($mdoIncompleteMsg)
+            [void]$SkippedWarnings.Add("MDO coverage INCOMPLETE (failed: $($mdoInnerOnlyStages -join ', ')) -- MDO policy scope treated as unmeasured for this run.")
         }
     }
 

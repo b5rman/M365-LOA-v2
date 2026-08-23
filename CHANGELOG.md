@@ -31,7 +31,7 @@ Pester test count the change was gated on. The current release is summarised in
 - A partial Defender policy collection failure (a rule that could not be evaluated while
   its query succeeded) now also reaches the end-of-run warning summary, once per run,
   instead of only the transient console line.
-- **Test coverage**: 4,925 -> 4,967 Pester tests.
+- **Test coverage**: 4,925 -> 4,970 Pester tests.
 
 ### v0.9.146 -- A failed Microsoft 365 Apps usage report never reads as measured-zero app usage in four more assessments
 

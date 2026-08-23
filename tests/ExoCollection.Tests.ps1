@@ -291,6 +291,12 @@ Describe 'Get-ExoData MDO coverage fidelity (FU-01)' {
                 @($warns).Count | Should -Be 2
                 (@($warns) -join '|') | Should -BeLike '*MDO Anti-Phishing rules*'
                 (@($warns) -join '|') | Should -BeLike '*MDO coverage INCOMPLETE*'
+                # cubic PR #188 P2: the rollup entry names ONLY the inner-only stage -- the
+                # outer stage's own entry above already covers Anti-Phishing, so repeating it
+                # inside the INCOMPLETE line reported one failure twice.
+                $incomplete = @($warns | Where-Object { $_ -like '*INCOMPLETE*' })[0]
+                $incomplete | Should -BeLike '*Safe Links*'
+                $incomplete | Should -Not -BeLike '*Anti-Phishing*'
             }
         }
 

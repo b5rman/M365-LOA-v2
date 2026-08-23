@@ -3335,7 +3335,23 @@ function Test-ComplianceTokenSurvives {
     # map is the normal case for every fixture and for a tenant with no disabled plans).
     $disabledSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     if ($null -ne $DisabledPlans) { foreach ($p in $DisabledPlans) { if ($p) { [void]$disabledSet.Add([string]$p) } } }
-    if ($disabledSet.Contains($Token)) { return $false }
+
+    # A higher tier of the same capability satisfies the P1 token (cubic PR #188 P2): Entra
+    # ID P2 supersets P1 (110's own Risk-CA rule; Test-SkuBundlesCpcPrereq already counts
+    # AAD_PREMIUM_P2 for its Entra leg) and Defender for Office 365 P2 (THREAT_INTELLIGENCE)
+    # includes every P1 capability per Learn. Exact-token-only matching read a kept P2 as
+    # "no survivor" and netted a P1 replacement the seat does not need (understate). The map
+    # is closed and additive-only; an unknown token falls back to itself. A satisfier in the
+    # disabled set counts for nobody; when every satisfier is disabled there is no survivor.
+    $tokenSatisfierMap = @{
+        'AAD_PREMIUM'    = @('AAD_PREMIUM', 'AAD_PREMIUM_P2')
+        'ATP_ENTERPRISE' = @('ATP_ENTERPRISE', 'THREAT_INTELLIGENCE')
+    }
+    $satisfiers = @(
+        $(if ($tokenSatisfierMap.ContainsKey($Token)) { $tokenSatisfierMap[$Token] } else { @($Token) }) |
+        Where-Object { -not $disabledSet.Contains($_) }
+    )
+    if ($satisfiers.Count -eq 0) { return $false }
 
     # Drop exactly one occurrence of the SKU under assessment (-eq is case-insensitive,
     # matching every other partnumber comparison in this codebase).
@@ -3351,8 +3367,9 @@ function Test-ComplianceTokenSurvives {
     foreach ($s in $remaining) {
         if ([string]::IsNullOrWhiteSpace($s)) { continue }
 
-        # -- partnumber-level read: the standalone licence for the plan itself --
-        if ($s -eq $Token) { return $true }
+        # -- partnumber-level read: the standalone licence for the plan itself, or for a
+        #    higher tier of the same capability --
+        if ($satisfiers -contains $s) { return $true }
 
         # -- bundle read: held spelling first, canonical only when the held one is absent --
         if ($null -eq $suiteIncludes) { continue }
@@ -3365,7 +3382,9 @@ function Test-ComplianceTokenSurvives {
         }
         # An entry-less SKU contributes nothing -- the fail-closed default above stands.
         if ($null -eq $entry) { continue }
-        if ($entry -contains $Token) { return $true }
+        foreach ($sat in $satisfiers) {
+            if ($entry -contains $sat) { return $true }
+        }
     }
 
     return $false

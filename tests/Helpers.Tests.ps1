@@ -5399,6 +5399,26 @@ Describe 'Test-ComplianceTokenSurvives (does another held licence still supply t
             Should -BeTrue -Because 'EMS carries AAD_PREMIUM in its own suiteIncludes row and is untouched by the Business Premium downgrade'
     }
 
+    It 'HIGHER TIER SATISFIES (cubic PR #188 P2): a standalone Entra ID P2 survivor supplies the AAD_PREMIUM token' {
+        # Entra ID P2 supersets P1 (110-ComplianceGaps own Risk-CA rule; Test-SkuBundlesCpcPrereq
+        # already counts AAD_PREMIUM_P2 for its Entra leg). Exact-token matching read a kept P2
+        # as "no survivor" and netted a P1 replacement the seat does not need.
+        Test-ComplianceTokenSurvives -SkuList @('SPB', 'AAD_PREMIUM_P2') -RemovedSku 'SPB' -Token 'AAD_PREMIUM' -SkuData $script:ctsSkuData |
+            Should -BeTrue -Because 'Entra ID P2 includes every P1 capability'
+    }
+
+    It 'HIGHER TIER SATISFIES: a standalone MDO P2 (THREAT_INTELLIGENCE) survivor supplies the ATP_ENTERPRISE token' {
+        Test-ComplianceTokenSurvives -SkuList @('SPB', 'THREAT_INTELLIGENCE') -RemovedSku 'SPB' -Token 'ATP_ENTERPRISE' -SkuData $script:ctsSkuData |
+            Should -BeTrue -Because 'Defender for Office 365 Plan 2 includes every Plan 1 capability per Learn'
+    }
+
+    It 'HIGHER TIER + DISABLED: a disabled P2 satisfier counts for nobody, and a disabled P1 token alone no longer kills a live P2 survivor' {
+        Test-ComplianceTokenSurvives -SkuList @('SPB', 'AAD_PREMIUM_P2') -RemovedSku 'SPB' -Token 'AAD_PREMIUM' -SkuData $script:ctsSkuData -DisabledPlans @('AAD_PREMIUM_P2') |
+            Should -BeFalse -Because 'the only satisfier the survivor supplies is switched off'
+        Test-ComplianceTokenSurvives -SkuList @('SPB', 'AAD_PREMIUM_P2') -RemovedSku 'SPB' -Token 'AAD_PREMIUM' -SkuData $script:ctsSkuData -DisabledPlans @('AAD_PREMIUM') |
+            Should -BeTrue -Because 'the P1 plan being disabled says nothing about the live P2 licence that supersets it'
+    }
+
     It 'A co-held ENTERPRISEPACK survives an SPB removal for MDO but NOT for Entra ID P1' {
         # The asymmetry is a real catalogue fact and is what makes per-token survivorship
         # necessary: Office 365 E3 carries ATP_ENTERPRISE and no AAD_PREMIUM.
