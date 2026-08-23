@@ -119,13 +119,24 @@
         # finding this check exists to release. Do NOT "unify" the two bars.
         # Probed lazily, in the same shape as 255/256's own blocks: the survivor question only
         # arises once the source is established as the thing supplying the leg.
-        $f3CpcBlocks = $ctx.HasCpcEnterprise -and $f3IsSpeF1Family
+        # BF-163: the HELD-Cloud-PC term is WIDER than ctx.HasCpcEnterprise -- see the twin
+        # comment in 255-E3ToE1Downgrade.ps1. Windows 365 Frontline / Shared Use
+        # (Windows_365_S_*, renamed Windows 365 Flex in May 2026 with licensing unchanged)
+        # needs the same Windows 10/11 Enterprise entitlement this swap strips, but answers
+        # the EDITION predicate (Test-CpcEnterpriseSku) false. Windows 365 BUSINESS stays out
+        # -- Learn states it has no licensing prerequisites at all. ADDITIVE (`-or`), never a
+        # replacement. The one-leg survivor bar below is unchanged and must NOT be unified
+        # with 255/256's three-leg bar (F1 retains Intune and Entra ID P1).
+        $cpcPrereqHeld265 = @($ctx.SkuList | Where-Object { Test-CpcRequiresSuitePrereq -Sku $_ }).Count -gt 0
+        $f3CpcBlocks = ($ctx.HasCpcEnterprise -or $cpcPrereqHeld265) -and $f3IsSpeF1Family
+        # The card names a PRODUCT, so it follows the licence actually held (255's rule).
+        $cpcProductName265 = if ($ctx.HasCpcEnterprise) { 'Windows 365 Enterprise (Cloud PC)' } else { 'Windows 365 Frontline / Shared Use (Cloud PC)' }
         if ($f3CpcBlocks) {
             $f3CpcBlocks = -not (Get-CpcPrereqSurvivors -SkuList $ctx.SkuList -RemovedSku $userF3 -SkuData $tenant.SkuData).Windows
         }
         if ($f3CpcBlocks) {
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2'))/mo) but shows zero email activity and zero OneDrive usage in the last $rpDays days. This account also holds Windows 365 Enterprise (Cloud PC), and $f3Name includes the Windows 10/11 Enterprise entitlement that is one of its prerequisites, which $f1Name does not -- acting on this downgrade would break the Cloud PC assignment. Review whether the Cloud PC is still required, or whether Windows 10/11 Enterprise would be sourced separately. If the Cloud PC dependency is ruled out, the downgrade would free approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr."
+            $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2'))/mo) but shows zero email activity and zero OneDrive usage in the last $rpDays days. This account also holds $cpcProductName265, and $f3Name includes the Windows 10/11 Enterprise entitlement that is one of its prerequisites, which $f1Name does not -- acting on this downgrade would break the Cloud PC assignment. Review whether the Cloud PC is still required, or whether Windows 10/11 Enterprise would be sourced separately. If the Cloud PC dependency is ruled out, the downgrade would free approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr."
             $rec.Savings = 0
             $rec.Confidence = 'Review'
             $rec.Tier = 2

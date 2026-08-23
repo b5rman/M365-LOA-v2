@@ -2122,7 +2122,12 @@ Describe 'M365SkuPricing.csv -- July 2026 CSP price reconciliation' {
 
     It 'No-Teams enterprise variants carry the real CSP List Price' {
         $script:prices['O365_w/o_Teams_Bundle_E3'] | Should -Be ([decimal]19.79)
-        $script:prices['O365_w/o_Teams_Bundle_E5'] | Should -Be ([decimal]35.71)
+        # BF-159: the 'O365_w/o_Teams_Bundle_E5' row was DELETED. Unlike its E3 sibling
+        # above, that spelling exists in no Microsoft catalogue and in no part of
+        # M365SkuData.json -- it was a typo whose only effect was to price a partnumber
+        # nobody can hold, which is precisely what let TargetLicense emit it while the
+        # 2.2.3 own-row drift pin stayed green. The real Learn String ID
+        # 'Office_365_w/o_Teams_Bundle_E5' is pinned at the same 35.71 further down.
         # O365_w/o_Teams_Bundle_M5 ("Microsoft 365 E5 EEA (no Teams)") had no price row
         # at all before this reconciliation -- added new.
         $script:prices['O365_w/o_Teams_Bundle_M5'] | Should -Be ([decimal]53.25)
@@ -2166,7 +2171,13 @@ Describe 'M365SkuPricing.csv -- July 2026 CSP price reconciliation' {
         $script:prices['Office_365_w/o_Teams_Bundle_E1']                 | Should -Be $script:prices['Office_365_E1_(no_Teams)']                  # 5.88
         $script:prices['Office_365_w/o_Teams_Bundle_Business_Standard']  | Should -Be $script:prices['MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS']  # 10.83
         $script:prices['Microsoft_365_Business_Standard_EEA_(no_Teams)'] | Should -Be $script:prices['MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS']  # 10.83
-        $script:prices['Office_365_w/o_Teams_Bundle_E5']                 | Should -Be $script:prices['O365_w/o_Teams_Bundle_E5']                  # 35.71
+        # BF-159: this row's former twin ('O365_w/o_Teams_Bundle_E5') was a typo with no
+        # catalogue existence and has been deleted, so there is no sibling spelling of the
+        # SAME product left to lock against. Its absolute value stays pinned above
+        # (35.71); what remains worth asserting here is that it is NOT a copy of the
+        # with-Teams Office 365 E5 rate -- the no-Teams variant is genuinely cheaper, and a
+        # copy-paste of ENTERPRISEPREMIUM is the data-entry slip this block exists to catch.
+        $script:prices['Office_365_w/o_Teams_Bundle_E5']                 | Should -Not -Be $script:prices['ENTERPRISEPREMIUM']                   # 35.71 vs 43.49
         $script:prices['Office_365_E3_(no_Teams)']                       | Should -Be $script:prices['O365_w/o_Teams_Bundle_E3']                  # 19.79
         $script:prices['Microsoft_365_Business_Basic_(no Teams)']        | Should -Be $script:prices['Microsoft_365_Business_Basic_EEA_(no_Teams)'] # 4.90
     }
@@ -2730,6 +2741,96 @@ Describe 'Test-CpcEnterpriseSku (PR #135 final review M-1/M-2)' {
                 $raw | Should -Not -Match 'CPC_E_?\|' -Because "$($f.Name) must not carry its own Enterprise-detector alternation -- extend Test-CpcEnterpriseSku instead"
                 $raw | Should -Not -Match 'CPC_LVL_?\|' -Because "$($f.Name) must not carry its own Enterprise-detector alternation -- extend Test-CpcEnterpriseSku instead"
                 $raw | Should -Not -Match '\|CPC_LVL' -Because "$($f.Name) must not carry its own Enterprise-detector alternation -- extend Test-CpcEnterpriseSku instead"
+            }
+        }
+    }
+}
+
+Describe 'Test-CpcRequiresSuitePrereq (BF-163)' {
+    # "Does this HELD Cloud PC partnumber require the suite-supplied prerequisites
+    # (Windows 10/11 Enterprise + Intune + Entra ID P1)?" -- deliberately WIDER than
+    # Test-CpcEnterpriseSku, which answers the edition question instead.
+    #
+    # SYNTHETIC BY NECESSITY: Microsoft Learn describes Windows 365 Flex (the May-2026
+    # rename of Windows 365 Frontline) licences as pooled at the TENANT level and never
+    # assigned to individual users, and the reference tenant holds no Windows_365_S_*
+    # assignment, so no fixture in this suite can be drawn from live data. Every
+    # Windows_365_S_* case below is constructed, and the fix is defensive class-closure
+    # across the four consumers rather than a repair of an observed customer figure.
+    It 'Matches the Enterprise partnumbers (the prerequisites are the same three licences)' {
+        foreach ($sku in @('CPC_E_1C_2GB_64GB', 'CPC_E_2C_8GB_128GB', 'CPC_LVL_1', 'CPC_LVL_3')) {
+            Test-CpcRequiresSuitePrereq -Sku $sku | Should -BeTrue -Because "$sku is a Windows 365 Enterprise partnumber and Enterprise requires Windows Enterprise + Intune + Entra ID P1"
+        }
+    }
+
+    It 'Matches Windows 365 Frontline / Shared Use (Windows_365_S_*) -- the spelling Test-CpcEnterpriseSku deliberately does not' {
+        foreach ($sku in @('Windows_365_S_2vCPU_4GB_64GB', 'Windows_365_S_8vCPU_32GB_512GB')) {
+            Test-CpcRequiresSuitePrereq -Sku $sku | Should -BeTrue -Because "$sku is Windows 365 Frontline/Flex, whose Learn licensing page lists the SAME three prerequisites (qualifying bundles: M365 E3/E5/F3/A3/A5/Business Premium -- Office 365 E1 is absent)"
+            Test-CpcEnterpriseSku $sku | Should -BeFalse -Because 'the two predicates answer different questions and must not be merged'
+        }
+    }
+
+    It 'Does NOT match Windows 365 Business -- Learn states it has no licensing prerequisites at all' {
+        foreach ($sku in @('CPC_B_2C_4RAM_128GB', 'CPC_B_1C_2RAM_64GB', 'Windows_365_Business_16_vCPU,_64_GB,_512_GB')) {
+            Test-CpcRequiresSuitePrereq -Sku $sku | Should -BeFalse -Because "$sku is Windows 365 Business: 'There are no licensing prerequisites to set up Windows 365 Business' -- blocking a downgrade for it would delete a valid finding"
+        }
+    }
+
+    It 'Does not match non-Cloud-PC SKUs, empty, or null input' {
+        Test-CpcRequiresSuitePrereq -Sku 'SPE_E3' | Should -BeFalse
+        Test-CpcRequiresSuitePrereq -Sku 'STANDARDPACK' | Should -BeFalse
+        Test-CpcRequiresSuitePrereq -Sku '' | Should -BeFalse
+        Test-CpcRequiresSuitePrereq -Sku $null | Should -BeFalse
+    }
+
+    It 'Strips zero-width characters before matching (same defence as Test-CpcEnterpriseSku)' {
+        Test-CpcRequiresSuitePrereq -Sku "$([char]0xFEFF)Windows_365_S_2vCPU_4GB_64GB" | Should -BeTrue
+        Test-CpcRequiresSuitePrereq -Sku "Windows_365_$([char]0x200B)S_2vCPU_4GB_64GB" | Should -BeTrue
+    }
+
+    It 'Is a strict superset of Test-CpcEnterpriseSku over the catalogue Cloud PC spellings' {
+        # Superset, never a replacement: every Enterprise partnumber must still answer true
+        # here, or the four consumers' pre-existing Enterprise blocking silently regresses.
+        $repoRoot = Split-Path $PSScriptRoot -Parent
+        $names = (Get-Content -LiteralPath "$repoRoot\M365SkuData.json" -Raw | ConvertFrom-Json).skuFriendlyNames
+        $cpcSkus = @($names.PSObject.Properties.Name | Where-Object { $_ -match '^(CPC_|Windows_365_)' })
+        $cpcSkus.Count | Should -BeGreaterThan 20 -Because 'a broken derivation would leave the loop below asserting nothing'
+        foreach ($s in $cpcSkus) {
+            if (Test-CpcEnterpriseSku $s) {
+                Test-CpcRequiresSuitePrereq -Sku $s | Should -BeTrue -Because "$s is Enterprise, so the prerequisite predicate must not be narrower than the edition predicate"
+            }
+        }
+        # Non-vacuity in the other direction: at least one catalogue spelling is matched by
+        # the new predicate and NOT by the Enterprise one (that gap IS the bug).
+        @($cpcSkus | Where-Object { (Test-CpcRequiresSuitePrereq -Sku $_) -and -not (Test-CpcEnterpriseSku $_) }).Count |
+            Should -BeGreaterThan 0 -Because 'the Windows_365_S_ spellings are exactly the population BF-163 closes'
+    }
+
+    Context 'Four-site lockstep (the same drift class the Enterprise predicate already guards)' {
+        BeforeAll {
+            $script:cpcPrereqSites = @(
+                "$PSScriptRoot\..\scenarios\050-NoActivity.ps1"
+                "$PSScriptRoot\..\scenarios\255-E3ToE1Downgrade.ps1"
+                "$PSScriptRoot\..\scenarios\256-ExoOnlyDowngrade.ps1"
+                "$PSScriptRoot\..\scenarios\265-F3ToF1Downgrade.ps1"
+            )
+        }
+
+        It 'Every consumer whose swap strips the prerequisites calls the shared predicate' {
+            foreach ($site in $script:cpcPrereqSites) {
+                Test-Path -LiteralPath $site | Should -BeTrue -Because 'a renamed scenario file would make this guard scan nothing'
+                (Get-Content -LiteralPath $site -Raw) | Should -Match 'Test-CpcRequiresSuitePrereq' -Because "$(Split-Path $site -Leaf) must use the shared predicate, not an inline Frontline/Shared-Use pattern copy"
+            }
+        }
+
+        It 'No module or scenario re-inlines the Frontline/Shared-Use alternation (Helpers.psm1 owns the only copy)' {
+            $sources = @(Get-ChildItem "$PSScriptRoot\..\modules\*.psm1") + @(Get-ChildItem "$PSScriptRoot\..\scenarios\*.ps1")
+            $sources.Count | Should -BeGreaterThan 50 -Because 'a broken glob would make this sweep vacuous'
+            foreach ($f in $sources) {
+                if ($f.Name -eq 'Helpers.psm1') { continue }
+                $raw = Get-Content -LiteralPath $f.FullName -Raw
+                $raw | Should -Not -Match 'Windows_365_S_\|' -Because "$($f.Name) must not carry its own prerequisite-detector alternation -- extend Test-CpcRequiresSuitePrereq instead"
+                $raw | Should -Not -Match '\|Windows_365_S_' -Because "$($f.Name) must not carry its own prerequisite-detector alternation -- extend Test-CpcRequiresSuitePrereq instead"
             }
         }
     }

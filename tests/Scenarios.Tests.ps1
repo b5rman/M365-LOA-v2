@@ -6201,6 +6201,10 @@ Describe 'Scenario evaluation -- 050-NoActivity extended' {
             $rec.Confidence | Should -Be 'Review'
             $rec.Text | Should -Match 'not viable'
             $rec.Text | Should -Match 'litigation hold'
+            # cubic PR #189 P2 retained-example control: on a mailbox-only block the
+            # current-tier suite demonstrably satisfies the hold it carries, so the example
+            # stays; the CPC-blocked arms drop it (pinned in the BF-163 Describe).
+            $rec.Text | Should -Match 'current-tier suite'
         }
 
         It 'Blocks the E1 downgrade when an active archive mailbox is provisioned' {
@@ -23424,7 +23428,21 @@ Describe 'RC1 -- 150-CloudPcUtilization downsize delta (ord 54)' {
         $low.Text | Should -Not -Match 'connected hours in the last \d+ days'
     }
 
-    It 'Mixed priced + unpriced Cloud PC holder books the partial delta at Medium AND discloses the unpriced configuration' {
+    It 'Mixed priced + unpriced Cloud PC holder books the partial delta and discloses the unpriced configuration' {
+        # REBASELINED by Round-4 PR 4 (BF-161). The MONEY assertion is untouched and is still
+        # the point of this test: an unpriced configuration contributes 0 to the delta, never
+        # an invented figure. Two things moved, both deliberately:
+        #   * Confidence Medium -> Review. On a mixed holder $cpcMonthlyCost / $cpcAnnualCost
+        #     are PARTIAL totals narrated as the account's Cloud PC cost, and a partial figure
+        #     cannot carry Medium -- the identical gate the two absence arms have carried since
+        #     PR #184 closed FU-08 on them ($cpcFullyPriced). This arm was simply the one the
+        #     FU-08 sweep did not reach.
+        #   * The disclosure sentence is now the stronger, shared $cpcMixedNote. It disclaims
+        #     the FIGURES ("cover only the priced configuration(s)"), which subsumes the old
+        #     delta-only wording -- the delta is one of the figures shown -- so rendering both
+        #     would state the weaker claim twice. The delta-only note is kept for the residual
+        #     case $cpcMixedNote does not cover: a config that IS priced but resolves no family
+        #     floor, where only the delta is affected and the totals are complete.
         $ctx = New-Cpc150Ctx 'CPC_E_2C_8GB_128GB'
         $ctx.SkuList = @('SPE_E3', 'CPC_E_2C_8GB_128GB', 'CPC_E_2C8GB128GB')
         $tenant = New-Cpc150Tenant $ctx 6.5
@@ -23433,8 +23451,8 @@ Describe 'RC1 -- 150-CloudPcUtilization downsize delta (ord 54)' {
         $low | Should -Not -BeNullOrEmpty
         $expectedDelta = [math]::Round(((Get-SkuMonthlyPrice 'CPC_E_2C_8GB_128GB') - (Get-CpcFamilyFloorPrice -Sku 'CPC_E_2C_8GB_128GB')) * 12, 2)
         $low.Savings | Should -Be $expectedDelta -Because 'the unpriced SKU contributes 0 (conservative), never an invented figure'
-        $low.Confidence | Should -Be 'Medium'
-        $low.Text | Should -Match 'not in the price catalogue and is not included in this delta' -Because 'a partial delta must not silently narrate away the unquantified configuration'
+        $low.Confidence | Should -Be 'Review' -Because 'a partial Cloud PC total cannot carry Medium (the FU-08 rule the absence arms already follow)'
+        $low.Text | Should -Match 'the figures shown cover only the priced configuration' -Because 'a partial delta must not silently narrate away the unquantified configuration'
     }
 }
 
@@ -46063,7 +46081,12 @@ Describe 'BF-139 -- an unread M365 Apps usage report is not a measured "no deskt
             $holdIdx  = $src.IndexOf('if ($ctx.IsLitigationHold) { return $null }')
             $priceIdx = $src.IndexOf('if ($e3Price -le 0 -or $e1Price -le 0) { return $null }')
             $tokenIdx = $src.IndexOf('$m365AppMeasured255 = $tenant')
-            $cpcCalcIdx = $src.IndexOf('$cpcSourceSupplies = $ctx.HasCpcEnterprise')
+            # REBASELINED by Round-4 PR 4 (BF-163): the held-Cloud-PC term widened from a bare
+            # ctx.HasCpcEnterprise read to `($ctx.HasCpcEnterprise -or $cpcPrereqHeld255)`, so
+            # the anchor drops the right-hand side. The ordering this pin exists to protect --
+            # guards, then the CPC determination, then the token check, then the card -- is
+            # unchanged; only the literal that locates the determination moved.
+            $cpcCalcIdx = $src.IndexOf('$cpcSourceSupplies = ')
             $cpcCardIdx = $src.IndexOf('if ($cpcSourceSupplies -and -not $cpcAllPrereqsSurvive) {')
             $deferIdx | Should -BeGreaterThan 0
             $holdIdx  | Should -BeGreaterThan 0
@@ -46079,7 +46102,9 @@ Describe 'BF-139 -- an unread M365 Apps usage report is not a measured "no deskt
             $cpcCardIdx | Should -BeGreaterThan $tokenIdx -Because 'the BF-020 card stays below the hedge'
             # Exactly ONE computation of the determination -- a re-inlined second copy at the
             # card site is the private-copy drift class.
-            ([regex]::Matches($src, [regex]::Escape('$cpcSourceSupplies = $ctx.HasCpcEnterprise'))).Count | Should -Be 1
+            # REBASELINED by Round-4 PR 4 (BF-163) alongside the anchor above -- same reason,
+            # same guarantee: exactly one assignment of the determination in the file.
+            ([regex]::Matches($src, [regex]::Escape('$cpcSourceSupplies = '))).Count | Should -Be 1
         }
     }
 
@@ -48706,5 +48731,468 @@ Describe 'BF-166 -- 010 DISABLED_ACCOUNT hedges when MDO policy scope was never 
         }
         $counts['010-DisabledAccount.ps1'] | Should -Be 3 -Because 'the EXO-unverified early return, the shared-mailbox fall-through and the generic disabled card all carry it (the first covers the -SkipEXO population, which never reaches the other two)'
         $counts['020-SharedMailbox.ps1']   | Should -Be 1
+    }
+}
+
+# ============================================================
+# Round-4 PR 4 -- BF-163 / BF-161 / BF-165
+# ============================================================
+
+# BF-163: every Cloud PC guard in the repo gated on ctx.HasCpcEnterprise, which is
+# Test-CpcEnterpriseSku (CPC_E_ / CPC_LVL_) -- the EDITION question. The question those
+# guards are actually asking is "does this seat hold a Cloud PC whose licensing
+# prerequisites the proposed swap would strip", and Windows 365 Frontline / Shared Use
+# (Windows_365_S_*, renamed Windows 365 Flex in the week of 4 May 2026 with product,
+# licensing and capabilities unchanged per Learn's "What's new in Windows 365") carries the
+# SAME three prerequisites -- Windows 10/11 Enterprise, Microsoft Intune and Entra ID P1,
+# satisfied by Microsoft 365 E3/E5/F3/A3/A5/Business Premium, with Office 365 E1 absent from
+# that list -- while answering the edition test FALSE. Windows 365 BUSINESS is deliberately
+# excluded throughout: "There are no licensing prerequisites to set up Windows 365 Business".
+#
+# SYNTHETIC BY NECESSITY, and the fix is defensive class-closure rather than the repair of an
+# observed customer figure: Learn states Windows 365 Flex licences are pooled at the TENANT
+# level and never assigned to individual users ("the Microsoft 365 admin center shows Windows
+# 365 Flex licenses as assigned to zero users"), and the reference tenant carries no
+# Windows_365_S_* assignment, so no fixture below can be drawn from live data. The catalogue
+# nonetheless prices eleven Windows_365_S_* rows and historic Frontline group-based licensing
+# did stamp per-user assignment states, so the four guards were wrong on their face.
+# ============================================================
+Describe 'BF-163 -- a Frontline / Shared Use Cloud PC blocks the same swaps an Enterprise one does' {
+    BeforeAll {
+        $script:b163Tenant = New-TestTenantContext
+        $script:b163s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $script:b163s255 = $script:allScenarios | Where-Object { $_.Tag -eq 'E3_TO_E1' }
+        $script:b163s256 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }
+        $script:b163s265 = $script:allScenarios | Where-Object { $_.Tag -eq 'F3_TO_F1' }
+        $script:b163s050 | Should -Not -BeNullOrEmpty
+        $script:b163s255 | Should -Not -BeNullOrEmpty
+        $script:b163s256 | Should -Not -BeNullOrEmpty
+        $script:b163s265 | Should -Not -BeNullOrEmpty
+
+        # A real, priced catalogue Frontline/Shared-Use partnumber -- not an invented literal.
+        $script:b163Flex = 'Windows_365_S_2vCPU_4GB_64GB'
+        # A real, priced catalogue Windows 365 BUSINESS partnumber, the correct-do-not-touch
+        # control: Learn says it needs no prerequisites, so its E1 keep must survive.
+        $script:b163Biz  = 'CPC_B_2C_4RAM_128GB'
+
+        # 050's right-size shape (New-Bf132Ctx's, which BF-132 already proved reaches the arm).
+        function script:New-B163NoActCtx {
+            param([string[]]$Skus, [decimal]$Monthly)
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus
+            $c.MonthlyCost = $Monthly
+            $c.AnnualCost = [math]::Round($Monthly * 12, 2)
+            $c.HasAnyActivity = $false
+            $c.EmailTotal = 0; $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+            $c.EmailRead = 0
+            $c.TeamsCalls = 0; $c.TeamsPrivateMsg = 0; $c.TeamsMeetingsOrganized = 0
+            $c.DaysSinceSignIn = 5
+            $c.MailboxSizeMB = 500; $c.ArchiveStatus = 'None'; $c.HasArchiveMailbox = $false
+            $c.CaPolicies = ''
+            $c.HasCpcEnterprise = $false
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            return $c
+        }
+
+        # 255's qualifying shape (the PR #158 fixture's).
+        function script:New-B163E3Ctx {
+            param([string[]]$Skus)
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus
+            $c.UsesDesktop = $false; $c.UsesWeb = $true
+            $c.MailboxSizeMB = 500; $c.ArchiveStatus = 'None'; $c.HasArchiveMailbox = $false
+            $c.EmailTotal = 40
+            $c.HasCpcEnterprise = $false
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            return $c
+        }
+
+        # 256's qualifying shape (the PR #158 fixture's).
+        function script:New-B163ExoCtx {
+            param([string[]]$Skus)
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus
+            $c.ActiveUser = 'row'
+            $c.TeamsTotal = 0; $c.UsesDesktop = $false; $c.UsesWeb = $false; $c.UsesMobile = $false
+            $c.SPTotal = 0; $c.ODTotal = 0
+            $c.EmailTotal = 20; $c.HasAnyActivity = $true
+            $c.HasArchiveMailbox = $false; $c.IsLitigationHold = $false; $c.ArchiveStatus = 'None'
+            $c.MailboxSizeMB = 1000
+            $c.MissingDataSources = @()
+            $c.HasCpcEnterprise = $false
+            return $c
+        }
+
+        # 265's qualifying shape (the PR #158 fixture's).
+        function script:New-B163F3Ctx {
+            param([string[]]$Skus)
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus
+            $c.EmailTotal = 0; $c.EmailRead = 0; $c.ODTotal = 0; $c.SPTotal = 0
+            $c.TeamsTotal = 10; $c.TeamsChatMsg = 10
+            $c.HasCpcEnterprise = $false
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            return $c
+        }
+    }
+
+    It 'Non-vacuity: the fixture partnumbers are real, priced, and answer the EDITION predicate false' {
+        (Get-SkuMonthlyPrice $script:b163Flex) | Should -BeGreaterThan 0 -Because 'the catalogue prices eleven Windows_365_S_ rows, which is why the repo already believes them assignable'
+        (Get-SkuMonthlyPrice $script:b163Biz)  | Should -BeGreaterThan 0
+        Test-CpcEnterpriseSku $script:b163Flex | Should -BeFalse -Because 'if this were Enterprise the guards would already have caught it and every test below would be vacuous'
+        Test-CpcEnterpriseSku $script:b163Biz  | Should -BeFalse
+        Test-CpcRequiresSuitePrereq -Sku $script:b163Flex | Should -BeTrue
+        Test-CpcRequiresSuitePrereq -Sku $script:b163Biz  | Should -BeFalse
+    }
+
+    Context '050-NoActivity -- the Office 365 E1 right-size arm' {
+        It 'THE MONEY: a Frontline Cloud PC routes to the not-viable card instead of quoting an E1 delta' {
+            $suite = Get-SkuMonthlyPrice 'SPE_E5'
+            $cpc   = Get-SkuMonthlyPrice $script:b163Flex
+            $c = New-B163NoActCtx @('SPE_E5', $script:b163Flex) ($suite + $cpc)
+            $rec = @(@(Invoke-Scenarios -Scenarios @($script:b163s050) -Context $c -TenantContext $script:b163Tenant) |
+                Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+            $rec | Should -Not -BeNullOrEmpty -Because 'the seat still needs an assessment -- a silent drop is the BF-026 failure class'
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Match 'is not viable'
+            $rec.Text | Should -Match 'Windows 365 Frontline / Shared Use'
+            $rec.Text | Should -Match 'Entra ID P1'
+            $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName $script:b163Flex)))
+            # The alternative-target clause follows the blocker that actually fired -- on a
+            # Cloud-PC-only block the mailbox wording would be a confusing suggestion.
+            $rec.Text | Should -Match 'a target that carries the Cloud PC prerequisites'
+            $rec.Text | Should -Not -Match 'hold/archive-capable target'
+            $rec.Text | Should -Not -Match 'current-tier suite' -Because 'nothing establishes the current suite supplies the Cloud PC prerequisites (cubic PR #189 P2)'
+        }
+
+        It 'MIXED BLOCKERS (cubic #189 P2): a Frontline Cloud PC plus a litigation hold names an alternative that resolves BOTH' {
+            $suite = Get-SkuMonthlyPrice 'SPE_E5'
+            $cpc   = Get-SkuMonthlyPrice $script:b163Flex
+            $c = New-B163NoActCtx @('SPE_E5', $script:b163Flex) ($suite + $cpc)
+            $c.IsLitigationHold = $true
+            $rec = @(@(Invoke-Scenarios -Scenarios @($script:b163s050) -Context $c -TenantContext $script:b163Tenant) |
+                Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'is not viable'
+            $rec.Text | Should -Match 'a target that is hold/archive-capable and carries the Cloud PC prerequisites' -Because 'suggesting only a hold/archive-capable target beside a named Cloud PC blocker offers an alternative that does not resolve it'
+            $rec.Text | Should -Not -Match 'current-tier suite' -Because 'the example is dropped whenever the Cloud PC blocker fired'
+        }
+
+        It 'D5: the blocked card stamps the exact-zero NoActRightsizeSave hatch, so Tier 1 cannot re-book the stack' {
+            # A bare Savings=0 on a Tier-1 rec is read by OutputWriter as UNSET and falls back
+            # to the FULL AnnualCost -- which on this fixture would be the whole suite plus the
+            # Cloud PC. The hatch is the only thing that makes a zero mean zero here.
+            $suite = Get-SkuMonthlyPrice 'SPE_E5'
+            $cpc   = Get-SkuMonthlyPrice $script:b163Flex
+            $c = New-B163NoActCtx @('SPE_E5', $script:b163Flex) ($suite + $cpc)
+            $rec = @(@(Invoke-Scenarios -Scenarios @($script:b163s050) -Context $c -TenantContext $script:b163Tenant) |
+                Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+            $rec.Tier | Should -Be 1
+            $rec.Metadata.ContainsKey('NoActRightsizeSave') | Should -BeTrue
+            $rec.Metadata['NoActRightsizeSave'] | Should -Be ([decimal]0)
+        }
+
+        It 'CONTROL (do not touch): a Windows 365 BUSINESS Cloud PC keeps its E1 right-size' {
+            # Learn: "There are no licensing prerequisites to set up Windows 365 Business", so
+            # this ladder is correct as it stands and BF-163 must not widen onto it.
+            $suite = Get-SkuMonthlyPrice 'SPE_E5'
+            $cpc   = Get-SkuMonthlyPrice $script:b163Biz
+            $c = New-B163NoActCtx @('SPE_E5', $script:b163Biz) ($suite + $cpc)
+            $rec = @(@(Invoke-Scenarios -Scenarios @($script:b163s050) -Context $c -TenantContext $script:b163Tenant) |
+                Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be ([math]::Round(($suite - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2))
+            $rec.Text | Should -Not -Match 'is not viable'
+        }
+
+        It 'CONTROL: no Cloud PC at all still books the plain E1 delta' {
+            $suite = Get-SkuMonthlyPrice 'SPE_E5'
+            $c = New-B163NoActCtx @('SPE_E5') $suite
+            $rec = @(@(Invoke-Scenarios -Scenarios @($script:b163s050) -Context $c -TenantContext $script:b163Tenant) |
+                Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+            $rec.Savings | Should -Be ([math]::Round(($suite - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2))
+            $rec.Text | Should -Not -Match 'Windows 365'
+        }
+    }
+
+    Context '255-E3ToE1Downgrade' {
+        It 'THE MONEY: a Frontline Cloud PC beside Microsoft 365 E3 books no E1 delta' {
+            $res = @(Invoke-Scenarios -Scenarios @($script:b163s255) -Context (New-B163E3Ctx @('SPE_E3', $script:b163Flex)) -TenantContext $script:b163Tenant)
+            $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Tier | Should -Be 2
+            $rec.Text | Should -Match 'Windows 365 Frontline / Shared Use \(Cloud PC\)'
+            $rec.Text | Should -Match 'break the Cloud PC assignment'
+        }
+
+        It 'REGRESSION pair: the identical fixture without the Frontline SKU still books the full delta' {
+            $res = @(Invoke-Scenarios -Scenarios @($script:b163s255) -Context (New-B163E3Ctx @('SPE_E3')) -TenantContext $script:b163Tenant)
+            $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2))
+            $rec.Text | Should -Not -Match 'Cloud PC'
+        }
+
+        It 'The Enterprise wording is byte-identical -- the product name follows the licence actually held' {
+            $c = New-B163E3Ctx @('SPE_E3')
+            $c.HasCpcEnterprise = $true
+            $rec = @(@(Invoke-Scenarios -Scenarios @($script:b163s255) -Context $c -TenantContext $script:b163Tenant) |
+                Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
+            $rec.Text | Should -Match 'Windows 365 Enterprise \(Cloud PC\)'
+            $rec.Text | Should -Not -Match 'Frontline'
+        }
+    }
+
+    Context '256-ExoOnlyDowngrade' {
+        It 'THE MONEY: a Frontline Cloud PC beside Microsoft 365 E3 books no standalone-Exchange delta' {
+            $rec = @(@(Invoke-Scenarios -Scenarios @($script:b163s256) -Context (New-B163ExoCtx @('SPE_E3', $script:b163Flex)) -TenantContext $script:b163Tenant) |
+                Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Tier | Should -Be 2
+            $rec.Text | Should -Match 'Windows 365 Frontline / Shared Use \(Cloud PC\)'
+            $rec.Text | Should -Match 'break the Cloud PC assignment'
+        }
+
+        It 'REGRESSION pair: the identical fixture without the Frontline SKU still books the full delta' {
+            $rec = @(@(Invoke-Scenarios -Scenarios @($script:b163s256) -Context (New-B163ExoCtx @('SPE_E3')) -TenantContext $script:b163Tenant) |
+                Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })[0]
+            $rec.Savings | Should -BeGreaterThan 0
+            $rec.Text | Should -Not -Match 'Cloud PC'
+        }
+
+        It 'CONTROL: a Windows 365 BUSINESS Cloud PC is not blocked -- it needs no prerequisites' {
+            $rec = @(@(Invoke-Scenarios -Scenarios @($script:b163s256) -Context (New-B163ExoCtx @('SPE_E3', $script:b163Biz)) -TenantContext $script:b163Tenant) |
+                Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })[0]
+            $rec.Savings | Should -BeGreaterThan 0
+            $rec.Text | Should -Not -Match 'break the Cloud PC assignment'
+        }
+    }
+
+    Context '265-F3ToF1Downgrade -- the Windows leg only (its one-leg bar is unchanged)' {
+        It 'THE MONEY: a Frontline Cloud PC beside Microsoft 365 F3 books no F1 delta' {
+            $rec = @(@(Invoke-Scenarios -Scenarios @($script:b163s265) -Context (New-B163F3Ctx @('SPE_F1', $script:b163Flex)) -TenantContext $script:b163Tenant) |
+                Where-Object { $_.Tag -eq 'F3_TO_F1' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Tier | Should -Be 2
+            $rec.Text | Should -Match 'Windows 365 Frontline / Shared Use \(Cloud PC\)'
+            $rec.Text | Should -Match 'Windows 10/11 Enterprise'
+        }
+
+        It 'REGRESSION pair: the identical fixture without the Frontline SKU still books the full delta' {
+            $rec = @(@(Invoke-Scenarios -Scenarios @($script:b163s265) -Context (New-B163F3Ctx @('SPE_F1')) -TenantContext $script:b163Tenant) |
+                Where-Object { $_.Tag -eq 'F3_TO_F1' })[0]
+            $rec.Savings | Should -BeGreaterThan 0
+            $rec.Text | Should -Not -Match 'Cloud PC'
+        }
+    }
+}
+
+# ============================================================
+# BF-161 -- 150's under-10-connected-hours arm bypassed the BF-153/FU-08 price machinery
+#
+# The two ABSENCE arms (0 connected hours, no usage row) were taught in PR #184 to render
+# "(not in the current price list)" and a no-annual-cost tail for an unpriced Cloud PC, and
+# to hold at Review when a mixed priced+unpriced holder makes the totals partial. The
+# <10-hours arm was deliberately exempted on the reasoning that its own family-floor guard
+# already lands an unpriced holder on Savings=0/Review -- true of the MONEY, false of the
+# PROSE, which still read "(EUR 0.00/mo) ... a full reclaim would free EUR 0.00/yr ...
+# Annual cost: EUR 0.00" for a real product.
+#
+# The fix is keyed on $cpcPriced, NEVER on a CPC_LVL_ literal: SIX catalogued Cloud PC
+# spellings have no M365SkuPricing.csv row (CPC_LVL_1/2/3, CPC_B_1C_2RAM_64GB, and the two
+# Windows_365_Business_16_vCPU sizes) and five of them are not CPC_LVL_*.
+# ============================================================
+Describe 'BF-161 -- the under-10-hours Cloud PC card never quotes a fabricated EUR 0.00' {
+    BeforeAll {
+        $script:b161s150 = $script:allScenarios | Where-Object { $_.Tag -eq 'CLOUD_PC' }
+        $script:b161s150 | Should -Not -BeNullOrEmpty
+        $script:b161Eur = [char]0x20AC
+
+        function script:Invoke-B161 {
+            param([string[]]$Skus, [decimal]$Hours = 6.5)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3') + $Skus
+            [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
+            [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
+            [void]$ctx.EffectiveSkuSet.Add('WIN10_PRO_ENT_SUB')
+            $ctx.IsDormant = $false; $ctx.LastSignIn = '2025-03-01'; $ctx.DaysSinceSignIn = 30
+            $tenant = New-TestTenantContext
+            $tenant.CloudPcUsageLoaded = $true
+            $tenant.LkpCloudPcUsageHours = @{ ($ctx.UPN) = $Hours }
+            $tenant.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 30 }
+            return @(@(Invoke-Scenarios -Scenarios @($script:b161s150) -Context $ctx -TenantContext $tenant) |
+                Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' })[0]
+        }
+    }
+
+    It 'Non-vacuity: five of the six unpriced catalogue spellings are NOT CPC_LVL_, which is why the key is $cpcPriced' {
+        $repoRoot = Split-Path $PSScriptRoot -Parent
+        $names = (Get-Content -LiteralPath "$repoRoot\M365SkuData.json" -Raw | ConvertFrom-Json).skuFriendlyNames
+        $cpc = @($names.PSObject.Properties.Name | Where-Object { $_ -match '^(CPC_|Windows_365_)' })
+        $unpriced = @($cpc | Where-Object { (Get-SkuMonthlyPrice $_) -le 0 })
+        $unpriced.Count | Should -BeGreaterThan 1
+        @($unpriced | Where-Object { $_ -notmatch '^CPC_LVL_' }).Count | Should -BeGreaterThan 0 `
+            -Because 'a CPC_LVL_-keyed fix would leave most unpriced Cloud PC spellings rendering EUR 0.00'
+    }
+
+    It 'THE FIX: an unpriced NON-CPC_LVL spelling renders the no-price-row wording, not EUR 0.00' {
+        (Get-SkuMonthlyPrice 'CPC_B_1C_2RAM_64GB') | Should -Be 0 -Because 'the fixture is vacuous if this spelling ever gains a price row'
+        $rec = Invoke-B161 @('CPC_B_1C_2RAM_64GB')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'not in the current price list'
+        $rec.Text | Should -Not -Match ([regex]::Escape("$($script:b161Eur)0.00"))
+    }
+
+    It 'The unpriced Enterprise preview spelling (CPC_LVL_) is covered by the same key' {
+        (Get-SkuMonthlyPrice 'CPC_LVL_1') | Should -Be 0
+        $rec = Invoke-B161 @('CPC_LVL_1')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'not in the current price list'
+        $rec.Text | Should -Not -Match ([regex]::Escape("$($script:b161Eur)0.00"))
+    }
+
+    It 'MIXED holder: the delta arm discloses that the FIGURES are partial and drops to Review' {
+        # Priced + unpriced together: $cpcMonthlyCost and $cpcAnnualCost are PARTIAL totals
+        # narrated as the account's Cloud PC cost, which is exactly the FU-08 defect PR #184
+        # closed on the two absence arms. A partial figure cannot carry Medium.
+        (Get-SkuMonthlyPrice 'CPC_E_2C_8GB_128GB') | Should -BeGreaterThan 0
+        $rec = Invoke-B161 @('CPC_E_2C_8GB_128GB', 'CPC_B_1C_2RAM_64GB')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'the figures shown cover only the priced configuration'
+        $rec.Text | Should -Not -Match 'is not included in this delta' `
+            -Because 'the stronger figures-disclaimer already covers the delta -- rendering both says it twice and understates it once'
+    }
+
+    It 'CONTROL: a single priced Cloud PC is unchanged -- Medium, real figures, no disclaimer' {
+        $rec = Invoke-B161 @('CPC_E_2C_8GB_128GB')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Medium'
+        $expectedDelta = [math]::Round(((Get-SkuMonthlyPrice 'CPC_E_2C_8GB_128GB') - (Get-CpcFamilyFloorPrice -Sku 'CPC_E_2C_8GB_128GB')) * 12, 2)
+        $rec.Savings | Should -Be $expectedDelta
+        $rec.Text | Should -Match ([regex]::Escape("($($script:b161Eur)$((Get-SkuMonthlyPrice 'CPC_E_2C_8GB_128GB').ToString('N2'))/mo)"))
+        $rec.Text | Should -Match 'Downsizing to the smallest'
+        $rec.Text | Should -Match 'reclaiming the Cloud PC entirely'
+        $rec.Text | Should -Match ([regex]::Escape("Annual cost: $($script:b161Eur)"))
+        $rec.Text | Should -Not -Match 'the figures shown cover only'
+    }
+}
+
+# ============================================================
+# BF-165 -- 050's right-size cards closed with advice about removing a licence they keep
+#
+# $storageWarning ("verify data retention before removing the license") and $complianceNote
+# ("removing this license would remove ... Exclude the user from these policies first, or
+# retain the license") splice onto SIX sites inside the right-size block, every one of which
+# leaves a licence on the account. Class-(c) contradictory advice: no money moves, but the
+# card tells the reader to prepare for an action it does not propose.
+#
+# Fixed as PARALLEL forms selected by $rightSize050Fired -- the $coldLicenceAdvice idiom at
+# the end of the same file -- so the flat-removal strings stay byte-identical for their own
+# pinned tests. The compliance note gets a genuinely different sentence rather than a trimmed
+# verb: on a right-size the live question is whether the REPLACEMENT plan carries the
+# entitlement, which is 110-ComplianceGaps' settled posture.
+# ============================================================
+Describe 'BF-165 -- 050 right-size cards do not close with removal advice' {
+    BeforeAll {
+        $script:b165s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $script:b165s050 | Should -Not -BeNullOrEmpty
+        $script:b165Tenant = New-TestTenantContext
+
+        # Zero workload activity, storage data over the 100 MB note gate, and a recent sign-in
+        # (or not) to choose between the right-size block and the flat-removal branch.
+        function script:New-B165Ctx {
+            param([int]$DaysSinceSignIn = 5, [decimal]$Monthly = 61.04, [switch]$InCaScope)
+            $c = New-BaseUserContext
+            $c.SkuList = @('SPE_E5')
+            $c.MonthlyCost = $Monthly
+            $c.AnnualCost = [math]::Round($Monthly * 12, 2)
+            $c.HasAnyActivity = $false
+            $c.EmailTotal = 0; $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0; $c.EmailRead = 0
+            $c.TeamsCalls = 0; $c.TeamsPrivateMsg = 0; $c.TeamsMeetingsOrganized = 0
+            $c.DaysSinceSignIn = $DaysSinceSignIn
+            $c.LastSignIn = '2025-03-01'
+            $c.MailboxSizeMB = 1024; $c.ArchiveStatus = 'None'; $c.HasArchiveMailbox = $false
+            $c.CaPolicies = ''
+            $c.HasCpcEnterprise = $false
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            if ($InCaScope) {
+                $c.CaPolicies = 'Require MFA'
+                [void]$c.EffectiveSkuSet.Add('AAD_PREMIUM')
+            }
+            return $c
+        }
+
+        function script:Invoke-B165 {
+            param($Ctx)
+            return @(@(Invoke-Scenarios -Scenarios @($script:b165s050) -Context $Ctx -TenantContext $script:b165Tenant) |
+                Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+        }
+    }
+
+    Context 'The storage note' {
+        It 'THE FIX: a right-size card asks about the REPLACEMENT plan, never about removing the licence' {
+            $rec = Invoke-B165 (New-B165Ctx)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'consider replacing with' -Because 'this fixture must land on a right-size arm, not the flat-removal branch'
+            $rec.Text | Should -Match ([regex]::Escape("verify the replacement plan's storage and retention limits cover it before changing the license"))
+            $rec.Text | Should -Not -Match 'before removing the license'
+        }
+
+        It 'BYTE-PIN: the flat-removal branch keeps the original sentence verbatim' {
+            $rec = Invoke-B165 (New-B165Ctx -DaysSinceSignIn 60)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'candidate for removal or reassignment' -Because 'this fixture must land on the flat-removal branch'
+            $rec.Text | Should -Match ([regex]::Escape(" Note: user has data (mailbox: 1 GB) - verify data retention before removing the license."))
+        }
+
+        It 'MONEY UNCHANGED: the right-size card books the same delta and keeps the Tier-1 hatch' {
+            $rec = Invoke-B165 (New-B165Ctx)
+            $expected = [math]::Round((61.04 - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2)
+            $rec.Savings | Should -Be $expected
+            $rec.Tier | Should -Be 1
+            $rec.Metadata['NoActRightsizeSave'] | Should -Be $expected
+        }
+    }
+
+    Context 'The compliance note' {
+        It 'THE FIX: the no-figure right-size arm names what the replacement must carry, not what removal would cost' {
+            # A stack cheaper than Office 365 E1 + the Entra ID P1 add-on drives $netSave <= 0,
+            # which is the one right-size arm that splices $complianceNote.
+            $c = New-B165Ctx -Monthly 5 -InCaScope
+            $rec = Invoke-B165 $c
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'may warrant further review' -Because 'this fixture must land on the no-figure right-size arm'
+            $rec.Text | Should -Match ([regex]::Escape('this account is in scope for Conditional Access (requires Entra ID P1) -- the replacement plan must still carry that entitlement to preserve the coverage'))
+            $rec.Text | Should -Not -Match 'removing this license would remove'
+        }
+
+        It 'P2-HELD STACK (cubic #189 P2): the replacement requirement stays P1 even when the current stack bundles Entra ID P2' {
+            # General CA policy scope is satisfied by Entra ID P1 -- a stack that happens to
+            # provide P2 does not raise what the replacement must carry.
+            $c = New-B165Ctx -Monthly 5 -InCaScope
+            [void]$c.EffectiveSkuSet.Add('AAD_PREMIUM_P2')
+            $rec = Invoke-B165 $c
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match ([regex]::Escape('requires Entra ID P1'))
+            $rec.Text | Should -Not -Match ([regex]::Escape('requires Entra ID P2'))
+        }
+
+        It 'BYTE-PIN: the flat-removal branch keeps the original compliance sentence verbatim' {
+            $c = New-B165Ctx -DaysSinceSignIn 60 -InCaScope
+            $rec = Invoke-B165 $c
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'candidate for removal or reassignment'
+            $rec.Text | Should -Match ([regex]::Escape(' Note: removing this license would remove Conditional Access (current license provides Entra ID P1) coverage. Exclude the user from these policies first, or retain the license.'))
+        }
     }
 }

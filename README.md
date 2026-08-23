@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 28 Pester test files, 4,970 tests
+tests/                                   # 28 Pester test files, 5,004 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,35 +443,36 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.147** -- latest change below; the full history (153 entries) is in
+Current: **v0.9.148** -- latest change below; the full history (154 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.147 -- Compliance netting asks what a downgrade actually takes away; disabled-account cards disclose an unevaluated Defender check
+### v0.9.148 -- Windows 365 Frontline gets the same downgrade guard as Enterprise; unpriced Cloud PC text and right-size wording cleaned up
 
-- The Business Premium review and the Frontline rescue path both subtract the cost of
-  replacement security licenses (Entra ID P1, Defender for Office 365 P1) from their
-  downgrade savings. Both previously netted on the dependency signal alone -- without asking
-  whether the seat actually LOSES the capability. Both now ask three questions before
-  netting: is the user in scope, does the license being downgraded actually grant the
-  capability to this user (an admin-disabled service plan grants nothing), and does another
-  held license keep providing it afterwards. A Business Premium seat that also holds EMS
-  keeps Entra ID P1 through it, so no replacement cost is owed -- previously that single
-  netting silently zeroed the entire downgrade figure on any tenant with a tenant-wide
-  Conditional Access policy (up to EUR 76.32 per seat per year released).
-- A license that another finding on the same user already books for removal (for example a
-  standalone Entra ID P1 flagged as redundant with the suite) does not count as a surviving
-  provider -- otherwise the report would book the removal and a release that depends on that
-  same license staying, and following both would leave the seat without the capability.
-- The survivor check is a new shared helper that fails closed: an unknown or unpriceable
-  co-held license keeps the netting (understates, never invents a saving).
-- Disabled-account cards now carry the "MDO policy scope was not evaluated" note on runs
-  where the Defender policy collection failed or Exchange Online was skipped -- including
-  the early review card that every cloud-mailbox disabled account receives on a -SkipEXO
-  run, which previously hedged litigation hold but said nothing about MDO.
-- A partial Defender policy collection failure (a rule that could not be evaluated while
-  its query succeeded) now also reaches the end-of-run warning summary, once per run,
-  instead of only the transient console line.
-- **Test coverage**: 4,925 -> 4,970 Pester tests.
+- Downgrades that strip Intune, Entra ID P1 or Windows Enterprise (the zero-usage E1
+  right-size, E3-to-E1, the Exchange-only downgrade, F3-to-F1) already refused to fire for a
+  Windows 365 Enterprise holder, whose Cloud PC needs those prerequisites. Windows 365
+  Frontline / Shared Use has the same requirements per Microsoft's licensing but was
+  invisible to that guard -- a Frontline holder could be offered a swap that would break the
+  Cloud PC. All four assessments now share one prerequisite check covering both editions,
+  and the cards name the edition actually held instead of calling every Cloud PC "Windows
+  365 Enterprise". Windows 365 Business needs no prerequisites and is deliberately
+  unaffected. Microsoft pools Frontline licenses at the tenant level rather than assigning
+  them to users, so this is defensive hardening -- no live tenant figure changes.
+- The under-10-hours Cloud PC card no longer renders "(EUR 0.00/mo)" or "a full reclaim
+  would free EUR 0.00/yr" for a Cloud PC edition missing from the price list -- it names the
+  pricing gap instead, and a mixed priced+unpriced holder gets one clear figures disclaimer
+  at Review instead of two overlapping notes at Medium.
+- The zero-usage right-size cards' storage and compliance notes no longer close with
+  "before removing the license" on cards that keep a license: the storage note now asks the
+  reader to verify the replacement plan's storage limits, and the compliance note states
+  that the replacement plan must still carry the Entra ID P1 / MDO P1 entitlement (or the
+  account be excluded from those policies first). The full-removal card keeps its original
+  wording unchanged.
+- The license right-sizing view now names the no-Teams Office 365 E5 target by its real
+  Microsoft part number, so the dashboard shows "Office 365 E5 EEA (no Teams)" instead of a
+  raw internal spelling; the price list's duplicate row for the misspelled variant was
+  removed (same price, one product).
+- **Test coverage**: 4,970 -> 5,004 Pester tests.
 
 ## License
 

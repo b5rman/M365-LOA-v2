@@ -259,7 +259,30 @@
         # possesses lets "desktop apps confirmed unused" read as sufficient on a seat where it
         # is not (acting on it breaks the Cloud PC assignment). One computation, two readers --
         # the full rationale for the gate itself stays with the Cloud PC block below.
-        $cpcSourceSupplies = $ctx.HasCpcEnterprise -and (Test-SkuBundlesCpcPrereq -Sku $userE3 -SkuData $tenant.SkuData)
+        # BF-163: the HELD-Cloud-PC term is WIDER than ctx.HasCpcEnterprise. That flag answers
+        # the EDITION question (Test-CpcEnterpriseSku = CPC_E_ / CPC_LVL_), but the question
+        # this guard is asking is "does the seat hold a Cloud PC whose licensing prerequisites
+        # this downgrade would strip" -- and Windows 365 Frontline / Shared Use
+        # (Windows_365_S_*, renamed Windows 365 Flex in May 2026 with licensing unchanged)
+        # carries the SAME three prerequisites per Learn's Flex licensing page while answering
+        # false to the edition test. Windows 365 BUSINESS stays out: Learn states it has no
+        # licensing prerequisites at all, so blocking it would delete a valid finding.
+        #
+        # ADDITIVE (`-or`), never a replacement: the flag is a MEASURED licence fact derived
+        # from the same SkuList in production (UserContext.psm1:489), so on real data the extra
+        # disjunct only widens -- but a hand-built context that sets the flag without a Cloud PC
+        # partnumber must keep blocking exactly as it does today.
+        $cpcPrereqHeld255 = @($ctx.SkuList | Where-Object { Test-CpcRequiresSuitePrereq -Sku $_ }).Count -gt 0
+        $cpcSourceSupplies = ($ctx.HasCpcEnterprise -or $cpcPrereqHeld255) -and (Test-SkuBundlesCpcPrereq -Sku $userE3 -SkuData $tenant.SkuData)
+        # The card names a PRODUCT, so the product name has to follow the licence actually
+        # held -- calling a Frontline/Shared-Use Cloud PC "Windows 365 Enterprise" would be a
+        # false statement of fact on the one sentence the reader acts on. Enterprise wording is
+        # byte-identical to its pre-BF-163 self.
+        $cpcProductName255 = if ($ctx.HasCpcEnterprise) { 'Windows 365 Enterprise (Cloud PC)' } else { 'Windows 365 Frontline / Shared Use (Cloud PC)' }
+        # Same fact, the BF-139 hedge card's own phrasing ("a <product> Cloud PC"). Two
+        # renderings of one determination, so both follow the one variable pair rather than a
+        # second HasCpcEnterprise read.
+        $cpcHedgeProductName255 = if ($ctx.HasCpcEnterprise) { 'Windows 365 Enterprise Cloud PC' } else { 'Windows 365 Frontline / Shared Use Cloud PC' }
         $cpcAllPrereqsSurvive = $false
         if ($cpcSourceSupplies) {
             $cpcSurvivors = Get-CpcPrereqSurvivors -SkuList $ctx.SkuList -RemovedSku $userE3 -SkuData $tenant.SkuData
@@ -315,7 +338,7 @@
             if ($cpcDependencyLive255) { [void]$hedgeConds255.Add('the Cloud PC dependency is ruled out') }
             $hedgeCondClause255 = if ($hedgeConds255.Count -gt 0) { " and " + ($hedgeConds255 -join ' and ') } else { "" }
             $hedgeCpcNote255 = if ($cpcDependencyLive255) {
-                " Note: this account holds a Windows 365 Enterprise Cloud PC, and $e3Name $cpcSupplyVerb Cloud PC prerequisites this downgrade would remove -- rule out that dependency before considering the change.$cpcUnknownNote"
+                " Note: this account holds a $cpcHedgeProductName255, and $e3Name $cpcSupplyVerb Cloud PC prerequisites this downgrade would remove -- rule out that dependency before considering the change.$cpcUnknownNote"
             } else { "" }
             $hedgeExoNote255 = if (-not $hedgeExoOk255) {
                 " Exchange Online data is not available for this account, so litigation hold status could not be verified -- confirm no hold applies before considering the change."
@@ -399,7 +422,7 @@
                 'Microsoft Intune and Entra ID P1 prerequisites'
             }
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop). This account also holds Windows 365 Enterprise (Cloud PC), and $e3Name $cpcSupplyVerb its $cpcPrereqList, which $e1Name does not include -- acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately. If the Cloud PC dependency is ruled out, the downgrade would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr (before any compliance add-on netting)."
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop). This account also holds $cpcProductName255, and $e3Name $cpcSupplyVerb its $cpcPrereqList, which $e1Name does not include -- acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately. If the Cloud PC dependency is ruled out, the downgrade would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr (before any compliance add-on netting)."
             $rec.Savings = 0
             $rec.Confidence = 'Review'
             $rec.Tier = 2
