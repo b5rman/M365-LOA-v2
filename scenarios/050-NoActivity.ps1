@@ -393,12 +393,17 @@
             if ($ctx.CaPolicies -and $hasEntraP1) {
                 $caLabel = if ($ctx.EffectiveSkuSet.Contains("AAD_PREMIUM_P2")) { "P2" } else { "P1" }
                 $loseParts += "Conditional Access (current license provides Entra ID $caLabel)"
-                $keepParts += "Conditional Access (requires Entra ID $caLabel)"
+                # The REQUIREMENT stays P1 regardless of what the current stack provides
+                # (cubic PR #189 P2): this leg gates on general CA policy scope, which Entra
+                # ID P1 satisfies -- a stack that happens to bundle P2 does not raise what
+                # the replacement must carry. The lose-form above states the stack fact.
+                $keepParts += "Conditional Access (requires Entra ID P1)"
             }
             if ($ctx.MdoCoverageNonBuiltIn -and $hasDefenderForO365) {
                 $mdoLabel = if ($ctx.EffectiveSkuSet.Contains("THREAT_INTELLIGENCE")) { "MDO P2" } else { "MDO P1" }
                 $loseParts += "Defender for Office 365 (current license provides $mdoLabel)"
-                $keepParts += "Defender for Office 365 (requires $mdoLabel)"
+                # Same rule: MdoCoverageNonBuiltIn evidences P1-level policy scope.
+                $keepParts += "Defender for Office 365 (requires MDO P1)"
             }
             $keepWord = if ($keepParts.Count -gt 1) { "those entitlements" } else { "that entitlement" }
             $complianceNote = if ($rightSize050Fired) {
@@ -600,10 +605,15 @@
                     # BF-163: the alternative-target clause names the capability the blockers
                     # actually turn on. "A hold/archive-capable target" is the right suggestion
                     # for the three mailbox blockers and a confusing one on a card whose only
-                    # blocker is a Cloud PC prerequisite; the mailbox wording is byte-identical
-                    # whenever any mailbox blocker fired, so the mixed case reads as before.
-                    $e1AltTarget050 = if ($cpcPrereqHeld050 -and -not ($ctx.IsLitigationHold -or $hasArchive -or $mailboxOverE1Quota)) {
+                    # blocker is a Cloud PC prerequisite. The MIXED case names BOTH (cubic
+                    # PR #189 P2: suggesting only a hold/archive-capable target beside a named
+                    # Cloud PC blocker offers an alternative that does not resolve it); the
+                    # mailbox-only wording stays byte-identical.
+                    $e1MailboxBlocked050 = ($ctx.IsLitigationHold -or $hasArchive -or $mailboxOverE1Quota)
+                    $e1AltTarget050 = if ($cpcPrereqHeld050 -and -not $e1MailboxBlocked050) {
                         "a target that carries the Cloud PC prerequisites"
+                    } elseif ($cpcPrereqHeld050 -and $e1MailboxBlocked050) {
+                        "a target that is hold/archive-capable and carries the Cloud PC prerequisites"
                     } else {
                         "a hold/archive-capable target"
                     }

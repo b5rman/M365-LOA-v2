@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 28 Pester test files, 5,002 tests
+tests/                                   # 28 Pester test files, 5,004 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -472,7 +472,7 @@ Current: **v0.9.148** -- latest change below; the full history (154 entries) is 
   Microsoft part number, so the dashboard shows "Office 365 E5 EEA (no Teams)" instead of a
   raw internal spelling; the price list's duplicate row for the misspelled variant was
   removed (same price, one product).
-- **Test coverage**: 4,970 -> 5,002 Pester tests.
+- **Test coverage**: 4,970 -> 5,004 Pester tests.
 
 ## License
 

@@ -32,7 +32,7 @@ Pester test count the change was gated on. The current release is summarised in
   Microsoft part number, so the dashboard shows "Office 365 E5 EEA (no Teams)" instead of a
   raw internal spelling; the price list's duplicate row for the misspelled variant was
   removed (same price, one product).
-- **Test coverage**: 4,970 -> 5,002 Pester tests.
+- **Test coverage**: 4,970 -> 5,004 Pester tests.
 
 ### v0.9.147 -- Compliance netting asks what a downgrade actually takes away; disabled-account cards disclose an unevaluated Defender check
 

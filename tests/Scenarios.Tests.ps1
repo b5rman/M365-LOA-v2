@@ -48861,6 +48861,18 @@ Describe 'BF-163 -- a Frontline / Shared Use Cloud PC blocks the same swaps an E
             $rec.Text | Should -Not -Match 'hold/archive-capable target'
         }
 
+        It 'MIXED BLOCKERS (cubic #189 P2): a Frontline Cloud PC plus a litigation hold names an alternative that resolves BOTH' {
+            $suite = Get-SkuMonthlyPrice 'SPE_E5'
+            $cpc   = Get-SkuMonthlyPrice $script:b163Flex
+            $c = New-B163NoActCtx @('SPE_E5', $script:b163Flex) ($suite + $cpc)
+            $c.IsLitigationHold = $true
+            $rec = @(@(Invoke-Scenarios -Scenarios @($script:b163s050) -Context $c -TenantContext $script:b163Tenant) |
+                Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'is not viable'
+            $rec.Text | Should -Match 'a target that is hold/archive-capable and carries the Cloud PC prerequisites' -Because 'suggesting only a hold/archive-capable target beside a named Cloud PC blocker offers an alternative that does not resolve it'
+        }
+
         It 'D5: the blocked card stamps the exact-zero NoActRightsizeSave hatch, so Tier 1 cannot re-book the stack' {
             # A bare Savings=0 on a Tier-1 rec is read by OutputWriter as UNSET and falls back
             # to the FULL AnnualCost -- which on this fixture would be the whole suite plus the
@@ -49156,6 +49168,17 @@ Describe 'BF-165 -- 050 right-size cards do not close with removal advice' {
             $rec.Text | Should -Match 'may warrant further review' -Because 'this fixture must land on the no-figure right-size arm'
             $rec.Text | Should -Match ([regex]::Escape('this account is in scope for Conditional Access (requires Entra ID P1) -- the replacement plan must still carry that entitlement to preserve the coverage'))
             $rec.Text | Should -Not -Match 'removing this license would remove'
+        }
+
+        It 'P2-HELD STACK (cubic #189 P2): the replacement requirement stays P1 even when the current stack bundles Entra ID P2' {
+            # General CA policy scope is satisfied by Entra ID P1 -- a stack that happens to
+            # provide P2 does not raise what the replacement must carry.
+            $c = New-B165Ctx -Monthly 5 -InCaScope
+            [void]$c.EffectiveSkuSet.Add('AAD_PREMIUM_P2')
+            $rec = Invoke-B165 $c
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match ([regex]::Escape('requires Entra ID P1'))
+            $rec.Text | Should -Not -Match ([regex]::Escape('requires Entra ID P2'))
         }
 
         It 'BYTE-PIN: the flat-removal branch keeps the original compliance sentence verbatim' {
