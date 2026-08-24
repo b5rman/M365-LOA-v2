@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,141 tests
+tests/                                   # 29 Pester test files, 5,165 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,22 +443,20 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.153** -- latest change below; the full history (159 entries) is in
+Current: **v0.9.154** -- latest change below; the full history (160 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.153 -- Shorter shared assessment notes, and hold cautions render as their own callout
+### v0.9.154 -- Option lists render as numbered one-line choices instead of run-on sentences
 
-- Four shared assessment-note fragments are compacted to one sentence each with every fact
-  kept: the "no Defender for Office 365 policy found" determination (now also states in the
-  same sentence that built-in mailbox protection remains on Office 365 E1), the
-  cross-premises-archive hold note, the confirmed-litigation-hold caution, and the
-  "no sensitivity labels configured" determination (which no longer runs over length when
-  the suite carries a long regional edition name).
-- The three shared hold/archive notes now render as their own highlighted NOTE/CAUTION
-  callout on the dashboards instead of merging into the preceding finding sentence -- the
-  finding stays a normal bullet and the caution stands alone. Figures, confidence levels,
-  and assessment logic are unchanged everywhere.
-- **Test coverage**: 5,133 -> 5,141 Pester tests.
+- Six assessment cards that presented their choices as a single long "Options: (a) ..., or
+  (b) ..." sentence now present each choice as its own numbered "Option 1:" / "Option 2:"
+  line on every surface: the disabled F-series account on litigation hold, the blocked
+  shared-mailbox conversions (never-signed-in and dormant), the three unlicensed-data-at-risk
+  variants, and the resource-mailbox review. The unlicensed-data cards also split their
+  data-lifecycle facts (30/60/93-day deadlines, both pay-as-you-go rates, the archive-billing
+  condition) into separate short sentences -- every figure and deadline is unchanged.
+- Figures, confidence levels, and assessment logic are unchanged everywhere.
+- **Test coverage**: 5,141 -> 5,165 Pester tests.
 
 ## License
 

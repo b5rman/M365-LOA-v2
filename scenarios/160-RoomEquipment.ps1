@@ -108,7 +108,12 @@
             # removal-without-replacement and the Rooms-swap as options (both-options rule).
             $heldFriendly = ($userNonRoomSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
             $rec = [Recommendation]::new()
-            $rec.Text = "$($ctx.MailboxType) - resource account holds $heldFriendly. Booking-only resource mailboxes require no license at all; a Teams Rooms Basic/Pro license is needed only when a Teams Rooms device signs in with this account. Options: remove the license entirely if this is a booking-only resource with no device, or replace it with Teams Rooms Basic/Pro if a Teams Rooms device is in use."
+            # PR S2 (assessment-text plan, Task 2): the both-options clause was one
+            # sentence the dashboards' splitter cannot break, so both routes rendered as a
+            # single oversized bullet. Each route is now its own sentence (PR C2's 140/095
+            # shape); both options stay visible per the both-options rule above.
+            # Text-only -- Savings/Tier/Confidence unchanged.
+            $rec.Text = "$($ctx.MailboxType) - resource account holds $heldFriendly. Booking-only resource mailboxes require no license at all; a Teams Rooms Basic/Pro license is needed only when a Teams Rooms device signs in with this account. Option 1: remove the license entirely if this is a booking-only resource with no device. Option 2: replace it with Teams Rooms Basic/Pro if a Teams Rooms device is in use."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             return $rec
         }

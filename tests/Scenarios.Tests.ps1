@@ -50664,3 +50664,416 @@ Describe 'cubic PR #190 -- 255 Cloud PC block card carries the FU-12 activation 
         $rec.Text | Should -Match ([regex]::Escape(' No desktop Office activations are recorded for this account either.'))
     }
 }
+
+# ============================================================================
+# PR S2 (Task 2 of the assessment-text summarization plan) -- the remaining
+# "Options: ..." run-ons become numbered OPTION SENTENCES.
+#
+# WHY: "Options: X, or Y." is ONE sentence, and the dashboards' splitter only
+# breaks on ([.!?])\s+(?=[A-Z0-9]) -- so the whole options clause renders as a
+# single oversized bullet. The PR C2 reshape (140/095, see
+# tests/Scenarios.Tests.ps1 'Task C2 -- Option 1/Option 2 sentence shape')
+# converts each alternative into its own sentence, which the renderer can then
+# break into one bullet per option.
+#
+# TEXT-ONLY (plan D4): Savings / Tier / Confidence / Tag are pinned unchanged on
+# every branch below. Facts are re-anchored as -Match pins per plan D6.
+# ============================================================================
+Describe 'Task S2 -- Option N: sentence shape on the remaining Options run-ons (010/030/040/155/160)' {
+    BeforeAll {
+        $script:s2s010 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $script:s2s030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        $script:s2s040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:s2s155 = $script:allScenarios | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' }
+        $script:s2s160 = $script:allScenarios | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+
+        # --- Rendered-text mirror ------------------------------------------------
+        # Copied from tests/Helpers.Tests.ps1's 'Task 1 budget' Describe, which in
+        # turn mirrors tools/Measure-AssessmentText.ps1 (the DEFINITION SOURCE for
+        # both the cleanBody transform and the case-SENSITIVE splitter). Case
+        # sensitivity is load-bearing: the renderers' JS regex has no /i, so a
+        # lowercase-initial follow-on GLUES onto the previous bullet (PR #107
+        # class) and must glue here too.
+        $script:s2Rendered = {
+            param([string]$Text)
+            $t = "$Text".Trim()
+            $t = $t -replace "\s*$([char]0x2014)\s*", ', '
+            $t = $t -replace '\s*--\s*', ', '
+            $t = $t -replace ';\s*', ', '
+            $t = $t -replace ',\s*,', ','
+            $t = $t -replace '^,\s*', ''
+            return $t
+        }
+        $script:s2WordCount = {
+            param([string]$Text)
+            return @((& $script:s2Rendered $Text) -split '\s+' | Where-Object { $_ }).Count
+        }
+        $script:s2Sentences = {
+            param([string]$Text)
+            return @((& $script:s2Rendered $Text) -csplit '(?<=[.!?])\s+(?=[A-Z0-9])')
+        }
+        # The renderers' own isCallout (M365-Heatmap.ps1:2869) -- \b-anchored WITH
+        # the colon. The harness exempts callout sentences from the word budget
+        # (they are their own styled block, not a body bullet); mirrored here.
+        $script:s2CalloutLead = '\b(NOTE|SECURITY|CAUTION|IMPORTANT):'
+
+        # --- Fixtures (shapes copied from each branch's existing Describe) -------
+        function script:Get-S2Rec010 {
+            # Shape of the existing ord-9 pin (Scenarios.Tests.ps1 'F-series
+            # INACTIVE_HOLD demotes to Review...'): disabled + held + F-series base.
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsLitigationHold = $true
+            $ctx.SkuList = @('SPE_F1')
+            $ctx.AnnualCost = 96
+            $results = Invoke-Scenarios -Scenarios @($script:s2s010) -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' } | Select-Object -First 1
+        }
+
+        function script:Get-S2Rec030 {
+            param([switch]$Mdo)
+            # Shape of 030 Part B's archive-blocked pin.
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 114.96
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 250
+            $ctx.MailboxSizeMB = 3000
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.ArchiveStatus = 'Active'
+            if ($Mdo) { $ctx.MdoCoverageNonBuiltIn = $true; $ctx.MdoPolicyCoverage = 'AntiPhish:Default' }
+            $results = Invoke-Scenarios -Scenarios @($script:s2s030) -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+        }
+
+        function script:Get-S2Rec040 {
+            param([switch]$Mdo, [switch]$Oversize)
+            # Shape of 040's archive-blocked / oversize pins.
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 279
+            $ctx.AnnualCost = 114.96
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.IsSharedMailbox = $false
+            $ctx.IsAdmin = $false
+            $ctx.EmailSend = 0
+            $ctx.EmailReceive = 1053
+            $ctx.HasAnyActivity = $true
+            if ($Oversize) { $ctx.MailboxSizeMB = 61440 } else { $ctx.MailboxSizeMB = 3934.4; $ctx.ArchiveStatus = 'Active' }
+            if ($Mdo) { $ctx.MdoCoverageNonBuiltIn = $true; $ctx.MdoPolicyCoverage = 'AntiPhish:Default' }
+            $results = Invoke-Scenarios -Scenarios @($script:s2s040) -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+        }
+
+        function script:Get-S2Rec155 {
+            param([switch]$Mail, [switch]$OneDrive, [decimal]$MailboxMB = 500)
+            $ctx = New-BaseUserContext
+            $ctx.IsLicensed = $false
+            $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+            $ctx.MailboxSizeMB = $(if ($Mail) { $MailboxMB } else { $null })
+            $ctx.ODStorageMB = $(if ($OneDrive) { 2000 } else { $null })
+            $results = Invoke-Scenarios -Scenarios @($script:s2s155) -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' } | Select-Object -First 1
+        }
+
+        function script:Get-S2Rec160 {
+            $ctx = New-BaseUserContext
+            $ctx.IsRoomOrEquipment = $true
+            $ctx.MailboxType = 'RoomMailbox'
+            $ctx.SkuList = @('EXCHANGEENTERPRISE')
+            $ctx.MailboxSizeMB = 5000
+            $results = Invoke-Scenarios -Scenarios @($script:s2s160) -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' } | Select-Object -First 1
+        }
+    }
+
+    It 'The rendered mirror follows cleanBody, is case-sensitive at the boundary, and can fail (non-vacuity)' {
+        (& $script:s2WordCount 'alpha -- beta') | Should -Be 2
+        (& $script:s2WordCount 'alpha; beta')   | Should -Be 2
+        (& $script:s2Sentences 'One. two three.').Count | Should -Be 1
+        (& $script:s2Sentences 'One. Two three.').Count | Should -Be 2
+        # The shape this whole task exists to kill: an Options run-on stays ONE sentence.
+        (& $script:s2Sentences 'Head line. Options: do X, or do Y.').Count | Should -Be 2
+        (& $script:s2Sentences 'Head line. Option 1: do X. Option 2: do Y.').Count | Should -Be 3
+        # The renderers' isCallout carries /i, so a Title-Case "Note:" lead is a
+        # callout too (that is what 030/040's existing $mdoRetainNote already is --
+        # pre-existing, unchanged by this task). The colon is what is required.
+        'NOTE: something' | Should -Match $script:s2CalloutLead
+        'Note: something' | Should -Match $script:s2CalloutLead
+        'Nothing to see here' | Should -Not -Match $script:s2CalloutLead
+        # The join detector must be CASE-SENSITIVE: PowerShell's -Match is
+        # case-insensitive, so '[a-z]' would match a capital and the guard would fire
+        # on every well-formed sentence boundary (it did, on the first draft of this
+        # block). -CMatch is the form that actually detects a glued lowercase follow-on.
+        'One. two three.' | Should -CMatch '[.!?]\s+[a-z]'
+        'One. Two three.' | Should -Not -CMatch '[.!?]\s+[a-z]'
+    }
+
+    Context '010-DisabledAccount F-series INACTIVE_HOLD' {
+        It 'Renders Option 1/Option 2 sentences instead of the Options: (a)/(b) run-on' {
+            $rec = Get-S2Rec010
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'F1/F3 do not include Litigation Hold' -Because 'non-vacuity: this fixture must land on the F-series card'
+            $rec.Text | Should -Not -Match 'Options:'
+            $rec.Text | Should -Not -Match '\(a\) upgrade'
+            $rec.Text | Should -Not -Match 'or \(b\) '
+            $rec.Text | Should -Match '\. Option 1: '
+            $rec.Text | Should -Match '\. Option 2: '
+        }
+
+        It 'Keeps every fact the old run-on carried' {
+            $rec = Get-S2Rec010
+            $rec.Text | Should -Match 'Account is disabled and on litigation hold'
+            $rec.Text | Should -Match 'Inactive Mailbox conversion is not available on the current SKU'
+            $rec.Text | Should -Match 'Option 1:.*Enterprise plan \(E3/E5\)'
+            $rec.Text | Should -Match 'Option 1:.*Exchange Online Plan 2'
+            $rec.Text | Should -Match 'Option 2:.*remove the hold'
+            $rec.Text | Should -Match 'Option 2:.*reclaim the F-series license'
+            # The conditional money label is a documented extractAmount exception --
+            # it must stay conditional and must NOT become 'Annual cost:'.
+            $rec.Text | Should -Match 'Annual savings once a reclaim path is established'
+            $rec.Text | Should -Not -Match 'Annual cost:'
+            $rec.Text | Should -Match '96[.,]00'   # culture-aware N2 (the 94[.,]20 idiom)
+        }
+
+        It 'Money/Tier/Confidence pins unchanged (text-only task)' {
+            $rec = Get-S2Rec010
+            $rec.Savings | Should -Be 96
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'Review'
+        }
+
+        It 'Every rendered sentence is within the 40-word budget and nothing glues' {
+            $rec = Get-S2Rec010
+            foreach ($s in (& $script:s2Sentences $rec.Text)) {
+                if ($s -match $script:s2CalloutLead) { continue }
+                (& $script:s2WordCount $s) | Should -BeLessOrEqual 40 -Because "010 F-series sentence '$s' must fit the body budget"
+            }
+            $rec.Text | Should -Not -CMatch '[.!?]\s+[a-z]'
+        }
+
+        It 'The trailing period on the money sentence is load-bearing: the IMPORTANT data-backup note splits into its own callout (S2 verify round)' {
+            # Deviation-1 guard (the verify round found the period unguarded: removing it
+            # passed all the other tests because the plain fixture never reaches the
+            # data-backup note, and the callout exemption skips the merged sentence).
+            # Without the period the money line glues INTO the styled IMPORTANT callout --
+            # a ~51-word merged block -- and disappears from the bullet list. This fixture
+            # reaches the note via ODStorageMB and asserts the boundary both ways; the
+            # discriminator is decimal-culture-proof (it tests the SPLIT, not '\. ').
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsLitigationHold = $true
+            $ctx.SkuList = @('SPE_F1')
+            $ctx.AnnualCost = 96
+            $ctx.ODStorageMB = 2000
+            $results = Invoke-Scenarios -Scenarios @($script:s2s010) -Context $ctx -TenantContext (New-TestTenantContext)
+            $rec = $results | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'IMPORTANT:' -Because 'non-vacuity: this fixture must reach the data-backup note'
+            $sentences = & $script:s2Sentences $rec.Text
+            $money = @($sentences | Where-Object { $_ -cmatch '^Annual savings once a reclaim path' })
+            $money.Count | Should -Be 1 -Because 'the conditional money line must render as its own sentence'
+            $money[0] | Should -Not -Match 'IMPORTANT:' -Because 'without the trailing period the money line glues into the IMPORTANT callout'
+            @($sentences | Where-Object { $_ -cmatch '^IMPORTANT:' }).Count | Should -BeGreaterOrEqual 1 -Because 'the data-backup note must be its own callout sentence'
+        }
+    }
+
+    Context '030-NeverSignedIn blocked SHARED_MBX_CANDIDATE' {
+        It 'Renders Option 1/Option 2 sentences instead of the Options: run-on' {
+            $rec = Get-S2Rec030
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Distribution-shape mailbox' -Because 'non-vacuity: this is the blocked conversion card'
+            $rec.Text | Should -Match 'Conversion to an unlicensed shared mailbox is blocked'
+            $rec.Text | Should -Not -Match 'Options:'
+            $rec.Text | Should -Match '\. Option 1: review whether the retained content is still required'
+            $rec.Text | Should -Match '\. Option 2: convert while retaining'
+        }
+
+        It 'Keeps the blocker, the retained-license fact and the reclaim figure' {
+            $rec = Get-S2Rec030
+            $rec.Text | Should -Match 'archive'
+            $rec.Text | Should -Match 'Plan 1 \+ Archiving'
+            $rec.Text | Should -Match '114[.,]96'
+            $rec.Text | Should -Not -Match 'free under 50 GB'
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Tier | Should -Be 2
+        }
+
+        It 'Keeps the MDO netting prose and the Note suffix on an MDO-scoped mailbox' {
+            $rec = Get-S2Rec030 -Mdo
+            $rec.Text | Should -Not -Match 'Options:'
+            $rec.Text | Should -Match '\. Option 1: '
+            $rec.Text | Should -Match '\. Option 2: '
+            $rec.Text | Should -Match '94[.,]20'
+            $rec.Text | Should -Match 'Defender for O365 P1'
+            $rec.Text | Should -Match 'MDO policy scope'
+            # the trailing Note must still start its own sentence after Option 2
+            $rec.Text | Should -Match '\. Note: the retain-an-Exchange-license path'
+            $rec.Savings | Should -Be 0
+        }
+
+        It 'Nothing glues on either MDO state' {
+            (Get-S2Rec030).Text      | Should -Not -CMatch '[.!?]\s+[a-z]'
+            (Get-S2Rec030 -Mdo).Text | Should -Not -CMatch '[.!?]\s+[a-z]'
+        }
+    }
+
+    Context '040-Dormant blocked SHARED_MBX_CANDIDATE (byte-twin of 030)' {
+        It 'Renders Option 1/Option 2 sentences instead of the Options: run-on' {
+            $rec = Get-S2Rec040
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Distribution-shape mailbox'
+            $rec.Text | Should -Not -Match 'Options:'
+            $rec.Text | Should -Match '\. Option 1: review whether the retained content is still required'
+            $rec.Text | Should -Match '\. Option 2: convert while retaining'
+        }
+
+        It 'Keeps blocker/retained-license/oversize facts and the money pins' {
+            $rec = Get-S2Rec040
+            $rec.Text | Should -Match 'archive'
+            $rec.Text | Should -Match 'Plan 1 \+ Archiving'
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Tier | Should -Be 2
+            $over = Get-S2Rec040 -Oversize
+            $over.Text | Should -Match '50 GB'
+            $over.Text | Should -Match 'Plan 2'
+            $over.Text | Should -Not -Match 'Plan 1 \+ Archiving'
+            $over.Text | Should -Not -Match 'Options:'
+            $over.Text | Should -Match '\. Option 2: convert while retaining'
+        }
+
+        It 'Keeps the MDO netting prose and the Note suffix on an MDO-scoped mailbox' {
+            $rec = Get-S2Rec040 -Mdo
+            $rec.Text | Should -Not -Match 'Options:'
+            $rec.Text | Should -Match '94[.,]20'
+            $rec.Text | Should -Match 'Defender for O365 P1'
+            $rec.Text | Should -Match '\. Note: the retain-an-Exchange-license path'
+            $rec.Savings | Should -Be 0
+        }
+
+        It 'The reshaped clause is byte-identical to 030 (deliberate twins)' {
+            $a = (Get-S2Rec030).Text
+            $b = (Get-S2Rec040).Text
+            $marker = 'Conversion to an unlicensed shared mailbox is blocked'
+            $ia = $a.IndexOf($marker); $ib = $b.IndexOf($marker)
+            $ia | Should -BeGreaterThan -1
+            $ib | Should -BeGreaterThan -1
+            $a.Substring($ia) | Should -BeExactly $b.Substring($ib) -Because '030 and 040 blocked cards are deliberate twins from the blocker clause onward'
+        }
+
+        It 'Nothing glues' {
+            (Get-S2Rec040).Text | Should -Not -CMatch '[.!?]\s+[a-z]'
+            (Get-S2Rec040 -Oversize).Text | Should -Not -CMatch '[.!?]\s+[a-z]'
+        }
+    }
+
+    Context '155-UnlicensedData -- lifecycle run-on split into real sentences' {
+        It 'Mailbox+OneDrive branch renders four numbered-free facts and Option 1/2/3, no Options: run-on' {
+            $rec = Get-S2Rec155 -Mail -OneDrive
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Options:'
+            $rec.Text | Should -Match '\. Option 1: back up the data\.'
+            $rec.Text | Should -Match '\. Option 2: convert to a Shared Mailbox'
+            $rec.Text | Should -Match '\. Option 3: re-license\.'
+            # every must-survive fact
+            $rec.Text | Should -Match 'Mailbox data is permanently deleted 30 days'
+            $rec.Text | Should -Match 'read-only after 60 days'
+            $rec.Text | Should -Match 'archived after 93 days'
+            $rec.Text | Should -Match 'USD 0\.05/GB/month'
+            $rec.Text | Should -Match 'USD 0\.60/GB'
+            $rec.Text | Should -Match 'when unlicensed-account billing is enabled'
+            $rec.Text | Should -Match 'enters deletion unless Microsoft 365 Archive billing is enabled'
+            $rec.Text | Should -Match 'does not cover OneDrive'
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 1
+        }
+
+        It 'Mailbox-only branch keeps its own (shorter) fact set and three options' {
+            $rec = Get-S2Rec155 -Mail
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Options:'
+            $rec.Text | Should -Match '\. Option 1: back up the data\.'
+            $rec.Text | Should -Match '\. Option 2: convert to a Shared Mailbox'
+            $rec.Text | Should -Match '\. Option 3: re-license\.'
+            $rec.Text | Should -Match 'Mailbox data is permanently deleted 30 days'
+            # the OneDrive lifecycle stays OUT of this branch (existing negative pin)
+            $rec.Text | Should -Not -Match 'read-only after 60 days'
+            $rec.Savings | Should -Be 0
+        }
+
+        It 'Mailbox-only over the 50 GB cap keeps the not-viable qualifier inside Option 2' {
+            $rec = Get-S2Rec155 -Mail -MailboxMB 60000
+            $rec.Text | Should -Match 'Option 2: convert to a Shared Mailbox \(not viable at this size'
+            $rec.Text | Should -Match 'capped at 50 GB'
+        }
+
+        It 'OneDrive-only branch renders four options in order and never mentions a Shared Mailbox' {
+            $rec = Get-S2Rec155 -OneDrive
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'Options:'
+            $rec.Text | Should -Match '\. Option 1: transfer or grant another user access to the files\.'
+            $rec.Text | Should -Match '\. Option 2: back up the data\.'
+            $rec.Text | Should -Match '\. Option 3: enable Microsoft 365 Archive billing\.'
+            $rec.Text | Should -Match '\. Option 4: re-license\.'
+            $rec.Text | Should -Not -Match 'Shared Mailbox'
+            $rec.Text | Should -Not -Match 'Mailbox data is permanently deleted 30 days'
+            $rec.Text | Should -Match 'read-only after 60 days'
+            $rec.Text | Should -Match 'USD 0\.05/GB/month'
+            $rec.Text | Should -Match 'USD 0\.60/GB'
+            $rec.Text | Should -Match 'Microsoft 365 Archive billing'
+            $rec.Savings | Should -Be 0
+        }
+
+        It 'Longest branch (mailbox+OneDrive): every rendered body sentence is within the 40-word budget' {
+            # Task 0 measured UNLICENSED_DATA as the run's worst single sentence
+            # (59 rendered words). Callout sentences are exempt exactly as the
+            # harness exempts them -- they are their own styled block.
+            $rec = Get-S2Rec155 -Mail -OneDrive
+            $sentences = & $script:s2Sentences $rec.Text
+            $sentences.Count | Should -BeGreaterThan 5 -Because 'the run-on must have become several real sentences'
+            foreach ($s in $sentences) {
+                if ($s -match $script:s2CalloutLead) { continue }
+                (& $script:s2WordCount $s) | Should -BeLessOrEqual 40 -Because "155 sentence '$s' must fit the body budget"
+            }
+            $rec.Text | Should -Not -CMatch '[.!?]\s+[a-z]'
+        }
+
+        It 'Nothing glues on the other two branches' {
+            (Get-S2Rec155 -Mail).Text     | Should -Not -CMatch '[.!?]\s+[a-z]'
+            (Get-S2Rec155 -OneDrive).Text | Should -Not -CMatch '[.!?]\s+[a-z]'
+        }
+    }
+
+    Context '160-RoomEquipment fallback branch' {
+        It 'Renders Option 1/Option 2 sentences instead of the Options: run-on' {
+            $rec = Get-S2Rec160
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Booking-only resource mailboxes require no license' -Because 'non-vacuity: this is the fallback card'
+            $rec.Text | Should -Not -Match 'Options:'
+            $rec.Text | Should -Match '\. Option 1: remove the license entirely if this is a booking-only resource with no device\.'
+            $rec.Text | Should -Match '\. Option 2: replace it with Teams Rooms Basic/Pro if a Teams Rooms device is in use\.'
+        }
+
+        It 'Keeps the held-SKU name, the Rooms-device rule and the money pins' {
+            $rec = Get-S2Rec160
+            $rec.Text | Should -Match 'Exchange Online \(Plan 2\)'
+            $rec.Text | Should -Match 'Teams Rooms Basic/Pro license is needed only when a Teams Rooms device signs in'
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Tier | Should -Be 2
+        }
+
+        It 'Every rendered body sentence is within budget and nothing glues' {
+            $rec = Get-S2Rec160
+            foreach ($s in (& $script:s2Sentences $rec.Text)) {
+                if ($s -match $script:s2CalloutLead) { continue }
+                (& $script:s2WordCount $s) | Should -BeLessOrEqual 40 -Because "160 sentence '$s' must fit the body budget"
+            }
+            $rec.Text | Should -Not -CMatch '[.!?]\s+[a-z]'
+        }
+    }
+}
