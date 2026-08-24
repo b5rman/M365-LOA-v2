@@ -4334,6 +4334,165 @@ Describe 'Get-AipDependencyFinding' {
     }
 }
 
+Describe 'Task 1 budget -- shared helper notes are one sentence within the word budget' {
+    <#
+    Assessment-text plan (docs/superpowers/plans/2026-08-23-assessment-text-summarization.md),
+    Task 1: each shared helper fragment that renders as its own bullet or callout must be ONE
+    self-contained sentence of at most 40 RENDERED words.
+
+    Why "rendered" and not raw: the dashboards run cleanBody BEFORE splitting, which turns
+    every " -- " separator and every ";" into an attached comma -- so the rendered text is one
+    token lighter per separator than the source string. The mirror below is copied from the
+    measurement harness tools/Measure-AssessmentText.ps1 (its cleanBody / splitter section),
+    which is the DEFINITION SOURCE for both the transform and the case-SENSITIVE splitter.
+    Case sensitivity is load-bearing: the JS regex has no /i, so a lowercase-initial follow-on
+    GLUES onto the previous bullet in the renderer (the PR #107 class) and must glue here too;
+    PowerShell's default -split would split there and under-count the merged sentence.
+
+    Callouts are NOT exempt here (unlike the harness, which exempts them at the measuring
+    stage): a NOTE:/CAUTION: suffix IS the bullet the reader sees, so its length is the budget.
+    #>
+    BeforeAll {
+        # Needed only for the SuiteName fixture below, which is read from the real catalogue
+        # rather than invented, so the worst case tested is a shape production can produce.
+        Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue | Out-Null
+
+        # cleanBody mirror -- see tools/Measure-AssessmentText.ps1. The em-dash arm is kept
+        # for harness parity even though the ASCII-only source rule should make it dead: an
+        # em-dash sneaking into a future helper string would otherwise tokenize as a joiner
+        # and silently UNDERCOUNT instead of failing (code-review LOW, S1).
+        $script:tlRendered = {
+            param([string]$Text)
+            $t = "$Text".Trim()
+            $t = $t -replace "\s*$([char]0x2014)\s*", ', '
+            $t = $t -replace '\s*--\s*', ', '
+            $t = $t -replace ';\s*', ', '
+            $t = $t -replace ',\s*,', ','
+            $t = $t -replace '^,\s*', ''
+            return $t
+        }
+        $script:tlWordCount = {
+            param([string]$Text)
+            return @((& $script:tlRendered $Text) -split '\s+' | Where-Object { $_ }).Count
+        }
+        # The dashboards' boundary in non-interleaving lookbehind form, applied with -csplit.
+        $script:tlSentences = {
+            param([string]$Text)
+            return @((& $script:tlRendered $Text) -csplit '(?<=[.!?])\s+(?=[A-Z0-9])')
+        }
+        # One assertion pair per state: exact sentence count (so future growth trips this
+        # test) and the 40-word budget on EVERY sentence, not just the longest.
+        $script:tlAssert = {
+            param([string]$Label, [string]$Text, [int]$ExpectedSentences)
+            $sentences = & $script:tlSentences $Text
+            $sentences.Count | Should -Be $ExpectedSentences -Because "$Label must render as exactly $ExpectedSentences sentence(s)"
+            foreach ($s in $sentences) {
+                $n = & $script:tlWordCount $s
+                $n | Should -BeLessOrEqual 40 -Because "$Label sentence '$s' renders as $n words (budget 40)"
+            }
+        }
+
+        $script:tlVerified = @{ ExoConnected = $true; ExoDataPopulated = $true }
+        $script:tlComp = {
+            param($count, $loaded = $true, $names = @())
+            @{ ComplianceData = @{ Loaded = $true; SensitivityLabelsLoaded = $loaded; SensitivityLabelCount = $count
+                                   SensitivityLabels = @($names | ForEach-Object { [PSCustomObject]@{ DisplayName = $_ } }) } }
+        }
+        # WORST-CASE suite name, taken from the catalogue rather than invented: 255 passes
+        # Resolve-SkuFriendlyName of the HELD spelling, and this HUB spelling is a member of
+        # Helpers' own $e3Suites trigger list, so it is the longest name this helper can be
+        # handed. With a 3-token name the old string fit the budget; the fixture is what makes
+        # the test discriminating.
+        $script:tlLongSuiteName = Resolve-SkuFriendlyName 'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB'
+    }
+
+    It 'The rendered-word mirror follows cleanBody, is case-sensitive at the boundary, and can fail' {
+        # Non-vacuity guard: a budget test that cannot fail is worthless.
+        (& $script:tlWordCount 'alpha -- beta')  | Should -Be 2   # separator renders as an attached comma
+        (& $script:tlWordCount 'alpha; beta')    | Should -Be 2
+        (& $script:tlSentences 'One. two three.').Count | Should -Be 1   # lowercase follow-on GLUES
+        (& $script:tlSentences 'One. Two three.').Count | Should -Be 2
+        $over = (1..41 | ForEach-Object { 'word' }) -join ' '
+        (& $script:tlWordCount $over) | Should -Be 41
+        { & $script:tlAssert 'synthetic over-budget' $over 1 } | Should -Throw
+        # And the fixture that makes the AIP case discriminating is really the long one.
+        @($script:tlLongSuiteName -split '\s+').Count | Should -BeGreaterOrEqual 8 -Because 'the worst-case E3 friendly name is what pushes the AIP note over budget'
+    }
+
+    It 'Get-MdoDependencyFinding -- all four states are one sentence within budget' {
+        & $script:tlAssert 'MDO unverified' (Get-MdoDependencyFinding -Ctx ([PSCustomObject]@{ MdoCoverageNonBuiltIn = $false; MdoPolicyCoverage = '' }) -Tenant @{ ExoConnected = $false }) 1
+        & $script:tlAssert 'MDO in scope (named policies)' (Get-MdoDependencyFinding -Ctx ([PSCustomObject]@{ MdoCoverageNonBuiltIn = $true; MdoPolicyCoverage = 'SafeLinks-Custom; AntiPhish-Strict' }) -Tenant $script:tlVerified) 1
+        & $script:tlAssert 'MDO in scope (unnameable)' (Get-MdoDependencyFinding -Ctx ([PSCustomObject]@{ MdoCoverageNonBuiltIn = $true; MdoPolicyCoverage = 'BuiltInProtection' }) -Tenant $script:tlVerified) 1
+        # The rewrite: this state used to close with a second sentence about E1's built-in
+        # protection, which the callout/bullet renderers show as a separate run.
+        & $script:tlAssert 'MDO not in scope' (Get-MdoDependencyFinding -Ctx ([PSCustomObject]@{ MdoCoverageNonBuiltIn = $false; MdoPolicyCoverage = 'BuiltInProtection' }) -Tenant $script:tlVerified) 1
+    }
+
+    It 'Get-AipDependencyFinding -- unmeasured and zero-label states are one sentence; the N-label state stays two' {
+        & $script:tlAssert 'AIP unmeasured' (Get-AipDependencyFinding -Tenant (& $script:tlComp 0 $false) -SuiteName 'Microsoft 365 E3') 1
+        & $script:tlAssert 'AIP zero labels (short suite name)' (Get-AipDependencyFinding -Tenant (& $script:tlComp 0) -SuiteName 'Microsoft 365 E3') 1
+        # The discriminating case: a 9-token catalogue friendly name pushed the old wording to
+        # 42 rendered words.
+        & $script:tlAssert 'AIP zero labels (worst-case suite name)' (Get-AipDependencyFinding -Tenant (& $script:tlComp 0) -SuiteName $script:tlLongSuiteName) 1
+        # TWO sentences BY DESIGN and left alone: the label names are load-bearing evidence
+        # (pinned above) and fusing the availability fact with the usage hedge would breach 40.
+        & $script:tlAssert 'AIP N labels' (Get-AipDependencyFinding -Tenant (& $script:tlComp 4 $true @('Public','Internal','Confidential','Highly Confidential')) -SuiteName $script:tlLongSuiteName) 2
+    }
+
+    It 'Get-IntuneDependencyFinding -- all four states are one sentence within budget' {
+        & $script:tlAssert 'Intune inventory unmeasured' (Get-IntuneDependencyFinding -Ctx ([PSCustomObject]@{ ManagedDeviceCount = 0 }) -Tenant @{ ManagedDevicesLoaded = $false }) 1
+        & $script:tlAssert 'Intune devices (plural)' (Get-IntuneDependencyFinding -Ctx ([PSCustomObject]@{ ManagedDeviceCount = 3 }) -Tenant @{ ManagedDevicesLoaded = $true }) 1
+        & $script:tlAssert 'Intune device (singular)' (Get-IntuneDependencyFinding -Ctx ([PSCustomObject]@{ ManagedDeviceCount = 1 }) -Tenant @{ ManagedDevicesLoaded = $true }) 1
+        & $script:tlAssert 'Intune no devices' (Get-IntuneDependencyFinding -Ctx ([PSCustomObject]@{ ManagedDeviceCount = 0 }) -Tenant @{ ManagedDevicesLoaded = $true }) 1
+    }
+
+    It 'Get-HoldDisclosure -- both NOTE suffixes are one self-contained callout within budget' {
+        # The cross-premises archive suffix: two sentences today, so the callout renderer
+        # (which ejects exactly ONE sentence) stranded the second as a plain bullet.
+        $xprem = (Get-HoldDisclosure -Ctx @{ IsLitigationHold = $false; MailboxType = ''; EffectiveSkuSet = @('EXCHANGE_S_STANDARD')
+                                             MailboxLocation = 'OnPremises'; HasCrossPremisesArchive = $true } -Tenant $script:tlVerified).Suffix
+        & $script:tlAssert 'cross-premises archive NOTE' $xprem 1
+        $unver = (Get-HoldDisclosure -Ctx @{ IsLitigationHold = $false; MailboxSizeMB = 500 } -Tenant @{ ExoConnected = $false }).Suffix
+        & $script:tlAssert 'EXO-unverified NOTE' $unver 1
+    }
+
+    It 'Get-HoldDisclosure -- the confirmed-hold CAUTION is one sentence within budget, and the silent states stay silent' {
+        # Its own It so the word-budget failure cannot be masked by the NOTE assertions above.
+        $caution = (Get-HoldDisclosure -Ctx @{ IsLitigationHold = $true } -Tenant $script:tlVerified).Suffix
+        & $script:tlAssert 'confirmed-hold CAUTION' $caution 1
+        (Get-HoldDisclosure -Ctx @{ IsLitigationHold = $false; MailboxType = 'UserMailbox' } -Tenant $script:tlVerified).Suffix | Should -Be ''
+        (Get-HoldDisclosure -Ctx @{ IsLitigationHold = $false; MailboxType = ''; EffectiveSkuSet = @(); MailboxLocation = 'None' } -Tenant $script:tlVerified).Suffix | Should -Be ''
+    }
+
+    It 'Get-HoldDisclosure suffixes keep the boundary with the caller''s preceding sentence (S1 verify round)' {
+        # THE HIGH the S1 verify round caught: cleanBody rewrites " -- " to ", ", so a suffix
+        # led by " -- NOTE:" DESTROYS the sentence boundary with the caller's last sentence --
+        # the finding sentence and the whole suffix merge into ONE oversized callout, and the
+        # isolation-measured budget above cannot see it. A " NOTE:" lead after the caller's own
+        # terminal period splits at the boundary instead (the Get-CopilotCoHeldNote ". NOTE:"
+        # pattern), so the suffix renders as its own bounded callout and the finding sentence
+        # stays a plain bullet. RED against the " -- NOTE:" form: the join renders as
+        # "sentence., NOTE:" -- period followed by a comma, which the splitter never breaks.
+        $lead = 'A sample finding sentence.'
+        foreach ($case in @(
+            @{ Label = 'cross-premises archive NOTE'; Suffix = (Get-HoldDisclosure -Ctx @{ IsLitigationHold = $false; MailboxType = ''; EffectiveSkuSet = @('EXCHANGE_S_STANDARD'); MailboxLocation = 'OnPremises'; HasCrossPremisesArchive = $true } -Tenant $script:tlVerified).Suffix }
+            @{ Label = 'EXO-unverified NOTE';         Suffix = (Get-HoldDisclosure -Ctx @{ IsLitigationHold = $false; MailboxSizeMB = 500 } -Tenant @{ ExoConnected = $false }).Suffix }
+            @{ Label = 'confirmed-hold CAUTION';      Suffix = (Get-HoldDisclosure -Ctx @{ IsLitigationHold = $true } -Tenant $script:tlVerified).Suffix }
+        )) {
+            $sentences = & $script:tlSentences ($lead + $case.Suffix)
+            $sentences.Count | Should -Be 2 -Because "the $($case.Label) must render as its own sentence after the caller's period, not merge into it"
+            $sentences[0] | Should -Be $lead -Because "the caller's finding sentence must stay its own bullet, unswallowed by the $($case.Label)"
+            $sentences[1] | Should -Match '^(NOTE|CAUTION):' -Because "the $($case.Label) must carry its own callout token"
+        }
+    }
+
+    It 'Get-NoCloudMailboxHoldNote and Get-StandaloneEntraP1Note are one sentence within budget' {
+        & $script:tlAssert 'no-cloud-mailbox determination' (Get-NoCloudMailboxHoldNote) 1
+        & $script:tlAssert 'standalone Entra ID P1 disclosure' (Get-StandaloneEntraP1Note -SkuList @('ENTERPRISEPACK','AAD_PREMIUM')) 1
+        Get-StandaloneEntraP1Note -SkuList @('ENTERPRISEPACK') | Should -Be ''
+    }
+}
+
 Describe 'SKU capability data -- verified against the licensing matrix' {
     # Cross-checked D:\M365-LOA-v2\docs\Microsoft-365-Matrix (1).xlsx against
     # M365SkuData.json's planCapabilities: 163 cells across 10 SKUs and 17 capabilities.
