@@ -553,7 +553,11 @@ function Get-MdoDependencyFinding {
         $pol = if ($names.Count -eq 1) { 'policy' } else { 'policies' }
         return " The dependency is confirmed, not assumed: this account is in scope of $($names.Count) Defender for Office 365 $pol ($($names -join ', '))."
     }
-    return " No Safe Links, Safe Attachments or anti-phishing policy was found targeting this account, so no Defender for Office 365 dependency was detected. Office 365 E1 keeps the built-in mailbox protection (anti-spam, anti-malware, spoof protection) that comes with every Exchange Online plan."
+    # ONE sentence (assessment-text plan, Task 1): the built-in-protection half used to be a
+    # second sentence, which the dashboards split into its own bullet away from the finding it
+    # qualifies. Joined with the ASCII " -- " separator, which cleanBody renders as an attached
+    # comma, so both facts stay in the reader's single bullet. 37 rendered words.
+    return " No Safe Links, Safe Attachments or anti-phishing policy was found targeting this account, so no Defender for Office 365 dependency was detected -- Office 365 E1 keeps the built-in mailbox protection (anti-spam, anti-malware, spoof protection) of every Exchange Online plan."
 }
 
 function Get-AipDependencyFinding {
@@ -610,7 +614,13 @@ function Get-AipDependencyFinding {
     $count = 0
     if ($comp.ContainsKey('SensitivityLabelCount')) { [void][int]::TryParse("$($comp.SensitivityLabelCount)", [ref]$count) }
     if ($count -le 0) {
-        return " No sensitivity labels are configured in the tenant, so the Microsoft Purview Information Protection (AIP) entitlement included in $SuiteName is not in use by any account and is not a blocker for this downgrade."
+        # Assessment-text plan, Task 1. $SuiteName is a catalogue friendly name and can run to
+        # nine tokens (the HUB E3 spelling), which pushed the old wording to 42 rendered words
+        # -- over the 40-word bullet budget. Trimmed on the restatements only ("included",
+        # "by any account"); every fact survives, and the product keeps its full "Microsoft
+        # Purview" name so both branches of this helper name it identically. 32 rendered words
+        # with a three-token suite name, 38 with the worst case.
+        return " No sensitivity labels are configured in the tenant, so the Microsoft Purview Information Protection (AIP) entitlement in $SuiteName is not in use and is not a blocker for this downgrade."
     }
     $names = @()
     if ($comp.ContainsKey('SensitivityLabels')) {
@@ -4035,7 +4045,22 @@ function Get-HoldDisclosure {
         # Learn page states one for a cross-premises archive after de-licensing.
         if ($Ctx.HasCrossPremisesArchive) {
             return @{
-                Suffix = " -- NOTE: this account has no Exchange Online mailbox, but an Exchange Online archive is provisioned for it. That archive is licensed and cloud-resident, and its hold state cannot be read from Microsoft 365 -- confirm no hold applies before removing the license."
+                # ONE sentence (assessment-text plan, Task 1). formatRecBody ejects exactly the
+                # token-carrying sentence into the styled callout, so the old second sentence
+                # ("That archive is licensed and cloud-resident, and its hold state ...")
+                # stranded as a plain bullet detached from its own NOTE. The archive's licensed,
+                # cloud-resident status is now an adjective pair on first mention.
+                # LEAD-IN IS " NOTE:" NOT " -- NOTE:" (S1 verify round): cleanBody rewrites
+                # " -- " to ", ", which DESTROYS the sentence boundary with the caller's
+                # preceding sentence, so a " -- NOTE:" suffix merges lead + suffix into one
+                # oversized callout and pulls the finding sentence out of the bullet list.
+                # The callers all end their preceding text with a period, so a plain " NOTE:"
+                # splits at the boundary and this suffix renders as its own bounded callout
+                # (the Get-CopilotCoHeldNote ". NOTE:" pattern). Same for the two below.
+                # KEEP VERBATIM: 'its hold state cannot be read from Microsoft 365' is
+                # RemediationEngine.psm1's $exoUnverifiedMarkers[1] -- the checklist's
+                # "already verified by the audit" swap keys on that exact substring.
+                Suffix = " NOTE: this account has no Exchange Online mailbox, but a licensed, cloud-resident Exchange Online archive is provisioned and its hold state cannot be read from Microsoft 365 -- confirm no hold applies before removing the license."
                 Demote = $true
             }
         }
@@ -4046,13 +4071,19 @@ function Get-HoldDisclosure {
             return @{ Suffix = ""; Demote = $false }
         }
         return @{
-            Suffix = " -- NOTE: Exchange Online mailbox data is not available for this account, so litigation hold status could not be verified -- confirm no hold applies before removing the license."
+            Suffix = " NOTE: Exchange Online mailbox data is not available for this account, so litigation hold status could not be verified -- confirm no hold applies before removing the license."
             Demote = $true
         }
     }
     if ($Ctx.IsLitigationHold) {
         return @{
-            Suffix = " -- CAUTION: this mailbox is on litigation hold, and removing the license starts Microsoft's 30-day grace period toward permanent deletion; the hold requires the license (or an Inactive Mailbox conversion on a qualifying plan) to be preserved -- resolve the hold question before reclaiming."
+            # 39 rendered words, down from 42 (assessment-text plan, Task 1): the semicolon
+            # became a comma-joined clause and "to be preserved" went, since "the hold requires
+            # the license" already says it. Every pinned fact stays -- litigation hold, 30-day
+            # grace period, permanent deletion, the Inactive Mailbox conversion alternative,
+            # and the closing action. " CAUTION:" lead-in for the same boundary reason as the
+            # cross-premises NOTE above.
+            Suffix = " CAUTION: this mailbox is on litigation hold, removing the license starts Microsoft's 30-day grace period toward permanent deletion, and the hold requires the license (or an Inactive Mailbox conversion on a qualifying plan) -- resolve the hold question before reclaiming."
             Demote = $true
         }
     }

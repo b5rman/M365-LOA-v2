@@ -40168,7 +40168,12 @@ Describe 'BF-086 -- 205 Option-A pin (a determined on-premises mailbox still boo
         # Self-review find: the helper's suffix on THIS leg already states an archive is
         # provisioned, so the supplemental sentence must not also say the archive could not
         # be read -- two contradictory claims in one card is the BF-046 class.
-        $rec.Text | Should -Match 'an Exchange Online archive is provisioned'
+        # Re-anchored (assessment-text plan, Task 1): the helper's suffix now reads "a
+        # licensed, cloud-resident Exchange Online archive is provisioned", so the article
+        # moved. The FACT this pin exists for -- the card states an archive IS provisioned --
+        # is unchanged, and the anchor carries the full adjective pair so a weaker future
+        # wording cannot satisfy it by accident.
+        $rec.Text | Should -Match 'licensed, cloud-resident Exchange Online archive is provisioned'
         $rec.Text | Should -Not -Match 'Archive status also could not be verified'
         $rec.Text | Should -Match 'confirm that archive can be released before switching plans'
     }

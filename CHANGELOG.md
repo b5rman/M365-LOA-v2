@@ -1,10 +1,24 @@
 # Changelog
 
-Current: **v0.9.152**
+Current: **v0.9.153**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.153 -- Shorter shared assessment notes, and hold cautions render as their own callout
+
+- Four shared assessment-note fragments are compacted to one sentence each with every fact
+  kept: the "no Defender for Office 365 policy found" determination (now also states in the
+  same sentence that built-in mailbox protection remains on Office 365 E1), the
+  cross-premises-archive hold note, the confirmed-litigation-hold caution, and the
+  "no sensitivity labels configured" determination (which no longer runs over length when
+  the suite carries a long regional edition name).
+- The three shared hold/archive notes now render as their own highlighted NOTE/CAUTION
+  callout on the dashboards instead of merging into the preceding finding sentence -- the
+  finding stays a normal bullet and the caution stands alone. Figures, confidence levels,
+  and assessment logic are unchanged everywhere.
+- **Test coverage**: 5,133 -> 5,141 Pester tests.
 
 ### v0.9.152 -- Internal: assessment-text measurement harness (no assessment changes)
 
