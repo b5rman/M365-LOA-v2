@@ -227,8 +227,9 @@
             # rendered its figure as a buried mid-list bullet with no badge (6 such segments
             # on the 20260824 reference run). The three disclosures now precede it. The
             # figure, its label and its shape are untouched: "Savings: EURa/mo (EURb/yr)."
-            # is extractAmount pattern 1, which is why this card chips and 255's
-            # "Potential annual savings:" (outside all five patterns) still does not.
+            # is extractAmount pattern 1, which is why this card chipped from the start.
+            # (255's "Potential annual savings:" sat outside all five patterns until
+            # v0.9.159 taught both renderers a sixth; it chips now too.)
             $rec.Text = "Has $(Resolve-SkuFriendlyName $stdSku) ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) but $desktopNote.$teamsDesktopNote$bdActNote A downgrade to $(Resolve-SkuFriendlyName $basicSku) ($([char]0x20AC)$($basicPrice.ToString('N2'))/mo) may be worth considering.$securityForkNote$coHeldBasicNote$copilotNote145 Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
             $rec.Savings = $annSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
             # BF-146 producer stamp (batch-B class (b)). This scenario prices the FIRST held

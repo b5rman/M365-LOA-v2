@@ -773,11 +773,18 @@
             # (1) MONEY SENTENCE LAST. The plan's renderer contract is that the money
             #     sentence trails the string; this card used to put it at sentence 9 of 11,
             #     with the Copilot callout and the FU-12 activation note stacked after it.
-            #     $copilotNote255 and $actNote255 now precede it. (The chip itself still does
-            #     not fire, because "Potential annual savings:" matches none of
-            #     extractAmount's five shapes -- a label convention shared by 15 scenarios,
-            #     filed for a single owner decision rather than split in this one file. The
-            #     ordering is the half S4 owns, and it is the prerequisite for either fix.)
+            #     $copilotNote255 and $actNote255 now precede it. (v0.9.159 CLOSED the other
+            #     half the owner had filed here: both renderers now carry a sixth
+            #     extractAmount pattern for "Potential annual savings:", so this trailing
+            #     sentence renders as the euro BADGE. Keep it LAST -- moving any note after
+            #     it silently un-badges the figure again.)
+            #
+            #     Deliberately NO zeroed-arm guard on the label here, unlike 260's twin:
+            #     $netAnnualSave is Max(0, ...) on both cards, but 255's cheapest priced
+            #     delta is 13.91/mo (Office 365 E3 (no Teams) 19.79 -> Office 365 E1 (no
+            #     Teams) 5.88) against at most 8.14/mo of add-back (Entra ID P1 6.41 + MDO P1
+            #     1.73), so the floor is unreachable and a guard would be unfalsifiable code.
+            #     260's IS reachable (6.36 delta vs the same 8.14) and carries one.
             #
             # (2) "Desktop app access and Plan 2 features may not be needed for this user."
             #     DROPPED as a restatement: the headline already says this account uses only

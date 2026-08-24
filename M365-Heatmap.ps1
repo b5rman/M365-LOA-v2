@@ -2737,7 +2737,15 @@ function extractAmount(body) {
     /\.\s*(Annual (?:waste|cost|overlap cost|savings|compliance cost|licensing cost):\s*\u20AC[\d.,]+(?:\/yr)?)\.?$/i,
     /\.\s*(Saves?\s*\u20AC[\d.,]+\/mo\s*\(\u20AC[\d.,]+\/yr\))\.?$/i,
     /\.\s*(Estimated compliance cost:\s*\u20AC[\d.,]+(?:\/yr)?)\.?$/i,
-    /\.\s*((?:Annual |Estimated )?(?:cost|savings):\s*\u20AC[\d.,]+(?:\/yr)?)\.?$/i
+    /\.\s*((?:Annual |Estimated )?(?:cost|savings):\s*\u20AC[\d.,]+(?:\/yr)?)\.?$/i,
+    // v0.9.159: the label 16 sites across 15 right-sizing scenario files share. Patterns 2 and 5 anchor the
+    // capture immediately after a period, where "Potential " sits instead, so it never
+    // chipped and those cards rendered their figure as an ordinary bullet. Added as its
+    // own alternative rather than widened into pattern 2/5 so the exact accepted spelling
+    // stays readable. The conditional-money exception is UNCHANGED: a label with words
+    // between the keyword and the colon ("Potential savings if confirmed:") still cannot
+    // match, which is what keeps a zeroed card's figure unbadged.
+    /\.\s*(Potential annual savings:\s*\u20AC[\d.,]+(?:\/yr)?)\.?$/i
   ];
   for (const rx of patterns) {
     const am = body.match(rx);

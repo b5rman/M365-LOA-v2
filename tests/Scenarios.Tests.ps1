@@ -58,16 +58,20 @@ BeforeAll {
     # is its own styled block rather than a body bullet, so the harness -- and every
     # Describe here -- exempts callout sentences from the word budget.
     $script:atxCalloutLead = '\b(NOTE|SECURITY|CAUTION|IMPORTANT):'
-    # extractAmount, mirrored VERBATIM from M365-Heatmap.ps1:2734-2739: five patterns, in
+    # extractAmount, mirrored VERBATIM from M365-Heatmap.ps1:2735-2749: SIX patterns, in
     # the renderer's order, first match wins, each anchored to the END of the string
     # (only a TRAILING money sentence is lifted into the euro badge). Euro via char code
-    # -- the repo's ASCII-only source rule.
+    # -- the repo's ASCII-only source rule. The sixth (v0.9.159) is the "Potential annual
+    # savings:" label 16 sites across 15 right-sizing scenario files share; a CONDITIONAL label -- words between
+    # the keyword and the colon -- still matches nothing, which is what keeps a Savings=0
+    # card unbadged.
     $script:atxAmountPatterns = @(
         "\.\s*((?:Potential |Estimated )?(?:savings|cost|waste):\s*$([char]0x20AC)[\d.,]+/mo\s*\($([char]0x20AC)[\d.,]+/yr\))\.?$"
         "\.\s*(Annual (?:waste|cost|overlap cost|savings|compliance cost|licensing cost):\s*$([char]0x20AC)[\d.,]+(?:/yr)?)\.?$"
         "\.\s*(Saves?\s*$([char]0x20AC)[\d.,]+/mo\s*\($([char]0x20AC)[\d.,]+/yr\))\.?$"
         "\.\s*(Estimated compliance cost:\s*$([char]0x20AC)[\d.,]+(?:/yr)?)\.?$"
         "\.\s*((?:Annual |Estimated )?(?:cost|savings):\s*$([char]0x20AC)[\d.,]+(?:/yr)?)\.?$"
+        "\.\s*(Potential annual savings:\s*$([char]0x20AC)[\d.,]+(?:/yr)?)\.?$"
     )
     # Chip from ALREADY-RENDERED text: returns the badge text, or $null when the renderer
     # would leave the figure buried in a bullet.
@@ -50921,7 +50925,7 @@ Describe 'Task S2 -- Option N: sentence shape on the remaining Options run-ons (
         (& $script:atxChip "Head line. Potential savings: ${eurNv}5,00/mo (${eurNv}60,00/yr).") |
             Should -Not -BeNullOrEmpty -Because 'a trailing money sentence must chip, or every CHIP assertion in this file is vacuous'
         (& $script:atxChip "Head line. Potential savings if confirmed: ${eurNv}5,00/mo (${eurNv}60,00/yr).") |
-            Should -BeNullOrEmpty -Because 'words between the keyword and the colon put the label outside all five patterns'
+            Should -BeNullOrEmpty -Because 'words between the keyword and the colon put the label outside every pattern (six since v0.9.159)'
         (& $script:atxChip 'Head line. No money here at all.') | Should -BeNullOrEmpty
         # And the raw-text wrapper strips exactly the sentence it chipped.
         $amtNv = & $script:atxAmount "Head line. Annual savings: ${eurNv}60,00."
@@ -51016,7 +51020,7 @@ Describe 'Task S2 -- Option N: sentence shape on the remaining Options run-ons (
                 @($sentences | Where-Object { $_ -cmatch '^IMPORTANT:' }).Count | Should -BeGreaterOrEqual 1 -Because "the $($b.Name) data-backup note must be its own callout sentence"
                 # The trailing period is chip-NEUTRAL, which is why adding it is safe: every
                 # extractAmount pattern requires the colon IMMEDIATELY after the keyword
-                # (M365-Heatmap.ps1:2735-2741) and ends '\.?$', so a conditional label with
+                # (M365-Heatmap.ps1:2735-2749) and ends '\.?$', so a conditional label with
                 # words between 'savings' and ':' never chipped, with or without the period.
                 $rec.Text | Should -Not -Match 'Annual savings:' -Because "the $($b.Name) money label must stay conditional (documented extractAmount exception)"
             }
@@ -51865,24 +51869,23 @@ Describe 'Task S4 -- right-size cards: money last, disclosures compact (080/081/
             $sentences[-1] | Should -Match 'Potential annual savings:'
         }
 
-        It 'MEASURED FINDING (filed, not fixed here): the trailing money sentence still does NOT chip -- the LABEL is outside extractAmount, not the position' {
-            # "Potential annual savings: EUR X." matches none of extractAmount's five
-            # shapes: pattern 1 needs the /mo (/yr) pair, and patterns 2 and 5 anchor the
-            # capture immediately after a period, where "Potential" sits instead. S4 fixes
-            # the POSITION (above); the LABEL is a repo-wide convention shared by 15
-            # scenarios (030/040/081/160/195/210/230/232/240/250/255/256/260/265/275), so
-            # changing it in one file would split the right-size family's labelling.
-            # Filed for an owner decision -- either widen extractAmount's alternation in
-            # BOTH renderer copies or rename the label everywhere. This test is the
-            # executable record: it FAILS the moment either half is done, which is exactly
-            # when it should be revisited.
+        It 'FILED FINDING NOW CLOSED (v0.9.159): the trailing money sentence chips, because the LABEL joined extractAmount' {
+            # S4 fixed the POSITION and filed the LABEL: "Potential annual savings: EUR X."
+            # matched none of the five original shapes (pattern 1 needs the /mo (/yr) pair;
+            # patterns 2 and 5 anchor the capture immediately after a period, where
+            # "Potential" sits instead), so this card's figure rendered as an ordinary
+            # bullet. The owner's call was to teach BOTH renderer copies the label rather
+            # than reword the 14 scenarios that share it, which is what v0.9.159 did.
+            # This It is the executable record of the close: it fails again the moment the
+            # sixth pattern is dropped from the canonical mirror or either renderer.
             $rec = Get-S4Rec255 -Copilot -Activations
             $rendered = & $script:s4Rendered $rec.Text
-            (& $script:s4Chip $rendered) | Should -BeNullOrEmpty
-            # PROOF that the label, not the position, is the blocker: swapping only the
-            # label on the very same trailing sentence makes the renderer chip it.
-            $relabelled = $rendered -replace 'Potential annual savings:', 'Annual savings:'
-            (& $script:s4Chip $relabelled) | Should -Not -BeNullOrEmpty
+            # Trailing period included: [\d.,]+ swallows it, as it does for every sibling
+            # pattern (pinned in the label Describe at the end of this file).
+            (& $script:s4Chip $rendered) | Should -Be "Potential annual savings: $([char]0x20AC)$($rec.Savings.ToString('N2'))."
+            # The position stays load-bearing: the very same sentence one note short of the
+            # end is NOT chipped, which is why the S4 ordering fix had to come first.
+            (& $script:s4Chip ($rendered + ' Verify the entitlement before acting.')) | Should -BeNullOrEmpty
         }
 
         It 'CUT: the "Desktop app access and Plan 2 features" restatement is gone' {
@@ -51896,15 +51899,15 @@ Describe 'Task S4 -- right-size cards: money last, disclosures compact (080/081/
             #   1 headline + 1 activity evidence + 1 target-capability action  = 3 compactable
             #   1 no-cloud-mailbox determination (D9: one sentence BY CONTRACT)
             #   1 FU-12 activation note (byte-identical twin of 190, drift-guarded)
-            #   1 money bullet -- which would be a BADGE, not a bullet, if the label were in
-            #     extractAmount's alternation (see the MEASURED FINDING test above); chipping
-            #     it takes the rendered segment to 8
+            #   1 money BADGE -- not a bullet since v0.9.159 taught extractAmount the label
+            #     (see the closed-finding test above), which is why the measured segment now
+            #     renders 8 sentences rather than 9
             #   2 callouts (255's own MDO capability note + the shared Copilot note)
             # Only the first three are this task's to compact, and they are already at the
             # five-slot anatomy's shape.
             $m = & $script:s4Measure (Get-S4Rec255 -Copilot -Activations).Text
-            $m.Sentences | Should -BeLessOrEqual 9 -Because 'measured 11 before this change'
-            $m.BodySentences | Should -BeLessOrEqual 7 -Because 'six body sentences plus the un-chipped money bullet'
+            $m.Sentences | Should -BeLessOrEqual 9 -Because 'measured 11 before this change, 8 since the money sentence became a badge'
+            $m.BodySentences | Should -BeLessOrEqual 7 -Because 'six body sentences, the money bullet now chipped out'
             $m.MaxBodyWords | Should -BeLessOrEqual 40 -Because "longest: $($m.Longest)"
         }
 
@@ -53158,7 +53161,8 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
         # plan's conditional-money exception exists to prevent. The label is therefore
         # decided AFTER every zeroing path (080:1049): booked -> "Potential savings:"
         # (chips via pattern 1), zeroed -> "Potential savings if confirmed:" (words
-        # between the keyword and the colon put it outside all five patterns, so the
+        # between the keyword and the colon put it outside every pattern -- six since
+        # v0.9.159, which added the plain "Potential annual savings:" label -- so the
         # figure stays visible in prose, unbadged).
         It 'CHIP: the booked web/mobile-only card renders its figure as a badge' {
             $rec = Get-S6Rec080
@@ -53515,6 +53519,255 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
             $bodyBullet = @((& $script:atxSentences $rec.Text) | Where-Object { $_ -match 'Power Platform usage is invisible' })[0]
             $bodyBullet | Should -Not -BeNullOrEmpty
             $bodyBullet | Should -Not -Match $script:atxCalloutLead -Because 'the F1 rights sentence is deliberately DEMOTED body content, not a callout'
+        }
+    }
+}
+
+# ============================================================
+# The "Potential annual savings" euro badge (v0.9.159)
+#
+# extractAmount lifts a TRAILING money sentence out of the body and renders it as
+# the euro badge. Its alternation never covered "Potential annual savings:" -- the
+# label shared by 16 sites across 15 right-sizing scenario files -- so those figures rendered as an ordinary
+# bullet while the sibling labels ("Savings: EURa/mo (EURb/yr)", "Annual savings:")
+# chipped. PR S4 filed it at 255:766-780 after fixing the ORDERING half; the owner's
+# call was to teach the renderers the label rather than reword 15 files.
+#
+# The conditional-money exception is what makes that safe: a label with words between
+# the keyword and the colon ("Potential savings if confirmed:", "Annual savings once
+# a reclaim path is established:") still cannot chip, which is how a zeroed card keeps
+# its figure visible in prose without a badge beside a EUR 0 booking (the S6 blocker
+# class -- 080's prior art in Context H above).
+# ============================================================
+Describe 'Assessment text -- the "Potential annual savings" label renders as a euro badge' {
+    BeforeAll {
+        # Aliases onto the file-level canonical mirror -- see its block comment for why
+        # nothing in this file re-implements the renderer pipeline.
+        $script:pasChip     = $script:atxChip
+        $script:pasAmount   = $script:atxAmount
+        $script:pasRendered = $script:atxRendered
+        $script:pasEur      = [char]0x20AC
+        $script:pasTenant   = New-TestTenantContext
+        $script:pasRepo     = Split-Path -Parent $PSScriptRoot
+
+        # 030 and 040 share one SHARED_MBX_CANDIDATE conversion card (same tag, same text
+        # skeleton, mutually exclusive populations), so one builder covers both: a
+        # distribution-shape mailbox over both conversion thresholds. ODStorageMB stays 0
+        # and the default tenant carries TeamsDeviceData, so neither trailing note renders
+        # and the money sentence TRAILS the string -- the only position extractAmount
+        # reaches. Shapes copied from the two long-standing fixtures above (030 Part B and
+        # the 040 group-receive test).
+        function script:New-PasConversionCtx {
+            param([ValidateSet('030', '040')][string]$File, [decimal]$AnnualCost)
+            $ctx = New-BaseUserContext
+            $ctx.AnnualCost  = $AnnualCost
+            $ctx.MonthlyCost = [math]::Round($AnnualCost / 12, 2)
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.IsAdmin = $false
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 250
+            $ctx.MailboxSizeMB = 3000
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            if ($File -eq '030') {
+                $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+                $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            } else {
+                $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 279
+                $ctx.HasAnyActivity = $true
+                $ctx.MdoCoverageNonBuiltIn = $false
+            }
+            return $ctx
+        }
+        $script:pasS030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        $script:pasS040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+    }
+
+    Context 'The pattern itself' {
+        It 'chips a TRAILING "Potential annual savings:" sentence, and the badge is the label plus the figure' {
+            # The badge keeps the sentence-ending period: [\d.,]+ swallows it before the
+            # trailing \.?$ can, exactly as it already does for "Annual savings: EUR X."
+            # under pattern 5. Pinned as-is rather than "fixed" -- the new alternative must
+            # behave like its five siblings, and the stripped BODY is what matters downstream.
+            $a = & $script:pasAmount "Holds a licence. Potential annual savings: $($script:pasEur)120.00."
+            $a.Chip | Should -Be "Potential annual savings: $($script:pasEur)120.00."
+            $a.Body | Should -Be 'Holds a licence.'
+        }
+
+        It 'chips the "/yr" spelling too -- 195 renders the figure with the suffix' {
+            (& $script:pasChip "Holds a licence. Potential annual savings: $($script:pasEur)62.16/yr.") |
+                Should -Be "Potential annual savings: $($script:pasEur)62.16/yr"
+        }
+
+        It 'chips an unpunctuated closing line -- 160/230/240/256/260 end the string on the figure' {
+            (& $script:pasChip "Holds a licence. Potential annual savings: $($script:pasEur)31.20") |
+                Should -Be "Potential annual savings: $($script:pasEur)31.20"
+        }
+
+        It 'does NOT chip the conditional labels -- words between the keyword and the colon (080 / 010 prior art)' {
+            (& $script:pasChip "Holds a licence. Potential savings if confirmed: $($script:pasEur)120.00.") |
+                Should -BeNullOrEmpty -Because 'the conditional-money exception is what keeps a EUR 0 card unbadged'
+            (& $script:pasChip "Holds a licence. Annual savings once a reclaim path is established: $($script:pasEur)96.00.") |
+                Should -BeNullOrEmpty -Because '010 INACTIVE_HOLD depends on this exception'
+        }
+
+        It 'does NOT chip a MID-STRING label -- every pattern is anchored to the end of the string' {
+            # 195's FRANKENSTEIN_BUNDLE card carries the label mid-string (its Teams note and
+            # the 300-seat note follow), so it stays an ordinary bullet -- and no zero fork
+            # can badge itself by accident.
+            (& $script:pasChip "Holds a licence. Potential annual savings: $($script:pasEur)120.00. Verify the entitlement before acting.") |
+                Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'Lockstep -- every copy of extractAmount carries the new alternative' {
+        It 'this file''s canonical mirror holds six patterns, one of them the new label' {
+            @($script:atxAmountPatterns).Count | Should -Be 6 -Because 'the five original shapes plus the "Potential annual savings" alternative'
+            @($script:atxAmountPatterns | Where-Object { $_ -match 'Potential annual savings' }).Count | Should -Be 1
+        }
+
+        It '<File> ships the same alternative (KEEP-IN-SYNC drift guard)' -ForEach @(
+            # The two renderers escape the euro as \u20AC (JS); the PowerShell tool
+            # interpolates $eur. Both spellings are ASCII in source -- the repo's own rule --
+            # so the needles below are literal source text, not rendered output.
+            @{ File = 'M365-Heatmap.ps1';                 Needle = '(Potential annual savings:\s*\u20AC[\d.,]+(?:\/yr)?)' }
+            @{ File = 'M365-RemediationPlan.ps1';         Needle = '(Potential annual savings:\s*\u20AC[\d.,]+(?:\/yr)?)' }
+            @{ File = 'tools\Measure-AssessmentText.ps1'; Needle = '(Potential annual savings:\s*$eur[\d.,]+(?:/yr)?)' }
+        ) {
+            $src = Get-Content -LiteralPath (Join-Path $script:pasRepo $File) -Raw
+            # -match on the boolean rather than Should -Match on the file: a failed
+            # Should -Match prints the WHOLE source file into the run log.
+            ($src -match [regex]::Escape($Needle)) | Should -BeTrue -Because "$File is a documented KEEP-IN-SYNC copy of extractAmount"
+        }
+    }
+
+    Context 'Booked cards now carry the badge' {
+        It '<Tag> renders its booked figure as the euro badge' -ForEach @(
+            @{ Tag = 'DEFENDER_OVERLAP'; Skus = @('SPE_E5', 'ATP_ENTERPRISE') }
+            @{ Tag = 'PBI_PRO_WASTE';    Skus = @('SPE_E5', 'POWER_BI_PRO') }
+            @{ Tag = 'F3_TO_F1';         Skus = @('DESKLESSPACK') }
+        ) {
+            $s = $script:allScenarios | Where-Object { $_.Tag -eq $Tag }
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $Skus
+            $ctx.EmailTotal = 0; $ctx.ODTotal = 0
+            $rec = @(Invoke-Scenarios -Scenarios @($s) -Context $ctx -TenantContext $script:pasTenant |
+                Where-Object { $_.Tag -eq $Tag })[0]
+            $rec | Should -Not -BeNullOrEmpty -Because "non-vacuity: the $Tag fixture must produce a card"
+            $rec.Savings | Should -BeGreaterThan 0 -Because 'only a booked card may carry a badge'
+            $m = & $script:pasAmount $rec.Text
+            $m.Chip | Should -Not -BeNullOrEmpty -Because "$Tag books money, so its figure must render as a badge"
+            $m.Chip | Should -Match 'Potential annual savings:'
+            # The badge carries the figure the card actually books (culture-aware N2).
+            $m.Chip | Should -Match ([regex]::Escape($rec.Savings.ToString('N2')))
+            $m.Body | Should -Not -Match 'Potential annual savings:' -Because 'the chipped sentence leaves the bullet list'
+        }
+    }
+
+    Context 'Zeroed arms never render a euro badge' {
+        It '260 BIZ_PREMIUM_WASTE: a netting that consumes the whole delta drops the money sentence' {
+            # SPB 19.10 -> Business Standard 12.74 = 6.36/mo against Entra ID P1 6.41 + MDO P1
+            # 1.73 of add-back: the floor at 0 is REACHABLE on the shipped price list, which is
+            # why this arm carries the guard. 255's identical Max(0,...) shape cannot reach it
+            # (cheapest priced E3->E1 delta 13.91 vs 8.14 of add-back), so it deliberately has
+            # no guard rather than an unfalsifiable one.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPB')
+            $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
+            $ctx.CaPolicies = 'CA: Require MFA (all users)'; $ctx.MdoCoverageNonBuiltIn = $true
+            $null = Set-CtxEffectiveFromRows -Ctx $ctx
+            $tenant = New-TestTenantContext
+            $tenant.ManagedDevicesLoaded = $true
+            $rec = @(Invoke-Scenarios -Scenarios @($script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }) `
+                -Context $ctx -TenantContext $tenant |
+                Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -notmatch 'Defender Suite' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 0 -Because 'non-vacuity: this fixture must reach the floored-at-zero arm'
+            $rec.Text | Should -Not -Match 'Potential annual savings:'
+            (& $script:pasChip (& $script:pasRendered $rec.Text)) | Should -BeNullOrEmpty `
+                -Because 'a EUR 0 booking must never render a euro badge'
+            $rec.Text | Should -Match 'That netting leaves no annual saving to book' -Because 'the reader still learns why the figure is gone'
+            $rec.Text | Should -Match 'netted out' -Because 'the zero sentence answers the netting note that points at the figure -- it must not dangle'
+        }
+
+        It '256 EXO-unverified arm: the NOTE append is the badge preventer -- pinned (verify-round LOW)' {
+            # 256:896 ends with the labeled figure UNPUNCTUATED, then the EXO-unverified path
+            # appends its NOTE (so the label is no longer trailing) and zeroes Savings. The
+            # zeroed-arm invariant holds because the appended NOTE keeps the label
+            # non-trailing: DROPPING the note would give the EUR figure a badge on a card
+            # that books nothing. (Zeroing BEFORE appending would instead select the
+            # figure-free else-NOTE at 256:1005 -- no badge, degraded wording, which 256's
+            # own in-file mutation pin catches.) Pre-existing shape (untouched by this
+            # branch); this pin makes the note append load-bearing on purpose.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.HasExchangeEntitlement = $true
+            $ctx.EmailTotal = 900; $ctx.EmailSend = 450; $ctx.EmailReceive = 450
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0; $ctx.TeamsPlatStr = ''
+            $ctx.UsesOutlookDesktop = $true
+            $ctx.MailboxSizeMB = 9000
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $t = New-TestTenantContext
+            $t.ExoConnected = $false
+            $rec = @(Invoke-Scenarios -Scenarios @($script:allScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }) `
+                -Context $ctx -TenantContext $t | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })[0]
+            $rec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the fixture must reach the EXO-unverified arm'
+            $rec.Text | Should -Match 'could not be verified' -Because 'non-vacuity: this must be the unverified-hedge card'
+            $rec.Savings | Should -Be 0
+            (& $script:pasChip (& $script:pasRendered $rec.Text)) | Should -BeNullOrEmpty `
+                -Because 'the appended NOTE keeps the labeled figure non-trailing; if the order ever flips, this is the test that catches the badge'
+        }
+
+        It '260 control: the same card KEEPS the label, the booking and the badge when it books money' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPB')
+            $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
+            $tenant = New-TestTenantContext
+            $tenant.ManagedDevicesLoaded = $true
+            $rec = @(Invoke-Scenarios -Scenarios @($script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }) `
+                -Context $ctx -TenantContext $tenant |
+                Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -notmatch 'Defender Suite' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -BeGreaterThan 0
+            $rec.Text | Should -Match 'Potential annual savings:'
+            $rec.Text | Should -Not -Match 'That netting leaves no annual saving'
+            (& $script:pasAmount $rec.Text).Chip | Should -Not -BeNullOrEmpty
+        }
+
+        It '<File> SHARED_MBX_CANDIDATE: an account with no priced licence states no savings figure' -ForEach @(
+            @{ File = '030' }
+            @{ File = '040' }
+        ) {
+            # ctx.AnnualCost sums only the licences that HAVE a price row, so a stack whose
+            # every spelling is missing from M365SkuPricing.csv books 0 -- and this card used
+            # to print "Potential annual savings: EUR 0.00" beside that zero. Both files
+            # already branch on the same AnnualCost -gt 0 fact a few lines up (030:453,
+            # 040:631) for their blocked twin's wording.
+            $ctx = New-PasConversionCtx -File $File -AnnualCost 0
+            $s = if ($File -eq '030') { $script:pasS030 } else { $script:pasS040 }
+            $rec = @(Invoke-Scenarios -Scenarios @($s) -Context $ctx -TenantContext $script:pasTenant |
+                Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' })[0]
+            $rec | Should -Not -BeNullOrEmpty -Because "non-vacuity: the $File fixture must produce the conversion card"
+            $rec.Text | Should -Match 'Distribution-shape mailbox'
+            $rec.Savings | Should -Be 0
+            $rec.Text | Should -Not -Match 'Potential annual savings:'
+            $rec.Text | Should -Not -Match "$($script:pasEur)0[.,]00" -Because 'no fabricated zero figure anywhere on the card'
+            (& $script:pasChip (& $script:pasRendered $rec.Text)) | Should -BeNullOrEmpty
+        }
+
+        It '<File> control: the priced account keeps the label, books it, and chips it' -ForEach @(
+            @{ File = '030' }
+            @{ File = '040' }
+        ) {
+            $ctx = New-PasConversionCtx -File $File -AnnualCost 120
+            $s = if ($File -eq '030') { $script:pasS030 } else { $script:pasS040 }
+            $rec = @(Invoke-Scenarios -Scenarios @($s) -Context $ctx -TenantContext $script:pasTenant |
+                Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings | Should -Be 120
+            $rec.Text | Should -Match 'Potential annual savings:'
+            $m = & $script:pasAmount $rec.Text
+            $m.Chip | Should -Not -BeNullOrEmpty
+            $m.Chip | Should -Match ([regex]::Escape((120).ToString('N2')))
         }
     }
 }

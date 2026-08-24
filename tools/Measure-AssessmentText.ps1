@@ -59,10 +59,13 @@ $splitter = '(?<=[.!?])\s+(?=[A-Z0-9])'
 # a keyword-only lead like "Important guidance" is NOT a callout and must count toward
 # the word budget; the /i means plain -match (case-insensitive) is the faithful mirror.
 $calloutLead = '\b(NOTE|SECURITY|CAUTION|IMPORTANT):'
-# The renderers' extractAmount (M365-Heatmap.ps1:2731-2750), mirrored verbatim: a trailing
+# The renderers' extractAmount (M365-Heatmap.ps1:2731-2758), mirrored verbatim: a trailing
 # money sentence is STRIPPED into a chip before formatRecBody ever sees the text, so
 # counting it as a rendered bullet over-counts (cubic PR #193 round 2). Same order, first
 # match wins, case-insensitive like the /i; euro via char code (ASCII-only source rule).
+# SIX patterns since v0.9.159 -- the sixth is the "Potential annual savings:" label 14
+# right-sizing scenarios share. Conditional labels (words between the keyword and the
+# colon) still match nothing, by design.
 $eur = [char]0x20AC
 $amountPatterns = @(
     "\.\s*((?:Potential |Estimated )?(?:savings|cost|waste):\s*$eur[\d.,]+/mo\s*\($eur[\d.,]+/yr\))\.?$"
@@ -70,6 +73,7 @@ $amountPatterns = @(
     "\.\s*(Saves?\s*$eur[\d.,]+/mo\s*\($eur[\d.,]+/yr\))\.?$"
     "\.\s*(Estimated compliance cost:\s*$eur[\d.,]+(?:/yr)?)\.?$"
     "\.\s*((?:Annual |Estimated )?(?:cost|savings):\s*$eur[\d.,]+(?:/yr)?)\.?$"
+    "\.\s*(Potential annual savings:\s*$eur[\d.,]+(?:/yr)?)\.?$"
 )
 
 function Get-TokenCount {

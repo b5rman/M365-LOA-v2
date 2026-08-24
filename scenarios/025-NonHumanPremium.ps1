@@ -173,10 +173,11 @@
         # money sentence into the euro badge, and this card emitted its figure in the MIDDLE
         # with the whole-account disclosure, the SHARED_MAILBOX_RETAIN pair and the
         # unverified-hold note stacked after it. $moneyLine025 is now appended after every
-        # note. (The label itself is untouched: "Potential savings: EUR<n>/yr" matches none of
-        # extractAmount's five shapes, a convention shared by ~15 scenarios and filed as a
-        # single owner decision at 255:766-773 rather than split in one more file. Ordering is
-        # the half this PR owns, and it is the prerequisite for either fix.)
+        # note. (The label itself is untouched, and STILL does not chip: v0.9.159 taught the
+        # renderers "Potential annual savings:", the label 16 sites across 15 right-sizing scenario files share -- this
+        # card's "Potential savings: EUR<n>/yr" is a different spelling and matches no pattern,
+        # since pattern 1 needs the EUR<a>/mo (EUR<b>/yr) pair. Ordering was the half PR S6
+        # owned; whether this label should join the sixth pattern is a separate call.)
         $moneyLine025 = ""
         $rec = [Recommendation]::new()
         if ($exo2Price -le 0) {
