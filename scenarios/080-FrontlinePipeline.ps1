@@ -651,7 +651,15 @@
                 # (DESKLESSPACK, which bundles none of the three). The second "F3" mention
                 # (in "avoids F3's 2 GB storage caps") stays bare -- the full name is now
                 # established earlier in this same card.
-                $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User also has a $cpcEditionLabel080 license ($cpcSkuName) -- $f3FriendlyName technically meets Windows 365's licensing prerequisites (Windows Enterprise, Intune, and Entra ID P1 are included), but $e3TargetName avoids F3's 2 GB storage caps and frontline-eligibility terms that a Cloud PC user would likely exceed. $e3TargetName ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) may be a better fit. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $e3Price, 2).ToString('N2'))/mo ($([char]0x20AC)$($e3Save.ToString('N2'))/yr)."
+                # PR S4 (assessment-text plan, Task 4): the middle sentence was 56 rendered
+                # words -- the Cloud PC licence, the F3 prerequisite claim and the E3
+                # comparison all in one bullet. Split at the licence, and the parenthetical
+                # re-listing "Windows Enterprise, Intune, and Entra ID P1" dropped: the same
+                # sentence already says F3 "technically meets Windows 365's licensing
+                # prerequisites", and naming them a second time adds nothing the reader acts
+                # on. The prerequisite CLAIM, the Cloud PC licence name, the F3-vs-E3 trade
+                # and the money sentence are all unchanged.
+                $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. User also has a $cpcEditionLabel080 license ($cpcSkuName). $f3FriendlyName technically meets Windows 365's licensing prerequisites, but $e3TargetName avoids F3's 2 GB storage caps and frontline-eligibility terms that a Cloud PC user would likely exceed. $e3TargetName ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) may be a better fit. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $e3Price, 2).ToString('N2'))/mo ($([char]0x20AC)$($e3Save.ToString('N2'))/yr)."
                 $rec.Savings = $e3Save; $rec.Confidence = 'Medium'; $rec.Tier = 2
                 if (-not ($exoDataVerified080 -or $holdAnswered080)) {
                     $rec.Text += " Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading."

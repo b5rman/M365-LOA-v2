@@ -36,8 +36,14 @@
         # alternatives, not read as if the tool disagrees with itself. Appended only to the
         # REAL (priced) downgrade branch below, not the BIZ_BASIC_REVIEW price-guard/data-
         # missing branches, which carry no savings figure to be an alternative TO.
+        #
+        # PR S4 (assessment-text plan, Task 4): TWO sentences -> ONE, 36 rendered words.
+        # Every fact the pair carried survives -- both route labels (pinned), the fact that
+        # the downgrade does not close the protection gap, and that the Business Premium
+        # upgrade path supersedes it. Dropped: "they are alternatives", which the two route
+        # labels plus "does not close that gap" already say.
         $securityForkNote = if ($priorResults.ContainsKey('SECURITY_GAP')) {
-            " This downgrade is the cost-reduction route; a separate assessment on this user covers a protection gap (the compliance route) -- they are alternatives, and the downgrade does not resolve that gap. If the Business Premium upgrade path is chosen instead, this downgrade does not apply."
+            " This downgrade is the cost-reduction route; a separate protection-gap assessment on this user is the compliance route -- the downgrade does not close that gap, and does not apply if the Business Premium upgrade is chosen instead."
         } else { "" }
 
         $businessStandardSkus = $tenant.SkuData.BusinessStandardSkus
@@ -90,9 +96,20 @@
             # a bigger co-held suite (e.g. SPB), in which case the Basic seat itself may be
             # the one to remove -- stay neutral about retention and point at the covering
             # finding instead of assuming a Standard/Basic-only overlap.
+            # PR S4 (assessment-text plan, Task 4): the CLAIMED variant was two sentences
+            # (the first 45 rendered words, the run's longest); it is now ONE sentence that
+            # keeps the retention-NEUTRALITY clause the cubic-r2 comment above mandates --
+            # the S4 verify round caught its first draft dropping "may need removal rather
+            # than retention" as a supposed restatement while the money sentence below
+            # argues the retention case, tilting the card. 35 rendered words (38 at the
+            # longest no-Teams Basic name). The unclaimed variant is unchanged in substance
+            # and keeps its own "not acquiring a new Basic seat" wording, which is also what
+            # the unpriced BIZ_BASIC_REVIEW branch renders -- that branch consumes
+            # $bdCoHeldCore ALONE, so the practical action has to live here rather than only
+            # in the money sentence.
             $bdCoHeldCore = if ($bdHeldBasic) {
                 if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $bdHeldBasic) {
-                    " A $(Resolve-SkuFriendlyName $bdHeldBasic) seat is already assigned to this user and is separately flagged as redundant by the duplicate-license assessment -- review that finding's covering license before choosing this route, as it may indicate the Basic seat should also be removed rather than retained. If the existing Basic seat is retained, the practical action is removing the Standard seat rather than acquiring another Basic seat."
+                    " A $(Resolve-SkuFriendlyName $bdHeldBasic) seat is already assigned but flagged as redundant by the duplicate-license assessment -- review that finding's covering license before choosing this route; the Basic seat may need removal rather than retention."
                 } else {
                     " A $(Resolve-SkuFriendlyName $bdHeldBasic) seat is already assigned to this user -- if this downgrade route is chosen, the practical action is removing the Standard seat, not acquiring a new Basic seat."
                 }
@@ -161,7 +178,12 @@
             # Whole-branch review fix: Savings books the conservative delta; the full
             # Standard cost is disclosed in prose (both-options pattern, 095/150).
             $bdStdAnnual = [math]::Round($stdPrice * 12, 2)
-            $coHeldBasicNote = if ($bdCoHeldCore) { "$bdCoHeldCore The savings figure above is the conservative Standard-to-Basic delta; removing the Standard seat outright while keeping the already-assigned Basic seat would free the full Standard cost ($([char]0x20AC)$($bdStdAnnual.ToString('N2'))/yr)." } else { "" }
+            # PR S4: "The savings figure above" no longer points anywhere -- the money
+            # sentence now trails the disclosures so extractAmount can chip it, which puts
+            # this note BEFORE the figure rather than after it. Reworded to name the booked
+            # figure instead of its position; both euro facts (the conservative delta and the
+            # full Standard cost) survive, in 26 rendered words.
+            $coHeldBasicNote = if ($bdCoHeldCore) { "$bdCoHeldCore The booked figure is the conservative Standard-to-Basic delta; removing the Standard seat outright while keeping the assigned Basic seat would free the full Standard cost ($([char]0x20AC)$($bdStdAnnual.ToString('N2'))/yr)." } else { "" }
 
             # Activity volume context
             $bdActParts = [System.Collections.Generic.List[string]]::new()
@@ -198,7 +220,16 @@
             $copilotNote145 = Get-CopilotCoHeldNote -SkuList $ctx.SkuList -TargetSku $basicSku -TargetName (Resolve-SkuFriendlyName $basicSku) -TargetKeepsTeams $bdTargetKeepsTeams -SkuData $tenant.SkuData
 
             $rec = [Recommendation]::new()
-            $rec.Text = "Has $(Resolve-SkuFriendlyName $stdSku) ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) but $desktopNote.$teamsDesktopNote$bdActNote A downgrade to $(Resolve-SkuFriendlyName $basicSku) ($([char]0x20AC)$($basicPrice.ToString('N2'))/mo) may be worth considering. Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr).$securityForkNote$coHeldBasicNote$copilotNote145"
+            # PR S4 (assessment-text plan, Task 4) -- MONEY SENTENCE LAST. extractAmount
+            # (M365-Heatmap.ps1:2731-2750) only lifts a TRAILING money sentence into the euro
+            # badge, and this card used to emit "Savings: ..." in the MIDDLE with up to three
+            # cross-route disclosures stacked after it -- so every disclosure-stacked card
+            # rendered its figure as a buried mid-list bullet with no badge (6 such segments
+            # on the 20260824 reference run). The three disclosures now precede it. The
+            # figure, its label and its shape are untouched: "Savings: EURa/mo (EURb/yr)."
+            # is extractAmount pattern 1, which is why this card chips and 255's
+            # "Potential annual savings:" (outside all five patterns) still does not.
+            $rec.Text = "Has $(Resolve-SkuFriendlyName $stdSku) ($([char]0x20AC)$($stdPrice.ToString('N2'))/mo) but $desktopNote.$teamsDesktopNote$bdActNote A downgrade to $(Resolve-SkuFriendlyName $basicSku) ($([char]0x20AC)$($basicPrice.ToString('N2'))/mo) may be worth considering.$securityForkNote$coHeldBasicNote$copilotNote145 Savings: $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr)."
             $rec.Savings = $annSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
             # BF-146 producer stamp (batch-B class (b)). This scenario prices the FIRST held
             # Business Standard spelling ($stdSku, :56) and no other, so a later consumer

@@ -740,6 +740,10 @@
         $copilotNote255 = Get-CopilotCoHeldNote -SkuList $ctx.SkuList -TargetSku $e1Sku -TargetName $e1Name -TargetKeepsTeams $e1KeepsTeams -SkuData $tenant.SkuData
 
         $rec = [Recommendation]::new()
+        # PR S4: the booked branch below interpolates $actNote255 itself, ahead of its
+        # trailing money sentence; the two hedged branches have no trailing money sentence
+        # and keep the shared append at the bottom of this block. One note, never two.
+        $bookedPath255 = $false
         # BF-037: a genuinely unmeasured mailbox size ($mailboxSizeUnknown -- excludes the
         # determined-no-mailbox state by its own definition, see above) must not book the
         # full delta just because EXO itself was verified -- the 50 GB E1 quota question is
@@ -757,7 +761,27 @@
             } else {
                 "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote, and no archive is in use."
             }
-            $rec.Text = "$lead$e1ActNote $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost. Desktop app access and Plan 2 features may not be needed for this user.$complianceNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2')).$copilotNote255"
+            # PR S4 (assessment-text plan, Task 4). Two changes, both text-only:
+            #
+            # (1) MONEY SENTENCE LAST. The plan's renderer contract is that the money
+            #     sentence trails the string; this card used to put it at sentence 9 of 11,
+            #     with the Copilot callout and the FU-12 activation note stacked after it.
+            #     $copilotNote255 and $actNote255 now precede it. (The chip itself still does
+            #     not fire, because "Potential annual savings:" matches none of
+            #     extractAmount's five shapes -- a label convention shared by 15 scenarios,
+            #     filed for a single owner decision rather than split in this one file. The
+            #     ordering is the half S4 owns, and it is the prerequisite for either fix.)
+            #
+            # (2) "Desktop app access and Plan 2 features may not be needed for this user."
+            #     DROPPED as a restatement: the headline already says this account uses only
+            #     web/mobile apps (no desktop), and the sentence before it already names what
+            #     Office 365 E1 gives instead -- Exchange Plan 1 and SharePoint Plan 1 at a
+            #     lower cost, which IS the Plan-2 trade. It also never floated to the end of
+            #     the bullet list: "Desktop app access and Plan 2 features may" is a near-miss
+            #     against the renderers' closed isAdvisory set ("Desktop app access may"),
+            #     pinned as such in tests/HeatmapHtml.Tests.ps1.
+            $rec.Text = "$lead$e1ActNote $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost.$complianceNote$copilotNote255$actNote255 Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))."
+            $bookedPath255 = $true
             $rec.Savings = $netAnnualSave
         } elseif ($exoDataVerified255 -or $holdAnswered255) {
             # Code-review follow-up (cubic): reached only when EXO IS verified (mailbox
@@ -779,7 +803,7 @@
             $rec.Savings = 0
         }
         # FU-12: the twin of 190-Arbitrage's identical addition, byte-identical wording. This
-        # card's "Desktop app access and Plan 2 features may not be needed for this user" is
+        # card's "(no desktop)" claim in $lead is
         # inferred from the M365 Apps USAGE report (opened in the window); the Activations
         # report -- collected on the same run and never read here -- says whether desktop
         # Office is INSTALLED and activated, which is what a move to Office 365 E1 would
@@ -788,7 +812,11 @@
         # $actNote255 itself is built ONCE above the Cloud PC block (cubic PR #190 P2 --
         # that block's card makes the same web/mobile-only claim and returns before this
         # line, so it appends the same note there).
-        $rec.Text += $actNote255
+        #
+        # PR S4: the booked branch already carries it, positioned BEFORE its trailing money
+        # sentence (the renderer chips only a trailing figure). The wording is untouched --
+        # it is byte-identical with 190-Arbitrage's twin and drift-guarded as such.
+        if (-not $bookedPath255) { $rec.Text += $actNote255 }
         $rec.Confidence = if ($compAddon -gt 0 -or $mailboxSizeUnknown -or -not ($exoDataVerified255 -or $holdAnswered255)) { 'Review' } else { 'Medium' }
         $rec.Tier = 2
         # BF-146 producer stamp (batch-B class (b)). $userE3 is the FIRST held E3Suites
