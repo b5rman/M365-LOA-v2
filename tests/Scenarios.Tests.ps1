@@ -71,7 +71,7 @@ BeforeAll {
         "\.\s*(Saves?\s*$([char]0x20AC)[\d.,]+/mo\s*\($([char]0x20AC)[\d.,]+/yr\))\.?$"
         "\.\s*(Estimated compliance cost:\s*$([char]0x20AC)[\d.,]+(?:/yr)?)\.?$"
         "\.\s*((?:Annual |Estimated )?(?:cost|savings):\s*$([char]0x20AC)[\d.,]+(?:/yr)?)\.?$"
-        "\.\s*(Potential annual savings:\s*$([char]0x20AC)[\d.,]+(?:/yr)?)\.?$"
+        "\.\s*(Potential annual savings:\s*$([char]0x20AC)[\d.,]*\d(?:/yr)?)\.?$"
     )
     # Chip from ALREADY-RENDERED text: returns the badge text, or $null when the renderer
     # would leave the figure buried in a bullet.
@@ -51892,7 +51892,10 @@ Describe 'Task S4 -- right-size cards: money last, disclosures compact (080/081/
             $rendered = & $script:s4Rendered $rec.Text
             # Trailing period included: [\d.,]+ swallows it, as it does for every sibling
             # pattern (pinned in the label Describe at the end of this file).
-            (& $script:s4Chip $rendered) | Should -Be "Potential annual savings: $([char]0x20AC)$($rec.Savings.ToString('N2'))."
+            # Rebaselined (cubic round 2 on PR #200): the digit-anchored capture leaves the
+            # sentence period OUTSIDE the badge, so punctuated sites render the same badge
+            # spelling as unpunctuated ones.
+            (& $script:s4Chip $rendered) | Should -Be "Potential annual savings: $([char]0x20AC)$($rec.Savings.ToString('N2'))"
             # The position stays load-bearing: the very same sentence one note short of the
             # end is NOT chipped, which is why the S4 ordering fix had to come first.
             (& $script:s4Chip ($rendered + ' Verify the entitlement before acting.')) | Should -BeNullOrEmpty
@@ -53593,12 +53596,16 @@ Describe 'Assessment text -- the "Potential annual savings" label renders as a e
 
     Context 'The pattern itself' {
         It 'chips a TRAILING "Potential annual savings:" sentence, and the badge is the label plus the figure' {
-            # The badge keeps the sentence-ending period: [\d.,]+ swallows it before the
-            # trailing \.?$ can, exactly as it already does for "Annual savings: EUR X."
-            # under pattern 5. Pinned as-is rather than "fixed" -- the new alternative must
-            # behave like its five siblings, and the stripped BODY is what matters downstream.
+            # Rebaselined (cubic round 2 on PR #200): the capture now ends on a DIGIT
+            # ([\d.,]*\d), so the sentence-ending period falls to the trailing \.?$ OUTSIDE
+            # the badge -- every one of the label's 16 sites renders the same badge spelling
+            # whether its source sentence ends with a period (030/040/081/255) or not
+            # (160/230/240/256/260/275). This deliberately diverges from siblings 2/5 (whose
+            # greedy [\d.,]+ swallows the period, a long-standing pinned behaviour of THOSE
+            # labels): uniformity across this label's own sites beats uniformity with other
+            # labels' badges.
             $a = & $script:pasAmount "Holds a licence. Potential annual savings: $($script:pasEur)120.00."
-            $a.Chip | Should -Be "Potential annual savings: $($script:pasEur)120.00."
+            $a.Chip | Should -Be "Potential annual savings: $($script:pasEur)120.00" -Because 'the sentence period stays outside the badge, so punctuated and unpunctuated sites render identically'
             $a.Body | Should -Be 'Holds a licence.'
         }
 
@@ -53638,9 +53645,9 @@ Describe 'Assessment text -- the "Potential annual savings" label renders as a e
             # The two renderers escape the euro as \u20AC (JS); the PowerShell tool
             # interpolates $eur. Both spellings are ASCII in source -- the repo's own rule --
             # so the needles below are literal source text, not rendered output.
-            @{ File = 'M365-Heatmap.ps1';                 Needle = '(Potential annual savings:\s*\u20AC[\d.,]+(?:\/yr)?)' }
-            @{ File = 'M365-RemediationPlan.ps1';         Needle = '(Potential annual savings:\s*\u20AC[\d.,]+(?:\/yr)?)' }
-            @{ File = 'tools\Measure-AssessmentText.ps1'; Needle = '(Potential annual savings:\s*$eur[\d.,]+(?:/yr)?)' }
+            @{ File = 'M365-Heatmap.ps1';                 Needle = '(Potential annual savings:\s*\u20AC[\d.,]*\d(?:\/yr)?)' }
+            @{ File = 'M365-RemediationPlan.ps1';         Needle = '(Potential annual savings:\s*\u20AC[\d.,]*\d(?:\/yr)?)' }
+            @{ File = 'tools\Measure-AssessmentText.ps1'; Needle = '(Potential annual savings:\s*$eur[\d.,]*\d(?:/yr)?)' }
         ) {
             $src = Get-Content -LiteralPath (Join-Path $script:pasRepo $File) -Raw
             # -match on the boolean rather than Should -Match on the file: a failed

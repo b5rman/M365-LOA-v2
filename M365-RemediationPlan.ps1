@@ -2029,7 +2029,7 @@ function extractAmount(body) {
     // stays readable. The conditional-money exception is UNCHANGED: a label with words
     // between the keyword and the colon ("Potential savings if confirmed:") still cannot
     // match, which is what keeps a zeroed card's figure unbadged.
-    /\.\s*(Potential annual savings:\s*\u20AC[\d.,]+(?:\/yr)?)\.?$/i
+    /\.\s*(Potential annual savings:\s*\u20AC[\d.,]*\d(?:\/yr)?)\.?$/i
   ];
   for (const rx of patterns) {
     const am = body.match(rx);

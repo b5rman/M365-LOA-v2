@@ -8,7 +8,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### v0.9.159 -- The savings badge appears on the cards that state "Potential annual savings"
 
-- Fifteen assessment card families state their figure as "Potential annual savings", and on those
+- Fifteen assessment card families state their figure as "Potential annual savings" -- among them the E3-to-E1 and Business downgrades, the shared-mailbox conversions, and the add-on overlap reviews -- and on those
   cards the amount was printed as an ordinary bullet instead of the euro badge every other
   savings card shows. The dashboards' badge reader recognised the neighbouring wordings
   ("Savings", "Annual savings", "Estimated compliance cost") but not this one. It now does,
