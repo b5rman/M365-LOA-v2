@@ -163,7 +163,7 @@
                 $rec.Tag  = 'INACTIVE_HOLD'
                 $rec.Tier = 1
                 if ($hasExpensiveHoldSku) {
-                    $rec.Text = "Account is disabled but retains a paid license ($([char]0x20AC)$($userMonthlyCost.ToString('N2'))/mo) due to litigation hold. Removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted. One alternative for organizations on a qualifying Enterprise / Education / Government subscription is to convert the mailbox to an Inactive Mailbox (achieved by deleting the user account while the hold is active), which retains all content for eDiscovery at no per-user cost. Review whether inactive-mailbox conversion is appropriate after confirming hold coverage and obtaining legal/records-owner approval. Annual savings if conversion proceeds: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+                    $rec.Text = "Account is disabled but retains a paid license ($([char]0x20AC)$($userMonthlyCost.ToString('N2'))/mo) due to litigation hold. Removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted. One alternative for organizations on a qualifying Enterprise / Education / Government subscription is to convert the mailbox to an Inactive Mailbox (achieved by deleting the user account while the hold is active), which retains all content for eDiscovery at no per-user cost. Review whether inactive-mailbox conversion is appropriate after confirming hold coverage and obtaining legal/records-owner approval. Annual savings if conversion proceeds: $([char]0x20AC)$($userAnnualCost.ToString('N2'))."
                 } elseif ($hasFSeries) {
                     # PR S2 (assessment-text plan, Task 2): the two remedies were one
                     # "Options: (a) ... or (b) ..." sentence, which the dashboards'
@@ -177,11 +177,20 @@
                     # -- Savings/Tier/Confidence are unchanged.
                     $rec.Text = "Account is disabled and on litigation hold but holds an F-series license. F1/F3 do not include Litigation Hold or the Exchange Online Archiving capability natively, so Inactive Mailbox conversion is not available on the current SKU. Option 1: upgrade the base SKU to an Enterprise plan (E3/E5) or assign Exchange Online Plan 2 to enable Inactive Mailbox conversion. Option 2: remove the hold and reclaim the F-series license. Annual savings once a reclaim path is established: $([char]0x20AC)$($userAnnualCost.ToString('N2'))."
                 } else {
-                    $rec.Text = "Account is disabled and on litigation hold. Removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted. Inactive-Mailbox conversion is available only on subscriptions that include Litigation Hold + EXO Archiving (Enterprise E3/E5/A3/A5/G3/G5, Exchange Online Plan 2, or Plan 1 + Exchange Online Archiving add-on; Microsoft documentation is inconsistent on Business Premium support -- verify before relying on it). Confirm the entitlement before proceeding. Annual savings if conversion proceeds: $([char]0x20AC)$($userAnnualCost.ToString('N2'))"
+                    $rec.Text = "Account is disabled and on litigation hold. Removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted. Inactive-Mailbox conversion is available only on subscriptions that include Litigation Hold + EXO Archiving (Enterprise E3/E5/A3/A5/G3/G5, Exchange Online Plan 2, or Plan 1 + Exchange Online Archiving add-on; Microsoft documentation is inconsistent on Business Premium support -- verify before relying on it). Confirm the entitlement before proceeding. Annual savings if conversion proceeds: $([char]0x20AC)$($userAnnualCost.ToString('N2'))."
                 }
                 # Deleting the account converts the mailbox to a hold-protected Inactive
                 # Mailbox, but OneDrive is not covered by Litigation Hold at all (155-
                 # UnlicensedData.ps1:83) -- appended to all 3 branches above.
+                # PR S3 (Task 3, filed item (a) from S2's Fable review): every one of those
+                # 3 branches must therefore END ITS MONEY LINE WITH A PERIOD. Without one
+                # the " IMPORTANT:" lead has no sentence boundary in front of it, so the
+                # dashboards' splitter -- ([.!?])\s+(?=[A-Z0-9]) -- merges the money line
+                # INTO the styled callout: a ~48-word block with the figure buried in it and
+                # no money bullet at all. S2 guarded only the F-series branch; the other two
+                # were still unperiodded. The period is chip-NEUTRAL (extractAmount needs
+                # the colon immediately after the keyword, and these labels are conditional
+                # by design), so nothing about the euro badge changes either way.
                 $rec.Text += $odHoldBackupNote
                 $rec.Savings    = $userAnnualCost
                 $rec.Confidence = 'High'

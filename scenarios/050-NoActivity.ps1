@@ -325,7 +325,20 @@
         $powerPlatNote = ""
         if ($userPowerPlatSkus.Count -gt 0) {
             $ppNames = ($userPowerPlatSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
-            $powerPlatNote = " Note: user holds $ppNames -- Power Automate flows and Power Apps run server-side without generating M365 app activity. Review usage via Power Platform admin center before removing."
+            # PR S3 (Task 3, the round-4 D8 residual): PARALLEL forms keyed on
+            # $rightSize050Fired, exactly like $storageWarning above and $complianceNote
+            # below (BF-165, PR #189). Every card the right-size block emits KEEPS a licence
+            # on the account, so "before removing" was advice about an action that card does
+            # not propose -- the class-(c) contradictory-advice defect. The fact the note
+            # exists to carry (server-side flows are invisible to M365 app activity, so the
+            # zero-activity reading may understate real use) is true on both forms and is
+            # unchanged; only the action the reader is pointed at follows the card. The
+            # removal form is byte-identical to its pre-S3 self (it carries a pinned test).
+            $powerPlatNote = if ($rightSize050Fired) {
+                " Note: user holds $ppNames -- Power Automate flows and Power Apps run server-side without generating M365 app activity. Review usage via Power Platform admin center before changing the license."
+            } else {
+                " Note: user holds $ppNames -- Power Automate flows and Power Apps run server-side without generating M365 app activity. Review usage via Power Platform admin center before removing."
+            }
         }
 
         # Copilot caveat -- data-gated three-state treatment (T3).
@@ -363,14 +376,28 @@
             # Copilot report failed to download (ctx.CopilotUsage is then null and "no
             # activity" is unmeasured, not confirmed).
             $copilotMeasured050 = ($tenant -and $tenant.ContainsKey('AvailableData') -and @($tenant.AvailableData) -contains 'CopilotData')
+            # PR S3 (Task 3, the round-4 D8 residual): states (a) and (c) close with an
+            # action, so both take the $rightSize050Fired PARALLEL forms (the $storageWarning
+            # / $complianceNote idiom). State (b) closes with a FINDING ("consistent with the
+            # zero-activity reading") and names no action at all, so it has no removal verb
+            # to key and stays a single form on both paths -- deliberately, not by omission.
+            # Both removal forms are byte-identical to their pre-S3 selves (pinned tests).
             if ($copilotActiveApps050.Count -gt 0) {
-                $copilotNote = " Note: the Copilot usage report shows recent activity for this account (active in: $(($copilotActiveApps050 | Sort-Object) -join ', ')). Copilot use suggests the account is not fully inactive -- review the Copilot Adoption findings for this user before removing the license."
+                $copilotNote = if ($rightSize050Fired) {
+                    " Note: the Copilot usage report shows recent activity for this account (active in: $(($copilotActiveApps050 | Sort-Object) -join ', ')). Copilot use suggests the account is not fully inactive -- review the Copilot Adoption findings for this user before changing the license."
+                } else {
+                    " Note: the Copilot usage report shows recent activity for this account (active in: $(($copilotActiveApps050 | Sort-Object) -join ', ')). Copilot use suggests the account is not fully inactive -- review the Copilot Adoption findings for this user before removing the license."
+                }
                 $copilotDemotes = $true
             } elseif ($copilotMeasured050) {
                 $copilotNote = " Note: Copilot usage was also measured for this account across all Copilot surfaces (including web Copilot Chat) and none was found, consistent with the zero-activity reading."
                 $copilotDemotes = $false
             } else {
-                $copilotNote = " Note: user holds a Copilot license, but the Copilot usage report was not collected this run, so Copilot activity could not be measured -- verify Copilot usage before removing."
+                $copilotNote = if ($rightSize050Fired) {
+                    " Note: user holds a Copilot license, but the Copilot usage report was not collected this run, so Copilot activity could not be measured -- verify Copilot usage before changing the license."
+                } else {
+                    " Note: user holds a Copilot license, but the Copilot usage report was not collected this run, so Copilot activity could not be measured -- verify Copilot usage before removing."
+                }
                 $copilotDemotes = $true
             }
         }

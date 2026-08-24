@@ -139,7 +139,12 @@
 
         # run-review item D: both AUTOMATION_ACCOUNT card families share one skeleton
         # ([1] headline -> [2] NI citation -> [3] in-window workload summary -> [4] evidence
-        # -> [5]/[6] conclusion+advisory -> [7] suffixes). $rpDays and $wlSummary are hoisted
+        # -> [5]/[6] conclusion+advisory -> [7] suffixes). PR S3 compacted slots [2] and [5]
+        # without changing that order: the NI-recency family renders [2] as a CLAUSE of [1]
+        # ($niCiteClause040) because it carries $workloadHistoryNote as an extra evidence
+        # slot, and the verdict-Automation family drops [5] whenever $ctx.NiEvidence already
+        # states the reading ($autoReading040). Both still say every fact once.
+        # $rpDays and $wlSummary are hoisted
         # above the interactive-activity branch so the NI-recency AUTOMATION_ACCOUNT sub-tag
         # (which fires in the truly-dormant path) can render section [3] too -- its all-zero
         # counters are informative there ("Workload activity (last 90d): 0 emails sent, ...").
@@ -186,6 +191,21 @@
         # in $staleNiNote below; the two serve different cards and are not merged.)
         $staleNiCite = if ($ctx.LastNonInteractiveSignIn -and $ctx.LastNonInteractiveSignIn -ne '') {
             " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago)."
+        } else { "" }
+
+        # PR S3 (assessment-text plan, Task 3): $ctx.NiEvidence CLOSES with its own reading
+        # of the pattern ("This pattern -- steady traffic, a narrow application set, and no
+        # registered device -- is consistent with unattended automation rather than a user's
+        # device.", SignInLogCollection.psm1:155), so the verdict-Automation cards below
+        # restated a conclusion the sentence immediately before them had already drawn --
+        # the eighth bullet on a 7-sentence budget, measured on the 20260824 reference run.
+        # KEPT as the claim carrier when NiEvidence is empty: the branch gate is
+        # NiSignatureVerdict -eq 'Automation' and Get-NiSignatureAssessment always emits
+        # Evidence for that verdict, so this is defensive only -- but without it a caller
+        # supplying the verdict alone would get a card that never states the reading at all.
+        # Text-only -- Savings/Tier/Confidence unchanged on both branches.
+        $autoReading040 = if ([string]::IsNullOrWhiteSpace($ctx.NiEvidence)) {
+            " The activity pattern is consistent with an automation or service account operating under a user license."
         } else { "" }
 
         if ($hasInteractiveActivity) {
@@ -250,12 +270,12 @@
                 $rec.Priority  = 38
                 if ($ctx.IsAdmin) {
                     $adminDisplay = if ($ctx.AdminRolesDisplay) { " ($($ctx.AdminRolesDisplay))" } else { "" }
-                    $rec.Text = "No interactive sign-in for $daysSinceSignIn days on admin account$adminDisplay, yet M365 workload activity continues.$staleNiCite$wlSummary$($ctx.NiEvidence) The activity pattern is consistent with an automation or service account operating under a user license. Review the account's purpose, verify that Conditional Access covers non-interactive flows, and consider whether converting to a dedicated Workload Identity is appropriate.$($hold.Suffix)"
+                    $rec.Text = "No interactive sign-in for $daysSinceSignIn days on admin account$adminDisplay, yet M365 workload activity continues.$staleNiCite$wlSummary$($ctx.NiEvidence)$autoReading040 Review the account's purpose, verify that Conditional Access covers non-interactive flows, and consider whether converting to a dedicated Workload Identity is appropriate.$($hold.Suffix)"
                     $rec.Savings    = 0
                     $rec.Confidence = 'Review'
                     $rec.Tier       = 2
                 } else {
-                    $rec.Text = "No interactive sign-in for $daysSinceSignIn days, yet M365 workload activity continues.$staleNiCite$wlSummary$($ctx.NiEvidence) The activity pattern is consistent with an automation or service account operating under a user license. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$($hold.Suffix)$dataBackupNote"
+                    $rec.Text = "No interactive sign-in for $daysSinceSignIn days, yet M365 workload activity continues.$staleNiCite$wlSummary$($ctx.NiEvidence)$autoReading040 Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$($hold.Suffix)$dataBackupNote"
                     $rec.Savings    = $ctx.AnnualCost
                     # RC3/Task 4-consistent: this is the same AUTOMATION_ACCOUNT non-admin
                     # Tier-1 full-savings tag the hold-disclosure guard below already
@@ -442,18 +462,32 @@
             $daysNI = $ctx.DaysSinceNonInteractive
             $lastNI = $ctx.LastNonInteractiveSignIn
             $adminDisplay = if ($ctx.AdminRolesDisplay) { " ($($ctx.AdminRolesDisplay))" } else { "" }
+            # PR S3 (Task 3): the NI citation is a CLAUSE of the headline here, not its own
+            # sentence. This family carries one evidence slot more than the verdict-Automation
+            # family above ($workloadHistoryNote, PR #57), so with a two-sentence NiEvidence
+            # and a data-backup callout it rendered EIGHT bullets against a 7-sentence budget
+            # -- the two flagged live cards on the 20260824 reference run. Merging is
+            # deliberately preferred to cutting: both the date and the day count survive. The
+            # label is LOWERCASED here ("last non-interactive sign-in:") because it is now a
+            # mid-sentence clause, not a sentence lead; the fact pins in Scenarios.Tests.ps1
+            # (~:1841) use case-insensitive -Match and match either casing BY DESIGN -- the
+            # verdict-Automation family's $staleNiCite keeps the capital-L own-sentence form.
+            # The renderer's cleanBody turns " -- " into ", ", so this reads
+            # as one bullet: "No interactive sign-in for N days, last non-interactive sign-in:
+            # <date> (M days ago)." Text-only -- Savings/Tier/Confidence unchanged.
+            $niCiteClause040 = " -- last non-interactive sign-in: $lastNI ($daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago)"
 
             $rec2 = [Recommendation]::new()
             $rec2.Tag       = 'AUTOMATION_ACCOUNT'
             $rec2.Category  = 'Automation Account'
             $rec2.Priority  = 38
             if ($ctx.IsAdmin) {
-                $rec2.Text = "No interactive sign-in for $daysSinceSignIn days on admin account$adminDisplay. Last non-interactive sign-in: $lastNI ($daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago).$wlSummary $(if ($ctx.NiSignatureVerdict -eq 'Automation') { $ctx.NiEvidence.TrimStart() } else { 'This may indicate a service or automation account.' }) Review the account's purpose, verify that Conditional Access covers non-interactive flows, and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote"
+                $rec2.Text = "No interactive sign-in for $daysSinceSignIn days on admin account$adminDisplay$niCiteClause040.$wlSummary $(if ($ctx.NiSignatureVerdict -eq 'Automation') { $ctx.NiEvidence.TrimStart() } else { 'This may indicate a service or automation account.' }) Review the account's purpose, verify that Conditional Access covers non-interactive flows, and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote"
                 $rec2.Savings = 0
                 $rec2.Confidence = 'Review'
                 $rec2.Tier       = 2
             } else {
-                $rec2.Text = "No interactive sign-in for $daysSinceSignIn days. Last non-interactive sign-in: $lastNI ($daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago).$wlSummary $(if ($ctx.NiSignatureVerdict -eq 'Automation') { $ctx.NiEvidence.TrimStart() } else { 'This may indicate a service or automation account, or a device with apps refreshing tokens.' }) Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote$($hold.Suffix)$dataBackupNote"
+                $rec2.Text = "No interactive sign-in for $daysSinceSignIn days$niCiteClause040.$wlSummary $(if ($ctx.NiSignatureVerdict -eq 'Automation') { $ctx.NiEvidence.TrimStart() } else { 'This may indicate a service or automation account, or a device with apps refreshing tokens.' }) Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote$($hold.Suffix)$dataBackupNote"
                 $rec2.Savings = $ctx.AnnualCost
                 # NiSignatureVerdict 'Automation' is direct sign-in log evidence (vs. the
                 # indirect NI-recency heuristic alone) -- bump Confidence to High, but
@@ -599,9 +633,21 @@
                 if ($hasPricedAnnualCostB) {
                     $rawNetB = [math]::Round($ctx.AnnualCost - $mdoP1AnnualB, 2)
                     $netB = if ($rawNetB -lt [decimal]0) { [decimal]0 } else { $rawNetB }
-                    $reclaimOption = "if not, conversion while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1AnnualB.ToString('N2'))/yr, so the MDO policy remains enforceable) would free approximately $([char]0x20AC)$($netB.ToString('N2'))/yr, or excluding the mailbox from MDO policy scope would free approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+                    # PR S3 (assessment-text plan, Task 3): this clause sits INSIDE the
+                    # "Option 1: review whether the retained content is still required (...)"
+                    # sentence, whose fixed lead already costs 10 rendered words, so the old
+                    # 35-word option pushed the sentence to 45 against a 40-word budget (S2's
+                    # measurement). Compressed to 27; every fact survives -- the MDO scope
+                    # fact, the standalone MDO P1 option with its price, the netted figure and
+                    # the excluded-from-scope figure. KEEP BYTE-TWINNED with the same clause
+                    # in 030-NeverSignedIn.ps1 (a test pins the two substrings equal).
+                    # Text-only -- Savings/Tier/Confidence unchanged.
+                    $reclaimOption = "if not, conversion frees about $([char]0x20AC)$($netB.ToString('N2'))/yr with a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1AnnualB.ToString('N2'))/yr) retaining MDO policy scope, or $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr if the mailbox leaves that scope"
                 } else {
-                    $reclaimOption = "if not, conversion would still leave a choice between keeping a standalone Defender for O365 P1 add-on or excluding the mailbox from MDO policy scope -- current pricing data does not show an annual cost to quote for either path"
+                    # PR S3 cubic round (twin of 030's fix): the add-on price IS known in
+                    # this block ($mdoP1AnnualB -gt 0) -- the old "for either path" wording
+                    # hid it and rendered 50 words. KEEP BYTE-TWINNED with 030.
+                    $reclaimOption = "if not, the options are a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1AnnualB.ToString('N2'))/yr) or leaving MDO policy scope -- the held license is unpriced, so no savings figure is quoted"
                 }
                 $mdoRetainNote = " Note: the retain-an-Exchange-license path also requires a standalone Defender for O365 P1 add-on while the mailbox remains in MDO policy scope."
             } else {
