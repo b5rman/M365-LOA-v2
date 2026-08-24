@@ -52141,7 +52141,13 @@ Describe 'Task S5 -- shelfware/add-on family compaction (095/100/215/220 text-on
                 $rec.Text | Should -Match 'no price is on file'
                 $rec.Text | Should -Match 'basic web-based task updates'
                 $rec.Text | Should -Match 'Project Online access and Roadmap editing'
-                $rec.Text | Should -Not -Match '0[.,]00'
+                # \b-anchored (cubic, PR S5): the raw text legitimately ends with the held
+                # SKU's own 'Annual cost:' chip sentence, and an unanchored '0[.,]00' would
+                # false-fail on any catalogue price ending in 0,00 (e.g. 10,00 or 630,00) --
+                # coupling this unpriced-shape pin to the price list. The ban targets only a
+                # STANDALONE zero amount (an invented EUR 0,00), which always has a non-digit
+                # before its leading 0.
+                $rec.Text | Should -Not -Match '\b0[.,]00\b'
             }
         }
         It 'The money sentence is LAST and chips on every append shape (unpriced alternative / already-holds)' {
