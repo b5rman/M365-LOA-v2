@@ -236,10 +236,18 @@
         #    rationale here. F3's SharePoint/OneDrive are Kiosk-tier (no personal site, no site
         #    mailbox, 2 GB OneDrive cap), so a user with real SharePoint activity may depend on
         #    capabilities the Frontline plan does not carry -- demote to Review/Savings=0 and keep
-        #    the figure as advisory context (mirrors 265:70-72). --
+        #    the figure as advisory context (mirrors 265:70-72).
+        #
+        #    PR S4 (assessment-text plan, Task 4): the card's closing sentence was 50 rendered
+        #    words -- the run's only over-budget FRONTLINE_DOWNGRADE segment. Now 37. Cut from
+        #    the RENDERED TEXT only (this comment's reasoning is unchanged): the "Frontline
+        #    (F3)" re-introduction, since $targetName already names the product in the card's
+        #    first sentence, and "so the user may rely on capabilities the Frontline plan does
+        #    not carry", which restated the inference the listed Kiosk limits plus the review
+        #    ask already make. Every LIMIT and the review ask survive verbatim. --
         if (-not $isF1 -and $ctx.SPTotal -gt 0) {
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) and uses web/mobile apps only, otherwise a candidate for $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo).$activityNote The $($ctx.SPTotal) SharePoint actions in the period suggest the user is working with content. Frontline (F3) web and mobile apps do support editing, but F3 provides only Kiosk-tier SharePoint and OneDrive (no personal site, no site mailbox, 2 GB OneDrive cap), so the user may rely on capabilities the Frontline plan does not carry -- review that activity before treating this as a savings candidate. A confirmed downgrade would reduce spend by $([char]0x20AC)$($delta.ToString('N2'))/yr."
+            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) and uses web/mobile apps only, otherwise a candidate for $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo).$activityNote The $($ctx.SPTotal) SharePoint actions in the period suggest the user is working with content. F3 web and mobile apps do support editing, but F3 provides only Kiosk-tier SharePoint and OneDrive (no personal site, no site mailbox, 2 GB OneDrive cap), so review that activity before treating this as a savings candidate. A confirmed downgrade would reduce spend by $([char]0x20AC)$($delta.ToString('N2'))/yr."
             $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku) }
             return $rec

@@ -1,10 +1,23 @@
 # Changelog
 
-Current: **v0.9.155**
+Current: **v0.9.156**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.156 -- Right-size assessment cards regain their savings badge
+
+- The Business Standard downgrade cards' savings figure renders as its own euro badge
+  again: the cross-route disclosures that used to trail the money line (hiding the badge
+  and burying the figure mid-card) are compacted to one sentence each and now precede it.
+  The E3-to-E1 cards get the same money-last treatment and drop a sentence that restated
+  the headline. The co-held-Basic disclosure keeps its retention-neutrality note.
+- The Frontline downgrade SharePoint caution and the Cloud PC guard on the Frontline
+  pipeline card are shortened with every fact kept (storage caps, eligibility terms,
+  the E3 alternative). Figures, confidence levels, and assessment logic are unchanged
+  everywhere.
+- **Test coverage**: 5,186 -> 5,216 Pester tests.
 
 ### v0.9.155 -- Shorter dormancy-family assessment cards
 

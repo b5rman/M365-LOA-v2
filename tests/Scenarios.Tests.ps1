@@ -51533,3 +51533,442 @@ Describe 'Task S3 -- dormancy-family compaction (010/030/040/050, text-only)' {
         }
     }
 }
+
+# ============================================================================
+# PR S4 (Task 4 of the assessment-text summarization plan) -- the RIGHT-SIZE family.
+#
+# Two independent defects, both measured on the 20260824 reference render:
+#
+#  (1) CHIP BREAK. extractAmount only lifts a TRAILING money sentence into the
+#      euro badge (M365-Heatmap.ps1:2731-2750). 145 emitted its money sentence in
+#      the MIDDLE of the string with up to three cross-route disclosures stacked
+#      after it, so every disclosure-stacked BIZ_DOWNGRADE card rendered its figure
+#      as a buried mid-list bullet with no badge. 255 had the same ordering defect
+#      (money at sentence 9 of 11).
+#  (2) SEGMENT BLOAT. BIZ_DOWNGRADE was the run's worst tag (6 flagged segments,
+#      champion 10 rendered bullets incl. a 45-word run-on); E3_TO_E1 was second
+#      (6 segments, champion 11 sentences).
+#
+# TEXT-ONLY (plan D4): Savings / Tier / Confidence / Tag / FlaggedSkus are pinned
+# unchanged on every branch touched. Facts are re-anchored as -Match pins (D6) and
+# cut restatements are pinned -Not -Match so a future re-inflation fails.
+# ============================================================================
+Describe 'Task S4 -- right-size cards: money last, disclosures compact (080/081/145/255)' {
+    BeforeAll {
+        $script:s4s145 = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
+        $script:s4s140 = $script:allScenarios | Where-Object { $_.Tag -eq 'SECURITY_GAP' }
+        $script:s4s070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $script:s4s255 = $script:allScenarios | Where-Object { $_.Tag -eq 'E3_TO_E1' }
+        $script:s4s081 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' }
+        $script:s4s080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+
+        # --- Rendered-text mirror (same source as the S2/S3 Describes) ----------
+        # tools/Measure-AssessmentText.ps1 is the DEFINITION SOURCE for the cleanBody
+        # transform and the case-SENSITIVE splitter; the renderers' JS regex has no
+        # /i, so a lowercase-initial follow-on GLUES onto the previous bullet.
+        $script:s4Rendered = {
+            param([string]$Text)
+            $t = "$Text".Trim()
+            $t = $t -replace "\s*$([char]0x2014)\s*", ', '
+            $t = $t -replace '\s*--\s*', ', '
+            $t = $t -replace ';\s*', ', '
+            $t = $t -replace ',\s*,', ','
+            $t = $t -replace '^,\s*', ''
+            return $t
+        }
+        # extractAmount, mirrored VERBATIM from M365-Heatmap.ps1:2734-2739 (same order,
+        # first match wins, case-insensitive like the /i). Euro via char code -- the
+        # repo's ASCII-only source rule. Returns the chip text, or $null when the
+        # renderer would leave the figure buried in a bullet.
+        $script:s4Chip = {
+            param([string]$RenderedText)
+            $eur = [char]0x20AC
+            $patterns = @(
+                "\.\s*((?:Potential |Estimated )?(?:savings|cost|waste):\s*$eur[\d.,]+/mo\s*\($eur[\d.,]+/yr\))\.?$"
+                "\.\s*(Annual (?:waste|cost|overlap cost|savings|compliance cost|licensing cost):\s*$eur[\d.,]+(?:/yr)?)\.?$"
+                "\.\s*(Saves?\s*$eur[\d.,]+/mo\s*\($eur[\d.,]+/yr\))\.?$"
+                "\.\s*(Estimated compliance cost:\s*$eur[\d.,]+(?:/yr)?)\.?$"
+                "\.\s*((?:Annual |Estimated )?(?:cost|savings):\s*$eur[\d.,]+(?:/yr)?)\.?$"
+            )
+            foreach ($rx in $patterns) {
+                if ($RenderedText -match $rx) { return $Matches[1] }
+            }
+            return $null
+        }
+        # The renderers' own isCallout (M365-Heatmap.ps1:2869) -- \b-anchored WITH the
+        # colon. Callout sentences are their own styled block, not a body bullet, so
+        # the harness (and this Describe) exempt them from the word budget.
+        $script:s4CalloutLead = '\b(NOTE|SECURITY|CAUTION|IMPORTANT):'
+        # Full segment measurement in the renderer's own order: cleanBody -> extractAmount
+        # (the chipped sentence becomes a badge, never a bullet) -> split.
+        $script:s4Measure = {
+            param([string]$Text)
+            $r = & $script:s4Rendered $Text
+            $chip = & $script:s4Chip $r
+            if ($chip) {
+                $rx = "\.\s*" + [regex]::Escape($chip) + "\.?$"
+                $r = (($r -replace $rx, '.') -replace '\.\s*\.$', '.').Trim()
+            }
+            $sentences = @($r -csplit '(?<=[.!?])\s+(?=[A-Z0-9])')
+            $body = @($sentences | Where-Object { $_ -notmatch $script:s4CalloutLead })
+            $counts = @($body | ForEach-Object { @($_ -split '\s+' | Where-Object { $_ }).Count })
+            $maxW = if ($counts.Count -gt 0) { ($counts | Measure-Object -Maximum).Maximum } else { 0 }
+            $longest = ''
+            foreach ($s in $body) {
+                if ((@($s -split '\s+' | Where-Object { $_ }).Count) -eq $maxW) { $longest = $s; break }
+            }
+            return [PSCustomObject]@{
+                Chip          = $chip
+                Sentences     = $sentences.Count
+                BodySentences = $body.Count
+                MaxBodyWords  = $maxW
+                Longest       = $longest
+            }
+        }
+
+        # --- 145 fixtures --------------------------------------------------------
+        # The CHAMPION shape from the reference render: SECURITY_GAP fork note +
+        # a co-held Business Basic seat that 070 has separately flagged redundant.
+        function script:Get-S4Rec145 {
+            param([switch]$CoHeldBasic, [switch]$DupClaim, [switch]$Copilot)
+            $ctx = New-BaseUserContext
+            $skus = @('M365_BUSINESS_STANDARD')
+            if ($CoHeldBasic) { $skus += 'M365_BUSINESS_BASIC' }
+            if ($Copilot)     { $skus += 'Microsoft_365_Copilot' }
+            $ctx.SkuList = $skus
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.TeamsUsesDesktop = $true
+            $ctx.EmailTotal = 3064; $ctx.TeamsTotal = 1705; $ctx.ODTotal = 828
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.Capabilities = @{ MdoP1=$false; MdoP2=$false; MdeP1=$false; MdeP2OrBusiness=$false; Mdi=$false; MdcApps=$false }
+            $chain = @($script:s4s140)
+            if ($DupClaim) { $chain += $script:s4s070 }
+            $chain += $script:s4s145
+            $results = Invoke-Scenarios -Scenarios $chain -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' } | Select-Object -First 1
+        }
+
+        # --- 255 fixtures --------------------------------------------------------
+        # The CHAMPION shape: Office 365 E3 with no cloud mailbox (the determination
+        # closes the hold question), a co-held Copilot seat, and one recorded desktop
+        # activation -- three protected notes stacked after the money sentence.
+        function script:Get-S4Rec255 {
+            param([switch]$Copilot, [switch]$Activations, [switch]$Netted, [string]$Sku = 'ENTERPRISEPACK')
+            $t = New-TestTenantContext
+            if ($Activations) {
+                $t.Lookups = @{ Activations = @{ 'testuser@contoso.com' = @(
+                    [PSCustomObject]@{ 'Product Type' = 'Microsoft 365 Apps for enterprise'; 'Windows' = 1; 'Mac' = 0 }
+                ) } }
+            }
+            $ctx = New-BaseUserContext
+            $skus = @($Sku)
+            if ($Copilot) { $skus += 'Microsoft_365_Copilot' }
+            $ctx.SkuList = $skus
+            $ctx.UsesDesktop = $false
+            $ctx.TeamsTotal = 1460; $ctx.SPTotal = 52
+            if ($Netted) {
+                $ctx.MailboxSizeMB = 1200; $ctx.MailboxType = 'UserMailbox'
+                $ctx.CaPolicies = 'Require MFA'
+                $ctx.MdoCoverageNonBuiltIn = $true; $ctx.MdoPolicyCoverage = 'SafeLinks-Default'
+                foreach ($p in @('AAD_PREMIUM','ATP_ENTERPRISE','INTUNE_A')) { [void]$ctx.EffectiveSkuSet.Add($p) }
+            } else {
+                # PR #125 determined state: no Exchange Online mailbox at all, which
+                # CLOSES the hold question (Test-HoldQuestionAnswered).
+                $ctx.MailboxLocation = 'None'
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:s4s255) -Context $ctx -TenantContext $t
+            return $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
+        }
+
+        # --- 081 fixture: the SharePoint-activity hedge (the run's one flagged
+        #     FRONTLINE_DOWNGRADE segment, a single 50-word sentence) --------------
+        function script:Get-S4Rec081 {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+            $ctx.MailboxSizeMB = 300; $ctx.ODStorageMB = 100; $ctx.MailboxType = 'UserMailbox'
+            $ctx.SPTotal = 1; $ctx.EmailTotal = 40; $ctx.TeamsTotal = 12
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:s4s081) -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' } | Select-Object -First 1
+        }
+
+        # --- 080 fixture: GUARD 3 (Cloud PC prerequisites -> E3, not F3) ----------
+        function script:Get-S4Rec080Guard3 {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5', 'CPC_E_2C_8GB_128GB')
+            $ctx.HasCpcEnterprise = $true
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true
+            $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 200; $ctx.MailboxType = 'UserMailbox'
+            $ctx.HasAnyActivity = $true
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:s4s080) -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -in @('FRONTLINE','FRONTLINE_BLOCKED') } | Select-Object -First 1
+        }
+    }
+
+    Context '145-BusinessDowngrade -- the chip break and the three stacked disclosures' {
+        It 'CHIP: the disclosure-stacked champion renders its euro figure as a badge' {
+            $rec = Get-S4Rec145 -CoHeldBasic -DupClaim
+            $rec | Should -Not -BeNullOrEmpty
+            $m = & $script:s4Measure $rec.Text
+            $m.Chip | Should -Not -BeNullOrEmpty -Because 'extractAmount only lifts a TRAILING money sentence -- disclosures must precede it'
+            $m.Chip | Should -Match 'Savings:'
+        }
+
+        It 'CHIP: the Copilot-disclosure shape also chips' {
+            $rec = Get-S4Rec145 -Copilot
+            $rec | Should -Not -BeNullOrEmpty
+            (& $script:s4Measure $rec.Text).Chip | Should -Not -BeNullOrEmpty
+        }
+
+        It 'BUDGET: the champion fits 7 rendered sentences with no body sentence over 40 words' {
+            $m = & $script:s4Measure (Get-S4Rec145 -CoHeldBasic -DupClaim).Text
+            $m.Sentences | Should -BeLessOrEqual 7 -Because 'measured 10 before this change'
+            $m.MaxBodyWords | Should -BeLessOrEqual 40 -Because "longest was 45 words: $($m.Longest)"
+        }
+
+        It 'BUDGET: the plain fork + Copilot shape fits too' {
+            $m = & $script:s4Measure (Get-S4Rec145 -Copilot).Text
+            $m.Sentences | Should -BeLessOrEqual 7
+            $m.MaxBodyWords | Should -BeLessOrEqual 40
+        }
+
+        It 'FACTS: the savings-vs-compliance fork keeps both route labels and the Business Premium exclusion' {
+            $t = (Get-S4Rec145 -Copilot).Text
+            $t | Should -Match 'cost-reduction route'
+            $t | Should -Match 'compliance route'
+            $t | Should -Match 'Business Premium'
+            $t | Should -Match 'does not close that gap'
+        }
+
+        It 'FACTS: the co-held Basic disclosure keeps every fact its three sentences carried' {
+            $t = (Get-S4Rec145 -CoHeldBasic -DupClaim).Text
+            $t | Should -Match 'seat is already assigned'
+            $t | Should -Match 'flagged as redundant by the duplicate-license assessment'
+            $t | Should -Match 'covering license before choosing this route'
+            $t | Should -Match 'conservative Standard-to-Basic delta'
+            $t | Should -Match 'would free the full Standard cost'
+            # The euro figure itself, derived the way the scenario derives it (never a
+            # hardcoded literal -- ToString('N2') follows the current culture).
+            $full = [math]::Round((Get-SkuMonthlyPrice 'M365_BUSINESS_STANDARD') * 12, 2)
+            $t | Should -Match ([regex]::Escape($full.ToString('N2')))
+        }
+
+        It 'FACTS: the unclaimed co-held Basic disclosure keeps its practical-action wording' {
+            $t = (Get-S4Rec145 -CoHeldBasic).Text
+            $t | Should -Match 'seat is already assigned'
+            $t | Should -Match 'not acquiring a new Basic seat'
+            $t | Should -Match 'would free the full Standard cost'
+            $t | Should -Not -Match 'flagged as redundant'
+        }
+
+        It 'CUTS: the dropped restatements do not come back' {
+            $t = (Get-S4Rec145 -CoHeldBasic -DupClaim).Text
+            $t | Should -Not -Match 'they are alternatives'
+            $t | Should -Not -Match 'The savings figure above'
+        }
+
+        It 'FACTS: the claimed co-held disclosure keeps the retention-NEUTRALITY clause (S4 verify round)' {
+            # The first S4 draft cut "may ... be removed rather than retained" as a
+            # restatement -- but nothing restates it, and the money sentence argues the
+            # retention case, so the cut tilted the card. Not a restatement: a fact.
+            $t = (Get-S4Rec145 -CoHeldBasic -DupClaim).Text
+            $t | Should -Match 'the Basic seat may need removal rather than retention'
+            $t | Should -Match 'covering license before choosing this route'
+        }
+
+        It 'MONEY PIN: Savings / Tier / Confidence / Tag / FlaggedSkus unchanged on every shape' {
+            $std   = Get-SkuMonthlyPrice 'M365_BUSINESS_STANDARD'
+            $basic = Get-SkuMonthlyPrice 'O365_BUSINESS_ESSENTIALS'
+            $expect = [math]::Round([math]::Round($std - $basic, 2) * 12, 2)
+            foreach ($rec in @((Get-S4Rec145), (Get-S4Rec145 -Copilot), (Get-S4Rec145 -CoHeldBasic), (Get-S4Rec145 -CoHeldBasic -DupClaim))) {
+                $rec | Should -Not -BeNullOrEmpty
+                $rec.Savings | Should -Be $expect
+                $rec.Tier | Should -Be 2
+                $rec.Confidence | Should -Be 'Medium'
+                $rec.Tag | Should -Be 'BIZ_DOWNGRADE'
+                @($rec.Metadata.FlaggedSkus) | Should -Contain 'M365_BUSINESS_STANDARD'
+            }
+        }
+
+        It 'JOIN: no sentence boundary is followed by a lowercase initial (PR #107 class)' {
+            foreach ($rec in @((Get-S4Rec145), (Get-S4Rec145 -Copilot), (Get-S4Rec145 -CoHeldBasic), (Get-S4Rec145 -CoHeldBasic -DupClaim))) {
+                $rec.Text | Should -Not -MatchExactly '[.!?]\s+[a-z]'
+            }
+        }
+    }
+
+    Context '255-E3ToE1Downgrade -- money last, and the desktop restatement dropped' {
+        It 'ORDER: the money sentence is the LAST sentence of the card' {
+            $rec = Get-S4Rec255 -Copilot -Activations
+            $rec | Should -Not -BeNullOrEmpty
+            $sentences = @((& $script:s4Rendered $rec.Text) -csplit '(?<=[.!?])\s+(?=[A-Z0-9])')
+            $sentences[-1] | Should -Match 'Potential annual savings:' -Because 'the plan requires the money sentence last in the source string'
+        }
+
+        It 'ORDER: the money sentence stays last on the compliance-netted shape too' {
+            $rec = Get-S4Rec255 -Netted -Activations -Sku 'SPE_E3'
+            $rec | Should -Not -BeNullOrEmpty
+            $sentences = @((& $script:s4Rendered $rec.Text) -csplit '(?<=[.!?])\s+(?=[A-Z0-9])')
+            $sentences[-1] | Should -Match 'Potential annual savings:'
+        }
+
+        It 'MEASURED FINDING (filed, not fixed here): the trailing money sentence still does NOT chip -- the LABEL is outside extractAmount, not the position' {
+            # "Potential annual savings: EUR X." matches none of extractAmount's five
+            # shapes: pattern 1 needs the /mo (/yr) pair, and patterns 2 and 5 anchor the
+            # capture immediately after a period, where "Potential" sits instead. S4 fixes
+            # the POSITION (above); the LABEL is a repo-wide convention shared by 15
+            # scenarios (030/040/081/160/195/210/230/232/240/250/255/256/260/265/275), so
+            # changing it in one file would split the right-size family's labelling.
+            # Filed for an owner decision -- either widen extractAmount's alternation in
+            # BOTH renderer copies or rename the label everywhere. This test is the
+            # executable record: it FAILS the moment either half is done, which is exactly
+            # when it should be revisited.
+            $rec = Get-S4Rec255 -Copilot -Activations
+            $rendered = & $script:s4Rendered $rec.Text
+            (& $script:s4Chip $rendered) | Should -BeNullOrEmpty
+            # PROOF that the label, not the position, is the blocker: swapping only the
+            # label on the very same trailing sentence makes the renderer chip it.
+            $relabelled = $rendered -replace 'Potential annual savings:', 'Annual savings:'
+            (& $script:s4Chip $relabelled) | Should -Not -BeNullOrEmpty
+        }
+
+        It 'CUT: the "Desktop app access and Plan 2 features" restatement is gone' {
+            (Get-S4Rec255 -Copilot -Activations).Text | Should -Not -Match 'Desktop app access and Plan 2 features'
+            (Get-S4Rec255 -Netted -Sku 'SPE_E3').Text  | Should -Not -Match 'Desktop app access and Plan 2 features'
+        }
+
+        It 'BUDGET: 11 rendered sentences down to 9, none over 40 words, only 6 of them compactable body' {
+            # 9, not 7, and the arithmetic is the point -- this is a MEASURED ceiling, seeded
+            # for Task 8's ratchet, not a target that was missed:
+            #   1 headline + 1 activity evidence + 1 target-capability action  = 3 compactable
+            #   1 no-cloud-mailbox determination (D9: one sentence BY CONTRACT)
+            #   1 FU-12 activation note (byte-identical twin of 190, drift-guarded)
+            #   1 money bullet -- which would be a BADGE, not a bullet, if the label were in
+            #     extractAmount's alternation (see the MEASURED FINDING test above); chipping
+            #     it takes the rendered segment to 8
+            #   2 callouts (255's own MDO capability note + the shared Copilot note)
+            # Only the first three are this task's to compact, and they are already at the
+            # five-slot anatomy's shape.
+            $m = & $script:s4Measure (Get-S4Rec255 -Copilot -Activations).Text
+            $m.Sentences | Should -BeLessOrEqual 9 -Because 'measured 11 before this change'
+            $m.BodySentences | Should -BeLessOrEqual 7 -Because 'six body sentences plus the un-chipped money bullet'
+            $m.MaxBodyWords | Should -BeLessOrEqual 40 -Because "longest: $($m.Longest)"
+        }
+
+        It 'BUDGET: the compliance-netted shape fits 9 sentences with no body sentence over 40 words' {
+            # Same shape, different protected set: this branch spends three of its sentences
+            # on the netting explanation and the Intune / AIP dependency findings (PR #119
+            # determinations, not asks) instead of the hold determination and Copilot note.
+            $m = & $script:s4Measure (Get-S4Rec255 -Netted -Activations -Sku 'SPE_E3').Text
+            $m.Sentences | Should -BeLessOrEqual 9
+            $m.MaxBodyWords | Should -BeLessOrEqual 40 -Because "longest: $($m.Longest)"
+        }
+
+        It 'FACTS: the champion keeps the hold determination, the evidence, the target capabilities and every protected note' {
+            $t = (Get-S4Rec255 -Copilot -Activations).Text
+            $t | Should -Match 'no Exchange Online mailbox'
+            $t | Should -Match '1460 Teams actions'
+            $t | Should -Match '52 SharePoint actions'
+            $t | Should -Match 'provides web/mobile access, Exchange Plan 1 \(50 GB\), and SharePoint Plan 1 at a lower cost'
+            $t | Should -Match 'includes Defender for Office 365 \(MDO P1\)'
+            $t | Should -Match 'no Defender for Office 365 dependency was detected'
+            $t | Should -Match 'keeps the built-in mailbox protection'
+            $t | Should -Match 'co-held Microsoft 365 Copilot add-on'
+            $t | Should -Match '1 desktop activation\(s\) exist for this account'
+            $t | Should -Match 'Potential annual savings:'
+        }
+
+        It 'FACTS: the compliance-netted shape keeps the capability list, the dependency and the netted figure' {
+            $t = (Get-S4Rec255 -Netted -Sku 'SPE_E3').Text
+            $t | Should -Match 'Entra ID P1, Intune, MDO P1, and AIP P1'
+            $t | Should -Match 'This user appears to depend on'
+            $t | Should -Match 'has been netted out of the savings figure'
+        }
+
+        It 'MONEY PIN: Savings / Tier / Confidence unchanged across the touched shapes' {
+            $flat = Get-S4Rec255 -Copilot -Activations
+            $flat.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'ENTERPRISEPACK') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2))
+            $flat.Tier | Should -Be 2
+            $flat.Confidence | Should -Be 'Medium'
+            $flat.Tag | Should -Be 'E3_TO_E1'
+            @($flat.Metadata.FlaggedSkus) | Should -Contain 'ENTERPRISEPACK'
+
+            $netted = Get-S4Rec255 -Netted -Sku 'SPE_E3'
+            $netted.Savings | Should -BeGreaterThan 0
+            $netted.Tier | Should -Be 2
+            $netted.Confidence | Should -Be 'Review'
+        }
+
+        It 'JOIN: no sentence boundary is followed by a lowercase initial' {
+            foreach ($rec in @((Get-S4Rec255 -Copilot -Activations), (Get-S4Rec255 -Netted -Activations -Sku 'SPE_E3'), (Get-S4Rec255))) {
+                $rec.Text | Should -Not -MatchExactly '[.!?]\s+[a-z]'
+            }
+        }
+    }
+
+    Context '081-BusinessToFrontline -- the SharePoint-activity hedge' {
+        It 'BUDGET: no body sentence over 40 words' {
+            $m = & $script:s4Measure (Get-S4Rec081).Text
+            $m.MaxBodyWords | Should -BeLessOrEqual 40 -Because "longest was 50 words: $($m.Longest)"
+            $m.Sentences | Should -BeLessOrEqual 7
+        }
+
+        It 'FACTS: the Kiosk-tier limits, the editing correction and the review ask all survive' {
+            $t = (Get-S4Rec081).Text
+            $t | Should -Match 'do support editing'
+            $t | Should -Match 'Kiosk-tier SharePoint and OneDrive'
+            $t | Should -Match 'no personal site, no site mailbox, 2 GB OneDrive cap'
+            $t | Should -Match 'review that activity before treating this as a savings candidate'
+            $t | Should -Match 'SharePoint action'
+            $t | Should -Match 'A confirmed downgrade would reduce spend by'
+        }
+
+        It 'MONEY PIN: the hedge still books nothing at Review' {
+            $rec = Get-S4Rec081
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Tier | Should -Be 2
+        }
+
+        It 'JOIN: no sentence boundary is followed by a lowercase initial' {
+            (Get-S4Rec081).Text | Should -Not -MatchExactly '[.!?]\s+[a-z]'
+        }
+    }
+
+    Context '080-FrontlinePipeline GUARD 3 -- the Cloud PC prerequisite card' {
+        It 'BUDGET: no body sentence over 40 words' {
+            $m = & $script:s4Measure (Get-S4Rec080Guard3).Text
+            $m.MaxBodyWords | Should -BeLessOrEqual 40 -Because "longest was 56 words: $($m.Longest)"
+        }
+
+        It 'CUT: the prerequisite parenthetical is not re-listed after the claim names them' {
+            (Get-S4Rec080Guard3).Text | Should -Not -Match 'Windows Enterprise, Intune, and Entra ID P1 are included'
+        }
+
+        It 'FACTS: the Cloud PC licence, the F3 prerequisite claim, the E3 alternative and the chip all survive' {
+            $rec = Get-S4Rec080Guard3
+            $t = $rec.Text
+            $t | Should -Match ([regex]::Escape('User also has a Cloud PC Enterprise license (Windows 365 Enterprise 2 vCPU 8 GB 128 GB)'))
+            $t | Should -Match "technically meets Windows 365's licensing prerequisites"
+            $t | Should -Match '2 GB storage caps and frontline-eligibility terms'
+            $t | Should -Match 'Microsoft 365 E3'
+            (& $script:s4Measure $t).Chip | Should -Not -BeNullOrEmpty
+        }
+
+        It 'MONEY PIN: the E3 delta, tier and confidence are unchanged' {
+            $rec = Get-S4Rec080Guard3
+            $rec.Tag | Should -Be 'FRONTLINE'
+            $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E5') - (Get-SkuMonthlyPrice 'SPE_E3')) * 12, 2))
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'Medium'
+        }
+
+        It 'JOIN: no sentence boundary is followed by a lowercase initial' {
+            (Get-S4Rec080Guard3).Text | Should -Not -MatchExactly '[.!?]\s+[a-z]'
+        }
+    }
+}
