@@ -1048,7 +1048,7 @@
                 # byte-identical.
                 $coldNoteAction = if ($rightSize050Fired) { 'converting the mailbox' } else { 'removing the license' }
                 $coldNoteSuffix = if ($coldNoteEligible) {
-                    " -- NOTE: Exchange Online mailbox data is not available for this account, so litigation hold status could not be verified -- confirm no hold applies before $coldNoteAction."
+                    " NOTE: Exchange Online mailbox data is not available for this account, so litigation hold status could not be verified -- confirm no hold applies before $coldNoteAction."
                 } else { "" }
                 # BF-151: this card appends after whichever sibling branch fired, and on a
                 # right-size seat that sibling advises KEEPING a licence (E3, Office 365 E1,

@@ -872,7 +872,10 @@
             # this seat apart from a co-held one -- 260-BizPremiumSecurityWaste's
             # SKU-precise defer is the current consumer.
             $cpcRec.Metadata.FlaggedSkus = [string[]]@($userSuite)
-            $cpcRec.Text = "Holds $cpcSuiteName$suitePriceLabel but shows activity in email only$actNote. This account also holds $cpcProductName256, and $cpcSuiteName $cpcSupplyVerb its $cpcPrereqList, which a standalone Exchange Online plan does not include -- acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately.$cpcFigureNote"
+            # PR S6 (assessment-text plan, Task 7): same 44-word blocker run-on as 255's and
+            # 265's twins, split at the same boundary. Facts, hedged verb and conditional
+            # prerequisite list all unchanged.
+            $cpcRec.Text = "Holds $cpcSuiteName$suitePriceLabel but shows activity in email only$actNote. This account also holds $cpcProductName256, and $cpcSuiteName $cpcSupplyVerb its $cpcPrereqList. A standalone Exchange Online plan does not include them, so acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately.$cpcFigureNote"
             $cpcRec.Savings = 0
             $cpcRec.Confidence = 'Review'
             $cpcRec.Tier = 2
@@ -988,19 +991,19 @@
                 # price-guard convention already used elsewhere in this codebase, e.g.
                 # 275/026/106's unpriced-target branches).
                 if ($plan2Price -le 0) {
-                    $exoUnverifiedNote = " -- NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead; a Plan 2 savings figure is unavailable because it is not in the current price list$bookingTail"
+                    $exoUnverifiedNote = " NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead; a Plan 2 savings figure is unavailable because it is not in the current price list$bookingTail"
                 } else {
                     $plan2GrossDelta = $currentPrice - $plan2Price
                     $plan2NetDelta = $plan2GrossDelta - $compAddon
                     $plan2NetAnnualSave = [math]::Max([decimal]0, [math]::Round($plan2NetDelta * 12, 2))
                     $exoUnverifiedNote = if ($plan2NetAnnualSave -gt 0) {
-                        " -- NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately $eur$($plan2NetAnnualSave.ToString('N2')) rather than $eur$($netAnnualSave.ToString('N2')))$bookingTail"
+                        " NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified -- if either applies, the correct downgrade target is Exchange Online Plan 2 instead (annual saving approximately $eur$($plan2NetAnnualSave.ToString('N2')) rather than $eur$($netAnnualSave.ToString('N2')))$bookingTail"
                     } else {
-                        " -- NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified; if either applies, downgrading to Exchange Online Plan 2 instead may not be worthwhile at this price difference$bookingTail"
+                        " NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified; if either applies, downgrading to Exchange Online Plan 2 instead may not be worthwhile at this price difference$bookingTail"
                     }
                 }
             } else {
-                $exoUnverifiedNote = " -- NOTE: Exchange Online mailbox data is not available for this account; litigation hold and archive status could not be verified."
+                $exoUnverifiedNote = " NOTE: Exchange Online mailbox data is not available for this account; litigation hold and archive status could not be verified."
             }
             $rec.Text += $exoUnverifiedNote
             $rec.Confidence = 'Review'

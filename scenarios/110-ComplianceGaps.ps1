@@ -13,6 +13,22 @@
             if ($Names.Count -le 3) { return " ($($Names -join ', '))" }
             return " ($($Names[0..2] -join ', '), ...)"
         }
+        # PR S6 (assessment-text plan, Task 6). Format-PolicyNameList above is fine for the
+        # CA/PIM branches: their sentences already carry the COUNT, so a reader can see that
+        # the "..." stands for a known number of further names. The risk-CA branch below had
+        # NEITHER -- it interpolated the raw semicolon-joined ctx.RiskPolicies inline with no
+        # cap and no count, which makes that sentence's length purely DATA-DRIVEN (one verbose
+        # Microsoft-managed preset already renders 22 words on the reference tenant; four of
+        # them would blow past the 40-word budget). This form bounds it both ways: the names
+        # move into their own sentence, and the overflow is stated as a COUNT rather than an
+        # ellipsis, so no policy name is ever dropped without saying how many were withheld.
+        function Format-PolicyNameSentence {
+            param([string[]]$Names, [string]$Lead)
+            if (-not $Names -or $Names.Count -eq 0) { return "" }
+            if ($Names.Count -le 3) { return " ${Lead}: $($Names -join ', ')." }
+            $rest = $Names.Count - 3
+            return " ${Lead}: $($Names[0..2] -join ', ') and $rest more."
+        }
         if ($ctx.IsRoomOrEquipment) { return $null }
         if ($ctx.IsPhoneResource) { return $null }
         # Skip disabled licensed accounts (handled by 010-DisabledAccount); keep unlicensed
@@ -69,7 +85,14 @@
             $p2Annual = [math]::Round($p2Cost * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'RISK_CA_COMPLIANCE'; $rec.Category = if ($categoryOverride) { $categoryOverride } else { 'Compliance Gap' }
-            $rec.Text = "Targeted by a risk-based Conditional Access policy ($($ctx.RiskPolicies)) but has no Entra ID P2 entitlement. Identity Protection requires Entra ID P2 ($([char]0x20AC)$($p2Cost.ToString('N2'))/mo standalone, or included in M365 E5); Entra ID Governance alone does not include it. Review whether assigning Entra ID P2 or excluding this user from the risk-based CA policy is the appropriate action."
+            # PR S6: the headline carries the COUNT (bounded whatever the tenant's policy
+            # names look like) and the names get their own sentence, capped at three with the
+            # remainder disclosed as a count. Every fact the one-sentence form carried is
+            # still here; only the unbounded inline enumeration moved.
+            $riskNames = @($ctx.RiskPolicies -split ';\s*' | Where-Object { $_.Trim() })
+            $riskWord  = if ($riskNames.Count -eq 1) { 'policy' } else { 'policies' }
+            $riskNameSentence = Format-PolicyNameSentence -Names $riskNames -Lead 'Policies in scope'
+            $rec.Text = "Targeted by $($riskNames.Count) risk-based Conditional Access $riskWord but has no Entra ID P2 entitlement.$riskNameSentence Identity Protection requires Entra ID P2 ($([char]0x20AC)$($p2Cost.ToString('N2'))/mo standalone, or included in M365 E5); Entra ID Governance alone does not include it. Review whether assigning Entra ID P2 or excluding this user from the risk-based CA policy is the appropriate action."
             $rec.ComplianceCost = $p2Annual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
         }

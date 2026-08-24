@@ -83,7 +83,9 @@
                 $mdoPrice = Get-SkuMonthlyPrice "ATP_ENTERPRISE"
                 $compParts += "MDO P1 ($([char]0x20AC)$($mdoPrice.ToString('N2'))/mo) for $mdoCount Defender $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })"
             }
-            $kioskCompNote = " Neither Exchange Plan 1 nor Exchange Kiosk includes $($compParts -join ' and ') -- this is a pre-existing gap the downgrade does not change; consider adding the missing license(s) or excluding the account from that policy scope."
+            # Split (S6 verify round, finding 4): with both CA and MDO parts this rendered a
+            # 46-word single bullet; two sentences keep the pinned wording intact.
+            $kioskCompNote = " Neither Exchange Plan 1 nor Exchange Kiosk includes $($compParts -join ' and '). This is a pre-existing gap the downgrade does not change -- consider adding the missing license(s) or excluding the account from that policy scope."
         }
 
         $emailVolume = if ($ctx.EmailTotal -gt 0) { ", $($ctx.EmailTotal) emails ($($ctx.EmailSend) sent, $($ctx.EmailReceive) received)" } else { "" }

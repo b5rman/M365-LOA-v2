@@ -159,7 +159,12 @@
                     # silently dropping the finding or recommending an unpriced swap.
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'ENTRA_BUNDLE'
-                    $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo) + Entra ID Governance ($([char]0x20AC)$($govPrice.ToString('N2'))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2'))/mo. This is the user's only Entra ID P1 source, so Microsoft Entra Suite (which requires a P1 base) is not a direct swap -- consolidating via the Microsoft Entra Suite Step-Up add-on for Entra ID P2 may be worth reviewing with current Step-Up pricing before acting."
+                    # PR S6 (assessment-text plan, Task 7): 45-word rendered run-on -- the
+                    # P1-source caveat and the Step-Up option are two facts and now read as
+                    # two sentences. The zero-fork voice (BF-130/D9) lives on the OTHER
+                    # branches of this file and is untouched here; this arm books nothing and
+                    # quotes no figure, so no money wording moves.
+                    $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2'))/mo) + Entra ID Governance ($([char]0x20AC)$($govPrice.ToString('N2'))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2'))/mo. This is the user's only Entra ID P1 source, so Microsoft Entra Suite (which requires a P1 base) is not a direct swap. Consolidating via the Microsoft Entra Suite Step-Up add-on for Entra ID P2 may be worth reviewing with current Step-Up pricing before acting."
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                     $results.Add($rec)
                 }

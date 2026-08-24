@@ -80,7 +80,16 @@
             if ($hasOrphanedOD) {
                 $rec2 = [Recommendation]::new()
                 $rec2.Tag = 'UNLICENSED_OD_DATA'
-                $rec2.Text = "OneDrive: $odSizeDisplay$odFilesSuffix present. Litigation Hold protects the mailbox but not OneDrive -- unlicensed OneDrive accounts become read-only after 60 days and are archived after 93 days (archived data is billed at Microsoft's pay-as-you-go rate, USD 0.05/GB/month, plus a one-time USD 0.60/GB reactivation charge to restore access, when unlicensed-account billing is enabled); without Microsoft 365 Archive billing the data then enters deletion (retention policies and holds are honored), and after 12 months of unpaid archive it may be deleted regardless of holds.$udSignInAnchor"
+                # PR S6 (assessment-text plan, Task 7, filed item (c) from PR S2's review):
+                # the hold path's OneDrive card still carried the ~76-word lifecycle run-on
+                # that S2 split in the three generic branches below. Same reshape, same
+                # sentence boundaries, and every fact kept in place: the hold covers the
+                # mailbox and not OneDrive, the 60/93-day lifecycle, BOTH USD rates, that
+                # retention policies and holds are honored, and this branch's own "12 months
+                # of unpaid archive" fact. Nothing is folded onto
+                # Get-UnlicensedOneDriveRetentionFact (plan D9 -- that helper is a separate,
+                # count-pinned one-sentence contract). Text-only.
+                $rec2.Text = "OneDrive: $odSizeDisplay$odFilesSuffix present. Litigation Hold protects the mailbox but not OneDrive. Unlicensed OneDrive data becomes read-only after 60 days and is archived after 93 days, then enters deletion unless Microsoft 365 Archive billing is enabled (retention policies and holds are honored). Archived data is billed at Microsoft's pay-as-you-go rate (USD 0.05/GB/month, plus a one-time USD 0.60/GB reactivation charge to restore access) when unlicensed-account billing is enabled. After 12 months of unpaid archive the data may be deleted regardless of holds.$udSignInAnchor"
                 $rec2.Savings = 0; $rec2.Confidence = 'High'; $rec2.Tier = 1
                 $results.Add($rec2)
             }

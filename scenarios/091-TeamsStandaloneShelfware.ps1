@@ -174,7 +174,14 @@
             } else {
                 "Exchange Online Kiosk mailbox, Office for the Web, SharePoint, or OneDrive"
             }
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2'))/mo) with 0 Teams activity, and no use of the bundled $idleWorkloadsList either. Reclaiming this license may be worth considering. Annual savings: $([char]0x20AC)$($tsAnnual.ToString('N2')).$tsDeviceCaveat$spAttributionNote"
+            # PR S6 (assessment-text plan, Task 7, filed from PR S5's review) -- MONEY
+            # SENTENCE LAST. "Annual savings: EUR<n>." is extractAmount pattern 2/5, but the
+            # renderer only lifts a money sentence that TRAILS the string, and the device
+            # caveat, the SharePoint attribution note and the DR-001 co-held disclosure all
+            # landed after it. The notes now precede it, and $moneyLine091 is appended once,
+            # after the co-held branch below. Label, figure and Savings are untouched.
+            $moneyLine091 = " Annual savings: $([char]0x20AC)$($tsAnnual.ToString('N2'))."
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2'))/mo) with 0 Teams activity, and no use of the bundled $idleWorkloadsList either. Reclaiming this license may be worth considering.$tsDeviceCaveat$spAttributionNote"
             $rec.Savings = $tsAnnual; $rec.Confidence = 'Medium'; $rec.Tier = 1
             # BF-146 producer stamp (batch-B class (b)). Inside the reclaim branch, which is
             # the only arm that books euros -- $tsAnnual is guaranteed positive here by the
@@ -196,6 +203,8 @@
                 $rec.Tier = 2
                 $rec.Text += " This assessment covers only the standalone Teams license -- the account's other paid licenses ($($otherPaidSkus -join ', ')) are not included in this figure."
             }
+            # LAST, after every note -- see the $moneyLine091 comment above.
+            $rec.Text += $moneyLine091
         } else {
             # BF-164 second half: this arm is now reachable for two different reasons, and only
             # one of them justifies the original sentence. Measured activity keeps it
@@ -208,7 +217,9 @@
             } else {
                 "but Office for the Web usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so the bundled workloads cannot be confirmed idle. Full removal would also remove mailbox/web/file access -- confirm the bundled Exchange Online Kiosk mailbox, Office for the Web, SharePoint and OneDrive are unused before reclaiming."
             }
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2'))/mo) with 0 Teams activity, $bundledClause091 Annual cost: $([char]0x20AC)$($tsAnnual.ToString('N2')).$tsDeviceCaveat"
+            # PR S6 -- MONEY SENTENCE LAST (same class as the reclaim arm above): the device
+            # caveat trailed the per-SKU "Annual cost:" sentence and cost this card its chip.
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2'))/mo) with 0 Teams activity, $bundledClause091$tsDeviceCaveat Annual cost: $([char]0x20AC)$($tsAnnual.ToString('N2'))."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         }
         return $rec

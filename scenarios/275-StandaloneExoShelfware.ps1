@@ -144,7 +144,7 @@
         if (-not $exoVerified) {
             $tier = 2
             $confidence = 'Review'
-            $exoUnverifiedNote = " -- NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified -- confirm neither applies before removing the license."
+            $exoUnverifiedNote = " NOTE: Exchange Online mailbox data is not available for this account, so litigation hold and archive status could not be verified -- confirm neither applies before removing the license."
         }
 
         # DR-002 compound: an active archive requires the license (or Exchange Online Plan 2) to

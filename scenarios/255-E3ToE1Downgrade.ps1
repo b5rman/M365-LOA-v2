@@ -437,7 +437,14 @@
             $rec = [Recommendation]::new()
             # cubic PR #190 P2: this card makes the same web/mobile-only claim as the main
             # path, so it carries the same FU-12 activation note (built once above).
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop). This account also holds $cpcProductName255, and $e3Name $cpcSupplyVerb its $cpcPrereqList, which $e1Name does not include -- acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately. If the Cloud PC dependency is ruled out, the downgrade would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr (before any compliance add-on netting).$actNote255"
+            # PR S6 (assessment-text plan, Task 7): the blocker sentence chained the Cloud PC,
+            # the source suite's supply of its prerequisites, the target's lack of them, and
+            # the consequence into ONE 42-45 word sentence (the length moves with the Cloud PC
+            # product name, so it is data-driven). Split at the target boundary: the supply
+            # fact and the consequence are separate facts and now read as separate bullets.
+            # The hedged $cpcSupplyVerb and the conditional $cpcPrereqList are untouched --
+            # both carry the RC2 fail-closed contract this card's comments above record.
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop). This account also holds $cpcProductName255, and $e3Name $cpcSupplyVerb its $cpcPrereqList. $e1Name does not include them, so acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately. If the Cloud PC dependency is ruled out, the downgrade would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr (before any compliance add-on netting).$actNote255"
             $rec.Savings = 0
             $rec.Confidence = 'Review'
             $rec.Tier = 2

@@ -658,6 +658,25 @@
                 }
                 $mdoRetainNote = ""
             }
+
+            # PR S6 (assessment-text plan, Task 7, filed item (f) from PR S3's cubic
+            # round). ctx.AnnualCost sums only the licences that HAVE a price row, so on a
+            # MIXED holder (some priced, some not) every figure quoted from it covers the
+            # priced subset alone. The direction is conservative -- it under-states, never
+            # over-states -- and the wording already hedges with "approximately", but the
+            # reader has no way to know a licence was left out of it. The read is cheap and
+            # already used verbatim at 025:154, so this is a prose selector over existing
+            # data rather than new plumbing. Rendered ONLY when a figure is actually quoted
+            # (an unpriced-stack card quotes none) and at least one held licence is
+            # unpriced. KEEP BYTE-TWINNED with the sibling file.
+            # FreeSkuSet exclusion (S6 verify round, MEDIUM) -- see 030's twin comment: an
+            # explicit 0.00 price row (FreeSkuSet member) is priced-free, not unpriced;
+            # only genuinely rowless SKUs count. KEEP BYTE-TWINNED with 030.
+            $freeSetB = if ($tenant.SkuData -and $tenant.SkuData.ContainsKey('FreeSkuSet')) { $tenant.SkuData.FreeSkuSet } else { $null }
+            $unpricedHeldB = @($ctx.SkuList | Where-Object { (Get-SkuMonthlyPrice $_) -le 0 -and -not ($freeSetB -and $freeSetB.Contains($_)) })
+            $mixedPriceNoteB = if ($hasPricedAnnualCostB -and $unpricedHeldB.Count -gt 0) {
+                " The quoted figure covers this account's priced licenses only; $($unpricedHeldB.Count) held license(s) have no price on record."
+            } else { "" }
             $rec2 = [Recommendation]::new()
             $rec2.Tag      = 'SHARED_MBX_CANDIDATE'
             $rec2.Category = 'Shared Mailbox Candidate'
@@ -667,7 +686,7 @@
             # KEEP BYTE-TWINNED with 030-NeverSignedIn.ps1's blocked SHARED_MBX_CANDIDATE
             # card from the blocker clause onward (a test pins the two substrings equal).
             # Text-only -- Savings/Tier/Confidence unchanged.
-            $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d. Conversion to an unlicensed shared mailbox is blocked: $($blockerParts -join '; and '). Option 1: review whether the retained content is still required ($reclaimOption). Option 2: convert while retaining $retainedLicense.$mdoRetainNote"
+            $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d. Conversion to an unlicensed shared mailbox is blocked: $($blockerParts -join '; and '). Option 1: review whether the retained content is still required ($reclaimOption). Option 2: convert while retaining $retainedLicense.$mdoRetainNote$mixedPriceNoteB"
             $rec2.Savings    = 0
             $rec2.Confidence = 'Review'
             $rec2.Tier       = 2
