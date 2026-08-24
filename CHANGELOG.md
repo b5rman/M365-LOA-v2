@@ -1,10 +1,27 @@
 # Changelog
 
-Current: **v0.9.154**
+Current: **v0.9.155**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.155 -- Shorter dormancy-family assessment cards
+
+- The automation-account assessments no longer repeat their own conclusion: the sign-in
+  citation folds into the opening sentence and a sentence that restated what the sign-in
+  evidence already established is dropped (it still appears when that evidence is absent),
+  bringing the longest cards within the report's sentence budget.
+- The receive-only mailbox observation splits its 46-word sentence into a short evidence
+  sentence and a separate conversion suggestion.
+- On zero-activity cards where the assessment keeps a (cheaper) license, the Power
+  Platform and Copilot caution notes now speak of "changing" rather than "removing" the
+  license; full-removal cards keep their existing wording byte-for-byte.
+- Two disabled-account-on-hold cards now show their conditional savings figure as its own
+  line instead of it merging into the data-backup warning, and a cost hedge prevents a
+  misleading EUR 0.00 estimate when no price is on file. Figures, confidence levels, and
+  assessment logic are unchanged everywhere.
+- **Test coverage**: 5,165 -> 5,186 Pester tests.
 
 ### v0.9.154 -- Option lists render as numbered one-line choices instead of run-on sentences
 

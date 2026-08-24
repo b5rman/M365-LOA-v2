@@ -442,13 +442,35 @@
                 } else {
                     "an Exchange Online Plan 2 (or Plan 1 + Archiving add-on) license to keep the archive entitlement"
                 }
+                # PR S3 (Task 3, filed item (b) from S2's Fable review): this block is the
+                # BYTE TWIN of 040-Dormant.ps1's blocked-variant reclaim clause, and it was
+                # missing 040's "final whole-branch review FIX 4" guard -- an unpriced held
+                # SKU (Get-SkuMonthlyPrice returns 0; SkuInventory's own pricing-coverage
+                # warning confirms this happens on real tenants) made it render a false
+                # "would free approximately EUR 0,00/yr". S2's "KEEP BYTE-TWINNED" comment
+                # covered the reshaped Option template only, not this feeder. Prose only: the
+                # branch hard-sets Savings = 0 below, so no booked figure moves either way.
+                $hasPricedAnnualCost030 = $ctx.AnnualCost -gt 0
                 if ($ctx.MdoCoverageNonBuiltIn -and $mdoP1Annual -gt 0) {
-                    $rawNetB = [math]::Round($ctx.AnnualCost - $mdoP1Annual, 2)
-                    $netB = if ($rawNetB -lt [decimal]0) { [decimal]0 } else { $rawNetB }
-                    $reclaimOption = "if not, conversion while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr, so the MDO policy remains enforceable) would free approximately $([char]0x20AC)$($netB.ToString('N2'))/yr, or excluding the mailbox from MDO policy scope would free approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+                    if ($hasPricedAnnualCost030) {
+                        $rawNetB = [math]::Round($ctx.AnnualCost - $mdoP1Annual, 2)
+                        $netB = if ($rawNetB -lt [decimal]0) { [decimal]0 } else { $rawNetB }
+                        # PR S3 (Task 3): compressed from 35 to 27 rendered words so the
+                        # enclosing "Option 1: ... (...)" sentence fits the 40-word budget
+                        # (it measured 45). Every fact survives -- MDO scope, the standalone
+                        # MDO P1 option with its price, the netted figure, the
+                        # excluded-from-scope figure. KEEP BYTE-TWINNED with 040.
+                        $reclaimOption = "if not, conversion frees about $([char]0x20AC)$($netB.ToString('N2'))/yr with a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) retaining MDO policy scope, or $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr if the mailbox leaves that scope"
+                    } else {
+                        $reclaimOption = "if not, conversion would still leave a choice between keeping a standalone Defender for O365 P1 add-on or excluding the mailbox from MDO policy scope -- current pricing data does not show an annual cost to quote for either path"
+                    }
                     $mdoRetainNote = " Note: the retain-an-Exchange-license path also requires a standalone Defender for O365 P1 add-on while the mailbox remains in MDO policy scope."
                 } else {
-                    $reclaimOption = "if not, conversion would free approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+                    $reclaimOption = if ($hasPricedAnnualCost030) {
+                        "if not, conversion would free approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+                    } else {
+                        "if not, conversion would free the license, though current pricing data does not show an annual cost to quote"
+                    }
                     $mdoRetainNote = ""
                 }
                 $rec = [Recommendation]::new()
@@ -518,7 +540,17 @@
                 # BF-110 (cubic r1): "no other workload activity" is the exact claim the
                 # unmeasured Teams-client axis cannot support, so the prose conversion option
                 # carries the caveat too.
-                $sharedMbxNote = " The receive-only profile (0 sent, $([int]$ctx.EmailReceive) received, no other workload activity) matches a mailbox used only to receive mail -- consider whether conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved) would keep the mail flowing and free the license (approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr).$teamsClientCaveat030"
+                # PR S3 (assessment-text plan, Task 3): this was ONE 46-word rendered
+                # sentence -- the evidence and the option joined by " -- ", which cleanBody
+                # turns into a comma rather than a sentence boundary, so the dashboards
+                # rendered it as a single oversized bullet (the two flagged NEVER_SIGNED_IN
+                # segments on the 20260824 reference run). Split into evidence (19 words)
+                # and option (27 words); every fact is unchanged. The option now leads
+                # "Consider ", which is in the renderers' CLOSED isAdvisory set
+                # (M365-Heatmap.ps1:2868), so it floats to the end of the bullet list where
+                # an action belongs -- do not reword that lead without updating both
+                # renderer copies. Text-only -- Savings/Tier/Confidence unchanged.
+                $sharedMbxNote = " The receive-only profile (0 sent, $([int]$ctx.EmailReceive) received, no other workload activity) matches a mailbox used only to receive mail. Consider whether conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved) would keep the mail flowing and free the license (approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr).$teamsClientCaveat030"
                 if ($ctx.MdoCoverageNonBuiltIn -and $mdoP1Annual -gt 0) {
                     $rawNet = [math]::Round($ctx.AnnualCost - $mdoP1Annual, 2)
                     $netProse = if ($rawNet -lt [decimal]0) { [decimal]0 } else { $rawNet }

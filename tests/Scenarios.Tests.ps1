@@ -1370,10 +1370,18 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             $rec.Tier | Should -Be 1
             $rec.Confidence | Should -Be 'Medium'
             $rec.Savings | Should -Be 100.00
+            # PR S3 rebaseline (assessment-text plan, Task 3): the "The activity pattern is
+            # consistent with an automation or service account operating under a user
+            # license." sentence is GONE whenever $ctx.NiEvidence is present -- NiEvidence
+            # closes with its own reading of the same pattern, so this restated it and made
+            # the live cards eight bullets against a 7-sentence budget. It survives as the
+            # claim carrier on an empty-NiEvidence card (pinned in the 'Task S3' Describe).
+            # Skeleton, money, Tier and Confidence are otherwise unchanged.
             $expectedText = "No interactive sign-in for $($ctx.DaysSinceSignIn) days, yet M365 workload activity continues." +
                 " Workload activity (last 90d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)." +
-                "$($ctx.NiEvidence) The activity pattern is consistent with an automation or service account operating under a user license. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate."
+                "$($ctx.NiEvidence) Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate."
             $rec.Text | Should -Be $expectedText
+            $rec.Text | Should -Not -Match 'The activity pattern is consistent with an automation or service account'
         }
 
         It 'Verdict Automation but a real Teams call is recorded: neither AUTOMATION_ACCOUNT nor STALE_SIGNIN fires (Option A suppresses the clearly-active card)' {
@@ -1489,10 +1497,13 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             # run-review item D: headline harmonized to the shared [1] interactive-silence form
             # ("No interactive sign-in for N days on admin account ..."). staleNiCite is empty
             # (no LastNonInteractiveSignIn on this fixture). Money/Confidence/Tier pins unchanged.
+            # PR S3 rebaseline: same restatement drop as the non-admin twin above. The
+            # admin-only Conditional Access clause is untouched and still pinned here.
             $expectedText = "No interactive sign-in for $($ctx.DaysSinceSignIn) days on admin account (Global Administrator), yet M365 workload activity continues." +
                 " Workload activity (last 90d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)." +
-                "$($ctx.NiEvidence) The activity pattern is consistent with an automation or service account operating under a user license. Review the account's purpose, verify that Conditional Access covers non-interactive flows, and consider whether converting to a dedicated Workload Identity is appropriate."
+                "$($ctx.NiEvidence) Review the account's purpose, verify that Conditional Access covers non-interactive flows, and consider whether converting to a dedicated Workload Identity is appropriate."
             $rec.Text | Should -Be $expectedText
+            $rec.Text | Should -Not -Match 'The activity pattern is consistent with an automation or service account'
         }
 
         It 'STALE_SIGNIN+Automation (non-admin) + litigation hold: demotes to Review, holdWarningSuffix retained' {
@@ -1598,7 +1609,15 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             # run-review item D: harmonized skeleton -- [1] headline + [2] NI citation, then
             # section [3] $wlSummary (all-zero counters here), then the hedge, advisory,
             # workload-history note and cost suffix. Money/Confidence/Tier pins unchanged.
-            $expectedText = "No interactive sign-in for $($ctx.DaysSinceSignIn) days. Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago)." +
+            # PR S3 rebaseline (Task 3): [2] is now a CLAUSE of [1] rather than its own
+            # sentence. This family carries one evidence slot more than the verdict-Automation
+            # twin ($workloadHistoryNote), so with a two-sentence NiEvidence and a data-backup
+            # callout it rendered EIGHT bullets against a 7-sentence budget. Both the date and
+            # the day count survive; the label is LOWERCASED into a mid-sentence clause
+            # ("last non-interactive sign-in:") and the fact pins elsewhere match either
+            # casing via case-insensitive -Match BY DESIGN -- the merge changes the sentence
+            # boundary, not the facts.
+            $expectedText = "No interactive sign-in for $($ctx.DaysSinceSignIn) days -- last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago)." +
                 " Workload activity (last 90d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)." +
                 " This may indicate a service or automation account, or a device with apps refreshing tokens. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate." +
                 " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account."
@@ -1620,8 +1639,9 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             $rec = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
             $rec.Confidence | Should -Be 'Medium'
-            # run-review item D: same harmonized NI-recency skeleton as the unqueried pin above.
-            $expectedText = "No interactive sign-in for $($ctx.DaysSinceSignIn) days. Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago)." +
+            # run-review item D: same harmonized NI-recency skeleton as the unqueried pin
+            # above, including PR S3's merge of the NI citation into the headline clause.
+            $expectedText = "No interactive sign-in for $($ctx.DaysSinceSignIn) days -- last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago)." +
                 " Workload activity (last 90d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)." +
                 " This may indicate a service or automation account, or a device with apps refreshing tokens. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate." +
                 " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account."
@@ -50862,21 +50882,46 @@ Describe 'Task S2 -- Option N: sentence shape on the remaining Options run-ons (
             # a ~51-word merged block -- and disappears from the bullet list. This fixture
             # reaches the note via ODStorageMB and asserts the boundary both ways; the
             # discriminator is decimal-culture-proof (it tests the SPLIT, not '\. ').
-            $ctx = New-BaseUserContext
-            $ctx.IsAccountEnabled = $false
-            $ctx.IsLitigationHold = $true
-            $ctx.SkuList = @('SPE_F1')
-            $ctx.AnnualCost = 96
-            $ctx.ODStorageMB = 2000
-            $results = Invoke-Scenarios -Scenarios @($script:s2s010) -Context $ctx -TenantContext (New-TestTenantContext)
-            $rec = $results | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' } | Select-Object -First 1
-            $rec | Should -Not -BeNullOrEmpty
-            $rec.Text | Should -Match 'IMPORTANT:' -Because 'non-vacuity: this fixture must reach the data-backup note'
-            $sentences = & $script:s2Sentences $rec.Text
-            $money = @($sentences | Where-Object { $_ -cmatch '^Annual savings once a reclaim path' })
-            $money.Count | Should -Be 1 -Because 'the conditional money line must render as its own sentence'
-            $money[0] | Should -Not -Match 'IMPORTANT:' -Because 'without the trailing period the money line glues into the IMPORTANT callout'
-            @($sentences | Where-Object { $_ -cmatch '^IMPORTANT:' }).Count | Should -BeGreaterOrEqual 1 -Because 'the data-backup note must be its own callout sentence'
+            #
+            # PR S3 (Task 3, filed item (a) from S2's Fable review): EXTENDED to all THREE
+            # INACTIVE_HOLD branches. $rec.Text += $odHoldBackupNote (010:185) appends the
+            # " IMPORTANT:" note after every one of them, but only the F-series branch ended
+            # its money line with a period -- so the hasExpensiveHoldSku and generic-else
+            # cards rendered a ~48-word merged callout with the figure buried inside it and
+            # no money bullet at all. Each branch is reached by its own held SKU.
+            # Discriminator (Fable LOW, S3): the two non-F branches share a MoneyLead, so a
+            # routing drift (e.g. SPE_E3 leaving $expensiveHoldSkus) would silently collapse
+            # them onto one branch and leave the other's period untested -- each fixture
+            # therefore also pins a branch-unique body phrase.
+            $branches = @(
+                @{ Name = 'F-series';            Skus = @('SPE_F1');           MoneyLead = '^Annual savings once a reclaim path';    BranchMark = 'F1/F3 do not include Litigation Hold' }
+                @{ Name = 'hasExpensiveHoldSku'; Skus = @('SPE_E3');           MoneyLead = '^Annual savings if conversion proceeds'; BranchMark = 'retains a paid license' }
+                @{ Name = 'generic else';        Skus = @('EXCHANGESTANDARD'); MoneyLead = '^Annual savings if conversion proceeds'; BranchMark = 'Confirm the entitlement before proceeding' }
+            )
+            foreach ($b in $branches) {
+                $ctx = New-BaseUserContext
+                $ctx.IsAccountEnabled = $false
+                $ctx.IsLitigationHold = $true
+                $ctx.SkuList = $b.Skus
+                $ctx.AnnualCost = 96
+                $ctx.MonthlyCost = 8
+                $ctx.ODStorageMB = 2000
+                $results = Invoke-Scenarios -Scenarios @($script:s2s010) -Context $ctx -TenantContext (New-TestTenantContext)
+                $rec = $results | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' } | Select-Object -First 1
+                $rec | Should -Not -BeNullOrEmpty -Because "the $($b.Name) fixture must produce an INACTIVE_HOLD card"
+                $rec.Text | Should -Match $b.BranchMark -Because "the $($b.Name) fixture must land on ITS OWN branch, not a sibling's (routing-drift discriminator)"
+                $rec.Text | Should -Match 'IMPORTANT:' -Because "non-vacuity: the $($b.Name) fixture must reach the data-backup note"
+                $sentences = & $script:s2Sentences $rec.Text
+                $money = @($sentences | Where-Object { $_ -cmatch $b.MoneyLead })
+                $money.Count | Should -Be 1 -Because "the $($b.Name) conditional money line must render as its own sentence"
+                $money[0] | Should -Not -Match 'IMPORTANT:' -Because "without the trailing period the $($b.Name) money line glues into the IMPORTANT callout"
+                @($sentences | Where-Object { $_ -cmatch '^IMPORTANT:' }).Count | Should -BeGreaterOrEqual 1 -Because "the $($b.Name) data-backup note must be its own callout sentence"
+                # The trailing period is chip-NEUTRAL, which is why adding it is safe: every
+                # extractAmount pattern requires the colon IMMEDIATELY after the keyword
+                # (M365-Heatmap.ps1:2735-2741) and ends '\.?$', so a conditional label with
+                # words between 'savings' and ':' never chipped, with or without the period.
+                $rec.Text | Should -Not -Match 'Annual savings:' -Because "the $($b.Name) money label must stay conditional (documented extractAmount exception)"
+            }
         }
     }
 
@@ -51074,6 +51119,399 @@ Describe 'Task S2 -- Option N: sentence shape on the remaining Options run-ons (
                 (& $script:s2WordCount $s) | Should -BeLessOrEqual 40 -Because "160 sentence '$s' must fit the body budget"
             }
             $rec.Text | Should -Not -CMatch '[.!?]\s+[a-z]'
+        }
+    }
+}
+
+Describe 'Task S3 -- dormancy-family compaction (010/030/040/050, text-only)' {
+    BeforeAll {
+        $script:s3s010 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $script:s3s030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        $script:s3s040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:s3s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+
+        # --- Rendered-text mirror -------------------------------------------------
+        # Same mirror the 'Task S2' Describe carries, which in turn mirrors
+        # tools/Measure-AssessmentText.ps1 (the DEFINITION SOURCE for the cleanBody
+        # transform and the case-SENSITIVE splitter). Re-declared rather than shared
+        # because a helper parked in another Describe's BeforeAll is invisible when
+        # Pester runs this Describe alone under -FullNameFilter.
+        $script:s3Rendered = {
+            param([string]$Text)
+            $t = "$Text".Trim()
+            $t = $t -replace "\s*$([char]0x2014)\s*", ', '
+            $t = $t -replace '\s*--\s*', ', '
+            $t = $t -replace ';\s*', ', '
+            $t = $t -replace ',\s*,', ','
+            $t = $t -replace '^,\s*', ''
+            return $t
+        }
+        $script:s3WordCount = {
+            param([string]$Text)
+            return @((& $script:s3Rendered $Text) -split '\s+' | Where-Object { $_ }).Count
+        }
+        $script:s3Sentences = {
+            param([string]$Text)
+            return @((& $script:s3Rendered $Text) -csplit '(?<=[.!?])\s+(?=[A-Z0-9])')
+        }
+        $script:s3CalloutLead = '\b(NOTE|SECURITY|CAUTION|IMPORTANT):'
+
+        # The two-sentence Evidence string Get-NiSignatureAssessment emits for an
+        # 'Automation' verdict (SignInLogCollection.psm1:155) -- a counts sentence, then
+        # the pattern-reading sentence. Both AUTOMATION_ACCOUNT card families append it
+        # verbatim, and it is what makes the live cards eight bullets long.
+        $script:s3NiEvidence = " Non-interactive sign-in log (last 7 days): 8 events, 1 distinct application (Microsoft Authentication Broker), 0% from a registered device. This pattern -- steady traffic, a narrow application set, and no registered device -- is consistent with unattended automation rather than a user's device."
+
+        # --- Fixtures -------------------------------------------------------------
+        # Both 040 fixtures reproduce a MEASURED live card from the 20260824 reference
+        # run (the three AUTOMATION_ACCOUNT segments tools/Measure-AssessmentText.ps1
+        # flagged at 8 rendered sentences against a 7-sentence budget).
+        function script:Get-S3Rec040NiRecency {
+            # Live shape: extulalt@ / mestr@ -- truly dormant, recent non-interactive
+            # sign-in, profiled Automation verdict, a dated workload history and OneDrive
+            # content. Renders through 040's NI-recency AUTOMATION_ACCOUNT sub-tag.
+            param([string]$NiEvidence = $script:s3NiEvidence)
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 202
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $true
+            $ctx.DaysSinceNonInteractive = 0
+            $ctx.LastNonInteractiveSignIn = '2026-08-23'
+            $ctx.NiSignatureVerdict = 'Automation'
+            $ctx.NiEvidence = $NiEvidence
+            $ctx.LastWorkloadActivity = '2025-04-17'
+            $ctx.LastWorkloadActivitySource = 'SharePoint'
+            $ctx.DaysSinceLastWorkloadActivity = 494
+            $ctx.ODStorageMB = 36659.2
+            $ctx.AnnualCost = 104.40
+            $results = Invoke-Scenarios -Scenarios @($script:s3s040) -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+        }
+
+        function script:Get-S3Rec040Verdict {
+            # Live shape: mailout@ -- workload-active but interactively silent, profiled
+            # Automation verdict, mailbox content. Renders through 040's verdict-Automation
+            # branch inside the interactive-activity arm.
+            param([string]$NiEvidence = $script:s3NiEvidence, [switch]$Admin)
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 1924
+            $ctx.EmailSend = 173; $ctx.EmailReceive = 11
+            $ctx.HasAnyActivity = $true
+            $ctx.LastNonInteractiveSignIn = '2026-08-21'
+            $ctx.DaysSinceNonInteractive = 3
+            $ctx.NiSignatureVerdict = 'Automation'
+            $ctx.NiEvidence = $NiEvidence
+            $ctx.MailboxSizeMB = 204.8
+            $ctx.AnnualCost = 104.40
+            if ($Admin) { $ctx.IsAdmin = $true; $ctx.AdminRolesDisplay = 'Global Administrator' }
+            $results = Invoke-Scenarios -Scenarios @($script:s3s040) -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+        }
+
+        function script:Get-S3Rec030Receive {
+            # Live shape: appleid@ / marketing@ -- no sign-in record, receive-only mail
+            # flow below the conversion thresholds, so the conversion is named in prose.
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $true
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 104.40
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 11
+            $ctx.MailboxSizeMB = 400
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.HasTeamsEntitlement = $false
+            $ctx.DaysSinceAccountCreated = 400
+            $results = Invoke-Scenarios -Scenarios @($script:s3s030) -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' } | Select-Object -First 1
+        }
+
+        function script:Get-S3Rec030Blocked {
+            # 030's blocked SHARED_MBX_CANDIDATE -- the MDO-netting arm S2 measured at 45
+            # rendered words. -Unpriced exercises the FIX-4 hedge 040 already carries.
+            param([switch]$Mdo, [switch]$Unpriced)
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.MailboxType = 'UserMailbox'; $ctx.IsAdmin = $false
+            $ctx.AnnualCost = $(if ($Unpriced) { 0 } else { 114.96 })
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 250
+            $ctx.MailboxSizeMB = 3000
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.ArchiveStatus = 'Active'
+            $ctx.DaysSinceAccountCreated = 400
+            if ($Mdo) { $ctx.MdoCoverageNonBuiltIn = $true; $ctx.MdoPolicyCoverage = 'AntiPhish:Default' }
+            $results = Invoke-Scenarios -Scenarios @($script:s3s030) -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+        }
+
+        function script:Get-S3Rec040Blocked {
+            param([switch]$Mdo, [switch]$Unpriced)
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 279
+            $ctx.AnnualCost = $(if ($Unpriced) { 0 } else { 114.96 })
+            $ctx.MailboxType = 'UserMailbox'; $ctx.IsSharedMailbox = $false; $ctx.IsAdmin = $false
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 1053
+            $ctx.MailboxSizeMB = 3934.4; $ctx.ArchiveStatus = 'Active'
+            $ctx.HasAnyActivity = $true
+            if ($Mdo) { $ctx.MdoCoverageNonBuiltIn = $true; $ctx.MdoPolicyCoverage = 'AntiPhish:Default' }
+            $results = Invoke-Scenarios -Scenarios @($script:s3s040) -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+        }
+
+        function script:Get-S3Rec050 {
+            # -RightSize: recent sign-in + zero workload -> the E1 right-size arm, which
+            # KEEPS a licence on the account. Without it: no recent sign-in, no Cloud PC
+            # -> the flat-removal arm, whose note wording is byte-pinned below.
+            param([switch]$RightSize)
+            $ctx = New-BaseUserContext
+            $ctx.HasAnyActivity = $false; $ctx.IsDormant = $false
+            $ctx.SkuList = @('SPE_E5', 'Microsoft_365_Copilot', 'POWERAPPS_PER_USER')
+            $ctx.AnnualCost = 700; $ctx.MonthlyCost = [math]::Round(700 / 12, 2)
+            $ctx.HasCpcEnterprise = $false
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.CopilotUsage = $null
+            $ctx.MailboxSizeMB = 3000
+            if ($RightSize) { $ctx.DaysSinceSignIn = 15; $ctx.LastSignIn = '2025-03-16' }
+            else { $ctx.DaysSinceSignIn = 200; $ctx.LastSignIn = '2025-01-01' }
+            $t = New-TestTenantContext
+            # CopilotData withheld -> the unmeasured Copilot state (c), which carried a
+            # removal verb on both arms before this task.
+            $t.AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
+            $results = Invoke-Scenarios -Scenarios @($script:s3s050) -Context $ctx -TenantContext $t
+            return $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' } | Select-Object -First 1
+        }
+    }
+
+    It 'The rendered mirror follows cleanBody, is case-sensitive at the boundary, and can fail (non-vacuity)' {
+        (& $script:s3WordCount 'alpha -- beta') | Should -Be 2
+        (& $script:s3WordCount 'alpha; beta')   | Should -Be 2
+        (& $script:s3Sentences 'One. two three.').Count | Should -Be 1
+        (& $script:s3Sentences 'One. Two three.').Count | Should -Be 2
+        'NOTE: something' | Should -Match $script:s3CalloutLead
+        'Nothing to see here' | Should -Not -Match $script:s3CalloutLead
+        'One. two three.' | Should -CMatch '[.!?]\s+[a-z]'
+        'One. Two three.' | Should -Not -CMatch '[.!?]\s+[a-z]'
+    }
+
+    Context 'A -- 040 AUTOMATION_ACCOUNT cards fit the 7-sentence budget' {
+        It 'NI-recency card (live extulalt/mestr shape) renders at most 7 sentences' {
+            $rec = Get-S3Rec040NiRecency
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'unattended automation' -Because 'non-vacuity: the profiled evidence must actually render'
+            (& $script:s3Sentences $rec.Text).Count | Should -BeLessOrEqual 7
+        }
+
+        It 'Verdict-Automation card (live mailout shape) renders at most 7 sentences and drops the restatement' {
+            $rec = Get-S3Rec040Verdict
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'yet M365 workload activity continues' -Because 'non-vacuity: this is the verdict-Automation branch'
+            (& $script:s3Sentences $rec.Text).Count | Should -BeLessOrEqual 7
+            $rec.Text | Should -Not -Match 'The activity pattern is consistent with an automation or service account' -Because "NiEvidence's own closing sentence already states the automation reading"
+        }
+
+        It 'Admin twin of the verdict card drops the same restatement and keeps its CA advice' {
+            $rec = Get-S3Rec040Verdict -Admin
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'on admin account \(Global Administrator\)'
+            $rec.Text | Should -Not -Match 'The activity pattern is consistent with an automation or service account'
+            $rec.Text | Should -Match 'Conditional Access covers non-interactive flows'
+            (& $script:s3Sentences $rec.Text).Count | Should -BeLessOrEqual 7
+        }
+
+        It 'The restatement SURVIVES as the claim carrier when NiEvidence is absent' {
+            # The branch gate is NiSignatureVerdict -eq 'Automation' and
+            # Get-NiSignatureAssessment always emits Evidence for that verdict, so this is
+            # the defensive path -- but without it a caller that supplies the verdict alone
+            # would get a card that never states the automation reading at all.
+            $rec = Get-S3Rec040Verdict -NiEvidence ''
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'The activity pattern is consistent with an automation or service account operating under a user license'
+            $rec.Text | Should -Not -CMatch '[.!?]\s+[a-z]'
+        }
+
+        It 'Keeps every fact both AUTOMATION_ACCOUNT families carried' {
+            $ni = Get-S3Rec040NiRecency
+            $vd = Get-S3Rec040Verdict
+            foreach ($r in @($ni, $vd)) {
+                $r.Text | Should -Match 'No interactive sign-in for \d+ days'
+                $r.Text | Should -Match 'Last non-interactive sign-in: 2026-08-\d+ \(\d+ days? ago\)'
+                $r.Text | Should -Match 'Workload activity \(last 90d\):'
+                $r.Text | Should -Match "Review the account's purpose"
+                $r.Text | Should -Match 'Workload Identity'
+                $r.Text | Should -Match 'Non-interactive sign-in log \(last 7 days\)'
+                $r.Text | Should -Match 'IMPORTANT:'
+                $r.Text | Should -Not -CMatch '[.!?]\s+[a-z]'
+            }
+            # PR #57's workload-history evidence rides only on the NI-recency family
+            $ni.Text | Should -Match 'Most recently recorded M365 workload activity \(SharePoint\): 2025-04-17, 494 days ago'
+        }
+
+        It 'Every rendered body sentence is within the 40-word budget' {
+            foreach ($rec in @((Get-S3Rec040NiRecency), (Get-S3Rec040Verdict), (Get-S3Rec040Verdict -Admin))) {
+                foreach ($s in (& $script:s3Sentences $rec.Text)) {
+                    if ($s -match $script:s3CalloutLead) { continue }
+                    (& $script:s3WordCount $s) | Should -BeLessOrEqual 40 -Because "040 sentence '$s' must fit the body budget"
+                }
+            }
+        }
+
+        It 'Money/Tier/Confidence pins unchanged (text-only task)' {
+            $ni = Get-S3Rec040NiRecency
+            $ni.Savings | Should -Be 104.40
+            $ni.Tier | Should -Be 1
+            $ni.Confidence | Should -Be 'High'
+            $ni.Priority | Should -Be 38
+            $vd = Get-S3Rec040Verdict
+            $vd.Savings | Should -Be 104.40
+            $vd.Tier | Should -Be 1
+            $vd.Confidence | Should -Be 'Medium'
+            $adm = Get-S3Rec040Verdict -Admin
+            $adm.Savings | Should -Be 0
+            $adm.Tier | Should -Be 2
+            $adm.Confidence | Should -Be 'Review'
+        }
+    }
+
+    Context 'B -- 030 activity-detected card fits the 40-word sentence budget' {
+        It 'No non-callout sentence exceeds 40 rendered words' {
+            $rec = Get-S3Rec030Receive
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'The receive-only profile' -Because 'non-vacuity: the prose conversion option must render'
+            foreach ($s in (& $script:s3Sentences $rec.Text)) {
+                if ($s -match $script:s3CalloutLead) { continue }
+                (& $script:s3WordCount $s) | Should -BeLessOrEqual 40 -Because "030 sentence '$s' must fit the body budget"
+            }
+        }
+
+        It 'Keeps every fact the 46-word run-on carried' {
+            $rec = Get-S3Rec030Receive
+            $rec.Text | Should -Match 'No interactive sign-in on record, however activity was detected in the last 90 days'
+            $rec.Text | Should -Match 'SMTP AUTH, delegated, or app-only access'
+            $rec.Text | Should -Match 'receive-only mail flow'
+            $rec.Text | Should -Match 'The receive-only profile \(0 sent, 11 received, no other workload activity\)'
+            $rec.Text | Should -Match 'free under 50 GB, primary SMTP and aliases preserved'
+            $rec.Text | Should -Match '104[.,]40'
+            $rec.Text | Should -Match 'Review account usage'
+            $rec.Text | Should -Not -CMatch '[.!?]\s+[a-z]'
+        }
+
+        It 'The conversion option leads with an isAdvisory form so the renderer floats it last' {
+            # M365-Heatmap.ps1:2868 / M365-RemediationPlan.ps1 -- the closed set opens with
+            # 'Consider ' / 'Review '. A near-miss lead silently fails to float.
+            $rec = Get-S3Rec030Receive
+            $sentences = & $script:s3Sentences $rec.Text
+            $opt = @($sentences | Where-Object { $_ -cmatch 'conversion to a shared mailbox' })
+            $opt.Count | Should -Be 1
+            $opt[0] | Should -CMatch '^(Consider |Review |The license may be a candidate|The current license may|May be a candidate|Desktop app access may|The Cloud PC license may be a candidate)'
+        }
+
+        It 'Money/Tier/Confidence pins unchanged (text-only task)' {
+            $rec = Get-S3Rec030Receive
+            $rec.Savings | Should -Be 0
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'Review'
+        }
+    }
+
+    Context 'C -- 050 Power Platform / Copilot notes follow the right-size flag' {
+        It 'Right-size (keep) path: neither note tells the reader to remove the license' {
+            $rec = Get-S3Rec050 -RightSize
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'may be oversized' -Because 'non-vacuity: this must be the right-size arm, which keeps a licence'
+            $rec.Text | Should -Match 'Power Platform admin center before changing the license'
+            $rec.Text | Should -Match 'verify Copilot usage before changing the license'
+            $rec.Text | Should -Not -Match 'Power Platform admin center before removing\.'
+            $rec.Text | Should -Not -Match 'verify Copilot usage before removing\.'
+        }
+
+        It 'Right-size path keeps both notes complete (no fact dropped) and nothing glues' {
+            $rec = Get-S3Rec050 -RightSize
+            $rec.Text | Should -Match 'Power Automate flows and Power Apps run server-side without generating M365 app activity'
+            $rec.Text | Should -Match 'the Copilot usage report was not collected this run, so Copilot activity could not be measured'
+            $rec.Text | Should -Not -CMatch '[.!?]\s+[a-z]'
+            foreach ($s in (& $script:s3Sentences $rec.Text)) {
+                if ($s -match $script:s3CalloutLead) { continue }
+                (& $script:s3WordCount $s) | Should -BeLessOrEqual 40 -Because "050 sentence '$s' must fit the body budget"
+            }
+        }
+
+        It 'Flat-removal path keeps BOTH note strings byte-identical (PR #189 pinned form)' {
+            $rec = Get-S3Rec050
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'may be a candidate for removal or reassignment' -Because 'non-vacuity: this must be the flat-removal arm'
+            $rec.Text | Should -Match ([regex]::Escape(' Note: user holds Power Apps Premium -- Power Automate flows and Power Apps run server-side without generating M365 app activity. Review usage via Power Platform admin center before removing.'))
+            $rec.Text | Should -Match ([regex]::Escape(' Note: user holds a Copilot license, but the Copilot usage report was not collected this run, so Copilot activity could not be measured -- verify Copilot usage before removing.'))
+        }
+
+        It 'Money/Tier/Confidence unchanged on both arms (text-only task)' {
+            $rs = Get-S3Rec050 -RightSize
+            $rs.Tier | Should -Be 1
+            $rs.Confidence | Should -Be 'Review'
+            $rs.Savings | Should -BeGreaterThan 0
+            $flat = Get-S3Rec050
+            $flat.Tier | Should -Be 1
+            $flat.Savings | Should -Be 700
+        }
+    }
+
+    Context 'E/F -- 030/040 blocked SHARED_MBX_CANDIDATE reclaim clause' {
+        It 'F: the MDO netting Option 1 sentence fits the 40-word budget on both files' {
+            foreach ($rec in @((Get-S3Rec030Blocked -Mdo), (Get-S3Rec040Blocked -Mdo))) {
+                $rec | Should -Not -BeNullOrEmpty
+                $rec.Text | Should -Match 'Conversion to an unlicensed shared mailbox is blocked' -Because 'non-vacuity: this is the blocked card'
+                foreach ($s in (& $script:s3Sentences $rec.Text)) {
+                    if ($s -match $script:s3CalloutLead) { continue }
+                    (& $script:s3WordCount $s) | Should -BeLessOrEqual 40 -Because "blocked-card sentence '$s' must fit the body budget"
+                }
+            }
+        }
+
+        It 'F: keeps the MDO scope fact, the priced standalone MDO P1 option and the netted framing' {
+            foreach ($rec in @((Get-S3Rec030Blocked -Mdo), (Get-S3Rec040Blocked -Mdo))) {
+                $rec.Text | Should -Match 'standalone Defender for O365 P1 add-on'
+                $rec.Text | Should -Match '20[.,]76'
+                $rec.Text | Should -Match '94[.,]20'
+                $rec.Text | Should -Match '114[.,]96'
+                $rec.Text | Should -Match 'MDO policy scope'
+                $rec.Text | Should -Match '\. Option 1: review whether the retained content is still required'
+                $rec.Text | Should -Match '\. Option 2: convert while retaining'
+                $rec.Savings | Should -Be 0
+                $rec.Tier | Should -Be 2
+                $rec.Confidence | Should -Be 'Review'
+                $rec.Text | Should -Not -CMatch '[.!?]\s+[a-z]'
+            }
+        }
+
+        It 'E: 030 gains 040 FIX-4 unpriced hedge -- no zero-euro reclaim is ever quoted' {
+            foreach ($rec in @((Get-S3Rec030Blocked -Unpriced), (Get-S3Rec030Blocked -Mdo -Unpriced))) {
+                $rec | Should -Not -BeNullOrEmpty
+                $rec.Text | Should -Match 'Conversion to an unlicensed shared mailbox is blocked' -Because 'non-vacuity: this is the blocked card'
+                $rec.Text | Should -Match 'current pricing data does not show an annual cost to quote'
+                $rec.Text | Should -Not -Match '0[.,]00'
+                $rec.Savings | Should -Be 0 -Because 'the hedge is prose only -- the booked figure was already 0 on this branch'
+            }
+        }
+
+        It 'E: 040 keeps its own FIX-4 hedge byte-identically (the twin it was mirrored from)' {
+            (Get-S3Rec040Blocked -Unpriced).Text | Should -Match 'current pricing data does not show an annual cost to quote'
+            (Get-S3Rec040Blocked -Mdo -Unpriced).Text | Should -Match 'current pricing data does not show an annual cost to quote for either path'
+        }
+
+        It 'E/F: the 030 and 040 blocked clauses stay byte-identical from the blocker onward, on every arm' {
+            $marker = 'Conversion to an unlicensed shared mailbox is blocked'
+            $pairs = @(
+                @{ a = (Get-S3Rec030Blocked).Text;                b = (Get-S3Rec040Blocked).Text }
+                @{ a = (Get-S3Rec030Blocked -Mdo).Text;           b = (Get-S3Rec040Blocked -Mdo).Text }
+                @{ a = (Get-S3Rec030Blocked -Unpriced).Text;      b = (Get-S3Rec040Blocked -Unpriced).Text }
+                @{ a = (Get-S3Rec030Blocked -Mdo -Unpriced).Text; b = (Get-S3Rec040Blocked -Mdo -Unpriced).Text }
+            )
+            foreach ($p in $pairs) {
+                $ia = $p.a.IndexOf($marker); $ib = $p.b.IndexOf($marker)
+                $ia | Should -BeGreaterThan -1
+                $ib | Should -BeGreaterThan -1
+                $p.a.Substring($ia) | Should -BeExactly $p.b.Substring($ib) -Because '030 and 040 blocked cards are deliberate twins from the blocker clause onward'
+            }
         }
     }
 }

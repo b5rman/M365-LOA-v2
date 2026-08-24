@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,165 tests
+tests/                                   # 29 Pester test files, 5,186 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,20 +443,25 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.154** -- latest change below; the full history (160 entries) is in
+Current: **v0.9.155** -- latest change below; the full history (161 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.154 -- Option lists render as numbered one-line choices instead of run-on sentences
+### v0.9.155 -- Shorter dormancy-family assessment cards
 
-- Six assessment cards that presented their choices as a single long "Options: (a) ..., or
-  (b) ..." sentence now present each choice as its own numbered "Option 1:" / "Option 2:"
-  line on every surface: the disabled F-series account on litigation hold, the blocked
-  shared-mailbox conversions (never-signed-in and dormant), the three unlicensed-data-at-risk
-  variants, and the resource-mailbox review. The unlicensed-data cards also split their
-  data-lifecycle facts (30/60/93-day deadlines, both pay-as-you-go rates, the archive-billing
-  condition) into separate short sentences -- every figure and deadline is unchanged.
-- Figures, confidence levels, and assessment logic are unchanged everywhere.
-- **Test coverage**: 5,141 -> 5,165 Pester tests.
+- The automation-account assessments no longer repeat their own conclusion: the sign-in
+  citation folds into the opening sentence and a sentence that restated what the sign-in
+  evidence already established is dropped (it still appears when that evidence is absent),
+  bringing the longest cards within the report's sentence budget.
+- The receive-only mailbox observation splits its 46-word sentence into a short evidence
+  sentence and a separate conversion suggestion.
+- On zero-activity cards where the assessment keeps a (cheaper) license, the Power
+  Platform and Copilot caution notes now speak of "changing" rather than "removing" the
+  license; full-removal cards keep their existing wording byte-for-byte.
+- Two disabled-account-on-hold cards now show their conditional savings figure as its own
+  line instead of it merging into the data-backup warning, and a cost hedge prevents a
+  misleading EUR 0.00 estimate when no price is on file. Figures, confidence levels, and
+  assessment logic are unchanged everywhere.
+- **Test coverage**: 5,165 -> 5,186 Pester tests.
 
 ## License
 
