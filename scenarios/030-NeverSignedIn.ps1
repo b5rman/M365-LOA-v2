@@ -462,7 +462,13 @@
                         # excluded-from-scope figure. KEEP BYTE-TWINNED with 040.
                         $reclaimOption = "if not, conversion frees about $([char]0x20AC)$($netB.ToString('N2'))/yr with a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) retaining MDO policy scope, or $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr if the mailbox leaves that scope"
                     } else {
-                        $reclaimOption = "if not, conversion would still leave a choice between keeping a standalone Defender for O365 P1 add-on or excluding the mailbox from MDO policy scope -- current pricing data does not show an annual cost to quote for either path"
+                        # PR S3 cubic round: the old fallback said no cost could be quoted
+                        # "for either path" while this block's own guard proves the add-on
+                        # price IS known ($mdoP1Annual -gt 0) -- and it rendered a 50-word
+                        # Option sentence. Now names the known add-on price and hedges only
+                        # the genuinely unpriced held license; 39 rendered words in the
+                        # Option wrapper. KEEP BYTE-TWINNED with 040.
+                        $reclaimOption = "if not, the options are a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) or leaving MDO policy scope -- the held license is unpriced, so no savings figure is quoted"
                     }
                     $mdoRetainNote = " Note: the retain-an-Exchange-license path also requires a standalone Defender for O365 P1 add-on while the mailbox remains in MDO policy scope."
                 } else {

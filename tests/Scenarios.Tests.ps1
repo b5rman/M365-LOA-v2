@@ -51457,7 +51457,10 @@ Describe 'Task S3 -- dormancy-family compaction (010/030/040/050, text-only)' {
 
     Context 'E/F -- 030/040 blocked SHARED_MBX_CANDIDATE reclaim clause' {
         It 'F: the MDO netting Option 1 sentence fits the 40-word budget on both files' {
-            foreach ($rec in @((Get-S3Rec030Blocked -Mdo), (Get-S3Rec040Blocked -Mdo))) {
+            # The -Mdo -Unpriced fixtures joined after the cubic round on PR S3: that arm
+            # rendered 50 words (and falsely claimed no cost could be quoted "for either
+            # path" while its own guard proves the add-on price is known).
+            foreach ($rec in @((Get-S3Rec030Blocked -Mdo), (Get-S3Rec040Blocked -Mdo), (Get-S3Rec030Blocked -Mdo -Unpriced), (Get-S3Rec040Blocked -Mdo -Unpriced))) {
                 $rec | Should -Not -BeNullOrEmpty
                 $rec.Text | Should -Match 'Conversion to an unlicensed shared mailbox is blocked' -Because 'non-vacuity: this is the blocked card'
                 foreach ($s in (& $script:s3Sentences $rec.Text)) {
@@ -51487,15 +51490,30 @@ Describe 'Task S3 -- dormancy-family compaction (010/030/040/050, text-only)' {
             foreach ($rec in @((Get-S3Rec030Blocked -Unpriced), (Get-S3Rec030Blocked -Mdo -Unpriced))) {
                 $rec | Should -Not -BeNullOrEmpty
                 $rec.Text | Should -Match 'Conversion to an unlicensed shared mailbox is blocked' -Because 'non-vacuity: this is the blocked card'
-                $rec.Text | Should -Match 'current pricing data does not show an annual cost to quote'
-                $rec.Text | Should -Not -Match '0[.,]00'
                 $rec.Savings | Should -Be 0 -Because 'the hedge is prose only -- the booked figure was already 0 on this branch'
             }
+            # The two arms hedge differently since the cubic round: the plain arm has NO
+            # known price at all; the MDO arm's add-on price IS known (its own guard) and
+            # must be quoted -- only the held license stays hedged. Neither may render a
+            # zero-euro reclaim figure, but the MDO arm legitimately quotes the ADD-ON
+            # price, so the zero-euro ban is asserted against the reclaim wording, not
+            # the whole text.
+            $plain = (Get-S3Rec030Blocked -Unpriced).Text
+            $plain | Should -Match 'current pricing data does not show an annual cost to quote'
+            $plain | Should -Not -Match '0[.,]00'
+            $mdoArm = (Get-S3Rec030Blocked -Mdo -Unpriced).Text
+            $mdoArm | Should -Match 'standalone Defender for O365 P1 add-on \(.20[.,]76/yr\)' -Because 'the add-on price is known in this block and must not be hidden (cubic, PR S3); the dot stands for the euro sign, kept out of this single-quoted pattern'
+            $mdoArm | Should -Match 'the held license is unpriced, so no savings figure is quoted'
+            $mdoArm | Should -Not -Match 'would free approximately'
+            $mdoArm | Should -Not -Match 'for either path'
         }
 
-        It 'E: 040 keeps its own FIX-4 hedge byte-identically (the twin it was mirrored from)' {
+        It 'E: 040 keeps its own hedge byte-identically (the twin the 030 fix was mirrored from)' {
             (Get-S3Rec040Blocked -Unpriced).Text | Should -Match 'current pricing data does not show an annual cost to quote'
-            (Get-S3Rec040Blocked -Mdo -Unpriced).Text | Should -Match 'current pricing data does not show an annual cost to quote for either path'
+            $mdoArm40 = (Get-S3Rec040Blocked -Mdo -Unpriced).Text
+            $mdoArm40 | Should -Match 'standalone Defender for O365 P1 add-on \(.20[.,]76/yr\)'
+            $mdoArm40 | Should -Match 'the held license is unpriced, so no savings figure is quoted'
+            $mdoArm40 | Should -Not -Match 'for either path'
         }
 
         It 'E/F: the 030 and 040 blocked clauses stay byte-identical from the blocker onward, on every arm' {
