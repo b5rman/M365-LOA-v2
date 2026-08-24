@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,216 tests
+tests/                                   # 29 Pester test files, 5,238 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,21 +443,21 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.156** -- latest change below; the full history (162 entries) is in
+Current: **v0.9.157** -- latest change below; the full history (163 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.156 -- Right-size assessment cards regain their savings badge
+### v0.9.157 -- Shelfware and add-on cards: shorter cautions, every cost badge back
 
-- The Business Standard downgrade cards' savings figure renders as its own euro badge
-  again: the cross-route disclosures that used to trail the money line (hiding the badge
-  and burying the figure mid-card) are compacted to one sentence each and now precede it.
-  The E3-to-E1 cards get the same money-last treatment and drop a sentence that restated
-  the headline. The co-held-Basic disclosure keeps its retention-neutrality note.
-- The Frontline downgrade SharePoint caution and the Cloud PC guard on the Frontline
-  pipeline card are shortened with every fact kept (storage caps, eligibility terms,
-  the E3 alternative). Figures, confidence levels, and assessment logic are unchanged
-  everywhere.
-- **Test coverage**: 5,186 -> 5,216 Pester tests.
+- Seven shelfware/add-on card shapes regain their cost badge: the Windows license waste
+  cards (all five variants) and the Visio/Project downgrade-alternative and already-holds notes had prose
+  continuing after the cost line, which suppressed the euro badge and produced run-on
+  bullets of up to 55 words. The notes now precede the cost line and the longest
+  sentences are halved (55 to 31, 53 to 27, 46 to 29, 45 to 26 words). The Copilot
+  Business prerequisite note is split into readable sentences, and the seeded-Visio
+  review names the seeded web app precisely. Ten files were measured branch by branch;
+  the 49 already-compliant shapes are untouched. Figures, confidence levels, and
+  assessment logic are unchanged everywhere.
+- **Test coverage**: 5,216 -> 5,238 Pester tests.
 
 ## License
 

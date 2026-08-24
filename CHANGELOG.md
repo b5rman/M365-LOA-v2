@@ -1,10 +1,23 @@
 # Changelog
 
-Current: **v0.9.156**
+Current: **v0.9.157**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.157 -- Shelfware and add-on cards: shorter cautions, every cost badge back
+
+- Seven shelfware/add-on card shapes regain their cost badge: the Windows license waste
+  cards (all five variants) and the Visio/Project downgrade-alternative and already-holds notes had prose
+  continuing after the cost line, which suppressed the euro badge and produced run-on
+  bullets of up to 55 words. The notes now precede the cost line and the longest
+  sentences are halved (55 to 31, 53 to 27, 46 to 29, 45 to 26 words). The Copilot
+  Business prerequisite note is split into readable sentences, and the seeded-Visio
+  review names the seeded web app precisely. Ten files were measured branch by branch;
+  the 49 already-compliant shapes are untouched. Figures, confidence levels, and
+  assessment logic are unchanged everywhere.
+- **Test coverage**: 5,216 -> 5,238 Pester tests.
 
 ### v0.9.156 -- Right-size assessment cards regain their savings badge
 
