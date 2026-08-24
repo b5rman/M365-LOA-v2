@@ -19756,7 +19756,11 @@ Describe 'PR2 -- scenario fold-ins (2026-07-04)' {
             $r = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
             $r.Count | Should -Be 1
             $r[0].Text | Should -Not -Match 'keeps the licensed web app'
-            $r[0].Text | Should -Match 'keeps basic web-based task updates, though full Project Online access and Roadmap editing would be lost'
+            # Task S5 rebaseline (wording only): the parenthetical was unpacked into a
+            # plain clause when this 45/55-word run-on was split in two. The RC7 claim
+            # this test exists for -- Project names the real web-capability loss instead
+            # of borrowing Visio's "keeps the licensed web app" -- is asserted unchanged.
+            $r[0].Text | Should -Match 'keeps basic web-based task updates, but drops full Project Online access and Roadmap editing'
         }
 
         It 'Project Plan 5 (Premium) downgrade mention additionally names the Plan-5-only portfolio/resource-capacity loss' {
@@ -27431,11 +27435,12 @@ Describe 'v0.9.71 -- sentence-boundary periods before appended evidence notes (r
     }
 
     # Review addition (PR-7 completeness): the 095 activations-verifiable branch
-    # ends its base text at "Annual cost: EUR<N2>" and then appends
-    # " The user already holds ..." when the downgrade target is co-held. Without
-    # a terminating period on the cost figure the append merged into the same
-    # bullet; the cost figure now carries the terminator.
-    It '095-Shelfware: already-holds-target note starts its own sentence after the cost figure' {
+    # adds " The user already holds ..." when the downgrade target is co-held, and
+    # that disclosure must open its own sentence rather than merging into the
+    # preceding bullet. Task S5 moved the splice point ahead of the "Annual cost:"
+    # sentence (so the euro chip survives), which leaves the boundary assertion --
+    # the point of this test -- biting exactly as before.
+    It '095-Shelfware: already-holds-target note starts its own sentence' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E3', 'PROJECTPROFESSIONAL', 'PROJECT_P1')
         $results = Invoke-Scenarios -Scenarios @($script:sbp095) -Context $ctx -TenantContext $script:sbpTenant
@@ -28505,7 +28510,7 @@ Describe 'Task C4 Part 2 -- "Current annual cost:" whole-account sites dropped; 
             $rec.Confidence | Should -Be 'Review'
         }
 
-        It '215-WindowsLicenseWaste $baseText (:86) is deliberately left unterminated -- always dash-continued, never the string end' {
+        It '215-WindowsLicenseWaste cost sentence is LAST and period-terminated (Task S5 rebaseline of the dash-continued shape)' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('WIN10_PRO_ENT_SUB')
             $ctx.ActivatedPlatforms = 'Mac'
@@ -28514,16 +28519,16 @@ Describe 'Task C4 Part 2 -- "Current annual cost:" whole-account sites dropped; 
             $results = Invoke-Scenarios -Scenarios @($script:c4pS215) -Context $ctx -TenantContext $tenant
             $rec = $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
-            # Culture-independent (was '[^.]+', which cannot cross the decimal point of
-            # the formatted N2 figure under a period-decimal culture like en-US -- CI runs
-            # windows-latest with no culture override, so this pin red'd there while passing
-            # locally under a comma-decimal culture). '.+' (any char, incl. a literal '.')
-            # still asserts the dash-continuation genuinely follows the cost figure; the
-            # explicit -Not assertion pins the actual intent -- the sentence is NEVER
-            # period-terminated before its ' -- ' continuation (always dash-continued, per
-            # the file header comment above), regardless of decimal separator.
-            $rec.Text | Should -Match 'Annual cost: .+ -- '
-            $rec.Text | Should -Not -Match 'Annual cost: \S+\. -- '
+            # Task S5 REBASELINE. This test used to pin the OPPOSITE shape: the cost
+            # figure closed $baseText and every branch dash-continued its hedge onto it
+            # ("Annual cost: EUR X -- this user's Cloud PC ..."). cleanBody turns that
+            # ' -- ' into a comma, so the renderer saw ONE merged sentence -- the euro
+            # chip disappeared (extractAmount strips only a TRAILING money sentence) and
+            # two branches rendered a 46/53-word bullet. The hedge now sits BETWEEN the
+            # lead and the cost tail, so the cost sentence is last and terminated.
+            # Culture-independent by construction (no decimal-separator assumption).
+            $rec.Text | Should -Not -Match 'Annual cost: .+ -- '
+            $rec.Text | Should -Match 'Annual cost: \S+\.$'
             $rec.Text | Should -Not -Match '\.\.'
         }
 
@@ -51969,6 +51974,382 @@ Describe 'Task S4 -- right-size cards: money last, disclosures compact (080/081/
 
         It 'JOIN: no sentence boundary is followed by a lowercase initial' {
             (Get-S4Rec080Guard3).Text | Should -Not -MatchExactly '[.!?]\s+[a-z]'
+        }
+    }
+}
+
+# ============================================================================
+# Task S5 -- shelfware / add-on family compaction (091/095/100/105/106/150/175/
+# 215/220/240, text-only). Budgets are measured FIXTURE-INVOKED through the
+# Invoke-Scenarios chain, never by a source regex over string literals: the
+# interpolations make source length meaningless (plan revision I).
+#
+# The 20260824 reference run flagged ZERO segments for these files' tags, because
+# the harness only sees cards that FIRED on that tenant. The worklist below comes
+# from SOURCE-LEVEL measurement of every reachable rec.Text branch in the ten
+# files; the four over-budget branches it found are the ones pinned here.
+# ============================================================================
+Describe 'Task S5 -- shelfware/add-on family compaction (095/100/215/220 text-only)' {
+    BeforeAll {
+        $script:s5s095 = $script:allScenarios | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }
+        $script:s5s100 = $script:allScenarios | Where-Object { $_.Tag -eq 'COPILOT' }
+        $script:s5s175 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_REVIEW' }
+        $script:s5s215 = $script:allScenarios | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
+        $script:s5s220 = $script:allScenarios | Where-Object { $_.Tag -eq 'VISIO_SEEDED' }
+
+        # -- Rendered-text mirror (same idiom as the 'Task S2'/'Task S3' Describes,
+        # which mirror tools/Measure-AssessmentText.ps1 -- the DEFINITION SOURCE for
+        # cleanBody, the case-SENSITIVE splitter and the extractAmount chip strip).
+        # Re-declared rather than shared: a helper parked in another Describe's
+        # BeforeAll is invisible when Pester runs this Describe alone.
+        $script:s5Clean = {
+            param([string]$Text)
+            $t = "$Text".Trim()
+            $t = $t -replace "\s*$([char]0x2014)\s*", ', '
+            $t = $t -replace '\s*--\s*', ', '
+            $t = $t -replace ';\s*', ', '
+            $t = $t -replace ',\s*,', ','
+            $t = $t -replace '^,\s*', ''
+            return $t
+        }
+        # extractAmount, mirrored verbatim (M365-Heatmap.ps1:2731-2750): the trailing
+        # money sentence is stripped into a chip BEFORE formatRecBody splits, so it is
+        # not a rendered bullet. Returns @{ Body; Chip } -- Chip $null means the euro
+        # badge does NOT render and the figure stays buried in a bullet.
+        $script:s5Amount = {
+            param([string]$Text)
+            $eur = [char]0x20AC
+            $pats = @(
+                "\.\s*((?:Potential |Estimated )?(?:savings|cost|waste):\s*$eur[\d.,]+/mo\s*\($eur[\d.,]+/yr\))\.?$"
+                "\.\s*(Annual (?:waste|cost|overlap cost|savings|compliance cost|licensing cost):\s*$eur[\d.,]+(?:/yr)?)\.?$"
+                "\.\s*(Saves?\s*$eur[\d.,]+/mo\s*\($eur[\d.,]+/yr\))\.?$"
+                "\.\s*(Estimated compliance cost:\s*$eur[\d.,]+(?:/yr)?)\.?$"
+                "\.\s*((?:Annual |Estimated )?(?:cost|savings):\s*$eur[\d.,]+(?:/yr)?)\.?$"
+            )
+            $body = (& $script:s5Clean $Text)
+            foreach ($rx in $pats) {
+                if ($body -match $rx) {
+                    return @{ Chip = $Matches[1]; Body = ((($body -replace $rx, '.') -replace '\.\s*\.$', '.').Trim()) }
+                }
+            }
+            return @{ Chip = $null; Body = $body }
+        }
+        # Rendered bullets: cleanBody -> extractAmount -> case-sensitive split.
+        $script:s5Sentences = {
+            param([string]$Text)
+            return @((& $script:s5Amount $Text).Body -csplit '(?<=[.!?])\s+(?=[A-Z0-9])')
+        }
+        $script:s5CalloutLead = '\b(NOTE|SECURITY|CAUTION|IMPORTANT):'
+        # Longest NON-callout rendered sentence, in whitespace-delimited tokens
+        # (callouts are exempt from the word budget -- formatRecBody ejects them).
+        $script:s5MaxWords = {
+            param([string]$Text)
+            $ns = @((& $script:s5Sentences $Text) | Where-Object { $_ -notmatch $script:s5CalloutLead })
+            if ($ns.Count -eq 0) { return 0 }
+            return (@($ns | ForEach-Object { @($_ -split '\s+' | Where-Object { $_ }).Count }) | Measure-Object -Maximum).Maximum
+        }
+
+        # -- Fixtures ---------------------------------------------------------
+        function script:Get-S5Rec095Unpriced {
+            # 095's activations-verifiable branch with an UNPRICED downgrade target
+            # (PROJECT_P1 has no price row), which appends the "Alternatively, a
+            # downgrade ..." alternative. -Premium exercises the Plan-5-only extra
+            # clause -- the longest shape this file can render.
+            param([switch]$Premium, [switch]$Active)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @($(if ($Premium) { 'PROJECTPREMIUM' } else { 'PROJECTPROFESSIONAL' }))
+            if ($Active) { $ctx.EmailTotal = 30 }
+            $results = Invoke-Scenarios -Scenarios @($script:s5s095) -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' } | Select-Object -First 1
+        }
+        function script:Get-S5Rec095Visio {
+            # Same branch, Visio flavour: -Holds exercises the already-holds-target
+            # append, plain exercises the priced Option 1/Option 2 control.
+            param([switch]$Holds)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = if ($Holds) { @('SPE_E3', 'VISIOCLIENT', 'VISIOONLINE_PLAN1') } else { @('SPE_E3', 'VISIOCLIENT') }
+            $results = Invoke-Scenarios -Scenarios @($script:s5s095) -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' -and (([string[]]$_.Metadata['FlaggedSkus']) -contains 'VISIOCLIENT') } | Select-Object -First 1
+        }
+        function script:Get-S5Rec100Prereq {
+            param([switch]$Business)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('POWER_BI_PRO', $(if ($Business) { 'Microsoft_365_Copilot_Business' } else { 'Microsoft_365_Copilot' }))
+            $results = Invoke-Scenarios -Scenarios @($script:s5s100) -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -eq 'COPILOT_PREREQUISITE' } | Select-Object -First 1
+        }
+        function script:Get-S5Rec215 {
+            # Every 215 branch shares one lead + one money tail; $Sku and the Cloud PC
+            # fields select which hedge (if any) is appended between them.
+            param([string]$Sku = 'WIN10_PRO_ENT_SUB', [string]$CpcDays = $null, [switch]$CpcGap)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = if ($CpcDays -or $CpcGap) { @($Sku, 'CPC_E_2C8GB128GB') } else { @($Sku) }
+            $ctx.ActivatedPlatforms = 'Mac, iOS'
+            if ($CpcDays) { $ctx.CpcDaysSinceSignIn = $CpcDays }
+            if ($CpcGap) { $ctx.CpcDaysSinceSignIn = ''; $ctx.CpcUsageHours = '' }
+            $tenant = New-TestTenantContext
+            $tenant.Lookups = @{ Activations = @{ ($ctx.UPN) = @( [PSCustomObject]@{ 'Windows' = '0'; 'Mac' = '2'; 'iOS' = '1'; 'Android' = '0' } ) } }
+            $results = Invoke-Scenarios -Scenarios @($script:s5s215) -Context $ctx -TenantContext $tenant
+            return $results | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' } | Select-Object -First 1
+        }
+        function script:Get-S5Rec220 {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'VISIOONLINE_PLAN1')
+            $ctx.SPViewed = 2
+            $results = Invoke-Scenarios -Scenarios @($script:s5s220) -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -eq 'VISIO_SEEDED' } | Select-Object -First 1
+        }
+        function script:Get-S5Rec175Path4 {
+            $tenant = New-TestTenantContext
+            $tenant['HasPbiPremiumCapacity'] = $true
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'PBI_PREMIUM_PER_USER')
+            $results = Invoke-Scenarios -Scenarios @($script:s5s175) -Context $ctx -TenantContext $tenant
+            return $results | Where-Object { $_.Tag -eq 'PBI_REVIEW' } | Select-Object -First 1
+        }
+    }
+
+    It 'The rendered mirror follows cleanBody + extractAmount, is case-sensitive at the boundary, and can fail (non-vacuity)' {
+        $eur = [char]0x20AC
+        (& $script:s5MaxWords 'alpha -- beta') | Should -Be 2
+        (& $script:s5MaxWords 'alpha; beta')   | Should -Be 2
+        (& $script:s5Sentences 'One. two three.').Count | Should -Be 1
+        (& $script:s5Sentences 'One. Two three.').Count | Should -Be 2
+        (& $script:s5Amount "Held. Annual cost: $eur$('1,00').").Chip | Should -Not -BeNullOrEmpty
+        (& $script:s5Amount "Annual cost: $eur$('1,00'). Held.").Chip | Should -BeNullOrEmpty -Because 'extractAmount only chips a TRAILING money sentence'
+        'NOTE: something' | Should -Match $script:s5CalloutLead
+        'Nothing to see here' | Should -Not -Match $script:s5CalloutLead
+    }
+
+    Context 'A -- 095 unpriced-downgrade alternative fits the word budget and the money sentence stays last' {
+        It 'Project Plan 5 (longest shape: Plan-5-only clause + activity note) has no sentence over 40 rendered words' {
+            $rec = Get-S5Rec095Unpriced -Premium -Active
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'portfolio analysis/prioritization' -Because 'non-vacuity: this is the Plan-5-only shape'
+            (& $script:s5MaxWords $rec.Text) | Should -BeLessOrEqual 40
+            (& $script:s5Sentences $rec.Text).Count | Should -BeLessOrEqual 7
+        }
+        It 'Project Plan 3 has no sentence over 40 rendered words' {
+            $rec = Get-S5Rec095Unpriced
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Planner Plan 1'
+            (& $script:s5MaxWords $rec.Text) | Should -BeLessOrEqual 40
+        }
+        It 'Both unpriced-downgrade shapes keep every fact: the target, the missing price, and no invented figure' {
+            foreach ($rec in @((Get-S5Rec095Unpriced -Premium -Active), (Get-S5Rec095Unpriced))) {
+                $rec.Text | Should -Match 'Alternatively, a downgrade to Planner Plan 1'
+                $rec.Text | Should -Match 'no price is on file'
+                $rec.Text | Should -Match 'basic web-based task updates'
+                $rec.Text | Should -Match 'Project Online access and Roadmap editing'
+                $rec.Text | Should -Not -Match '0[.,]00'
+            }
+        }
+        It 'The money sentence is LAST and chips on every append shape (unpriced alternative / already-holds)' {
+            $cards = @{
+                'unpriced alternative' = (Get-S5Rec095Unpriced -Premium -Active)
+                'already holds target' = (Get-S5Rec095Visio -Holds)
+            }
+            foreach ($k in $cards.Keys) {
+                $rec = $cards[$k]
+                $rec | Should -Not -BeNullOrEmpty -Because "$k must render"
+                (& $script:s5Amount $rec.Text).Chip | Should -Not -BeNullOrEmpty -Because "$k must keep the euro chip -- the money sentence has to stay last"
+                $rec.Text | Should -Not -Match '\.\.'
+            }
+        }
+        It 'MONEY PIN: Savings/Tier/Confidence/Tag/FlaggedSkus unchanged on the touched 095 branches' {
+            $p5 = Get-S5Rec095Unpriced -Premium -Active
+            $p5.Savings    | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'PROJECTPREMIUM') * 12, 2))
+            $p5.Tier       | Should -Be 2
+            $p5.Confidence | Should -Be 'Review'
+            $p5.Tag        | Should -Be 'INACTIVE_ADDON'
+            ([string[]]$p5.Metadata['FlaggedSkus']) | Should -Be @('PROJECTPREMIUM')
+            $vis = Get-S5Rec095Visio -Holds
+            $vis.Savings    | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'VISIOCLIENT') * 12, 2))
+            $vis.Tier       | Should -Be 2
+            $vis.Confidence | Should -Be 'Review'
+            ([string[]]$vis.Metadata['FlaggedSkus']) | Should -Be @('VISIOCLIENT')
+        }
+        It 'CONTROL: the priced Option 1/Option 2 branch is untouched and still under budget' {
+            $rec = Get-S5Rec095Visio
+            $rec.Text | Should -Match 'Option 1: downgrade to Visio Plan 1'
+            $rec.Text | Should -Match 'Option 2: remove entirely'
+            (& $script:s5MaxWords $rec.Text) | Should -BeLessOrEqual 40
+        }
+    }
+
+    Context 'B -- 100 COPILOT_PREREQUISITE (Business) splits its 49-word run-on' {
+        It 'No sentence over 40 rendered words' {
+            $rec = Get-S5Rec100Prereq -Business
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match '300-seat tenant cap' -Because 'non-vacuity: this is the Business prerequisite card'
+            (& $script:s5MaxWords $rec.Text) | Should -BeLessOrEqual 40
+            (& $script:s5Sentences $rec.Text).Count | Should -BeLessOrEqual 5
+        }
+        It 'Keeps the BF-128 facts and the catalogue product name (Optibot PR #171 rule)' {
+            $rec = Get-S5Rec100Prereq -Business
+            $rec.Text | Should -Match 'Business Basic, Business Standard, Business Premium or Microsoft 365 Apps for Business'
+            $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_365_Copilot_Business')))
+            $rec.Text | Should -Not -Match 'Microsoft 365 Copilot Business can only'
+            $rec.Text | Should -Match 'Enterprise Copilot add-on'
+            $rec.Text | Should -Match 'belongs to another user'
+        }
+        It 'The advice sentence matches the renderers CLOSED isAdvisory set so it floats last' {
+            $rec = Get-S5Rec100Prereq -Business
+            $advisory = '^(Consider |Review |The license may be a candidate|The current license may|May be a candidate|Desktop app access may|The Cloud PC license may be a candidate)'
+            $sentences = @(& $script:s5Sentences $rec.Text)
+            @($sentences | Where-Object { $_ -cmatch $advisory }).Count | Should -Be 1
+            'This account may be a candidate for review.' | Should -Not -CMatch $advisory -Because 'non-vacuity: the closed set really is closed'
+        }
+        It 'MONEY PIN + CONTROL: Business card money unchanged; the Enterprise card is untouched' {
+            $biz = Get-S5Rec100Prereq -Business
+            $biz.Savings | Should -Be 0; $biz.Tier | Should -Be 2; $biz.Confidence | Should -Be 'High'
+            $biz.Tag | Should -Be 'COPILOT_PREREQUISITE'; $biz.Category | Should -Be 'Copilot Adoption'
+            $ent = Get-S5Rec100Prereq
+            $ent.Text | Should -Match 'Copilot requires at least one paid M365/O365 plan'
+            $ent.Confidence | Should -Be 'High'
+            (& $script:s5MaxWords $ent.Text) | Should -BeLessOrEqual 40
+        }
+    }
+
+    Context 'C -- 215 money sentence moves LAST (restoring the euro chip) and the two merged hedges split' {
+        It 'Every branch keeps the euro chip, ends on the cost sentence, and has no sentence over 40 words' {
+            $cards = @{
+                'confident'      = (Get-S5Rec215)
+                'cpc active'     = (Get-S5Rec215 -Sku 'WIN10_VDA_E3' -CpcDays '5')
+                'cpc data gap'   = (Get-S5Rec215 -Sku 'WIN10_VDA_E3' -CpcGap)
+                'E5 prod terms'  = (Get-S5Rec215 -Sku 'WIN_ENT_E5')
+                'VDA channel'    = (Get-S5Rec215 -Sku 'WIN10_VDA_E3')
+            }
+            foreach ($k in $cards.Keys) {
+                $rec = $cards[$k]
+                $rec | Should -Not -BeNullOrEmpty -Because "$k must render"
+                (& $script:s5Amount $rec.Text).Chip | Should -Not -BeNullOrEmpty -Because "$k lost its euro chip -- the cost sentence must be last"
+                (& $script:s5MaxWords $rec.Text) | Should -BeLessOrEqual 40 -Because "$k has an over-long rendered sentence"
+                (& $script:s5Sentences $rec.Text).Count | Should -BeLessOrEqual 7 -Because "$k exceeds the sentence budget"
+                $rec.Text | Should -Not -Match '\.\.'
+                $rec.Text | Should -Not -Match 'Annual cost: .+ -- ' -Because 'the cost sentence is no longer dash-continued into a hedge'
+            }
+        }
+        It 'Keeps every hedge fact the old cards carried' {
+            (Get-S5Rec215 -Sku 'WIN10_VDA_E3' -CpcDays '5').Text | Should -Match 'shows recent use'
+            (Get-S5Rec215 -Sku 'WIN10_VDA_E3' -CpcDays '5').Text | Should -Match 'would free approximately'
+            (Get-S5Rec215 -Sku 'WIN10_VDA_E3' -CpcGap).Text      | Should -Match 'could not be verified'
+            (Get-S5Rec215 -Sku 'WIN10_VDA_E3' -CpcGap).Text      | Should -Match 'would free approximately'
+            (Get-S5Rec215 -Sku 'WIN_ENT_E5').Text                | Should -Match 'virtualization use rights'
+            (Get-S5Rec215 -Sku 'WIN_ENT_E5').Text                | Should -Not -Match 'VDA-channel license'
+            (Get-S5Rec215 -Sku 'WIN10_VDA_E3').Text              | Should -Match 'VDA-channel license'
+            (Get-S5Rec215 -Sku 'WIN10_VDA_E3').Text              | Should -Match 'RDS/Citrix'
+            (Get-S5Rec215).Text                                  | Should -Match 'Cloud PC or AVD deployment before removing it'
+            foreach ($sku in @('WIN_ENT_E5', 'WIN10_VDA_E3')) {
+                (Get-S5Rec215 -Sku $sku).Text | Should -Match 'not visible to any report this tool collects'
+            }
+        }
+        It 'MONEY PIN: RC1 Savings=0 hedges and the confident full-cost path are unchanged' {
+            (Get-S5Rec215 -Sku 'WIN10_VDA_E3' -CpcDays '5').Savings | Should -Be 0
+            (Get-S5Rec215 -Sku 'WIN10_VDA_E3' -CpcGap).Savings      | Should -Be 0
+            (Get-S5Rec215 -Sku 'WIN_ENT_E5').Savings                | Should -Be 0
+            (Get-S5Rec215 -Sku 'WIN10_VDA_E3').Savings              | Should -Be 0
+            foreach ($sku in @('WIN10_VDA_E3', 'WIN_ENT_E5')) {
+                (Get-S5Rec215 -Sku $sku).Confidence | Should -Be 'Review'
+                (Get-S5Rec215 -Sku $sku).Tier       | Should -Be 2
+            }
+            $base = Get-S5Rec215
+            $base.Savings    | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'WIN10_PRO_ENT_SUB') * 12, 2))
+            $base.Confidence | Should -Be 'Medium'
+            $base.Tier       | Should -Be 2
+            $base.Tag        | Should -Be 'WINDOWS_WASTE'
+        }
+        It 'The advisory lead still floats (closed isAdvisory set) and the platform evidence survives' {
+            $rec = Get-S5Rec215
+            $advisory = '^(Consider |Review |The license may be a candidate|The current license may|May be a candidate|Desktop app access may|The Cloud PC license may be a candidate)'
+            @(@(& $script:s5Sentences $rec.Text) | Where-Object { $_ -cmatch $advisory }).Count | Should -Be 1
+            $rec.Text | Should -Match 'user only active on: Mac, iOS'
+            $rec.Text | Should -Match 'no Windows platform activations'
+        }
+    }
+
+    Context 'D -- 220 splits its 45-word evidence sentence' {
+        It 'No sentence over 40 rendered words, and the savings chip still renders last' {
+            $rec = Get-S5Rec220
+            $rec | Should -Not -BeNullOrEmpty
+            (& $script:s5MaxWords $rec.Text) | Should -BeLessOrEqual 40
+            (& $script:s5Sentences $rec.Text).Count | Should -BeLessOrEqual 5
+            (& $script:s5Amount $rec.Text).Chip | Should -Not -BeNullOrEmpty
+        }
+        It 'Keeps the RC2 blind-spot facts and the window, and never leaks the ReportPeriod token' {
+            $rec = Get-S5Rec220
+            $rec.Text | Should -Match 'not measured by the reports this tool collects'
+            $rec.Text | Should -Match 'OneDrive'
+            $rec.Text | Should -Match 'SharePoint-only count'
+            $rec.Text | Should -Match 'in the last 90 days'
+            $rec.Text | Should -Match 'Visio activity report'
+            $rec.Text | Should -Not -Match 'in D\d+'
+        }
+        It 'MONEY PIN: 220 Savings/Tier/Confidence/Tag unchanged' {
+            $rec = Get-S5Rec220
+            $rec.Savings    | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'VISIOONLINE_PLAN1') * 12, 2))
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Tier       | Should -Be 2
+            $rec.Tag        | Should -Be 'VISIO_SEEDED'
+        }
+    }
+
+    Context 'E -- 175 Path 4 already carries the plan-prescribed six-part shape (measured, pinned, not rewritten)' {
+        # Task 5 names this card explicitly. Source measurement found it ALREADY at
+        # 5 rendered bullets with no non-callout sentence over 28 words -- the RC6
+        # ord-4 rewrite produced exactly the split the plan asks for, so the plan's
+        # "still long today" entry is stale. Pinned here instead of rewritten: a
+        # compliant card is not churned, but its shape stops being accidental.
+        It 'Renders capacity fact, Free/Pro rule, Fabric caveat, advice, ONE caution, and a trailing money chip' {
+            $rec = Get-S5Rec175Path4
+            $rec | Should -Not -BeNullOrEmpty
+            $parsed = & $script:s5Amount $rec.Text
+            $parsed.Chip | Should -Not -BeNullOrEmpty -Because 'the per-SKU Annual cost is the chip and stays last'
+            $sentences = @($parsed.Body -csplit '(?<=[.!?])\s+(?=[A-Z0-9])')
+            $sentences.Count | Should -BeLessOrEqual 5
+            @($sentences | Where-Object { $_ -match $script:s5CalloutLead }).Count | Should -Be 1 -Because 'exactly one CAUTION callout, one sentence long'
+            (& $script:s5MaxWords $rec.Text) | Should -BeLessOrEqual 40
+            $sentences[0] | Should -Match 'Power BI Premium capacity'
+            $sentences[1] | Should -Match 'Free license and authors need only Pro'
+            $sentences[2] | Should -Match 'Fabric F64\+ capacity'
+            $sentences[3] | Should -Match "^Consider whether this user's workspaces justify PPU\."
+            $sentences[4] | Should -Match '^Caution: '
+        }
+        It 'Fabric is never claimed as detected -- it is named as not visible in M365 license data (RC6 ord 4)' {
+            $rec = Get-S5Rec175Path4
+            $rec.Text | Should -Match 'not visible in M365 license data'
+            $rec.Text | Should -Match 'verify in the Fabric admin portal'
+            $rec.Text | Should -Not -Match 'Fabric capacity detected'
+            $rec.Text | Should -Not -Match 'Tenant has Power BI Premium/Fabric capacity'
+        }
+        It 'MONEY PIN: Path 4 stays Savings=0 / Tier 2 / Review' {
+            $rec = Get-S5Rec175Path4
+            $rec.Savings | Should -Be 0; $rec.Tier | Should -Be 2; $rec.Confidence | Should -Be 'Review'
+            $rec.Tag | Should -Be 'PBI_REVIEW'
+        }
+    }
+
+    Context 'F -- join detector: no compacted card glues a sentence onto the previous bullet' {
+        It 'No new lowercase-initial sentence boundary in any touched card' {
+            $texts = @(
+                (Get-S5Rec095Unpriced -Premium -Active).Text
+                (Get-S5Rec095Unpriced).Text
+                (Get-S5Rec095Visio -Holds).Text
+                (Get-S5Rec100Prereq -Business).Text
+                (Get-S5Rec215).Text
+                (Get-S5Rec215 -Sku 'WIN_ENT_E5').Text
+                (Get-S5Rec215 -Sku 'WIN10_VDA_E3').Text
+                (Get-S5Rec215 -Sku 'WIN10_VDA_E3' -CpcDays '5').Text
+                (Get-S5Rec215 -Sku 'WIN10_VDA_E3' -CpcGap).Text
+                (Get-S5Rec220).Text
+            )
+            foreach ($t in $texts) {
+                # 'e.g.'/'i.e.' are abbreviations, not sentence boundaries -- the renderer's
+                # splitter requires [A-Z0-9] after the period and never breaks there either.
+                $probe = $t -replace '\b(e\.g\.|i\.e\.)\s+', 'X '
+                $probe | Should -Not -CMatch '[.!?]\s+[a-z]'
+            }
+            'One. two three.' | Should -CMatch '[.!?]\s+[a-z]' -Because 'non-vacuity: the detector really fires'
         }
     }
 }

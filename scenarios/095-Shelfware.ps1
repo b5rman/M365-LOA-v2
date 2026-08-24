@@ -269,21 +269,29 @@
                         }
                         $rec.Savings = $dgAnnualSave; $rec.Confidence = 'Review'
                     } elseif ($activationsVerifiable) {
-                        $rec.Text = "Add-on license assigned but no $targetProduct desktop activation detected. Web-app usage cannot be independently verified with the reports this tool collects -- confirm before removing.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))."
+                        # Task S5: the two optional disclosures used to be appended AFTER the
+                        # "Annual cost:" sentence, which cost this card its euro chip
+                        # (extractAmount only strips a TRAILING money sentence) and, on the
+                        # Project shapes, produced a 45/55-word run-on bullet. Both are now
+                        # built first and spliced BEFORE the cost sentence, and the
+                        # unpriced-alternative disclosure is two sentences instead of one.
+                        $holdsNote095 = ""
                         if ($alreadyHoldsTarget) {
-                            if ($isVisioDowngrade) {
-                                $rec.Text += " The user already holds $(Resolve-SkuFriendlyName $dgTarget), so removing this plan loses only the desktop client."
+                            $holdsNote095 = if ($isVisioDowngrade) {
+                                " The user already holds $(Resolve-SkuFriendlyName $dgTarget), so removing this plan loses only the desktop client."
                             } else {
-                                $rec.Text += " The user already holds $(Resolve-SkuFriendlyName $dgTarget), so removing this plan keeps basic web-based task updates but loses full Project Online access and Roadmap editing$projectPlan5ExtraNote."
+                                " The user already holds $(Resolve-SkuFriendlyName $dgTarget), so removing this plan keeps basic web-based task updates but loses full Project Online access and Roadmap editing$projectPlan5ExtraNote."
                             }
                         }
+                        $altNote095 = ""
                         if ($dgTarget -and $dgPrice -le 0 -and -not $alreadyHoldsTarget) {
-                            if ($isVisioDowngrade) {
-                                $rec.Text += " Alternatively, a downgrade to $(Resolve-SkuFriendlyName $dgTarget) (keeps web-based use) may be worth considering -- no price is on file for that plan this run, so no savings are estimated for that path."
+                            $altNote095 = if ($isVisioDowngrade) {
+                                " Alternatively, a downgrade to $(Resolve-SkuFriendlyName $dgTarget) keeps web-based use. No price is on file for that plan this run, so no saving is estimated for it."
                             } else {
-                                $rec.Text += " Alternatively, a downgrade to $(Resolve-SkuFriendlyName $dgTarget) (keeps basic web-based task updates, though full Project Online access and Roadmap editing would be lost$projectPlan5ExtraNote) may be worth considering -- no price is on file for that plan this run, so no savings are estimated for that path."
+                                " Alternatively, a downgrade to $(Resolve-SkuFriendlyName $dgTarget) keeps basic web-based task updates, but drops full Project Online access and Roadmap editing$projectPlan5ExtraNote. No price is on file for that plan this run, so no saving is estimated for it."
                             }
                         }
+                        $rec.Text = "Add-on license assigned but no $targetProduct desktop activation detected. Web-app usage cannot be independently verified with the reports this tool collects -- confirm before removing.$swActNote$holdsNote095$altNote095 Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))."
                         $rec.Savings = $shelfCost; $rec.Confidence = 'Review'
                     } else {
                         $rec.Text = "Add-on license assigned; the activations report was unavailable for this run, so $targetProduct shelfware cannot be confirmed -- verify activation manually before reclaiming.$swActNote Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2'))."

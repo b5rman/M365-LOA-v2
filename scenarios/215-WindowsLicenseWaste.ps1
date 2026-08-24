@@ -109,7 +109,14 @@
         $winCost = [math]::Round((Get-SkuMonthlyPrice $winSku) * 12, 2)
         if ($winCost -le 0) { return $null }
         $rec = [Recommendation]::new()
-        $baseText = "Standalone $(Resolve-SkuFriendlyName $winSku) ($([char]0x20AC)$((Get-SkuMonthlyPrice $winSku).ToString('N2'))/mo) with no Windows platform activations -- user only active on: $($ctx.ActivatedPlatforms). The license may be a candidate for removal. Annual cost: $([char]0x20AC)$($winCost.ToString('N2'))"
+        # Task S5: the cost figure used to close $baseText and every branch then
+        # dash-continued its hedge onto it ("Annual cost: EUR X -- this user's Cloud
+        # PC ..."). cleanBody turns that ' -- ' into a comma, so the renderer saw ONE
+        # merged sentence: the euro chip vanished (extractAmount strips only a TRAILING
+        # money sentence) and two branches rendered a 46/53-word bullet. The lead and
+        # the cost tail are now separate, with the branch hedge spliced BETWEEN them.
+        $baseText = "Standalone $(Resolve-SkuFriendlyName $winSku) ($([char]0x20AC)$((Get-SkuMonthlyPrice $winSku).ToString('N2'))/mo) with no Windows platform activations -- user only active on: $($ctx.ActivatedPlatforms). The license may be a candidate for removal."
+        $costTail215 = " Annual cost: $([char]0x20AC)$($winCost.ToString('N2'))."
 
         # Cloud PC / AVD dependency verification -- three-way (RC1 ord 72): the base branch
         # and its verify sentence stay byte-identical (RC2 ord 73 owns that wording); the two
@@ -138,19 +145,19 @@
         $isE5ProductTermsVirt = $winSku -eq 'WIN_ENT_E5'
 
         if ($cpcActivelyUsed) {
-            $rec.Text = $baseText + " -- this user's Cloud PC shows recent use, so this license is likely the required VDA/Windows 365 Enterprise prerequisite for it. Verify the Cloud PC/AVD dependency before treating the license as removable; if the dependency is ruled out, removing it would free approximately $([char]0x20AC)$($winCost.ToString('N2'))/yr."
+            $rec.Text = $baseText + " This user's Cloud PC shows recent use, so this license is likely the required VDA/Windows 365 Enterprise prerequisite for it. Verify the Cloud PC/AVD dependency before treating the license as removable -- if the dependency is ruled out, removing it would free approximately $([char]0x20AC)$($winCost.ToString('N2'))/yr." + $costTail215
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         } elseif ($cpcUnverifiedGap) {
-            $rec.Text = $baseText + " -- this user also holds a Cloud PC SKU but its usage data was unavailable in this run, so the VDA/Windows 365 dependency could not be verified. Confirm the Cloud PC/AVD dependency before treating the license as removable; if the dependency is ruled out, removing it would free approximately $([char]0x20AC)$($winCost.ToString('N2'))/yr."
+            $rec.Text = $baseText + " This user also holds a Cloud PC SKU but its usage data was unavailable in this run, so the VDA/Windows 365 dependency could not be verified. Confirm the Cloud PC/AVD dependency before treating the license as removable -- if the dependency is ruled out, removing it would free approximately $([char]0x20AC)$($winCost.ToString('N2'))/yr." + $costTail215
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         } elseif ($isE5ProductTermsVirt) {
-            $rec.Text = $baseText + " -- $(Resolve-SkuFriendlyName $winSku) carries Windows virtualization use rights under its product terms (Virtual Desktop Access, Azure Virtual Desktop, and local virtual instances), so a zero-Windows-activation profile may reflect a correctly-used virtual desktop seat rather than waste; on-premises VDI/RDS/Citrix usage is not visible to any report this tool collects. Verify whether the user works through a virtual desktop before treating this license as removable; if ruled out, removing it would free approximately $([char]0x20AC)$($winCost.ToString('N2'))/yr."
+            $rec.Text = $baseText + " $(Resolve-SkuFriendlyName $winSku) carries Windows virtualization use rights under its product terms -- Virtual Desktop Access, Azure Virtual Desktop, and local virtual instances. A zero-Windows-activation profile may therefore reflect a correctly-used virtual desktop seat rather than waste, and on-premises VDI/RDS/Citrix usage is not visible to any report this tool collects. Verify whether the user works through a virtual desktop before treating this license as removable -- if ruled out, removing it would free approximately $([char]0x20AC)$($winCost.ToString('N2'))/yr." + $costTail215
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         } elseif ($isVdaChannelSku) {
-            $rec.Text = $baseText + " -- $(Resolve-SkuFriendlyName $winSku) is a VDA-channel license, designed for Windows access from a non-Windows endpoint (Cloud PC, AVD, or an on-premises virtual desktop such as RDS/Citrix) -- a zero-Windows-activation profile is the expected pattern for a correctly-used VDA seat, not evidence of waste. On-premises VDI/RDS/Citrix usage is not visible to any report this tool collects. Verify the on-premises/Cloud PC/AVD dependency before treating this license as removable; if ruled out, removing it would free approximately $([char]0x20AC)$($winCost.ToString('N2'))/yr."
+            $rec.Text = $baseText + " $(Resolve-SkuFriendlyName $winSku) is a VDA-channel license, designed for Windows access from a non-Windows endpoint (Cloud PC, AVD, or an on-premises virtual desktop such as RDS/Citrix). A zero-Windows-activation profile is the expected pattern for a correctly-used VDA seat, not evidence of waste, and on-premises VDI/RDS/Citrix usage is not visible to any report this tool collects. Verify the on-premises/Cloud PC/AVD dependency before treating this license as removable -- if ruled out, removing it would free approximately $([char]0x20AC)$($winCost.ToString('N2'))/yr." + $costTail215
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         } else {
-            $rec.Text = $baseText + " -- verify this license is not the VDA/Windows 365 prerequisite for an active Cloud PC or AVD deployment before removing it."
+            $rec.Text = $baseText + " Verify this license is not the VDA/Windows 365 prerequisite for an active Cloud PC or AVD deployment before removing it." + $costTail215
             $rec.Savings = $winCost; $rec.Confidence = 'Medium'; $rec.Tier = 2
         }
 

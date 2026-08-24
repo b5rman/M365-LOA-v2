@@ -166,7 +166,11 @@
                     # Optibot PR #171 caught the hardcoded spelling drifting from it). On this
                     # branch $copilotSku is a Business-list member by construction.
                     $rec.Text = if ($businessOnlyCopilot) {
-                        "$copilotVariant assigned but no qualifying Business base license detected. $(Resolve-SkuFriendlyName $copilotSku) can only be added to Microsoft 365 Business Basic, Business Standard, Business Premium or Microsoft 365 Apps for Business (300-seat tenant cap) -- consider whether the seat should hold a Business plan, the Enterprise Copilot add-on instead, or whether this Copilot licence belongs to another user."
+                        # Task S5: the rule and the advice were one 49-word sentence. Split
+                        # so each renders as its own bullet, and so the advice sentence leads
+                        # with "Consider " -- a member of the renderers' CLOSED isAdvisory set,
+                        # which floats it to the end of the bullet list.
+                        "$copilotVariant assigned but no qualifying Business base license detected. $(Resolve-SkuFriendlyName $copilotSku) can only be added to Microsoft 365 Business Basic, Business Standard, Business Premium or Microsoft 365 Apps for Business (300-seat tenant cap). Consider whether the seat should hold a Business plan or the Enterprise Copilot add-on instead, or whether this Copilot licence belongs to another user."
                     } else {
                         "$copilotVariant assigned but no qualifying base license detected. Copilot requires at least one paid M365/O365 plan (E1-E5, F1/F3, Business Basic/Standard/Premium, Education A1-A5, Apps, or standalone Exchange/SharePoint/Teams). Consider assigning a qualifying base license, or reallocate the Copilot license."
                     }
