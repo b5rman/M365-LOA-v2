@@ -725,7 +725,17 @@
                 # 010's MDO-swap and 125's alt-stack branches).
                 $rec2.Tier       = 2
             } else {
-                $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d. May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved). Potential annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2')).$odConversionNote"
+                # v0.9.159 -- see 030-NeverSignedIn.ps1's twin comment: the trailing money
+                # sentence is now lifted into the euro BADGE, so the label may only render
+                # when the card books something. ctx.AnnualCost sums the PRICED licences
+                # only (the fact $hasPricedAnnualCostB reads at :631 for the blocked twin),
+                # so an all-unpriced stack booked 0 and still printed "EUR 0.00". Omit the
+                # figure instead (232:266 / 275:210 convention). Text-only; the priced shape
+                # is byte-identical. KEEP BYTE-TWINNED with 030.
+                $moneyLineB = if ($ctx.AnnualCost -gt 0) {
+                    " Potential annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))."
+                } else { "" }
+                $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d. May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved).$odConversionNote$moneyLineB"
                 $rec2.Savings    = $ctx.AnnualCost
                 $rec2.Confidence = 'High'
                 # Tier 1: Savings == full AnnualCost here, so the override is numerically neutral.

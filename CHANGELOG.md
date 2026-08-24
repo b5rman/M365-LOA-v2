@@ -1,10 +1,29 @@
 # Changelog
 
-Current: **v0.9.158**
+Current: **v0.9.159**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.159 -- The savings badge appears on the cards that state "Potential annual savings"
+
+- Fifteen assessment card families state their figure as "Potential annual savings" -- among them the E3-to-E1 and Business downgrades, the shared-mailbox conversions, and the add-on overlap reviews -- and on those
+  cards the amount was printed as an ordinary bullet instead of the euro badge every other
+  savings card shows. The dashboards' badge reader recognised the neighbouring wordings
+  ("Savings", "Annual savings", "Estimated compliance cost") but not this one. It now does,
+  in both the assessment heatmap and the remediation dashboard, so the E3-to-E1, Frontline
+  downgrade, shared-mailbox conversion, Defender overlap, Power BI, Audio Conferencing,
+  F3-to-F1, room-and-equipment, archive, Intune Suite, Exchange-only and Business Premium
+  cards all present their amount the same way. No figure changes.
+- The badge stays a statement of money actually found. A conditional amount -- worded
+  "Potential savings if confirmed" or "Annual savings once a reclaim path is established" --
+  is deliberately still shown without a badge, and two cards that could book nothing while
+  quoting a figure were corrected: the Business Premium downgrade now explains that the
+  compliance licences to be added back cost as much as the downgrade saves, instead of
+  printing a zero; and the shared-mailbox conversion card states no savings figure at all
+  for an account whose licences carry no price on record.
+- **Test coverage**: 5,307 -> 5,328 Pester tests.
 
 ### v0.9.158 -- Compliance and remaining assessment cards: shorter sentences, badges restored, a budget that holds
 

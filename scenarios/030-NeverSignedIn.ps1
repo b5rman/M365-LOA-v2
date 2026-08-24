@@ -555,7 +555,22 @@
                     # convention; 040's twin branch fixed the same way 2026-07-16).
                     $rec.Tier       = 2
                 } else {
-                    $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record. May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved). Potential annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2')).$teamsClientCaveat030$odConversionNote030"
+                    # v0.9.159: the money sentence trails this string whenever neither
+                    # optional note renders, and since the renderers learned the "Potential
+                    # annual savings:" label a trailing one becomes the euro BADGE. A badge is
+                    # a booking claim, so it may only render when something is booked.
+                    # ctx.AnnualCost sums the licences that HAVE a price row (the same fact
+                    # $hasPricedAnnualCost030 reads at :453 for the blocked twin's wording), so
+                    # a stack whose every spelling is missing from M365SkuPricing.csv books 0
+                    # and used to print "Potential annual savings: EUR 0.00" beside that zero.
+                    # Omitting the figure rather than relabelling it follows 232:266 and
+                    # 275:210: present the same finding without a savings figure rather than
+                    # claim EUR 0.00. Text-only; the priced shape is byte-identical.
+                    # KEEP BYTE-TWINNED with 040-Dormant.ps1's twin of this card.
+                    $moneyLine030 = if ($ctx.AnnualCost -gt 0) {
+                        " Potential annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))."
+                    } else { "" }
+                    $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record. May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved).$teamsClientCaveat030$odConversionNote030$moneyLine030"
                     $rec.Savings    = $ctx.AnnualCost
                     $rec.Confidence = 'High'
                     # Tier 1: Savings == full AnnualCost, so the override is numerically neutral.

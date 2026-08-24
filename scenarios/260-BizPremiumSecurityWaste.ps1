@@ -346,8 +346,39 @@
             " No Conditional Access policy scoped to this user was detected."
         }
 
+        # v0.9.159: the money sentence is the LAST sentence of this card, and since the
+        # renderers learned the "Potential annual savings:" label it is lifted out of the
+        # bullet list into the euro badge. That makes the label a BOOKING claim, so it may
+        # only render when something is actually booked: $netAnnualSave is Max(0, delta -
+        # compAddon) and the floor is REACHABLE on the shipped price list (SPB 19.10 ->
+        # Business Standard 12.74 = 6.36/mo against Entra ID P1 6.41 + MDO P1 1.73 of
+        # add-back), which the "Floors savings at 0" test above already exercises. On that
+        # arm the card said "Potential annual savings: EUR 0.00" -- with the badge it would
+        # be a euro chip beside a EUR 0 booking, the misread 080's conditional-money label
+        # exists to prevent (Scenarios.Tests.ps1 Context H).
+        #
+        # Stating WHY beats printing a zero: $netAnnualSave = 0 implies compAddon >= delta > 0
+        # (the $annualSave -le 0 guard at :142 already returned), so the add-back really does
+        # consume the whole difference on every path that reaches this sentence. Text-only --
+        # Savings/Tier/Confidence/Tag are untouched, and the booked wording is byte-identical.
+        # 255-E3ToE1Downgrade carries the identical Max(0,...) shape but deliberately has NO
+        # such branch: its cheapest priced delta is 13.91/mo (Office 365 E3 (no Teams) 19.79
+        # -> Office 365 E1 (no Teams) 5.88) against at most 8.14 of add-back, so the zero is
+        # unreachable and the guard would be unfalsifiable code.
+        # The zero arm is worded as the FIGURE the netting note points at, not as a separate
+        # remark: $complianceNote ends "...has been netted out of the savings figure below"
+        # and the precaution note "...netted out as a precaution", so a card that simply
+        # dropped the sentence would leave that reference dangling. "That netting" always has
+        # an antecedent here -- $mdoPrecautionAmount260 is $compAddon minus the measured part
+        # (:277), so $compAddon -gt 0 (which $netAnnualSave -eq 0 implies, the delta itself
+        # being positive past the :142 guard) means at least one of the two notes rendered.
+        $moneyLine260 = if ($netAnnualSave -gt 0) {
+            " Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
+        } else {
+            " That netting leaves no annual saving to book: the replacement licenses cost as much as or more than the downgrade saves."
+        }
         $rec = [Recommendation]::new()
-        $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found.$caStatusNote If the security and device management features are not planned, $stdName260 may provide sufficient functionality.$complianceNote$mdoPrecautionNote260$survivorNote260$spbBaseNote Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
+        $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found.$caStatusNote If the security and device management features are not planned, $stdName260 may provide sufficient functionality.$complianceNote$mdoPrecautionNote260$survivorNote260$spbBaseNote$moneyLine260"
         # Batch 2 judgment call (flagged in the PR body): a downgrade that would break a
         # co-held add-on's licensing prerequisite needs a human decision on the pair.
         # BF-140: this reads the TOTAL amount on purpose, so a precautionary netting demotes to
