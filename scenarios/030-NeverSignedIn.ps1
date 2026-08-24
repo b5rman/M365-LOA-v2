@@ -455,7 +455,13 @@
                 $rec.Tag      = 'SHARED_MBX_CANDIDATE'
                 $rec.Category = 'Shared Mailbox Candidate'
                 $rec.Priority = 42
-                $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record. Conversion to an unlicensed shared mailbox is blocked: $($blockerParts -join '; and '). Options: review whether the retained content is still required ($reclaimOption), or convert while retaining $retainedLicense.$mdoRetainNote"
+                # PR S2 (assessment-text plan, Task 2): the trailing "Options: X, or Y."
+                # was one sentence the dashboards' splitter cannot break, so both remedies
+                # rendered as a single oversized bullet. Each is now its own sentence.
+                # KEEP BYTE-TWINNED with 040-Dormant.ps1's blocked SHARED_MBX_CANDIDATE
+                # card from the blocker clause onward (a test pins the two substrings
+                # equal). Text-only -- Savings/Tier/Confidence unchanged.
+                $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record. Conversion to an unlicensed shared mailbox is blocked: $($blockerParts -join '; and '). Option 1: review whether the retained content is still required ($reclaimOption). Option 2: convert while retaining $retainedLicense.$mdoRetainNote"
                 $rec.Savings    = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier       = 2

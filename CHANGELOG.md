@@ -1,10 +1,22 @@
 # Changelog
 
-Current: **v0.9.153**
+Current: **v0.9.154**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.154 -- Option lists render as numbered one-line choices instead of run-on sentences
+
+- Six assessment cards that presented their choices as a single long "Options: (a) ..., or
+  (b) ..." sentence now present each choice as its own numbered "Option 1:" / "Option 2:"
+  line on every surface: the disabled F-series account on litigation hold, the blocked
+  shared-mailbox conversions (never-signed-in and dormant), the three unlicensed-data-at-risk
+  variants, and the resource-mailbox review. The unlicensed-data cards also split their
+  data-lifecycle facts (30/60/93-day deadlines, both pay-as-you-go rates, the archive-billing
+  condition) into separate short sentences -- every figure and deadline is unchanged.
+- Figures, confidence levels, and assessment logic are unchanged everywhere.
+- **Test coverage**: 5,141 -> 5,165 Pester tests.
 
 ### v0.9.153 -- Shorter shared assessment notes, and hold cautions render as their own callout
 
