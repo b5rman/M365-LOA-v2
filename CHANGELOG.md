@@ -1,10 +1,55 @@
 # Changelog
 
-Current: **v0.9.157**
+Current: **v0.9.158**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.158 -- Compliance and remaining assessment cards: shorter sentences, badges restored, a budget that holds
+
+- The compliance cards stop running long. The risk-based Conditional Access finding now
+  states how many policies target the user and lists them in a separate sentence, capped at
+  three names plus a count of any others, so the card no longer grows with every additional
+  policy name on a tenant with many of them. The Purview under-utilisation card drops a
+  restatement of activity figures it already showed, and its Teams-calling caveat is split
+  into what was measured and what to verify.
+- Two rendering faults that hid content are fixed. On the Purview DLP card, the note about
+  group-scoped policies began in lower case, which glued the finding sentence into the note
+  and pushed it out of the card's bullet list; and on the standalone Exchange, no-activity
+  and Exchange-only downgrade cards, a caution was joined to the sentence before it in a way
+  that swallowed that sentence into the caution block. Both now read as separate points.
+- Three more card families regain their euro badge, which appears only when the figure is the
+  card's closing line: the Frontline downgrade, Teams standalone shelfware and Cloud PC
+  utilisation cards all printed notes after the figure. The non-human premium suite card gets
+  the same reordering; its badge additionally depends on a label wording shared by around
+  fifteen cards, which is left for a single decision rather than changed in one place. The
+  figure itself is unchanged in every case.
+- The Frontline downgrade card's caution block was a single 88-word paragraph holding up to
+  nine separate points. Product facts (mailbox and OneDrive size against the plan's limits,
+  Windows and Viva coverage, the netted Defender add-on) now read as ordinary bullets, and
+  the genuine warnings (F-series device eligibility, DLP coverage, an unavailable activations
+  report) each render as their own styled caution.
+- Long sentences shortened across the remaining cards, with every fact kept: the never-
+  activated card's duplicate-licence and trade-off passages (58 and 51 words down to 22 and
+  30), the Cloud PC prerequisite warning shared by the E3-to-E1, Exchange-only and F3-to-F1
+  downgrades (45 down to 25), the Entra Suite step-up note (45 down to 23), the unlicensed
+  OneDrive retention rules on hold-protected accounts (76 down to 30), and two disabled-
+  account-on-hold passages (43 and 41 down to 29 and 30).
+- New: cards that quote a figure while the account also holds a licence with no price on
+  record now say so, rather than leaving the reader to assume the figure covers everything.
+- A budget guard now runs with the test suite so assessment text cannot drift back. It bans
+  the option-list run-on that no dashboard can break apart, and holds every scenario file to
+  the number of over-long sentences it has today -- a number that may only go down.
+- Follow-up corrections from the review of the above. The Frontline downgrade card's savings
+  badge now appears only when the saving is actually booked; where the figure is conditional
+  -- an unverified mailbox hold, or desktop installations that still need checking -- it stays
+  in the text without a badge, so a conditional amount is never read as money already found.
+  The new no-price-on-record note counts only licences genuinely missing from the price list;
+  products that are free by design are no longer counted as unpriced. And four more long
+  sentences are split: the forwarding-mailbox finding, the Exchange Kiosk and legacy-protocol
+  coverage-gap notes, and the Business Premium add-on dependency note.
+- **Test coverage**: 5,238 -> 5,307 Pester tests.
 
 ### v0.9.157 -- Shelfware and add-on cards: shorter cautions, every cost badge back
 

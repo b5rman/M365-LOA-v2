@@ -479,6 +479,34 @@
                     }
                     $mdoRetainNote = ""
                 }
+
+                # PR S6 (assessment-text plan, Task 7, filed item (f) from PR S3's cubic
+                # round). ctx.AnnualCost sums only the licences that HAVE a price row, so on a
+                # MIXED holder (some priced, some not) every figure quoted from it covers the
+                # priced subset alone. The direction is conservative -- it under-states, never
+                # over-states -- and the wording already hedges with "approximately", but the
+                # reader has no way to know a licence was left out of it. The read is cheap and
+                # already used verbatim at 025:154, so this is a prose selector over existing
+                # data rather than new plumbing. Rendered ONLY when a figure is actually quoted
+                # (an unpriced-stack card quotes none) and at least one held licence is
+                # unpriced. FreeSkuSet EXCLUSION (S6 verify round, MEDIUM): Get-SkuMonthlyPrice
+                # returns 0 for a missing row AND for an explicit 0.00 row, and FreeSkuSet is
+                # built from exactly the explicit-0.00 rows (SkuInventory.psm1:135-138) -- a
+                # deliberately free product (TEAMS_EXPLORATORY, FLOW_FREE, ...) HAS a price on
+                # record and costs nothing, so counting it here told the reader unaccounted
+                # spend exists. Only genuinely rowless SKUs count. KEEP BYTE-TWINNED with the
+                # sibling file.
+                $freeSet030 = $null
+                # STATEMENT-form assignment (cubic P1 on PR S6): `$x = if (...) { $hashset }`
+                # ENUMERATES the HashSet through the pipeline -- Object[] (case-SENSITIVE
+                # IList.Contains), a bare STRING on a single-element set (substring
+                # semantics), or $null when empty. Direct assignment preserves the
+                # OrdinalIgnoreCase HashSet instance.
+                if ($tenant.SkuData -and $tenant.SkuData.ContainsKey('FreeSkuSet')) { $freeSet030 = $tenant.SkuData.FreeSkuSet }
+                $unpricedHeld030 = @($ctx.SkuList | Where-Object { (Get-SkuMonthlyPrice $_) -le 0 -and -not ($freeSet030 -and $freeSet030.Contains($_)) })
+                $mixedPriceNote030 = if ($hasPricedAnnualCost030 -and $unpricedHeld030.Count -gt 0) {
+                    " The quoted figure covers this account's priced licenses only; $($unpricedHeld030.Count) held license(s) have no price on record."
+                } else { "" }
                 $rec = [Recommendation]::new()
                 $rec.Tag      = 'SHARED_MBX_CANDIDATE'
                 $rec.Category = 'Shared Mailbox Candidate'
@@ -489,7 +517,7 @@
                 # KEEP BYTE-TWINNED with 040-Dormant.ps1's blocked SHARED_MBX_CANDIDATE
                 # card from the blocker clause onward (a test pins the two substrings
                 # equal). Text-only -- Savings/Tier/Confidence unchanged.
-                $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record. Conversion to an unlicensed shared mailbox is blocked: $($blockerParts -join '; and '). Option 1: review whether the retained content is still required ($reclaimOption). Option 2: convert while retaining $retainedLicense.$mdoRetainNote"
+                $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record. Conversion to an unlicensed shared mailbox is blocked: $($blockerParts -join '; and '). Option 1: review whether the retained content is still required ($reclaimOption). Option 2: convert while retaining $retainedLicense.$mdoRetainNote$mixedPriceNote030"
                 $rec.Savings    = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier       = 2

@@ -136,7 +136,11 @@
         }
         if ($f3CpcBlocks) {
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2'))/mo) but shows zero email activity and zero OneDrive usage in the last $rpDays days. This account also holds $cpcProductName265, and $f3Name includes the Windows 10/11 Enterprise entitlement that is one of its prerequisites, which $f1Name does not -- acting on this downgrade would break the Cloud PC assignment. Review whether the Cloud PC is still required, or whether Windows 10/11 Enterprise would be sourced separately. If the Cloud PC dependency is ruled out, the downgrade would free approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr."
+            # PR S6 (assessment-text plan, Task 7): 41-word blocker run-on, split at the same
+            # boundary as its 255/256 twins. 265 deliberately bars on the WINDOWS leg only
+            # (its F1 target retains Intune and Entra), which is why this sentence names one
+            # prerequisite where the twins name up to three -- do not unify them.
+            $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2'))/mo) but shows zero email activity and zero OneDrive usage in the last $rpDays days. This account also holds $cpcProductName265, and $f3Name includes the Windows 10/11 Enterprise entitlement that is one of its prerequisites. $f1Name does not, so acting on this downgrade would break the Cloud PC assignment. Review whether the Cloud PC is still required, or whether Windows 10/11 Enterprise would be sourced separately. If the Cloud PC dependency is ruled out, the downgrade would free approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr."
             $rec.Savings = 0
             $rec.Confidence = 'Review'
             $rec.Tier = 2

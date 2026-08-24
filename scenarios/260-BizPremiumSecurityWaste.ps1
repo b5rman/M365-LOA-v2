@@ -312,7 +312,10 @@
         $spbBaseNote = if ($spbBaseDependents.Count -gt 0) {
             $spbReqVerb = if ($spbBaseDependents.Count -gt 1) { 'require' } else { 'requires' }
             $spbAddonRef = if ($spbBaseDependents.Count -gt 1) { 'those add-ons' } else { 'that add-on' }
-            " Note: the co-held $($spbBaseDependents -join ' and ') $spbReqVerb the Business Premium base license and cannot remain on $stdName260 -- this downgrade is only viable after deciding whether to remove or replace $spbAddonRef."
+            # Trimmed (S6 verify round, finding 4): the 41-word render loses only the
+            # restated "this downgrade is only viable after" framing -- the decide-first
+            # consequence carries it.
+            " Note: the co-held $($spbBaseDependents -join ' and ') $spbReqVerb the Business Premium base license and cannot remain on $stdName260, so decide whether to remove or replace $spbAddonRef before this downgrade."
         } else { "" }
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()

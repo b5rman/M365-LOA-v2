@@ -154,7 +154,10 @@
         $otherPricedSkus = @($ctx.SkuList | Where-Object { $_ -notin $matchedPremium -and (Get-SkuMonthlyPrice $_) -gt 0 })
         $otherSkuNote = if ($otherPricedSkus.Count -gt 0) {
             $otherNames = ($otherPricedSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
-            " This figure assumes the account's other priced license(s) ($otherNames) are also removed, not just the premium suite."
+            # "The savings figure", not "This figure" (S6 verify round): the disclosure now
+            # PRECEDES the money sentence (money-last reorder), so a positional referent
+            # pointed at the wrong sentence -- name the referent instead.
+            " The savings figure assumes the account's other priced license(s) ($otherNames) are also removed, not just the premium suite."
         } else { "" }
 
         # BF-096: when 020 has already established that this mailbox's license cannot simply be
@@ -165,6 +168,16 @@
             " A separate assessment of this mailbox has already established that its license cannot be removed (mailbox size, or an active in-place archive). Exchange Online Plan 2 is the license that assessment names as sufficient, so this is a switch to Exchange Online Plan 2 rather than a reclaim -- a license stays on the account."
         } else { "" }
 
+        # PR S6 (assessment-text plan, Task 7) -- MONEY SENTENCE LAST, the same fix PR S4
+        # applied to 145. extractAmount (M365-Heatmap.ps1:2731-2750) only lifts a TRAILING
+        # money sentence into the euro badge, and this card emitted its figure in the MIDDLE
+        # with the whole-account disclosure, the SHARED_MAILBOX_RETAIN pair and the
+        # unverified-hold note stacked after it. $moneyLine025 is now appended after every
+        # note. (The label itself is untouched: "Potential savings: EUR<n>/yr" matches none of
+        # extractAmount's five shapes, a convention shared by ~15 scenarios and filed as a
+        # single owner decision at 255:766-773 rather than split in one more file. Ordering is
+        # the half this PR owns, and it is the prerequisite for either fix.)
+        $moneyLine025 = ""
         $rec = [Recommendation]::new()
         if ($exo2Price -le 0) {
             # Get-SkuMonthlyPrice returns 0.00 for a SKU missing from M365SkuPricing.csv --
@@ -176,7 +189,8 @@
         } else {
             $nhSavingsAnnual = [math]::Round(($ctx.MonthlyCost - $exo2Price) * 12, 2)
             if ($nhSavingsAnnual -gt 0) {
-                $rec.Text = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. If a license is needed (>50 GB or archive), consider switching to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) instead. Potential savings: $([char]0x20AC)$($nhSavingsAnnual.ToString('N2'))/yr.$otherSkuNote"
+                $rec.Text = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. If a license is needed (>50 GB or archive), consider switching to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) instead.$otherSkuNote"
+                $moneyLine025 = " Potential savings: $([char]0x20AC)$($nhSavingsAnnual.ToString('N2'))/yr."
                 $rec.Savings = $nhSavingsAnnual
             } else {
                 $rec.Text = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. If a license is needed (>50 GB or archive), consider switching to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) instead."
@@ -198,6 +212,8 @@
             $rec.Text += " Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading."
             $rec.Confidence = 'Review'
         }
+        # LAST, after every note -- see the $moneyLine025 comment above.
+        $rec.Text += $moneyLine025
         $rec.Tier = 2
         # BF-134 producer stamp (batch-B class (b)), with a WIDER subject than its siblings and
         # deliberately so: the figure this scenario books is (whole-account MonthlyCost minus

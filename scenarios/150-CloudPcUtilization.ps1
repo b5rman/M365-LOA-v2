@@ -184,7 +184,13 @@
                 "($([char]0x20AC)$($cpcMonthlyCost.ToString('N2'))/mo)"
             } else { "(not in the current price list)" }
             $cpcCostTail = if ($cpcPriced) {
-                " Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2')).$cpcMixedNote"
+                # PR S6 (Task 7, filed from PR S5's review) -- MONEY SENTENCE LAST. The
+                # mixed priced/unpriced disclosure trailed the per-SKU "Annual cost:"
+                # sentence, so extractAmount -- which only lifts a TRAILING money sentence --
+                # left the figure buried in a bullet on exactly the multi-Cloud-PC holders
+                # whose figure needs the disclosure. Order only: the label, the figure and
+                # the no-day-count window wording (RC1/RC6) are untouched.
+                "$cpcMixedNote Annual cost: $([char]0x20AC)$($cpcAnnualCost.ToString('N2'))."
             } else {
                 " No annual cost is shown because this Cloud PC has no row in the current price list -- confirm its cost before acting."
             }

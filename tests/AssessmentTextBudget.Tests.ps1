@@ -174,3 +174,323 @@ $rec = "Real card text. Options: (a) keep it or (b) drop it."
         @($r.LongSegments).Count | Should -Be 1 -Because 'without the colon the sentence is body prose -- exempting it would hide an over-budget sentence'
     }
 }
+
+# ============================================================================
+# Task 8 -- THE RATCHET (PR S6). Everything above this line MEASURES; everything
+# below GATES. The measurement harness itself (tools/Measure-AssessmentText.ps1)
+# stays measure-only by design: it is the instrument, not the policy.
+#
+# Three legs, per the plan's Task 8:
+#
+#  (a) The `Options:\s*\(` source scan becomes a HARD failure. PR S2 removed the
+#      last of these; this stops them coming back. A sentence that starts "(a)"
+#      or "(1)" never splits in either dashboard, so it always renders as one
+#      oversized bullet -- which is why the pattern is banned outright rather
+#      than budgeted.
+#
+#  (b) A CONSERVATIVE static-literal sentence-length gate over scenarios/*.ps1.
+#      It reads STRING TOKENS ONLY (the tokenizer idiom the source scan already
+#      uses, so no comment class can ever report a finding) and counts a
+#      sentence's STATIC whitespace tokens, with every interpolation collapsed
+#      to ONE token. It is deliberately blind in one direction and one direction
+#      only -- it UNDER-counts -- so a finding is always real:
+#        * `$(...)`, `$name`, `${name}` and `$obj.Prop` each count as one token,
+#          which is what they render as;
+#        * cleanBody's separator rewrites are applied, and they only ever ATTACH
+#          a token to its neighbour;
+#        * a sentence assembled by CONCATENATION across several literals is not
+#          visible to this gate at all. That is the documented limitation, and it
+#          is why leg (c) exists.
+#      Residuals that PR S6 deliberately left are seeded into a SHRINK-ONLY
+#      per-file allowlist below.
+#
+#  (c) The fixture-side sentence-count and word pins in the 'Task S2'..'Task S6'
+#      Describes of tests/Scenarios.Tests.ps1 ARE the per-file ceilings for the
+#      cards those PRs compacted -- a rendered-text gate that sees concatenated
+#      sentences, which leg (b) cannot. The two are complements, not duplicates.
+#
+# CSV mode stays MEASURE-ONLY: output/ is gitignored and the newest local run
+# predates this series, so every compacted card would false-fail. Gate on it once
+# a post-series run exists.
+# ============================================================================
+Describe 'Assessment-text budget ratchet (PR S6)' {
+    BeforeAll {
+        $script:toolPath2 = Join-Path $PSScriptRoot '..\tools\Measure-AssessmentText.ps1'
+        $script:scenarioDir2 = Join-Path $PSScriptRoot '..\scenarios'
+
+        # Only STRING tokens can reach rec.Text -- the same set the tool's own source
+        # scan uses, which is what makes every comment class (line, inline, <# block #>)
+        # structurally unreachable rather than filtered.
+        $script:strKinds = @(
+            [System.Management.Automation.Language.TokenKind]::StringLiteral
+            [System.Management.Automation.Language.TokenKind]::StringExpandable
+            [System.Management.Automation.Language.TokenKind]::HereStringLiteral
+            [System.Management.Automation.Language.TokenKind]::HereStringExpandable
+        )
+
+        # Split ONE string literal into rendered-sentence candidates, with every
+        # interpolation collapsed to a single token. See the block comment above for why
+        # each rule can only under-count.
+        $script:ToStaticSentences = {
+            param([string]$Raw)
+            # STRING DELIMITERS first (cubic on PR S6, the over-count corners): the raw
+            # token text carries its own quotes/here-string markers, and a here-string's
+            # opening '@"' line or a literal that BEGINS with a separator would otherwise
+            # count a token no renderer ever shows. Stripping them keeps the under-count
+            # invariant strict.
+            $Raw = $Raw -replace '^@["'']\r?\n', '' -replace '\r?\n["'']@$', ''
+            $Raw = $Raw -replace '^["'']', '' -replace '["'']$', ''
+            # Balanced $( ... ) first: a sub-expression may contain spaces (an if/else, a
+            # -join, a .ToString('N2')) and counting those would OVER-count -- the one
+            # thing this gate must never do.
+            $sb = [System.Text.StringBuilder]::new()
+            $i = 0
+            while ($i -lt $Raw.Length) {
+                if ($Raw[$i] -eq '$' -and ($i + 1) -lt $Raw.Length -and $Raw[$i + 1] -eq '(') {
+                    $depth = 0; $j = $i + 1
+                    while ($j -lt $Raw.Length) {
+                        if ($Raw[$j] -eq '(') { $depth++ }
+                        elseif ($Raw[$j] -eq ')') { $depth--; if ($depth -eq 0) { break } }
+                        $j++
+                    }
+                    [void]$sb.Append('X'); $i = $j + 1; continue
+                }
+                [void]$sb.Append($Raw[$i]); $i++
+            }
+            $t = $sb.ToString()
+            # Simple interpolations too. Besides being one rendered token, a sentence that
+            # STARTS with one ("... capacity. $bpName includes ...") DOES split in the
+            # renderer once the value expands to a capital, while a raw '$' is not [A-Z0-9]
+            # -- leaving it would glue two real sentences together and report a length
+            # nobody ever renders. Substituting 'X' splits there; when a value happens to
+            # expand lowercase this under-counts, the direction this gate may err in.
+            $t = $t -replace '\$\{[^}]+\}', 'X'
+            $t = $t -replace '\$[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*', 'X'
+            # cleanBody's separator rewrites -- each ATTACHES a token to its neighbour, so
+            # applying them can only reduce the count.
+            $t = $t -replace "\s*$([char]0x2014)\s*", ', '
+            $t = $t -replace '\s*--\s*', ', '
+            $t = $t -replace ';\s*', ', '
+            # The tool's two reduction steps too (cubic): a literal that STARTS with a
+            # separator would otherwise carry a free-standing ',' token the renderer
+            # collapses away -- an over-count, however rare the shape.
+            $t = $t -replace ',\s*,', ','
+            $t = $t -replace '^,\s*', ''
+            return @($t -csplit '(?<=[.!?])\s+(?=[A-Z0-9])')
+        }
+
+        $script:ScanStaticLiterals = {
+            param([string]$Dir, [int]$Budget = 40)
+            @(Get-ChildItem (Join-Path $Dir '*.ps1') | ForEach-Object {
+                $file = $_; $tok = $null; $err = $null
+                [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tok, [ref]$err) | Out-Null
+                foreach ($t in $tok) {
+                    if ($t.Kind -notin $script:strKinds) { continue }
+                    foreach ($s in (& $script:ToStaticSentences $t.Text)) {
+                        $n = @($s -split '\s+' | Where-Object { $_ }).Count
+                        if ($n -gt $Budget) {
+                            [PSCustomObject]@{
+                                File = $file.Name; Line = $t.Extent.StartLineNumber; Words = $n
+                                Text = ($s -replace '\s+', ' ').Trim()
+                            }
+                        }
+                    }
+                }
+            })
+        }
+
+        # -- SHRINK-ONLY ALLOWLIST ------------------------------------------------
+        # Seeded from the measured state at the end of PR S6. THE CONTRACT: these
+        # numbers may only ever go DOWN. Compacting a literal removes it from the scan
+        # and the file's number must be lowered in the SAME PR; a file that is absent
+        # must measure ZERO. Any PR that pushes a file above its number fails here.
+        #
+        # Per-FILE counts rather than per-literal fingerprints, deliberately: a
+        # fingerprint is the first words of a sentence, so any edit to that sentence --
+        # including the edit that FIXES it -- churns the list, and a churning allowlist
+        # stops being read. A count cannot drift silently in the direction that matters.
+        #
+        # WHY THESE REMAIN: PR S6's worklist was the measured over-budget set from the
+        # reference run plus the series' filed items. The entries below are literals in
+        # branches that measured COMPLIANT when invoked through the scenario chain (the
+        # fixture sweep), or that this PR did not reach; they are real candidates for a
+        # later pass, not accepted-forever prose. The 050/080/081/105/175/190/256 counts
+        # are the largest and are the natural next batch.
+        #
+        # KNOWN CONSERVATIVE OVER-SCOPE (cubic on PR S6, accepted): this scan counts EVERY
+        # string literal in a scenario file, not only strings that become rec.Text -- a
+        # long Write-Log/throw message or an unrendered template would trip the gate too.
+        # That failure mode is LOUD (a named file:line finding) and its remedy is a
+        # one-line allowlist entry with a comment; the alternative (tracing which literals
+        # reach rec.Text) would make the gate unauditable. Today zero non-rendered
+        # literals exceed the budget.
+        $script:staticAllow = @{
+            '050-NoActivity.ps1'            = 6
+            '080-FrontlinePipeline.ps1'     = 4
+            '175-PowerBIReview.ps1'         = 3
+            '190-Arbitrage.ps1'             = 3
+            '256-ExoOnlyDowngrade.ps1'      = 3
+            '081-BusinessToFrontline.ps1'   = 2
+            '105-TeamsPhone.ps1'            = 2
+            '130-LegacyServiceAccount.ps1'  = 2
+            '185-BundleConsolidation.ps1'   = 2
+            # 265 lowered 2 -> 1 in the S6 cubic round: the delimiter-strip fix removed a
+            # phantom hit (the raw token's own quote characters were counted as tokens).
+            '265-F3ToF1Downgrade.ps1'       = 1
+            '020-SharedMailbox.ps1'         = 1
+            '030-NeverSignedIn.ps1'         = 1
+            '095-Shelfware.ps1'             = 1
+            # 110's single residual = the BF-030 disclosure sentence (110:241, 47 static
+            # tokens) -- DELIBERATE, its shape is load-bearing (worded to fit all five
+            # compliance tags, owner decision at 110:216-237). Do not "fix" it from this
+            # list alone; changing it is an owner escalation per plan D9.
+            '110-ComplianceGaps.ps1'        = 1
+            '195-FrankensteinSuite.ps1'     = 1
+            '210-ArchiveWaste.ps1'          = 1
+            '225-IntuneShelfware.ps1'       = 1
+            '227-IntuneEnrollmentGap.ps1'   = 1
+            '232-EntraSuiteOverlap.ps1'     = 1
+            '280-UsageObservations.ps1'     = 1
+        }
+    }
+
+    Context 'Leg (a) -- the Options: ( run-on is banned outright' {
+        It 'GATE: scenarios/ contains no Options: ( run-on' {
+            $r = & $script:toolPath2 6>$null
+            $offenders = @($r.OptionsRunOns) | ForEach-Object { "$($_.File):$($_.Line)" }
+            @($r.OptionsRunOns).Count | Should -Be 0 -Because "a sentence starting (a) or (1) never splits in either dashboard, so it always renders as one oversized bullet: $($offenders -join ', ')"
+        }
+
+        It 'GATE NON-VACUITY: the same scan FAILS on a synthetic scenario carrying one' {
+            # Without this the gate above is indistinguishable from a scan that found
+            # nothing because it looked nowhere -- the vacuous-guard class.
+            $dir = Join-Path $TestDrive 'ratchet-optionsdir'
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            '$rec.Text = "Real card text. Options: (a) keep it or (b) drop it."' |
+                Set-Content -LiteralPath (Join-Path $dir '900-Synthetic.ps1')
+            $r = & $script:toolPath2 -ScenariosPath $dir 6>$null
+            @($r.OptionsRunOns).Count | Should -Be 1 -Because 'the instrument the gate relies on must be able to report a finding'
+        }
+    }
+
+    Context 'Leg (b) -- static literal sentence length, shrink-only' {
+        BeforeAll {
+            $script:staticHits = & $script:ScanStaticLiterals $script:scenarioDir2 40
+            $script:staticByFile = @{}
+            foreach ($h in $script:staticHits) {
+                if (-not $script:staticByFile.ContainsKey($h.File)) { $script:staticByFile[$h.File] = 0 }
+                $script:staticByFile[$h.File]++
+            }
+        }
+
+        It 'the scan actually read the real scenarios directory' {
+            # Non-vacuity on the INPUT side: 66 scenario files, thousands of string tokens.
+            @(Get-ChildItem (Join-Path $script:scenarioDir2 '*.ps1')).Count |
+                Should -BeGreaterThan 60 -Because 'a mistyped path must not read as "nothing over budget"'
+        }
+
+        It 'GATE: no scenario file exceeds its seeded static-literal ceiling' {
+            $over = @()
+            foreach ($f in $script:staticByFile.Keys) {
+                $allowed = if ($script:staticAllow.ContainsKey($f)) { $script:staticAllow[$f] } else { 0 }
+                if ($script:staticByFile[$f] -gt $allowed) {
+                    $worst = @($script:staticHits | Where-Object { $_.File -eq $f } | Sort-Object Words -Descending)[0]
+                    $over += "$f has $($script:staticByFile[$f]) (ceiling $allowed); worst is line $($worst.Line) at $($worst.Words) static tokens"
+                }
+            }
+            $over -join ' | ' | Should -BeNullOrEmpty -Because 'a scenario string literal grew a sentence past 40 tokens; split it, or -- only with a measured reason -- raise nothing and lower something'
+        }
+
+        It 'GATE: the allowlist may only SHRINK -- every entry still names a real residual' {
+            # The other half of a shrink-only contract. An entry whose file has since been
+            # compacted below its number must be LOWERED, not left as unused headroom that
+            # silently re-admits a regression later.
+            $stale = @()
+            foreach ($f in $script:staticAllow.Keys) {
+                $actual = if ($script:staticByFile.ContainsKey($f)) { $script:staticByFile[$f] } else { 0 }
+                if ($actual -lt $script:staticAllow[$f]) {
+                    $stale += "$f is allowed $($script:staticAllow[$f]) but now measures $actual -- lower the number"
+                }
+            }
+            $stale -join ' | ' | Should -BeNullOrEmpty -Because 'unused headroom in a shrink-only allowlist is a regression waiting to happen'
+        }
+
+        It 'the allowlist can only shrink WITHIN its seeded ceilings -- keys and values are bounded above' {
+            # Reworked from an exact-sum pin (cubic P3 on PR S6): pinning the sum at its
+            # seeded value made a LEGITIMATE shrink fail its own contract -- lowering a
+            # number changed the sum and required editing the magic constant in the same
+            # breath. The seeded table below is the AS-SHIPPED state of PR S6 and is the
+            # ceiling forever: live entries must be a SUBSET of these keys (a new file can
+            # never join the allowlist) and each live value must be <= its seeded value
+            # (numbers only go down). Shrinks now pass without touching this table; growth
+            # in any direction still fails loudly.
+            $seeded = @{
+                '050-NoActivity.ps1' = 6; '080-FrontlinePipeline.ps1' = 4; '175-PowerBIReview.ps1' = 3
+                '190-Arbitrage.ps1' = 3; '256-ExoOnlyDowngrade.ps1' = 3; '081-BusinessToFrontline.ps1' = 2
+                '105-TeamsPhone.ps1' = 2; '130-LegacyServiceAccount.ps1' = 2; '185-BundleConsolidation.ps1' = 2
+                '265-F3ToF1Downgrade.ps1' = 2; '020-SharedMailbox.ps1' = 1; '030-NeverSignedIn.ps1' = 1
+                '095-Shelfware.ps1' = 1; '110-ComplianceGaps.ps1' = 1; '195-FrankensteinSuite.ps1' = 1
+                '210-ArchiveWaste.ps1' = 1; '225-IntuneShelfware.ps1' = 1; '227-IntuneEnrollmentGap.ps1' = 1
+                '232-EntraSuiteOverlap.ps1' = 1; '280-UsageObservations.ps1' = 1
+            }
+            foreach ($k in $script:staticAllow.Keys) {
+                $seeded.ContainsKey($k) | Should -BeTrue -Because "'$k' is not in PR S6's seeded allowlist -- new files never join it; split the literal instead"
+                $script:staticAllow[$k] | Should -BeLessOrEqual $seeded[$k] -Because "'$k' may only shrink below its seeded ceiling of $($seeded[$k])"
+            }
+        }
+
+        It 'GATE NON-VACUITY: the scanner FAILS a synthetic 41-token literal and PASSES a 40-token one' {
+            $dir = Join-Path $TestDrive 'ratchet-staticdir'
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            $w41 = ('word ' * 40).Trim() + ' end.'   # 41 tokens
+            $w40 = ('word ' * 39).Trim() + ' end.'   # 40 tokens
+            "`$rec.Text = `"$w41`"" | Set-Content -LiteralPath (Join-Path $dir '901-Over.ps1')
+            "`$rec.Text = `"$w40`"" | Set-Content -LiteralPath (Join-Path $dir '902-At.ps1')
+            $hits = & $script:ScanStaticLiterals $dir 40
+            @($hits | Where-Object { $_.File -eq '901-Over.ps1' }).Count | Should -Be 1
+            @($hits | Where-Object { $_.File -eq '902-At.ps1' }).Count  | Should -Be 0 -Because '40 tokens is the budget, not one past it'
+        }
+
+        It 'CONSERVATISM: an interpolation counts as ONE token, however wide its expression' {
+            # The property that makes a finding always real. A 30-word sentence carrying a
+            # sub-expression full of spaces must not be reported as over budget.
+            $dir = Join-Path $TestDrive 'ratchet-interpdir'
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            $wide = '$(if ($x -gt 0) { "a b c d e f g h i j k l m n o p q r s t" } else { "z" })'
+            $line = '$rec.Text = "' + ('word ' * 30).Trim() + " $wide" + ' end."'
+            $line | Set-Content -LiteralPath (Join-Path $dir '903-Interp.ps1')
+            @(& $script:ScanStaticLiterals $dir 40).Count | Should -Be 0 -Because 'the sub-expression renders as one token, so counting its spaces would be a false positive'
+        }
+
+        It 'CONSERVATISM: comments can never report a finding (string tokens only)' {
+            $dir = Join-Path $TestDrive 'ratchet-commentdir'
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            $long = ('word ' * 60).Trim() + ' end.'
+            @"
+# $long
+`$x = 1  # $long
+<#
+   $long
+#>
+`$y = 2
+"@ | Set-Content -LiteralPath (Join-Path $dir '904-Comments.ps1')
+            @(& $script:ScanStaticLiterals $dir 40).Count | Should -Be 0
+        }
+    }
+
+    Context 'Leg (c) -- where the rendered-text ceilings live' {
+        It 'the compacted-card ceilings are the fixture pins in Scenarios.Tests.ps1, and they exist' {
+            # Leg (b) cannot see a sentence built by concatenating several literals; the
+            # S2-S6 Describes measure the FIXTURE-INVOKED rec.Text, which can. This test
+            # pins that those Describes are present, so the two halves of the ratchet
+            # cannot be separated by a refactor that quietly deletes one of them.
+            $src = Get-Content (Join-Path $PSScriptRoot 'Scenarios.Tests.ps1') -Raw
+            foreach ($d in @('Task S2', 'Task S3', 'Task S4', 'Task S5', 'Task S6')) {
+                $src | Should -Match ([regex]::Escape("Describe '$d")) -Because "$d's fixture pins are the rendered-text half of the ratchet"
+            }
+            # And that they really do assert a word budget rather than only facts.
+            ([regex]::Matches($src, 'MaxBodyWords \| Should -BeLessOrEqual 40')).Count |
+                Should -BeGreaterThan 10 -Because 'the rendered-text ceiling is asserted per compacted card, not once'
+        }
+    }
+}

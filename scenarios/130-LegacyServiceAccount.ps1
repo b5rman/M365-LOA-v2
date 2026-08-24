@@ -244,7 +244,8 @@
                 $mdoPrice = Get-SkuMonthlyPrice "ATP_ENTERPRISE"
                 $compParts += "MDO P1 ($([char]0x20AC)$($mdoPrice.ToString('N2'))/mo) for $mdoCount Defender $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })"
             }
-            $lsaCompNote = " Neither Exchange Plan 1 nor the downgrade targets above include $($compParts -join ' and ') -- this is a pre-existing gap the advice above does not change; consider adding the missing license(s) or excluding the account from that policy scope."
+            # Split (S6 verify round, finding 4 -- 205's twin): two sentences, pinned wording kept.
+            $lsaCompNote = " Neither Exchange Plan 1 nor the downgrade targets above include $($compParts -join ' and '). This is a pre-existing gap the advice above does not change -- consider adding the missing license(s) or excluding the account from that policy scope."
         }
 
         $rec = [Recommendation]::new()

@@ -904,16 +904,34 @@
             return $null
         }
 
-        # Build notes
+        # Build notes.
+        #
+        # PR S6 (assessment-text plan, Task 7, filed item (g) from PR S4's review). These were
+        # ALL joined with '; ' into ONE " Note: ...." string -- the largest single sentence in
+        # the family (88 rendered words on the shape S4 measured), and invisible to the word
+        # budget because callouts are exempt by design. Two changes, both text-only:
+        #
+        #  (a) SPLIT. Every note is now its own sentence. The warnings keep callout styling by
+        #      carrying their OWN token (the S1 join rule: formatRecBody classifies each split
+        #      sentence individually, so a shared leading "Note:" only ever styles the first).
+        #  (b) DEMOTE the non-warnings. A mailbox/OneDrive measurement and a statement of what
+        #      the TARGET plan includes are evidence, not caveats -- the plan's card anatomy
+        #      puts them in the body, and its own must-survive list treats "F-series rights the
+        #      target strips" as body content. They render as plain bullets ($bodyNotes080).
+        #
+        # Note CONTENT is unchanged apart from sentence-casing the fragments that used to sit
+        # mid-list; the pinned substrings ('Software Assurance benefits', 'has been netted out
+        # of the savings figure', the F1 rights wording) are all byte-identical.
+        $bodyNotes080 = [System.Collections.Generic.List[string]]::new()
         $notes = [System.Collections.Generic.List[string]]::new()
         if ($isF1Target) {
-            $notes.Add("F1 has NO mailbox rights (Exchange Kiosk only for calendar in Teams), OneDrive limited to 2 GB (Kiosk), SharePoint is READ-ONLY (no content creation or editing), and Office web apps are VIEW-ONLY (no document editing). F1 also has NO Power Apps/Automate rights (note: Power Platform usage is invisible to activity reports -- verify manually)")
+            $bodyNotes080.Add("F1 has NO mailbox rights (Exchange Kiosk only for calendar in Teams), OneDrive limited to 2 GB (Kiosk), SharePoint is READ-ONLY (no content creation or editing), and Office web apps are VIEW-ONLY (no document editing). F1 also has NO Power Apps/Automate rights (Power Platform usage is invisible to activity reports -- verify manually)")
         } else {
             if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 0) {
-                $notes.Add("mailbox $($ctx.MailboxSizeMB) MB (F3 Kiosk 2 GB limit: $(if ($ctx.MailboxSizeMB -le 2048) {'OK'} else {'OVER'}))")
+                $bodyNotes080.Add("Mailbox $($ctx.MailboxSizeMB) MB (F3 Kiosk 2 GB limit: $(if ($ctx.MailboxSizeMB -le 2048) {'OK'} else {'OVER'}))")
             }
             if ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 0) {
-                $notes.Add("OneDrive $($ctx.ODStorageMB) MB (F3 2 GB limit: $(if ($ctx.ODStorageMB -le 2048) {'OK'} else {'OVER'}))")
+                $bodyNotes080.Add("OneDrive $($ctx.ODStorageMB) MB (F3 2 GB limit: $(if ($ctx.ODStorageMB -le 2048) {'OK'} else {'OVER'}))")
             }
         }
         # Desktop activation note
@@ -921,9 +939,9 @@
             if ($coHeldAppsSku) {
                 # Activation count is already stated in the main rec.Text sentence below --
                 # do not restate it here, just add the co-held-entitlement caveat.
-                $notes.Add("this account also separately holds $(Resolve-SkuFriendlyName $coHeldAppsSku), which independently entitles desktop Office regardless of this downgrade -- verify before assuming F3 removes it")
+                $notes.Add("NOTE: this account also separately holds $(Resolve-SkuFriendlyName $coHeldAppsSku), which independently entitles desktop Office regardless of this downgrade -- verify before assuming F3 removes it.")
             } else {
-                $notes.Add("$winActTotal desktop Office activation(s) found - F3 will deactivate Office on all PCs/Macs")
+                $notes.Add("CAUTION: $winActTotal desktop Office activation(s) found - F3 will deactivate Office on all PCs/Macs.")
             }
         }
         # Windows Enterprise caveat: F3's Windows Enterprise E3 license has the same OS
@@ -946,24 +964,24 @@
                          (($userPremiumSku -match '^(SPE_E[35]|MICROSOFT365_E[35])') -or
                           ($srcCanon080 -match '^(SPE_E[35]|MICROSOFT365_E[35])'))
         if (-not $isF1Target -and $srcIsM365E3E5) {
-            $notes.Add("Windows: F3 includes a full Windows Enterprise E3 license for dedicated devices (same OS features and most use rights as E3/E5), but excludes a few Software Assurance benefits -- Microsoft Desktop Optimization Pack (MDOP), Windows LTSC Enterprise, and Windows Autopatch")
+            $bodyNotes080.Add("Windows: F3 includes a full Windows Enterprise E3 license for dedicated devices (same OS features and most use rights as E3/E5), but excludes a few Software Assurance benefits -- Microsoft Desktop Optimization Pack (MDOP), Windows LTSC Enterprise, and Windows Autopatch")
         }
         # Viva Insights limitation
         if (-not $isF1Target) {
-            $notes.Add("F3 Viva Insights limited to personal insights only (no manager/leader analytics available in E3/E5)")
+            $bodyNotes080.Add("F3 Viva Insights limited to personal insights only (no manager/leader analytics available in E3/E5).")
         }
         # Per Microsoft Learn (NotebookLM Q11): F-series eligibility is a LEGAL prerequisite --
         # the user's primary device must either have a screen <10.9 inches (mobile/tablet) OR
         # be shared across shifts. We have no telemetry for screen size or device sharing, so
         # we surface this as a verify-before-acting note rather than a programmatic block.
-        $notes.Add("F-series eligibility requires the user's primary device to have a screen under 10.9 inches OR be shared across shifts (Microsoft licensing terms) -- verify before downgrading")
+        $notes.Add("CAUTION: F-series eligibility requires the user's primary device to have a screen under 10.9 inches OR be shared across shifts (Microsoft licensing terms) -- verify before downgrading.")
         # DLP compliance warning: E5-exclusive workloads (Teams Chat, Endpoint DLP) need E5
         if ($tenant.ContainsKey('ComplianceData') -and $tenant.ComplianceData.Loaded -and $tenant.ComplianceData.DlpHasE5Any) {
             $e5Wl = if ($tenant.ComplianceData.DlpE5ScopedWorkloads) { $tenant.ComplianceData.DlpE5ScopedWorkloads } else { "Teams Chat/Endpoint DLP" }
-            $notes.Add("Note: tenant has DLP policies targeting E5-exclusive workloads ($e5Wl) -- if this user is in scope, downgrading below E5 would remove DLP coverage for these workloads")
+            $notes.Add("NOTE: tenant has DLP policies targeting E5-exclusive workloads ($e5Wl) -- if this user is in scope, downgrading below E5 would remove DLP coverage for these workloads.")
         }
         if (-not $activationsVerifiable) {
-            $notes.Add("Office activations report was unavailable for this run -- the multi-device activation check could not be performed; verify the user's activation count before any change")
+            $notes.Add("NOTE: the Office activations report was unavailable for this run -- the multi-device activation check could not be performed; verify the user's activation count before any change.")
         }
         # BF-135: gated on the MEASURED figure, not the combined one. "This user appears to be in
         # MDO scope" is a claim about OBSERVED policy coverage, and a precautionary netting has
@@ -975,9 +993,17 @@
         # on scope, money claims on the netting variables). The precautionary netting discloses
         # itself in $mdoPrecautionNote080, so the amount is still stated exactly once either way.
         if ($mdoAddonMeasured080 -gt 0) {
-            $notes.Add("$targetName does not include Defender for Office 365 (MDO P1) and this user appears to be in MDO scope; a standalone MDO P1 add-on ($([char]0x20AC)$($mdoAddonMeasured080.ToString('N2'))/mo) has been netted out of the savings figure -- review whether the coverage is still required")
+            # PR S6: 42 rendered words as one sentence -- split into the SCOPE fact and the
+            # MONEY fact. 'has been netted out of the savings figure' is pinned at six sites
+            # and is byte-identical here.
+            $bodyNotes080.Add("$targetName does not include Defender for Office 365 (MDO P1) and this user appears to be in MDO scope.")
+            $bodyNotes080.Add("A standalone MDO P1 add-on ($([char]0x20AC)$($mdoAddonMeasured080.ToString('N2'))/mo) has been netted out of the savings figure -- review whether the coverage is still required.")
         }
-        $noteStr = if ($notes.Count -gt 0) { " Note: $($notes -join '; ')." } else { "" }
+        # Each entry is already a complete, period-terminated sentence (see the block note
+        # above), so they are joined with a SPACE -- never '; ', which cleanBody rewrites to a
+        # comma and which is exactly what merged all of them into one bullet before.
+        $bodyNoteStr080 = if ($bodyNotes080.Count -gt 0) { ' ' + (($bodyNotes080 | ForEach-Object { if ($_.EndsWith('.')) { $_ } else { "$_." } }) -join ' ') } else { "" }
+        $noteStr = if ($notes.Count -gt 0) { ' ' + ($notes -join ' ') } else { "" }
 
         # Confidence tiering based on desktop activations; unknown activation data is
         # at least as uncertain as a known single activation, so it also demotes to Review
@@ -995,10 +1021,10 @@
             # deactivate Office -- drop the unconditional claim in that case; the notes
             # list already carries the nuanced, co-held-aware caveat.
             $deactivationClause = if ($coHeldAppsSku) { '' } else { ' -- F3 would deactivate Office on all PCs/Macs' }
-            $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) with no desktop Office app usage in report period, but $winActTotal desktop activation(s) found. A downgrade to $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) warrants investigation$deactivationClause. Potential savings if confirmed: $([char]0x20AC)$([math]::Round($currentPrice - $targetPrice - $mdoAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($savings.ToString('N2'))/yr).$noteStr"
+            $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) with no desktop Office app usage in report period, but $winActTotal desktop activation(s) found. A downgrade to $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) warrants investigation$deactivationClause.$bodyNoteStr080$noteStr"
             $rec.Savings = 0  # Don't count review items as confirmed savings
         } else {
-            $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps (no desktop). A downgrade to $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) may be worth considering. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $targetPrice - $mdoAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($savings.ToString('N2'))/yr).$noteStr"
+            $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps (no desktop). A downgrade to $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) may be worth considering.$bodyNoteStr080$noteStr"
             # Review items (incl. unverifiable activation data) never count as confirmed savings
             $rec.Savings = if ($confidence -eq 'Review') { 0 } else { $savings }
         }
@@ -1010,6 +1036,22 @@
             $rec.Text += " Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading."
             $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
         }
+        # PR S6 -- the money sentence is appended LAST (extractAmount only lifts a trailing
+        # money sentence; $noteStr and the hedges used to land after it, killing the chip on
+        # exactly the cards with the most caveats) -- and its LABEL is decided HERE, after
+        # every path that can zero Savings has run (S6 verify round, HIGH): a card that books
+        # EUR 0 (activation-review, unverifiable activations, or the unverified-hold hedge
+        # above) must NOT render a euro badge, so the zeroed paths use the CONDITIONAL label
+        # ("Potential savings if confirmed:") whose extra words between the keyword and the
+        # colon keep it out of every extractAmount pattern -- the figure stays visible in
+        # prose, unbadged, exactly the plan's conditional-money exception. A booked card
+        # chips via pattern 1.
+        $moneyLine080 = if ($rec.Savings -gt 0) {
+            " Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $targetPrice - $mdoAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($savings.ToString('N2'))/yr)."
+        } else {
+            " Potential savings if confirmed: $([char]0x20AC)$([math]::Round($currentPrice - $targetPrice - $mdoAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($savings.ToString('N2'))/yr)."
+        }
+        $rec.Text += $moneyLine080
         return $rec
     }
 }

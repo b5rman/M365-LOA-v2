@@ -104,8 +104,20 @@
         # PURVIEW_DLP_EXCLUDED negative below cannot drift apart. It states all three facts the
         # reader needs: the activity exists, it is not confirmed PSTN, and it did not suppress
         # this assessment.
+        # PR S6 (assessment-text plan, Task 6): the first sentence chained four clauses into
+        # 45 rendered words. Same two sentences, re-cut at the fact boundary -- what the count
+        # measures and what it is not, then what follows from that. Every RC6 ord-93 fact
+        # survives: the count, that it is VoIP/video available on any Teams license, that it is
+        # not confirmed PSTN or Audio Conferencing dial-in, that it did not justify E5, and the
+        # verify action.
+        #
+        # The SECOND sentence now leads NOTE:. That is not budget arithmetic -- it is what the
+        # sentence is: an unmeasured-data caveat that changes what the reader should do before
+        # acting (the plan's own test for a callout). Both sentences of a two-sentence note
+        # must not straddle the callout boundary, so exactly one carries the token and the
+        # other stays a measurement statement -- the fix-wave-2 dangling-continuation rule.
         $voipProxyNote = if ($voipProxyCalls -gt 0) {
-            " Teams calling activity was recorded for this user ($voipProxyCalls VoIP/video calls), but that count measures VoIP and video calls available on any Teams license -- it is not confirmed PSTN or Audio Conferencing dial-in usage, so it was not treated as E5 justification in this assessment. Verify actual PSTN usage before treating this user's E5 voice entitlement as in use."
+            " Teams calling activity was recorded for this user ($voipProxyCalls VoIP/video calls), but that count measures VoIP and video calls available on any Teams license -- not confirmed PSTN or Audio Conferencing dial-in usage. NOTE: this count was therefore not treated as E5 justification here -- verify actual PSTN usage before treating this user's E5 voice entitlement as in use."
         } else { "" }
         # CodeRabbit (pre-merge): organizing a Teams meeting says nothing about whether any
         # participant used Audio Conferencing (PSTN dial-in) -- it could be an all-VoIP
@@ -131,7 +143,14 @@
         # E5-exclusive MDO P2 features, so it goes in its own non-exclusive bucket: surfaced
         # as context, never claimed as something E3 removes, never counted as suppression
         # justification.
-        if ($ctx.MdoCoverageNonBuiltIn) { [void]$e5NonExclusiveWorkloads.Add("custom MDO policies ($($ctx.MdoPolicySummary)) -- covered by MDO P1, which is included in E3 as of July 2026 packaging") }
+        # PR S6: MdoPolicySummary can be empty (the summary is built from policy TYPES and a
+        # coverage source without one renders nothing), which printed a bare "()" on the card.
+        # Omit the parenthetical rather than render an empty one -- the same price-guard
+        # convention this repo applies to unpriced figures.
+        if ($ctx.MdoCoverageNonBuiltIn) {
+            $mdoSummaryParen285 = if ([string]::IsNullOrWhiteSpace($ctx.MdoPolicySummary)) { "" } else { " ($($ctx.MdoPolicySummary))" }
+            [void]$e5NonExclusiveWorkloads.Add("custom MDO policies$mdoSummaryParen285 -- covered by MDO P1, which is included in E3 as of July 2026 packaging")
+        }
         if ($ctx.Capabilities) {
             # Use the field names actually emitted by Merge-UserCapabilities (Helpers.psm1).
             # Prior code referenced 'MdeP2'/'MCAS'/'DefenderIdentity' which never exist on
@@ -142,12 +161,20 @@
             if ($ctx.Capabilities['DefenderForIdentity'] -eq $true -and $ctx.IsAdmin) { [void]$e5Entitlements.Add("Defender for Identity (admin)") }
         }
         $e5WorkloadNote = if ($e5Workloads.Count -gt 0 -or $e5Entitlements.Count -gt 0 -or $e5NonExclusiveWorkloads.Count -gt 0) {
-            $usageText = if ($e5Workloads.Count -gt 0) { " E5 workloads in use for this user: $($e5Workloads -join '; ')." } else { "" }
+            # PR S6: "Downgrading to E3 would remove these capabilities." was its own
+            # seven-word bullet whose whole content is a property of the list it follows.
+            # Folded into the list's own lead so the claim and its subject stay one bullet;
+            # the RC7 adjacency requirement (the downgrade claim must attach to $usageText,
+            # never to $nonExclText) is now structural rather than order-dependent.
+            $usageText = if ($e5Workloads.Count -gt 0) { " E5 workloads in use for this user (downgrading to E3 would remove these): $($e5Workloads -join '; ')." } else { "" }
             $entText = if ($e5Entitlements.Count -gt 0) { " Also entitled to (license-based, not usage-verified): $($e5Entitlements -join '; ')." } else { "" }
             # RC7 ordinal 91: this clause is deliberately NOT folded into "Downgrading to E3
             # would remove these capabilities" -- these signals are NOT E5-exclusive.
             $nonExclText = if ($e5NonExclusiveWorkloads.Count -gt 0) { " Also detected but not E5-exclusive (E3 already covers these): $($e5NonExclusiveWorkloads -join '; ')." } else { "" }
-            $downgradeNote = if ($e5Workloads.Count -gt 0) { " Downgrading to E3 would remove these capabilities." } else { "" }
+            # Folded into $usageText above (PR S6) -- kept as an empty binding so the
+            # concatenation below and the RC7 self-review comment that documents its position
+            # both stay readable.
+            $downgradeNote = ""
             # RC7 self-review fix: $downgradeNote must directly follow $usageText (the genuine
             # E5-exclusive usage it describes) -- the original concatenation order placed it
             # right after $nonExclText, so when both buckets were non-empty the downgrade claim
@@ -222,13 +249,18 @@
                 " In use: $($e5UsageNotes -join '; ')."
             } else { "" }
 
-            # Per-user risk signals: what activity this user generates that Purview would cover
+            # Per-user risk signals: what activity this user generates that Purview would cover.
+            # PR S6 (assessment-text plan, Task 6): the first two signals REPEATED the counts
+            # $profileNote states one sentence earlier ("42 files shared externally", "200
+            # Teams Chat messages"), which is the plan's canonical safe-to-drop restatement --
+            # this sentence's job is WHY each signal matters, not to re-quote the evidence.
+            # The counts themselves are untouched in $profileNote, so no number is lost.
             $riskSignals = [System.Collections.Generic.List[string]]::new()
             if ($totalExtShared -gt 10) {
-                [void]$riskSignals.Add("$totalExtShared files shared externally -- Information Protection labeling may be relevant")
+                [void]$riskSignals.Add("external file sharing -- Information Protection labeling may be relevant")
             }
             if ($ctx.TeamsChatMsg -gt 0) {
-                [void]$riskSignals.Add("$($ctx.TeamsChatMsg) Teams Chat messages -- Teams Chat DLP is an E5-exclusive workload not currently deployed")
+                [void]$riskSignals.Add("Teams Chat activity -- Teams Chat DLP is an E5-exclusive workload not currently deployed")
             }
             if ($ctx.IsAdmin) {
                 [void]$riskSignals.Add("admin account -- Advanced Audit and Insider Risk Management are particularly relevant for privileged accounts")
@@ -354,8 +386,15 @@
 
                 # User NOT in any detected DLP scope AND no other E5 justification --
                 # genuine per-user finding worth flagging with an actionable savings figure.
+                # PR S6 (assessment-text plan, Task 6) -- the PR #107 class, live. The lead was
+                # lowercase " note:", so the renderers' case-SENSITIVE splitter never broke
+                # before it and the preceding finding sentence ("This user was not found in any
+                # directly scoped policy.") was GLUED onto it -- and because isCallout is
+                # case-INSENSITIVE, the merged blob then rendered as one oversized callout,
+                # taking the card's own finding out of the bullet list. Capitalised so the
+                # boundary splits and the caveat renders as its own bounded callout.
                 $groupNote = if ($dlpGroupScopeCount -gt 0) {
-                    " note: $dlpGroupScopeCount DLP policies target groups that the LOA cannot resolve to individual members -- this user may be covered via group membership."
+                    " NOTE: $dlpGroupScopeCount DLP policies target groups that the LOA cannot resolve to individual members -- this user may be covered via group membership."
                 } else { "" }
 
                 $actContext = if ($actProfile.Count -gt 0) { " User activity: $($actProfile -join ', ')." } else { "" }

@@ -9,6 +9,88 @@ BeforeAll {
     $script:scenarioDir = "$PSScriptRoot\..\scenarios"
     $script:allScenarios = Import-Scenarios -Path $script:scenarioDir
 
+    # ========================================================================
+    # THE RENDERED-TEXT MIRROR -- one canonical set, used by every assessment-text
+    # Describe in this file (Task S2 through Task S6).
+    #
+    # DEFINITION SOURCE: tools/Measure-AssessmentText.ps1, which in turn mirrors the
+    # two dashboards' formatRec pipeline (M365-Heatmap.ps1 / M365-RemediationPlan.ps1)
+    # in the renderer's own order: cleanBody -> extractAmount -> case-SENSITIVE split.
+    # Change the tool, change this; nothing else in this file may re-implement it.
+    #
+    # Consolidated in the PR S6 fix round (cubic P2 on merged PR #198). The five task
+    # Describes each carried a private copy, each justified in-comment as "re-declared
+    # rather than shared because a helper parked in another Describe's BeforeAll is
+    # invisible under -FullNameFilter". That reason is FALSE for a FILE-LEVEL BeforeAll:
+    # Pester runs it for every container regardless of -FullName filtering, which is why
+    # $script:allScenarios above -- the thing every one of those Describes depends on --
+    # has always lived here. Each Describe now aliases these objects, so the mutation
+    # harness still exercises them Describe-by-Describe and there is exactly one
+    # definition to keep in step with the tool.
+    #
+    # Case sensitivity is load-bearing throughout: the renderers' JS split regex has no
+    # /i, so a lowercase-initial follow-on GLUES onto the previous bullet (the PR #107
+    # class) and must glue here too. PowerShell's -split is case-insensitive by default,
+    # hence -csplit.
+    # ========================================================================
+    # cleanBody: em-dash and '--' become ', ', ';' becomes ', ', then the doubled-comma
+    # collapse and the leading-comma strip.
+    $script:atxRendered = {
+        param([string]$Text)
+        $t = "$Text".Trim()
+        $t = $t -replace "\s*$([char]0x2014)\s*", ', '
+        $t = $t -replace '\s*--\s*', ', '
+        $t = $t -replace ';\s*', ', '
+        $t = $t -replace ',\s*,', ','
+        $t = $t -replace '^,\s*', ''
+        return $t
+    }
+    $script:atxWordCount = {
+        param([string]$Text)
+        return @((& $script:atxRendered $Text) -split '\s+' | Where-Object { $_ }).Count
+    }
+    $script:atxSentences = {
+        param([string]$Text)
+        return @((& $script:atxRendered $Text) -csplit '(?<=[.!?])\s+(?=[A-Z0-9])')
+    }
+    # The renderers' own isCallout (M365-Heatmap.ps1:2869) -- \b-anchored WITH the colon,
+    # and case-INsensitive (/i), so a Title-Case "Note:" lead is a callout too. A callout
+    # is its own styled block rather than a body bullet, so the harness -- and every
+    # Describe here -- exempts callout sentences from the word budget.
+    $script:atxCalloutLead = '\b(NOTE|SECURITY|CAUTION|IMPORTANT):'
+    # extractAmount, mirrored VERBATIM from M365-Heatmap.ps1:2734-2739: five patterns, in
+    # the renderer's order, first match wins, each anchored to the END of the string
+    # (only a TRAILING money sentence is lifted into the euro badge). Euro via char code
+    # -- the repo's ASCII-only source rule.
+    $script:atxAmountPatterns = @(
+        "\.\s*((?:Potential |Estimated )?(?:savings|cost|waste):\s*$([char]0x20AC)[\d.,]+/mo\s*\($([char]0x20AC)[\d.,]+/yr\))\.?$"
+        "\.\s*(Annual (?:waste|cost|overlap cost|savings|compliance cost|licensing cost):\s*$([char]0x20AC)[\d.,]+(?:/yr)?)\.?$"
+        "\.\s*(Saves?\s*$([char]0x20AC)[\d.,]+/mo\s*\($([char]0x20AC)[\d.,]+/yr\))\.?$"
+        "\.\s*(Estimated compliance cost:\s*$([char]0x20AC)[\d.,]+(?:/yr)?)\.?$"
+        "\.\s*((?:Annual |Estimated )?(?:cost|savings):\s*$([char]0x20AC)[\d.,]+(?:/yr)?)\.?$"
+    )
+    # Chip from ALREADY-RENDERED text: returns the badge text, or $null when the renderer
+    # would leave the figure buried in a bullet.
+    $script:atxChip = {
+        param([string]$RenderedText)
+        foreach ($rx in $script:atxAmountPatterns) {
+            if ($RenderedText -match $rx) { return $Matches[1] }
+        }
+        return $null
+    }
+    # Chip + stripped body from RAW text, in the renderer's order. Chip $null means the
+    # euro badge does NOT render and the figure stays buried in a bullet.
+    $script:atxAmount = {
+        param([string]$Text)
+        $body = (& $script:atxRendered $Text)
+        foreach ($rx in $script:atxAmountPatterns) {
+            if ($body -match $rx) {
+                return @{ Chip = $Matches[1]; Body = ((($body -replace $rx, '.') -replace '\.\s*\.$', '.').Trim()) }
+            }
+        }
+        return @{ Chip = $null; Body = $body }
+    }
+
     # -- Shared helper functions for behavioral tests --
     function script:New-TestTenantContext {
         return @{
@@ -7304,8 +7386,15 @@ Describe 'Scenario evaluation -- 285-PurviewUnderutilized' {
             $results = Invoke-Scenarios -Scenarios @($script:scenario285) -Context $ctx -TenantContext $tenant
             $rec = $results | Where-Object { $_.Tag -eq 'PURVIEW_UNDERUTILIZED' }
             $rec | Should -Not -BeNullOrEmpty
-            $rec.Text | Should -Match 'PIM roles.*Downgrading to E3 would remove these capabilities'
+            # PR S6 REBASELINE (fact-pin re-anchored, both facts kept). The downgrade claim
+            # is no longer a separate trailing sentence -- it is the lead of the list it
+            # describes ("E5 workloads in use for this user (downgrading to E3 would remove
+            # these): PIM roles ..."), so the RC7 adjacency this test was written to prove
+            # can no longer be broken by concatenation order at all.
+            $rec.Text | Should -Match 'downgrading to E3 would remove these\):.*PIM roles'
             $rec.Text | Should -Not -Match 'not E5-exclusive[^.]*\.\s*Downgrading to E3 would remove'
+            $rec.Text | Should -Not -Match 'not E5-exclusive[^.]*downgrading to E3 would remove'
+
         }
 
         It 'MDO coverage alone does NOT suppress PURVIEW_DLP_EXCLUDED (no longer counts as E5-exclusive usage justification)' {
@@ -20960,7 +21049,7 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             $r = Invoke-Bf022 -Ctx $ctx -Tenant $tenant
             $r.Count | Should -Be 1
             $r[0].Savings | Should -Be 0
-            $idx = $r[0].Text.IndexOf(' -- NOTE:')
+            $idx = $r[0].Text.IndexOf(' NOTE:')
             $idx | Should -BeGreaterThan -1
             $noteFragment = $r[0].Text.Substring($idx)
             $noteFragment | Should -Match 'no saving is booked for this account until the hold and archive status is confirmed'
@@ -23676,7 +23765,13 @@ Describe 'RC6 -- 025-NonHumanPremium whole-account savings disclosure (ord 12)' 
         # merging both sentences into one run-on bullet -- same bug class as the 090/C1 fix.
         $exo2Price = Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE'
         $expectedSavings = [math]::Round(($ctx.MonthlyCost - $exo2Price) * 12, 2)
-        $rec.Text | Should -Match '/yr\.\s+This figure assumes' -Because 'the savings sentence must terminate before the appended disclosure sentence'
+        # PR S6 REBASELINE. The boundary this test guards is unchanged -- the disclosure must
+        # still begin its own sentence -- but the sentence BEFORE it is no longer the money
+        # line: PR S6 moved the money sentence to the END of the string (extractAmount only
+        # lifts a TRAILING money sentence into the euro badge). Assert the boundary against
+        # the sentence that now precedes it, and assert money-last explicitly.
+        $rec.Text | Should -Match 'instead\.\s+The savings figure assumes' -Because 'the disclosure must still start its own sentence, not glue onto the one before it -- and it names its referent, since it now precedes the money sentence'
+        $rec.Text.TrimEnd() | Should -Match 'Potential savings: .+/yr\.$' -Because 'the money sentence is last so the euro chip is reachable'
         $rec.Savings | Should -Be $expectedSavings
         $rec.Tier | Should -Be 2
         $rec.Confidence | Should -Be 'High'
@@ -27498,7 +27593,7 @@ Describe 'Fix wave 2 -- callout notes render as one self-contained callout (dang
             $results = Invoke-Scenarios -Scenarios @($script:fw2r256) -Context $ctx -TenantContext $tenant
             $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
             $r.Count | Should -Be 1
-            $idx = $r[0].Text.IndexOf(' -- NOTE:')
+            $idx = $r[0].Text.IndexOf(' NOTE:')
             $idx | Should -BeGreaterThan -1
             $noteFragment = $r[0].Text.Substring($idx)
             $noteFragment | Should -Not -Match $script:fw2SplitRe
@@ -27527,7 +27622,7 @@ Describe 'Fix wave 2 -- callout notes render as one self-contained callout (dang
                 $results = Invoke-Scenarios -Scenarios @($script:fw2r256) -Context $ctx -TenantContext $tenant
                 $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
                 $r.Count | Should -Be 1
-                $idx = $r[0].Text.IndexOf(' -- NOTE:')
+                $idx = $r[0].Text.IndexOf(' NOTE:')
                 $idx | Should -BeGreaterThan -1
                 $noteFragment = $r[0].Text.Substring($idx)
                 $noteFragment | Should -Not -Match $script:fw2SplitRe
@@ -27549,7 +27644,7 @@ Describe 'Fix wave 2 -- callout notes render as one self-contained callout (dang
                 $results = Invoke-Scenarios -Scenarios @($script:fw2r256) -Context $ctx -TenantContext $tenant
                 $r = @($results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
                 $r.Count | Should -Be 1
-                $idx = $r[0].Text.IndexOf(' -- NOTE:')
+                $idx = $r[0].Text.IndexOf(' NOTE:')
                 $idx | Should -BeGreaterThan -1
                 $noteFragment = $r[0].Text.Substring($idx)
                 $noteFragment | Should -Not -Match $script:fw2SplitRe
@@ -27578,7 +27673,7 @@ Describe 'Fix wave 2 -- callout notes render as one self-contained callout (dang
             # Isolated to the note's own natural end ("...before removing the license.") --
             # NOT to end-of-string, since $archiveNote/$savingsLine legitimately follow with
             # their own new sentence(s) and must not be mistaken for a dangling continuation.
-            $m = [regex]::Match($rec.Text, '(?s)( -- NOTE:.*?before removing the license\.)')
+            $m = [regex]::Match($rec.Text, '(?s)( NOTE:.*?before removing the license\.)')
             $m.Success | Should -BeTrue -Because 'the exoUnverifiedNote must be present and end at its own natural boundary'
             $noteFragment = $m.Groups[1].Value
             $noteFragment | Should -Not -Match $script:fw2SplitRe
@@ -39025,7 +39120,10 @@ Describe 'Batch C1 -- BF-092: 255 and 265 name the target they actually priced' 
             $res = Invoke-Scenarios -Scenarios @($script:c1s255) -Context $c -TenantContext $script:c1Tenant
             $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
             $rec.Savings | Should -Be 0
-            $rec.Text | Should -Match 'which Office 365 E1 \(no Teams\) does not include'
+            # PR S6 REBASELINE: the blocker run-on was split at the target boundary, so the
+            # target now OPENS its own sentence rather than trailing a "which ..." clause.
+            # The fact proven is unchanged -- the no-Teams target name reaches the card.
+            $rec.Text | Should -Match 'Office 365 E1 \(no Teams\) does not include them'
         }
         It 'No executable line in 255 still hardcodes the with-Teams product name' {
             # Source-scan drift guard: comments may (and do) discuss "Office 365 E1"; no
@@ -39059,7 +39157,8 @@ Describe 'Batch C1 -- BF-092: 255 and 265 name the target they actually priced' 
             $res = Invoke-Scenarios -Scenarios @($script:c1s265) -Context $c -TenantContext $script:c1Tenant
             $rec = @($res | Where-Object { $_.Tag -eq 'F3_TO_F1' })[0]
             $rec.Savings | Should -Be 0
-            $rec.Text | Should -Match 'which Microsoft 365 F1 EEA \(no Teams\) does not'
+            # PR S6 REBASELINE: see the 255 twin -- same split, same fact.
+            $rec.Text | Should -Match 'Microsoft 365 F1 EEA \(no Teams\) does not,'
         }
         It 'No executable line in 265 still hardcodes the with-Teams product name' {
             $lines = @(Get-Content "$script:scenarioDir\265-F3ToF1Downgrade.ps1")
@@ -44211,7 +44310,7 @@ Describe 'BF-151 -- 050 COLD_STORAGE defers the licence question when a right-si
             $r = @(@(Invoke-Scenarios -Scenarios @($script:bf151s050) -Context $c -TenantContext $tenant) |
                 Where-Object { $_.Tag -eq 'COLD_STORAGE' })[0]
             $r | Should -Not -BeNullOrEmpty
-            $r.Text | Should -BeExactly "0 activity but significant data ($script:bf151Details). Consider converting the mailbox to Shared or Inactive and migrating OneDrive content to a SharePoint Archive site. The license itself is covered by this account's separate right-size assessment, which keeps a license in place. -- NOTE: Exchange Online mailbox data is not available for this account, so litigation hold status could not be verified -- confirm no hold applies before converting the mailbox."
+            $r.Text | Should -BeExactly "0 activity but significant data ($script:bf151Details). Consider converting the mailbox to Shared or Inactive and migrating OneDrive content to a SharePoint Archive site. The license itself is covered by this account's separate right-size assessment, which keeps a license in place. NOTE: Exchange Online mailbox data is not available for this account, so litigation hold status could not be verified -- confirm no hold applies before converting the mailbox."
             $r.Text | Should -Not -Match 'removing the license' `
                 -Because 'the whole card, suffix included, must not tell the reader to remove a licence the sibling card keeps'
             $r.Confidence | Should -Be 'Review'
@@ -44225,7 +44324,7 @@ Describe 'BF-151 -- 050 COLD_STORAGE defers the licence question when a right-si
             $tenant.ExoConnected = $false
             $r = @(@(Invoke-Scenarios -Scenarios @($script:bf151s050) -Context $c -TenantContext $tenant) |
                 Where-Object { $_.Tag -eq 'COLD_STORAGE' })[0]
-            $r.Text | Should -BeExactly "0 activity but significant data ($script:bf151Details). Consider converting the mailbox to Shared or Inactive, migrating OneDrive content to a SharePoint Archive site, and removing the license. -- NOTE: Exchange Online mailbox data is not available for this account, so litigation hold status could not be verified -- confirm no hold applies before removing the license."
+            $r.Text | Should -BeExactly "0 activity but significant data ($script:bf151Details). Consider converting the mailbox to Shared or Inactive, migrating OneDrive content to a SharePoint Archive site, and removing the license. NOTE: Exchange Online mailbox data is not available for this account, so litigation hold status could not be verified -- confirm no hold applies before removing the license."
             $r.Confidence | Should -Be 'Review'
         }
     }
@@ -50712,35 +50811,14 @@ Describe 'Task S2 -- Option N: sentence shape on the remaining Options run-ons (
         $script:s2s155 = $script:allScenarios | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' }
         $script:s2s160 = $script:allScenarios | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
 
-        # --- Rendered-text mirror ------------------------------------------------
-        # Copied from tests/Helpers.Tests.ps1's 'Task 1 budget' Describe, which in
-        # turn mirrors tools/Measure-AssessmentText.ps1 (the DEFINITION SOURCE for
-        # both the cleanBody transform and the case-SENSITIVE splitter). Case
-        # sensitivity is load-bearing: the renderers' JS regex has no /i, so a
-        # lowercase-initial follow-on GLUES onto the previous bullet (PR #107
-        # class) and must glue here too.
-        $script:s2Rendered = {
-            param([string]$Text)
-            $t = "$Text".Trim()
-            $t = $t -replace "\s*$([char]0x2014)\s*", ', '
-            $t = $t -replace '\s*--\s*', ', '
-            $t = $t -replace ';\s*', ', '
-            $t = $t -replace ',\s*,', ','
-            $t = $t -replace '^,\s*', ''
-            return $t
-        }
-        $script:s2WordCount = {
-            param([string]$Text)
-            return @((& $script:s2Rendered $Text) -split '\s+' | Where-Object { $_ }).Count
-        }
-        $script:s2Sentences = {
-            param([string]$Text)
-            return @((& $script:s2Rendered $Text) -csplit '(?<=[.!?])\s+(?=[A-Z0-9])')
-        }
-        # The renderers' own isCallout (M365-Heatmap.ps1:2869) -- \b-anchored WITH
-        # the colon. The harness exempts callout sentences from the word budget
-        # (they are their own styled block, not a body bullet); mirrored here.
-        $script:s2CalloutLead = '\b(NOTE|SECURITY|CAUTION|IMPORTANT):'
+        # --- Rendered-text mirror: ALIASES of the canonical set --------------------
+        # Defined once in this file's own BeforeAll (see the block comment there for
+        # the definition source and why sharing works under -FullNameFilter). These
+        # names stay so the call sites below read unchanged.
+        $script:s2Rendered    = $script:atxRendered
+        $script:s2WordCount   = $script:atxWordCount
+        $script:s2Sentences   = $script:atxSentences
+        $script:s2CalloutLead = $script:atxCalloutLead
 
         # --- Fixtures (shapes copied from each branch's existing Describe) -------
         function script:Get-S2Rec010 {
@@ -50834,6 +50912,21 @@ Describe 'Task S2 -- Option N: sentence shape on the remaining Options run-ons (
         # block). -CMatch is the form that actually detects a glued lowercase follow-on.
         'One. two three.' | Should -CMatch '[.!?]\s+[a-z]'
         'One. Two three.' | Should -Not -CMatch '[.!?]\s+[a-z]'
+        # The chip half of the canonical set (consolidated here in the S6 fix round, so
+        # this one non-vacuity It covers every piece the five Describes now share).
+        # extractAmount lifts only a TRAILING money sentence whose keyword is followed
+        # IMMEDIATELY by the colon -- that is the whole reason a conditional label such
+        # as "Potential savings if confirmed:" is a documented no-chip exception.
+        $eurNv = [char]0x20AC
+        (& $script:atxChip "Head line. Potential savings: ${eurNv}5,00/mo (${eurNv}60,00/yr).") |
+            Should -Not -BeNullOrEmpty -Because 'a trailing money sentence must chip, or every CHIP assertion in this file is vacuous'
+        (& $script:atxChip "Head line. Potential savings if confirmed: ${eurNv}5,00/mo (${eurNv}60,00/yr).") |
+            Should -BeNullOrEmpty -Because 'words between the keyword and the colon put the label outside all five patterns'
+        (& $script:atxChip 'Head line. No money here at all.') | Should -BeNullOrEmpty
+        # And the raw-text wrapper strips exactly the sentence it chipped.
+        $amtNv = & $script:atxAmount "Head line. Annual savings: ${eurNv}60,00."
+        $amtNv.Chip | Should -Not -BeNullOrEmpty
+        $amtNv.Body | Should -Be 'Head line.'
     }
 
     Context '010-DisabledAccount F-series INACTIVE_HOLD' {
@@ -51135,31 +51228,12 @@ Describe 'Task S3 -- dormancy-family compaction (010/030/040/050, text-only)' {
         $script:s3s040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
         $script:s3s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
 
-        # --- Rendered-text mirror -------------------------------------------------
-        # Same mirror the 'Task S2' Describe carries, which in turn mirrors
-        # tools/Measure-AssessmentText.ps1 (the DEFINITION SOURCE for the cleanBody
-        # transform and the case-SENSITIVE splitter). Re-declared rather than shared
-        # because a helper parked in another Describe's BeforeAll is invisible when
-        # Pester runs this Describe alone under -FullNameFilter.
-        $script:s3Rendered = {
-            param([string]$Text)
-            $t = "$Text".Trim()
-            $t = $t -replace "\s*$([char]0x2014)\s*", ', '
-            $t = $t -replace '\s*--\s*', ', '
-            $t = $t -replace ';\s*', ', '
-            $t = $t -replace ',\s*,', ','
-            $t = $t -replace '^,\s*', ''
-            return $t
-        }
-        $script:s3WordCount = {
-            param([string]$Text)
-            return @((& $script:s3Rendered $Text) -split '\s+' | Where-Object { $_ }).Count
-        }
-        $script:s3Sentences = {
-            param([string]$Text)
-            return @((& $script:s3Rendered $Text) -csplit '(?<=[.!?])\s+(?=[A-Z0-9])')
-        }
-        $script:s3CalloutLead = '\b(NOTE|SECURITY|CAUTION|IMPORTANT):'
+        # --- Rendered-text mirror: ALIASES of the canonical set ---------------------
+        # One definition, in this file's own BeforeAll (see the block comment there).
+        $script:s3Rendered    = $script:atxRendered
+        $script:s3WordCount   = $script:atxWordCount
+        $script:s3Sentences   = $script:atxSentences
+        $script:s3CalloutLead = $script:atxCalloutLead
 
         # The two-sentence Evidence string Get-NiSignatureAssessment emits for an
         # 'Automation' verdict (SignInLogCollection.psm1:155) -- a counts sentence, then
@@ -51567,45 +51641,15 @@ Describe 'Task S4 -- right-size cards: money last, disclosures compact (080/081/
         $script:s4s081 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' }
         $script:s4s080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
 
-        # --- Rendered-text mirror (same source as the S2/S3 Describes) ----------
-        # tools/Measure-AssessmentText.ps1 is the DEFINITION SOURCE for the cleanBody
-        # transform and the case-SENSITIVE splitter; the renderers' JS regex has no
-        # /i, so a lowercase-initial follow-on GLUES onto the previous bullet.
-        $script:s4Rendered = {
-            param([string]$Text)
-            $t = "$Text".Trim()
-            $t = $t -replace "\s*$([char]0x2014)\s*", ', '
-            $t = $t -replace '\s*--\s*', ', '
-            $t = $t -replace ';\s*', ', '
-            $t = $t -replace ',\s*,', ','
-            $t = $t -replace '^,\s*', ''
-            return $t
-        }
-        # extractAmount, mirrored VERBATIM from M365-Heatmap.ps1:2734-2739 (same order,
-        # first match wins, case-insensitive like the /i). Euro via char code -- the
-        # repo's ASCII-only source rule. Returns the chip text, or $null when the
-        # renderer would leave the figure buried in a bullet.
-        $script:s4Chip = {
-            param([string]$RenderedText)
-            $eur = [char]0x20AC
-            $patterns = @(
-                "\.\s*((?:Potential |Estimated )?(?:savings|cost|waste):\s*$eur[\d.,]+/mo\s*\($eur[\d.,]+/yr\))\.?$"
-                "\.\s*(Annual (?:waste|cost|overlap cost|savings|compliance cost|licensing cost):\s*$eur[\d.,]+(?:/yr)?)\.?$"
-                "\.\s*(Saves?\s*$eur[\d.,]+/mo\s*\($eur[\d.,]+/yr\))\.?$"
-                "\.\s*(Estimated compliance cost:\s*$eur[\d.,]+(?:/yr)?)\.?$"
-                "\.\s*((?:Annual |Estimated )?(?:cost|savings):\s*$eur[\d.,]+(?:/yr)?)\.?$"
-            )
-            foreach ($rx in $patterns) {
-                if ($RenderedText -match $rx) { return $Matches[1] }
-            }
-            return $null
-        }
-        # The renderers' own isCallout (M365-Heatmap.ps1:2869) -- \b-anchored WITH the
-        # colon. Callout sentences are their own styled block, not a body bullet, so
-        # the harness (and this Describe) exempt them from the word budget.
-        $script:s4CalloutLead = '\b(NOTE|SECURITY|CAUTION|IMPORTANT):'
+        # --- Rendered-text mirror: ALIASES of the canonical set ------------------
+        # One definition, in this file's own BeforeAll (see the block comment there).
+        # $s4Chip takes ALREADY-RENDERED text, which is how $s4Measure below calls it.
+        $script:s4Rendered    = $script:atxRendered
+        $script:s4Chip        = $script:atxChip
+        $script:s4CalloutLead = $script:atxCalloutLead
         # Full segment measurement in the renderer's own order: cleanBody -> extractAmount
-        # (the chipped sentence becomes a badge, never a bullet) -> split.
+        # (the chipped sentence becomes a badge, never a bullet) -> split. This Describe's
+        # own return shape, built on the canonical pieces above.
         $script:s4Measure = {
             param([string]$Text)
             $r = & $script:s4Rendered $Text
@@ -51997,44 +52041,15 @@ Describe 'Task S5 -- shelfware/add-on family compaction (095/100/215/220 text-on
         $script:s5s215 = $script:allScenarios | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
         $script:s5s220 = $script:allScenarios | Where-Object { $_.Tag -eq 'VISIO_SEEDED' }
 
-        # -- Rendered-text mirror (same idiom as the 'Task S2'/'Task S3' Describes,
-        # which mirror tools/Measure-AssessmentText.ps1 -- the DEFINITION SOURCE for
-        # cleanBody, the case-SENSITIVE splitter and the extractAmount chip strip).
-        # Re-declared rather than shared: a helper parked in another Describe's
-        # BeforeAll is invisible when Pester runs this Describe alone.
-        $script:s5Clean = {
-            param([string]$Text)
-            $t = "$Text".Trim()
-            $t = $t -replace "\s*$([char]0x2014)\s*", ', '
-            $t = $t -replace '\s*--\s*', ', '
-            $t = $t -replace ';\s*', ', '
-            $t = $t -replace ',\s*,', ','
-            $t = $t -replace '^,\s*', ''
-            return $t
-        }
-        # extractAmount, mirrored verbatim (M365-Heatmap.ps1:2731-2750): the trailing
-        # money sentence is stripped into a chip BEFORE formatRecBody splits, so it is
-        # not a rendered bullet. Returns @{ Body; Chip } -- Chip $null means the euro
-        # badge does NOT render and the figure stays buried in a bullet.
-        $script:s5Amount = {
-            param([string]$Text)
-            $eur = [char]0x20AC
-            $pats = @(
-                "\.\s*((?:Potential |Estimated )?(?:savings|cost|waste):\s*$eur[\d.,]+/mo\s*\($eur[\d.,]+/yr\))\.?$"
-                "\.\s*(Annual (?:waste|cost|overlap cost|savings|compliance cost|licensing cost):\s*$eur[\d.,]+(?:/yr)?)\.?$"
-                "\.\s*(Saves?\s*$eur[\d.,]+/mo\s*\($eur[\d.,]+/yr\))\.?$"
-                "\.\s*(Estimated compliance cost:\s*$eur[\d.,]+(?:/yr)?)\.?$"
-                "\.\s*((?:Annual |Estimated )?(?:cost|savings):\s*$eur[\d.,]+(?:/yr)?)\.?$"
-            )
-            $body = (& $script:s5Clean $Text)
-            foreach ($rx in $pats) {
-                if ($body -match $rx) {
-                    return @{ Chip = $Matches[1]; Body = ((($body -replace $rx, '.') -replace '\.\s*\.$', '.').Trim()) }
-                }
-            }
-            return @{ Chip = $null; Body = $body }
-        }
-        # Rendered bullets: cleanBody -> extractAmount -> case-sensitive split.
+        # -- Rendered-text mirror: ALIASES of the canonical set ---------------
+        # One definition, in this file's own BeforeAll (see the block comment there).
+        # $s5Amount takes RAW text and returns @{ Body; Chip } -- Chip $null means the
+        # euro badge does NOT render and the figure stays buried in a bullet.
+        $script:s5Clean       = $script:atxRendered
+        $script:s5Amount      = $script:atxAmount
+        $script:s5CalloutLead = $script:atxCalloutLead
+        # Rendered bullets: cleanBody -> extractAmount -> case-sensitive split. This
+        # Describe's own wrapper, built on the canonical pieces above.
         $script:s5Sentences = {
             param([string]$Text)
             return @((& $script:s5Amount $Text).Body -csplit '(?<=[.!?])\s+(?=[A-Z0-9])')
@@ -52356,6 +52371,1150 @@ Describe 'Task S5 -- shelfware/add-on family compaction (095/100/215/220 text-on
                 $probe | Should -Not -CMatch '[.!?]\s+[a-z]'
             }
             'One. two three.' | Should -CMatch '[.!?]\s+[a-z]' -Because 'non-vacuity: the detector really fires'
+        }
+    }
+}
+
+# ============================================================================
+# Task S6 -- compliance family (110/285) + the remainder sweep, text-only.
+#
+# Budgets are measured FIXTURE-INVOKED through the Invoke-Scenarios chain (plan
+# revision I), never by a source regex over string literals -- the interpolations
+# make source length meaningless.
+#
+# The 20260824 reference CSV predates PRs S2-S5, so its flags are stale for every
+# already-compacted tag; its only GENUINELY live findings were 110's RISK_CA card
+# and 271's NEVER_ACTIVATED card. Everything else pinned here comes from
+# SOURCE-LEVEL measurement of every reachable rec.Text branch in the remaining
+# ~33 files (S5's method, extended with tenant-posture variants).
+# ============================================================================
+Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/275/285)' {
+    BeforeAll {
+        $script:s6s110 = $script:allScenarios | Where-Object { $_.Tag -eq 'COMPLIANCE_GAP' }
+        $script:s6s271 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' }
+        $script:s6s070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $script:s6s232 = $script:allScenarios | Where-Object { $_.Tag -eq 'ENTRA_SUITE_OVERLAP' }
+        $script:s6s255 = $script:allScenarios | Where-Object { $_.Tag -eq 'E3_TO_E1' }
+        $script:s6s256 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }
+        $script:s6s265 = $script:allScenarios | Where-Object { $_.Tag -eq 'F3_TO_F1' }
+        $script:s6s275 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
+        $script:s6s285 = $script:allScenarios | Where-Object { $_.Tag -eq 'PURVIEW_UNDERUTILIZED' }
+        $script:s6s025 = $script:allScenarios | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+
+        # -- Rendered-text mirror: ALIASES of the canonical set.
+        # One definition, in this file's own BeforeAll (see the block comment there for
+        # the definition source and why sharing works under -FullNameFilter).
+        $script:s6Clean       = $script:atxRendered
+        $script:s6Amount      = $script:atxAmount
+        $script:s6CalloutLead = $script:atxCalloutLead
+        # Full measurement in the renderer's own order: cleanBody -> extractAmount
+        # (the chipped sentence becomes a badge, never a bullet) -> case-sensitive split.
+        # The plan budgets the two axes SEPARATELY ("Headline + evidence + action <= 5/7
+        # sentences" and "Callouts <= 2 sentences total"), so this Describe asserts
+        # BodySentences and Callouts rather than the harness's single combined count --
+        # otherwise fixing a merged callout (which correctly RESTORES a swallowed finding
+        # sentence to the bullet list) would read as a budget regression.
+        $script:s6Measure = {
+            param([string]$Text)
+            $a = & $script:s6Amount $Text
+            $sent = @($a.Body -csplit '(?<=[.!?])\s+(?=[A-Z0-9])')
+            $body = @($sent | Where-Object { $_ -notmatch $script:s6CalloutLead })
+            $callouts = @($sent | Where-Object { $_ -match $script:s6CalloutLead })
+            $counts = @($body | ForEach-Object { @($_ -split '\s+' | Where-Object { $_ }).Count })
+            $maxW = if ($counts.Count -gt 0) { ($counts | Measure-Object -Maximum).Maximum } else { 0 }
+            $longest = ''
+            foreach ($s in $body) {
+                if ((@($s -split '\s+' | Where-Object { $_ }).Count) -eq $maxW) { $longest = $s; break }
+            }
+            return [PSCustomObject]@{
+                Chip = $a.Chip; Sentences = $sent.Count; BodySentences = $body.Count
+                Callouts = $callouts.Count; CalloutTexts = $callouts
+                MaxBodyWords = $maxW; Longest = $longest
+            }
+        }
+
+        # -- 110 fixture: the RISK_CA_COMPLIANCE card. -Names sets how many scoped risk
+        # policies target the user. The reference tenant renders ONE, but ctx.RiskPolicies
+        # is an UNBOUNDED semicolon-joined list, so this card's length is data-driven and
+        # the budget has to hold at any count -- that is the finding, not the one-policy
+        # rendering measured on this tenant.
+        function script:Get-S6Rec110Risk {
+            param([int]$Names = 1)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK')
+            $ctx.MatchedScopedRiskPolicy = $true
+            # Real spellings from the reference run -- Microsoft-managed presets are verbose.
+            $pool = @(
+                'Microsoft-managed: Multifactor authentication and reauthentication for risky sign-ins'
+                'Microsoft-managed: Require multifactor authentication for high risk users'
+                'Corporate: Block sign-in from high risk locations after review'
+                'Corporate: Require password change on confirmed user compromise'
+                'Corporate: Require compliant device for medium risk sign-ins'
+            )
+            $ctx.RiskPolicies = (@($pool[0..([Math]::Min($Names, $pool.Count) - 1)]) -join '; ')
+            $results = Invoke-Scenarios -Scenarios @($script:s6s110) -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -eq 'RISK_CA_COMPLIANCE' } | Select-Object -First 1
+        }
+
+        # -- 271 fixtures. -DupClaim chains 070 so the duplicate-license reconciliation
+        # branch fires (the live 51-word sentence); -Tradeoffs drives the hold + archive +
+        # oversize + CA + MDO stack that joins five clauses into one sentence (the source
+        # sweep's 58-word champion).
+        function script:Get-S6Rec271 {
+            param([switch]$CoHeldBasic, [switch]$DupClaim, [switch]$Tradeoffs)
+            $ctx = New-BaseUserContext
+            $skus = @('M365_BUSINESS_STANDARD')
+            if ($CoHeldBasic) { $skus += 'M365_BUSINESS_BASIC' }
+            $ctx.SkuList = $skus
+            $ctx.ActivatedPlatforms = ''
+            $ctx.UsesWeb = $true; $ctx.WebApps = @('Word', 'Excel')
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.LastLicenseChange = [datetime]::UtcNow.AddDays(-40).ToString('yyyy-MM-ddTHH:mm:ssZ')
+            if ($Tradeoffs) {
+                $ctx.MailboxSizeMB = 60000
+                $ctx.ArchiveStatus = 'Active'
+                $ctx.MailboxLocation = 'Cloud'
+                $ctx.CaPolicies = 'Require MFA for all users'
+                $ctx.MdoPolicyCoverage = 'SafeLinks;SafeAttachments'
+                $ctx.MdoCoverageNonBuiltIn = $true
+                $ctx.HasCpcEnterprise = $true
+            }
+            $chain = @()
+            if ($DupClaim) { $chain += $script:s6s070 }
+            $chain += $script:s6s271
+            $results = Invoke-Scenarios -Scenarios $chain -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' } | Select-Object -First 1
+        }
+
+        # -- The Cloud PC prerequisite-blocker card, in all three files that render it
+        # (PR #189/#190 prose). Same fact chain, same one-sentence shape, all three over
+        # the 40-word budget on real catalogue data.
+        function script:Get-S6Rec255Cpc {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C_8GB_128GB')
+            $ctx.HasCpcEnterprise = $true
+            $ctx.UsesWeb = $true; $ctx.UsesDesktop = $false
+            $ctx.EmailTotal = 300; $ctx.EmailSend = 150; $ctx.EmailReceive = 150; $ctx.TeamsTotal = 100
+            $ctx.MailboxLocation = 'Cloud'; $ctx.MailboxSizeMB = 3000
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:s6s255) -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
+        }
+        function script:Get-S6Rec256Cpc {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C_8GB_128GB')
+            $ctx.HasCpcEnterprise = $true; $ctx.HasExchangeEntitlement = $true
+            $ctx.EmailTotal = 900; $ctx.EmailSend = 450; $ctx.EmailReceive = 450
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0; $ctx.TeamsPlatStr = ''
+            $ctx.UsesOutlookDesktop = $true
+            $ctx.MailboxLocation = 'Cloud'; $ctx.MailboxSizeMB = 9000
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:s6s256) -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' } | Select-Object -First 1
+        }
+        function script:Get-S6Rec265Cpc {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_F1')
+            $ctx.HasCpcEnterprise = $true
+            $ctx.CpcUsageHours = 3; $ctx.CpcDaysSinceSignIn = 40; $ctx.CpcStatus = 'provisioned'
+            $ctx.TeamsTotal = 100
+            $results = Invoke-Scenarios -Scenarios @($script:s6s265) -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -eq 'F3_TO_F1' } | Select-Object -First 1
+        }
+
+        # -- 232 ENTRA_BUNDLE: P2 + Governance without the Suite. The Step-Up sentence
+        # concatenates the P1-source caveat and the Step-Up option into one 45-word run-on.
+        function script:Get-S6Rec232 {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE')
+            $ctx.AnnualCost = 300
+            $results = Invoke-Scenarios -Scenarios @($script:s6s232) -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -eq 'ENTRA_BUNDLE' } | Select-Object -First 1
+        }
+
+        # -- 275 EXO_SHELFWARE. The CHAMPION shape is the EXO-unverified one: its NOTE was
+        # spliced with " -- NOTE:", which cleanBody turns into a comma -- destroying the
+        # sentence boundary, so the finding sentence before it was SWALLOWED into the callout
+        # and left the bullet list entirely (the plan's "Callout join rule", which names this
+        # exact site for conversion). A merged callout is invisible to the word budget
+        # (callouts are exempt by design), which is why the join is asserted directly.
+        function script:Get-S6Rec275 {
+            param([switch]$ExoUnverified)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EXCHANGESTANDARD')
+            $ctx.EmailTotal = 0
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $t = New-TestTenantContext
+            if ($ExoUnverified) { $t.ExoConnected = $false }
+            $results = Invoke-Scenarios -Scenarios @($script:s6s275) -Context $ctx -TenantContext $t
+            return $results | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' } | Select-Object -First 1
+        }
+
+        # -- 025 NON_HUMAN_PREMIUM. The CHAMPION shape stacks every note this card can carry:
+        # 020 has separately established the licence must be RETAINED (two sentences), a
+        # second priced SKU triggers the whole-account disclosure, and an unverified EXO run
+        # adds the hold hedge -- all of which used to sit AFTER the money sentence.
+        # A litigation hold is deliberately NOT set: it makes this scenario return early.
+        function script:Get-S6Rec025 {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'VISIOCLIENT')
+            $ctx.IsSharedMailbox = $true; $ctx.MailboxType = 'SharedMailbox'
+            $ctx.MailboxLocation = 'Cloud'; $ctx.MailboxSizeMB = 60000
+            $t = New-TestTenantContext
+            $t.ExoConnected = $false
+            $s020 = $script:allScenarios | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+            $results = Invoke-Scenarios -Scenarios @($s020, $script:s6s025) -Context $ctx -TenantContext $t
+            return $results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' } | Select-Object -First 1
+        }
+
+        # -- 285 fixtures. The E5-compliance gate is eDiscoveryPremium + AuditPremium +
+        # InsiderRisk; external-share counts come from the OneDrive/SharePoint REPORT ROWS
+        # (not the ODShared counter), which is why a generic flag battery never reached
+        # this file.
+        function script:New-S6E5Caps {
+            @{ eDiscoveryPremium = $true; AuditPremium = $true; InsiderRisk = $true
+               MdeP2OrBusiness = $true; CloudAppSecurity = $true; DefenderForIdentity = $true
+               MdcApps = $true; Mdi = $true; DLP = $true; DlpEmailFiles = $true; DlpTeams = $true
+               AIPPlan1 = $true; AIPPlan2 = $true; MdoP1 = $true; MdoP2 = $true; MdeP1 = $true }
+        }
+        function script:New-S6ExtRow {
+            param([int]$Ext)
+            [PSCustomObject]@{ 'User Principal Name' = 'testuser@contoso.com'; 'Shared Externally File Count' = $Ext }
+        }
+        function script:New-S6CompData {
+            param([hashtable]$Over = @{})
+            $b = @{ Loaded = $true; DlpPoliciesLoaded = $true; SensitivityLabelsLoaded = $true
+                    RetentionPoliciesLoaded = $true; HasAnyPurviewConfig = $false
+                    DlpHasE3Coverage = $false; DlpHasE5Coverage = $false; DlpHasE5Any = $false
+                    DlpUserScope = @{}; DlpGroupScopeCount = 0; DlpGroupsResolved = 0
+                    SensitivityLabelCount = 0; SensitivityLabels = @(); RetentionPolicyCount = 0
+                    DlpE3Workloads = ''; DlpE5Workloads = ''
+                    DlpE3ScopedWorkloads = ''; DlpE5ScopedWorkloads = ''; DlpPolicyCount = 0 }
+            foreach ($k in $Over.Keys) { $b[$k] = $Over[$k] }
+            return $b
+        }
+        # The CHAMPION shape: zero Purview anywhere, a heavy-activity admin with PIM,
+        # risk-CA, MDO coverage and a VoIP-proxy Teams call count (no PstnData), which
+        # stacks the activity profile, the risk signals and the E5-workload note.
+        function script:Get-S6Rec285Underutilized {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5'); $ctx.AnnualCost = 700
+            $ctx.Capabilities = New-S6E5Caps
+            $ctx.EmailTotal = 600; $ctx.TeamsChatMsg = 200; $ctx.TeamsTotal = 300; $ctx.TeamsCalls = 25
+            $ctx.MailboxSizeMB = 20000; $ctx.MailboxLocation = 'Cloud'
+            $ctx.OneDrive = New-S6ExtRow 30; $ctx.SharePoint = New-S6ExtRow 12
+            $ctx.IsAdmin = $true; $ctx.AdminRoles = 'Global Administrator'
+            $ctx.PimEligibleRoles = 'Global Administrator'
+            $ctx.RiskPolicies = 'Risky sign-in policy'; $ctx.MatchedScopedRiskPolicy = $true
+            $ctx.MdoPolicyCoverage = 'SafeLinks'; $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $t = New-TestTenantContext
+            $t.ComplianceData = New-S6CompData
+            $results = Invoke-Scenarios -Scenarios @($script:s6s285) -Context $ctx -TenantContext $t
+            return $results | Where-Object { $_.Tag -eq 'PURVIEW_UNDERUTILIZED' } | Select-Object -First 1
+        }
+        # Scoped DLP exists, this user is NOT in any detected scope, and no per-user E5
+        # usage evidence suppresses the finding -- the eight-bullet shape.
+        function script:Get-S6Rec285Excluded {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5'); $ctx.AnnualCost = 700
+            $ctx.Capabilities = New-S6E5Caps
+            $ctx.EmailTotal = 20; $ctx.TeamsChatMsg = 5
+            $ctx.MailboxSizeMB = 2000; $ctx.MailboxLocation = 'Cloud'
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $t = New-TestTenantContext
+            $t.ComplianceData = New-S6CompData @{
+                HasAnyPurviewConfig = $true; DlpPolicyCount = 3
+                DlpGroupScopeCount = 3; DlpE3ScopedWorkloads = 'Exchange'
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:s6s285) -Context $ctx -TenantContext $t
+            return $results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' } | Select-Object -First 1
+        }
+        function script:Get-S6Rec285Scope {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5'); $ctx.AnnualCost = 700
+            $ctx.Capabilities = New-S6E5Caps
+            $ctx.EmailTotal = 600; $ctx.TeamsChatMsg = 200; $ctx.TeamsTotal = 300
+            $ctx.MailboxSizeMB = 20000; $ctx.MailboxLocation = 'Cloud'
+            $ctx.OneDrive = New-S6ExtRow 30; $ctx.SharePoint = New-S6ExtRow 12
+            $ctx.IsAdmin = $true; $ctx.AdminRoles = 'Global Administrator'
+            $ctx.PimEligibleRoles = 'Global Administrator'
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $t = New-TestTenantContext
+            $t.ComplianceData = New-S6CompData @{
+                HasAnyPurviewConfig = $true; DlpHasE3Coverage = $true; DlpPolicyCount = 3
+                DlpUserScope = @{ 'testuser@contoso.com' = @{
+                    Policies = @('Finance PII DLP', 'HR Sensitive Data DLP', 'Legal Hold DLP')
+                    Workloads = @('Exchange', 'OneDrive', 'SharePoint') } }
+                DlpGroupScopeCount = 2; DlpE3ScopedWorkloads = 'Exchange, OneDrive, SharePoint'
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:s6s285) -Context $ctx -TenantContext $t
+            return $results | Where-Object { $_.Tag -eq 'PURVIEW_DLP_SCOPE' } | Select-Object -First 1
+        }
+
+        # ====================================================================
+        # S6 VERIFY-ROUND fixtures. Everything below covers the fix round, not the
+        # original S6 worklist.
+        # ====================================================================
+
+        # -- 080 FRONTLINE, the three shapes the money LABEL has to tell apart. The
+        # standard web/mobile-only path is the same seat every time; only the two
+        # inputs that ZERO the booked figure change, which is what makes the label
+        # switch the single variable under test.
+        $script:s6s080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        function script:Get-S6Rec080 {
+            param([switch]$ExoUnverified, [switch]$Activation)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5')
+            $ctx.HasAnyActivity = $true
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+            $ctx.HasArchiveMailbox = $false
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 200
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            # The booked and activation-review shapes answer the hold question through a
+            # measured cloud mailbox; only -ExoUnverified leaves it open, which is the
+            # input that drives the hedge at 080:1035.
+            if (-not $ExoUnverified) { $ctx.MailboxLocation = 'Cloud' }
+            $t = New-TestTenantContext
+            if ($ExoUnverified) { $t.ExoConnected = $false }
+            if ($Activation) {
+                # ONE activation: GUARD 2 blocks outright above 1, so this is the count
+                # that reaches the standard card and demotes it to Review/0.
+                $t.Lookups = @{ Activations = @{ ($ctx.UPN) = @(
+                    [PSCustomObject]@{ 'Product Type' = 'Microsoft 365 Apps for enterprise'; 'Windows' = 1; 'Mac' = 0 }
+                ) } }
+            }
+            $results = Invoke-Scenarios -Scenarios @($script:s6s080) -Context $ctx -TenantContext $t
+            return $results | Where-Object { $_.Tag -eq 'FRONTLINE' } | Select-Object -First 1
+        }
+
+        # -- 030 / 040 blocked SHARED_MBX_CANDIDATE, mixed-price arms. ENTERPRISEPACK is
+        # the priced anchor (so a figure IS quoted and the disclosure is reachable);
+        # TEAMS_EXPLORATORY carries an explicit 0.00 row and IS in SkuData.FreeSkuSet;
+        # ZZ_TEST_UNPRICED is in neither, so it is the only genuinely rowless holding.
+        # Both catalogue facts are asserted in the Its rather than assumed here.
+        $script:s6s030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        $script:s6s040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        function script:New-S6MixedCtx {
+            param([switch]$Free, [switch]$Unpriced)
+            $ctx = New-BaseUserContext
+            $ctx.MailboxType = 'UserMailbox'; $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 331
+            $ctx.EmailSend = 0
+            $ctx.MailboxSizeMB = 3000
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.ArchiveStatus = 'Active'
+            $skus = @('ENTERPRISEPACK')
+            if ($Free)     { $skus += 'TEAMS_EXPLORATORY' }
+            if ($Unpriced) { $skus += 'ZZ_TEST_UNPRICED' }
+            $ctx.SkuList = $skus
+            return $ctx
+        }
+        function script:Get-S6Rec030Mixed {
+            param([switch]$Free, [switch]$Unpriced)
+            $ctx = New-S6MixedCtx -Free:$Free -Unpriced:$Unpriced
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.EmailReceive = 250; $ctx.DaysSinceAccountCreated = 400
+            $results = Invoke-Scenarios -Scenarios @($script:s6s030) -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+        }
+        function script:Get-S6Rec040Mixed {
+            param([switch]$Free, [switch]$Unpriced)
+            $ctx = New-S6MixedCtx -Free:$Free -Unpriced:$Unpriced
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 279
+            $ctx.HasAnyActivity = $true; $ctx.IsSharedMailbox = $false
+            $ctx.EmailReceive = 1053
+            $results = Invoke-Scenarios -Scenarios @($script:s6s040) -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+        }
+
+        # -- The four finding-4 splits. Each fixture drives BOTH compliance legs (CA and
+        # MDO / both SPB add-ons), which is the shape that produced the over-budget
+        # render -- a single-leg fixture never reaches the length being fixed.
+        $script:s6s205 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_KIOSK' }
+        $script:s6s130 = $script:allScenarios | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }
+        $script:s6s135 = $script:allScenarios | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
+        $script:s6s260 = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }
+        function script:Get-S6Rec205Comp {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EXCHANGESTANDARD')
+            $ctx.IsDormant = $false; $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+            $ctx.IsAdmin = $false
+            $ctx.HasArchiveMailbox = $false; $ctx.ArchiveStatus = 'None'; $ctx.IsLitigationHold = $false
+            $ctx.UsesOutlookDesktop = $false; $ctx.EmailClientsStr = 'OWA'
+            $ctx.MailboxSizeMB = 500; $ctx.EmailApp = $null
+            $ctx.CaPolicies = 'All users CA'
+            $ctx.MdoCoverageNonBuiltIn = $true; $ctx.MdoPolicyCoverage = 'Strict Preset'
+            $results = Invoke-Scenarios -Scenarios @($script:s6s205) -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -eq 'EXO_KIOSK' } | Select-Object -First 1
+        }
+        function script:Get-S6Rec130Comp {
+            $ctx = New-BaseUserContext
+            $ctx.IsAdmin = $false; $ctx.EmailTotal = 50
+            $ctx.EmailApp = [PSCustomObject]@{ 'POP3 App' = 'True' }
+            $ctx.MailboxSizeMB = 5000
+            $ctx.CaPolicies = 'All users CA'
+            $ctx.MdoCoverageNonBuiltIn = $true; $ctx.MdoPolicyCoverage = 'Strict Preset'
+            $results = Invoke-Scenarios -Scenarios @($script:s6s130) -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' } | Select-Object -First 1
+        }
+        function script:Get-S6Rec135InUse {
+            # The human-evidence override: both evidence kinds fire, so the lead-in
+            # enumerates two and the sentence reaches its measured maximum.
+            $ctx = New-BaseUserContext
+            $ctx.ForwardingTarget = 'someone@external-partner.com'; $ctx.ForwardingIsExternal = $true
+            $ctx.IsDormant = $true
+            $ctx.LastSignIn = '2024-01-01'; $ctx.DaysSinceSignIn = 400
+            $ctx.EmailRead = 12; $ctx.TeamsMeetingsOrganized = 3
+            $results = Invoke-Scenarios -Scenarios @($script:s6s135) -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' } | Select-Object -First 1
+        }
+        function script:Get-S6Rec260Spb {
+            # BOTH Business-family add-ons: the plural verb and the two joined product
+            # names are what pushed this note past the budget.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPB', 'M365_DEFENDER_SUITE_BUSINESS', 'M365_PURVIEW_SUITE_BUSINESS')
+            $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
+            $t = New-TestTenantContext
+            $t.ManagedDevicesLoaded = $true
+            $results = Invoke-Scenarios -Scenarios @($script:s6s260) -Context $ctx -TenantContext $t
+            return $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Savings -gt 0 } | Select-Object -First 1
+        }
+
+        # -- 010's two non-F INACTIVE_HOLD branches (the S2 period-guard shapes) and
+        # 155's hold-path OneDrive card, both split in this fix round.
+        $script:s6s010 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $script:s6s155 = $script:allScenarios | Where-Object { $_.Tag -eq 'UNLICENSED_DATA' }
+        function script:Get-S6Rec010Hold {
+            param([string[]]$Skus)
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsLitigationHold = $true
+            $ctx.SkuList = $Skus
+            $ctx.AnnualCost = 96; $ctx.MonthlyCost = 8
+            $ctx.ODStorageMB = 2000
+            $results = Invoke-Scenarios -Scenarios @($script:s6s010) -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' } | Select-Object -First 1
+        }
+        function script:Get-S6Rec155HoldOd {
+            $ctx = New-BaseUserContext
+            $ctx.IsLicensed = $false
+            $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+            $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 2000
+            $ctx.IsLitigationHold = $true
+            $results = Invoke-Scenarios -Scenarios @($script:s6s155) -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -eq 'UNLICENSED_OD_DATA' } | Select-Object -First 1
+        }
+    }
+
+    Context 'A -- 110 RISK_CA_COMPLIANCE: the policy enumeration is bounded' {
+        It 'BUDGET: every rendered body sentence fits at 1, 3 and 5 scoped risk policies' -ForEach @(
+            @{ N = 1 }, @{ N = 3 }, @{ N = 5 }
+        ) {
+            $rec = Get-S6Rec110Risk -Names $N
+            $rec | Should -Not -BeNullOrEmpty -Because 'the card must fire for the budget to mean anything'
+            $m = & $script:s6Measure $rec.Text
+            $m.MaxBodyWords | Should -BeLessOrEqual 40 -Because "at $N policies the longest was $($m.MaxBodyWords) words: $($m.Longest)"
+            $m.BodySentences | Should -BeLessOrEqual 7 -Because "body bullets were $($m.BodySentences): $($m.Longest)"
+            $m.Callouts | Should -BeLessOrEqual 2 -Because 'the plan budgets callouts separately, at most two'
+        }
+
+        It 'FACTS: a capped enumeration counts what it withheld -- no name vanishes silently' {
+            $t = (Get-S6Rec110Risk -Names 5).Text
+            # The named ones are named in full.
+            $t | Should -Match ([regex]::Escape('Microsoft-managed: Multifactor authentication and reauthentication for risky sign-ins'))
+            $t | Should -Match ([regex]::Escape('Corporate: Block sign-in from high risk locations after review'))
+            # The rest are DISCLOSED as a count, never elided into nothing.
+            $t | Should -Match '\b2 more\b' -Because 'a capped enumeration must state how many names it withheld'
+            $t | Should -Not -Match '\.\.\.' -Because 'a bare ellipsis drops names without saying how many'
+            $t | Should -Match '\b5 risk-based Conditional Access policies\b' -Because 'the count itself is evidence and belongs on the card'
+        }
+
+        It 'FACTS: the single-policy card names its one policy and keeps every P2 fact' {
+            $t = (Get-S6Rec110Risk -Names 1).Text
+            $t | Should -Match ([regex]::Escape('Microsoft-managed: Multifactor authentication and reauthentication for risky sign-ins'))
+            $t | Should -Match 'risk-based Conditional Access'
+            $t | Should -Match 'no Entra ID P2 entitlement'
+            $t | Should -Match 'Identity Protection requires Entra ID P2'
+            $t | Should -Match 'Entra ID Governance alone does not include it'
+            $t | Should -Match 'Review whether assigning Entra ID P2 or excluding this user'
+            $t | Should -Not -Match '\bmore\.' -Because 'nothing was withheld at one policy'
+        }
+
+        It 'MONEY: ComplianceCost / Tier / Confidence / Tag survive the text pass' -ForEach @(
+            @{ N = 1 }, @{ N = 5 }
+        ) {
+            $rec = Get-S6Rec110Risk -Names $N
+            $rec.ComplianceCost | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'AAD_PREMIUM_P2') * 12, 2))
+            $rec.Tier | Should -Be 3
+            $rec.Confidence | Should -Be 'High'
+            $rec.Tag | Should -Be 'RISK_CA_COMPLIANCE'
+        }
+    }
+
+    Context 'B -- 271 NEVER_ACTIVATED: the co-held and trade-off run-ons are split' {
+        It 'BUDGET: the duplicate-claimed co-held-Basic shape fits (was one 51-word sentence)' {
+            # SEEDED CEILING (Task 8's ratchet rule: a compacted card's ceiling drops to its
+            # NEW measured value in the PR that compacts it, and may only shrink after).
+            # Eight bullets, none over 22 words -- the S2/155 trade the plan already accepted:
+            # more bullets, each far shorter, beats one 51-word wall of text. The closing
+            # sentences are INDEPENDENT facts (the overlap and what the two cards are to each
+            # other, the action, what right-sizing means if the Basic seat stays, and the
+            # freed cost), so cutting further would drop a fact, not a restatement.
+            $rec = Get-S6Rec271 -CoHeldBasic -DupClaim
+            $rec | Should -Not -BeNullOrEmpty
+            $m = & $script:s6Measure $rec.Text
+            $m.MaxBodyWords | Should -BeLessOrEqual 40 -Because "longest was $($m.MaxBodyWords) words: $($m.Longest)"
+            $m.BodySentences | Should -BeLessOrEqual 8 -Because "body bullets were $($m.BodySentences): $($m.Longest)"
+            $m.Callouts | Should -BeLessOrEqual 2 -Because 'the plan budgets callouts separately, at most two'
+        }
+
+        It 'BUDGET: the stacked trade-off shape fits (was one 58-word joined list)' {
+            # SEEDED CEILING. This is the FIVE-trade-off maximum (oversize mailbox + active
+            # archive + Cloud PC + CA + MDO on one seat); each trade-off is a separate blocker
+            # a consultant has to clear, so the list is split rather than capped or elided.
+            # Nine bullets, none over 30 words, replacing one 58-word run-on.
+            $rec = Get-S6Rec271 -Tradeoffs
+            $rec | Should -Not -BeNullOrEmpty
+            $m = & $script:s6Measure $rec.Text
+            $m.MaxBodyWords | Should -BeLessOrEqual 40 -Because "longest was $($m.MaxBodyWords) words: $($m.Longest)"
+            $m.BodySentences | Should -BeLessOrEqual 9 -Because "body bullets were $($m.BodySentences): $($m.Longest)"
+            $m.Callouts | Should -BeLessOrEqual 2 -Because 'the plan budgets callouts separately, at most two'
+        }
+
+        It 'FACTS: the duplicate-claimed disclosure keeps every fact its run-on carried' {
+            $t = (Get-S6Rec271 -CoHeldBasic -DupClaim).Text
+            $t | Should -Match 'seat is already assigned'
+            $t | Should -Match 'flagged as redundant by the duplicate-license assessment'
+            $t | Should -Match 'alternative resolutions of the same overlap'
+            $t | Should -Match 'not additive actions'
+            $t | Should -Match 'covering license first'
+            $t | Should -Match 'the Basic seat is the one to remove'
+            $t | Should -Match 'removing this desktop-bearing seat rather than acquiring another Basic seat'
+        }
+
+        It 'FACTS: the trade-off shape keeps every trade-off it listed' {
+            $t = (Get-S6Rec271 -Tradeoffs).Text
+            $t | Should -Match 'exceeds the 50 GB cap on E1'
+            $t | Should -Match 'no auto-expanding archive'
+            $t | Should -Match 'Cloud PC Enterprise assigned'
+            $t | Should -Match 'require Entra ID P1'
+            $t | Should -Match 'require MDO P1'
+        }
+
+        It 'MONEY: Savings / Tier / Confidence / Tag survive the text pass' {
+            foreach ($rec in @((Get-S6Rec271 -CoHeldBasic -DupClaim), (Get-S6Rec271 -Tradeoffs))) {
+                $rec.Savings | Should -Be 0
+                $rec.Tier | Should -Be 2
+                $rec.Tag | Should -Be 'NEVER_ACTIVATED'
+            }
+            (Get-S6Rec271 -CoHeldBasic -DupClaim).Confidence | Should -Be 'Review'
+            (Get-S6Rec271 -Tradeoffs).Confidence | Should -Be 'Medium'
+        }
+    }
+
+    Context 'C -- the Cloud PC prerequisite blocker, in all three files that render it' {
+        It 'BUDGET: 255 E3_TO_E1 Cloud-PC blocker card fits' {
+            $rec = Get-S6Rec255Cpc
+            $rec | Should -Not -BeNullOrEmpty
+            $m = & $script:s6Measure $rec.Text
+            $m.MaxBodyWords | Should -BeLessOrEqual 40 -Because "longest was $($m.MaxBodyWords) words: $($m.Longest)"
+            $m.BodySentences | Should -BeLessOrEqual 7 -Because "body bullets were $($m.BodySentences): $($m.Longest)"
+            $m.Callouts | Should -BeLessOrEqual 2 -Because 'the plan budgets callouts separately, at most two'
+        }
+        It 'BUDGET: 256 EXO_ONLY_DOWNGRADE Cloud-PC blocker card fits' {
+            $rec = Get-S6Rec256Cpc
+            $rec | Should -Not -BeNullOrEmpty
+            $m = & $script:s6Measure $rec.Text
+            $m.MaxBodyWords | Should -BeLessOrEqual 40 -Because "longest was $($m.MaxBodyWords) words: $($m.Longest)"
+            $m.BodySentences | Should -BeLessOrEqual 7 -Because "body bullets were $($m.BodySentences): $($m.Longest)"
+            $m.Callouts | Should -BeLessOrEqual 2 -Because 'the plan budgets callouts separately, at most two'
+        }
+        It 'BUDGET: 265 F3_TO_F1 Cloud-PC blocker card fits' {
+            $rec = Get-S6Rec265Cpc
+            $rec | Should -Not -BeNullOrEmpty
+            $m = & $script:s6Measure $rec.Text
+            $m.MaxBodyWords | Should -BeLessOrEqual 40 -Because "longest was $($m.MaxBodyWords) words: $($m.Longest)"
+            $m.BodySentences | Should -BeLessOrEqual 7 -Because "body bullets were $($m.BodySentences): $($m.Longest)"
+            $m.Callouts | Should -BeLessOrEqual 2 -Because 'the plan budgets callouts separately, at most two'
+        }
+
+        It 'FACTS: every blocker card still names the Cloud PC, its prerequisites, and the consequence' {
+            $t255 = (Get-S6Rec255Cpc).Text
+            $t255 | Should -Match 'Windows 365'
+            $t255 | Should -Match 'Microsoft Intune'
+            $t255 | Should -Match 'Entra ID P1'
+            $t255 | Should -Match 'Windows 10/11 Enterprise'
+            $t255 | Should -Match 'would break the Cloud PC assignment'
+            $t255 | Should -Match 'Review whether the Cloud PC is still required'
+
+            $t256 = (Get-S6Rec256Cpc).Text
+            $t256 | Should -Match 'Windows 365'
+            $t256 | Should -Match 'standalone Exchange Online plan'
+            $t256 | Should -Match 'would break the Cloud PC assignment'
+
+            $t265 = (Get-S6Rec265Cpc).Text
+            $t265 | Should -Match 'Windows 365'
+            $t265 | Should -Match 'Windows 10/11 Enterprise'
+            $t265 | Should -Match 'would break the Cloud PC assignment'
+        }
+
+        It 'MONEY: the blocker cards stay Savings 0 / Review / Tier 2' {
+            foreach ($rec in @((Get-S6Rec255Cpc), (Get-S6Rec256Cpc), (Get-S6Rec265Cpc))) {
+                $rec.Savings | Should -Be 0
+                $rec.Confidence | Should -Be 'Review'
+                $rec.Tier | Should -Be 2
+            }
+        }
+    }
+
+    Context 'D -- 232 / 275 / 025 remainder-sweep outliers' {
+        It 'BUDGET: 232 ENTRA_BUNDLE Step-Up card fits (was one 45-word sentence)' {
+            $rec = Get-S6Rec232
+            $rec | Should -Not -BeNullOrEmpty
+            $m = & $script:s6Measure $rec.Text
+            $m.MaxBodyWords | Should -BeLessOrEqual 40 -Because "longest was $($m.MaxBodyWords) words: $($m.Longest)"
+            $m.BodySentences | Should -BeLessOrEqual 7 -Because "body bullets were $($m.BodySentences): $($m.Longest)"
+            $m.Callouts | Should -BeLessOrEqual 2 -Because 'the plan budgets callouts separately, at most two'
+        }
+        It 'FACTS: 232 keeps the only-P1-source caveat, the Step-Up route and its pricing hedge' {
+            $t = (Get-S6Rec232).Text
+            $t | Should -Match 'only Entra ID P1 source'
+            $t | Should -Match 'requires a P1 base'
+            $t | Should -Match 'not a direct swap'
+            $t | Should -Match 'Step-Up'
+            $t | Should -Match 'current Step-Up pricing'
+        }
+
+        It 'BUDGET: 275 EXO_SHELFWARE reclaim card fits, verified and unverified' -ForEach @(
+            @{ Unverified = $false }, @{ Unverified = $true }
+        ) {
+            $rec = if ($Unverified) { Get-S6Rec275 -ExoUnverified } else { Get-S6Rec275 }
+            $rec | Should -Not -BeNullOrEmpty
+            $m = & $script:s6Measure $rec.Text
+            $m.MaxBodyWords | Should -BeLessOrEqual 40 -Because "longest was $($m.MaxBodyWords) words: $($m.Longest)"
+            $m.BodySentences | Should -BeLessOrEqual 7 -Because "body bullets were $($m.BodySentences): $($m.Longest)"
+            $m.Callouts | Should -BeLessOrEqual 2 -Because 'the plan budgets callouts separately, at most two'
+        }
+        It 'JOIN RULE: 275 unverified-EXO callout no longer swallows the sentence before it' {
+            # The plan's Callout join rule: " -- NOTE:" merges with the caller's preceding
+            # sentence because cleanBody rewrites " -- " to a comma. The finding sentence then
+            # leaves the bullet list and rides inside an oversized callout -- and because
+            # callouts are word-budget-exempt, the harness cannot see it happen. Assert the
+            # boundary directly: the broken join is gone AND the callout is bounded.
+            $t = (Get-S6Rec275 -ExoUnverified).Text
+            $t | Should -Not -Match ' -- NOTE:' -Because 'the dash join is what merges the callout with the previous sentence'
+            $t | Should -Match 'cannot be recovered\. NOTE: Exchange Online mailbox data'
+            $m = & $script:s6Measure $t
+            $m.Callouts | Should -Be 1
+            $m.CalloutTexts[0] | Should -Not -Match '30-day grace period' -Because 'the grace-period finding belongs in the bullet list, not inside the callout'
+            $m.CalloutTexts[0] | Should -Match 'litigation hold and archive status could not be verified'
+            @($m.CalloutTexts[0] -split '\s+' | Where-Object { $_ }).Count |
+                Should -BeLessOrEqual 40 -Because 'a bounded callout is the point of the fix'
+        }
+
+        It 'FACTS: 275 keeps the shared-mailbox conversion option, its 50 GB bound and the grace period' {
+            $t = (Get-S6Rec275).Text
+            $t | Should -Match 'shared mailbox'
+            $t | Should -Match '50 GB'
+            $t | Should -Match 'primary SMTP address'
+            $t | Should -Match '30-day grace period'
+        }
+
+        It 'BUDGET: 025 NON_HUMAN_PREMIUM retained + other-SKU + unverified card fits' {
+            $rec = Get-S6Rec025
+            $rec | Should -Not -BeNullOrEmpty
+            $m = & $script:s6Measure $rec.Text
+            $m.MaxBodyWords | Should -BeLessOrEqual 40 -Because "longest was $($m.MaxBodyWords) words: $($m.Longest)"
+            # SEEDED CEILING: the three-sentence core plus four INDEPENDENT disclosures (the
+            # whole-account assumption, the retained-licence finding, which licence that
+            # assessment names, and the unverified-hold hedge) and the money line. Nothing
+            # here restates anything else, so the reduction this PR owns is money-LAST.
+            $m.BodySentences | Should -BeLessOrEqual 8 -Because "body bullets were $($m.BodySentences): $($m.Longest)"
+            $m.Callouts | Should -BeLessOrEqual 2 -Because 'the plan budgets callouts separately, at most two'
+        }
+        It 'MONEY LAST: 025 puts its figure at the end of the string, after every note' {
+            # PR S4's contract, applied here: extractAmount only lifts a TRAILING money
+            # sentence. The LABEL convention ("Potential savings: EUR<n>/yr") is an owner
+            # decision filed at 255:766-773 and is deliberately NOT changed here -- the
+            # ORDERING is, and it is the prerequisite for either fix.
+            $t = (Get-S6Rec025).Text
+            $t | Should -Match 'Potential savings:'
+            $t.TrimEnd() | Should -Match 'Potential savings: .+/yr\.$' -Because 'the money sentence must be last for the chip to be reachable at all'
+        }
+        It 'FACTS: 025 keeps the retained-licence disclosure, the whole-account assumption and the hold hedge' {
+            $t = (Get-S6Rec025).Text
+            $t | Should -Match 'cannot be removed'
+            $t | Should -Match 'a license stays on the account'
+            $t | Should -Match "assumes the account's other priced license"
+            $t | Should -Match 'Litigation hold status could not be verified'
+        }
+    }
+
+    Context 'E -- 285 Purview cards' {
+        It 'BUDGET: PURVIEW_UNDERUTILIZED champion shape fits (was 9 bullets / 45 words)' {
+            $rec = Get-S6Rec285Underutilized
+            $rec | Should -Not -BeNullOrEmpty
+            $m = & $script:s6Measure $rec.Text
+            $m.MaxBodyWords | Should -BeLessOrEqual 40 -Because "longest was $($m.MaxBodyWords) words: $($m.Longest)"
+            $m.BodySentences | Should -BeLessOrEqual 7 -Because "body bullets were $($m.BodySentences): $($m.Longest)"
+            $m.Callouts | Should -BeLessOrEqual 2 -Because 'the plan budgets callouts separately, at most two'
+        }
+        It 'BUDGET: PURVIEW_DLP_EXCLUDED fits (was 8 bullets)' {
+            $rec = Get-S6Rec285Excluded
+            $rec | Should -Not -BeNullOrEmpty
+            $m = & $script:s6Measure $rec.Text
+            $m.MaxBodyWords | Should -BeLessOrEqual 40 -Because "longest was $($m.MaxBodyWords) words: $($m.Longest)"
+            $m.BodySentences | Should -BeLessOrEqual 7 -Because "body bullets were $($m.BodySentences): $($m.Longest)"
+            $m.Callouts | Should -BeLessOrEqual 2 -Because 'the plan budgets callouts separately, at most two'
+        }
+        It 'BUDGET: PURVIEW_DLP_SCOPE fits' {
+            $rec = Get-S6Rec285Scope
+            $rec | Should -Not -BeNullOrEmpty
+            $m = & $script:s6Measure $rec.Text
+            $m.MaxBodyWords | Should -BeLessOrEqual 40
+            $m.BodySentences | Should -BeLessOrEqual 7 -Because "body bullets were $($m.BodySentences): $($m.Longest)"
+            $m.Callouts | Should -BeLessOrEqual 2 -Because 'the plan budgets callouts separately, at most two'
+        }
+
+        It 'RC6 CONTRACT: usage evidence and entitlement-only flags stay separated, verbatim' {
+            # The RC6 ord 92/93 split is a CONTRACT, not prose: usage-based signals justify
+            # E5; Capabilities flags are true for ~every E5 holder and must never read as
+            # "detected"/"in use" nor feed the DLP_EXCLUDED suppression gate.
+            $t = (Get-S6Rec285Underutilized).Text
+            $t | Should -Match 'license-based, not usage-verified'
+            $t | Should -Match 'Defender for Endpoint P2|Defender for Cloud Apps|Defender for Identity'
+        }
+
+        It 'RC6 CONTRACT: a VoIP call count is never rendered as confirmed PSTN usage' {
+            $t = (Get-S6Rec285Underutilized).Text
+            $t | Should -Match 'VoIP'
+            $t | Should -Match 'not confirmed PSTN'
+            $t | Should -Not -Match 'Teams Phone \(25 calls\)' -Because 'RC6 ord 93 removed the confirmed-PSTN rendering of a VoIP count'
+        }
+
+        It 'FACTS: the underutilized card keeps its configuration summary and risk signals' {
+            $t = (Get-S6Rec285Underutilized).Text
+            $t | Should -Match 'No proactive compliance configured'
+            $t | Should -Match '0 DLP'
+            $t | Should -Match 'Teams Chat DLP is an E5-exclusive workload'
+            $t | Should -Match 'admin account'
+        }
+
+        It 'MONEY: every 285 card stays Savings 0 / Review / Tier 3' {
+            foreach ($rec in @((Get-S6Rec285Underutilized), (Get-S6Rec285Excluded), (Get-S6Rec285Scope))) {
+                $rec.Savings | Should -Be 0
+                $rec.Confidence | Should -Be 'Review'
+                $rec.Tier | Should -Be 3
+            }
+        }
+    }
+
+    Context 'G -- 091 / 150: the money sentence is the closing line' {
+        It '091 TEAMS_STANDALONE_SHELFWARE chips its figure even with the co-held disclosure present' {
+            # The DR-001 co-held disclosure, the device caveat and the SharePoint attribution
+            # note all used to be appended AFTER the money sentence, and extractAmount only
+            # lifts a money sentence that TRAILS the string -- so the euro badge vanished on
+            # exactly the cards carrying the most caveats. VISIOCLIENT is the co-held paid SKU
+            # that triggers the disclosure.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('Microsoft_Teams_EEA_New', 'VISIOCLIENT')
+            $ctx.TeamsTotal = 0; $ctx.TeamsPlatStr = ''
+            $ctx.EmailTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $s091 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }
+            $r = Invoke-Scenarios -Scenarios @($s091) -Context $ctx -TenantContext (New-TestTenantContext)
+            $rec = $r | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'are not included in this figure' -Because 'the co-held disclosure must still be present for this test to prove anything'
+            $rec.Text.TrimEnd() | Should -Match 'Annual savings: .+\.$' -Because 'the money sentence must be the closing line'
+            (& $script:s6Measure $rec.Text).Chip | Should -Not -BeNullOrEmpty
+        }
+
+        It 'SOURCE: 150 puts the mixed-Cloud-PC disclosure BEFORE its cost sentence' {
+            # 150's cost tail is spliced at the END of all six rec.Text branches, so the
+            # ordering INSIDE $cpcCostTail decides whether the badge renders. Pinned at the
+            # source because the branch needs live Cloud PC usage rows the fixtures here do
+            # not build; the ordering is the whole change.
+            $src = Get-Content "$script:scenarioDir\150-CloudPcUtilization.ps1" -Raw
+            $src | Should -Match ([regex]::Escape('"$cpcMixedNote Annual cost:')) -Because 'the disclosure precedes the figure'
+            $src | Should -Not -Match ([regex]::Escape("Annual cost: `$(\[char\]0x20AC)`$(`$cpcAnnualCost.ToString('N2')).`$cpcMixedNote"))
+            # Non-vacuity: the tail really is the last thing every branch emits.
+            ([regex]::Matches($src, '\$cpcCostTail"')).Count | Should -BeGreaterThan 4 -Because 'the cost tail closes each branch, so its internal order is what the renderer sees'
+        }
+    }
+
+    Context 'H -- 080 FRONTLINE: the euro badge renders only on a card that books money' {
+        # THE HIGH from the S6 verify round. PR S6 moved 080's money sentence to the END
+        # of the string so extractAmount could reach it -- which made the badge REACHABLE
+        # on cards whose Savings had already been zeroed further up (activation review,
+        # unverifiable activations, the unverified-hold hedge). A euro badge beside a
+        # EUR 0 booking is the "conditional figure reads as booked money" misread the
+        # plan's conditional-money exception exists to prevent. The label is therefore
+        # decided AFTER every zeroing path (080:1049): booked -> "Potential savings:"
+        # (chips via pattern 1), zeroed -> "Potential savings if confirmed:" (words
+        # between the keyword and the colon put it outside all five patterns, so the
+        # figure stays visible in prose, unbadged).
+        It 'CHIP: the booked web/mobile-only card renders its figure as a badge' {
+            $rec = Get-S6Rec080
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'only uses web/mobile apps' -Because 'non-vacuity: this must be the standard path, not a guard card'
+            $rec.Savings | Should -BeGreaterThan 0
+            $rec.Confidence | Should -Be 'Medium'
+            $m = & $script:s6Measure $rec.Text
+            $m.Chip | Should -Not -BeNullOrEmpty -Because 'a card that books money must carry the badge'
+            $m.Chip | Should -Match 'Potential savings:'
+            $rec.Text | Should -Not -Match 'Potential savings if confirmed:'
+        }
+
+        It 'NO CHIP: the EXO-unverified hedge books nothing, so the figure stays unbadged prose' {
+            $rec = Get-S6Rec080 -ExoUnverified
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Litigation hold status could not be verified this run' `
+                -Because 'non-vacuity: this fixture must reach the hedge that zeroes the figure'
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Match 'Potential savings if confirmed:'
+            (& $script:s6Measure $rec.Text).Chip | Should -BeNullOrEmpty `
+                -Because 'a EUR 0 booking must never render a euro badge'
+        }
+
+        It 'NO CHIP: the single-activation review card books nothing, so the figure stays unbadged prose' {
+            $rec = Get-S6Rec080 -Activation
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match '1 desktop activation\(s\) found' `
+                -Because 'non-vacuity: this fixture must land on the activation-review branch'
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Match 'Potential savings if confirmed:'
+            (& $script:s6Measure $rec.Text).Chip | Should -BeNullOrEmpty
+        }
+
+        It 'THE FIGURE IS THE SAME ON ALL THREE -- only the label and the booking differ' {
+            # The point of the label switch is that nothing is HIDDEN: the same euro
+            # amount is stated on every shape, and only its status changes. Pinning the
+            # figure equal is what stops a future "fix" from solving the badge problem
+            # by dropping the number.
+            $booked = Get-S6Rec080
+            $hedged = Get-S6Rec080 -ExoUnverified
+            $review = Get-S6Rec080 -Activation
+            # SPE_F1 is Microsoft 365 F3 (DESKLESSPACK is Office 365 F3) -- the
+            # partnumber/label trap the catalogue notes call out by name.
+            $expected = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E5') - (Get-SkuMonthlyPrice 'SPE_F1')) * 12, 2)
+            $booked.Savings | Should -Be $expected
+            foreach ($rec in @($booked, $hedged, $review)) {
+                $rec.Tag | Should -Be 'FRONTLINE'
+                $rec.Tier | Should -Be 2
+                ([string[]]$rec.Metadata['FlaggedSkus']) | Should -Contain 'SPE_E5'
+                $rec.Text | Should -Match ([regex]::Escape($expected.ToString('N2'))) `
+                    -Because 'the annual figure is stated in prose on every shape, booked or not'
+            }
+        }
+
+        It 'BUDGET/JOIN: every 080 shape fits the body budget and nothing glues' {
+            foreach ($rec in @((Get-S6Rec080), (Get-S6Rec080 -ExoUnverified), (Get-S6Rec080 -Activation))) {
+                $m = & $script:s6Measure $rec.Text
+                $m.MaxBodyWords | Should -BeLessOrEqual 40 -Because "longest was $($m.MaxBodyWords) words: $($m.Longest)"
+                $rec.Text | Should -Not -CMatch '[.!?]\s+[a-z]'
+            }
+        }
+    }
+
+    Context 'I -- 030/040 mixed-price disclosure counts only genuinely unpriced licenses' {
+        # THE MEDIUM from the S6 verify round. Get-SkuMonthlyPrice returns 0 both for a
+        # SKU with NO row and for one with an explicit 0.00 row, and SkuData.FreeSkuSet
+        # is built from exactly the explicit-0.00 rows -- so a deliberately free product
+        # was being counted as a licence "with no price on record", telling the reader
+        # unaccounted spend exists when it does not.
+        It 'CATALOGUE FACTS the two arms rest on (non-vacuity for both directions)' {
+            # Neither arm proves anything if these drift: the free SKU must be priced-free
+            # AND in FreeSkuSet, the probe SKU must be in neither, the anchor must be priced.
+            $free = $script:minimalSkuData.FreeSkuSet
+            (Get-SkuMonthlyPrice 'TEAMS_EXPLORATORY') | Should -Be 0
+            $free.Contains('TEAMS_EXPLORATORY') | Should -BeTrue -Because 'an explicit 0.00 row IS a price on record'
+            (Get-SkuMonthlyPrice 'ZZ_TEST_UNPRICED') | Should -Be 0
+            $free.Contains('ZZ_TEST_UNPRICED') | Should -BeFalse -Because 'the rowless probe SKU must be genuinely unpriced'
+            (Get-SkuMonthlyPrice 'ENTERPRISEPACK') | Should -BeGreaterThan 0 -Because 'a figure must be quoted for the disclosure to be reachable at all'
+        }
+
+        It 'FREE-PRICED: a 0.00-priced co-held product raises NO disclosure' -ForEach @(
+            @{ File = '030' }, @{ File = '040' }
+        ) {
+            $rec = if ($File -eq '030') { Get-S6Rec030Mixed -Free } else { Get-S6Rec040Mixed -Free }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Conversion to an unlicensed shared mailbox is blocked' `
+                -Because "non-vacuity: the $File fixture must land on the blocked card"
+            $rec.Text | Should -Match 'would free approximately' `
+                -Because 'non-vacuity: a figure IS quoted here, so the disclosure is reachable and its absence is a decision'
+            $rec.Text | Should -Not -Match 'no price on record' `
+                -Because 'Teams Exploratory has an explicit 0.00 row -- it is priced-free, not unpriced'
+        }
+
+        It 'UNPRICED: a genuinely rowless license DOES raise the disclosure, counting only itself' -ForEach @(
+            @{ File = '030' }, @{ File = '040' }
+        ) {
+            $rec = if ($File -eq '030') { Get-S6Rec030Mixed -Free -Unpriced } else { Get-S6Rec040Mixed -Free -Unpriced }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'no price on record'
+            $rec.Text | Should -Match 'covers this account.s priced licenses only'
+            # THE DISCRIMINATOR: the stack holds TWO zero-priced SKUs and only ONE of
+            # them is genuinely unpriced. Without the FreeSkuSet exclusion this reads 2.
+            $rec.Text | Should -Match '\b1 held license\(s\) have no price on record' `
+                -Because 'the free product must be excluded from the COUNT, not just from the decision to render'
+            $rec.Text | Should -Not -Match '\b2 held license\(s\)'
+        }
+
+        It 'MONEY: the disclosure is prose only -- Savings / Tier / Confidence / Tag unchanged' {
+            foreach ($rec in @(
+                (Get-S6Rec030Mixed -Free), (Get-S6Rec030Mixed -Free -Unpriced),
+                (Get-S6Rec040Mixed -Free), (Get-S6Rec040Mixed -Free -Unpriced)
+            )) {
+                $rec.Savings | Should -Be 0
+                $rec.Tier | Should -Be 2
+                $rec.Confidence | Should -Be 'Review'
+                $rec.Tag | Should -Be 'SHARED_MBX_CANDIDATE'
+            }
+        }
+
+        It 'TWIN: 030 and 040 stay byte-identical from the blocker clause onward on the mixed-price arms' {
+            # The two cards are deliberate twins from the blocker onward (both files carry
+            # the KEEP-BYTE-TWINNED comment on this rec.Text), and this fix appended to
+            # BOTH -- so the S3 twin pin is extended to the arms this round added.
+            $marker = 'Conversion to an unlicensed shared mailbox is blocked'
+            $pairs = @(
+                @{ a = (Get-S6Rec030Mixed -Free).Text;           b = (Get-S6Rec040Mixed -Free).Text }
+                @{ a = (Get-S6Rec030Mixed -Free -Unpriced).Text; b = (Get-S6Rec040Mixed -Free -Unpriced).Text }
+            )
+            foreach ($p in $pairs) {
+                $ia = $p.a.IndexOf($marker); $ib = $p.b.IndexOf($marker)
+                $ia | Should -BeGreaterThan -1
+                $ib | Should -BeGreaterThan -1
+                $p.a.Substring($ia) | Should -BeExactly $p.b.Substring($ib)
+            }
+        }
+    }
+
+    Context 'J -- finding 4: the four remaining over-budget sentences are split' {
+        It '205 EXO_KIOSK: the CA+MDO gap note is two sentences, both in budget' {
+            $rec = Get-S6Rec205Comp
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Entra P1'
+            $rec.Text | Should -Match 'MDO P1' -Because 'non-vacuity: BOTH legs must fire -- a single-leg card never reached the budget'
+            # The pinned wording survives the split, and it is now its OWN sentence.
+            $rec.Text | Should -Match '\. This is a pre-existing gap the downgrade does not change'
+            $rec.Text | Should -Not -Match 'add to retain coverage'
+            $m = & $script:s6Measure $rec.Text
+            $m.MaxBodyWords | Should -BeLessOrEqual 40 -Because "longest was $($m.MaxBodyWords) words: $($m.Longest)"
+            $rec.Text | Should -Not -CMatch '[.!?]\s+[a-z]'
+        }
+
+        It '130 LEGACY_SERVICE: the twin gap note is split the same way' {
+            $rec = Get-S6Rec130Comp
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Entra P1'
+            $rec.Text | Should -Match 'MDO P1' -Because 'non-vacuity: BOTH legs must fire'
+            $rec.Text | Should -Match '\. This is a pre-existing gap the advice above does not change'
+            $rec.Text | Should -Match 'pre-existing gap'
+            $m = & $script:s6Measure $rec.Text
+            $m.MaxBodyWords | Should -BeLessOrEqual 40 -Because "longest was $($m.MaxBodyWords) words: $($m.Longest)"
+            $rec.Text | Should -Not -CMatch '[.!?]\s+[a-z]'
+        }
+
+        It '135 FORWARDING_MAILBOX: the evidence and the booking consequence are separate sentences' {
+            $rec = Get-S6Rec135InUse
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Teams participation and mailbox read activity' `
+                -Because 'non-vacuity: BOTH evidence kinds must fire -- that is the shape that ran over'
+            # The booking consequence now leads its own sentence rather than trailing a
+            # 45-word evidence clause.
+            $rec.Text | Should -Match 'which an interactive sign-in record does not capture\. The license is serving more than the forwarding mailbox'
+            $rec.Text | Should -Match 'not booked as reclaimable'
+            $rec.Text | Should -Match 'serving more than the forwarding mailbox'
+            $rec.Savings | Should -Be 0 -Because 'text-only: the booking this sentence describes is unchanged'
+            $rec.Confidence | Should -Be 'Review'
+            $m = & $script:s6Measure $rec.Text
+            $m.MaxBodyWords | Should -BeLessOrEqual 40 -Because "longest was $($m.MaxBodyWords) words: $($m.Longest)"
+            $rec.Text | Should -Not -CMatch '[.!?]\s+[a-z]'
+        }
+
+        It '260 BIZ_PREMIUM_WASTE: the SPB dependency note fits, restatement dropped' {
+            $rec = Get-S6Rec260Spb
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'require the Business Premium base license' `
+                -Because 'non-vacuity: BOTH add-ons must be co-held for the plural, two-name form'
+            $rec.Text | Should -Match 'cannot remain on'
+            $rec.Text | Should -Match 'decide whether to remove or replace'
+            $rec.Text | Should -Not -Match 'only viable after' -Because 'the restatement the split dropped must not come back'
+            # This note is a CALLOUT ("Note:"), so the body-word budget structurally cannot
+            # see it -- assert its length directly, exactly as the 275 join-rule test does.
+            $m = & $script:s6Measure $rec.Text
+            $m.Callouts | Should -BeGreaterOrEqual 1
+            $spb = @($m.CalloutTexts | Where-Object { $_ -match 'Business Premium base license' })
+            $spb.Count | Should -Be 1
+            @($spb[0] -split '\s+' | Where-Object { $_ }).Count | Should -BeLessOrEqual 40 `
+                -Because 'a callout is word-budget-exempt, so its length has to be pinned on purpose'
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Savings | Should -BeGreaterThan 0 -Because 'text-only: the downgrade still books its delta'
+        }
+    }
+
+    Context 'K -- the verify round remainder: 010 hold branches, 155 OneDrive, 025 referent' {
+        It '010 INACTIVE_HOLD: both split branches fit the budget and keep their discriminator' -ForEach @(
+            @{ Name = 'hasExpensiveHoldSku'; Skus = @('SPE_E3');           Mark = 'retains a paid license' }
+            @{ Name = 'generic else';        Skus = @('EXCHANGESTANDARD'); Mark = 'Confirm the entitlement before proceeding' }
+        ) {
+            $rec = Get-S6Rec010Hold -Skus $Skus
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match $Mark -Because "the $Name fixture must land on ITS OWN branch (routing-drift discriminator)"
+            # The phrases the split deliberately kept byte-identical, because other tests
+            # use them to tell these two branches apart.
+            if ($Name -eq 'hasExpensiveHoldSku') {
+                $rec.Text | Should -Match 'qualifying Enterprise / Education / Government subscription'
+                $rec.Text | Should -Match '\. That is achieved by deleting the user account while the hold is active'
+            } else {
+                $rec.Text | Should -Match '\. Microsoft documentation is inconsistent on Business Premium support'
+                $rec.Text | Should -Match 'Plan 1 \+ Exchange Online Archiving add-on\)\.'
+            }
+            $m = & $script:s6Measure $rec.Text
+            $m.MaxBodyWords | Should -BeLessOrEqual 40 -Because "longest was $($m.MaxBodyWords) words: $($m.Longest)"
+            $rec.Text | Should -Not -CMatch '[.!?]\s+[a-z]'
+            $rec.Savings | Should -Be 96 -Because 'text-only'
+            $rec.Tier | Should -Be 1
+        }
+
+        It '155 UNLICENSED_OD_DATA: the hold-path lifecycle run-on is split and keeps both USD rates' {
+            $rec = Get-S6Rec155HoldOd
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Litigation Hold protects the mailbox but not OneDrive' `
+                -Because 'non-vacuity: this is the HOLD path, not one of the three generic branches S2 already split'
+            # Every fact the ~76-word run-on carried.
+            $rec.Text | Should -Match 'read-only after 60 days'
+            $rec.Text | Should -Match 'archived after 93 days'
+            $rec.Text | Should -Match 'USD 0[.,]05/GB/month'
+            $rec.Text | Should -Match 'USD 0[.,]60/GB reactivation'
+            $rec.Text | Should -Match 'retention policies and holds are honored'
+            $rec.Text | Should -Match '12 months of unpaid archive'
+            $m = & $script:s6Measure $rec.Text
+            $m.MaxBodyWords | Should -BeLessOrEqual 40 -Because "longest was $($m.MaxBodyWords) words: $($m.Longest)"
+            $rec.Text | Should -Not -CMatch '[.!?]\s+[a-z]'
+            $rec.Savings | Should -Be 0; $rec.Tier | Should -Be 1; $rec.Confidence | Should -Be 'High'
+        }
+
+        It '025 NON_HUMAN_PREMIUM: the whole-account disclosure names its referent instead of pointing at a sentence' {
+            # PR S6 moved the money sentence to the END, which put this disclosure BEFORE
+            # it -- so the positional "This figure" now pointed at the wrong sentence.
+            $t = (Get-S6Rec025).Text
+            $t | Should -Match 'The savings figure assumes'
+            $t | Should -Not -Match 'This figure assumes' `
+                -Because 'a positional referent is wrong once the disclosure precedes the money sentence'
+            $t | Should -Match 'instead\.\s+The savings figure assumes' `
+                -Because 'it must still start its own sentence, not glue onto the one before it'
+        }
+    }
+
+    Context 'F -- join detector: no compacted card glues a sentence onto the previous bullet' {
+        It 'No new lowercase-initial sentence boundary in any touched card' {
+            $texts = @(
+                (Get-S6Rec110Risk -Names 1).Text
+                (Get-S6Rec110Risk -Names 5).Text
+                (Get-S6Rec271 -CoHeldBasic -DupClaim).Text
+                (Get-S6Rec271 -Tradeoffs).Text
+                (Get-S6Rec255Cpc).Text
+                (Get-S6Rec256Cpc).Text
+                (Get-S6Rec265Cpc).Text
+                (Get-S6Rec232).Text
+                (Get-S6Rec275).Text
+                (Get-S6Rec275 -ExoUnverified).Text
+                (Get-S6Rec025).Text
+                (Get-S6Rec285Underutilized).Text
+                (Get-S6Rec285Excluded).Text
+                (Get-S6Rec285Scope).Text
+                # S6 fix round -- the cards this round reshaped join the same sweep.
+                (Get-S6Rec080).Text
+                (Get-S6Rec080 -ExoUnverified).Text
+                (Get-S6Rec080 -Activation).Text
+                (Get-S6Rec030Mixed -Free -Unpriced).Text
+                (Get-S6Rec040Mixed -Free -Unpriced).Text
+                (Get-S6Rec205Comp).Text
+                (Get-S6Rec130Comp).Text
+                (Get-S6Rec135InUse).Text
+                (Get-S6Rec260Spb).Text
+                (Get-S6Rec010Hold -Skus @('SPE_E3')).Text
+                (Get-S6Rec010Hold -Skus @('EXCHANGESTANDARD')).Text
+                (Get-S6Rec155HoldOd).Text
+            )
+            foreach ($t in $texts) {
+                # 'e.g.'/'i.e.' are abbreviations, not sentence boundaries -- the renderer's
+                # splitter requires [A-Z0-9] after the period and never breaks there either.
+                # 'e.g.'/'i.e.'/'vs.' are abbreviations, not sentence boundaries -- the
+                # renderers' splitter requires [A-Z0-9] after the period and never breaks
+                # at any of them either.
+                $probe = $t -replace '\b(e\.g\.|i\.e\.|vs\.)\s+', 'X '
+                $probe | Should -Not -CMatch '[.!?]\s+[a-z]'
+            }
+            'One. two three.' | Should -CMatch '[.!?]\s+[a-z]' -Because 'non-vacuity: the detector really fires'
+        }
+    }
+
+    Context 'Cubic round (PR S6) -- HashSet preservation, bounded names, no accidental callout' {
+        It 'FIX-4 free-SKU exclusion is CASE-INSENSITIVE: the real OrdinalIgnoreCase HashSet survives the assignment' {
+            # The cubic P1: `$x = if (...) { $hashset }` ENUMERATES the set -- Object[]
+            # whose IList.Contains is case-SENSITIVE ordinal (or a bare STRING on a
+            # single-element set, substring semantics). A lowercase held spelling is the
+            # discriminator: the preserved OrdinalIgnoreCase HashSet excludes it, the
+            # enumerated Object[] would not and would falsely count it as unpriced.
+            $ctx = New-S6MixedCtx
+            $ctx.SkuList = @('ENTERPRISEPACK', 'teams_exploratory')
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.EmailReceive = 250; $ctx.DaysSinceAccountCreated = 400
+            $results = Invoke-Scenarios -Scenarios @($script:s6s030) -Context $ctx -TenantContext (New-TestTenantContext)
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'no price on record' -Because 'a lowercase spelling of a FreeSkuSet member is still priced-free -- the OrdinalIgnoreCase semantics must survive the assignment'
+        }
+
+        It 'The 110 policy-name sentence is TOKEN-bounded: verbose names shrink the shown set, never the budget' {
+            # Cubic finding 5: a cap of three NAMES alone cannot bound the sentence.
+            $rec = Get-S6Rec110Risk -Names 5
+            $rec | Should -Not -BeNullOrEmpty
+            $nameSentence = @((& $script:atxSentences $rec.Text) | Where-Object { $_ -cmatch '^Policies in scope:' })[0]
+            $nameSentence | Should -Not -BeNullOrEmpty
+            (& $script:atxWordCount $nameSentence) | Should -BeLessOrEqual 40 -Because 'the formatter must trade shown names for the overflow count when they are verbose'
+            $nameSentence | Should -Match 'and \d+ more\.' -Because 'withheld names are always counted, never silently dropped'
+        }
+
+        It 'The 080 F1 body note is a plain bullet, not an accidental callout (the lowercase "(note:" trap)' {
+            # Cubic finding 3: isCallout is case-insensitive and unanchored -- a "(note: ..."
+            # ANYWHERE in a sentence ejects the whole sentence into a styled callout, undoing
+            # the deliberate demotion to body content.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5')
+            $ctx.HasAnyActivity = $true
+            # Web usage keeps the standard-path gate open; the F1-vs-F3 pick keys on the
+            # zero Email/OD/SP totals and the tiny mailbox below.
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+            $ctx.MailboxType = 'UserMailbox'; $ctx.MailboxLocation = 'Cloud'
+            $ctx.MailboxSizeMB = 3; $ctx.ODStorageMB = 0
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 0; $ctx.EmailRead = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0; $ctx.TeamsTotal = 20
+            # The F1 pick (080:738) also requires the Exchange/OneDrive ENTITLEMENT booleans.
+            $ctx.Email = $true; $ctx.OneDrive = $true
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:s6s080) -Context $ctx -TenantContext (New-TestTenantContext)
+            $rec = $results | Where-Object { $_.Tag -eq 'FRONTLINE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'NO Power Apps/Automate rights' -Because 'non-vacuity: this fixture must land on the F1-target card'
+            $rec.Text | Should -Not -Match '\(note:' -Because 'a lowercase note: marker inside a body sentence would eject it into a callout'
+            $bodyBullet = @((& $script:atxSentences $rec.Text) | Where-Object { $_ -match 'Power Platform usage is invisible' })[0]
+            $bodyBullet | Should -Not -BeNullOrEmpty
+            $bodyBullet | Should -Not -Match $script:atxCalloutLead -Because 'the F1 rights sentence is deliberately DEMOTED body content, not a callout'
         }
     }
 }

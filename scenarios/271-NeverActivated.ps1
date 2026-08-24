@@ -184,7 +184,13 @@
                 # the duplicate-license card separately claims the Basic seat) -- reworded to
                 # present the two findings as alternative resolutions of the same overlap,
                 # not additive actions.
-                " A $(Resolve-SkuFriendlyName $naHeldBasic) seat is already assigned to this user and is separately flagged as redundant by the duplicate-license assessment -- these are alternative resolutions of the same overlap, not additive actions: review that finding's covering license first, as it may indicate the Basic seat is the one to remove. If the existing Basic seat is retained, right-sizing here means removing this desktop-bearing seat rather than acquiring another Basic seat.$naFreedCostNote"
+                # PR S6 (assessment-text plan, Task 7): this was ONE 51-word rendered sentence
+                # -- the live worst on the 20260824 run. Cut at the fact boundary into an
+                # OBSERVATION (there is an overlap, and the two cards are alternatives -- 33
+                # rendered words) and an ACTION. No fact is dropped, and the action now leads
+                # with the renderers' closed isAdvisory form ("Review "), so it floats to the
+                # end of the bullet list where this card's advice belongs.
+                " A $(Resolve-SkuFriendlyName $naHeldBasic) seat is already assigned to this user and is separately flagged as redundant by the duplicate-license assessment -- these are alternative resolutions of the same overlap, not additive actions. Review that finding's covering license first, as it may indicate the Basic seat is the one to remove. If the existing Basic seat is retained, right-sizing here means removing this desktop-bearing seat rather than acquiring another Basic seat.$naFreedCostNote"
             } else {
                 " A $(Resolve-SkuFriendlyName $naHeldBasic) seat is already assigned to this user -- right-sizing here means removing this desktop-bearing seat rather than acquiring a new Basic seat.$naFreedCostNote"
             }
@@ -222,10 +228,33 @@
         $naBasicName  = Resolve-SkuFriendlyName 'O365_BUSINESS_ESSENTIALS'
         $naBasicLabel = if ($naBasicPrice -gt 0) { "$naBasicName ($([char]0x20AC)$($naBasicPrice.ToString('N2'))/mo)" } else { $naBasicName }
 
+        # PR S6 (assessment-text plan, Task 7). The trade-off list was joined on '; ', which
+        # cleanBody turns into ', ' -- so the whole list rendered as ONE bullet, 58 words at
+        # the five-trade-off maximum (oversize mailbox + active archive + Cloud PC + CA + MDO
+        # together). Each trade-off is a DISTINCT blocker a consultant has to act on, so the
+        # list is not capped or elided: every item becomes its own short bullet instead. This
+        # is the same trade the plan accepted for 155 in PR S2 -- more bullets, each far
+        # shorter -- and it is why this card's seeded sentence ceiling is above the generic
+        # five (Task 8 records it). Items 4 and 5 already start with a digit, which the
+        # renderers' splitter accepts as a sentence start just like a capital.
+        $tradeoffSentences = @()
+        for ($i = 0; $i -lt $tradeoffs.Count; $i++) {
+            $item = [string]$tradeoffs[$i]
+            if ($i -eq 0) {
+                $tradeoffSentences += "Trade-offs vs. that class of target: $item."
+            } else {
+                # Sentence-case the fragment so the renderers' case-SENSITIVE splitter
+                # actually breaks here; a lowercase initial silently glues onto the
+                # previous bullet (the PR #107 class).
+                $tradeoffSentences += ($item.Substring(0, 1).ToUpperInvariant() + $item.Substring(1) + '.')
+            }
+        }
+        $tradeoffNote = if ($tradeoffSentences.Count -gt 0) { ' ' + ($tradeoffSentences -join ' ') } else { '' }
+
         $closingText = if ($naPriorTarget) {
             " A specific right-size target for this user is assessed separately on this user's card -- the no-activation evidence above supports that assessment; review the two together rather than choosing a target from this finding alone.$verifyClause$naCoHeldNote"
         } elseif ($tradeoffs.Count -gt 0) {
-            " Right-size candidates: $naE1Label or $naBasicLabel -- web apps only; the two differ in price and family, so compare both against current cost. Trade-offs vs. that class of target: $($tradeoffs -join '; ').$verifyClause$naCoHeldNote"
+            " Right-size candidates: $naE1Label or $naBasicLabel -- web apps only; the two differ in price and family, so compare both against current cost.$tradeoffNote$verifyClause$naCoHeldNote"
         } else {
             " Right-size candidates, if desktop apps are not needed: $naE1Label or $naBasicLabel -- the two differ in price and family, so compare both against current cost.$verifyClause$naCoHeldNote"
         }
