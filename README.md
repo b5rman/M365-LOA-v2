@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,326 tests
+tests/                                   # 29 Pester test files, 5,328 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -463,7 +463,7 @@ Current: **v0.9.159** -- latest change below; the full history (165 entries) is 
   compliance licences to be added back cost as much as the downgrade saves, instead of
   printing a zero; and the shared-mailbox conversion card states no savings figure at all
   for an account whose licences carry no price on record.
-- **Test coverage**: 5,307 -> 5,326 Pester tests.
+- **Test coverage**: 5,307 -> 5,328 Pester tests.
 
 ## License
 

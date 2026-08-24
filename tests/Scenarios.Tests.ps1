@@ -26615,7 +26615,12 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec.Text | Should -Match 'archived at 93, and eventually deleted unless pay-as-you-go retention billing'
             $importantIdx = $rec.Text.IndexOf('IMPORTANT:')
             $importantIdx | Should -BeGreaterThan -1
-            $rec.Text.Substring($importantIdx) | Should -Not -Match '[.!?]\s+[A-Z0-9]' -Because 'the IMPORTANT note must render as one self-contained callout, not a callout plus a dangling continuation bullet'
+            # PR #200 rebaseline: the money sentence now TRAILS the note in source so it
+            # can chip (extractAmount lifts it into the badge BEFORE the splitter runs), so
+            # the boundary check strips it first -- the fact pinned here is unchanged: the
+            # IMPORTANT note itself is one self-contained callout.
+            $importantTail = $rec.Text.Substring($importantIdx) -replace "\.\s*Potential annual savings:\s*$([char]0x20AC)[\d.,]+\.?$", '.'
+            $importantTail | Should -Not -Match '[.!?]\s+[A-Z0-9]' -Because 'the IMPORTANT note must render as one self-contained callout, not a callout plus a dangling continuation bullet'
             # Money pin (text-only task): the retention-cost fact must not move Savings/Tier/Confidence.
             $rec.Savings    | Should -Be $ctx.AnnualCost
             $rec.Tier       | Should -Be 1
@@ -26683,7 +26688,12 @@ Describe 'Bruno ask (2026-07-21) -- data-backup note on 040/010/030 removal bran
             $rec.Text | Should -Match 'archived at 93, and eventually deleted unless pay-as-you-go retention billing'
             $importantIdx = $rec.Text.IndexOf('IMPORTANT:')
             $importantIdx | Should -BeGreaterThan -1
-            $rec.Text.Substring($importantIdx) | Should -Not -Match '[.!?]\s+[A-Z0-9]' -Because 'the IMPORTANT note must render as one self-contained callout, not a callout plus a dangling continuation bullet'
+            # PR #200 rebaseline: the money sentence now TRAILS the note in source so it
+            # can chip (extractAmount lifts it into the badge BEFORE the splitter runs), so
+            # the boundary check strips it first -- the fact pinned here is unchanged: the
+            # IMPORTANT note itself is one self-contained callout.
+            $importantTail = $rec.Text.Substring($importantIdx) -replace "\.\s*Potential annual savings:\s*$([char]0x20AC)[\d.,]+\.?$", '.'
+            $importantTail | Should -Not -Match '[.!?]\s+[A-Z0-9]' -Because 'the IMPORTANT note must render as one self-contained callout, not a callout plus a dangling continuation bullet'
             # Money pin (text-only task): the retention-cost fact must not move Savings/Tier/Confidence.
             $rec.Savings    | Should -Be $ctx.AnnualCost
             $rec.Tier       | Should -Be 1
@@ -53715,6 +53725,28 @@ Describe 'Assessment text -- the "Potential annual savings" label renders as a e
             $rec.Savings | Should -Be 0
             (& $script:pasChip (& $script:pasRendered $rec.Text)) | Should -BeNullOrEmpty `
                 -Because 'the appended NOTE keeps the labeled figure non-trailing; if the order ever flips, this is the test that catches the badge'
+        }
+
+        It '<File> conversion card badges even when the trailing notes render (cubic on PR #200)' -ForEach @(
+            @{ File = '030' }
+            @{ File = '040' }
+        ) {
+            # extractAmount runs on the RAW string BEFORE formatRecBody ejects callouts, so
+            # the trailing IMPORTANT OneDrive note (and 030's Teams-device caveat) used to
+            # sit after the money sentence and silently kill the badge on exactly the shapes
+            # that carry data-backup warnings. The money line now trails in source; the
+            # callout still renders as its own styled block.
+            $ctx = New-PasConversionCtx -File $File -AnnualCost 400
+            $ctx.ODStorageMB = 2000   # > 100 -> the IMPORTANT OneDrive backup note renders
+            $s = if ($File -eq '030') { $script:pasS030 } else { $script:pasS040 }
+            $rec = @(Invoke-Scenarios -Scenarios @($s) -Context $ctx -TenantContext $script:pasTenant |
+                Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'IMPORTANT: the mailbox is preserved by conversion' -Because 'non-vacuity: the trailing note must actually render on this fixture'
+            $rec.Savings | Should -BeGreaterThan 0
+            $chip = & $script:pasChip (& $script:pasRendered $rec.Text)
+            $chip | Should -Not -BeNullOrEmpty -Because 'the money sentence must trail the notes in source, or the badge silently vanishes on every card carrying a data-backup warning'
+            $chip | Should -Match 'Potential annual savings:'
         }
 
         It '260 control: the same card KEEPS the label, the booking and the badge when it books money' {

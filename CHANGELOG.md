@@ -23,7 +23,7 @@ Pester test count the change was gated on. The current release is summarised in
   compliance licences to be added back cost as much as the downgrade saves, instead of
   printing a zero; and the shared-mailbox conversion card states no savings figure at all
   for an account whose licences carry no price on record.
-- **Test coverage**: 5,307 -> 5,326 Pester tests.
+- **Test coverage**: 5,307 -> 5,328 Pester tests.
 
 ### v0.9.158 -- Compliance and remaining assessment cards: shorter sentences, badges restored, a budget that holds
 
