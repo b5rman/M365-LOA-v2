@@ -496,7 +496,13 @@
                 # record and costs nothing, so counting it here told the reader unaccounted
                 # spend exists. Only genuinely rowless SKUs count. KEEP BYTE-TWINNED with the
                 # sibling file.
-                $freeSet030 = if ($tenant.SkuData -and $tenant.SkuData.ContainsKey('FreeSkuSet')) { $tenant.SkuData.FreeSkuSet } else { $null }
+                $freeSet030 = $null
+                # STATEMENT-form assignment (cubic P1 on PR S6): `$x = if (...) { $hashset }`
+                # ENUMERATES the HashSet through the pipeline -- Object[] (case-SENSITIVE
+                # IList.Contains), a bare STRING on a single-element set (substring
+                # semantics), or $null when empty. Direct assignment preserves the
+                # OrdinalIgnoreCase HashSet instance.
+                if ($tenant.SkuData -and $tenant.SkuData.ContainsKey('FreeSkuSet')) { $freeSet030 = $tenant.SkuData.FreeSkuSet }
                 $unpricedHeld030 = @($ctx.SkuList | Where-Object { (Get-SkuMonthlyPrice $_) -le 0 -and -not ($freeSet030 -and $freeSet030.Contains($_)) })
                 $mixedPriceNote030 = if ($hasPricedAnnualCost030 -and $unpricedHeld030.Count -gt 0) {
                     " The quoted figure covers this account's priced licenses only; $($unpricedHeld030.Count) held license(s) have no price on record."

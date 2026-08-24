@@ -53460,4 +53460,61 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
             'One. two three.' | Should -CMatch '[.!?]\s+[a-z]' -Because 'non-vacuity: the detector really fires'
         }
     }
+
+    Context 'Cubic round (PR S6) -- HashSet preservation, bounded names, no accidental callout' {
+        It 'FIX-4 free-SKU exclusion is CASE-INSENSITIVE: the real OrdinalIgnoreCase HashSet survives the assignment' {
+            # The cubic P1: `$x = if (...) { $hashset }` ENUMERATES the set -- Object[]
+            # whose IList.Contains is case-SENSITIVE ordinal (or a bare STRING on a
+            # single-element set, substring semantics). A lowercase held spelling is the
+            # discriminator: the preserved OrdinalIgnoreCase HashSet excludes it, the
+            # enumerated Object[] would not and would falsely count it as unpriced.
+            $ctx = New-S6MixedCtx
+            $ctx.SkuList = @('ENTERPRISEPACK', 'teams_exploratory')
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.EmailReceive = 250; $ctx.DaysSinceAccountCreated = 400
+            $results = Invoke-Scenarios -Scenarios @($script:s6s030) -Context $ctx -TenantContext (New-TestTenantContext)
+            $rec = $results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Not -Match 'no price on record' -Because 'a lowercase spelling of a FreeSkuSet member is still priced-free -- the OrdinalIgnoreCase semantics must survive the assignment'
+        }
+
+        It 'The 110 policy-name sentence is TOKEN-bounded: verbose names shrink the shown set, never the budget' {
+            # Cubic finding 5: a cap of three NAMES alone cannot bound the sentence.
+            $rec = Get-S6Rec110Risk -Names 5
+            $rec | Should -Not -BeNullOrEmpty
+            $nameSentence = @((& $script:atxSentences $rec.Text) | Where-Object { $_ -cmatch '^Policies in scope:' })[0]
+            $nameSentence | Should -Not -BeNullOrEmpty
+            (& $script:atxWordCount $nameSentence) | Should -BeLessOrEqual 40 -Because 'the formatter must trade shown names for the overflow count when they are verbose'
+            $nameSentence | Should -Match 'and \d+ more\.' -Because 'withheld names are always counted, never silently dropped'
+        }
+
+        It 'The 080 F1 body note is a plain bullet, not an accidental callout (the lowercase "(note:" trap)' {
+            # Cubic finding 3: isCallout is case-insensitive and unanchored -- a "(note: ..."
+            # ANYWHERE in a sentence ejects the whole sentence into a styled callout, undoing
+            # the deliberate demotion to body content.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5')
+            $ctx.HasAnyActivity = $true
+            # Web usage keeps the standard-path gate open; the F1-vs-F3 pick keys on the
+            # zero Email/OD/SP totals and the tiny mailbox below.
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+            $ctx.MailboxType = 'UserMailbox'; $ctx.MailboxLocation = 'Cloud'
+            $ctx.MailboxSizeMB = 3; $ctx.ODStorageMB = 0
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 0; $ctx.EmailRead = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0; $ctx.TeamsTotal = 20
+            # The F1 pick (080:738) also requires the Exchange/OneDrive ENTITLEMENT booleans.
+            $ctx.Email = $true; $ctx.OneDrive = $true
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $results = Invoke-Scenarios -Scenarios @($script:s6s080) -Context $ctx -TenantContext (New-TestTenantContext)
+            $rec = $results | Where-Object { $_.Tag -eq 'FRONTLINE' } | Select-Object -First 1
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'NO Power Apps/Automate rights' -Because 'non-vacuity: this fixture must land on the F1-target card'
+            $rec.Text | Should -Not -Match '\(note:' -Because 'a lowercase note: marker inside a body sentence would eject it into a callout'
+            $bodyBullet = @((& $script:atxSentences $rec.Text) | Where-Object { $_ -match 'Power Platform usage is invisible' })[0]
+            $bodyBullet | Should -Not -BeNullOrEmpty
+            $bodyBullet | Should -Not -Match $script:atxCalloutLead -Because 'the F1 rights sentence is deliberately DEMOTED body content, not a callout'
+        }
+    }
 }

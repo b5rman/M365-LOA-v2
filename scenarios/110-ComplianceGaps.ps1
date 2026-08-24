@@ -25,9 +25,20 @@
         function Format-PolicyNameSentence {
             param([string[]]$Names, [string]$Lead)
             if (-not $Names -or $Names.Count -eq 0) { return "" }
-            if ($Names.Count -le 3) { return " ${Lead}: $($Names -join ', ')." }
-            $rest = $Names.Count - 3
-            return " ${Lead}: $($Names[0..2] -join ', ') and $rest more."
+            # TOKEN-bounded, not just name-capped (cubic on PR S6): three verbose names can
+            # pass 40 rendered words on their own. Include names greedily -- most first --
+            # while the sentence stays within budget; the explicit overflow count absorbs
+            # the rest, so no name is ever dropped silently. A SINGLE name longer than the
+            # budget still renders whole (policy names are identifiers; truncating one
+            # corrupts it -- the same property Format-PolicyNameList has always had).
+            $maxNames = [Math]::Min(3, $Names.Count)
+            for ($take = $maxNames; $take -ge 1; $take--) {
+                $shown = $Names[0..($take - 1)]
+                $rest = $Names.Count - $take
+                $sentence = if ($rest -eq 0) { " ${Lead}: $($shown -join ', ')." } else { " ${Lead}: $($shown -join ', ') and $rest more." }
+                $tokens = @($sentence -split '\s+' | Where-Object { $_ }).Count
+                if ($tokens -le 38 -or $take -eq 1) { return $sentence }
+            }
         }
         if ($ctx.IsRoomOrEquipment) { return $null }
         if ($ctx.IsPhoneResource) { return $null }

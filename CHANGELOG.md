@@ -49,7 +49,7 @@ Pester test count the change was gated on. The current release is summarised in
   products that are free by design are no longer counted as unpriced. And four more long
   sentences are split: the forwarding-mailbox finding, the Exchange Kiosk and legacy-protocol
   coverage-gap notes, and the Business Premium add-on dependency note.
-- **Test coverage**: 5,238 -> 5,304 Pester tests.
+- **Test coverage**: 5,238 -> 5,307 Pester tests.
 
 ### v0.9.157 -- Shelfware and add-on cards: shorter cautions, every cost badge back
 

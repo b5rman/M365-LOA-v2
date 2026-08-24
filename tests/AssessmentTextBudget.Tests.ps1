@@ -233,6 +233,13 @@ Describe 'Assessment-text budget ratchet (PR S6)' {
         # each rule can only under-count.
         $script:ToStaticSentences = {
             param([string]$Raw)
+            # STRING DELIMITERS first (cubic on PR S6, the over-count corners): the raw
+            # token text carries its own quotes/here-string markers, and a here-string's
+            # opening '@"' line or a literal that BEGINS with a separator would otherwise
+            # count a token no renderer ever shows. Stripping them keeps the under-count
+            # invariant strict.
+            $Raw = $Raw -replace '^@["'']\r?\n', '' -replace '\r?\n["'']@$', ''
+            $Raw = $Raw -replace '^["'']', '' -replace '["'']$', ''
             # Balanced $( ... ) first: a sub-expression may contain spaces (an if/else, a
             # -join, a .ToString('N2')) and counting those would OVER-count -- the one
             # thing this gate must never do.
@@ -264,6 +271,11 @@ Describe 'Assessment-text budget ratchet (PR S6)' {
             $t = $t -replace "\s*$([char]0x2014)\s*", ', '
             $t = $t -replace '\s*--\s*', ', '
             $t = $t -replace ';\s*', ', '
+            # The tool's two reduction steps too (cubic): a literal that STARTS with a
+            # separator would otherwise carry a free-standing ',' token the renderer
+            # collapses away -- an over-count, however rare the shape.
+            $t = $t -replace ',\s*,', ','
+            $t = $t -replace '^,\s*', ''
             return @($t -csplit '(?<=[.!?])\s+(?=[A-Z0-9])')
         }
 
@@ -304,6 +316,14 @@ Describe 'Assessment-text budget ratchet (PR S6)' {
         # fixture sweep), or that this PR did not reach; they are real candidates for a
         # later pass, not accepted-forever prose. The 050/080/081/105/175/190/256 counts
         # are the largest and are the natural next batch.
+        #
+        # KNOWN CONSERVATIVE OVER-SCOPE (cubic on PR S6, accepted): this scan counts EVERY
+        # string literal in a scenario file, not only strings that become rec.Text -- a
+        # long Write-Log/throw message or an unrendered template would trip the gate too.
+        # That failure mode is LOUD (a named file:line finding) and its remedy is a
+        # one-line allowlist entry with a comment; the alternative (tracing which literals
+        # reach rec.Text) would make the gate unauditable. Today zero non-rendered
+        # literals exceed the budget.
         $script:staticAllow = @{
             '050-NoActivity.ps1'            = 6
             '080-FrontlinePipeline.ps1'     = 4
@@ -314,7 +334,9 @@ Describe 'Assessment-text budget ratchet (PR S6)' {
             '105-TeamsPhone.ps1'            = 2
             '130-LegacyServiceAccount.ps1'  = 2
             '185-BundleConsolidation.ps1'   = 2
-            '265-F3ToF1Downgrade.ps1'       = 2
+            # 265 lowered 2 -> 1 in the S6 cubic round: the delimiter-strip fix removed a
+            # phantom hit (the raw token's own quote characters were counted as tokens).
+            '265-F3ToF1Downgrade.ps1'       = 1
             '020-SharedMailbox.ps1'         = 1
             '030-NeverSignedIn.ps1'         = 1
             '095-Shelfware.ps1'             = 1
@@ -393,12 +415,28 @@ Describe 'Assessment-text budget ratchet (PR S6)' {
             $stale -join ' | ' | Should -BeNullOrEmpty -Because 'unused headroom in a shrink-only allowlist is a regression waiting to happen'
         }
 
-        It 'the seeded total is pinned, so the allowlist cannot quietly grow an entry' {
-            # A count pin on the allowlist ITSELF (the plan's "a count pin on itself with a
-            # comment contract"). Adding a file, or raising a number, changes this sum and
-            # forces the change to be stated in the PR body rather than slipped in.
-            ($script:staticAllow.Values | Measure-Object -Sum).Sum | Should -Be 39
-            $script:staticAllow.Keys.Count | Should -Be 20
+        It 'the allowlist can only shrink WITHIN its seeded ceilings -- keys and values are bounded above' {
+            # Reworked from an exact-sum pin (cubic P3 on PR S6): pinning the sum at its
+            # seeded value made a LEGITIMATE shrink fail its own contract -- lowering a
+            # number changed the sum and required editing the magic constant in the same
+            # breath. The seeded table below is the AS-SHIPPED state of PR S6 and is the
+            # ceiling forever: live entries must be a SUBSET of these keys (a new file can
+            # never join the allowlist) and each live value must be <= its seeded value
+            # (numbers only go down). Shrinks now pass without touching this table; growth
+            # in any direction still fails loudly.
+            $seeded = @{
+                '050-NoActivity.ps1' = 6; '080-FrontlinePipeline.ps1' = 4; '175-PowerBIReview.ps1' = 3
+                '190-Arbitrage.ps1' = 3; '256-ExoOnlyDowngrade.ps1' = 3; '081-BusinessToFrontline.ps1' = 2
+                '105-TeamsPhone.ps1' = 2; '130-LegacyServiceAccount.ps1' = 2; '185-BundleConsolidation.ps1' = 2
+                '265-F3ToF1Downgrade.ps1' = 2; '020-SharedMailbox.ps1' = 1; '030-NeverSignedIn.ps1' = 1
+                '095-Shelfware.ps1' = 1; '110-ComplianceGaps.ps1' = 1; '195-FrankensteinSuite.ps1' = 1
+                '210-ArchiveWaste.ps1' = 1; '225-IntuneShelfware.ps1' = 1; '227-IntuneEnrollmentGap.ps1' = 1
+                '232-EntraSuiteOverlap.ps1' = 1; '280-UsageObservations.ps1' = 1
+            }
+            foreach ($k in $script:staticAllow.Keys) {
+                $seeded.ContainsKey($k) | Should -BeTrue -Because "'$k' is not in PR S6's seeded allowlist -- new files never join it; split the literal instead"
+                $script:staticAllow[$k] | Should -BeLessOrEqual $seeded[$k] -Because "'$k' may only shrink below its seeded ceiling of $($seeded[$k])"
+            }
         }
 
         It 'GATE NON-VACUITY: the scanner FAILS a synthetic 41-token literal and PASSES a 40-token one' {

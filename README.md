@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,304 tests
+tests/                                   # 29 Pester test files, 5,307 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -489,7 +489,7 @@ Current: **v0.9.158** -- latest change below; the full history (164 entries) is 
   products that are free by design are no longer counted as unpriced. And four more long
   sentences are split: the forwarding-mailbox finding, the Exchange Kiosk and legacy-protocol
   coverage-gap notes, and the Business Premium add-on dependency note.
-- **Test coverage**: 5,238 -> 5,304 Pester tests.
+- **Test coverage**: 5,238 -> 5,307 Pester tests.
 
 ## License
 

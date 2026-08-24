@@ -672,7 +672,10 @@
             # FreeSkuSet exclusion (S6 verify round, MEDIUM) -- see 030's twin comment: an
             # explicit 0.00 price row (FreeSkuSet member) is priced-free, not unpriced;
             # only genuinely rowless SKUs count. KEEP BYTE-TWINNED with 030.
-            $freeSetB = if ($tenant.SkuData -and $tenant.SkuData.ContainsKey('FreeSkuSet')) { $tenant.SkuData.FreeSkuSet } else { $null }
+            $freeSetB = $null
+            # Statement-form on purpose (cubic P1) -- see 030's twin comment: an if-EXPRESSION
+            # assignment enumerates the HashSet. KEEP BYTE-TWINNED with 030.
+            if ($tenant.SkuData -and $tenant.SkuData.ContainsKey('FreeSkuSet')) { $freeSetB = $tenant.SkuData.FreeSkuSet }
             $unpricedHeldB = @($ctx.SkuList | Where-Object { (Get-SkuMonthlyPrice $_) -le 0 -and -not ($freeSetB -and $freeSetB.Contains($_)) })
             $mixedPriceNoteB = if ($hasPricedAnnualCostB -and $unpricedHeldB.Count -gt 0) {
                 " The quoted figure covers this account's priced licenses only; $($unpricedHeldB.Count) held license(s) have no price on record."
