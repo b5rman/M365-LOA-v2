@@ -41,16 +41,25 @@ Pester test count the change was gated on. The current release is summarised in
   ever recorded" claim now says what it actually means -- that the usage reports carry no
   activity date for the account, not that the account has none. A savings note that credits
   another held license for keeping a protection in place now names every license supplying it,
-  not just the first one found. And the E3-to-E1 downgrade card now points to a co-held Suite
-  Inversion or E3-to-E5 finding on the same account when one is present, so the two read as
-  alternatives instead of independent claims.
+  not just the first one found. And both E3-to-E1 downgrade cards now point to a co-held Suite
+  Inversion or E3-to-E5 finding on the same account when one is present, so the downgrade and
+  the consolidation read as alternatives instead of independent claims.
 - Two more cards were corrected for the same reason. The admin-account review now states
   plainly when workload activity could not be measured this run, instead of staying silent
   about it, and its PIM note now asks whether the elevated role assignments are still needed --
   leaving the separate PIM-licensing question to the compliance check that already prices it.
   The Business security-gap card now states that Defender for Office 365 does not apply when
   the account has no Exchange Online mailbox to protect, rather than pitching it regardless.
-- **Test coverage**: 5,328 -> 5,370 Pester tests.
+- A closing review pass caught four more places where a card contradicted its own evidence, or
+  its own other half. The zero-usage right-sizing card said the account had "signed in
+  recently" even when the only reason it fired was a Cloud PC assignment -- a seat idle for
+  over a year read that way; it now names whichever of the two it actually found. A note
+  listing three or more co-held Teams add-ons chained them as "X and Y and Z" instead of a
+  proper list. The Business security-gap card stopped offering Defender for Office 365 as a
+  reason to upgrade on the same account where it had just said that protection does not
+  apply, and its not-applicable note moved to the end of the option instead of opening it.
+  And three call counts that the count-agreement pass missed still read "(1 calls)".
+- **Test coverage**: 5,328 -> 5,394 Pester tests.
 
 ### v0.9.159 -- The savings badge appears on the cards that state "Potential annual savings"
 
