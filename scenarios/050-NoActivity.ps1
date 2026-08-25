@@ -585,7 +585,7 @@
                     # no-figure arm below.
                     if (-not $m365AppMeasured050) {
                         $rsAppsUnmeasured050 = $true
-                        $rec.Text = "No M365 workload activity was recorded, but user has recent activity ($activityStr) -- and Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active app session cannot be ruled out. $noSuiteSentence050$storageWarning$powerPlatNote$copilotNote"
+                        $rec.Text = "No M365 workload activity was recorded, but the account signed in recently ($activityStr) -- and Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active app session cannot be ruled out. $noSuiteSentence050$storageWarning$powerPlatNote$copilotNote"
                     } else {
                         $rec.Text = "No M365 workload activity detected, but the account signed in recently ($activityStr). $noSuiteSentence050$storageWarning$powerPlatNote$copilotNote"
                     }
@@ -691,7 +691,7 @@
                     # the demotion-cause trail even though $e1ReviewOnly already forces Review.
                     if (-not $m365AppMeasured050) { $rsAppsUnmeasured050 = $true }
                     $e1BlockedLead050 = if (-not $m365AppMeasured050) {
-                        "No M365 workload activity was recorded, but user has recent activity ($activityStr) -- and Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active app session cannot be ruled out."
+                        "No M365 workload activity was recorded, but the account signed in recently ($activityStr) -- and Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active app session cannot be ruled out."
                     } else {
                         "No M365 workload activity detected, but the account signed in recently ($activityStr)."
                     }
@@ -913,7 +913,7 @@
                         # the lead hedges and Confidence follows via $rsAppsUnmeasured050.
                         if (-not $m365AppMeasured050) {
                             $rsAppsUnmeasured050 = $true
-                            $rec.Text = "No M365 workload activity was recorded, but user has recent activity ($activityStr) -- and Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active app session cannot be ruled out. The current license may warrant further review.$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote$complianceNote"
+                            $rec.Text = "No M365 workload activity was recorded, but the account signed in recently ($activityStr) -- and Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active app session cannot be ruled out. The current license may warrant further review.$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote$complianceNote"
                         } else {
                             $rec.Text = "No M365 workload activity detected, but the account signed in recently ($activityStr). The current license may warrant further review.$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote$complianceNote"
                         }
