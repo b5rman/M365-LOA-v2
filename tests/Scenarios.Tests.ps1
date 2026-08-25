@@ -12178,6 +12178,20 @@ Describe 'Scenario evaluation -- 085-SuiteInversion extended' {
         $results[0].Savings | Should -Be 0
     }
 
+    It 'PR-A (G2): with exactly 1 absorbed add-on, the count-1 form renders singular, not "add-on(s)"' {
+        # Same fixture as the E5_CONSOLIDATION test directly above -- $absorbedAddons is
+        # exactly ['THREAT_INTELLIGENCE'], one SKU, which is the count-1 case the "(s)"
+        # literal got wrong ("plus 1 add-on(s)" is not English).
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'THREAT_INTELLIGENCE')
+        $ctx.AnnualCost = 500
+        $results = Invoke-Scenarios -Scenarios @($script:scenario085ext) -Context $ctx -TenantContext $script:tenant085ext
+        $rec = $results | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'plus 1 add-on \('
+        $rec.Text | Should -Not -Match 'add-on\(s\)'
+    }
+
     It 'RC4: Office 365 E3 (ENTERPRISEPACK) holder is compared to Office 365 E5, not the pricier M365 E5, and fires SUITE_INVERSION' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('ENTERPRISEPACK', 'MCOEV', 'POWER_BI_PRO')
@@ -24630,7 +24644,7 @@ Describe 'Batch 3 -- 110-ComplianceGaps policy/role names (Item 1)' {
         $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
         $rec = $results | Where-Object { $_.Tag -eq 'PIM_COMPLIANCE' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match 'eligible for 2 role\(s\) \(Exchange Administrator, Global Administrator\)'
+        $rec.Text | Should -Match 'eligible for 2 roles: Exchange Administrator, Global Administrator'
     }
 
     It 'PIM_COMPLIANCE names active roles too' {
@@ -24640,7 +24654,23 @@ Describe 'Batch 3 -- 110-ComplianceGaps policy/role names (Item 1)' {
         $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
         $rec = $results | Where-Object { $_.Tag -eq 'PIM_COMPLIANCE' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match '1 active role\(s\) \(Global Reader\)'
+        $rec.Text | Should -Match '1 active role: Global Reader'
+    }
+
+    It 'PR-A (G2): PIM_COMPLIANCE renders BOTH lists unambiguously, count-1 on each half, no nested parens' {
+        # The both-lists branch (:93) is not exercised by any pre-existing fixture in this
+        # file -- this is the only test that reaches it. Each half is a count-1 case so the
+        # rendered form must read as two distinct counted lists joined by "; ", never a
+        # single run-on ", " list that conflates an eligible count with an active count.
+        $ctx = New-BaseUserContext
+        $ctx.PimEligibleRoles = 'Yammer Administrator'
+        $ctx.PimActiveRoles = 'Global Reader'
+        $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
+        $rec = $results | Where-Object { $_.Tag -eq 'PIM_COMPLIANCE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match ([regex]::Escape('(eligible for 1 role: Yammer Administrator; 1 active role: Global Reader)'))
+        $rec.Text | Should -Not -Match '\(s\)'
+        $rec.Text | Should -Not -Match '\(Yammer Administrator\)' -Because 'the nested extra parens around the name list must be gone'
     }
 
     It 'Unlicensed rewrite keeps the names in the exclusion-focused text' {
@@ -50155,7 +50185,7 @@ Describe 'FU-12 -- the E3 to E1 family states what the activations report showed
                 Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
         }
 
-        $script:f12ActNote = ' Note: 3 desktop activation(s) exist for this account; verify they are no longer used before the change.'
+        $script:f12ActNote = ' Note: 3 desktop activations exist for this account; verify they are no longer used before the change.'
         $script:f12ZeroNote = ' No desktop Office activations are recorded for this account either.'
     }
 
@@ -50164,6 +50194,13 @@ Describe 'FU-12 -- the E3 to E1 family states what the activations report showed
             $rec = Get-F12Rec -Scenario $script:f12s190 -Ctx (New-F12E3Ctx) -Tenant (New-F12Tenant -Activations 3)
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match ([regex]::Escape($script:f12ActNote))
+        }
+
+        It 'PR-A (G2): count-1 renders singular ("activation exists" / "verify it is"), not "activation(s) exist" / "they are"' {
+            $rec = Get-F12Rec -Scenario $script:f12s190 -Ctx (New-F12E3Ctx) -Tenant (New-F12Tenant -Activations 1)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match '1 desktop activation exists .* verify it is'
+            $rec.Text | Should -Not -Match 'activation\(s\)'
         }
 
         It 'States the corroborating zero when the report was collected and no activations exist' {
@@ -50196,6 +50233,13 @@ Describe 'FU-12 -- the E3 to E1 family states what the activations report showed
             $rec.Text | Should -Match ([regex]::Escape($script:f12ActNote))
         }
 
+        It 'PR-A (G2): count-1 renders singular ("activation exists" / "verify it is"), not "activation(s) exist" / "they are" (twin of 190)' {
+            $rec = Get-F12Rec -Scenario $script:f12s255 -Ctx (New-F12E3Ctx -Sku 'SPE_E3') -Tenant (New-F12Tenant -Activations 1)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match '1 desktop activation exists .* verify it is'
+            $rec.Text | Should -Not -Match 'activation\(s\)'
+        }
+
         It 'States the corroborating zero when the report was collected and no activations exist' {
             $rec = Get-F12Rec -Scenario $script:f12s255 -Ctx (New-F12E3Ctx -Sku 'SPE_E3') -Tenant (New-F12Tenant)
             $rec | Should -Not -BeNullOrEmpty
@@ -50224,6 +50268,20 @@ Describe 'FU-12 -- the E3 to E1 family states what the activations report showed
         $r255 = Get-F12Rec -Scenario $script:f12s255 -Ctx (New-F12E3Ctx -Sku 'SPE_E3') -Tenant (New-F12Tenant -Activations 3)
         $r190.Text | Should -Match ([regex]::Escape($script:f12ActNote))
         $r255.Text | Should -Match ([regex]::Escape($script:f12ActNote))
+    }
+
+    It 'PR-A (G2) TWIN DRIFT GUARD: the count-1 note is byte-identical between 190 and 255' {
+        # Extracts the note fragment (starts at " Note:", ends at the sentence period) from
+        # each card independently and compares them directly to each other -- not against a
+        # third hardcoded literal -- so this fails if either file's count-1 wording drifts
+        # from the other, regardless of which one moved.
+        $r190 = Get-F12Rec -Scenario $script:f12s190 -Ctx (New-F12E3Ctx) -Tenant (New-F12Tenant -Activations 1)
+        $r255 = Get-F12Rec -Scenario $script:f12s255 -Ctx (New-F12E3Ctx -Sku 'SPE_E3') -Tenant (New-F12Tenant -Activations 1)
+        $noteMatch190 = [regex]::Match($r190.Text, ' Note: 1 desktop activation.*?no longer used before the change\.')
+        $noteMatch255 = [regex]::Match($r255.Text, ' Note: 1 desktop activation.*?no longer used before the change\.')
+        $noteMatch190.Success | Should -Be $true -Because 'non-vacuity: 190 must carry the count-1 note'
+        $noteMatch255.Success | Should -Be $true -Because 'non-vacuity: 255 must carry the count-1 note'
+        $noteMatch255.Value | Should -Be $noteMatch190.Value
     }
 }
 
@@ -50843,7 +50901,7 @@ Describe 'cubic PR #190 -- 255 Cloud PC block card carries the FU-12 activation 
         $rec = Get-G2Rec -Activations 3
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'break the Cloud PC assignment' -Because 'non-vacuity: this fixture must land on the Cloud PC block card'
-        $rec.Text | Should -Match ([regex]::Escape(' Note: 3 desktop activation(s) exist for this account; verify they are no longer used before the change.'))
+        $rec.Text | Should -Match ([regex]::Escape(' Note: 3 desktop activations exist for this account; verify they are no longer used before the change.'))
         $rec.Savings | Should -Be 0 -Because 'the note is TEXT-ONLY -- the block card books nothing either way'
     }
 
@@ -51995,7 +52053,7 @@ Describe 'Task S4 -- right-size cards: money last, disclosures compact (080/081/
             $t | Should -Match 'no Defender for Office 365 dependency was detected'
             $t | Should -Match 'keeps the built-in mailbox protection'
             $t | Should -Match 'co-held Microsoft 365 Copilot add-on'
-            $t | Should -Match '1 desktop activation\(s\) exist for this account'
+            $t | Should -Match '1 desktop activation exists for this account' -Because 'PR-A (G2): count-1 pluralization -- "activation(s) exist" was ungrammatical at count 1'
             $t | Should -Match 'Potential annual savings:'
         }
 

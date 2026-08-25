@@ -378,7 +378,12 @@
                     $actKnown190 = ($tenant -and $tenant.ContainsKey('AvailableData') -and @($tenant.AvailableData) -contains 'ActivationsData')
                     $actCount190 = Get-DesktopActivationCount -Lookups $tenant.Lookups -Upn $ctx.UPN
                     $rec.Text += if (-not $actKnown190) { "" }
-                                 elseif ($actCount190 -gt 0) { " Note: $actCount190 desktop activation(s) exist for this account; verify they are no longer used before the change." }
+                                 elseif ($actCount190 -gt 0) {
+                                     $actNoun190 = Get-LoaCountPhrase -Count $actCount190 -Singular 'desktop activation'
+                                     $actVerb190 = if ($actCount190 -eq 1) { 'exists' } else { 'exist' }
+                                     $actRef190  = if ($actCount190 -eq 1) { 'it is' } else { 'they are' }
+                                     " Note: $actNoun190 $actVerb190 for this account; verify $actRef190 no longer used before the change."
+                                 }
                                  else { " No desktop Office activations are recorded for this account either." }
                     $rec.Tier = 2
                     # BF-146 producer stamp (batch-B class (b)). This branch's subject SKU is

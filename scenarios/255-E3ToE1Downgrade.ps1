@@ -316,7 +316,12 @@
         $actKnown255 = ($tenant -and $tenant.ContainsKey('AvailableData') -and @($tenant.AvailableData) -contains 'ActivationsData')
         $actCount255 = Get-DesktopActivationCount -Lookups $tenant.Lookups -Upn $ctx.UPN
         $actNote255 = if (-not $actKnown255) { "" }
-                      elseif ($actCount255 -gt 0) { " Note: $actCount255 desktop activation(s) exist for this account; verify they are no longer used before the change." }
+                      elseif ($actCount255 -gt 0) {
+                          $actNoun255 = Get-LoaCountPhrase -Count $actCount255 -Singular 'desktop activation'
+                          $actVerb255 = if ($actCount255 -eq 1) { 'exists' } else { 'exist' }
+                          $actRef255  = if ($actCount255 -eq 1) { 'it is' } else { 'they are' }
+                          " Note: $actNoun255 $actVerb255 for this account; verify $actRef255 no longer used before the change."
+                      }
                       else { " No desktop Office activations are recorded for this account either." }
         # CAPITALISED and its own sentence: both dashboards split prose into bullets on
         # (?<=[.!?])\s+(?=[A-Z0-9]), so a lowercase-initial sentence is glued onto the
