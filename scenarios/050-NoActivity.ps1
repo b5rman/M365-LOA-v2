@@ -190,7 +190,7 @@
                 if ($hasRecentSignIn) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'BACKGROUND_SYNC'; $rec.Category = 'Background Sync Only'
-                    $rec.Text = "User shows 0 interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $($ctx.ODSynced) file(s) in the background. The last Entra sign-in was $(Get-LoaCountPhrase -Count $ctx.DaysSinceSignIn -Singular 'day') ago, which contradicts the abandoned-device reading this pattern usually indicates. Review device status and whether the account is actively used -- no saving is claimed on this evidence."
+                    $rec.Text = "User shows 0 interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $(Get-LoaCountPhrase -Count $ctx.ODSynced -Singular 'file') in the background. The last Entra sign-in was $(Get-LoaCountPhrase -Count $ctx.DaysSinceSignIn -Singular 'day') ago, which contradicts the abandoned-device reading this pattern usually indicates. Review device status and whether the account is actively used -- no saving is claimed on this evidence."
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                     return $rec
                 }
@@ -220,7 +220,7 @@
                 if (-not $m365AppMeasured050) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'BACKGROUND_SYNC'; $rec.Category = 'Background Sync Only'
-                    $rec.Text = "User shows 0 recorded interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $($ctx.ODSynced) file(s) in the background. Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active Office web or mobile session cannot be ruled out -- and one would contradict the abandoned-device reading this pattern usually indicates. Review device status and whether the account is actively used -- no saving is claimed on this evidence."
+                    $rec.Text = "User shows 0 recorded interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $(Get-LoaCountPhrase -Count $ctx.ODSynced -Singular 'file') in the background. Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active Office web or mobile session cannot be ruled out -- and one would contradict the abandoned-device reading this pattern usually indicates. Review device status and whether the account is actively used -- no saving is claimed on this evidence."
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                     return $rec
                 }
@@ -232,7 +232,7 @@
                 $hold050bg = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'BACKGROUND_SYNC'; $rec.Category = 'Background Sync Only'
-                $rec.Text = "User shows 0 interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $($ctx.ODSynced) file(s) in the background. This usually indicates an abandoned, powered-on device. Review device status and whether the account is actively used before considering license removal.$($hold050bg.Suffix)"
+                $rec.Text = "User shows 0 interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $(Get-LoaCountPhrase -Count $ctx.ODSynced -Singular 'file') in the background. This usually indicates an abandoned, powered-on device. Review device status and whether the account is actively used before considering license removal.$($hold050bg.Suffix)"
                 $rec.Savings = $ctx.AnnualCost; $rec.Confidence = if ($hold050bg.Demote) { 'Review' } else { 'Medium' }; $rec.Tier = 1
                 return $rec
             }

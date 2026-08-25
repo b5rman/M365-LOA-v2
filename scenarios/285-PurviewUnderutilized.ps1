@@ -90,11 +90,17 @@
         # ord 92 fixed for the entitlement flags: an unverified proxy standing in for
         # confirmed per-user usage evidence. Only the AUTHORITATIVE arm may suppress now; the
         # proxy is carried separately and disclosed as context.
+        # IMPORTANT 5 (PR-A final wave): the G3 unit-noun class reaches HERE too. The earlier
+        # sweeps were anchored on $ctx.<Counter> reads, so the three call counts below --
+        # sourced from $pstnEvidence.CallCount and $voipProxyCalls -- were skipped, and all
+        # three are -gt 0 gated and reachable at exactly 1. The first one adds to the SAME
+        # $e5Workloads list that already renders "1 Risk-based CA policy" correctly, so one
+        # rendered list printed "(1 calls)" beside it. All three go through Get-LoaCountPhrase.
         $pstnEvidence = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
         $voipProxyCalls = 0
         if ($pstnEvidence.HasUsage) {
             if ($pstnEvidence.Authoritative) {
-                [void]$e5Workloads.Add("Teams Phone / PSTN calling ($($pstnEvidence.CallCount) calls)")
+                [void]$e5Workloads.Add("Teams Phone / PSTN calling ($(Get-LoaCountPhrase -Count $pstnEvidence.CallCount -Singular 'call'))")
             } else {
                 $voipProxyCalls = $pstnEvidence.CallCount
             }
@@ -117,7 +123,7 @@
         # must not straddle the callout boundary, so exactly one carries the token and the
         # other stays a measurement statement -- the fix-wave-2 dangling-continuation rule.
         $voipProxyNote = if ($voipProxyCalls -gt 0) {
-            " Teams calling activity was recorded for this user ($voipProxyCalls VoIP/video calls), but that count measures VoIP and video calls available on any Teams license -- not confirmed PSTN or Audio Conferencing dial-in usage. NOTE: this count was therefore not treated as E5 justification here -- verify actual PSTN usage before treating this user's E5 voice entitlement as in use."
+            " Teams calling activity was recorded for this user ($(Get-LoaCountPhrase -Count $voipProxyCalls -Singular 'VoIP/video call')), but that count measures VoIP and video calls available on any Teams license -- not confirmed PSTN or Audio Conferencing dial-in usage. NOTE: this count was therefore not treated as E5 justification here -- verify actual PSTN usage before treating this user's E5 voice entitlement as in use."
         } else { "" }
         # CodeRabbit (pre-merge): organizing a Teams meeting says nothing about whether any
         # participant used Audio Conferencing (PSTN dial-in) -- it could be an all-VoIP
@@ -243,7 +249,7 @@
             # no fact. (The PLAN-batch-E tripwire warning the BF-023 author off this block
             # predates $voipProxyNote reaching PATH 1 at all.)
             if ($pstnEvidence.HasUsage -and $pstnEvidence.Authoritative) {
-                [void]$e5UsageNotes.Add("Teams Phone / PSTN calling ($($pstnEvidence.CallCount) calls)")
+                [void]$e5UsageNotes.Add("Teams Phone / PSTN calling ($(Get-LoaCountPhrase -Count $pstnEvidence.CallCount -Singular 'call'))")
             }
             $usageWarning = if ($e5UsageNotes.Count -gt 0) {
                 " In use: $($e5UsageNotes -join '; ')."

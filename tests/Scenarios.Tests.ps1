@@ -6856,7 +6856,11 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline extended' {
             $rec = $results | Where-Object { $_.Tag -eq 'FRONTLINE' }
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'F3 would deactivate Office on all PCs/Macs'
-            $rec.Text | Should -Match '1 desktop Office activation found -- F3 will deactivate Office on all PCs/Macs'
+            # LOW 6 rebaseline (PR-A final wave), at full strength: the ' -- ' became a
+            # sentence boundary because cleanBody rewrites ' -- ' to ', ', which rendered the
+            # two independent clauses as a comma splice. Both clauses still pinned, verbatim.
+            $rec.Text | Should -Match '1 desktop Office activation found\. F3 will deactivate Office on all PCs/Macs'
+            $rec.Text | Should -Not -Match 'activation found -- F3 will deactivate'
             $rec.Text | Should -Not -Match 'Microsoft 365 Apps for Enterprise'
         }
     }
@@ -54741,6 +54745,179 @@ Describe 'PR-A final wave -- 050 right-size lead follows the evidence, not the g
                 Should -Be 1 -Because 'the recent-sign-in claim lives in the shared selector only -- a re-inlined copy is the defect returning'
             @([regex]::Matches($src050, [regex]::Escape('recent sign-in ($activityStr)'))).Count |
                 Should -Be 0 -Because 'the 050:563 sibling spelling must not come back'
+        }
+    }
+}
+
+# ============================================================
+# PR-A FINAL WAVE -- IMPORTANT 5 (the G3 unit-noun residual) + LOW 6 + LOW 7.
+#
+# IMPORTANT 5: three count sites the earlier sweeps missed because they were anchored on
+# $ctx.<Counter> reads while these read $pstnEvidence.CallCount / $voipProxyCalls. All three
+# are -gt 0 gated and reachable at exactly 1, and one of them adds to the SAME rendered list
+# that already prints "1 Risk-based CA policy" correctly.
+# LOW 6: the dashboards' cleanBody rewrites ' -- ' to ', ', so 080's CAUTION note rendered as
+# a comma splice joining two independent clauses.
+# LOW 7: the same string whose day count this PR converted still carried "file(s)".
+# ============================================================
+Describe 'PR-A final wave -- residual unit nouns and the rendered comma splice' {
+    BeforeAll {
+        $script:fw285 = $script:allScenarios | Where-Object { $_.Tag -eq 'PURVIEW_UNDERUTILIZED' }
+        $script:fw080 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' }
+        $script:fw050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+
+        function script:New-FwPurviewCtx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E5')
+            $ctx.IsGuest = $false
+            $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false; $ctx.IsPhoneResource = $false
+            $ctx.Capabilities = @{ eDiscoveryPremium = $true; AuditPremium = $true; InsiderRisk = $true }
+            return $ctx
+        }
+
+        function script:New-FwPurviewTenant {
+            $t = New-TestTenantContext
+            $t.ComplianceData = @{
+                Loaded = $true; HasAnyPurviewConfig = $false; DlpPolicyCount = 0
+                DlpHasE5Coverage = $false; DlpHasE3Coverage = $false
+                DlpHasE5Any = $false; DlpHasE3Any = $false
+                DlpE3Workloads = ''; DlpE5ScopedWorkloads = ''; DlpE3ScopedWorkloads = ''
+                DlpGroupScopeCount = 0; DlpUserScope = @{}
+            }
+            return $t
+        }
+    }
+
+    Context 'IMPORTANT 5 -- 285 call counts at exactly one' {
+        It 'the AUTHORITATIVE PSTN count reads "1 call" in both lists it feeds, never "1 calls"' {
+            $ctx = New-FwPurviewCtx
+            $t = New-FwPurviewTenant
+            $t.AvailableData = @($t.AvailableData) + 'PstnData'
+            $t.PstnCallProfile = @{ ($ctx.UPN) = @{ Domestic = 1; International = 0; Unknown = 0; Total = 1; Conference = 0; DirectRouting = 0 } }
+            $t.PstnDataComplete = $true; $t.PstnDirectRoutingLoaded = $true; $t.PstnDirectRoutingComplete = $true
+            $rec = @(Invoke-Scenarios -Scenarios @($script:fw285) -Context $ctx -TenantContext $t |
+                Where-Object { $_.Tag -eq 'PURVIEW_UNDERUTILIZED' })[0]
+            $rec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: PATH 1 must fire so both lists render'
+            $rec.Text | Should -Match 'Teams Phone / PSTN calling \(1 call\)'
+            $rec.Text | Should -Not -Match '\(1 calls\)'
+            # Both consumers render on this path: the workload note and the "In use:" list.
+            @([regex]::Matches($rec.Text, [regex]::Escape('Teams Phone / PSTN calling (1 call)'))).Count |
+                Should -Be 2 -Because 'non-vacuity: BOTH the e5Workloads note and the In-use list must be exercised'
+        }
+
+        It 'the same count at two still pluralises -- the helper is not a blanket singular' {
+            $ctx = New-FwPurviewCtx
+            $t = New-FwPurviewTenant
+            $t.AvailableData = @($t.AvailableData) + 'PstnData'
+            $t.PstnCallProfile = @{ ($ctx.UPN) = @{ Domestic = 2; International = 0; Unknown = 0; Total = 2; Conference = 0; DirectRouting = 0 } }
+            $t.PstnDataComplete = $true; $t.PstnDirectRoutingLoaded = $true; $t.PstnDirectRoutingComplete = $true
+            $rec = @(Invoke-Scenarios -Scenarios @($script:fw285) -Context $ctx -TenantContext $t |
+                Where-Object { $_.Tag -eq 'PURVIEW_UNDERUTILIZED' })[0]
+            $rec.Text | Should -Match 'Teams Phone / PSTN calling \(2 calls\)'
+        }
+
+        It 'the VoIP PROXY count reads "1 VoIP/video call", never "1 VoIP/video calls"' {
+            # No PstnData token -- Test-HasPstnEvidence falls through to the ctx.TeamsCalls proxy.
+            $ctx = New-FwPurviewCtx
+            $ctx.TeamsCalls = 1
+            $rec = @(Invoke-Scenarios -Scenarios @($script:fw285) -Context $ctx -TenantContext (New-FwPurviewTenant) |
+                Where-Object { $_.Tag -eq 'PURVIEW_UNDERUTILIZED' })[0]
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Teams calling activity was recorded for this user \(1 VoIP/video call\)'
+            $rec.Text | Should -Not -Match '1 VoIP/video calls'
+            # The RC6 ord-93 facts the proxy disclosure exists to carry are untouched.
+            $rec.Text | Should -Match 'not confirmed PSTN or Audio Conferencing dial-in usage'
+        }
+
+        It 'the proxy count at three still pluralises' {
+            $ctx = New-FwPurviewCtx
+            $ctx.TeamsCalls = 3
+            $rec = @(Invoke-Scenarios -Scenarios @($script:fw285) -Context $ctx -TenantContext (New-FwPurviewTenant) |
+                Where-Object { $_.Tag -eq 'PURVIEW_UNDERUTILIZED' })[0]
+            $rec.Text | Should -Match '\(3 VoIP/video calls\)'
+        }
+    }
+
+    Context 'LOW 6 -- 080 CAUTION note is a sentence boundary, not a rendered comma splice' {
+        BeforeAll {
+            function script:Get-Fw080Text {
+                $ctx = New-BaseUserContext
+                $ctx.SkuList = @('SPE_E3')
+                $ctx.HasAnyActivity = $true
+                $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+                $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+                $ctx.HasArchiveMailbox = $false; $ctx.ArchiveStatus = 'None'
+                $ctx.MailboxSizeMB = 500; $ctx.ODStorageMB = 200
+                $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+                $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+                $t = New-TestTenantContext
+                $t.Lookups.Activations = @{ ($ctx.UPN) = @([PSCustomObject]@{ 'Product Type' = 'Microsoft 365 Apps'; 'Windows' = '1'; 'Mac' = '0' }) }
+                $rec = @(Invoke-Scenarios -Scenarios @($script:fw080) -Context $ctx -TenantContext $t |
+                    Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
+                return $rec.Text
+            }
+        }
+
+        It 'the two independent clauses are separated by a period, in the RAW string' {
+            $txt = Get-Fw080Text
+            $txt | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the CAUTION note must actually render'
+            $txt | Should -Match 'CAUTION: 1 desktop Office activation found\. F3 will deactivate Office on all PCs/Macs\.'
+            $txt | Should -Not -Match 'activation found -- F3 will deactivate'
+        }
+
+        It 'RENDERED: cleanBody''s " -- " -> ", " rewrite can no longer produce a comma splice here' {
+            # The defect only existed AFTER rendering, so this reproduces the renderer's own
+            # rewrite (M365-Heatmap.ps1 / M365-RemediationPlan.ps1 cleanBody) over the REAL
+            # card text -- a hardcoded sample here would pass no matter what 080 emits.
+            $rendered = (Get-Fw080Text) -replace '\s*--\s*', ', '
+            $rendered | Should -Not -BeNullOrEmpty
+            $rendered | Should -Not -Match 'activation found, F3 will deactivate'
+            $rendered | Should -Match 'activation found\. F3 will deactivate' -Because 'the boundary must survive the separator rewrite'
+        }
+    }
+
+    Context 'LOW 7 -- 050 background-sync file count' {
+        It 'a single synced file reads "1 file", never "1 file(s)"' {
+            $ctx = New-BaseUserContext
+            # HasAnyActivity is TRUE by construction here: the sync traffic itself is what
+            # makes the account look active, which is the passive-sync branch's whole premise
+            # (050:127 gates on it).
+            $ctx.HasAnyActivity = $true
+            $ctx.EmailTotal = 0; $ctx.TeamsTotal = 0; $ctx.SPTotal = 0; $ctx.EmailRead = 0
+            $ctx.TeamsCalls = 0; $ctx.TeamsPrivateMsg = 0; $ctx.TeamsMeetingsOrganized = 0
+            $ctx.ODSynced = 1; $ctx.ODViewed = 0; $ctx.ODShared = 0; $ctx.SPViewed = 0
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $rec = @(Invoke-Scenarios -Scenarios @($script:fw050) -Context $ctx -TenantContext (New-TestTenantContext) |
+                Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' })[0]
+            $rec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the passive-sync arm must fire'
+            $rec.Text | Should -Match 'OneDrive synced 1 file in the background\.'
+            $rec.Text | Should -Not -Match 'file\(s\)'
+            # The day count an earlier task converted sits in the SAME string; both halves
+            # of the sentence pair now read consistently.
+            $rec.Text | Should -Match 'The last Entra sign-in was 10 days ago'
+        }
+
+        It 'two synced files still pluralise' {
+            $ctx = New-BaseUserContext
+            # HasAnyActivity is TRUE by construction here: the sync traffic itself is what
+            # makes the account look active, which is the passive-sync branch's whole premise
+            # (050:127 gates on it).
+            $ctx.HasAnyActivity = $true
+            $ctx.EmailTotal = 0; $ctx.TeamsTotal = 0; $ctx.SPTotal = 0; $ctx.EmailRead = 0
+            $ctx.TeamsCalls = 0; $ctx.TeamsPrivateMsg = 0; $ctx.TeamsMeetingsOrganized = 0
+            $ctx.ODSynced = 2; $ctx.ODViewed = 0; $ctx.ODShared = 0; $ctx.SPViewed = 0
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $rec = @(Invoke-Scenarios -Scenarios @($script:fw050) -Context $ctx -TenantContext (New-TestTenantContext) |
+                Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' })[0]
+            $rec.Text | Should -Match 'OneDrive synced 2 files in the background\.'
+        }
+
+        It 'CLASS GUARD: no "file(s)" literal survives in 050' {
+            $src = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\scenarios\050-NoActivity.ps1')
+            $src | Should -Not -BeNullOrEmpty -Because 'non-vacuity: a mistyped path must not read as clean'
+            $src | Should -Not -Match 'file\(s\)'
         }
     }
 }
