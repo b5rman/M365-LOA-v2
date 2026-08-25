@@ -1,10 +1,28 @@
 # Changelog
 
-Current: **v0.9.160**
+Current: **v0.9.161**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.161 -- The PIM note stops contradicting the compliance card
+
+- Two checks disagreed about the same account. The admin review treats a standalone Microsoft Entra
+  ID Governance P2 licence as PIM-enabling; the compliance check does not count it, so it still
+  raises a PIM licensing gap and prices the remedy. On an admin holding only that licence the two
+  cards contradicted: one said to retain the PIM-enabling licence, the other said none was held.
+- The admin review now decides its "PIM licensing is assessed separately" pointer from what the
+  compliance check actually does, rather than from whether a licence is held. Those are different
+  questions and were being answered by one test. The wording that names the held licence is
+  unchanged and still correct, so the affected admin now reads both -- the licence is worth keeping,
+  and the licensing question is assessed elsewhere.
+- Two in-code justifications were wrong and are corrected, including one claiming this licence can
+  only reach an account through a bundle. It can be held on its own, which is the whole population
+  the disagreement affects.
+- No figure changes: savings, tier, confidence and compliance cost are identical across all seven
+  PIM states.
+- **Test coverage**: 5,402 -> 5,404 Pester tests.
 
 ### v0.9.160 -- Assessment text: grammar, honest evidence, and cards that agree with each other
 
