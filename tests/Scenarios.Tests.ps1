@@ -54551,11 +54551,16 @@ Describe 'PR-A A12 -- coherence wording' {
     # and prices under PIM_COMPLIANCE. Refocused on 060's OWN question -- are these role
     # assignments still needed.
     #
-    # CUBIC (PR #201): the "assessed separately" pointer is confined to the two UNLICENSED
-    # states. 110:88 gates PIM_COMPLIANCE on `-not $hasPimEntitlement`, so it fires ONLY
-    # for an account holding no PIM-enabling SKU -- on the two LICENSED states that card is
-    # never emitted and the pointer named an assessment the reader would never find. The
-    # licensed pair carries the pre-PR retention guidance instead.
+    # CUBIC (PR #201): the "assessed separately" pointer follows whether 110 ACTUALLY FIRES,
+    # which is not the same question as whether the account holds a PIM license. 110:88 gates
+    # PIM_COMPLIANCE on `-not $hasPimEntitlement`, and 110:81's token set OMITS
+    # ENTRA_ID_GOVERNANCE_P2 while 060's $hasPimLicense includes it. An earlier revision
+    # assumed the two predicates were equal and confined the pointer to the two states where
+    # $hasPimLicense is false -- which is right for AAD_PREMIUM_P2 / Governance / Suite
+    # holders but WRONG for the standalone Governance-P2 holder, who holds a real PIM license
+    # AND still receives 110's priced card. 060 now mirrors 110:81 in its own predicate and
+    # appends the pointer from that, so the wording and the pointer are decided separately.
+    # Widening 110:81 is a ComplianceCost change, tracked as FU-A15 -- not done here.
     #
     # The FOUR STATES ARE PRESERVED. The plan supplied ONE replacement sentence; applying
     # it literally would have collapsed activations-vs-eligible-only and licensed-vs-
@@ -54564,12 +54569,24 @@ Describe 'PR-A A12 -- coherence wording' {
     # -------------------------------------------------------------------------------------
     Context 'C1 -- 060 asks the admin-review question and defers licensing to 110 where 110 actually fires' {
         BeforeAll {
+            $script:a12s110 = $script:allScenarios | Where-Object { $_.Tag -eq 'COMPLIANCE_GAP' }
+
             function script:Invoke-A12Pim {
-                param([string]$Active, [string]$Eligible, [switch]$Licensed)
+                param([string]$Active, [string]$Eligible, [switch]$Licensed, [switch]$GovP2)
                 $ctx = New-A12AdminCtx
                 $ctx.PimActiveRoles = $Active
                 $ctx.PimEligibleRoles = $Eligible
+                # -Licensed uses AAD_PREMIUM_P2, which sits in BOTH 060's $hasPimLicense list
+                # and 110:81's $hasPimEntitlement list -- so it CANNOT express the divergence.
                 if ($Licensed) { [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM_P2') }
+                # -GovP2 is the divergent population. The SKU goes into BOTH SkuList and
+                # EffectiveSkuSet because that is the real shape: UserContext.psm1:589 adds
+                # every HELD partnumber to the set directly. It is in $adminSafeSkus, so it
+                # leaves the app-bearing SPE_E3 that makes 060 fire untouched.
+                if ($GovP2) {
+                    $ctx.SkuList = @($ctx.SkuList) + 'ENTRA_ID_GOVERNANCE_P2'
+                    [void]$ctx.EffectiveSkuSet.Add('ENTRA_ID_GOVERNANCE_P2')
+                }
                 return @(Invoke-Scenarios -Scenarios @($script:a12s060) -Context $ctx -TenantContext (New-TestTenantContext))[0]
             }
         }
@@ -54578,12 +54595,12 @@ Describe 'PR-A A12 -- coherence wording' {
             $rec = Invoke-A12Pim -Active 'Global Administrator' -Eligible '' -Licensed
             $rec.Text | Should -Match 'PIM activations detected on a PIM-licensed account -- review whether the elevated role assignments are still needed, and retain the PIM-enabling license while they remain in place\.'
             $rec.Text | Should -Not -Match 'retain Entra ID P2'
-            $rec.Text | Should -Not -Match 'PIM licensing is assessed separately' -Because '110 emits no PIM_COMPLIANCE card for a PIM-licensed account'
+            $rec.Text | Should -Not -Match 'PIM licensing is assessed separately' -Because 'AAD_PREMIUM_P2 satisfies 110:81 as well, so 110 emits no PIM_COMPLIANCE card here'
         }
 
         It 'activations + UNLICENSED: keeps the licensing anomaly as a FACT but stops re-asking 110 own question' {
             $rec = Invoke-A12Pim -Active 'Global Administrator' -Eligible ''
-            $rec.Text | Should -Match 'PIM activations detected, but no PIM-licensed SKU is held -- review whether the elevated role assignments are still needed; PIM licensing is assessed separately\.'
+            $rec.Text | Should -Match 'PIM activations detected, but no PIM-licensed SKU is held -- review whether the elevated role assignments are still needed\. PIM licensing is assessed separately\.'
             $rec.Text | Should -Not -Match 'verify the licensing'
         }
 
@@ -54591,12 +54608,12 @@ Describe 'PR-A A12 -- coherence wording' {
             $rec = Invoke-A12Pim -Active '' -Eligible 'Exchange Administrator' -Licensed
             $rec.Text | Should -Match 'PIM-eligible role assignments detected on a PIM-licensed account, with no recent activations on record -- review whether the eligibilities are still needed, and retain the PIM-enabling license while elevation is still expected\.'
             $rec.Text | Should -Not -Match 'retain Entra ID P2'
-            $rec.Text | Should -Not -Match 'PIM licensing is assessed separately' -Because '110 emits no PIM_COMPLIANCE card for a PIM-licensed account'
+            $rec.Text | Should -Not -Match 'PIM licensing is assessed separately' -Because 'AAD_PREMIUM_P2 satisfies 110:81 as well, so 110 emits no PIM_COMPLIANCE card here'
         }
 
         It 'eligible-only + UNLICENSED: keeps the cannot-be-activated and may-be-stale facts' {
             $rec = Invoke-A12Pim -Active '' -Eligible 'Exchange Administrator'
-            $rec.Text | Should -Match 'PIM-eligible role assignments detected, but no PIM-licensed SKU is held, so they cannot be activated and may be stale -- review whether the eligibilities are still needed; PIM licensing is assessed separately\.'
+            $rec.Text | Should -Match 'PIM-eligible role assignments detected, but no PIM-licensed SKU is held, so they cannot be activated and may be stale -- review whether the eligibilities are still needed\. PIM licensing is assessed separately\.'
         }
 
         It 'CUBIC: the pointer sits on EXACTLY the two UNLICENSED states, retention guidance on the two LICENSED ones' {
@@ -54610,7 +54627,7 @@ Describe 'PR-A A12 -- coherence wording' {
             foreach ($r in @(
                 (Invoke-A12Pim -Active 'Global Administrator' -Eligible '' -Licensed)
                 (Invoke-A12Pim -Active '' -Eligible 'Exchange Administrator' -Licensed))) {
-                $r.Text | Should -Not -Match $ptr -Because 'a PIM-licensed account never receives 110 PIM_COMPLIANCE card'
+                $r.Text | Should -Not -Match $ptr -Because 'AAD_PREMIUM_P2 satisfies 110:81, so no PIM_COMPLIANCE card exists to point at'
                 $r.Text | Should -Match $ret -Because 'the licensed pair keeps the pre-PR retention guidance'
             }
             foreach ($r in @(
@@ -54619,6 +54636,62 @@ Describe 'PR-A A12 -- coherence wording' {
                 $r.Text | Should -Match $ptr -Because '110 DOES fire when no PIM-enabling SKU is held'
                 $r.Text | Should -Not -Match $ret -Because 'there is no license to retain on an unlicensed account'
             }
+        }
+
+        # ---------------------------------------------------------------------------------
+        # FU-A15 -- the divergent population the -Licensed switch could not express.
+        #
+        # 060's $hasPimLicense and 110:81's $hasPimEntitlement were assumed equal. They are
+        # not: 110:81 omits ENTRA_ID_GOVERNANCE_P2. That SKU has no suiteIncludes row of its
+        # own, and the only bundle carrying it (ENTRA_SUITE) also carries ENTRA_ID_GOVERNANCE
+        # and AAD_PREMIUM_P2 -- so a bundle-derived holder satisfies 110 too, and the
+        # STANDALONE holder is exactly the divergent set. UserContext.psm1:589 adds every HELD
+        # partnumber to EffectiveSkuSet directly, so that holder really does reach both tests.
+        #
+        # This is the fixture that goes RED if the pointer is re-gated on $hasPimLicense.
+        # ---------------------------------------------------------------------------------
+        It 'FU-A15: standalone Entra ID Governance P2 gets the retention WORDING and the POINTER' {
+            foreach ($rec in @(
+                (Invoke-A12Pim -Active 'Global Administrator' -Eligible '' -GovP2)
+                (Invoke-A12Pim -Active '' -Eligible 'Exchange Administrator' -GovP2))) {
+                # WORDING follows $hasPimLicense -- they DO hold a PIM-enabling SKU.
+                $rec.Text | Should -Match 'on a PIM-licensed account' -Because 'ENTRA_ID_GOVERNANCE_P2 is a real PIM-enabling SKU; 060 must not deny it'
+                $rec.Text | Should -Match 'retain the PIM-enabling license'
+                $rec.Text | Should -Not -Match 'no PIM-licensed SKU is held'
+                # POINTER follows 110:81 -- they DO still receive 110's priced card.
+                $rec.Text | Should -Match 'PIM licensing is assessed separately' -Because '110:81 omits ENTRA_ID_GOVERNANCE_P2, so 110 DOES emit PIM_COMPLIANCE for this account'
+            }
+            # Text-only change: money must sit exactly where the AAD_PREMIUM_P2 pair sits.
+            $baseline = Get-A12Money (Invoke-A12Pim -Active 'Global Administrator' -Eligible '' -Licensed)
+            foreach ($rec in @(
+                (Invoke-A12Pim -Active 'Global Administrator' -Eligible '' -GovP2)
+                (Invoke-A12Pim -Active '' -Eligible 'Exchange Administrator' -GovP2))) {
+                Assert-A12MoneyEqual $baseline (Get-A12Money $rec) 'FU-A15 standalone Governance P2'
+            }
+        }
+
+        It 'FU-A15 PREMISE: 110 really does emit PIM_COMPLIANCE for that same account' {
+            # Proves the pointer states a FACT rather than a guess, by running 110 itself on
+            # the same shape -- and pairs it with a control so the assertion cannot pass just
+            # because the fixture always produces a PIM card.
+            function script:New-A12GovP2Ctx {
+                param([switch]$UseAadP2)
+                $c = New-A12AdminCtx
+                $c.PimActiveRoles = 'Global Administrator'
+                $c.PimEligibleRoles = ''
+                if ($UseAadP2) {
+                    [void]$c.EffectiveSkuSet.Add('AAD_PREMIUM_P2')
+                } else {
+                    $c.SkuList = @($c.SkuList) + 'ENTRA_ID_GOVERNANCE_P2'
+                    [void]$c.EffectiveSkuSet.Add('ENTRA_ID_GOVERNANCE_P2')
+                }
+                return $c
+            }
+            $govP2 = @(Invoke-Scenarios -Scenarios @($script:a12s110) -Context (New-A12GovP2Ctx) -TenantContext (New-TestTenantContext))
+            @($govP2 | Where-Object { $_.Tag -eq 'PIM_COMPLIANCE' }).Count | Should -Be 1 -Because '110:81 omits ENTRA_ID_GOVERNANCE_P2, so this account IS assessed there -- exactly what 060 pointer now claims'
+            # CONTROL: a token 110 DOES recognise makes the card disappear.
+            $aadP2 = @(Invoke-Scenarios -Scenarios @($script:a12s110) -Context (New-A12GovP2Ctx -UseAadP2) -TenantContext (New-TestTenantContext))
+            @($aadP2 | Where-Object { $_.Tag -eq 'PIM_COMPLIANCE' }).Count | Should -Be 0 -Because 'AAD_PREMIUM_P2 satisfies 110:81, which is why the -Licensed pair carries no pointer'
         }
 
         It 'NO COLLAPSE: the four states render four DISTINCT sentences, and money never moves' {
