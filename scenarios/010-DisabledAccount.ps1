@@ -523,13 +523,13 @@
             # (including the ActiveUserDetail hedge). RC2: sign-in claims gate on
             # SignInDataLoaded; mailbox size renders only when a size is known.
             $daSignInNote = if ($ctx.SignInDataLoaded) {
-                if ($ctx.LastSignIn) { " Last interactive sign-in: $($ctx.LastSignIn) ($($ctx.DaysSinceSignIn) days ago)." }
+                if ($ctx.LastSignIn) { " Last interactive sign-in: $($ctx.LastSignIn) ($(Get-LoaCountPhrase -Count $ctx.DaysSinceSignIn -Singular 'day') ago)." }
                 else { " No interactive sign-in on record for this account." }
             } else { "" }
             $daWorkloadNote = if ($ctx.MissingDataSources -contains 'ActiveUserDetail') {
                 " Workload activity history could not be verified for this account (ActiveUserDetail data unavailable)."
             } elseif ($ctx.LastWorkloadActivity) {
-                " Most recently recorded M365 workload activity ($($ctx.LastWorkloadActivitySource)): $($ctx.LastWorkloadActivity), $($ctx.DaysSinceLastWorkloadActivity) days ago."
+                " Most recently recorded M365 workload activity ($($ctx.LastWorkloadActivitySource)): $($ctx.LastWorkloadActivity), $(Get-LoaCountPhrase -Count $ctx.DaysSinceLastWorkloadActivity -Singular 'day') ago."
             } else {
                 " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account."
             }

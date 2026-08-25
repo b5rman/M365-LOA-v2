@@ -190,7 +190,7 @@
                 if ($hasRecentSignIn) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'BACKGROUND_SYNC'; $rec.Category = 'Background Sync Only'
-                    $rec.Text = "User shows 0 interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $($ctx.ODSynced) file(s) in the background. The last Entra sign-in was $($ctx.DaysSinceSignIn) days ago, which contradicts the abandoned-device reading this pattern usually indicates. Review device status and whether the account is actively used -- no saving is claimed on this evidence."
+                    $rec.Text = "User shows 0 interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $($ctx.ODSynced) file(s) in the background. The last Entra sign-in was $(Get-LoaCountPhrase -Count $ctx.DaysSinceSignIn -Singular 'day') ago, which contradicts the abandoned-device reading this pattern usually indicates. Review device status and whether the account is actively used -- no saving is claimed on this evidence."
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                     return $rec
                 }
@@ -455,10 +455,10 @@
         if ($rightSize050Fired) {
             $activityDetail = @()
             if ($hasCloudPc) {
-                $cpcLastNote = if ($ctx.CpcDaysSinceSignIn) { "last Cloud PC connection $($ctx.CpcDaysSinceSignIn) days ago" } else { "Cloud PC provisioned" }
+                $cpcLastNote = if ($ctx.CpcDaysSinceSignIn) { "last Cloud PC connection $(Get-LoaCountPhrase -Count $ctx.CpcDaysSinceSignIn -Singular 'day') ago" } else { "Cloud PC provisioned" }
                 $activityDetail += $cpcLastNote
             }
-            if ($hasRecentSignIn) { $activityDetail += "last Entra sign-in $($ctx.DaysSinceSignIn) days ago" }
+            if ($hasRecentSignIn) { $activityDetail += "last Entra sign-in $(Get-LoaCountPhrase -Count $ctx.DaysSinceSignIn -Singular 'day') ago" }
             $activityStr = $activityDetail -join '; '
 
             # BF-132: $ctx.MonthlyCost is the sum of EVERY held SKU, so a held Cloud PC's own

@@ -1397,6 +1397,28 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0
     }
 
+    It 'G1: STALE_SIGNIN NI cite singularizes "1 day ago" instead of "1 days ago"' {
+        # Task A2 (day-count singularization) regression: drives $staleNiNote's
+        # DaysSinceNonInteractive interpolation to exactly 1 and asserts the rendered
+        # text reads "1 day ago", never "1 days ago".
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 200
+        $ctx.AnnualCost = 400.00
+        $ctx.HasAnyActivity = $true
+        $ctx.EmailSend = 10            # send+receive = 10 < 50
+        $ctx.TeamsTotal = 5           # < 20
+        $ctx.ODTotal = 3              # < 10
+        $ctx.SPTotal = 2              # < 10
+        $ctx.LastNonInteractiveSignIn = '2026-08-24'
+        $ctx.DaysSinceNonInteractive = 1
+        $results = Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $script:tenant
+        $stale = $results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' } | Select-Object -First 1
+        $stale | Should -Not -BeNullOrEmpty
+        $stale.Text | Should -Match '\(1 day ago\)'
+        $stale.Text | Should -Not -Match '1 days'
+    }
+
     It 'Does not fire when user is not dormant' {
         $ctx = New-BaseUserContext
         $ctx.IsDormant = $false

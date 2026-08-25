@@ -22,7 +22,7 @@
         $odSizeDisplay = if ($hasOrphanedOD) { if ([decimal]$odStorageMB -ge 1024) { "$([math]::Round([decimal]$odStorageMB / 1024, 1)) GB" } else { "$([int]$odStorageMB) MB" } } else { "" }
         $odFilesSuffix = if ($hasOrphanedOD -and $ctx.ODFileCount -gt 0) { " ($($ctx.ODFileCount) files)" } else { "" }
         $udSignInAnchor = if ($ctx.SignInDataLoaded) {
-            if ($ctx.LastSignIn) { " Last interactive sign-in: $($ctx.LastSignIn) ($($ctx.DaysSinceSignIn) days ago) -- staleness context only; the retention clocks above run from the license-removal date, which this audit does not capture." } else { " No interactive sign-in on record for this account." }
+            if ($ctx.LastSignIn) { " Last interactive sign-in: $($ctx.LastSignIn) ($(Get-LoaCountPhrase -Count $ctx.DaysSinceSignIn -Singular 'day') ago) -- staleness context only; the retention clocks above run from the license-removal date, which this audit does not capture." } else { " No interactive sign-in on record for this account." }
         } else { "" }
 
         # Deep-review Task 8 (DR-030), migrated onto the shared Get-HoldDisclosure helper

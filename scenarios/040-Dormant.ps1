@@ -190,7 +190,7 @@
         # (The STALE_SIGNIN branch keeps its own longer "background token refreshes" wording
         # in $staleNiNote below; the two serve different cards and are not merged.)
         $staleNiCite = if ($ctx.LastNonInteractiveSignIn -and $ctx.LastNonInteractiveSignIn -ne '') {
-            " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago)."
+            " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($(Get-LoaCountPhrase -Count $ctx.DaysSinceNonInteractive -Singular 'day') ago)."
         } else { "" }
 
         # PR S3 (assessment-text plan, Task 3): $ctx.NiEvidence CLOSES with its own reading
@@ -313,7 +313,7 @@
                 # non-interactive trail so the card is self-explanatory (the truly-dormant
                 # branch below already cites it; this branch did not).
                 $staleNiNote = if ($ctx.LastNonInteractiveSignIn -and $ctx.LastNonInteractiveSignIn -ne '') {
-                    " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago) -- background token refreshes keep this account working."
+                    " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($(Get-LoaCountPhrase -Count $ctx.DaysSinceNonInteractive -Singular 'day') ago) -- background token refreshes keep this account working."
                 } else { "" }
                 # BF-043: an $automationOverrideNote used to be built here, for the case where
                 # the NI log read as automation but the account also showed a human Teams signal.
@@ -336,7 +336,7 @@
         } else {
             # Truly dormant -- build base rec but defer adding until we know if a sub-tag fires
             $niNote = if ($ctx.LastNonInteractiveSignIn -and $ctx.LastNonInteractiveSignIn -ne '') {
-                " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago)."
+                " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($(Get-LoaCountPhrase -Count $ctx.DaysSinceNonInteractive -Singular 'day') ago)."
             } else { "" }
             # Sign-in LOG retention is short (Entra Free 7 days, P1/P2 30 days; the 90-day
             # figure applies to risky sign-ins, not sign-in logs). The last-sign-in date here
@@ -382,7 +382,7 @@
             $workloadHistoryNote = if ($ctx.MissingDataSources -contains 'ActiveUserDetail') {
                 " Workload activity history could not be verified for this account (ActiveUserDetail data unavailable)."
             } elseif ($ctx.LastWorkloadActivity) {
-                " Most recently recorded M365 workload activity ($($ctx.LastWorkloadActivitySource)): $($ctx.LastWorkloadActivity), $($ctx.DaysSinceLastWorkloadActivity) days ago."
+                " Most recently recorded M365 workload activity ($($ctx.LastWorkloadActivitySource)): $($ctx.LastWorkloadActivity), $(Get-LoaCountPhrase -Count $ctx.DaysSinceLastWorkloadActivity -Singular 'day') ago."
             } else {
                 " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account."
             }
@@ -475,7 +475,7 @@
             # The renderer's cleanBody turns " -- " into ", ", so this reads
             # as one bullet: "No interactive sign-in for N days, last non-interactive sign-in:
             # <date> (M days ago)." Text-only -- Savings/Tier/Confidence unchanged.
-            $niCiteClause040 = " -- last non-interactive sign-in: $lastNI ($daysNI day$(if ([int]$daysNI -ne 1) {'s'}) ago)"
+            $niCiteClause040 = " -- last non-interactive sign-in: $lastNI ($(Get-LoaCountPhrase -Count $daysNI -Singular 'day') ago)"
 
             $rec2 = [Recommendation]::new()
             $rec2.Tag       = 'AUTOMATION_ACCOUNT'
@@ -535,7 +535,7 @@
             # SAME N days) -- the blanket "(interactive or non-interactive)" claim overstated
             # the evidence. Mirror the base DORMANT branch's $niNote pattern with the real figure.
             $adminNiNote = if ($ctx.LastNonInteractiveSignIn -and $ctx.LastNonInteractiveSignIn -ne '') {
-                " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago)."
+                " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($(Get-LoaCountPhrase -Count $ctx.DaysSinceNonInteractive -Singular 'day') ago)."
             } else { " No non-interactive sign-in record found." }
             # Repo convention: never render a false EUR 0,00 -- an admin whose SKUs are
             # all free (AnnualCost 0) has no "unused license spend" to name, so that

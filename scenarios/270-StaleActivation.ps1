@@ -70,7 +70,7 @@
         if ($ctx.TeamsTotal -gt 0) { $saParts += "$($ctx.TeamsTotal) Teams actions" }
         if ($ctx.ODTotal -gt 0)    { $saParts += "$($ctx.ODTotal) OneDrive actions" }
         if ($ctx.SPTotal -gt 0)    { $saParts += "$($ctx.SPTotal) SharePoint actions" }
-        if ($ctx.SignInDataLoaded -and $ctx.LastSignIn) { $saParts += "last interactive sign-in $($ctx.DaysSinceSignIn) days ago" }
+        if ($ctx.SignInDataLoaded -and $ctx.LastSignIn) { $saParts += "last interactive sign-in $(Get-LoaCountPhrase -Count $ctx.DaysSinceSignIn -Singular 'day') ago" }
         # Hoisted above the contrast note, which needs it (Fable round-4 PR 2 review): the
         # "points to stale device activations" inference needs the measured zero-usage half --
         # on an unread run, active-elsewhere only rules out "user left" and must not restate
