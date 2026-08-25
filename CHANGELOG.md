@@ -20,9 +20,15 @@ Pester test count the change was gated on. The current release is summarised in
 - Two in-code justifications were wrong and are corrected, including one claiming this licence can
   only reach an account through a bundle. It can be held on its own, which is the whole population
   the disagreement affects.
+- A second half of the same mistake is fixed with it. The compliance check skips room, equipment and
+  phone-resource accounts entirely, and skips disabled accounts that still hold a licence -- so for
+  an admin-flagged account of any of those kinds the pointer promised an assessment that never
+  appears. The pointer now follows every condition the compliance check applies, not just its
+  licence test, and a drift guard fails the test run if that check gains a condition the admin
+  review does not account for.
 - No figure changes: savings, tier, confidence and compliance cost are identical across all seven
   PIM states.
-- **Test coverage**: 5,402 -> 5,404 Pester tests.
+- **Test coverage**: 5,402 -> 5,414 Pester tests.
 
 ### v0.9.160 -- Assessment text: grammar, honest evidence, and cards that agree with each other
 

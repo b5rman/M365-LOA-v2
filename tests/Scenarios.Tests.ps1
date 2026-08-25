@@ -55182,3 +55182,230 @@ Describe 'PR-A final wave -- residual unit nouns and the rendered comma splice' 
         }
     }
 }
+
+# =========================================================================================
+# CUBIC round 2 (PR #202) -- 060's "PIM licensing is assessed separately" pointer must
+# mirror 110's FULL emission condition, not only its entitlement test.
+#
+# PR #202 added $hasPimEntitlement110 as a verbatim mirror of 110:81. That is the right
+# token set, but it answers only HALF the question. 110 returns before its PIM block on
+# four separate account-exclusion gates (110:61/62/65/70), and on any of them the card the
+# pointer promises never renders -- while the entitlement mirror still reads "no
+# entitlement" and happily emits the pointer. An admin-flagged room or phone resource
+# carrying PIM roles was pointed at an assessment that does not exist.
+#
+# This is the SECOND time a partial mirror of 110 shipped, so the behavioural tests are
+# paired with a drift guard over 110's own early returns: if 110 gains or changes one,
+# these go red and force a decision about 060's mirror rather than silently diverging.
+#
+# Money never moves here -- 060's PIM recs are Savings 0 and stay so; the harness proves it.
+# =========================================================================================
+Describe 'PIM pointer round 2 -- 060 mirrors 110 full emission condition' {
+    BeforeAll {
+        $script:pgS060 = $script:allScenarios | Where-Object { $_.Tag -eq 'ADMIN_REVIEW' }
+        $script:pgS110 = $script:allScenarios | Where-Object { $_.Tag -eq 'COMPLIANCE_GAP' }
+        $script:pgS010 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+
+        # Sources read HERE, never inside an It: this file's documented trap is that
+        # $PSScriptRoot may not resolve in an It, and a scan that read nothing PASSES while
+        # proving nothing. Every scanning test asserts non-vacuity on its own source first.
+        $script:pgSrc110 = Get-Content -Raw -LiteralPath "$PSScriptRoot\..\scenarios\110-ComplianceGaps.ps1"
+        $script:pgSrc060 = Get-Content -Raw -LiteralPath "$PSScriptRoot\..\scenarios\060-AdminReview.ps1"
+        $script:pgSrc028 = Get-Content -Raw -LiteralPath "$PSScriptRoot\..\scenarios\028-DeviceAccount.ps1"
+        $script:pgScenarioFiles = @(Get-ChildItem -LiteralPath "$PSScriptRoot\..\scenarios" -Filter '*.ps1')
+
+        $script:pgPointer = 'PIM licensing is assessed separately'
+
+        # NO PIM-enabling SKU anywhere in these fixtures, on purpose: every one of them sits
+        # in the state where 110's OWN entitlement test says "no entitlement", so the only
+        # thing left that can decide the pointer is whether 110 reaches its PIM block at all.
+        # SPE_E3 (New-BaseUserContext's default) is the app-bearing SKU that makes 060 fire;
+        # it is absent from $adminSafeSkus and grants no PIM entitlement.
+        function script:New-PgCtx {
+            param([switch]$Room, [switch]$Phone, [switch]$Disabled, [switch]$NotAdmin)
+            $c = New-BaseUserContext
+            $c.IsAdmin = -not $NotAdmin
+            $c.AdminRolesDisplay = 'Global Administrator'
+            $c.PimActiveRoles = 'Global Administrator'
+            $c.PimEligibleRoles = ''
+            if ($Room) { $c.IsRoomOrEquipment = $true }
+            if ($Phone) { $c.IsPhoneResource = $true }
+            if ($Disabled) { $c.IsAccountEnabled = $false }
+            return $c
+        }
+        function script:Invoke-Pg060 {
+            param($Ctx)
+            return @(@(Invoke-Scenarios -Scenarios @($script:pgS060) -Context $Ctx -TenantContext (New-TestTenantContext)) |
+                Where-Object { $_.Tag -eq 'ADMIN_REVIEW' })[0]
+        }
+        function script:Get-Pg110PimCount {
+            param($Ctx)
+            return @(@(Invoke-Scenarios -Scenarios @($script:pgS110) -Context $Ctx -TenantContext (New-TestTenantContext)) |
+                Where-Object { $_.Tag -eq 'PIM_COMPLIANCE' }).Count
+        }
+        # Local money harness -- deliberately NOT reusing the A12 Describe's script-scoped
+        # helper, which is invisible when this Describe runs alone under -FullNameFilter
+        # (exactly how the mutation harness exercises it). Case-SENSITIVE on the string
+        # fields for the same reason A12's is: Should -Be is case-insensitive on strings, so
+        # a Confidence flipped to 'review' would sail through a guard meant to prove
+        # nothing moved.
+        function script:Get-PgMoney {
+            param($Rec)
+            return @{
+                Savings = $Rec.Savings; Tier = $Rec.Tier; Confidence = $Rec.Confidence
+                ComplianceCost = $Rec.ComplianceCost; Category = $Rec.Category; Tag = $Rec.Tag
+            }
+        }
+        function script:Assert-PgMoneyEqual {
+            param($A, $B, [string]$Because)
+            foreach ($k in @('Savings', 'Tier', 'Confidence', 'ComplianceCost', 'Category', 'Tag')) {
+                if ($A[$k] -is [string] -or $B[$k] -is [string]) {
+                    ([string]$B[$k] -cne [string]$A[$k]) | Should -BeFalse -Because "$Because : $k must not move (case-sensitive; got '$($B[$k])' vs '$($A[$k])')"
+                } else {
+                    $B[$k] | Should -Be $A[$k] -Because "$Because : $k must not move"
+                }
+            }
+        }
+    }
+
+    Context 'Behaviour -- the pointer follows whether 110 actually emits' {
+        It 'CONTROL: a plain enabled admin gets the pointer, and 110 really does emit the card' {
+            $ctx = New-PgCtx
+            $rec = Invoke-Pg060 $ctx
+            $rec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the whole Describe is meaningless if 060 never fires'
+            $rec.Text | Should -Match $script:pgPointer
+            # States a FACT rather than a guess: 110 itself is run on the same shape.
+            Get-Pg110PimCount (New-PgCtx) | Should -Be 1 -Because 'the control is what the three excluded states are measured against'
+        }
+
+        It 'ROOM/EQUIPMENT: 110 returns at :61, so the pointer must not promise that card' {
+            $rec = Invoke-Pg060 (New-PgCtx -Room)
+            $rec | Should -Not -BeNullOrEmpty -Because 'the CARD still fires -- only the pointer sentence is withheld'
+            $rec.Text | Should -Match 'PIM activations detected' -Because 'the PIM finding itself is unaffected; this is a pointer fix, not a suppression'
+            $rec.Text | Should -Not -Match $script:pgPointer
+            Get-Pg110PimCount (New-PgCtx -Room) | Should -Be 0 -Because '110:61 returns before the PIM block, so there is no separate assessment to point at'
+        }
+
+        It 'PHONE RESOURCE: same story at 110:62' {
+            $rec = Invoke-Pg060 (New-PgCtx -Phone)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'PIM activations detected'
+            $rec.Text | Should -Not -Match $script:pgPointer
+            Get-Pg110PimCount (New-PgCtx -Phone) | Should -Be 0 -Because '110:62 returns before the PIM block'
+        }
+
+        It 'DISABLED + LICENSED: same story at 110:65' {
+            $rec = Invoke-Pg060 (New-PgCtx -Disabled)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'PIM activations detected'
+            $rec.Text | Should -Not -Match $script:pgPointer
+            Get-Pg110PimCount (New-PgCtx -Disabled) | Should -Be 0 -Because '110:65 returns before the PIM block for a disabled LICENSED account'
+        }
+
+        It 'THE BUG: all three excluded states still read "no entitlement", so the old mirror would have pointed' {
+            # This is what makes the three tests above non-vacuous. The pre-fix predicate was
+            # `if ($hasPimEntitlement110) { '' } else { <pointer> }` -- so ANY account whose
+            # EffectiveSkuSet carries none of 110:81's three tokens got the pointer, which is
+            # precisely the state every fixture here is in.
+            foreach ($ctx in @((New-PgCtx -Room), (New-PgCtx -Phone), (New-PgCtx -Disabled))) {
+                foreach ($tok in @('AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE', 'ENTRA_SUITE')) {
+                    $ctx.EffectiveSkuSet.Contains($tok) | Should -BeFalse -Because "the entitlement half must still say 'no $tok' -- otherwise these fixtures prove nothing about the account-exclusion half"
+                }
+            }
+        }
+
+        It 'REACHABILITY: a disabled account really does get past 060 own guards (SHARED_MAILBOX_HOLD alone)' {
+            # 110:65's `-and $ctx.IsLicensed` half is covered by 060:16, but the ENABLED half
+            # is a live residual, and this is the shape that proves it. For a disabled,
+            # licensed shared mailbox on litigation hold, 010 emits SHARED_MAILBOX_HOLD and
+            # RETURNS -- and Test-DisabledForRemoval deliberately EXCLUDES that tag, so 060's
+            # own disabled-account guard does not fire.
+            (Test-DisabledForRemoval @{ 'SHARED_MAILBOX_HOLD' = @() }) | Should -BeFalse -Because 'the helper docstring excludes it on purpose -- the licence is retained there'
+
+            $ctx = New-PgCtx -Disabled
+            $ctx.IsSharedMailbox = $true
+            $ctx.IsLitigationHold = $true
+            $ctx.MailboxType = 'SharedMailbox'
+            $chain = @(Invoke-Scenarios -Scenarios @($script:pgS010, $script:pgS060) -Context $ctx -TenantContext (New-TestTenantContext))
+            @($chain | Where-Object { $_.Tag -eq 'SHARED_MAILBOX_HOLD' }).Count | Should -Be 1 -Because 'non-vacuity: 010 must really take the hold branch'
+            @($chain | Where-Object { $_.Tag -in @('DISABLED_ACCOUNT', 'DISABLED_ACCOUNT_REVIEW', 'DISABLED_SHARED_MAILBOX', 'INACTIVE_HOLD') }).Count |
+                Should -Be 0 -Because 'the hold branch returns, so none of Test-DisabledForRemoval tags is present'
+            $ar = @($chain | Where-Object { $_.Tag -eq 'ADMIN_REVIEW' })[0]
+            $ar | Should -Not -BeNullOrEmpty -Because 'this is the point: 060 DOES fire on a disabled account here'
+            $ar.Text | Should -Not -Match $script:pgPointer -Because '110:65 silences PIM_COMPLIANCE for exactly this account'
+        }
+
+        It 'DEVICE_ACCOUNT (110:70) is unreachable from 060, which is why it is deliberately NOT mirrored' {
+            # Restating an unfalsifiable term is this repo's own banned form, so the omission
+            # is justified by the two guards that make it impossible -- pinned here so the
+            # reasoning cannot rot silently.
+            $script:pgSrc028 | Should -Not -BeNullOrEmpty -Because 'non-vacuity: a mistyped path must not read as clean'
+            $script:pgSrc028 | Should -Match 'if \(\$ctx\.IsAdmin\) \{ return \$null \}' -Because '028:24 is what makes the DEVICE_ACCOUNT population non-admin'
+            $script:pgSrc060 | Should -Match 'if \(-not \$ctx\.IsAdmin\) \{ return \$null \}' -Because '060:15 is what makes 060 population admin-only'
+            # ...and 028 must still be the ONLY emitter of that tag anywhere in scenarios/.
+            $emitters = @($script:pgScenarioFiles | Where-Object {
+                (Get-Content -Raw -LiteralPath $_.FullName) -match "Tag\s*=\s*'DEVICE_ACCOUNT'"
+            } | ForEach-Object { $_.Name })
+            $emitters.Count | Should -BeGreaterThan 0 -Because 'non-vacuity: the scan must find the emitter it is about to name'
+            ($emitters -join ',') | Should -BeExactly '028-DeviceAccount.ps1' -Because 'a second emitter without the IsAdmin guard would reopen 110:70 for 060'
+            # Behavioural half of the same claim: the two populations are disjoint.
+            Invoke-Pg060 (New-PgCtx -NotAdmin) | Should -BeNullOrEmpty -Because '060 assesses admins only, so it never shares an account with 028'
+        }
+
+        It 'MONEY: nothing moves across any state the pointer gate distinguishes' {
+            $recs = @(
+                (Invoke-Pg060 (New-PgCtx))
+                (Invoke-Pg060 (New-PgCtx -Room))
+                (Invoke-Pg060 (New-PgCtx -Phone))
+                (Invoke-Pg060 (New-PgCtx -Disabled))
+            )
+            $baseline = Get-PgMoney $recs[0]
+            foreach ($r in $recs) {
+                $r.Savings | Should -Be 0 -Because '060 PIM recs book nothing and must keep booking nothing'
+                Assert-PgMoneyEqual $baseline (Get-PgMoney $r) 'PIM pointer round 2'
+            }
+            # Two DISTINCT renderings prove the gate really fired rather than being inert.
+            @($recs | ForEach-Object { $_.Text } | Sort-Object -Unique).Count | Should -Be 2 -Because 'pointer present in the control, absent in the three excluded states'
+        }
+    }
+
+    # -------------------------------------------------------------------------------------
+    # DRIFT GUARD. 060 states 110's behaviour; it must never state a version of it that has
+    # moved on. This scans 110 for every early return that precedes its PIM emission gate and
+    # pins the SET, so a new or edited gate fails here instead of silently invalidating 060's
+    # mirror. Mutation-verified: adding a synthetic early return to 110 turns it red.
+    # -------------------------------------------------------------------------------------
+    Context 'DRIFT GUARD -- 110 early returns ahead of its PIM block' {
+        It 'the pre-PIM early-return set in 110 is exactly the four 060 accounts for' {
+            $script:pgSrc110 | Should -Not -BeNullOrEmpty -Because 'non-vacuity: a mistyped path must not read as clean'
+            $lines = $script:pgSrc110 -split "`r?`n"
+            $gateIdx = -1
+            for ($i = 0; $i -lt $lines.Count; $i++) {
+                if ($lines[$i] -match '\$ctx\.PimEligibleRoles\s+-or\s+\$ctx\.PimActiveRoles') { $gateIdx = $i; break }
+            }
+            $gateIdx | Should -BeGreaterThan 0 -Because 'non-vacuity: 110 PIM emission gate must be locatable, or this guard scans nothing'
+            $pre = $lines[0..($gateIdx - 1)]
+            $conds = @($pre |
+                Where-Object { $_ -match '^\s*if\s*\(.+\)\s*\{\s*return\s+\$null\s*\}\s*$' } |
+                ForEach-Object { ($_ -replace '^\s*if\s*\(', '' -replace '\)\s*\{\s*return\s+\$null\s*\}\s*$', '').Trim() })
+            ($conds -join ' | ') | Should -BeExactly '$ctx.IsRoomOrEquipment | $ctx.IsPhoneResource | -not $ctx.IsAccountEnabled -and $ctx.IsLicensed | $priorResults.ContainsKey(''DEVICE_ACCOUNT'')' `
+                -Because 'a new or edited account-exclusion gate in 110 silently invalidates 060 mirror -- decide what 060 should do about it'
+            # Separate belt: the condition scan only sees ONE-LINE early returns, so a
+            # multi-line one would slip past it. Counting the raw exits closes that.
+            ([regex]::Matches(($pre -join "`n"), 'return\s+\$null')).Count |
+                Should -Be 4 -Because 'a multi-line early return would evade the condition scan above'
+        }
+
+        It '060 mirrors the two LIVE gates and still carries the guards that exclude the other two' {
+            $script:pgSrc060 | Should -Not -BeNullOrEmpty -Because 'non-vacuity: a mistyped path must not read as clean'
+            $script:pgSrc060 | Should -Match '\$assessedBy110\s*=' -Because 'the account-exclusion half of the mirror must exist as its own predicate'
+            $script:pgSrc060 | Should -Match '-not \$ctx\.IsRoomOrEquipment' -Because 'mirrors 110:61'
+            $script:pgSrc060 | Should -Match '-not \$ctx\.IsPhoneResource' -Because 'mirrors 110:62'
+            $script:pgSrc060 | Should -Match '\$assessedBy110[\s\S]{0,200}\$ctx\.IsAccountEnabled' -Because 'mirrors the live half of 110:65'
+            $script:pgSrc060 | Should -Match 'if \(-not \$ctx\.IsLicensed\) \{ return \$null \}' -Because '060:16 is what makes 110:65 IsLicensed half redundant here'
+            # The pointer must read BOTH halves -- entitlement AND reachability.
+            $script:pgSrc060 | Should -Match '\$pimPointer\s*=\s*if \(-not \$hasPimEntitlement110 -and \$assessedBy110\)' `
+                -Because 'gating on either half alone is the defect this Describe exists to prevent'
+        }
+    }
+}

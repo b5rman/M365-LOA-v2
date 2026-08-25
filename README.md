@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,404 tests
+tests/                                   # 29 Pester test files, 5,414 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -460,9 +460,15 @@ Current: **v0.9.161** -- latest change below; the full history (167 entries) is 
 - Two in-code justifications were wrong and are corrected, including one claiming this licence can
   only reach an account through a bundle. It can be held on its own, which is the whole population
   the disagreement affects.
+- A second half of the same mistake is fixed with it. The compliance check skips room, equipment and
+  phone-resource accounts entirely, and skips disabled accounts that still hold a licence -- so for
+  an admin-flagged account of any of those kinds the pointer promised an assessment that never
+  appears. The pointer now follows every condition the compliance check applies, not just its
+  licence test, and a drift guard fails the test run if that check gains a condition the admin
+  review does not account for.
 - No figure changes: savings, tier, confidence and compliance cost are identical across all seven
   PIM states.
-- **Test coverage**: 5,402 -> 5,404 Pester tests.
+- **Test coverage**: 5,402 -> 5,414 Pester tests.
 
 ## License
 

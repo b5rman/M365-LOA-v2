@@ -69,8 +69,8 @@
         # predicates answer two different questions and only one of them is about this file:
         #   $hasPimLicense        -- does this account HOLD a PIM-enabling SKU?  Drives the
         #                            WORDING ("retain ..." vs "no PIM-licensed SKU is held").
-        #   $hasPimEntitlement110 -- will 110-ComplianceGaps actually EMIT a PIM_COMPLIANCE
-        #                            card for this account?  Drives the POINTER below.
+        #   $hasPimEntitlement110 -- does this account satisfy 110's OWN entitlement test?
+        #                            One HALF of the pointer gate below (see $assessedBy110).
         # This mirrors 110:81's own token set VERBATIM, which omits ENTRA_ID_GOVERNANCE_P2.
         # The sets diverge on exactly one population: a holder of STANDALONE
         # ENTRA_ID_GOVERNANCE_P2. That SKU has no suiteIncludes row of its own, and the only
@@ -84,10 +84,30 @@
         $hasPimEntitlement110 = ($ctx.EffectiveSkuSet.Contains("AAD_PREMIUM_P2") -or
                                  $ctx.EffectiveSkuSet.Contains("ENTRA_ID_GOVERNANCE") -or
                                  $ctx.EffectiveSkuSet.Contains("ENTRA_SUITE"))
-        # 110:88 gates PIM_COMPLIANCE on `-not $hasPimEntitlement` AND the presence of PIM
-        # roles. Every branch below has already established the roles, so the entitlement
-        # test alone decides whether that card exists for the reader to find.
-        $pimPointer = if ($hasPimEntitlement110) { '' } else { ' PIM licensing is assessed separately.' }
+        # CUBIC round 2: the entitlement test alone does NOT decide whether that card exists.
+        # 110 reaches its PIM block (110:88) only past FOUR early returns, every one of which
+        # can silence PIM_COMPLIANCE while the entitlement test still says "no entitlement":
+        #   110:61  $ctx.IsRoomOrEquipment
+        #   110:62  $ctx.IsPhoneResource
+        #   110:65  -not $ctx.IsAccountEnabled -and $ctx.IsLicensed
+        #   110:70  $priorResults.ContainsKey('DEVICE_ACCOUNT')
+        # Two of the four are already PROVABLY excluded by this file's own guards and are
+        # deliberately NOT restated -- an unfalsifiable term is this repo's own banned form:
+        #   - 110:65's `-and $ctx.IsLicensed` half is guaranteed by 060:16 above, so only the
+        #     enabled half is a live residual here.
+        #   - DEVICE_ACCOUNT's SOLE emitter (028-DeviceAccount.ps1:24) returns on $ctx.IsAdmin,
+        #     which 060:15 REQUIRES, so that key can never be present when this file runs.
+        # The enabled residual is genuinely live, not theoretical: for a disabled, licensed
+        # shared mailbox on litigation hold, 010 emits SHARED_MAILBOX_HOLD and returns
+        # (010:91-100, 010:249), and Test-DisabledForRemoval deliberately EXCLUDES that tag --
+        # so a disabled account really does reach this line. Room and phone resources have no
+        # guard here at all beyond the $adminSafeSkus filter, which an app-bearing SKU passes.
+        # 110:88 also requires PIM roles; every branch below has already established those.
+        # tests/Scenarios.Tests.ps1 carries the lockstep drift guard over 110's early returns.
+        $assessedBy110 = (-not $ctx.IsRoomOrEquipment -and
+                          -not $ctx.IsPhoneResource -and
+                          $ctx.IsAccountEnabled)
+        $pimPointer = if (-not $hasPimEntitlement110 -and $assessedBy110) { ' PIM licensing is assessed separately.' } else { '' }
         # C1 (PR-A coherence): these four sentences used to close on the LICENSING
         # question ("retain Entra ID P2", "verify the licensing") -- which for an account
         # 110 assesses is exactly the question 110 performs and prices under PIM_COMPLIANCE.
@@ -98,7 +118,7 @@
         # unlicensed is what makes an eligibility unusable (and therefore likely stale).
         # Collapsing them into one sentence would delete both distinctions.
         #
-        # The pointer is appended ONCE, below, gated on $hasPimEntitlement110 -- never woven
+        # The pointer is appended ONCE, below, gated on $pimPointer's predicate -- never woven
         # into the branch sentences. A branch-by-branch pointer is what produced the earlier
         # error in both directions: first claiming a separate assessment on the two LICENSED
         # branches where AAD_PREMIUM_P2/Governance/Suite holders never receive one, then
