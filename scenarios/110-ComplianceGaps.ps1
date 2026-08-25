@@ -40,11 +40,20 @@
             # the rest, so no name is ever dropped silently. A SINGLE name longer than the
             # budget still renders whole (policy names are identifiers; truncating one
             # corrupts it -- the same property Format-PolicyNameList has always had).
+            # PR-A (D1): each shown name is wrapped in literal double quotes -- Microsoft-
+            # managed preset names carry their own embedded colon ("Microsoft-managed:
+            # Multifactor authentication...") which, unquoted, reads as a second clause of
+            # the sentence rather than an identifier. Quotes are non-whitespace characters
+            # attached directly to the name's own first/last word, so they add ZERO tokens
+            # to the budget below; the closing quote sits before the sentence's own
+            # separator (the terminal period, or the " and N more" overflow clause), never
+            # inside it.
             $maxNames = [Math]::Min(3, $Names.Count)
             for ($take = $maxNames; $take -ge 1; $take--) {
                 $shown = $Names[0..($take - 1)]
+                $quotedShown = $shown | ForEach-Object { "`"$_`"" }
                 $rest = $Names.Count - $take
-                $sentence = if ($rest -eq 0) { " ${Lead}: $($shown -join ', ')." } else { " ${Lead}: $($shown -join ', ') and $rest more." }
+                $sentence = if ($rest -eq 0) { " ${Lead}: $($quotedShown -join ', ')." } else { " ${Lead}: $($quotedShown -join ', ') and $rest more." }
                 $tokens = @($sentence -split '\s+' | Where-Object { $_ }).Count
                 if ($tokens -le 38 -or $take -eq 1) { return $sentence }
             }

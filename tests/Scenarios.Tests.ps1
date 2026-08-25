@@ -24698,6 +24698,23 @@ Describe 'Batch 3 -- 110-ComplianceGaps policy/role names (Item 1)' {
         $rec.Text | Should -Match 'policy types: Safe Links'
         $rec.Text | Should -Not -Match 'Built-in Protection'
     }
+
+    It 'PR-A (A6 addendum): Format-PolicyNameList -AsColonList caps at 3 names plus an ellipsis at 4+ roles' {
+        # The colon form (used by the three PIM call sites) shares Format-PolicyNameList's
+        # 3-name cap with the parenthesized CA/MDO form (see the "CA_COMPLIANCE truncates to
+        # first 3 names plus ellipsis at 4+ policies" test above) -- but until now nothing
+        # exercised the cap on the -AsColonList branch itself: every pre-existing PIM fixture
+        # in this Describe tops out at 2 roles. The A6 controller addendum noted the cap is
+        # correct by inspection with no automated test; this closes that gap.
+        $ctx = New-BaseUserContext
+        $ctx.PimEligibleRoles = 'Role A; Role B; Role C; Role D; Role E'
+        $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
+        $rec = $results | Where-Object { $_.Tag -eq 'PIM_COMPLIANCE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match ([regex]::Escape('eligible for 5 roles: Role A, Role B, Role C, ...'))
+        $rec.Text | Should -Not -Match 'Role D' -Because 'the 4th name must be withheld, not just visually truncated'
+        $rec.Text | Should -Not -Match 'Role E' -Because 'the 5th name must be withheld too'
+    }
 }
 
 Describe 'Batch 3 -- 010 anchors + 040 base workload note (Items 2+4)' {
