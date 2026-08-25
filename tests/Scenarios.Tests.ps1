@@ -22982,7 +22982,7 @@ Describe 'Scenario evaluation -- 026-NonHumanAddon (interactive add-ons on non-h
         $rec.Text | Should -Not -Match "mailbox's own license must be retained"
         $copilotName = Resolve-SkuFriendlyName 'Microsoft_365_Copilot'
         $expectedAnnual = [math]::Round((Get-SkuMonthlyPrice 'Microsoft_365_Copilot') * 12, 2)
-        $rec.Text | Should -Be "Shared mailbox is holding user-interactive add-on license(s) -- $copilotName -- that require an interactive sign-in to use. A shared, room, or equipment account cannot launch Copilot, Visio, or Project, so these add-ons may be candidates for removal. Annual add-on cost: $([char]0x20AC)$($expectedAnnual.ToString('N2'))"
+        $rec.Text | Should -Be "Shared mailbox is holding user-interactive add-on license(s) -- $copilotName -- that require an interactive sign-in to use. A shared, room, or equipment account cannot launch Copilot, Visio, or Project, so these add-ons may be candidates for removal. Annual add-on cost: $([char]0x20AC)$($expectedAnnual.ToString('N2'))."
     }
 
     It 'D3 (PR-5 task C1) chain: real 020 + 026 together -- a hold-bound shared mailbox with Copilot gets BOTH the 020 hold rec and the 026 add-on reclaim' {

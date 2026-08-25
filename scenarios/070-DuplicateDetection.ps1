@@ -172,17 +172,22 @@
         $disabledCaution = ''
         if ($disabledPlanEvidence.Count -gt 0) {
             $planNames = ($disabledPlanEvidence | Sort-Object | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ', '
-            $disabledCaution = ". Note: $planNames already show as disabled for this user -- the expected pattern when two suites grant the same service. Before removing, verify which suite actually provides the mailbox/Teams service and re-enable the retained suite's service plan(s) if needed."
+            $dupVerb = if ($disabledPlanEvidence.Count -eq 1) { 'shows' } else { 'show' }
+            $disabledCaution = ". Note: $planNames already $dupVerb as disabled for this user -- the expected pattern when two suites grant the same service. Before removing, verify which suite actually provides the mailbox/Teams service and re-enable the retained suite's service plan(s) if needed."
         }
+        # $disabledCaution already ends in its own period when present ("...if needed.");
+        # only the empty (no-evidence) path is missing a terminator, so append one ONLY
+        # then -- otherwise the two periods concatenate into "..".
+        $dupTerminator = if ($disabledCaution) { '' } else { '.' }
 
         $rec = [Recommendation]::new()
         if ($ctx.HasUnknownSku) {
             $rec.Tag  = 'DUPLICATE_REVIEW'
-            $rec.Text = "Likely redundant with suite: $($duplicateHits -join '; '). User also has unmapped SKU(s) -- review coverage manually before removing. Annual overlap cost: $([char]0x20AC)$($dupAnnualWaste.ToString('N2'))$disabledCaution"
+            $rec.Text = "Likely redundant with suite: $($duplicateHits -join '; '). User also has unmapped SKU(s) -- review coverage manually before removing. Annual overlap cost: $([char]0x20AC)$($dupAnnualWaste.ToString('N2'))$disabledCaution$dupTerminator"
             $rec.Confidence = 'Review'
         } else {
             $rec.Tag  = 'DUPLICATE'
-            $rec.Text = "Redundant with suite: $($duplicateHits -join '; '). The redundant SKU(s) may be candidates for removal. Annual overlap cost: $([char]0x20AC)$($dupAnnualWaste.ToString('N2'))$disabledCaution"
+            $rec.Text = "Redundant with suite: $($duplicateHits -join '; '). The redundant SKU(s) may be candidates for removal. Annual overlap cost: $([char]0x20AC)$($dupAnnualWaste.ToString('N2'))$disabledCaution$dupTerminator"
             # A vacuous-coverage hit (above) hedges with "likely redundant" rather than a
             # verified "fully covered" claim -- Confidence must match that hedge rather than
             # stay High. A genuinely fully-covered-only rec is unaffected.
