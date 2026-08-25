@@ -236,7 +236,13 @@
             $tpReclaimNote = ""
             if ($tpPickedSku) {
                 $tpMonthly = Get-SkuMonthlyPrice $tpPickedSku
-                $tpReclaimLead = " With no calling route in evidence, this seat may be a candidate for reclaim -- or for a calling route if telephony is planned."
+                # The Telstra exclusion rides on the LEAD, not on the priced arm, because what
+                # it qualifies is the reclaim SUGGESTION -- and both arms below make that
+                # suggestion. The unpriced arm quotes no figure but still says "may be a
+                # candidate for reclaim", so a Telstra-served tenant is misled there in exactly
+                # the same way, minus a number. The hedged arms above are untouched: they
+                # suggest nothing and their text is byte-pinned to master.
+                $tpReclaimLead = " With no calling route in evidence, this seat may be a candidate for reclaim -- or for a calling route if telephony is planned. Note: Microsoft's PSTN call log does not include Telstra calling plans."
                 if ($tpMonthly -gt 0) {
                     $tpSavings = [math]::Round($tpMonthly * 12, 2)
                     # TELSTRA EXCLUSION -- money-bearing on this arm only. Microsoft's own
@@ -254,7 +260,7 @@
                     # Money sentence LAST: extractAmount runs on the RAW string and lifts a euro
                     # badge only from a TRAILING money sentence, so the caveat goes BEFORE it --
                     # anything appended after the figure buries the badge (the PR #200 class).
-                    $tpReclaimNote = "$tpReclaimLead Note: Microsoft's PSTN call log does not include Telstra calling plans. Potential annual savings: $([char]0x20AC)$($tpSavings.ToString('N2'))."
+                    $tpReclaimNote = "$tpReclaimLead Potential annual savings: $([char]0x20AC)$($tpSavings.ToString('N2'))."
                 } else {
                     # R9 price guard (106/232/026 convention): an unpriced SKU never invents a
                     # figure -- name the product and keep the Review/0 posture.

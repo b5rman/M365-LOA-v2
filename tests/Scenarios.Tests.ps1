@@ -55569,6 +55569,37 @@ Describe 'PR-C -- 105-TeamsPhone: the fully authoritative both-zero arm books a 
             $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOEV_GOV')))
             $rec.Text | Should -Not -Match ([regex]::Escape([string][char]0x20AC)) -Because 'a zero-savings card must never print a euro figure'
         }
+
+        It 'BOTH reclaim arms carry the Telstra exclusion -- it qualifies the suggestion, not the figure' {
+            # Microsoft's getPstnCalls reference states the API "doesn't return information for
+            # Telstra calling plans". Before this pin the sentence sat only on the PRICED arm, so an
+            # unpriced pick still said "may be a candidate for reclaim" off a log that cannot hold a
+            # Telstra tenant's calls -- misled in exactly the same way, minus a number. The sentence
+            # now rides on the shared lead, which is why one mutation (removing it there) kills both
+            # assertions below. 106-PstnCallingPlanRightsize pins the identical sentence on its own
+            # priced and unpriced branches; the wording is deliberately byte-identical to 106:119 so
+            # a reader meets one wording for one fact.
+            $telstra = "Microsoft's PSTN call log does not include Telstra calling plans"
+
+            $priced = Invoke-Prc105 -Ctx (New-PrcPhoneCtx -Skus @('MCOEV')) -Tenant (New-PrcArm3aTenant)
+            $priced.Savings | Should -Be 104.40 -Because 'non-vacuity: this must be the booking arm'
+            $priced.Text    | Should -Match ([regex]::Escape($telstra))
+
+            $unpriced = Invoke-Prc105 -Ctx (New-PrcPhoneCtx -Skus @('MCOEV_GOV')) -Tenant (New-PrcArm3aTenant)
+            $unpriced.Savings | Should -Be 0 -Because 'non-vacuity: this must be the unpriced arm'
+            $unpriced.Text    | Should -Match ([regex]::Escape($telstra))
+        }
+
+        It 'the hedged arms do NOT gain the Telstra sentence -- they suggest no reclaim' {
+            # The exclusion is scoped to the arms that propose a reclaim. A hedged arm keeps its
+            # master text byte-for-byte, so adding it there would break the byte-identity pins
+            # AND hedge a card that already tells the reader to ask the Teams administrator.
+            $t = New-PrcArm3aTenant
+            $t.PstnDirectRoutingLoaded = $false
+            $rec = Invoke-Prc105 -Ctx (New-PrcPhoneCtx -Skus @('MCOEV')) -Tenant $t
+            $rec.Savings | Should -Be 0 -Because 'non-vacuity: this must be a hedged arm'
+            $rec.Text    | Should -Not -Match 'Telstra'
+        }
     }
 
     Context 'Every other arm is untouched -- byte-exact against master (f0300ee)' {
