@@ -1079,7 +1079,17 @@ function Get-TeamsDependentAddonNote {
         if ($otherBaseRemains) { return "" }
     }
 
-    $names = ($dependent | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ' and '
+    # IMPORTANT 3 (PR-A final wave): $dependent is UNBOUNDED -- every MCOEV* / MCOPSTN* /
+    # MCOMEETADV* spelling plus the whole TeamsPremiumSkus set can join it, and 101 users on
+    # the reference run hold two or more. A flat -join ' and ' renders "X and Y and Z" from
+    # three, in a sweep whose subject is grammar. Two names take the plain conjunction; three
+    # or more take the Oxford form, which is what the rest of the assessment text uses.
+    $tdaNames = @($dependent | ForEach-Object { Resolve-SkuFriendlyName $_ })
+    $names = if ($tdaNames.Count -gt 2) {
+        ($tdaNames[0..($tdaNames.Count - 2)] -join ', ') + ', and ' + $tdaNames[-1]
+    } else {
+        $tdaNames -join ' and '
+    }
     if ($dependent.Count -eq 1) {
         return " Note: this account also holds $names -- this standalone add-on requires a Teams-capable base license, which the proposed target does not provide; verify how it would be re-based (or whether it should be reviewed separately) before any change."
     }

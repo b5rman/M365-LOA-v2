@@ -54446,6 +54446,82 @@ Describe 'PR-A A12 -- coherence wording' {
     }
 
     # -------------------------------------------------------------------------------------
+    # IMPORTANT 4 (PR-A final wave) -- B6 gated Option 2's MDO P1 pitch but left Option 1
+    # selling it unconditionally in the SAME rec.Text. Rendered as bullets, a no-cloud-mailbox
+    # card showed the not-applicable note and the upsell side by side. Gating one arm leaves
+    # the contradiction live on the other -- B6's own rationale, applied to Option 1.
+    # Sub-point: a labelled option must not OPEN with a negation proposing nothing; the
+    # sibling arm already puts the same sentence last, and the zero-devices arm now matches it.
+    # -------------------------------------------------------------------------------------
+    Context 'IMPORTANT 4 -- 140 Option 1 stops selling mailbox-layer protection to a mailbox-less account' {
+        BeforeAll {
+            function script:Get-I4SecGapRec {
+                param([string]$Loc, [int]$Devices, [switch]$DevicesLoaded)
+                $ctx = New-A12SecGapCtx $Loc
+                $ctx.ManagedDeviceCount = $Devices
+                $t = New-TestTenantContext
+                if ($DevicesLoaded) { $t.ManagedDevicesLoaded = $true }
+                return @(Invoke-Scenarios -Scenarios @($script:a12s140) -Context $ctx -TenantContext $t |
+                    Where-Object { $_.Tag -eq 'SECURITY_GAP' })[0]
+            }
+        }
+
+        It 'no cloud mailbox: Option 1 keeps Business Premium and every other component, minus MDO P1' {
+            foreach ($loc in @('OnPremises', 'None')) {
+                $rec = Get-I4SecGapRec -Loc $loc -Devices 2 -DevicesLoaded
+                $rec | Should -Not -BeNullOrEmpty -Because "the card must fire for MailboxLocation=$loc"
+                $rec.Text | Should -Match 'Option 1: upgrade to Microsoft 365 Business Premium, which adds Defender for Business, Intune and Entra ID P1\.'
+                # The option and its other contents survive -- 'adjust the minimum needed'.
+                $rec.Text | Should -Match 'Microsoft 365 Business Premium'
+                $rec.Text | Should -Match 'Defender for Business'
+                $rec.Text | Should -Match 'Entra ID P1'
+                $rec.ComplianceCost | Should -Be 0
+                $rec.Savings | Should -Be 0
+                $rec.Tier | Should -Be 3
+                $rec.Confidence | Should -Be 'Review'
+            }
+        }
+
+        It 'THE CONTRADICTION IS GONE: on a mailbox-less card every MDO P1 mention is the not-applicable one' {
+            # The class assertion, and the one that actually bites: on any no-cloud-mailbox
+            # card, in EVERY device state, 'MDO P1' may appear exactly once -- inside the
+            # sentence that says it does not apply. A second mention is by construction a pitch.
+            foreach ($loc in @('OnPremises', 'None')) {
+                foreach ($state in @(@{ D = 0; L = $true }, @{ D = 2; L = $true }, @{ D = 0; L = $false })) {
+                    $rec = if ($state.L) { Get-I4SecGapRec -Loc $loc -Devices $state.D -DevicesLoaded }
+                           else { Get-I4SecGapRec -Loc $loc -Devices $state.D }
+                    $rec | Should -Not -BeNullOrEmpty
+                    $rec.Text | Should -Match 'no Exchange Online mailbox' -Because 'non-vacuity: this must be a no-cloud-mailbox card'
+                    @([regex]::Matches($rec.Text, [regex]::Escape('MDO P1'))).Count |
+                        Should -Be 1 -Because "$loc / devices=$($state.D) / loaded=$($state.L): the only MDO P1 mention must be the not-applicable statement"
+                    $rec.Text | Should -Match 'mailbox-layer protection such as MDO P1 does not apply to it\.'
+                }
+            }
+        }
+
+        It 'SUB-POINT: no labelled option opens with the not-applicable negation' {
+            # 140:166 rendered "Option 2: This account has no Exchange Online mailbox, so..."
+            # -- a labelled option proposing nothing. The sibling arm already put the sentence
+            # last; the zero-devices arm now matches it. Checked in BOTH arms.
+            foreach ($state in @(@{ D = 0; L = $true }, @{ D = 2; L = $true })) {
+                $rec = Get-I4SecGapRec -Loc 'None' -Devices $state.D -DevicesLoaded
+                $rec.Text | Should -Not -Match 'Option \d: This account has no Exchange Online mailbox'
+                $rec.Text | Should -Match 'Option 2: Defender for Business|Option 2: add standalone Defender for Business' `
+                    -Because 'the option must open with the action it proposes'
+            }
+        }
+
+        It 'CONTROL: MailboxLocation Unknown keeps the full Option 1 list, and money is identical' {
+            $gateOff = Get-I4SecGapRec -Loc 'Unknown' -Devices 2 -DevicesLoaded
+            $gateOn  = Get-I4SecGapRec -Loc 'None'    -Devices 2 -DevicesLoaded
+            $gateOff.Text | Should -Match 'Option 1: upgrade to Microsoft 365 Business Premium, which adds Defender for Business, MDO P1, Intune and Entra ID P1\.'
+            $gateOff.Text | Should -Not -Match 'no Exchange Online mailbox'
+            Assert-A12MoneyEqual (Get-A12Money $gateOff) (Get-A12Money $gateOn) 'IMPORTANT 4 gate off vs on'
+            $gateOff.ComplianceCost | Should -Be 0
+        }
+    }
+
+    # -------------------------------------------------------------------------------------
     # C1 -- 060's PIM sentences all closed on the LICENSING question ("retain Entra ID P2",
     # "verify the licensing"), which is the assessment 110-ComplianceGaps already performs
     # and prices under PIM_COMPLIANCE. Refocused on 060's OWN question -- are these role

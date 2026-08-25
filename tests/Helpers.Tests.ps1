@@ -3709,11 +3709,38 @@ Describe 'Get-TeamsDependentAddonNote (Batch 2 co-held disclosure)' {
         $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOEV')))
     }
 
-    It 'Names calling plans, Audio Conferencing and Teams Premium together' {
+    It 'Names calling plans, Audio Conferencing and Teams Premium together -- Oxford-joined at three' {
+        # IMPORTANT 3 (PR-A final wave). THE OLD VERSION OF THIS TEST IS WHY THE REGRESSION
+        # SHIPPED: it asserted only that each NAME appears, never the separator, so it passed
+        # unchanged when the join became ' and ' and the note started rendering
+        # "X and Y and Z". $dependent is unbounded (every MCOEV*/MCOPSTN*/MCOMEETADV*
+        # spelling plus the TeamsPremiumSkus set) and 101 users on the reference run hold two
+        # or more, so the separator is the thing that needed pinning. Names are derived from
+        # the catalogue rather than typed, so this cannot drift from Resolve-SkuFriendlyName.
         $note = Get-TeamsDependentAddonNote -SkuList @('MCOPSTN1', 'MCOMEETADV', 'Microsoft_Teams_Premium') -SkuData $script:tdaSkuData
-        $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOPSTN1')))
-        $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOMEETADV')))
-        $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_Teams_Premium')))
+        $n1 = Resolve-SkuFriendlyName 'MCOPSTN1'
+        $n2 = Resolve-SkuFriendlyName 'MCOMEETADV'
+        $n3 = Resolve-SkuFriendlyName 'Microsoft_Teams_Premium'
+        $note | Should -Match ([regex]::Escape($n1))
+        $note | Should -Match ([regex]::Escape($n2))
+        $note | Should -Match ([regex]::Escape($n3))
+        $note | Should -BeExactly " Note: this account also holds $n1, $n2, and $n3 -- these standalone add-ons require a Teams-capable base license, which the proposed target does not provide; verify how they would be re-based (or whether they should be reviewed separately) before any change."
+        $note | Should -Not -Match ([regex]::Escape("$n1 and $n2")) -Because 'three add-ons must never chain plain conjunctions'
+    }
+
+    It 'Joins exactly two add-ons with a plain conjunction -- no Oxford comma at two' {
+        $note = Get-TeamsDependentAddonNote -SkuList @('MCOPSTN1', 'MCOMEETADV') -SkuData $script:tdaSkuData
+        $n1 = Resolve-SkuFriendlyName 'MCOPSTN1'
+        $n2 = Resolve-SkuFriendlyName 'MCOMEETADV'
+        $note | Should -Match ([regex]::Escape("holds $n1 and $n2 --"))
+        $note | Should -Not -Match ([regex]::Escape("$n1, and")) -Because 'a two-item list takes no serial comma'
+    }
+
+    It 'A single add-on is named on its own -- no separator of either kind' {
+        $note = Get-TeamsDependentAddonNote -SkuList @('STANDARDPACK', 'MCOEV') -SkuData $script:tdaSkuData
+        $n1 = Resolve-SkuFriendlyName 'MCOEV'
+        $note | Should -Match ([regex]::Escape("holds $n1 --"))
+        $note | Should -Match 'this standalone add-on requires'
     }
 
     It 'Returns an empty string when no Teams-dependent add-on is held' {

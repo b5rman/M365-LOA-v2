@@ -163,7 +163,7 @@
                 $sgZeroDevices = $sgDevicesLoaded -and $ctx.ManagedDeviceCount -eq 0
                 $sgOption2 = if ($sgZeroDevices) {
                     if ($sgNoMailbox140) {
-                        "Option 2: $sgMdoNaSentence140 Defender for Business would add endpoint protection, but no Intune-enrolled devices were found for this user -- verify whether unmanaged devices are in use before adding endpoint licensing."
+                        "Option 2: Defender for Business would add endpoint protection, but no Intune-enrolled devices were found for this user -- verify whether unmanaged devices are in use before adding endpoint licensing. $sgMdoNaSentence140"
                     } else {
                         "Option 2: add standalone MDO P1 for email. Defender for Business would add endpoint protection, but no Intune-enrolled devices were found for this user -- verify whether unmanaged devices are in use before adding endpoint licensing."
                     }
@@ -174,7 +174,19 @@
                 } else {
                     "Option 2: add standalone Defender for Business for endpoints, plus standalone MDO P1 for email. Defender for Business alone covers endpoints only, not email."
                 }
-                $rec.Text = "$dormancyGapNote$bizSku only the built-in mailbox protection (anti-spam, anti-malware, spoof protection) and no managed endpoint security. Option 1: upgrade to Microsoft 365 Business Premium, which adds Defender for Business, MDO P1, Intune and Entra ID P1. $sgOption2$sgExposureNote$sgRiskCaNote"
+                # IMPORTANT 4 (PR-A final wave): B6 gated Option 2's MDO P1 pitch but left
+                # Option 1 selling it unconditionally in the SAME rec.Text -- rendered as
+                # bullets the reader sees the not-applicable note and the upsell side by side.
+                # B6's own rationale (gating one arm leaves the contradiction live on the
+                # other) reaches Option 1 too. MINIMUM CHANGE: the Business Premium option and
+                # every other thing it adds stay; only the mailbox-layer item drops on the
+                # path where Microsoft 365 hosts no mailbox for it to protect.
+                $sgOption1 = if ($sgNoMailbox140) {
+                    'Option 1: upgrade to Microsoft 365 Business Premium, which adds Defender for Business, Intune and Entra ID P1.'
+                } else {
+                    'Option 1: upgrade to Microsoft 365 Business Premium, which adds Defender for Business, MDO P1, Intune and Entra ID P1.'
+                }
+                $rec.Text = "$dormancyGapNote$bizSku only the built-in mailbox protection (anti-spam, anti-malware, spoof protection) and no managed endpoint security. $sgOption1 $sgOption2$sgExposureNote$sgRiskCaNote"
                 $rec.ComplianceCost = 0; $rec.Confidence = 'Review'; $rec.Tier = 3
                 $results.Add($rec)
             }
