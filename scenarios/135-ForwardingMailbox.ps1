@@ -204,7 +204,7 @@
                 'Converting to a free Mail Contact is an option.'
             }
             $rec = [Recommendation]::new()
-            $rec.Text = "Mailbox forwards all mail to $fwdTargetDisplay (forward-only, no local delivery) with low exchange activity ($($ctx.EmailTotal) emails). $actionClause$compWarning$holdWarning"
+            $rec.Text = "Mailbox forwards all mail to $fwdTargetDisplay (forward-only, no local delivery) with low exchange activity ($(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails')). $actionClause$compWarning$holdWarning"
             $rec.Savings = $branchSavings; $rec.Confidence = $branchConfidence; $rec.Tier = 2
             return $rec
         }

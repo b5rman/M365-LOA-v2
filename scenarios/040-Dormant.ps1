@@ -234,7 +234,7 @@
             # BF-073: same reasoning one line up -- mail reads are now one of the signals that
             # routes an account into this branch, and they can be the only one it has, so the
             # card must be able to name them rather than assert activity it never identifies.
-            if ($hasMailReads040) { [void]$activityDetails.Add("mailbox read activity ($([int]$ctx.EmailRead) messages read)") }
+            if ($hasMailReads040) { [void]$activityDetails.Add("mailbox read activity ($(Get-LoaCountPhrase -Count ([int]$ctx.EmailRead) -Singular 'message' -Plural 'messages') read)") }
             # Channels join on ';' -- each entry now carries its own ':' source list.
             # $rpDays / $wlSummary are hoisted above this branch (run-review item D).
             $activityStr = if ($activityDetails.Count -gt 0) { " ($($activityDetails -join '; '))" } else { "" }

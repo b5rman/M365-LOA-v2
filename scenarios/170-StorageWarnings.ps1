@@ -53,7 +53,7 @@
             if ($mbSizeMB -ge $thresholdMB) {
                 $pctUsed = [math]::Round($mbSizeMB / $quotaMB * 100, 0)
                 $mbDisplay = if ($mbSizeMB -ge 1024) { "$([math]::Round($mbSizeMB / 1024, 1)) GB" } else { "${mbSizeMB} MB" }
-                $emailCtx = if ($ctx.EmailTotal -gt 0) { ", $($ctx.EmailTotal) emails in the report period ($($ctx.EmailIntensity) intensity)" } else { "" }
+                $emailCtx = if ($ctx.EmailTotal -gt 0) { ", $(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails') in the report period ($($ctx.EmailIntensity) intensity)" } else { "" }
                 # RC7 ordinal 59: "Adding Exchange Online Archiving" was wrong for two real
                 # populations this branch covers: (a) an SPB holder, whose suiteIncludes
                 # already bundles EXCHANGE_ARCHIVE (M365SkuData.json) -- they'd be told to buy
@@ -92,7 +92,7 @@
         if ($hasExoPlan2OrHigher -and $null -ne $mbSizeMB -and $mbSizeMB -ge 92160) {
             $pctUsed = [math]::Round($mbSizeMB / 102400 * 100, 0)
             $mbDisplay = if ($mbSizeMB -ge 1024) { "$([math]::Round($mbSizeMB / 1024, 1)) GB" } else { "${mbSizeMB} MB" }
-            $emailCtx2 = if ($ctx.EmailTotal -gt 0) { ", $($ctx.EmailTotal) emails in the report period ($($ctx.EmailIntensity) intensity)" } else { "" }
+            $emailCtx2 = if ($ctx.EmailTotal -gt 0) { ", $(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails') in the report period ($($ctx.EmailIntensity) intensity)" } else { "" }
             $rec = [Recommendation]::new()
             $rec.Tag = 'MAILBOX_STORAGE'; $rec.Category = 'Mailbox Storage Warning'
             $rec.Text = "Primary mailbox is $mbDisplay (${pctUsed}% of 100 GB limit)$emailCtx2. Auto-expanding archive only covers the archive mailbox -- consider moving older data to the archive."
