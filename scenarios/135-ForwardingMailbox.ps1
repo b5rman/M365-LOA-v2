@@ -186,10 +186,10 @@
             # would present the same events twice as independent evidence (self-review
             # 2026-07-10). Chat>0 implies TeamsTotal>0, so the gate loses nothing.
             $workloadParts = [System.Collections.Generic.List[string]]::new()
-            if ($ctx.TeamsTotal -gt 0)   { [void]$workloadParts.Add("$($ctx.TeamsTotal) Teams actions") }
-            elseif ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$workloadParts.Add("$($ctx.TeamsMeetingsOrganized) organized Teams meetings") }
-            if ($ctx.ODTotal -gt 0)      { [void]$workloadParts.Add("$($ctx.ODTotal) OneDrive actions") }
-            if ($ctx.SPTotal -gt 0)      { [void]$workloadParts.Add("$($ctx.SPTotal) SharePoint actions") }
+            if ($ctx.TeamsTotal -gt 0)   { [void]$workloadParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsTotal -Singular 'Teams action')") }
+            elseif ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$workloadParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'organized Teams meeting')") }
+            if ($ctx.ODTotal -gt 0)      { [void]$workloadParts.Add("$(Get-LoaCountPhrase -Count $ctx.ODTotal -Singular 'OneDrive action')") }
+            if ($ctx.SPTotal -gt 0)      { [void]$workloadParts.Add("$(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'SharePoint action')") }
             $hasOtherWorkloadActivity = $workloadParts.Count -gt 0
 
             $branchSavings = $reclaimSavings

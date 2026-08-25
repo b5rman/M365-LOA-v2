@@ -126,7 +126,7 @@
             $pctUsed = [math]::Round($odStorageMB / 1048576 * 100, 0)
             $odCtxParts = [System.Collections.Generic.List[string]]::new()
             if ($ctx.ODFileCount -gt 0) { [void]$odCtxParts.Add("$($ctx.ODFileCount) files stored") }
-            if ($ctx.ODTotal -gt 0) { [void]$odCtxParts.Add("$($ctx.ODTotal) OneDrive actions in the report period") }
+            if ($ctx.ODTotal -gt 0) { [void]$odCtxParts.Add("$(Get-LoaCountPhrase -Count $ctx.ODTotal -Singular 'OneDrive action') in the report period") }
             $odCtx = if ($odCtxParts.Count -gt 0) { ", $($odCtxParts -join ', ')" } else { "" }
 
             # Standalone SPO/OneDrive for Business Plan 1/2 are retired products (end of
@@ -263,16 +263,16 @@
             # contradicts the "below 50" claim standing next to it if they ever diverged. A
             # card whose job is to state measured activity should quote the number it gated on.
             $bf056EmailCount = [int]$ctx.EmailSend + [int]$ctx.EmailReceive
-            if ($bf056EmailCount -gt 0) { [void]$bf056ActParts.Add("$bf056EmailCount emails sent or received") }
+            if ($bf056EmailCount -gt 0) { [void]$bf056ActParts.Add("$(Get-LoaCountPhrase -Count $bf056EmailCount -Singular 'email sent or received' -Plural 'emails sent or received')") }
             # BF-073: reads are now one of the signals the activity conjunct accepts, so the
             # card must be able to name them -- a user admitted on reads alone would otherwise
             # render evidence that never mentions why the card fired. Separate part, not folded
             # into $bf056EmailCount: that figure is the one the Low bar tested (below 50 sent or
             # received), and adding reads to it would contradict the claim standing next to it.
             if ($bf056MailReads) { [void]$bf056ActParts.Add("$([int]$ctx.EmailRead) messages read") }
-            if ($ctx.TeamsTotal -gt 0) { [void]$bf056ActParts.Add("$($ctx.TeamsTotal) Teams chat, call, and meeting actions") }
-            if ($ctx.ODTotal -gt 0)    { [void]$bf056ActParts.Add("$($ctx.ODTotal) OneDrive actions") }
-            if ($ctx.SPTotal -gt 0)    { [void]$bf056ActParts.Add("$($ctx.SPTotal) SharePoint actions") }
+            if ($ctx.TeamsTotal -gt 0) { [void]$bf056ActParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsTotal -Singular 'Teams chat, call, or meeting action' -Plural 'Teams chat, call, and meeting actions')") }
+            if ($ctx.ODTotal -gt 0)    { [void]$bf056ActParts.Add("$(Get-LoaCountPhrase -Count $ctx.ODTotal -Singular 'OneDrive action')") }
+            if ($ctx.SPTotal -gt 0)    { [void]$bf056ActParts.Add("$(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'SharePoint action')") }
             if ($bf056ActParts.Count -eq 0) {
                 # Reachable with all four counters at 0: the activity conjunct also accepts an
                 # organized Teams meeting (not a TeamsTotal summand) and the client-platform

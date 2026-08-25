@@ -182,7 +182,7 @@
         if ($identityOnly040 -and -not $ctx.HasAnyActivity) {
             $wlSummary = " Holds only identity-class paid licenses ($idNames040) -- no M365 workloads to measure."
         } else {
-            $wlSummary = " Workload activity (last ${rpDays}d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)."
+            $wlSummary = " Workload activity (last ${rpDays}d): $(Get-LoaCountPhrase -Count ([int]$ctx.EmailSend) -Singular 'email' -Plural 'emails') sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)."
         }
         # $staleNiCite is the shared section [2] non-interactive citation used by the
         # verdict-Automation card family. Legitimately empty when no non-interactive sign-in

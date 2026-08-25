@@ -143,8 +143,8 @@
         #    signal for the hedge below and must not double-present as benign context; mirrors 265). --
         $activityParts = [System.Collections.Generic.List[string]]::new()
         if ($ctx.EmailTotal -gt 0) { [void]$activityParts.Add("$($ctx.EmailTotal) emails") }
-        if ($ctx.TeamsTotal -gt 0) { [void]$activityParts.Add("$($ctx.TeamsTotal) Teams actions") }
-        if ($ctx.ODTotal -gt 0)    { [void]$activityParts.Add("$($ctx.ODTotal) OneDrive actions") }
+        if ($ctx.TeamsTotal -gt 0) { [void]$activityParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsTotal -Singular 'Teams action')") }
+        if ($ctx.ODTotal -gt 0)    { [void]$activityParts.Add("$(Get-LoaCountPhrase -Count $ctx.ODTotal -Singular 'OneDrive action')") }
         $activityNote = if ($activityParts.Count -gt 0) { " Activity in the last $rpDays days: $($activityParts -join ', ')." } else { "" }
 
         # -- BF-157 (RC2): the "no desktop" half of this scenario's premise reads
@@ -211,7 +211,7 @@
                 " The $hedgeSizeList081 could not be measured this run either, so the fit against the 2 GB Frontline kiosk ceiling is unverified."
             } else { "" }
             $hedgeSpNote081 = if ($hedgeSpLive081) {
-                " Note: this account also shows $($ctx.SPTotal) SharePoint action(s) in the period, and Frontline plans provide only Kiosk-tier SharePoint and OneDrive (no personal site, no site mailbox, 2 GB OneDrive cap) -- review that activity as well."
+                " Note: this account also shows $(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'SharePoint action') in the period, and Frontline plans provide only Kiosk-tier SharePoint and OneDrive (no personal site, no site mailbox, 2 GB OneDrive cap) -- review that activity as well."
             } else { "" }
             # The F1 target strips capabilities the reader cannot infer from a price figure --
             # both measured F1 legs carry this warning, and the hedge names the same target
@@ -247,7 +247,7 @@
         #    ask already make. Every LIMIT and the review ask survive verbatim. --
         if (-not $isF1 -and $ctx.SPTotal -gt 0) {
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) and uses web/mobile apps only, otherwise a candidate for $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo).$activityNote The $($ctx.SPTotal) SharePoint actions in the period suggest the user is working with content. F3 web and mobile apps do support editing, but F3 provides only Kiosk-tier SharePoint and OneDrive (no personal site, no site mailbox, 2 GB OneDrive cap), so review that activity before treating this as a savings candidate. A confirmed downgrade would reduce spend by $([char]0x20AC)$($delta.ToString('N2'))/yr."
+            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2'))/mo) and uses web/mobile apps only, otherwise a candidate for $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo).$activityNote SharePoint activity in the period ($(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'action')) suggests the user is working with content. F3 web and mobile apps do support editing, but F3 provides only Kiosk-tier SharePoint and OneDrive (no personal site, no site mailbox, 2 GB OneDrive cap), so review that activity before treating this as a savings candidate. A confirmed downgrade would reduce spend by $([char]0x20AC)$($delta.ToString('N2'))/yr."
             $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku) }
             return $rec

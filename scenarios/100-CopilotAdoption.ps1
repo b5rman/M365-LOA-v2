@@ -346,8 +346,8 @@
                     # for a meetings-only user the evidence list rendered EMPTY and the card
                     # asserted activity it could not show.
                     if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$wlParts.Add("$($ctx.TeamsMeetingsOrganized) Teams meetings organized") }
-                    if ($ctx.SPTotal -gt 0) { [void]$wlParts.Add("$($ctx.SPTotal) SharePoint actions") }
-                    if ($ctx.ODTotal -gt 0) { [void]$wlParts.Add("$($ctx.ODTotal) OneDrive actions") }
+                    if ($ctx.SPTotal -gt 0) { [void]$wlParts.Add("$(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'SharePoint action')") }
+                    if ($ctx.ODTotal -gt 0) { [void]$wlParts.Add("$(Get-LoaCountPhrase -Count $ctx.ODTotal -Singular 'OneDrive action')") }
                     $wlDetail = if ($wlParts.Count -gt 0) { " ($($wlParts -join ', '))" } else { "" }
 
                     $rec = [Recommendation]::new()

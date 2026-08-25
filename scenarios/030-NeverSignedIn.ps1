@@ -415,7 +415,7 @@
             # activity signal of any kind. (040-Dormant.ps1's sibling override never had this
             # gap -- it folds $hasHumanTeamsSignal into its own branch-selecting flag before
             # either branch runs.)
-            $wlSummary = " Workload activity (last ${rpd}d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)."
+            $wlSummary = " Workload activity (last ${rpd}d): $(Get-LoaCountPhrase -Count ([int]$ctx.EmailSend) -Singular 'email' -Plural 'emails') sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)."
 
             # Receive-only shape + blockers ($isReceiveOnlyShape, $rcvArchiveBlocked,
             # $rcvOversize) are computed once, above, before the verdict-Automation branch --

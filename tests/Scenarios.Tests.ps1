@@ -3045,6 +3045,18 @@ Describe 'Scenario evaluation -- 095-Shelfware' {
         $results[0].Savings | Should -BeGreaterThan 0
     }
 
+    It 'G3: the "active elsewhere" note singularizes "1 Teams action" instead of "1 Teams actions"' {
+        # Task A4 (evidence-counter singularization) regression -- Step 3 site.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'VISIOCLIENT')
+        $ctx.TeamsTotal = 1
+        $results = Invoke-Scenarios -Scenarios @($script:scenario095) -Context $ctx -TenantContext $script:tenant
+        $rec = $results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' } | Select-Object -First 1
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'active elsewhere: 1 Teams action\b'
+        $rec.Text | Should -Not -Match '1 Teams actions'
+    }
+
     It 'Does not fire for Visio when activation exists' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E3', 'VISIOCLIENT')
@@ -4063,6 +4075,24 @@ Describe 'Scenario evaluation -- 125-GuestReview' {
         $ctx.IsGuest = $false; $ctx.UserType = 'Member'
         $results = Invoke-Scenarios -Scenarios @($script:scenario125) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 0
+    }
+
+    It 'G3: the widened evidence-counter fix holds across Teams/OneDrive/SharePoint at count 1 (representative site)' {
+        # Task A4 (evidence-counter singularization) regression -- sweeps the three
+        # "N X actions" counters in one card at once, since 125 renders all three together.
+        $ctx = New-BaseUserContext
+        $ctx.IsGuest = $true; $ctx.UserType = 'Guest'
+        $ctx.AnnualCost = 400
+        $ctx.HasAnyActivity = $true
+        $ctx.TeamsTotal = 1
+        $ctx.ODTotal = 1
+        $ctx.SPTotal = 1
+        $results = Invoke-Scenarios -Scenarios @($script:scenario125) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -Match '1 Teams action\b'
+        $results[0].Text | Should -Match '1 OneDrive action\b'
+        $results[0].Text | Should -Match '1 SharePoint action\b'
+        $results[0].Text | Should -Not -Match '1 (Teams|SharePoint|OneDrive) actions\b'
     }
 }
 
@@ -23487,7 +23517,7 @@ Describe 'RC1 -- 265-F3ToF1Downgrade money-column consistency' {
         $rec.Confidence | Should -Be 'Review'
         $rec.Savings | Should -Be 0 -Because 'the blocking SharePoint evidence makes the downgrade unconfirmed'
         $rec.Text | Should -Not -Match 'No activity detected' -Because 'the fallback must never co-render with the SharePoint hedge'
-        $rec.Text | Should -Match '5 SharePoint actions'
+        $rec.Text | Should -Match 'SharePoint activity in the period \(5 actions\) suggests the user is working with content'
         $rec.Text | Should -Match 'review what that activity'
         $rec.Text | Should -Match 'reduce spend' -Because 'the would-be delta stays visible as advisory context'
         $rec.Text | Should -Not -Match 'Potential annual savings:'
@@ -52010,7 +52040,7 @@ Describe 'Task S4 -- right-size cards: money last, disclosures compact (080/081/
             $t | Should -Match 'Kiosk-tier SharePoint and OneDrive'
             $t | Should -Match 'no personal site, no site mailbox, 2 GB OneDrive cap'
             $t | Should -Match 'review that activity before treating this as a savings candidate'
-            $t | Should -Match 'SharePoint action'
+            $t | Should -Match 'SharePoint activity in the period \(1 action\) suggests the user is working with content'
             $t | Should -Match 'A confirmed downgrade would reduce spend by'
         }
 

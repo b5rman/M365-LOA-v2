@@ -185,7 +185,7 @@
         $downgradeImpactNote = " Note: F1's Office web and mobile apps are view-only (not full edit like F3), and Power Apps/Power Automate for Microsoft 365, Forms, and To Do are not included in F1 -- confirm the user does not rely on these before downgrading."
 
         $closingSentence = if ($hasCollabActivity) {
-            "The $($ctx.SPTotal) SharePoint actions in the period suggest the user is working with content -- F1's view-only web apps cannot edit files, so review what that activity is before treating this as a savings candidate. A confirmed downgrade would reduce spend by $([char]0x20AC)$($annualSave.ToString('N2'))/yr."
+            "SharePoint activity in the period ($(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'action')) suggests the user is working with content -- F1's view-only web apps cannot edit files, so review what that activity is before treating this as a savings candidate. A confirmed downgrade would reduce spend by $([char]0x20AC)$($annualSave.ToString('N2'))/yr."
         } else {
             "Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
         }

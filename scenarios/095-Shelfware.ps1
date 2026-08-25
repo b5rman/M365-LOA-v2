@@ -42,8 +42,8 @@
         # Activity context: show what the user IS doing to contextualize the shelfware finding
         $swActParts = [System.Collections.Generic.List[string]]::new()
         if ($ctx.EmailTotal -gt 0) { [void]$swActParts.Add("$($ctx.EmailTotal) emails") }
-        if ($ctx.TeamsTotal -gt 0) { [void]$swActParts.Add("$($ctx.TeamsTotal) Teams actions") }
-        if ($ctx.SPTotal -gt 0) { [void]$swActParts.Add("$($ctx.SPTotal) SharePoint actions") }
+        if ($ctx.TeamsTotal -gt 0) { [void]$swActParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsTotal -Singular 'Teams action')") }
+        if ($ctx.SPTotal -gt 0) { [void]$swActParts.Add("$(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'SharePoint action')") }
         $swActNote = if ($swActParts.Count -gt 0) { " User is active elsewhere: $($swActParts -join ', ')." } else { "" }
 
         $shelfwareProductMap = @{

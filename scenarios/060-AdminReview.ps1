@@ -94,7 +94,7 @@
         # count-only by documented design choice -- do not add them here.
         $arActivityClause = if ($tenant -and $tenant.AvailableData -contains 'ActivityData') {
             if ($ctx.EmailTotal -gt 0 -or $ctx.TeamsTotal -gt 0) {
-                " Measured workload activity in the period: $($ctx.EmailTotal) email actions, $($ctx.TeamsTotal) Teams actions."
+                " Measured workload activity in the period: $(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email action'), $(Get-LoaCountPhrase -Count $ctx.TeamsTotal -Singular 'Teams action')."
             } else {
                 " No measured email or Teams workload activity in the period."
             }

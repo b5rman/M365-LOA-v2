@@ -65,11 +65,11 @@
         # cubic r1: EmailTotal includes passive receives, which the dormant family (040)
         # treats as non-activity -- passive EmailReceive is deliberately excluded here so
         # a receive-only mailbox doesn't read as "the user remains active elsewhere".
-        if ($ctx.EmailSend -gt 0) { $saParts += "$($ctx.EmailSend) emails sent" }
-        if ($ctx.EmailRead -gt 0) { $saParts += "$($ctx.EmailRead) emails read" }
-        if ($ctx.TeamsTotal -gt 0) { $saParts += "$($ctx.TeamsTotal) Teams actions" }
-        if ($ctx.ODTotal -gt 0)    { $saParts += "$($ctx.ODTotal) OneDrive actions" }
-        if ($ctx.SPTotal -gt 0)    { $saParts += "$($ctx.SPTotal) SharePoint actions" }
+        if ($ctx.EmailSend -gt 0) { $saParts += "$(Get-LoaCountPhrase -Count $ctx.EmailSend -Singular 'email' -Plural 'emails') sent" }
+        if ($ctx.EmailRead -gt 0) { $saParts += "$(Get-LoaCountPhrase -Count $ctx.EmailRead -Singular 'email' -Plural 'emails') read" }
+        if ($ctx.TeamsTotal -gt 0) { $saParts += "$(Get-LoaCountPhrase -Count $ctx.TeamsTotal -Singular 'Teams action')" }
+        if ($ctx.ODTotal -gt 0)    { $saParts += "$(Get-LoaCountPhrase -Count $ctx.ODTotal -Singular 'OneDrive action')" }
+        if ($ctx.SPTotal -gt 0)    { $saParts += "$(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'SharePoint action')" }
         if ($ctx.SignInDataLoaded -and $ctx.LastSignIn) { $saParts += "last interactive sign-in $(Get-LoaCountPhrase -Count $ctx.DaysSinceSignIn -Singular 'day') ago" }
         # Hoisted above the contrast note, which needs it (Fable round-4 PR 2 review): the
         # "points to stale device activations" inference needs the measured zero-usage half --

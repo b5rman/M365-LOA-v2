@@ -236,10 +236,10 @@
             # the evidence -- demote to Review and name the held SKU + active workloads so the
             # reader can verify the B2B-guest-access premise covers what the guest actually does.
             $activityParts = [System.Collections.Generic.List[string]]::new()
-            if ($ctx.EmailTotal -gt 0) { [void]$activityParts.Add("$($ctx.EmailTotal) email actions") }
-            if ($ctx.TeamsTotal -gt 0) { [void]$activityParts.Add("$($ctx.TeamsTotal) Teams actions") }
-            if ($ctx.ODTotal -gt 0)    { [void]$activityParts.Add("$($ctx.ODTotal) OneDrive actions") }
-            if ($ctx.SPTotal -gt 0)    { [void]$activityParts.Add("$($ctx.SPTotal) SharePoint actions") }
+            if ($ctx.EmailTotal -gt 0) { [void]$activityParts.Add("$(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email action')") }
+            if ($ctx.TeamsTotal -gt 0) { [void]$activityParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsTotal -Singular 'Teams action')") }
+            if ($ctx.ODTotal -gt 0)    { [void]$activityParts.Add("$(Get-LoaCountPhrase -Count $ctx.ODTotal -Singular 'OneDrive action')") }
+            if ($ctx.SPTotal -gt 0)    { [void]$activityParts.Add("$(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'SharePoint action')") }
             # cubic PR #157 (P3): TeamsMeetingsOrganized is not a TeamsTotal summand
             # (UserContext.psm1:193), so it appeared in none of the counters above. Without it
             # the evidence list has nothing to name for the very guest whose meetings caused
