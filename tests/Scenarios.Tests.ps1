@@ -48194,23 +48194,41 @@ Describe 'Round-4 PR 1 -- cross-scenario defers become savings-aware and SKU-pre
             foreach ($file in @('255-E3ToE1Downgrade.ps1', '256-ExoOnlyDowngrade.ps1', '185-BundleConsolidation.ps1')) {
                 $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\$file" -Raw
                 $src.Length | Should -BeGreaterThan 3000 -Because "non-vacuity: $file must actually have been read"
-                # PR-A B3 narrowing (deliberate, and strictly not a weakening). What BF-160
-                # ruled out is the SUPPRESSION form: 085 books 0 and stamps nothing under this
-                # tag on both its exits, so deferring on it was pure deletion. 255 now names
-                # the tag in a TEXT-ONLY cross-reference gate ($e5Xref255) that is the exact
-                # OPPOSITE of a deference -- it KEEPS the card and tells the reader the E5
-                # consolidation and this downgrade are alternatives, which is verbatim the
-                # reading 255's own BF-160 comment block records. A blanket token ban cannot
-                # tell the two apart, so the ban is stated in the suppression form -- the same
-                # shape the SUITE_INVERSION line below already uses -- and the invariant that
-                # actually matters is pinned BEHAVIOURALLY, at full strength, by the three
-                # 'NO-OP EVIDENCE: E5_CONSOLIDATION suppresses at NO savings level' Its above
-                # (255 / 256 / 185), which run the real scenarios against a real prior.
-                # The shape ban is deliberately BROADER than the SUITE_INVERSION line below:
-                # [^{]*\{\s*return catches the compound form (A -or ContainsKey(...)) and the
-                # multi-line form (brace, newline, return) as well as the one-liner, so the
-                # only construction it permits is one that does not return at all.
-                $src | Should -Not -Match "ContainsKey\('E5_CONSOLIDATION'\)[^{]*\{\s*return" -Because "$file : 085 books 0 and stamps nothing under that tag on both its exits, so it must never suppress a card"
+                # BF-160 re-aim (PR-A B3, fix round 1). What BF-160 ruled out is the
+                # SUPPRESSION form: 085 books 0 and stamps nothing under this tag on both of
+                # its exits, so deferring on it was pure deletion. 255 now names the tag in a
+                # TEXT-ONLY cross-reference gate ($e5Xref255) that is the exact OPPOSITE of a
+                # deference -- it KEEPS the card and tells the reader the E5 consolidation and
+                # this downgrade are alternatives, which is verbatim the reading 255's own
+                # BF-160 comment block records.
+                #
+                # THE BAN STAYS BLANKET; ONLY THE AUDITED LINE IS EXEMPT. A first attempt
+                # restated the ban as a SHAPE regex ("ContainsKey\('E5_CONSOLIDATION'\)[^{]*
+                # \{\s*return") and that had a real hole: [^{]* cannot cross an intervening
+                # brace, and the repo's DOMINANT savings-aware defer idiom contains one --
+                #     if ($priorResults.ContainsKey('E5_CONSOLIDATION') -and
+                #         (@($priorResults['E5_CONSOLIDATION'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
+                # -- because of the Where-Object scriptblock. Measured, not reasoned about: the
+                # naive one-liner was caught and the form a developer would actually write was
+                # NOT. A shape regex would also have relaxed the guard for 256 and 185, neither
+                # of which ever needed relaxing; only the one reviewed use in 255 did.
+                #
+                # So: scan LINE-WISE, blanket-ban the token, and exempt only a line that also
+                # carries the audited cross-reference variable. Any other construction on any
+                # other line -- suppression, collection guard, compound, multi-line, or a shape
+                # nobody has thought of yet -- fails at the ORIGINAL strength. This also puts
+                # this guard back in agreement with the whole-file blanket ban 256 already
+                # carries (see 'FRONTLINE_BLOCKED and E5_CONSOLIDATION are DROPPED outright'),
+                # which said "not even as a collection guard" while this one had gone soft.
+                #
+                # The invariant that actually matters is pinned BEHAVIOURALLY, at full
+                # strength, by the three 'NO-OP EVIDENCE: E5_CONSOLIDATION suppresses at NO
+                # savings level' Its above (255 / 256 / 185), which run the real scenarios
+                # against a real prior at Savings 0 AND 300.
+                foreach ($srcLine in ($src -split "`r?`n")) {
+                    if ($srcLine -notmatch "ContainsKey\('E5_CONSOLIDATION'\)") { continue }
+                    $srcLine | Should -Match 'e5Xref' -Because "$file : 085 books 0 and stamps nothing under that tag on both its exits, so the ONLY permitted mention is PR-A B3's audited text-only cross-reference gate -- this line is something else"
+                }
                 $src | Should -Not -Match "ContainsKey\('SUITE_INVERSION'\) *\) *\{ *return" -Because "$file : the bare presence form must be gone"
                 $src | Should -Match "SUITE_INVERSION" -Because "$file : the tag survives inside the savings-aware collection"
             }
@@ -54001,10 +54019,20 @@ Describe 'PR-A A12 -- coherence wording' {
                 Tag            = $Rec.Tag
             }
         }
+        # CASE-SENSITIVE by construction. Three of the six fields (Confidence / Category /
+        # Tag) are strings, and both `Should -Be` and PowerShell's own -ne are case-INSENSITIVE
+        # on strings -- so a Confidence flipped from 'Review' to 'review' would sail through a
+        # guard whose whole job is to prove nothing moved. Same rigour as the -cne in the
+        # gate-off byte-identity harness. Numerics fall through to -Be, where -cne is
+        # meaningless and Should's own comparison is the right one.
         function script:Assert-A12MoneyEqual {
             param($A, $B, [string]$Because)
             foreach ($k in @('Savings', 'Tier', 'Confidence', 'ComplianceCost', 'Category', 'Tag')) {
-                $B[$k] | Should -Be $A[$k] -Because "$Because : $k must not move on a text-only change"
+                if ($A[$k] -is [string] -or $B[$k] -is [string]) {
+                    ([string]$B[$k] -cne [string]$A[$k]) | Should -BeFalse -Because "$Because : $k must not move on a text-only change (case-sensitive; got '$($B[$k])' vs '$($A[$k])')"
+                } else {
+                    $B[$k] | Should -Be $A[$k] -Because "$Because : $k must not move on a text-only change"
+                }
             }
         }
 
