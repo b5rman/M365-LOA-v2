@@ -274,7 +274,7 @@
             # 020:196 sentence keeps the three-copy drift pin honest.
             $earlyMdoChecked010 = if ($tenant -and $tenant.ContainsKey('MdoCoverageChecked')) { [bool]$tenant.MdoCoverageChecked } else { $true }
             $earlyMdoWarning010 = if (-not $earlyMdoChecked010) {
-                " Note: MDO policy scope was not evaluated - verify this mailbox is not covered by Defender policies before removing license."
+                " Note: MDO policy scope was not evaluated -- verify this mailbox is not covered by Defender policies before removing license."
             } else { "" }
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_ACCOUNT_REVIEW'
@@ -457,7 +457,7 @@
             # dashboards eject from the bullet list, stays last.
             $dsmMdoChecked010 = if ($tenant -and $tenant.ContainsKey('MdoCoverageChecked')) { [bool]$tenant.MdoCoverageChecked } else { $true }
             $dsmMdoWarning010 = if (-not $dsmMdoChecked010) {
-                " Note: MDO policy scope was not evaluated - verify this mailbox is not covered by Defender policies before removing license."
+                " Note: MDO policy scope was not evaluated -- verify this mailbox is not covered by Defender policies before removing license."
             } else { "" }
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_SHARED_MAILBOX'
@@ -515,7 +515,7 @@
             # recipient sweep) fails closed and keeps the question open.
             $daMdoChecked010 = if ($tenant -and $tenant.ContainsKey('MdoCoverageChecked')) { [bool]$tenant.MdoCoverageChecked } else { $true }
             $daMdoWarning010 = if ((-not $daMdoChecked010) -and -not $noCloudMailbox) {
-                " Note: MDO policy scope was not evaluated - verify this mailbox is not covered by Defender policies before removing license."
+                " Note: MDO policy scope was not evaluated -- verify this mailbox is not covered by Defender policies before removing license."
             } else { "" }
 
             # Batch 3 Item 2: account-specific anchors so 76 byte-identical cards become

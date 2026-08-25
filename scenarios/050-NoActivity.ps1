@@ -312,9 +312,9 @@
                 # retention are smaller than what this account is already storing. The removal
                 # form is byte-identical to its pre-BF-165 self (it carries pinned tests).
                 $storageWarning = if ($rightSize050Fired) {
-                    " Note: user has data ($($storageParts -join ', ')) - verify the replacement plan's storage and retention limits cover it before changing the license."
+                    " Note: user has data ($($storageParts -join ', ')) -- verify the replacement plan's storage and retention limits cover it before changing the license."
                 } else {
-                    " Note: user has data ($($storageParts -join ', ')) - verify data retention before removing the license."
+                    " Note: user has data ($($storageParts -join ', ')) -- verify data retention before removing the license."
                 }
             }
         }
@@ -803,7 +803,7 @@
                         # entirely when the only leg netted is the precautionary one -- otherwise
                         # the sentence would open with an empty list.
                         $noActCompNote = if ($compParts.Count -gt 0) {
-                            " Note: user is covered by $($compParts -join ' and ') - $measuredPriceNotes add-ons are required for compliance."
+                            " Note: user is covered by $($compParts -join ' and ') -- $measuredPriceNotes add-ons are required for compliance."
                         } else {
                             $mdoPriceStatedInNote = $true
                             " Note: $mdoPriceNote add-on cost has been netted out of the savings figure below."

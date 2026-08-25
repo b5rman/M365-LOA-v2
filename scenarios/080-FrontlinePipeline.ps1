@@ -941,7 +941,7 @@
                 # do not restate it here, just add the co-held-entitlement caveat.
                 $notes.Add("NOTE: this account also separately holds $(Resolve-SkuFriendlyName $coHeldAppsSku), which independently entitles desktop Office regardless of this downgrade -- verify before assuming F3 removes it.")
             } else {
-                $notes.Add("CAUTION: $(Get-LoaCountPhrase -Count $winActTotal -Singular 'desktop Office activation') found - F3 will deactivate Office on all PCs/Macs.")
+                $notes.Add("CAUTION: $(Get-LoaCountPhrase -Count $winActTotal -Singular 'desktop Office activation') found -- F3 will deactivate Office on all PCs/Macs.")
             }
         }
         # Windows Enterprise caveat: F3's Windows Enterprise E3 license has the same OS

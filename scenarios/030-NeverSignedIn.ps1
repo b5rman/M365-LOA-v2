@@ -651,7 +651,7 @@
             $activityLine = if ($identityOnly030) {
                 "Holds only identity-class paid licenses ($idNames030) -- these carry no Exchange, Teams, OneDrive or SharePoint services, so no workload activity is expected."
             } elseif ($hasActivityData) {
-                "Last ${rpd}d - emails: $([int]$ctx.EmailSend) sent, $([int]$ctx.EmailReceive) received, Teams $([int]$ctx.TeamsTotal), OneDrive $([int]$ctx.ODTotal), SharePoint $([int]$ctx.SPTotal)."
+                "Last ${rpd}d -- emails: $([int]$ctx.EmailSend) sent, $([int]$ctx.EmailReceive) received, Teams $([int]$ctx.TeamsTotal), OneDrive $([int]$ctx.ODTotal), SharePoint $([int]$ctx.SPTotal)."
             } else {
                 "No interactive sign-in on record (workload activity reports not loaded -- counts unavailable)."
             }

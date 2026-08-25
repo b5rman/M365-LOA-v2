@@ -897,7 +897,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn' {
             $results = Invoke-Scenarios -Scenarios @($script:scenario030) -Context $ctx -TenantContext $script:tenant
             $results.Count | Should -Be 1
             $rec = $results[0]
-            $rec.Text | Should -Match ([regex]::Escape('Last 90d - emails: 0 sent, 0 received, Teams 0, OneDrive 0, SharePoint 0.'))
+            $rec.Text | Should -Match ([regex]::Escape('Last 90d -- emails: 0 sent, 0 received, Teams 0, OneDrive 0, SharePoint 0.'))
             $rec.Text | Should -Not -Match 'Holds only identity licenses'
             $rec.Savings | Should -Be $ctx.AnnualCost
             $rec.Tier | Should -Be 1
@@ -6856,7 +6856,7 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline extended' {
             $rec = $results | Where-Object { $_.Tag -eq 'FRONTLINE' }
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'F3 would deactivate Office on all PCs/Macs'
-            $rec.Text | Should -Match '1 desktop Office activation found - F3 will deactivate Office on all PCs/Macs'
+            $rec.Text | Should -Match '1 desktop Office activation found -- F3 will deactivate Office on all PCs/Macs'
             $rec.Text | Should -Not -Match 'Microsoft 365 Apps for Enterprise'
         }
     }
@@ -41380,7 +41380,7 @@ Describe 'BF-102 (a) -- unmeasured CA and MDO signals in 050 and 080' {
         $mdo | Should -BeGreaterThan 0 -Because 'non-vacuity: an unpriced row would net nothing'
         $mixRec.Savings | Should -Be ([math]::Round($baseRec.Savings - ($mdo * 12), 2)) -Because 'the precautionary MDO leg is still netted; only the prose changed'
         # The compliance claim names only the measured leg.
-        $mixRec.Text | Should -Match 'covered by 1 Conditional Access policy - Entra ID P1 \([^)]*/mo\) add-ons are required for compliance\.'
+        $mixRec.Text | Should -Match 'covered by 1 Conditional Access policy -- Entra ID P1 \([^)]*/mo\) add-ons are required for compliance\.'
         $mixRec.Text | Should -Not -Match 'MDO P1[^.]*add-ons are required for compliance' -Because 'a precautionary netting must not be asserted as a measured requirement'
         # The price lives in the precaution sentence instead, and exactly once on the card.
         $mixRec.Text | Should -Match 'so the MDO P1 \([^)]*/mo\) replacement cost has been netted out as a precaution rather than on confirmed coverage\.'
@@ -46783,7 +46783,7 @@ Describe 'BF-148 -- 010 DISABLED_SHARED_MAILBOX hedges when MDO policy scope was
         $tenant = New-TestTenantContext; $tenant.MdoCoverageChecked = $false
         $rec = Get-Bf148Rec -Tenant $tenant
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match ([regex]::Escape(' Note: MDO policy scope was not evaluated - verify this mailbox is not covered by Defender policies before removing license.'))
+        $rec.Text | Should -Match ([regex]::Escape(' Note: MDO policy scope was not evaluated -- verify this mailbox is not covered by Defender policies before removing license.'))
         # Text-only fix: the hedge convention here is HEDGE IN TEXT, KEEP THE MONEY.
         $rec.Savings    | Should -Be $checkedRec.Savings
         $rec.Savings    | Should -BeGreaterThan 0 -Because 'non-vacuity: there must be a figure for the pin to protect'
@@ -49002,7 +49002,7 @@ Describe 'BF-166 -- 010 DISABLED_ACCOUNT hedges when MDO policy scope was never 
     # coverage check never ran.
     BeforeAll {
         $script:bf166s010 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
-        $script:bf166Sentence = ' Note: MDO policy scope was not evaluated - verify this mailbox is not covered by Defender policies before removing license.'
+        $script:bf166Sentence = ' Note: MDO policy scope was not evaluated -- verify this mailbox is not covered by Defender policies before removing license.'
 
         # Disabled, licensed, paid, NOT a shared mailbox / room -- the generic fall-through.
         # MailboxType is set so Test-ExoDataVerified's per-user depth check is satisfied and
@@ -49116,7 +49116,7 @@ Describe 'BF-166 -- 010 DISABLED_ACCOUNT hedges when MDO policy scope was never 
             (Join-Path $script:scenarioDir '010-DisabledAccount.ps1'),
             (Join-Path $script:scenarioDir '020-SharedMailbox.ps1')
         )
-        $needle = 'Note: MDO policy scope was not evaluated - verify this mailbox is not covered by Defender policies before removing license.'
+        $needle = 'Note: MDO policy scope was not evaluated -- verify this mailbox is not covered by Defender policies before removing license.'
         $counts = @{}
         foreach ($f in $files) {
             Test-Path $f | Should -BeTrue -Because 'non-vacuity: the scan must really read the scenario sources'
@@ -49546,7 +49546,7 @@ Describe 'BF-165 -- 050 right-size cards do not close with removal advice' {
             $rec = Invoke-B165 (New-B165Ctx -DaysSinceSignIn 60)
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'candidate for removal or reassignment' -Because 'this fixture must land on the flat-removal branch'
-            $rec.Text | Should -Match ([regex]::Escape(" Note: user has data (mailbox: 1 GB) - verify data retention before removing the license."))
+            $rec.Text | Should -Match ([regex]::Escape(" Note: user has data (mailbox: 1 GB) -- verify data retention before removing the license."))
         }
 
         It 'MONEY UNCHANGED: the right-size card books the same delta and keeps the Tier-1 hatch' {

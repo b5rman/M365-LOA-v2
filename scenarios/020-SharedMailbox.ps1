@@ -194,7 +194,7 @@
         # Safe to remove license
         $mdoCoverageChecked = if ($tenant -and $tenant.ContainsKey('MdoCoverageChecked')) { $tenant.MdoCoverageChecked } else { $true }
         $mdoWarning = if (-not $mdoCoverageChecked) {
-            " Note: MDO policy scope was not evaluated - verify this mailbox is not covered by Defender policies before removing license."
+            " Note: MDO policy scope was not evaluated -- verify this mailbox is not covered by Defender policies before removing license."
         } else { "" }
         $archiveWarning = if (-not $ctx.ArchiveStatus) {
             " Note: Archive status could not be verified -- confirm no in-place archive exists before making license changes."

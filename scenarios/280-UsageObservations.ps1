@@ -111,7 +111,7 @@
             $rec = [Recommendation]::new()
             $rec.Tag = 'NO_APP_CLIENT'; $rec.Category = 'Usage Observation'
             if ($m365AppMeasured) {
-                $rec.Text = "No M365 desktop, web, or mobile app activity detected - workload activity (email, Teams, OneDrive, SharePoint) may be occurring via delegated access, forwarding, or background sync."
+                $rec.Text = "No M365 desktop, web, or mobile app activity detected -- workload activity (email, Teams, OneDrive, SharePoint) may be occurring via delegated access, forwarding, or background sync."
             } else {
                 $rec.Text = "M365 desktop/web/mobile app usage could not be measured this run (the M365 Apps usage report was unavailable), even though other workload activity (email, Teams, OneDrive, SharePoint) was detected -- verify actual app usage before treating this as delegated access, forwarding, or background sync."
             }
@@ -120,7 +120,7 @@
         } elseif ($ctx.NoDesktopApps -and $hasDesktopEntitlement) {
             $rec = [Recommendation]::new()
             $rec.Tag = 'WEB_MOBILE_ONLY'; $rec.Category = 'Usage Observation'
-            $rec.Text = "No desktop apps used - uses web/mobile only. A web-only license may be sufficient."
+            $rec.Text = "No desktop apps used -- uses web/mobile only. A web-only license may be sufficient."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $results.Add($rec)
         }
