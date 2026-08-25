@@ -90,7 +90,7 @@
                 $exoSavings = [math]::Round($exo2Price - $exo1Price, 2)
                 $exoAnnualSavings = [math]::Round($exoSavings * 12, 2)
                 $mbDisplay = if ($mbSizeMB -ge 1024) { "$([math]::Round($mbSizeMB / 1024, 1)) GB" } else { "$([math]::Round($mbSizeMB, 0)) MB" }
-                $emailNote = "$($ctx.EmailTotal) emails in the report period ($($ctx.EmailIntensity) intensity)"
+                $emailNote = "$(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails') in the report period ($($ctx.EmailIntensity) intensity)"
                 # RC2 (finding #43): IsLitigationHold/AutoExpandingArchive are EXO-sourced --
                 # SkuInventory.psm1 populates them only inside "if ($exoConnected)", so on a
                 # -SkipEXO run (or a failed EXO connection) both silently read false for every
