@@ -443,27 +443,54 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.159** -- latest change below; the full history (165 entries) is in
+Current: **v0.9.160** -- latest change below; the full history (166 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.159 -- The savings badge appears on the cards that state "Potential annual savings"
+### v0.9.160 -- Assessment text: grammar, honest evidence, and cards that agree with each other
 
-- Fifteen assessment card families state their figure as "Potential annual savings" -- among them the E3-to-E1 and Business downgrades, the shared-mailbox conversions, and the add-on overlap reviews -- and on those
-  cards the amount was printed as an ordinary bullet instead of the euro badge every other
-  savings card shows. The dashboards' badge reader recognised the neighbouring wordings
-  ("Savings", "Annual savings", "Estimated compliance cost") but not this one. It now does,
-  in both the assessment heatmap and the remediation dashboard, so the E3-to-E1, Frontline
-  downgrade, shared-mailbox conversion, Defender overlap, Power BI, Audio Conferencing,
-  F3-to-F1, room-and-equipment, archive, Intune Suite, Exchange-only and Business Premium
-  cards all present their amount the same way. No figure changes.
-- The badge stays a statement of money actually found. A conditional amount -- worded
-  "Potential savings if confirmed" or "Annual savings once a reclaim path is established" --
-  is deliberately still shown without a badge, and two cards that could book nothing while
-  quoting a figure were corrected: the Business Premium downgrade now explains that the
-  compliance licences to be added back cost as much as the downgrade saves, instead of
-  printing a zero; and the shared-mailbox conversion card states no savings figure at all
-  for an account whose licences carry no price on record.
-- **Test coverage**: 5,307 -> 5,328 Pester tests.
+- Counts now read as English. Around forty-five places where an assessment counted something
+  -- add-ons, admin roles, Teams actions, emails sent, days since a sign-in, desktop
+  activations -- paired the number with a fixed word or a bracketed "(s)", so a count of
+  exactly one read as "1 add-on(s)" or "1 days ago". Every one of these now agrees in number,
+  and where the sentence also carries a verb or pronoun tied to the count -- a desktop-
+  activation note that says whether "it" or "they" should still be in use -- those agree too.
+  Only the wording changed; the same accounts are flagged, at the same figures.
+- Policy names shown on a compliance card are now wrapped in quotes. Some Conditional Access
+  policy names carry their own colon (a Microsoft-managed preset naming itself
+  "Microsoft-managed: Multifactor authentication..."), and printed bare that colon read as the
+  start of a second clause rather than part of the name.
+- A few cards joined two independent statements with a comma and "however", reading as one
+  run-on instead of two facts; these now use the report's own double-dash separator, matching
+  the rest of the document. One executive-summary row that still used a single hyphen is
+  switched to the same separator.
+- "Licence" is now spelled "license" everywhere an assessment emits it, matching the spelling
+  used everywhere else in the report.
+- Eleven scenario files each had one genuine grammar defect in a card's wording -- a sentence
+  missing its subject, a dropped article, a modifier describing the wrong word, a sentence
+  repeated in full, two clauses joined with the wrong conjunction, or a sentence structured so
+  the reader has to re-read it to find the actual subject. Each now says the same thing
+  correctly.
+- The non-interactive sign-in evidence behind the automation-account checks is more honest
+  about what it shows. The application list behind a sign-in pattern is capped at three; the
+  sentence now says "including" once there are more than three, instead of implying the three
+  shown are the whole list. And when the case for "looks like a real user's device" rests
+  entirely on the number of applications used rather than any device signal (0% device-bound),
+  the explanation now leads with the token-refresh reading instead of a device claim the data
+  does not support.
+- Four cards were rewritten so they no longer talk past each other. A "no workload activity
+  ever recorded" claim now says what it actually means -- that the usage reports carry no
+  activity date for the account, not that the account has none. A savings note that credits
+  another held license for keeping a protection in place now names every license supplying it,
+  not just the first one found. And the E3-to-E1 downgrade card now points to a co-held Suite
+  Inversion or E3-to-E5 finding on the same account when one is present, so the two read as
+  alternatives instead of independent claims.
+- Two more cards were corrected for the same reason. The admin-account review now states
+  plainly when workload activity could not be measured this run, instead of staying silent
+  about it, and its PIM note now asks whether the elevated role assignments are still needed --
+  leaving the separate PIM-licensing question to the compliance check that already prices it.
+  The Business security-gap card now states that Defender for Office 365 does not apply when
+  the account has no Exchange Online mailbox to protect, rather than pitching it regardless.
+- **Test coverage**: 5,328 -> 5,370 Pester tests.
 
 ## License
 
