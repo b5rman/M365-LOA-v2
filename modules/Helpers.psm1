@@ -4204,6 +4204,19 @@ function Test-AnyFullRemovalClaimed {
     return $false
 }
 
+function Get-LoaCountPhrase {
+    # PR-A (2026-08-25): count-aware noun phrase -- kills the "1 add-on(s)" / "1 days ago"
+    # interpolation class. Default plural = Singular + 's'.
+    param(
+        [Parameter(Mandatory)][long]$Count,
+        [Parameter(Mandatory)][string]$Singular,
+        [string]$Plural
+    )
+    if (-not $Plural) { $Plural = "${Singular}s" }
+    if ($Count -eq 1) { return "1 $Singular" }
+    return "$Count $Plural"
+}
+
 #endregion
 
 Export-ModuleMember -Function @(
@@ -4278,5 +4291,6 @@ Export-ModuleMember -Function @(
     'Get-HoldDisclosure',
     'Get-UnlicensedOneDriveRetentionFact',
     'Test-HasMailboxEvidence',
-    'Get-DuplicateNameLookup'
+    'Get-DuplicateNameLookup',
+    'Get-LoaCountPhrase'
 )

@@ -6693,3 +6693,10 @@ Describe 'Get-DesktopActivationCount (FU-12)' {
         Get-DesktopActivationCount -Lookups @{ Activations = 'not a lookup' } -Upn 'a@x.com' | Should -Be 0
     }
 }
+
+Describe 'Get-LoaCountPhrase (PR-A pluralization)' {
+    It 'renders singular at count 1' { Get-LoaCountPhrase -Count 1 -Singular 'day' | Should -BeExactly '1 day' }
+    It 'renders default plural otherwise' { Get-LoaCountPhrase -Count 5 -Singular 'day' | Should -BeExactly '5 days' }
+    It 'renders zero as plural' { Get-LoaCountPhrase -Count 0 -Singular 'add-on' | Should -BeExactly '0 add-ons' }
+    It 'honors an explicit plural' { Get-LoaCountPhrase -Count 2 -Singular 'mailbox' -Plural 'mailboxes' | Should -BeExactly '2 mailboxes' }
+}
