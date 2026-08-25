@@ -11105,12 +11105,21 @@ Describe 'Scenario evaluation -- 081-BusinessToFrontline' {
         $results[0].Text | Should -Match 'Kiosk-tier'
         $results[0].Text | Should -Match 'do support editing'
         $results[0].Text | Should -Not -Match 'view-only'
-        # Task C9 (item 10): "otherwise a candidate for $targetName" sidesteps a/an
-        # agreement entirely by putting the article on the fixed word "candidate", not the
-        # variable product name -- DESKLESSPACK resolves to "Office 365 F3" (a vowel-sound
-        # name the old "a $targetName" wording rendered as the wrong "a Office 365 F3").
-        $results[0].Text | Should -Match 'a candidate for Office 365 F3'
+        # Task C9 (item 10) + CUBIC (PR #201). C9 sidestepped a/an agreement by putting the
+        # article on the fixed word "candidate" rather than the variable product name --
+        # DESKLESSPACK resolves to "Office 365 F3", a vowel-sound name the older
+        # "a $targetName" wording rendered as the wrong "a Office 365 F3". The lead now
+        # carries NO article before the product at all, so that hazard is structurally gone;
+        # the negative guard stays to catch a revert.
+        #
+        # CUBIC: the lead must AFFIRM that web/mobile-only usage suits the target. The
+        # "-- otherwise it would be a candidate for X" form resolved "otherwise" to the
+        # conditional sense, negating the very usage that QUALIFIES the account for this
+        # downgrade -- the real blocker is the SharePoint activity named in the next
+        # sentence. Aligned with the sibling hold/archive branch (081:98), which had it right.
+        $results[0].Text | Should -Match 'uses web/mobile apps only, which would otherwise suit Office 365 F3'
         $results[0].Text | Should -Not -Match ' a Office'
+        $results[0].Text | Should -Not -Match 'otherwise it would be a candidate' -Because 'the conditional sense negates the qualifying usage'
     }
 
     It 'Task C9 (item 10): article fix also holds for an "a"-taking product name (SP-hedge branch, no-Teams Business Basic -> Microsoft 365 F3 EEA (no Teams))' {
@@ -11136,7 +11145,8 @@ Describe 'Scenario evaluation -- 081-BusinessToFrontline' {
         $results[0].Tier | Should -Be 2
         $results[0].Confidence | Should -Be 'Review'
         $results[0].Savings | Should -Be 0
-        $results[0].Text | Should -Match 'a candidate for Microsoft 365 F3 EEA \(no Teams\)'
+        $results[0].Text | Should -Match 'uses web/mobile apps only, which would otherwise suit Microsoft 365 F3 EEA \(no Teams\)'
+        $results[0].Text | Should -Not -Match 'otherwise it would be a candidate' -Because 'the conditional sense negates the qualifying usage'
     }
 
     It 'Demotes the savings-bearing downgrade to Review/Savings=0 with the cause-neutral note when ExoConnected is false (EXO-unverified: HasArchiveMailbox/IsLitigationHold read false)' {
@@ -11404,9 +11414,12 @@ Describe 'Scenario evaluation -- 081-BusinessToFrontline' {
         $results[0].Confidence | Should -Be 'Review'
         $results[0].Savings    | Should -Be 0
         $results[0].Text       | Should -Match 'mailbox size could not be measured'
-        # Task C9 (item 10): same article fix at the RC2 unmeasured-mailbox site.
-        $results[0].Text | Should -Match 'a candidate for Office 365 F3'
+        # Task C9 (item 10) + CUBIC (PR #201): same article fix and same affirming lead at
+        # the RC2 unmeasured-mailbox site -- the blocker here is the unverifiable 2 GB
+        # ceiling named next, not the web/mobile-only usage.
+        $results[0].Text | Should -Match 'uses web/mobile apps only, which would otherwise suit Office 365 F3'
         $results[0].Text | Should -Not -Match ' a Office'
+        $results[0].Text | Should -Not -Match 'otherwise it would be a candidate' -Because 'the conditional sense negates the qualifying usage'
     }
 
     It 'Task C9 (item 10): article fix also holds for an "a"-taking product name at the RC2 unmeasured-mailbox branch (no-Teams Business Basic -> Microsoft 365 F3 EEA (no Teams))' {
@@ -11429,7 +11442,8 @@ Describe 'Scenario evaluation -- 081-BusinessToFrontline' {
         $results[0].Confidence | Should -Be 'Review'
         $results[0].Savings | Should -Be 0
         $results[0].Text | Should -Match 'mailbox size could not be measured'
-        $results[0].Text | Should -Match 'a candidate for Microsoft 365 F3 EEA \(no Teams\)'
+        $results[0].Text | Should -Match 'uses web/mobile apps only, which would otherwise suit Microsoft 365 F3 EEA \(no Teams\)'
+        $results[0].Text | Should -Not -Match 'otherwise it would be a candidate' -Because 'the conditional sense negates the qualifying usage'
     }
 
     It 'Null mailbox size WITHOUT the MailboxUsage token stays on the savings path (measured-absent per the RC2 token contract -- plan-review fix #6)' {
