@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,328 tests
+tests/                                   # 29 Pester test files, 5,401 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -499,7 +499,7 @@ Current: **v0.9.160** -- latest change below; the full history (166 entries) is 
   reason to upgrade on the same account where it had just said that protection does not
   apply, and its not-applicable note moved to the end of the option instead of opening it.
   And three call counts that the count-agreement pass missed still read "(1 calls)".
-- **Test coverage**: 5,328 -> 5,394 Pester tests.
+- **Test coverage**: 5,328 -> 5,401 Pester tests.
 
 ## License
 

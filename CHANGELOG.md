@@ -59,7 +59,7 @@ Pester test count the change was gated on. The current release is summarised in
   reason to upgrade on the same account where it had just said that protection does not
   apply, and its not-applicable note moved to the end of the option instead of opening it.
   And three call counts that the count-agreement pass missed still read "(1 calls)".
-- **Test coverage**: 5,328 -> 5,394 Pester tests.
+- **Test coverage**: 5,328 -> 5,401 Pester tests.
 
 ### v0.9.159 -- The savings badge appears on the cards that state "Potential annual savings"
 
