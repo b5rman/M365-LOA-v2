@@ -86,7 +86,7 @@
                 if ($ctx.TeamsMeetingsOrganized -lt 3) {
                     $shelfCost = [math]::Round((Get-SkuMonthlyPrice $sku) * 12, 2)
                     if ($shelfCost -le 0) { continue }
-                    $mtgNote = if ($ctx.TeamsMeetingsOrganized -eq 0) { "organized 0 meetings" } else { "organized only $($ctx.TeamsMeetingsOrganized) meeting(s)" }
+                    $mtgNote = if ($ctx.TeamsMeetingsOrganized -eq 0) { "organized 0 meetings" } else { "organized only $(Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'meeting')" }
                     $hasAttendeeActivity = ($ctx.TeamsTotal -gt 0)
                     $rec = [Recommendation]::new()
                     $rec.Tier = 2

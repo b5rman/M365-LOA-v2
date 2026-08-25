@@ -82,8 +82,8 @@
         $humanTeams135 = Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized
         $humanTeamsParts135 = [System.Collections.Generic.List[string]]::new()
         if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$humanTeamsParts135.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'organized Teams meeting')") }
-        if ($ctx.TeamsCalls -gt 0)             { [void]$humanTeamsParts135.Add("$($ctx.TeamsCalls) Teams calls") }
-        if ($ctx.TeamsPrivateMsg -gt 0)        { [void]$humanTeamsParts135.Add("$($ctx.TeamsPrivateMsg) private Teams chat messages") }
+        if ($ctx.TeamsCalls -gt 0)             { [void]$humanTeamsParts135.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsCalls -Singular 'Teams call')") }
+        if ($ctx.TeamsPrivateMsg -gt 0)        { [void]$humanTeamsParts135.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsPrivateMsg -Singular 'private Teams chat message')") }
         $signInDataAvailable = ($tenant -and $tenant.ContainsKey('AvailableData') -and $tenant.AvailableData -contains 'SignInData')
         if ($signInDataAvailable -and ($ctx.IsDormant -or ($ctx.LastSignIn -eq "" -and $ctx.EmailTotal -eq 0))) {
             $daysPart = if ($ctx.DaysSinceSignIn -ne '' -and $null -ne $ctx.DaysSinceSignIn) { "for $($ctx.DaysSinceSignIn) days" } else { 'on record' }

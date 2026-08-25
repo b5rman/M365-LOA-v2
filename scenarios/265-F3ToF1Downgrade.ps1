@@ -152,7 +152,7 @@
         # branch below and must not double-present as benign "Other activity" context
         # (RC1 ord 87); the hedge sentence names it with the correct framing instead.
         $f3ActivityParts = [System.Collections.Generic.List[string]]::new()
-        if ($ctx.TeamsChatMsg -gt 0) { [void]$f3ActivityParts.Add("$($ctx.TeamsChatMsg) Teams chat messages") }
+        if ($ctx.TeamsChatMsg -gt 0) { [void]$f3ActivityParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsChatMsg -Singular 'Teams chat message')") }
         if ($ctx.TeamsMeetings -gt 0) { [void]$f3ActivityParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsMeetings -Singular 'Teams meeting')") }
         # BF-048: TeamsMeetingsOrganized is not one of TeamsTotal's summands and was consulted
         # nowhere here, so for a meetings-only user this list stayed empty and control fell to

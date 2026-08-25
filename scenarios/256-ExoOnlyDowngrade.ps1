@@ -771,7 +771,7 @@
         # on this expression shape, PS 7.5).
         $netAnnualSave = [math]::Max([decimal]0, [math]::Round($netDelta * 12, 2))
 
-        $actNote = if ($ctx.EmailTotal -gt 0) { " ($($ctx.EmailTotal) emails in the reporting period)" } else { "" }
+        $actNote = if ($ctx.EmailTotal -gt 0) { " ($(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails') in the reporting period)" } else { "" }
         # Price guard on the DISPLAYED holder price (250's cubic-P2-era convention): an
         # unpriced held SKU (e.g. the HUB-channel M3 spelling, no CSP row yet) must omit
         # the parenthetical, never render a factually false "(EUR 0.00/mo)".

@@ -88,7 +88,7 @@
             $kioskCompNote = " Neither Exchange Plan 1 nor Exchange Kiosk includes $($compParts -join ' and '). This is a pre-existing gap the downgrade does not change -- consider adding the missing license(s) or excluding the account from that policy scope."
         }
 
-        $emailVolume = if ($ctx.EmailTotal -gt 0) { ", $($ctx.EmailTotal) emails ($($ctx.EmailSend) sent, $($ctx.EmailReceive) received)" } else { "" }
+        $emailVolume = if ($ctx.EmailTotal -gt 0) { ", $(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails') ($($ctx.EmailSend) sent, $($ctx.EmailReceive) received)" } else { "" }
 
         # RC2 (finding #71): the client-usage claims (UsesOutlookDesktop/EmailClientsStr/
         # EmailApp, read at lines 45-51 above) all come from the emailAppUsage report, which

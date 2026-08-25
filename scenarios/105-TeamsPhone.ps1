@@ -236,8 +236,8 @@
             -not $sharedMailboxClaimed -and -not $nonHumanPremiumClaimed) {
             # Teams activity context: is the user active in Teams but just not calling?
             $cpCtxParts = [System.Collections.Generic.List[string]]::new()
-            if ($ctx.TeamsMeetings -gt 0) { [void]$cpCtxParts.Add("$($ctx.TeamsMeetings) meetings") }
-            if ($ctx.TeamsChatMsg -gt 0) { [void]$cpCtxParts.Add("$($ctx.TeamsChatMsg) chat messages") }
+            if ($ctx.TeamsMeetings -gt 0) { [void]$cpCtxParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsMeetings -Singular 'meeting')") }
+            if ($ctx.TeamsChatMsg -gt 0) { [void]$cpCtxParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsChatMsg -Singular 'chat message')") }
             $cpCtxNote = if ($cpCtxParts.Count -gt 0) { " Other Teams usage: $($cpCtxParts -join ', ')." } else { "" }
 
             # RC2 (finding #37): on the fallback basis (PstnData unavailable), ctx.TeamsCalls

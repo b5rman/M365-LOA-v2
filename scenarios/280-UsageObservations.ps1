@@ -140,7 +140,7 @@
         if ($ctx.TeamsIntensity -eq "Low" -and $ctx.HasTeamsEntitlement -and $ctx.Teams) {
             $rec = [Recommendation]::new()
             $rec.Tag = 'LOW_TEAMS'; $rec.Category = 'Usage Observation'
-            $rec.Text = "Low Teams activity ($($ctx.TeamsTotal) actions). A full Teams license may not be needed."
+            $rec.Text = "Low Teams activity ($(Get-LoaCountPhrase -Count $ctx.TeamsTotal -Singular 'action')). A full Teams license may not be needed."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $results.Add($rec)
         }

@@ -88,7 +88,7 @@
                 $sgActivityLoaded = $tenant -and $tenant.AvailableData -contains 'ActivityData'
                 $sgExposureParts = @()
                 if ($sgDevicesLoaded) { $sgExposureParts += "$($ctx.ManagedDeviceCount) Intune-enrolled device$(if ($ctx.ManagedDeviceCount -eq 1) { '' } else { 's' })" }
-                if ($sgActivityLoaded) { $sgExposureParts += "$($ctx.EmailTotal) email actions in the period" }
+                if ($sgActivityLoaded) { $sgExposureParts += "$(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email action') in the period" }
                 $sgExposureNote = if ($sgExposureParts.Count -gt 0) { " Exposure for this user: $($sgExposureParts -join ', ')." } else { "" }
                 # Batch 3 Item 11b (inverted from the spec: 110 runs before 140, so the
                 # cross-reference must live HERE, looking back at 110's tag). Bundling claim

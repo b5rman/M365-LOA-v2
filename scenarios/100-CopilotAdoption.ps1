@@ -454,7 +454,7 @@
                     # printing "EUR 0.00/mo (EUR 0.00/yr)" reads as a measured zero rather than a
                     # missing price. Savings was already 0 on this branch, so no money moves.
                     $tpPotential = if ($tpPriced) { " Potential savings: $([char]0x20AC)$($tpCost.ToString('N2'))/mo ($([char]0x20AC)$($tpAnnual.ToString('N2'))/yr)." } else { $tpNoPriceNote }
-                    $rec.Text = "Has both Teams Premium$tpMo and Microsoft 365 Copilot. Copilot includes Teams Intelligent Recap. This user organized $($ctx.TeamsMeetingsOrganized) meeting(s) -- review whether Premium's advanced webinar branding is needed.$tpPotential"
+                    $rec.Text = "Has both Teams Premium$tpMo and Microsoft 365 Copilot. Copilot includes Teams Intelligent Recap. This user organized $(Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'meeting') -- review whether Premium's advanced webinar branding is needed.$tpPotential"
                     # Savings stay 0: the user IS organizing meetings, so Teams Premium may be
                     # in legitimate use -- claiming the full annual cost would inflate the
                     # savings column for a Review-confidence finding (text says "potential").

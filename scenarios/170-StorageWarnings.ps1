@@ -125,7 +125,7 @@
             $odGB = [math]::Round($odStorageMB / 1024, 1)
             $pctUsed = [math]::Round($odStorageMB / 1048576 * 100, 0)
             $odCtxParts = [System.Collections.Generic.List[string]]::new()
-            if ($ctx.ODFileCount -gt 0) { [void]$odCtxParts.Add("$($ctx.ODFileCount) files stored") }
+            if ($ctx.ODFileCount -gt 0) { [void]$odCtxParts.Add("$(Get-LoaCountPhrase -Count $ctx.ODFileCount -Singular 'file') stored") }
             if ($ctx.ODTotal -gt 0) { [void]$odCtxParts.Add("$(Get-LoaCountPhrase -Count $ctx.ODTotal -Singular 'OneDrive action') in the report period") }
             $odCtx = if ($odCtxParts.Count -gt 0) { ", $($odCtxParts -join ', ')" } else { "" }
 
@@ -278,7 +278,7 @@
                 # organized Teams meeting (not a TeamsTotal summand) and the client-platform
                 # flags that feed ctx.HasAnyActivity. Cite whichever of those was recorded so the
                 # card always names its own evidence rather than leaving the reader to guess.
-                if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$bf056ActParts.Add("$($ctx.TeamsMeetingsOrganized) Teams meeting(s) organized") }
+                if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$bf056ActParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'Teams meeting organized' -Plural 'Teams meetings organized')") }
                 if ($ctx.TeamsPlatStr) { [void]$bf056ActParts.Add("Teams client platforms: $($ctx.TeamsPlatStr)") }
                 $bf056AppPlat = [System.Collections.Generic.List[string]]::new()
                 if ($ctx.UsesDesktop) { [void]$bf056AppPlat.Add('desktop') }

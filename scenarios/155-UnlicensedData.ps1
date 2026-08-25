@@ -20,7 +20,7 @@
         # anchor gates on SignInDataLoaded (155 has no sign-in DependsOn).
         $mbSizeDisplay = if ($hasOrphanedMail) { if ([decimal]$mbSizeMB -ge 1024) { "$([math]::Round([decimal]$mbSizeMB / 1024, 1)) GB" } else { "$([int]$mbSizeMB) MB" } } else { "" }
         $odSizeDisplay = if ($hasOrphanedOD) { if ([decimal]$odStorageMB -ge 1024) { "$([math]::Round([decimal]$odStorageMB / 1024, 1)) GB" } else { "$([int]$odStorageMB) MB" } } else { "" }
-        $odFilesSuffix = if ($hasOrphanedOD -and $ctx.ODFileCount -gt 0) { " ($($ctx.ODFileCount) files)" } else { "" }
+        $odFilesSuffix = if ($hasOrphanedOD -and $ctx.ODFileCount -gt 0) { " ($(Get-LoaCountPhrase -Count $ctx.ODFileCount -Singular 'file'))" } else { "" }
         $udSignInAnchor = if ($ctx.SignInDataLoaded) {
             if ($ctx.LastSignIn) { " Last interactive sign-in: $($ctx.LastSignIn) ($(Get-LoaCountPhrase -Count $ctx.DaysSinceSignIn -Singular 'day') ago) -- staleness context only; the retention clocks above run from the license-removal date, which this audit does not capture." } else { " No interactive sign-in on record for this account." }
         } else { "" }
