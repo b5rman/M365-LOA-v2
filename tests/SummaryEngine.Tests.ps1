@@ -1781,7 +1781,7 @@ Describe 'PR-C -- the Teams Phone / Calling Plan exec row books tag SLICES, not 
             -Because 'the other 295.60 belongs to the co-fired Shelfware finding on the same row'
     }
 
-    It 'the old primary-partition form would have read ZERO here (mutation evidence, stated)' {
+    It 'the old primary-partition form would have shown only ONE of the two seats (mutation evidence, stated)' {
         # Non-vacuity: the two seats above sum to 208.80 under slices while the pre-PR-C
         # $catSavings form -- ((catSavings "Teams Phone Review") + (catSavings "Calling Plan
         # Right-Sizing")) -- sees only phone2's primary row, i.e. 104.40 of the 208.80. The
@@ -1814,5 +1814,62 @@ Describe 'PR-C -- the Teams Phone / Calling Plan exec row books tag SLICES, not 
         $line = @(Get-Content $outPath | Where-Object { $_ -match 'Teams Phone PSTN review' })[0]
         $line | Should -Not -BeNullOrEmpty
         $line | Should -Not -Match ([regex]::Escape([string][char]0x20AC)) -Because 'the line is a count, not a figure'
+    }
+}
+
+Describe 'PR-C fix1 -- the .txt methodology block matches what 105 now does' {
+    BeforeAll {
+        # The Optimization Summary .txt is a customer-facing deliverable. Its Teams Phone
+        # methodology bullet made two claims that PR-C falsified: that the finding is
+        # review-only, and that PSTN routes "are not detectable" by the audit. The heatmap
+        # guide and SCENARIOS.md were updated with the money change; this third surface was
+        # missed, which is why it is pinned here rather than left to a reader to notice.
+        $script:f1TxtRows = @(
+            (New-MockUserRow -UPN 'tp@c.com' -AnnualCost 300 -Savings 104.40 -Category 'Teams Phone Review' `
+                -Tags 'TEAMS_PHONE' -Breakdown 'TEAMS_PHONE=104.40')
+        )
+        $script:f1TxtSum = Build-ExecutiveSummary -UserRows $script:f1TxtRows -SkuInventoryData @{}
+        $script:f1TxtPath = Export-OptimizationSummaryText -UserRows $script:f1TxtRows `
+            -SummaryRows $script:f1TxtSum -OutputFolder $TestDrive -Timestamp 'PRCFIX1'
+        $script:f1TxtBody = Get-Content $script:f1TxtPath -Raw
+    }
+
+    It 'no longer claims the routes are undetectable -- the audit reads both call logs' {
+        $script:f1TxtBody | Should -Not -Match 'these PSTN routes are not detectable via licensing data' `
+            -Because 'a collected Direct Routing log detects exactly that'
+        $script:f1TxtBody | Should -Match 'both are visible in the call logs'
+    }
+
+    It 'states the costed condition and the review fallback, so the block agrees with the money' {
+        $script:f1TxtBody | Should -Match 'BOTH the PSTN and Direct Routing logs were collected in full'
+        $script:f1TxtBody | Should -Match 'costed as a'
+        $script:f1TxtBody | Should -Match 'the finding stays a'
+        $script:f1TxtBody | Should -Match 'review with no figure'
+    }
+
+    It 'keeps the verify-the-number caution and carries the Telstra exclusion' {
+        # The caution is the safety half and must survive the reword; Telstra is the same
+        # fact the booked card now states, so the two surfaces agree.
+        $script:f1TxtBody | Should -Match 'before removing the Teams Phone license'
+        $script:f1TxtBody | Should -Match 'a number is still assigned'
+        $script:f1TxtBody | Should -Match 'excludes Telstra calling plans'
+    }
+
+    It 'the block stays ASCII and within the file existing line width' {
+        # Same shape as its neighbours -- the .txt is fixed-width plain text.
+        # Select the METHODOLOGY block by position, not by keyword: a keyword sweep also
+        # catches the unrelated (and pre-existing, 122-char) 'Teams Phone PSTN review' count
+        # line further up the file, which this assertion does not own.
+        $all = @(Get-Content $script:f1TxtPath)
+        $start = [array]::FindIndex($all, [Predicate[string]]{ param($x) $x -match '^  - Teams Phone: a Teams Phone SKU without' })
+        $start | Should -BeGreaterThan -1 -Because 'non-vacuity: the methodology bullet must be in the output'
+        $end = [array]::FindIndex($all, $start + 1, [Predicate[string]]{ param($x) $x -match '^  - ' })
+        $end | Should -BeGreaterThan $start -Because 'non-vacuity: the block must be followed by another bullet'
+        $lines = @($all[$start..($end - 1)])
+        $lines.Count | Should -BeGreaterThan 4 -Because 'non-vacuity: the reworded block must actually be in the output'
+        foreach ($l in $lines) {
+            $l.Length | Should -BeLessOrEqual 100 -Because "line exceeds the block's width: $l"
+            ($l -match '^[\x20-\x7E]*$') | Should -BeTrue -Because "non-ASCII in the .txt block: $l"
+        }
     }
 }

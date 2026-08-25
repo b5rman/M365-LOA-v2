@@ -165,10 +165,12 @@
             # complete) the route note below already carries that determination: the nonzero
             # arms state it outright, and the fully-authoritative both-zero arm presents the
             # two authoritative zero counts and lets them speak -- its explicit determination
-            # sentence was deliberately trimmed (2026-07-28 card review), and PR-C's reclaim
-            # sentence below does not reinstate one: it offers an option ("may be a candidate
-            # for reclaim -- or for a calling route") rather than declaring the route absent.
-            # Either way the
+            # sentence was deliberately trimmed (2026-07-28 card review). PR-C's reclaim
+            # sentence below opens "With no calling route in evidence", which IS a hedged
+            # determination clause -- but it names the EVIDENCE and then offers an option
+            # ("may be a candidate for reclaim -- or for a calling route if telephony is
+            # planned") rather than asserting that no route exists, which is the claim the
+            # trimmed sentence made. Either way the
             # pre-DR-collection hedge ("If using Direct Routing ... review with the
             # Teams administrator") is stale and contradicts it -- collapse the preamble to
             # the factual opener. Keep the full hedge verbatim on the PstnData-unavailable /
@@ -193,19 +195,42 @@
             # into is exactly the shared/resource-line pattern it warns about, and that matters
             # MORE once money is attached to the card, not less.
             #
-            # SKU pick: the FIRST bookable phone SKU in SkuList order -- deterministic, never
-            # price-sorted. PHONESYSTEM_VIRTUALUSER is excluded BY NAME, the same way
-            # Helpers.psm1's Get-TeamsDependentAddonNote excludes it (cubic PR #83, Finding 5):
-            # it is the Teams Phone RESOURCE ACCOUNT license (auto attendants, call queues),
-            # where placing no calls is the NORMAL state rather than evidence of waste.
-            # Excluding it via its 0.00 price instead would route it to the price guard below
-            # and print "not in the current price list" -- a different, and untrue, statement.
+            # SKU pick, in the repo's documented order (190's candidate pick, PR #166):
+            # UNCLAIMED first -> PRICED -> SkuList order as the tie-break. Never price-sorted.
+            #
+            # UNCLAIMED: MCOEV sits in the suiteIncludes of 21 suites (SPE_E5, ENTERPRISEPREMIUM,
+            # MEETING_ROOM, Teams Rooms Pro, the E5 no-Teams/EEA/HUB spellings, the EDU A5 pair,
+            # DEVELOPERPACK_E5, ...), so 070-DuplicateDetection routinely flags a standalone
+            # MCOEV held beside one, books its FULL cost and stamps it (070:198). Both recs are
+            # Tier 2 and OutputWriter sums every Tier -le 2 rec, so without this guard one
+            # 104.40 licence booked 208.80 (reproduced end to end; column 98 read
+            # DUPLICATE=104.40;TEAMS_PHONE=104.40). SKU-PRECISE on purpose -- a second,
+            # unclaimed phone seat on the same account keeps its own finding.
+            #
+            # PRICED: MCOEV_GOV, MCOEV_DOD and TEAMS_PHONE_STANDARD are real TeamsPhoneSkus
+            # members with no price row. Taking the first member outright let an unpriced SKU
+            # steal the pick, hit the R9 guard and delete a real reclaim on a priced MCOEV
+            # sitting beside it. The priced filter therefore runs BEFORE the ordering, exactly
+            # as 190's does ("a mapped-but-unpriced entry must not steal the pick"); the
+            # unpriced-naming card is the fallback for when NO candidate is priced.
+            #
+            # PHONESYSTEM_VIRTUALUSER is excluded BY NAME, the same way Helpers.psm1's
+            # Get-TeamsDependentAddonNote excludes it (cubic PR #83, Finding 5). The decision is
+            # SKU-level, not account-level: the zero-cost Teams Phone RESOURCE ACCOUNT licence
+            # (auto attendants, call queues) is not waste and is skipped, but a real MCOEV held
+            # beside one is genuinely over-licensed on a routeless seat and still books.
+            # Excluding it via its 0.00 price instead would route it to the price guard and
+            # print "not in the current price list" -- a different, and untrue, statement.
             $tpPickedSku = $null
             if ($tpBothZeroAuthoritative) {
-                foreach ($phoneSku in $ctx.SkuList) {
-                    if ($phoneSku -eq 'PHONESYSTEM_VIRTUALUSER') { continue }
-                    if ($teamsPhoneSkus.Contains($phoneSku)) { $tpPickedSku = $phoneSku; break }
-                }
+                $tpCandidates = @($ctx.SkuList | Where-Object {
+                    $_ -ne 'PHONESYSTEM_VIRTUALUSER' -and $teamsPhoneSkus.Contains($_) -and
+                    -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE','DUPLICATE_REVIEW') -Sku $_)
+                })
+                $tpPriced = @($tpCandidates | Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 })
+                $tpPickedSku = if ($tpPriced.Count -gt 0) { $tpPriced[0] }
+                               elseif ($tpCandidates.Count -gt 0) { $tpCandidates[0] }
+                               else { $null }
             }
             $tpSavings = 0
             $tpReclaimNote = ""
@@ -214,9 +239,22 @@
                 $tpReclaimLead = " With no calling route in evidence, this seat may be a candidate for reclaim -- or for a calling route if telephony is planned."
                 if ($tpMonthly -gt 0) {
                     $tpSavings = [math]::Round($tpMonthly * 12, 2)
-                    # Money sentence LAST: the dashboards' extractAmount lifts a euro badge only
-                    # from a TRAILING money sentence, so anything appended after this buries it.
-                    $tpReclaimNote = "$tpReclaimLead Potential annual savings: $([char]0x20AC)$($tpSavings.ToString('N2'))."
+                    # TELSTRA EXCLUSION -- money-bearing on this arm only. Microsoft's own
+                    # getPstnCalls reference states the API "doesn't return information for
+                    # Telstra calling plans", so on a Telstra-served tenant a routeless-looking
+                    # seat would book a reclaim off a log that structurally cannot hold its
+                    # calls. Sentence kept BYTE-IDENTICAL to 106-PstnCallingPlanRightsize's
+                    # (106:119) so a reader meets one wording for one fact. Operator Connect is
+                    # NOT a gap -- pstnCallLogRow.operator is documented as covering third-party
+                    # operators via the Operator Connect Program -- so the route note's existing
+                    # "Calling Plan / Operator Connect / Teams Phone Mobile" claim stands.
+                    # It leads with a plain " Note:" after a terminal period, never " -- Note:",
+                    # which cleanBody would merge into the preceding sentence (the callout join
+                    # rule); it renders as its own callout.
+                    # Money sentence LAST: extractAmount runs on the RAW string and lifts a euro
+                    # badge only from a TRAILING money sentence, so the caveat goes BEFORE it --
+                    # anything appended after the figure buries the badge (the PR #200 class).
+                    $tpReclaimNote = "$tpReclaimLead Note: Microsoft's PSTN call log does not include Telstra calling plans. Potential annual savings: $([char]0x20AC)$($tpSavings.ToString('N2'))."
                 } else {
                     # R9 price guard (106/232/026 convention): an unpriced SKU never invents a
                     # figure -- name the product and keep the Review/0 posture.
@@ -228,9 +266,9 @@
             $rec.Confidence = if ($tpSavings -gt 0) { 'Medium' } else { 'Review' }
             $rec.Tier = 2
             # Single-claimant stamp keyed on the FIGURE, not on the arm: one $rec exit serves
-            # both the booked and the zeroed paths (unpriced SKU, resource account, every
-            # hedged arm), and only a claim that actually books euros may suppress a later
-            # scenario's finding on the same SKU.
+            # both the booked and the zeroed paths (unpriced SKU, prior claim, resource
+            # account, every hedged arm), and a card booking nothing must not stamp a claim
+            # that would suppress a later scenario's finding on the same SKU.
             if ($tpSavings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]@($tpPickedSku) }
             $results.Add($rec)
         }

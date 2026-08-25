@@ -55537,6 +55537,14 @@ Describe 'PR-C -- 105-TeamsPhone: the fully authoritative both-zero arm books a 
         It 'the resource-account license is SKIPPED in favour of a real phone SKU held beside it' {
             # SkuList order deliberately puts the virtual-user license FIRST: an exclusion
             # that terminated the walk (or ran after the pick) would book nothing here.
+            # HONEST LIMIT (measured in the fix-round-1 mutation run): since the pick became
+            # priced-preferred, this case ALONE no longer discriminates the by-name exclusion --
+            # the resource-account licence is priced 0.00, so the priced filter would drop it
+            # anyway. The exclusion's own killing cases are the two that leave no priced
+            # candidate: the resource-account-only card (which must render the no-booking text,
+            # not "not in the current price list") and the resource-account + unpriced-real-SKU
+            # card (which must name the real SKU). Both are pinned; this one guards the
+            # composed outcome.
             $rec = Invoke-Prc105 -Ctx (New-PrcPhoneCtx -Skus @('PHONESYSTEM_VIRTUALUSER', 'MCOEV')) -Tenant (New-PrcArm3aTenant)
             $rec.Savings | Should -Be 104.40
             @($rec.Metadata.FlaggedSkus) | Should -Be @('MCOEV')
@@ -55679,5 +55687,223 @@ Describe 'PR-C -- TagDisplay RouteMap: TEAMS_PHONE routes savings, not info' {
         $script:prcTagDisp.StyleMap['TEAMS_PHONE'] | Should -BeOfType [hashtable]
         @($script:prcTagDisp.StyleMap.Values | Where-Object { $_ -is [string] }).Count |
             Should -Be 0 -Because 'no StyleMap value is a route string'
+    }
+}
+
+# =============================================================================
+# PR-C fix round 1 -- same-SKU guard, pick order, and the Telstra exclusion
+# =============================================================================
+Describe 'PR-C fix1 -- 105-TeamsPhone: the booking defers to a prior same-SKU claim' {
+    BeforeAll {
+        # Build-UserRow lives in OutputWriter, which this file does not otherwise import --
+        # the end-to-end row assertion below is the only place the double-book is VISIBLE,
+        # because that is where the two Tier-2 figures are summed.
+        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        $script:f1s105 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
+        # Byte-exact master text for the arm-3a card when nothing books -- reused to prove the
+        # deferred card is not merely zeroed but IDENTICAL to the no-booking rendering.
+        $script:f1NoBook = 'Teams Phone SKU assigned but no Microsoft Calling Plan detected. PSTN route check: 0 PSTN call records and 0 Direct Routing call records for this user in the last 30 days.'
+
+        function script:New-F1Ctx {
+            param([string[]]$Skus = @('MCOEV'))
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus
+            $c.LicenseFriendly = 'Microsoft Teams Phone Standard'
+            return $c
+        }
+        function script:New-F1Tenant {
+            $t = New-TestTenantContext
+            $t.AvailableData = @($t.AvailableData) + 'PstnData'
+            $t.PstnCallProfile = @{}
+            $t.PstnWindowDays = 30
+            $t.PstnDirectRoutingLoaded = $true
+            return $t
+        }
+        function script:Invoke-F1 {
+            param($Ctx, $Tenant, [hashtable[]]$Priors = @())
+            $r = Invoke-Scenarios -Scenarios (@($Priors) + @($script:f1s105)) -Context $Ctx -TenantContext $Tenant
+            return ($r | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1)
+        }
+    }
+
+    It 'CRITICAL: a prior DUPLICATE claim on the same SKU zeroes the booking, stamps nothing, and renders the no-booking card' {
+        # MCOEV is bundled by 21 suites, so 070 routinely flags a standalone MCOEV held beside
+        # one, books its FULL cost and stamps it. Both recs are Tier 2 and OutputWriter sums
+        # every Tier -le 2 rec -- without the guard one 104.40 licence booked 208.80.
+        $prior = New-B2wClaim -Tag 'DUPLICATE' -Sku 'MCOEV' -Savings 104.40
+        $rec = Invoke-F1 -Ctx (New-F1Ctx -Skus @('SPE_E5', 'MCOEV')) -Tenant (New-F1Tenant) -Priors @($prior)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings    | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Tier       | Should -Be 2
+        $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        $rec.Text | Should -BeExactly $script:f1NoBook
+    }
+
+    It 'CRITICAL end-to-end: the ROW total stays at one licence, and column 98 carries one claim' {
+        # The rec-level assertion above cannot see the double-book; only Build-UserRow can,
+        # because that is where the two Tier-2 figures are summed.
+        $prior = New-B2wClaim -Tag 'DUPLICATE' -Sku 'MCOEV' -Savings 104.40
+        $ctx = New-F1Ctx -Skus @('SPE_E5', 'MCOEV')
+        $ctx.AnnualCost = 1000
+        $recs = Invoke-Scenarios -Scenarios (@($prior) + @($script:f1s105)) -Context $ctx -TenantContext (New-F1Tenant)
+        $row = Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory $recs) -SkuInventoryData @{}
+        [decimal]$row.'Estimated Annual Savings (EUR)' | Should -Be ([decimal]104.40) `
+            -Because 'one licence, one claim -- 208.80 is the double-book this guard exists to stop'
+        $row.'Savings Breakdown' | Should -BeExactly 'DUPLICATE=104.40'
+    }
+
+    It 'DUPLICATE_REVIEW claims defer too (070 emits both tags)' {
+        $prior = New-B2wClaim -Tag 'DUPLICATE_REVIEW' -Sku 'MCOEV' -Savings 104.40
+        $rec = Invoke-F1 -Ctx (New-F1Ctx -Skus @('SPE_E5', 'MCOEV')) -Tenant (New-F1Tenant) -Priors @($prior)
+        $rec.Savings | Should -Be 0
+        $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+    }
+
+    It 'SKU-PRECISE: a prior claim on a DIFFERENT SKU leaves the phone booking live' {
+        # The whole point of keying on the SKU rather than the tag -- a DUPLICATE claim on,
+        # say, a redundant Entra P1 says nothing about the phone seat.
+        $prior = New-B2wClaim -Tag 'DUPLICATE' -Sku 'AAD_PREMIUM' -Savings 72.00
+        $rec = Invoke-F1 -Ctx (New-F1Ctx -Skus @('SPE_E5', 'MCOEV')) -Tenant (New-F1Tenant) -Priors @($prior)
+        $rec.Savings | Should -Be 104.40
+        @($rec.Metadata.FlaggedSkus) | Should -Be @('MCOEV')
+    }
+
+    It 'the guard is PRESENCE-based (Test-SkuClaimedByPrior), and that cannot diverge from a savings-aware one HERE' {
+        # Stated rather than assumed, because the repo carries BOTH idioms and picking the
+        # wrong one is a real defect class: Test-SkuClaimedByPrior returns $true on any
+        # stamped FlaggedSkus regardless of Savings, while Get-PriorClaimedSkus is
+        # savings-aware. This scenario uses the presence form -- the documented class (b)
+        # idiom, and what 070's other consumers (190/230/240/220/175/095) use for this same
+        # DUPLICATE guard.
+        #
+        # It is safe here by CONSTRUCTION, not by luck. 105 only ever books a PRICED
+        # candidate (priced-preferred pick). 070 sums the prices of every SKU it stamps
+        # (070:163-165), so a 070 claim whose set CONTAINS a priced SKU necessarily books
+        # Savings > 0. Therefore a stamped-but-zero 070 claim can only name unpriced SKUs --
+        # exactly the case where 105's own R9 guard books 0 anyway. The two idioms cannot
+        # produce different money on any reachable input.
+        $prior = New-B2wClaim -Tag 'DUPLICATE' -Sku 'MCOEV' -Savings 0
+        $rec = Invoke-F1 -Ctx (New-F1Ctx -Skus @('SPE_E5', 'MCOEV')) -Tenant (New-F1Tenant) -Priors @($prior)
+        $rec.Savings | Should -Be 0 -Because 'presence-based: the stamp defers regardless of the prior figure'
+        # The proof's load-bearing half: MCOEV is priced, so a REAL 070 claim naming it can
+        # never be a zero. A future unpriced MCOEV would break the premise, so pin it.
+        (Get-SkuMonthlyPrice 'MCOEV') | Should -BeGreaterThan 0 `
+            -Because 'a real 070 claim naming MCOEV always books > 0, which is why presence and savings-aware agree'
+    }
+}
+
+Describe 'PR-C fix1 -- 105-TeamsPhone: an unpriced phone SKU may not steal the pick' {
+    BeforeAll {
+        $script:f1pS105 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
+        function script:Get-F1PickRec {
+            param([string[]]$Skus)
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus
+            $t = New-TestTenantContext
+            $t.AvailableData = @($t.AvailableData) + 'PstnData'
+            $t.PstnCallProfile = @{}; $t.PstnWindowDays = 30; $t.PstnDirectRoutingLoaded = $true
+            return (Invoke-Scenarios -Scenarios @($script:f1pS105) -Context $c -TenantContext $t |
+                    Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1)
+        }
+    }
+
+    It 'a priced MCOEV wins over an unpriced MCOEV_GOV listed BEFORE it' {
+        # SkuList order deliberately puts the unpriced SKU first. Taking the first member
+        # outright hit the R9 guard and deleted a real 104.40 reclaim sitting beside it --
+        # the same "a mapped-but-unpriced entry must not steal the pick" rule as 190's.
+        (Get-SkuMonthlyPrice 'MCOEV_GOV') | Should -Be 0 -Because 'non-vacuity: the test only bites while MCOEV_GOV is unpriced'
+        $script:minimalSkuData.TeamsPhoneSkus.Contains('MCOEV_GOV') | Should -BeTrue
+        $rec = Get-F1PickRec -Skus @('MCOEV_GOV', 'MCOEV')
+        $rec.Savings    | Should -Be 104.40
+        $rec.Confidence | Should -Be 'Medium'
+        @($rec.Metadata.FlaggedSkus) | Should -Be @('MCOEV')
+        $rec.Text | Should -Not -Match 'not in the current price list'
+    }
+
+    It 'with NO priced candidate the unpriced-naming card is still the fallback, not silence' {
+        $rec = Get-F1PickRec -Skus @('MCOEV_GOV')
+        $rec.Savings    | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        $rec.Text | Should -Match 'not in the current price list'
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOEV_GOV')))
+    }
+
+    It 'among two UNPRICED candidates the fallback keeps SkuList order (deterministic, never sorted)' {
+        (Get-SkuMonthlyPrice 'MCOEV_DOD') | Should -Be 0
+        $rec = Get-F1PickRec -Skus @('MCOEV_DOD', 'MCOEV_GOV')
+        $rec.Savings | Should -Be 0
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOEV_DOD'))) `
+            -Because 'the first unpriced candidate in SkuList order names the card'
+    }
+
+    It 'the resource-account licence is skipped even when it is the only PRICED-looking entry first' {
+        # Composed guard: PHONESYSTEM_VIRTUALUSER is excluded by name BEFORE the priced filter,
+        # so it can neither book nor become the unpriced-naming fallback while a real SKU exists.
+        $rec = Get-F1PickRec -Skus @('PHONESYSTEM_VIRTUALUSER', 'MCOEV_GOV')
+        $rec.Savings | Should -Be 0
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOEV_GOV')))
+        $rec.Text | Should -Not -Match ([regex]::Escape((Resolve-SkuFriendlyName 'PHONESYSTEM_VIRTUALUSER')))
+    }
+}
+
+Describe 'PR-C fix1 -- 105-TeamsPhone: the Telstra exclusion rides the booked figure' {
+    BeforeAll {
+        $script:f1tS105 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
+        # Microsoft's getPstnCalls reference: "This API doesn't return information for Telstra
+        # calling plans." 106-PstnCallingPlanRightsize has disclosed this in customer text since
+        # PR5; 105 did not, which only became money-bearing when this arm started booking.
+        $script:f1Telstra = "Note: Microsoft's PSTN call log does not include Telstra calling plans."
+
+        function script:Get-F1TelstraRec {
+            $c = New-BaseUserContext
+            $c.SkuList = @('MCOEV')
+            $t = New-TestTenantContext
+            $t.AvailableData = @($t.AvailableData) + 'PstnData'
+            $t.PstnCallProfile = @{}; $t.PstnWindowDays = 30; $t.PstnDirectRoutingLoaded = $true
+            return (Invoke-Scenarios -Scenarios @($script:f1tS105) -Context $c -TenantContext $t |
+                    Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1)
+        }
+    }
+
+    It 'the booked card carries the exclusion, byte-identical to the sentence 106 already ships' {
+        # One fact, one wording -- a reader who has seen the 106 card recognises it here.
+        $rec = Get-F1TelstraRec
+        $rec.Savings | Should -Be 104.40
+        $rec.Text | Should -BeLike "*$($script:f1Telstra)*"
+        $src106 = Get-Content "$script:scenarioDir\106-PstnCallingPlanRightsize.ps1" -Raw
+        $src106 | Should -BeLike "*$($script:f1Telstra)*" `
+            -Because 'the two sentences must stay identical; if 106 rewords, this fails and both move together'
+    }
+
+    It 'the exclusion sits BEFORE the money sentence, so the euro badge still renders' {
+        # extractAmount reads the RAW string and lifts a badge only from a TRAILING money
+        # sentence, so a caveat appended AFTER the figure would silently kill the badge.
+        $rec = Get-F1TelstraRec
+        $rec.Text.IndexOf($script:f1Telstra) | Should -BeGreaterThan 0
+        $rec.Text.IndexOf($script:f1Telstra) | Should -BeLessThan $rec.Text.IndexOf('Potential annual savings:') `
+            -Because 'money sentence LAST is the standing contract'
+        $chip = (& $script:atxAmount $rec.Text).Chip
+        $chip | Should -Not -BeNullOrEmpty
+        $chip | Should -Match 'Potential annual savings:'
+    }
+
+    It 'it leads with a plain " Note:" after a terminal period, never " -- Note:" (the callout join rule)' {
+        # cleanBody turns " -- " into ", ", which would destroy the sentence boundary and glue
+        # the callout onto the preceding bullet -- the PR #107 class.
+        $rec = Get-F1TelstraRec
+        $rec.Text | Should -Match ([regex]::Escape("planned. $($script:f1Telstra)"))
+        $rec.Text | Should -Not -Match ([regex]::Escape(" -- $($script:f1Telstra)"))
+    }
+
+    It 'the hedged arms are unchanged -- no Telstra sentence where nothing books' {
+        # Their text is byte-pinned elsewhere; this states the intent directly.
+        $c = New-BaseUserContext
+        $c.SkuList = @('MCOEV')
+        $rec = Invoke-Scenarios -Scenarios @($script:f1tS105) -Context $c -TenantContext (New-TestTenantContext) |
+               Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $rec.Savings | Should -Be 0
+        $rec.Text | Should -Not -Match 'Telstra'
     }
 }

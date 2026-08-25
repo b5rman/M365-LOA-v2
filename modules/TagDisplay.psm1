@@ -316,6 +316,20 @@ function Get-LoaTagDisplay {
         'SHARED_MAILBOX'='savings'
         'SHARED_MBX_CANDIDATE'='savings'
         'SUITE_INVERSION'='savings'
+        # TEAMS_PHONE moved info -> savings in PR-C, when 105's fully authoritative
+        # both-zero arm began booking a reclaim. Leaving it 'info' would BLANK those
+        # euros -- the heatmap tile routes an info primary tag's savings to
+        # $suppressedAmount (M365-Heatmap.ps1:861) and ExcelWriter's Assessments pivot
+        # skips them (:498). ACCEPTED TRADE-OFF: RouteMap is per-TAG, not per-arm, so a
+        # row whose FIRST tag is TEAMS_PHONE but which books 0 there (hedged arm,
+        # resource account, unpriced SKU) now contributes any co-fired money from a
+        # lower-priority scenario to those two surfaces, where it was previously shown
+        # count-only. Measured before accepting: 0 of 106 TEAMS_PHONE rows on reference
+        # run 20260825_173946 carry it as their first tag, so the affected population is
+        # empty there. The exec CSV row is immune (it reads column-98 slices) and the
+        # Tier-2 subtotals are immune (they derive independently from $UserRows). Same
+        # shape as SHARED_MAILBOX, which books 0 on its hold/oversize arms and routes
+        # savings anyway; its always-zero sibling KEYS are the ones that route info.
         'TEAMS_PHONE'='savings'
         'TEAMS_PHONE_RIGHTSIZE'='savings'
         'TEAMS_STANDALONE_SHELFWARE'='savings'

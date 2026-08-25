@@ -302,18 +302,26 @@ function Build-ExecutiveSummary {
     # BF-142: 050-NoActivity's BACKGROUND_SYNC arms now carry their own Category
     # ('Background Sync Only') so the dashboards can attribute their euros to the sync lens
     # rather than to "no app activity in period". This display row still covers the whole
-    # zero-usage population, so it sums BOTH categories -- the two-category precedent from
-    # the Teams Phone row (the two-catSavings sum further down this function). Count and money must move together, or the row's Users
+    # zero-usage population, so it sums BOTH categories -- the same two-category shape this
+    # row uses for its own Users column directly below (a $catCount pair matching the
+    # $catSavings pair). The Teams Phone row, which BF-142 originally cited as the precedent
+    # here, is no longer one: PR-C replaced its two-$catSavings sum with a single
+    # $tagSliceSavings call (:394). Count and money must move together, or the row's Users
     # and Amount describe different populations.
     & $addRow "Tier 1" "Zero M365 Usage (no app activity in period)" ((& $catCount "No Activity") + (& $catCount "Background Sync Only")) ((& $catSavings "No Activity") + (& $catSavings "Background Sync Only")) ""
     # Tag-based Users sweep (2026-07-13): the Users column of every row whose scenario
     # can LOSE the primary-category contest (priority > ~50, or emitted alongside
     # higher-priority findings) counts DISTINCT users via $tagCount -- a real run showed
     # GUEST_REVIEW (priority 125) reading 0 of 2 and BIZ_DOWNGRADE (145) 0 of 40. The
-    # MONEY columns deliberately stay $catSavings (primary-partition): a demoted user's
+    # MONEY columns stay $catSavings (primary-partition) BY DEFAULT: a demoted user's
     # euros are booked once under their primary row, with OTHER SAVINGS reconciling the
-    # remainder -- switching money to tags would double-book across display rows (the
-    # PR #31 Copilot precedent). Never-demoted high-priority rows (Dormant/Disabled/
+    # remainder -- switching money to WHOLE-ROW tags would double-book across display rows
+    # (the PR #31 Copilot precedent). Five rows are the deliberate exception and use
+    # $tagSliceSavings instead: the four arbitrage rows (BF-152) and Teams Phone (PR-C).
+    # A SLICE is not the whole-row figure -- it is that tag's own column-98 amount, so it
+    # cannot double-book the way $tagSavings would, and it lets a row whose scenario almost
+    # always loses the primary slot still show the euros it actually earned.
+    # Never-demoted high-priority rows (Dormant/Disabled/
     # Never Signed In/No Activity/Shared Mailbox/Automation/Non-Human Premium) keep
     # $catCount, where tag- and primary-based counts are identical by construction.
     # PR A (2026-07-24): parenthetical widened -- standalone MCOMEETADV (Audio Conferencing)
@@ -1518,8 +1526,13 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    Verify actual usage before renewal.")
     [void]$sb.AppendLine("  - Teams Phone: a Teams Phone SKU without a Microsoft Calling Plan is flagged for review.")
     [void]$sb.AppendLine("    Most enterprises use Direct Routing (SBC) or Operator Connect instead of Microsoft Calling")
-    [void]$sb.AppendLine("    Plans -- these PSTN routes are not detectable via licensing data. Verify with the Teams")
-    [void]$sb.AppendLine("    administrator whether a PSTN route is configured before removing the Teams Phone license.")
+    [void]$sb.AppendLine("    Plans. Neither route is visible in licensing data, but both are visible in the call logs")
+    [void]$sb.AppendLine("    this audit collects: where BOTH the PSTN and Direct Routing logs were collected in full")
+    [void]$sb.AppendLine("    and BOTH were empty for the user, no route carried traffic and the license is costed as a")
+    [void]$sb.AppendLine("    reclaim candidate. Where either log was truncated or not collected, the finding stays a")
+    [void]$sb.AppendLine("    review with no figure. Microsoft's PSTN call log excludes Telstra calling plans. On any")
+    [void]$sb.AppendLine("    account, verify with the Teams administrator whether a number is still assigned and")
+    [void]$sb.AppendLine("    serves a shared or resource line before removing the Teams Phone license.")
     [void]$sb.AppendLine("  - Copilot: flagged for adoption monitoring. Active users get an ROI note; inactive")
     [void]$sb.AppendLine("    users are flagged for reallocation. Copilot requires a qualifying base license")
     [void]$sb.AppendLine("    (E3/E5/Business Standard/Premium) -- users without one are flagged as PREREQUISITE MISSING.")
