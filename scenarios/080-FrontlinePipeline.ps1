@@ -941,12 +941,18 @@
                 # do not restate it here, just add the co-held-entitlement caveat.
                 $notes.Add("NOTE: this account also separately holds $(Resolve-SkuFriendlyName $coHeldAppsSku), which independently entitles desktop Office regardless of this downgrade -- verify before assuming F3 removes it.")
             } else {
-                # LOW 6 (PR-A final wave): the dashboards' cleanBody rewrites ' -- ' to ', ',
-                # so the house separator rendered this as "...found, F3 will deactivate Office
-                # on all PCs/Macs." -- a comma splice joining two independent clauses, in a PR
-                # that lists comma-splice removal as a goal. A sentence boundary is correct raw
-                # AND rendered; reverting to a single hyphen would break the house convention.
-                $notes.Add("CAUTION: $(Get-LoaCountPhrase -Count $winActTotal -Singular 'desktop Office activation') found. F3 will deactivate Office on all PCs/Macs.")
+                # RENDERED-CORRECT FORM -- ONE sentence, joined by a subordinator (fix round 2).
+                # Two independent clauses cannot be joined here in ANY of the obvious ways:
+                #   ' -- '  -> cleanBody rewrites it to ', ' = a comma splice;
+                #   '. '    -> formatRecBody splits on the boundary and then PARTITIONS, so the
+                #             CAUTION half becomes a callout (rendered LAST) while the
+                #             consequence is stranded as a plain bullet ABOVE its own premise
+                #             -- the documented "an internal boundary strands the rest as a
+                #             plain bullet" class (CLAUDE.md), verified under the real renderer.
+                # A subordinator makes it one sentence, so the comma cleanBody produces is
+                # CORRECT, the whole thing stays inside the callout, and the house separator is
+                # preserved in the raw text. Do not split this sentence.
+                $notes.Add("CAUTION: $(Get-LoaCountPhrase -Count $winActTotal -Singular 'desktop Office activation') found -- so F3 will deactivate Office on all PCs/Macs.")
             }
         }
         # Windows Enterprise caveat: F3's Windows Enterprise E3 license has the same OS
@@ -1025,7 +1031,13 @@
             # A co-held standalone Apps SKU (issue #45) means this downgrade would NOT
             # deactivate Office -- drop the unconditional claim in that case; the notes
             # list already carries the nuanced, co-held-aware caveat.
-            $deactivationClause = if ($coHeldAppsSku) { '' } else { ' -- F3 would deactivate Office on all PCs/Macs' }
+            # LOW 3 (fix round 2): same rendered comma-splice class as the CAUTION note above
+            # -- cleanBody turns ' -- ' into ', ', so "warrants investigation, F3 would
+            # deactivate Office..." spliced two independent clauses one bullet away from the
+            # instance just repaired. 'since' is the right subordinator here (the deactivation
+            # is the REASON the downgrade warrants investigation), where the note above takes
+            # 'so' (the activation is the CAUSE of the deactivation).
+            $deactivationClause = if ($coHeldAppsSku) { '' } else { ' -- since F3 would deactivate Office on all PCs/Macs' }
             $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) with no desktop Office app usage in report period, but $(Get-LoaCountPhrase -Count $winActTotal -Singular 'desktop activation') found. A downgrade to $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) warrants investigation$deactivationClause.$bodyNoteStr080$noteStr"
             $rec.Savings = 0  # Don't count review items as confirmed savings
         } else {

@@ -6856,11 +6856,17 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline extended' {
             $rec = $results | Where-Object { $_.Tag -eq 'FRONTLINE' }
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'F3 would deactivate Office on all PCs/Macs'
-            # LOW 6 rebaseline (PR-A final wave), at full strength: the ' -- ' became a
-            # sentence boundary because cleanBody rewrites ' -- ' to ', ', which rendered the
-            # two independent clauses as a comma splice. Both clauses still pinned, verbatim.
-            $rec.Text | Should -Match '1 desktop Office activation found\. F3 will deactivate Office on all PCs/Macs'
+            # Rebaselined at full strength (fix round 2). Neither of the two obvious joins is
+            # correct here: ' -- ' is rewritten to ', ' by cleanBody (a comma splice), and a
+            # sentence boundary makes formatRecBody split the CAUTION and then PARTITION it,
+            # stranding the consequence as a bullet ABOVE its own premise. A subordinator keeps
+            # it one sentence, so the comma is correct and the callout stays whole. Both wrong
+            # forms are pinned OUT, and both clauses are still pinned IN, verbatim.
+            $rec.Text | Should -Match '1 desktop Office activation found -- so F3 will deactivate Office on all PCs/Macs'
             $rec.Text | Should -Not -Match 'activation found -- F3 will deactivate'
+            $rec.Text | Should -Not -Match 'activation found\. F3 will deactivate'
+            $rec.Text | Should -Match 'warrants investigation -- since F3 would deactivate Office on all PCs/Macs'
+            $rec.Text | Should -Not -Match 'warrants investigation -- F3 would deactivate'
             $rec.Text | Should -Not -Match 'Microsoft 365 Apps for Enterprise'
         }
     }
@@ -54686,10 +54692,9 @@ Describe 'PR-A final wave -- 050 right-size lead follows the evidence, not the g
 
         It 'THE FIX (blocked + unread-apps arm, 400 days idle): the hedged lead moves as well' {
             # A DIFFERENT literal from the arm above (the hedged twin of the same blocked
-            # branch), so both spellings of the blocked lead are covered. NOTE: the two FU-15
-            # savings hedges at 050:574 / 050:888 deliberately keep their own
-            # "the user has recent activity" wording -- the brief ruled that phrasing vague
-            # but not falsifiable, so it is out of this fix's class and is NOT asserted here.
+            # branch), so both spellings of the blocked lead are covered. The two FU-15 savings
+            # hedges at 050:574 / 050:888 were folded into the same selector in fix round 2 --
+            # see the IMPORTANT 2 Context below.
             $t = New-TestTenantContext
             $t.AvailableData = @($t.AvailableData | Where-Object { $_ -ne 'M365AppUsageData' })
             $c = New-LeadCtx050 -CpcStatusOnly -Days 400
@@ -54745,6 +54750,69 @@ Describe 'PR-A final wave -- 050 right-size lead follows the evidence, not the g
                 Should -Be 1 -Because 'the recent-sign-in claim lives in the shared selector only -- a re-inlined copy is the defect returning'
             @([regex]::Matches($src050, [regex]::Escape('recent sign-in ($activityStr)'))).Count |
                 Should -Be 0 -Because 'the 050:563 sibling spelling must not come back'
+            # IMPORTANT 2 (fix round 2): the two FU-15 savings hedges are on the selector too,
+            # so no literal in this file still asserts activity or a sign-in off $activityStr.
+            @([regex]::Matches($src050, [regex]::Escape('recent activity ($activityStr)'))).Count |
+                Should -Be 0 -Because 'the FU-15 hedges must not re-inline an activity claim either'
+        }
+    }
+
+    # ---------------------------------------------------------------------------------------
+    # IMPORTANT 2 (fix round 2) -- the FU-15 savings hedges at 050:574 / 050:888.
+    #
+    # Round 1 left these because the brief ruled "the user has recent activity" vague but not
+    # falsifiable. That holds for the WITH-DATE sub-case and does not transfer to the no-date
+    # one: $cpcLastNote renders the bare "Cloud PC provisioned" only when CpcDaysSinceSignIn is
+    # falsy -- no connection date at all -- so the sentence denied activity across four
+    # workloads and then asserted it in the next clause, joined by "and". Folded onto the same
+    # $noActEvidenceClause050 selector, and the conjunction corrected to the contrastive "but".
+    # ---------------------------------------------------------------------------------------
+    Context 'IMPORTANT 2 -- the FU-15 hedges state the evidence they actually have' {
+        BeforeAll {
+            function script:New-Fw15Tenant {
+                $t = New-TestTenantContext
+                $t.AvailableData = @($t.AvailableData | Where-Object { $_ -ne 'M365AppUsageData' })
+                return $t
+            }
+        }
+
+        It 'E3 hedge (Cloud PC, no connection date, 400 days idle): no activity is claimed' {
+            $rec = Get-LeadRec050 -Ctx (New-LeadCtx050 -CpcEnterprise -Days 400) -Tenant (New-Fw15Tenant)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'no saving is claimed on this evidence' -Because 'non-vacuity: this must be the FU-15 hedge arm'
+            $rec.Text | Should -Not -Match 'the user has recent activity'
+            $rec.Text | Should -Match 'No email, Teams, OneDrive or SharePoint activity was recorded, but a Cloud PC is assigned to the account'
+        }
+
+        It 'E1 hedge (Cloud PC status only, no connection date, 400 days idle): same' {
+            $rec = Get-LeadRec050 -Ctx (New-LeadCtx050 -CpcStatusOnly -Days 400) -Tenant (New-Fw15Tenant)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'no saving is claimed on this evidence' -Because 'non-vacuity: the E1 FU-15 hedge arm'
+            $rec.Text | Should -Not -Match 'the user has recent activity'
+            $rec.Text | Should -Match 'No email, Teams, OneDrive or SharePoint activity was recorded, but a Cloud PC is assigned to the account'
+        }
+
+        It 'THE SELF-CONTRADICTION IS GONE: no card denies activity and asserts it in the same sentence' {
+            foreach ($mk in @({ New-LeadCtx050 -CpcEnterprise -Days 400 }, { New-LeadCtx050 -CpcStatusOnly -Days 400 })) {
+                $rec = Get-LeadRec050 -Ctx (& $mk) -Tenant (New-Fw15Tenant)
+                $rec.Text | Should -Not -Match 'activity was recorded[^.]*and the user has recent activity'
+            }
+        }
+
+        It 'CONTROL: a genuinely recent sign-in still reads as one, and money does not move' {
+            $stale  = Get-LeadRec050 -Ctx (New-LeadCtx050 -CpcStatusOnly -Days 400) -Tenant (New-Fw15Tenant)
+            $recent = Get-LeadRec050 -Ctx (New-LeadCtx050 -CpcStatusOnly -Days 5)   -Tenant (New-Fw15Tenant)
+            # With BOTH disjuncts true the parenthetical carries both details, in that order.
+            $recent.Text | Should -Match 'was recorded, but the account signed in recently \('
+            $recent.Text | Should -Match 'last Entra sign-in 5 days ago'
+            $a = Get-LeadMoney050 $recent; $m = Get-LeadMoney050 $stale
+            $m.Savings | Should -Be $a.Savings
+            $m.Tier | Should -Be $a.Tier
+            $m.Confidence | Should -Be $a.Confidence
+            $m.Category | Should -Be $a.Category
+            $m.Tag | Should -Be $a.Tag
+            $m.Hatch | Should -Be $a.Hatch
+            $a.Hatch | Should -Be 0 -Because 'non-vacuity: the D5 exact-zero hatch is what this arm stamps'
         }
     }
 }
@@ -54838,7 +54906,23 @@ Describe 'PR-A final wave -- residual unit nouns and the rendered comma splice' 
         }
     }
 
-    Context 'LOW 6 -- 080 CAUTION note is a sentence boundary, not a rendered comma splice' {
+    # -----------------------------------------------------------------------------------
+    # IMPORTANT 1 + LOW 3 (fix round 2) -- 080's two comma-splice sites, checked through the
+    # renderer's REAL pipeline, not just cleanBody.
+    #
+    # formatRecBody does not merely split on sentence boundaries: it PARTITIONS the sentences
+    # into normals -> advisory -> callouts and renders the callout blocks LAST. So a two-
+    # sentence CAUTION is torn in half and reordered -- the callout keeps the premise and the
+    # consequence is stranded as a plain bullet ABOVE it. That is the documented "an internal
+    # boundary strands the rest as a plain bullet" class. Neither ' -- ' (cleanBody rewrites it
+    # to ', ' = a splice) nor '. ' (the tear) works; a SUBORDINATOR does, because it makes the
+    # two clauses one sentence in which the comma is correct.
+    #
+    # The mirror below reproduces cleanBody + formatRecBody's split and partition in PowerShell
+    # so this runs with no node dependency, and a source pin asserts the three rules it mirrors
+    # against the shipped JavaScript so the mirror cannot drift from the renderer.
+    # -----------------------------------------------------------------------------------
+    Context 'IMPORTANT 1 + LOW 3 -- 080 renders no comma splice and no torn callout' {
         BeforeAll {
             function script:Get-Fw080Text {
                 $ctx = New-BaseUserContext
@@ -54856,23 +54940,84 @@ Describe 'PR-A final wave -- residual unit nouns and the rendered comma splice' 
                     Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
                 return $rec.Text
             }
+
+            # cleanBody (M365-Heatmap.ps1:2030) verbatim, in order.
+            function script:Invoke-FwCleanBody {
+                param([string]$S)
+                $S = $S -replace "\s*$([char]0x2014)\s*", ', '
+                $S = $S -replace '\s*--\s*', ', '
+                $S = $S -replace ';\s*', ', '
+                $S = $S -replace ',\s*,', ','
+                $S = $S -replace '^,\s*', ''
+                return $S
+            }
+
+            # formatRecBody (M365-Heatmap.ps1:2842) split + partition. -csplit because the JS
+            # boundary regex carries no /i and its lookahead is [A-Z0-9]; -cmatch for isAdvisory
+            # (also case-sensitive in JS); plain -match for isCallout, whose JS regex has /i.
+            function script:Get-FwRenderedBlocks {
+                param([string]$Body)
+                $sentences = @(($Body -csplit '(?<=[.!?])\s+(?=[A-Z0-9])') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+                if ($sentences.Count -le 1) { return @{ Bullets = @(); Callouts = @(); Inline = $Body } }
+                $isAdvisory = { param($s) $s -cmatch '^(Consider |Review |The license may be a candidate|The current license may|May be a candidate|Desktop app access may|The Cloud PC license may be a candidate)' }
+                $isCallout  = { param($s) $s -match '\b(NOTE|SECURITY|CAUTION|IMPORTANT):' }
+                $callouts = @($sentences | Where-Object { & $isCallout $_ })
+                $normals  = @($sentences | Where-Object { -not (& $isAdvisory $_) -and -not (& $isCallout $_) })
+                $advice   = @($sentences | Where-Object { (& $isAdvisory $_) -and -not (& $isCallout $_) })
+                return @{ Bullets = @($normals + $advice); Callouts = $callouts; Inline = $null }
+            }
         }
 
-        It 'the two independent clauses are separated by a period, in the RAW string' {
+        It 'MIRROR DRIFT PIN: the three renderer rules this Context mirrors ship as written' {
+            # Without this the mirror is just a second implementation that can quietly diverge
+            # from the dashboards it claims to reproduce.
+            $js = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\M365-Heatmap.ps1')
+            $js | Should -Not -BeNullOrEmpty -Because 'non-vacuity: a mistyped path must not read as clean'
+            $js | Should -Match ([regex]::Escape("/([.!?])\s+(?=[A-Z0-9])/g"))
+            $js | Should -Match ([regex]::Escape('/\b(NOTE|SECURITY|CAUTION|IMPORTANT):/i'))
+            $js | Should -Match ([regex]::Escape('normals.concat(advice).forEach'))
+            $js | Should -Match ([regex]::Escape("callouts.forEach(function(s){ out += styleNotes(escHtml(s)); });"))
+        }
+
+        It 'IMPORTANT 1: the CAUTION renders as ONE callout, premise and consequence together' {
+            $blocks = Get-FwRenderedBlocks (Invoke-FwCleanBody (Get-Fw080Text))
+            @($blocks.Callouts | Where-Object { $_ -match 'desktop Office activation' }).Count |
+                Should -Be 1 -Because 'non-vacuity: the CAUTION note must actually render'
+            $caution = @($blocks.Callouts | Where-Object { $_ -match 'desktop Office activation' })[0]
+            $caution | Should -Match 'CAUTION: 1 desktop Office activation found, so F3 will deactivate Office on all PCs/Macs\.'
+        }
+
+        It 'IMPORTANT 1: the consequence is NEVER stranded as a bullet of its own' {
+            # The exact defect the previous round's sentence boundary introduced: the
+            # consequence rendered as a plain bullet, ABOVE its own premise, and as a near-
+            # verbatim repeat of the bullet above it.
+            $blocks = Get-FwRenderedBlocks (Invoke-FwCleanBody (Get-Fw080Text))
+            @($blocks.Bullets).Count | Should -BeGreaterThan 1 -Because 'non-vacuity: this card renders a bullet list'
+            @($blocks.Bullets | Where-Object { $_ -match 'F3 will deactivate Office on all PCs/Macs' }).Count |
+                Should -Be 0 -Because 'the consequence belongs inside the CAUTION, not stranded as a bullet'
+        }
+
+        It 'IMPORTANT 1 + LOW 3: no rendered bullet or callout carries a comma splice' {
+            # LOW 3 is the same class one bullet above -- 080:1028's $deactivationClause spliced
+            # "warrants investigation, F3 would deactivate Office...". Both are checked here
+            # against the RENDERED text, which is the only place either defect existed.
+            $blocks = Get-FwRenderedBlocks (Invoke-FwCleanBody (Get-Fw080Text))
+            $all = @($blocks.Bullets) + @($blocks.Callouts)
+            @($all | Where-Object { $_ -match 'warrants investigation, F3 would deactivate' }).Count |
+                Should -Be 0 -Because 'LOW 3: the splice at 080:1028'
+            @($all | Where-Object { $_ -match 'activation found, F3 will deactivate' }).Count |
+                Should -Be 0 -Because 'IMPORTANT 1: the splice the house separator produced'
+            # And the repaired forms are present, so this is not passing on an absent card.
+            @($all | Where-Object { $_ -match 'warrants investigation, since F3 would deactivate Office on all PCs/Macs\.' }).Count |
+                Should -Be 1
+        }
+
+        It 'RAW: both sites keep the house separator and gain a subordinator' {
             $txt = Get-Fw080Text
-            $txt | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the CAUTION note must actually render'
-            $txt | Should -Match 'CAUTION: 1 desktop Office activation found\. F3 will deactivate Office on all PCs/Macs\.'
-            $txt | Should -Not -Match 'activation found -- F3 will deactivate'
-        }
-
-        It 'RENDERED: cleanBody''s " -- " -> ", " rewrite can no longer produce a comma splice here' {
-            # The defect only existed AFTER rendering, so this reproduces the renderer's own
-            # rewrite (M365-Heatmap.ps1 / M365-RemediationPlan.ps1 cleanBody) over the REAL
-            # card text -- a hardcoded sample here would pass no matter what 080 emits.
-            $rendered = (Get-Fw080Text) -replace '\s*--\s*', ', '
-            $rendered | Should -Not -BeNullOrEmpty
-            $rendered | Should -Not -Match 'activation found, F3 will deactivate'
-            $rendered | Should -Match 'activation found\. F3 will deactivate' -Because 'the boundary must survive the separator rewrite'
+            $txt | Should -Match 'CAUTION: 1 desktop Office activation found -- so F3 will deactivate Office on all PCs/Macs\.'
+            $txt | Should -Match 'warrants investigation -- since F3 would deactivate Office on all PCs/Macs\.'
+            $txt | Should -Not -Match 'activation found\. F3 will deactivate' -Because 'the sentence boundary is what tore the callout'
+            $txt | Should -Not -Match 'investigation -- F3 would deactivate' -Because 'the bare separator is what spliced LOW 3'
         }
     }
 
