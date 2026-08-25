@@ -63,23 +63,27 @@
                           $ctx.EffectiveSkuSet.Contains("ENTRA_ID_GOVERNANCE_P2") -or
                           $ctx.EffectiveSkuSet.Contains("ENTRA_SUITE"))
         # C1 (PR-A coherence): these four sentences used to close on the LICENSING
-        # question ("retain Entra ID P2", "verify the licensing") -- which is exactly the
-        # assessment 110-ComplianceGaps already performs and prices under PIM_COMPLIANCE.
-        # Two cards asking the same licensing question is the duplication; this scenario's
-        # own question is the ADMIN-REVIEW one (are these role assignments still needed).
-        # Each branch is refocused on that question and points at the separate licensing
-        # assessment, but the FOUR STATES ARE PRESERVED: activations-vs-eligible-only is a
-        # real usage distinction, and licensed-vs-unlicensed is what makes an eligibility
-        # unusable (and therefore likely stale). Collapsing them into one sentence would
-        # delete both distinctions. 060 cannot see 110's later result, so the pointer is
-        # deliberately static -- it is accurate because 110 assesses PIM licensing whenever
-        # role eligibilities exist.
+        # question ("retain Entra ID P2", "verify the licensing") -- which for an UNLICENSED
+        # account is exactly the assessment 110-ComplianceGaps performs and prices under
+        # PIM_COMPLIANCE. Two cards asking the same licensing question is the duplication;
+        # this scenario's own question is the ADMIN-REVIEW one (are these role assignments
+        # still needed). Each branch is refocused on that question, and the FOUR STATES ARE
+        # PRESERVED: activations-vs-eligible-only is a real usage distinction, and
+        # licensed-vs-unlicensed is what makes an eligibility unusable (and therefore
+        # likely stale). Collapsing them into one sentence would delete both distinctions.
+        #
+        # The "assessed separately" pointer is confined to the two UNLICENSED branches.
+        # 110:88 gates PIM_COMPLIANCE on `-not $hasPimEntitlement`, so it fires ONLY for an
+        # account with no PIM-enabling SKU; on the two LICENSED branches that card is never
+        # emitted and the pointer would name an assessment the reader will never find. Those
+        # two keep the pre-PR retention guidance instead, generalised from "Entra ID P2" to
+        # the PIM-enabling license because $hasPimLicense admits four different SKUs.
         $pimNote = if ($ctx.PimActiveRoles -and $hasPimLicense) {
-            ' PIM activations detected on a PIM-licensed account -- review whether the elevated role assignments are still needed; PIM licensing is assessed separately.'
+            ' PIM activations detected on a PIM-licensed account -- review whether the elevated role assignments are still needed, and retain the PIM-enabling license while they remain in place.'
         } elseif ($ctx.PimActiveRoles -and -not $hasPimLicense) {
             ' PIM activations detected, but no PIM-licensed SKU is held -- review whether the elevated role assignments are still needed; PIM licensing is assessed separately.'
         } elseif ($ctx.PimEligibleRoles -and $hasPimLicense) {
-            ' PIM-eligible role assignments detected on a PIM-licensed account, with no recent activations on record -- review whether the eligibilities are still needed; PIM licensing is assessed separately.'
+            ' PIM-eligible role assignments detected on a PIM-licensed account, with no recent activations on record -- review whether the eligibilities are still needed, and retain the PIM-enabling license while elevation is still expected.'
         } elseif ($ctx.PimEligibleRoles -and -not $hasPimLicense) {
             ' PIM-eligible role assignments detected, but no PIM-licensed SKU is held, so they cannot be activated and may be stale -- review whether the eligibilities are still needed; PIM licensing is assessed separately.'
         } else { '' }

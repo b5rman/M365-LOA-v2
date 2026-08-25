@@ -54535,15 +54535,20 @@ Describe 'PR-A A12 -- coherence wording' {
     # C1 -- 060's PIM sentences all closed on the LICENSING question ("retain Entra ID P2",
     # "verify the licensing"), which is the assessment 110-ComplianceGaps already performs
     # and prices under PIM_COMPLIANCE. Refocused on 060's OWN question -- are these role
-    # assignments still needed -- with a static pointer at the separate licensing
-    # assessment.
+    # assignments still needed.
+    #
+    # CUBIC (PR #201): the "assessed separately" pointer is confined to the two UNLICENSED
+    # states. 110:88 gates PIM_COMPLIANCE on `-not $hasPimEntitlement`, so it fires ONLY
+    # for an account holding no PIM-enabling SKU -- on the two LICENSED states that card is
+    # never emitted and the pointer named an assessment the reader would never find. The
+    # licensed pair carries the pre-PR retention guidance instead.
     #
     # The FOUR STATES ARE PRESERVED. The plan supplied ONE replacement sentence; applying
     # it literally would have collapsed activations-vs-eligible-only and licensed-vs-
     # unlicensed, both of which carry real information (whether the elevation is in use,
     # and whether an eligibility can even be activated). The last test proves no collapse.
     # -------------------------------------------------------------------------------------
-    Context 'C1 -- 060 asks the admin-review question and defers licensing to 110' {
+    Context 'C1 -- 060 asks the admin-review question and defers licensing to 110 where 110 actually fires' {
         BeforeAll {
             function script:Invoke-A12Pim {
                 param([string]$Active, [string]$Eligible, [switch]$Licensed)
@@ -54555,10 +54560,11 @@ Describe 'PR-A A12 -- coherence wording' {
             }
         }
 
-        It 'activations + licensed: names the activation fact, asks the admin-review question, points at the separate assessment' {
+        It 'activations + licensed: names the activation fact, asks the admin-review question, keeps the retention guidance' {
             $rec = Invoke-A12Pim -Active 'Global Administrator' -Eligible '' -Licensed
-            $rec.Text | Should -Match 'PIM activations detected on a PIM-licensed account -- review whether the elevated role assignments are still needed; PIM licensing is assessed separately\.'
+            $rec.Text | Should -Match 'PIM activations detected on a PIM-licensed account -- review whether the elevated role assignments are still needed, and retain the PIM-enabling license while they remain in place\.'
             $rec.Text | Should -Not -Match 'retain Entra ID P2'
+            $rec.Text | Should -Not -Match 'PIM licensing is assessed separately' -Because '110 emits no PIM_COMPLIANCE card for a PIM-licensed account'
         }
 
         It 'activations + UNLICENSED: keeps the licensing anomaly as a FACT but stops re-asking 110 own question' {
@@ -54569,13 +54575,36 @@ Describe 'PR-A A12 -- coherence wording' {
 
         It 'eligible-only + licensed: keeps the no-recent-activations fact' {
             $rec = Invoke-A12Pim -Active '' -Eligible 'Exchange Administrator' -Licensed
-            $rec.Text | Should -Match 'PIM-eligible role assignments detected on a PIM-licensed account, with no recent activations on record -- review whether the eligibilities are still needed; PIM licensing is assessed separately\.'
+            $rec.Text | Should -Match 'PIM-eligible role assignments detected on a PIM-licensed account, with no recent activations on record -- review whether the eligibilities are still needed, and retain the PIM-enabling license while elevation is still expected\.'
             $rec.Text | Should -Not -Match 'retain Entra ID P2'
+            $rec.Text | Should -Not -Match 'PIM licensing is assessed separately' -Because '110 emits no PIM_COMPLIANCE card for a PIM-licensed account'
         }
 
         It 'eligible-only + UNLICENSED: keeps the cannot-be-activated and may-be-stale facts' {
             $rec = Invoke-A12Pim -Active '' -Eligible 'Exchange Administrator'
             $rec.Text | Should -Match 'PIM-eligible role assignments detected, but no PIM-licensed SKU is held, so they cannot be activated and may be stale -- review whether the eligibilities are still needed; PIM licensing is assessed separately\.'
+        }
+
+        It 'CUBIC: the pointer sits on EXACTLY the two UNLICENSED states, retention guidance on the two LICENSED ones' {
+            # Fails in BOTH directions: re-adding the pointer to a licensed branch, or
+            # dropping it from an unlicensed one, breaks this. The -Licensed fixture adds a
+            # real PIM-enabling SKU (AAD_PREMIUM_P2) to EffectiveSkuSet, which is exactly
+            # what flips 110's own $hasPimEntitlement -- so the licensed pair genuinely
+            # reaches the state where 110 stays silent.
+            $ptr = 'PIM licensing is assessed separately'
+            $ret = 'retain the PIM-enabling license'
+            foreach ($r in @(
+                (Invoke-A12Pim -Active 'Global Administrator' -Eligible '' -Licensed)
+                (Invoke-A12Pim -Active '' -Eligible 'Exchange Administrator' -Licensed))) {
+                $r.Text | Should -Not -Match $ptr -Because 'a PIM-licensed account never receives 110 PIM_COMPLIANCE card'
+                $r.Text | Should -Match $ret -Because 'the licensed pair keeps the pre-PR retention guidance'
+            }
+            foreach ($r in @(
+                (Invoke-A12Pim -Active 'Global Administrator' -Eligible '')
+                (Invoke-A12Pim -Active '' -Eligible 'Exchange Administrator'))) {
+                $r.Text | Should -Match $ptr -Because '110 DOES fire when no PIM-enabling SKU is held'
+                $r.Text | Should -Not -Match $ret -Because 'there is no license to retain on an unlicensed account'
+            }
         }
 
         It 'NO COLLAPSE: the four states render four DISTINCT sentences, and money never moves' {
