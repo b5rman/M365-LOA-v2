@@ -137,7 +137,7 @@
                     } else {
                         "Direct Routing calls are logged separately and are not counted here"
                     }
-                    $tpRouteNote = " PSTN route check: $tpCpCount PSTN call record$(if ($tpCpCount -eq 1) { '' } else { 's' }) for this user in the last $tpWindow days -- PSTN usage is present. Note: conferencing dial-in/out rows count here too and alone do not prove a phone route; $tpDrTail."
+                    $tpRouteNote = " PSTN route check: $tpCpCount PSTN call record$(if ($tpCpCount -eq 1) { '' } else { 's' }) for this user in the last $tpWindow days -- PSTN usage is present. Note: conferencing dial-in/out rows count here too, and on their own do not prove a phone route; $tpDrTail."
                     $tpRouteAuthoritative = $true
                 } elseif ($tpComplete) {
                     if ($tpDrLoaded -and $tpDrComplete) {

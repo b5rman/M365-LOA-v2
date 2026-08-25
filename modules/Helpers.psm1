@@ -940,7 +940,7 @@ function Get-CopilotCoHeldNote {
         if ($TargetHasDesktopApps) { "; Teams Copilot surfaces end with this switch" } else { ", and Teams Copilot surfaces end with this switch" }
     }
 
-    return " Note: the co-held Microsoft 365 Copilot add-on remains entitled on $TargetName (a qualifying Copilot base)$desktopClause$teamsClause."
+    return " Note: the co-held Microsoft 365 Copilot add-on remains supported on $TargetName (a qualifying Copilot base)$desktopClause$teamsClause."
 }
 
 function Test-SkuListHasTeamsBase {
@@ -1079,7 +1079,7 @@ function Get-TeamsDependentAddonNote {
         if ($otherBaseRemains) { return "" }
     }
 
-    $names = ($dependent | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
+    $names = ($dependent | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ' and '
     if ($dependent.Count -eq 1) {
         return " Note: this account also holds $names -- this standalone add-on requires a Teams-capable base license, which the proposed target does not provide; verify how it would be re-based (or whether it should be reviewed separately) before any change."
     }

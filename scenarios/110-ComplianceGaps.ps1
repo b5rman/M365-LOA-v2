@@ -108,7 +108,7 @@
             } else {
                 "$(Get-LoaCountPhrase -Count $pimActCount -Singular 'active role')$(Format-PolicyNameList -Names $pimActRoles -AsColonList)"
             }
-            $rec.Text = "PIM role assignments detected ($pimDetail) but has no Entra ID P2, Entra ID Governance, or Entra Suite entitlement. PIM requires Entra ID P2 or Entra ID Governance (standalone P2: $([char]0x20AC)$($p2Cost.ToString('N2'))/mo, $([char]0x20AC)$($p2Annual.ToString('N2'))/yr, or included in M365 E5). Review whether assigning Entra ID P2 (or Entra ID Governance) or removing the PIM-eligible assignment is appropriate. P2 also covers Conditional Access (P1) requirements."
+            $rec.Text = "PIM role assignments detected ($pimDetail) but the account has no Entra ID P2, Entra ID Governance, or Entra Suite entitlement. PIM requires Entra ID P2 or Entra ID Governance (standalone P2: $([char]0x20AC)$($p2Cost.ToString('N2'))/mo, $([char]0x20AC)$($p2Annual.ToString('N2'))/yr, or included in M365 E5). Review whether assigning Entra ID P2 (or Entra ID Governance) or removing the PIM-eligible assignment is appropriate. P2 also covers Conditional Access (P1) requirements."
             $rec.ComplianceCost = $p2Annual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
         }

@@ -95,7 +95,7 @@
             $emailCtx2 = if ($ctx.EmailTotal -gt 0) { ", $(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails') in the report period ($($ctx.EmailIntensity) intensity)" } else { "" }
             $rec = [Recommendation]::new()
             $rec.Tag = 'MAILBOX_STORAGE'; $rec.Category = 'Mailbox Storage Warning'
-            $rec.Text = "Primary mailbox is $mbDisplay (${pctUsed}% of 100 GB limit)$emailCtx2. Auto-expanding archive only covers the archive mailbox -- consider moving older data to the archive."
+            $rec.Text = "Primary mailbox is $mbDisplay (${pctUsed}% of 100 GB limit)$emailCtx2. The auto-expanding archive covers only the archive mailbox -- consider moving older data to the archive."
             $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
             $results.Add($rec)
         }

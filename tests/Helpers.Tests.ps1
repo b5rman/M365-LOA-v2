@@ -2541,7 +2541,7 @@ Describe 'Get-CopilotCoHeldNote (task C8, twin of Get-StandaloneEntraP1Note; fix
     It 'Returns the disclosure when Microsoft_365_Copilot is co-held (full edition, no -TargetSku needed)' {
         $n = Get-CopilotCoHeldNote -SkuList @('SPE_E3', 'Microsoft_365_Copilot') -TargetName 'Office 365 E1'
         $n | Should -Match 'Microsoft 365 Copilot'
-        $n | Should -Match 'remains entitled on Office 365 E1'
+        $n | Should -Match 'remains supported on Office 365 E1'
         $n | Should -Match 'desktop'
     }
 
@@ -2551,7 +2551,7 @@ Describe 'Get-CopilotCoHeldNote (task C8, twin of Get-StandaloneEntraP1Note; fix
         # Basic) is genuinely on Learn's Copilot-Business eligible-base list.
         $n = Get-CopilotCoHeldNote -SkuList @('SPB', 'Microsoft_365_Copilot_Business') -TargetSku 'O365_BUSINESS_ESSENTIALS' -TargetName 'Business Basic' -SkuData $script:cpSkuData
         $n | Should -Match 'Microsoft 365 Copilot'
-        $n | Should -Match 'remains entitled on Business Basic'
+        $n | Should -Match 'remains supported on Business Basic'
     }
 
     It 'Returns empty when no Copilot SKU is held' {
@@ -2590,7 +2590,7 @@ Describe 'Get-CopilotCoHeldNote (task C8, twin of Get-StandaloneEntraP1Note; fix
         # false claim under the default (E1/Business-Basic-shaped) wording.
         $n = Get-CopilotCoHeldNote -SkuList @('SPE_E3', 'Microsoft_365_Copilot') -TargetName 'Microsoft 365 E3 (no Teams)' -TargetHasDesktopApps $true
         $n | Should -Match 'Microsoft 365 Copilot'
-        $n | Should -Match 'remains entitled on Microsoft 365 E3 \(no Teams\)'
+        $n | Should -Match 'remains supported on Microsoft 365 E3 \(no Teams\)'
         $n | Should -Match 'desktop'
         $n | Should -Not -Match 'are not included' -Because 'fix wave 2, FIX 4: shortened from "...are not part of this plan"'
     }
@@ -2644,13 +2644,13 @@ Describe 'Get-CopilotCoHeldNote (task C8, twin of Get-StandaloneEntraP1Note; fix
 
         It 'Renders for the Business edition on a no-Teams Business-family target too (090''s Business Premium/Standard/Basic no-Teams targets)' {
             $n = Get-CopilotCoHeldNote -SkuList @('SPB', 'Microsoft_365_Copilot_Business') -TargetSku 'Microsoft_365_Business_Premium_(no_Teams)' -TargetName 'Microsoft 365 Business Premium (no Teams)' -TargetKeepsTeams $false -SkuData $script:cpSkuData
-            $n | Should -Match 'remains entitled on Microsoft 365 Business Premium \(no Teams\)'
+            $n | Should -Match 'remains supported on Microsoft 365 Business Premium \(no Teams\)'
         }
 
         It 'Still renders for the FULL Microsoft_365_Copilot edition on a non-Business target with no -TargetSku (broadly eligible, no target-family check needed)' {
             $n = Get-CopilotCoHeldNote -SkuList @('SPE_E3', 'Microsoft_365_Copilot') -TargetName 'Office 365 E1'
             $n | Should -Not -Be ''
-            $n | Should -Match 'remains entitled on Office 365 E1'
+            $n | Should -Match 'remains supported on Office 365 E1'
         }
     }
 

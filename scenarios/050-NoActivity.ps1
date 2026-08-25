@@ -587,7 +587,7 @@
                         $rsAppsUnmeasured050 = $true
                         $rec.Text = "No M365 workload activity was recorded, but user has recent activity ($activityStr) -- and Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active app session cannot be ruled out. $noSuiteSentence050$storageWarning$powerPlatNote$copilotNote"
                     } else {
-                        $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). $noSuiteSentence050$storageWarning$powerPlatNote$copilotNote"
+                        $rec.Text = "No M365 workload activity detected, but the account signed in recently ($activityStr). $noSuiteSentence050$storageWarning$powerPlatNote$copilotNote"
                     }
                     $rec.Savings = 0
                     $rec.Metadata['NoActRightsizeSave'] = [decimal]0
@@ -693,7 +693,7 @@
                     $e1BlockedLead050 = if (-not $m365AppMeasured050) {
                         "No M365 workload activity was recorded, but user has recent activity ($activityStr) -- and Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active app session cannot be ruled out."
                     } else {
-                        "No M365 workload activity detected, but user has recent activity ($activityStr)."
+                        "No M365 workload activity detected, but the account signed in recently ($activityStr)."
                     }
                     $rec.Text = "$e1BlockedLead050 A downgrade to $e1TargetName is not viable: $($blockers -join '; '). Review whether resolving the blocker(s) first, or $e1AltTarget050$e1AltExample050, would open a downgrade path.$storageWarning$powerPlatNote$copilotNote"
                     $rec.Savings = 0
@@ -889,14 +889,14 @@
                             # BF-132: the inline /mo figure is derived independently of $netSave,
                             # so it carries the same Cloud PC subtraction -- otherwise one
                             # sentence quotes two amounts that do not divide by 12.
-                            $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider replacing with $e1TargetName ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$holdUnverifiedNote$cpcRetainedNote050$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$([math]::Round(($ctx.MonthlyCost - $cpcMonthly050) - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
+                            $rec.Text = "No M365 workload activity detected, but the account signed in recently ($activityStr). The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider replacing with $e1TargetName ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$holdUnverifiedNote$cpcRetainedNote050$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$([math]::Round(($ctx.MonthlyCost - $cpcMonthly050) - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
                             $rec.Savings = $netSave
                         } else {
                             # RC2 (finding #43 twin): hold status unconfirmed -- keep the euro
                             # figure in prose as a conditional, zero the actual Savings (matches
                             # 120-ExoRightSizing's RC2 fix for the identical EXO-not-connected gap).
                             $e1ReviewOnly = $true
-                            $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider replacing with $e1TargetName ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$holdUnverifiedNote$cpcRetainedNote050$storageWarning$powerPlatNote$copilotNote If clear, would free approximately $([char]0x20AC)$([math]::Round(($ctx.MonthlyCost - $cpcMonthly050) - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
+                            $rec.Text = "No M365 workload activity detected, but the account signed in recently ($activityStr). The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider replacing with $e1TargetName ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$holdUnverifiedNote$cpcRetainedNote050$storageWarning$powerPlatNote$copilotNote If clear, would free approximately $([char]0x20AC)$([math]::Round(($ctx.MonthlyCost - $cpcMonthly050) - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
                             $rec.Savings = 0
                         }
                         $rec.Metadata['NoActRightsizeSave'] = $rec.Savings
@@ -915,7 +915,7 @@
                             $rsAppsUnmeasured050 = $true
                             $rec.Text = "No M365 workload activity was recorded, but user has recent activity ($activityStr) -- and Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active app session cannot be ruled out. The current license may warrant further review.$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote$complianceNote"
                         } else {
-                            $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license may warrant further review.$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote$complianceNote"
+                            $rec.Text = "No M365 workload activity detected, but the account signed in recently ($activityStr). The current license may warrant further review.$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote$complianceNote"
                         }
                         $rec.Savings = 0
                         $rec.Metadata['NoActRightsizeSave'] = [decimal]0

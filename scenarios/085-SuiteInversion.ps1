@@ -289,7 +289,7 @@
             $rec.Metadata = @{ FlaggedSkus = [string[]](@($absorbedAddons) + @($hasE3)) }
         } else {
             $rec.Tag = 'E5_CONSOLIDATION'
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus $(Get-LoaCountPhrase -Count $absorbedAddons.Count -Singular 'add-on') ($addonFriendly) that $e5Name already bundles, at $([char]0x20AC)$($currentCombined.ToString('N2'))/mo. $e5Name is $([char]0x20AC)$($e5Cost.ToString('N2'))/mo -- not cheaper, but review whether $consolidationPhrase would simplify management.$uncoveredNote$supersededNote"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus $(Get-LoaCountPhrase -Count $absorbedAddons.Count -Singular 'add-on') ($addonFriendly) that $e5Name already bundles -- totalling $([char]0x20AC)$($currentCombined.ToString('N2'))/mo. $e5Name is $([char]0x20AC)$($e5Cost.ToString('N2'))/mo -- not cheaper, but review whether $consolidationPhrase would simplify management.$uncoveredNote$supersededNote"
             $rec.Savings = 0
         }
         $rec.Confidence = 'High'; $rec.Tier = 2

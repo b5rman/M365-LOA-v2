@@ -4412,7 +4412,7 @@ Describe 'Scenario evaluation -- 145-BusinessDowngrade' {
     # Learn-verified: Microsoft 365 Business Basic is itself a qualifying Copilot base, so
     # the downgrade does not strip the Copilot entitlement -- text-only; both branches pin
     # Savings/Tier/Confidence unchanged so a wording regression can never silently move money.
-    It 'Discloses the co-held Copilot seat remains entitled on the Business Basic downgrade target (FIX 2 positive pin: with-Teams source -> with-Teams target keeps Teams)' {
+    It 'Discloses the co-held Copilot seat remains supported on the Business Basic downgrade target (FIX 2 positive pin: with-Teams source -> with-Teams target keeps Teams)' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('M365_BUSINESS_STANDARD', 'Microsoft_365_Copilot_Business')
         $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
@@ -4421,9 +4421,9 @@ Describe 'Scenario evaluation -- 145-BusinessDowngrade' {
         $rec = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'Microsoft 365 Copilot'
-        $rec.Text | Should -Match 'remains entitled on Microsoft 365 Business Basic'
+        $rec.Text | Should -Match 'remains supported on Microsoft 365 Business Basic'
         # Fix wave 2, FIX 2 positive pin: with-Teams Standard -> with-Teams Basic keeps
-        # Teams -- must say so explicitly, not just "remains entitled".
+        # Teams -- must say so explicitly, not just "remains supported".
         $rec.Text | Should -Match 'but Teams Copilot surfaces continue'
         $std = $script:minimalSkuData.MonthlyPrices['M365_BUSINESS_STANDARD']
         $basic = $script:minimalSkuData.MonthlyPrices['O365_BUSINESS_ESSENTIALS']
@@ -4470,7 +4470,7 @@ Describe 'Scenario evaluation -- 145-BusinessDowngrade' {
         $rec = $results | Where-Object { $_.Tag -eq 'BIZ_DOWNGRADE' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'Microsoft 365 Copilot'
-        $rec.Text | Should -Match 'remains entitled on Microsoft 365 Business Basic EEA \(no Teams\)'
+        $rec.Text | Should -Match 'remains supported on Microsoft 365 Business Basic EEA \(no Teams\)'
         $rec.Text | Should -Not -Match 'surfaces continue'
         $rec.Text | Should -Not -Match 'Teams Copilot surfaces end with this switch'
         $rec.Text | Should -Not -Match 'no longer be available'
@@ -9025,14 +9025,14 @@ Describe 'Scenario evaluation -- 255-E3ToE1Downgrade compliance netting' {
     # 365 E1 is itself a qualifying Copilot base, so the downgrade does not strip the
     # Copilot entitlement -- text-only; every branch below pins Savings/Tier/Confidence
     # unchanged so a wording regression can never silently move money.
-    It 'Discloses the co-held Copilot seat remains entitled on Office 365 E1 when Microsoft_365_Copilot is held (FIX 2 positive pin: STANDARDPACK keeps Teams)' {
+    It 'Discloses the co-held Copilot seat remains supported on Office 365 E1 when Microsoft_365_Copilot is held (FIX 2 positive pin: STANDARDPACK keeps Teams)' {
         $ctx = New-E3E1Ctx
         $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
         $results = Invoke-Scenarios -Scenarios @($script:scenario255) -Context $ctx -TenantContext $script:tenant
         $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' } | Select-Object -First 1
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'Microsoft 365 Copilot'
-        $rec.Text | Should -Match 'remains entitled on Office 365 E1'
+        $rec.Text | Should -Match 'remains supported on Office 365 E1'
         # Fix wave 2, FIX 2 positive pin: STANDARDPACK's own SuiteIncludes bundle
         # carries TEAMS1 -- the card must say Teams continues, not just "entitled".
         $rec.Text | Should -Match 'but Teams Copilot surfaces continue'
@@ -15594,7 +15594,7 @@ Describe 'Scenario evaluation -- 155-UnlicensedData (audit-fix regression)' {
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Not -Match 'Mailbox data is permanently deleted 30 days'
             $rec.Text | Should -Not -Match 'Shared Mailbox'
-            $rec.Text | Should -Match 'transfer or grant another user access'
+            $rec.Text | Should -Match 'transfer the files or grant another user access'
             $rec.Text | Should -Match 'Microsoft 365 Archive billing'
             # Run-review item F: 155 keeps its richer prose but gains the pay-as-you-go rate.
             $rec.Text | Should -Match 'USD 0\.05/GB/month'
@@ -17004,7 +17004,7 @@ Describe 'Batch 2 -- 090-TeamsUnbundling STANDARDPACK/SPE_F1 coverage + header c
     # pin that the card says so and never claims Teams surfaces continue (the pre-fix
     # wording that was false on every target here). Text-only, both fixtures pin
     # Savings/Tier/Confidence unchanged.
-    It 'Discloses the co-held Copilot seat remains entitled on Office 365 E1 (no Teams) -- STANDARDPACK''s target has no desktop apps, and Teams surfaces are lost' {
+    It 'Discloses the co-held Copilot seat remains supported on Office 365 E1 (no Teams) -- STANDARDPACK''s target has no desktop apps, and Teams surfaces are lost' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('STANDARDPACK', 'Microsoft_365_Copilot')
         $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
@@ -17013,7 +17013,7 @@ Describe 'Batch 2 -- 090-TeamsUnbundling STANDARDPACK/SPE_F1 coverage + header c
         $results.Count | Should -Be 1
         $rec = $results[0]
         $rec.Text | Should -Match 'Microsoft 365 Copilot'
-        $rec.Text | Should -Match 'remains entitled on Office 365 E1 \(no Teams\)'
+        $rec.Text | Should -Match 'remains supported on Office 365 E1 \(no Teams\)'
         $rec.Text | Should -Match 'are not included' -Because 'fix wave 2, FIX 4: shortened from "...are not part of this plan"'
         $rec.Text | Should -Match 'Teams Copilot surfaces end with this switch' -Because 'FIX 1: 090 removes the Teams entitlement by definition (no other held SKU keeps Teams here); fix wave 2 FIX 4 shortened this tail'
         $rec.Text | Should -Not -Match 'surfaces continue' -Because 'FIX 1: the pre-fix-wave-1 wording falsely claimed Teams Copilot surfaces continue on every no-Teams target'
@@ -17032,7 +17032,7 @@ Describe 'Batch 2 -- 090-TeamsUnbundling STANDARDPACK/SPE_F1 coverage + header c
         $results.Count | Should -Be 1
         $rec = $results[0]
         $rec.Text | Should -Match 'Microsoft 365 Copilot'
-        $rec.Text | Should -Match 'remains entitled on Microsoft 365 E3 \(no Teams\)'
+        $rec.Text | Should -Match 'remains supported on Microsoft 365 E3 \(no Teams\)'
         $rec.Text | Should -Not -Match 'are not included'
         $rec.Text | Should -Match 'Teams Copilot surfaces end with this switch' -Because 'FIX 1: even the desktop-apps-retaining variant must not omit the Teams consequence; fix wave 2 FIX 4 shortened this tail'
         $rec.Text | Should -Not -Match 'surfaces continue'
@@ -17073,7 +17073,7 @@ Describe 'Batch 2 -- 090-TeamsUnbundling STANDARDPACK/SPE_F1 coverage + header c
         $results.Count | Should -Be 1
         $rec = $results[0]
         $rec.Text | Should -Match 'Microsoft 365 Copilot'
-        $rec.Text | Should -Match 'remains entitled on Microsoft 365 Business Premium \(no Teams\)'
+        $rec.Text | Should -Match 'remains supported on Microsoft 365 Business Premium \(no Teams\)'
         $rec.Text | Should -Match 'Teams Copilot surfaces end with this switch' -Because 'no other held SKU keeps Teams here'
         # Fix wave 2, FIX 3: complete the money/tier pins (Confidence alone was pinned before).
         $spb = Get-SkuMonthlyPrice 'SPB'; $noTeams = Get-SkuMonthlyPrice 'Microsoft_365_Business_Premium_(no_Teams)'
@@ -17104,7 +17104,7 @@ Describe 'Batch 2 -- 090-TeamsUnbundling STANDARDPACK/SPE_F1 coverage + header c
         $results.Count | Should -Be 1
         $rec = $results[0]
         $rec.Text | Should -Match 'Microsoft 365 Copilot'
-        $rec.Text | Should -Match 'remains entitled on Office 365 E1 \(no Teams\)'
+        $rec.Text | Should -Match 'remains supported on Office 365 E1 \(no Teams\)'
         $rec.Text | Should -Match 'but Teams Copilot surfaces continue' -Because 'the co-held standalone Teams SKU survives the swap even though the TARGET itself has no Teams'
         $rec.Text | Should -Not -Match 'Teams Copilot surfaces end with this switch'
         $std = Get-SkuMonthlyPrice 'STANDARDPACK'; $noTeams = Get-SkuMonthlyPrice 'Office_365_E1_(no_Teams)'
@@ -17132,7 +17132,7 @@ Describe 'Batch 2 -- 090-TeamsUnbundling STANDARDPACK/SPE_F1 coverage + header c
         $rec = $results[0]
         $rec.Text | Should -Match 'Holds Microsoft 365 E3' -Because 'SPE_E3 is the first SkuList entry matching $teamsBundledSkus, so it is the one being replaced'
         $rec.Text | Should -Match 'Microsoft 365 Copilot'
-        $rec.Text | Should -Match 'remains entitled on Microsoft 365 E3 \(no Teams\)'
+        $rec.Text | Should -Match 'remains supported on Microsoft 365 E3 \(no Teams\)'
         $rec.Text | Should -Match 'and Teams Copilot surfaces' -Because 'STANDARDPACK survives the swap untouched and independently keeps Teams alive'
         $rec.Text | Should -Not -Match 'Teams Copilot surfaces end with this switch'
         $e3 = Get-SkuMonthlyPrice 'SPE_E3'; $noTeams = Get-SkuMonthlyPrice 'Microsoft_365_E3_(no_Teams)'
@@ -24819,7 +24819,7 @@ Describe 'Batch 3 -- 105-TeamsPhone PSTN route self-answer (Item 3)' {
         # 2026-07-27 review compression: 'demonstrably present' -> 'present'; the
         # conferencing caveat compressed but its claim survives verbatim enough to pin.
         $rec.Text | Should -Match 'PSTN usage is present'
-        $rec.Text | Should -Match 'alone do not prove a phone route'
+        $rec.Text | Should -Match 'on their own do not prove a phone route'
         $rec.Text | Should -Match 'Direct Routing calls are logged separately'
     }
 
@@ -50517,7 +50517,7 @@ Describe 'FU-15 -- 050-NoActivity right-size arms on an unread Microsoft 365 App
         $cc = New-F15Ctx
         $cc.IsLitigationHold = $true
         $ctrl = Get-F15Rec -Ctx $cc -Tenant (New-F15Tenant)
-        $ctrl.Text | Should -Match 'No M365 workload activity detected, but user has recent activity'
+        $ctrl.Text | Should -Match 'No M365 workload activity detected, but the account signed in recently'
         $ctrl.Text | Should -Match 'is not viable'
         $ctrl.Text | Should -Not -Match 'could not be measured this run'
     }
@@ -51299,7 +51299,7 @@ Describe 'Task S2 -- Option N: sentence shape on the remaining Options run-ons (
             $rec = Get-S2Rec155 -OneDrive
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Not -Match 'Options:'
-            $rec.Text | Should -Match '\. Option 1: transfer or grant another user access to the files\.'
+            $rec.Text | Should -Match '\. Option 1: transfer the files or grant another user access to them\.'
             $rec.Text | Should -Match '\. Option 2: back up the data\.'
             $rec.Text | Should -Match '\. Option 3: enable Microsoft 365 Archive billing\.'
             $rec.Text | Should -Match '\. Option 4: re-license\.'

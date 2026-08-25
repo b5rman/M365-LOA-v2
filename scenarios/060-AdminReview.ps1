@@ -105,7 +105,7 @@
 
         $rec = [Recommendation]::new()
         if ($ctx.IsLowPrivAdmin) {
-            $rec.Text = "Admin account$rolePart holds $skuPart. Common pattern is to fold low-priv roles into the user's primary account rather than maintain a separate licensed admin identity.$pimNote$arActivityClause"
+            $rec.Text = "Admin account$rolePart holds $skuPart. A common pattern is to fold low-priv roles into the user's primary account rather than maintain a separate licensed admin identity.$pimNote$arActivityClause"
         } else {
             $rec.Text = "Admin account$rolePart carries $skuPart. Consider whether daily productivity work should run from a separate non-admin account.$pimNote$arActivityClause$arPrivClause"
         }
