@@ -47,46 +47,94 @@
         if ($appBearingSkus.Count -eq 0) { return $null }
 
         # Differentiate active PIM elevation from eligible-only assignment, and gate the
-        # "retain Entra ID P2" advisory on whether the user actually holds a PIM-licensed
-        # SKU. PIM (eligible + activation flow) requires Entra ID P2, Entra ID Governance,
-        # or Entra Suite. Eligible-but-no-license is a real anomaly worth surfacing --
-        # the assignment cannot be activated and is likely stale (project handover,
-        # ex-employee cleanup gap, license-swap remnant, or emergency-access ghost).
+        # retention advisory on whether the user actually HOLDS a PIM-licensed SKU. PIM
+        # (eligible + activation flow) requires Entra ID P2, Entra ID Governance, Entra ID
+        # Governance P2, or Entra Suite. Eligible-but-no-license is a real anomaly worth
+        # surfacing -- the assignment cannot be activated and is likely stale (project
+        # handover, ex-employee cleanup gap, license-swap remnant, or emergency-access ghost).
         # RC7 self-review fix: ENTRA_ID_GOVERNANCE_P2 held standalone (not bundled inside
         # ENTRA_SUITE) was previously missing from this check -- it is a real, independent
-        # PIM-enabling SKU (see 200-EntraP2Downgrade's own P2-prerequisite handling), but
-        # EffectiveSkuSet only gains it via ENTRA_SUITE's suiteIncludes expansion, never as
-        # a standalone entitlement, so a user holding ONLY ENTRA_ID_GOVERNANCE_P2 was falsely
-        # told they "no longer hold a PIM-licensed SKU" despite holding one.
+        # PIM-enabling SKU (see 200-EntraP2Downgrade's own P2-prerequisite handling), so a
+        # standalone holder was falsely told they "no longer hold a PIM-licensed SKU" despite
+        # holding one. That FIX is correct and must stay; an earlier version of THIS COMMENT
+        # justified it by claiming EffectiveSkuSet only ever gains the SKU via ENTRA_SUITE's
+        # suiteIncludes expansion, which is false -- UserContext.psm1:589 adds every HELD
+        # partnumber to EffectiveSkuSet directly, which is precisely why a standalone holder
+        # reaches this test at all.
         $hasPimLicense = ($ctx.EffectiveSkuSet.Contains("AAD_PREMIUM_P2") -or
                           $ctx.EffectiveSkuSet.Contains("ENTRA_ID_GOVERNANCE") -or
                           $ctx.EffectiveSkuSet.Contains("ENTRA_ID_GOVERNANCE_P2") -or
                           $ctx.EffectiveSkuSet.Contains("ENTRA_SUITE"))
+        # DELIBERATELY NOT $hasPimLicense, and NOT to be "simplified" into it. The two
+        # predicates answer two different questions and only one of them is about this file:
+        #   $hasPimLicense        -- does this account HOLD a PIM-enabling SKU?  Drives the
+        #                            WORDING ("retain ..." vs "no PIM-licensed SKU is held").
+        #   $hasPimEntitlement110 -- does this account satisfy 110's OWN entitlement test?
+        #                            One HALF of the pointer gate below (see $assessedBy110).
+        # This mirrors 110:81's own token set VERBATIM, which omits ENTRA_ID_GOVERNANCE_P2.
+        # The sets diverge on exactly one population: a holder of STANDALONE
+        # ENTRA_ID_GOVERNANCE_P2. That SKU has no suiteIncludes row of its own, and the only
+        # bundle carrying it (ENTRA_SUITE) also carries ENTRA_ID_GOVERNANCE and
+        # AAD_PREMIUM_P2 -- so a bundle-derived holder satisfies 110 too, and only the
+        # standalone holder falls in the gap. Such an account genuinely holds a PIM license
+        # AND still receives 110's priced card, so it needs the retention wording and the
+        # pointer AT THE SAME TIME. Widening 110:81 would change a ComplianceCost-bearing
+        # card, so it is tracked separately as FU-A15; until then this file's job is to
+        # state 110's CURRENT behaviour, not the behaviour it ought to have.
+        $hasPimEntitlement110 = ($ctx.EffectiveSkuSet.Contains("AAD_PREMIUM_P2") -or
+                                 $ctx.EffectiveSkuSet.Contains("ENTRA_ID_GOVERNANCE") -or
+                                 $ctx.EffectiveSkuSet.Contains("ENTRA_SUITE"))
+        # CUBIC round 2: the entitlement test alone does NOT decide whether that card exists.
+        # 110 reaches its PIM block (110:88) only past FOUR early returns, every one of which
+        # can silence PIM_COMPLIANCE while the entitlement test still says "no entitlement":
+        #   110:61  $ctx.IsRoomOrEquipment
+        #   110:62  $ctx.IsPhoneResource
+        #   110:65  -not $ctx.IsAccountEnabled -and $ctx.IsLicensed
+        #   110:70  $priorResults.ContainsKey('DEVICE_ACCOUNT')
+        # Two of the four are already PROVABLY excluded by this file's own guards and are
+        # deliberately NOT restated -- an unfalsifiable term is this repo's own banned form:
+        #   - 110:65's `-and $ctx.IsLicensed` half is guaranteed by 060:16 above, so only the
+        #     enabled half is a live residual here.
+        #   - DEVICE_ACCOUNT's SOLE emitter (028-DeviceAccount.ps1:24) returns on $ctx.IsAdmin,
+        #     which 060:15 REQUIRES, so that key can never be present when this file runs.
+        # The enabled residual is genuinely live, not theoretical: for a disabled, licensed
+        # shared mailbox on litigation hold, 010 emits SHARED_MAILBOX_HOLD and returns
+        # (010:91-100, 010:249), and Test-DisabledForRemoval deliberately EXCLUDES that tag --
+        # so a disabled account really does reach this line. Room and phone resources have no
+        # guard here at all beyond the $adminSafeSkus filter, which an app-bearing SKU passes.
+        # 110:88 also requires PIM roles; every branch below has already established those.
+        # tests/Scenarios.Tests.ps1 carries the lockstep drift guard over 110's early returns.
+        $assessedBy110 = (-not $ctx.IsRoomOrEquipment -and
+                          -not $ctx.IsPhoneResource -and
+                          $ctx.IsAccountEnabled)
+        $pimPointer = if (-not $hasPimEntitlement110 -and $assessedBy110) { ' PIM licensing is assessed separately.' } else { '' }
         # C1 (PR-A coherence): these four sentences used to close on the LICENSING
-        # question ("retain Entra ID P2", "verify the licensing") -- which for an UNLICENSED
-        # account is exactly the assessment 110-ComplianceGaps performs and prices under
-        # PIM_COMPLIANCE. Two cards asking the same licensing question is the duplication;
-        # this scenario's own question is the ADMIN-REVIEW one (are these role assignments
-        # still needed). Each branch is refocused on that question, and the FOUR STATES ARE
-        # PRESERVED: activations-vs-eligible-only is a real usage distinction, and
-        # licensed-vs-unlicensed is what makes an eligibility unusable (and therefore
-        # likely stale). Collapsing them into one sentence would delete both distinctions.
+        # question ("retain Entra ID P2", "verify the licensing") -- which for an account
+        # 110 assesses is exactly the question 110 performs and prices under PIM_COMPLIANCE.
+        # Two cards asking the same licensing question is the duplication; this scenario's
+        # own question is the ADMIN-REVIEW one (are these role assignments still needed).
+        # Each branch is refocused on that question, and the FOUR STATES ARE PRESERVED:
+        # activations-vs-eligible-only is a real usage distinction, and licensed-vs-
+        # unlicensed is what makes an eligibility unusable (and therefore likely stale).
+        # Collapsing them into one sentence would delete both distinctions.
         #
-        # The "assessed separately" pointer is confined to the two UNLICENSED branches.
-        # 110:88 gates PIM_COMPLIANCE on `-not $hasPimEntitlement`, so it fires ONLY for an
-        # account with no PIM-enabling SKU; on the two LICENSED branches that card is never
-        # emitted and the pointer would name an assessment the reader will never find. Those
-        # two keep the pre-PR retention guidance instead, generalised from "Entra ID P2" to
-        # the PIM-enabling license because $hasPimLicense admits four different SKUs.
-        $pimNote = if ($ctx.PimActiveRoles -and $hasPimLicense) {
+        # The pointer is appended ONCE, below, gated on $pimPointer's predicate -- never woven
+        # into the branch sentences. A branch-by-branch pointer is what produced the earlier
+        # error in both directions: first claiming a separate assessment on the two LICENSED
+        # branches where AAD_PREMIUM_P2/Governance/Suite holders never receive one, then
+        # withholding it from the standalone Governance-P2 holder who does. Appending once
+        # from the predicate that mirrors 110 makes both states correct by construction, and
+        # the no-PIM-roles branch structurally cannot acquire a pointer.
+        $pimBody = if ($ctx.PimActiveRoles -and $hasPimLicense) {
             ' PIM activations detected on a PIM-licensed account -- review whether the elevated role assignments are still needed, and retain the PIM-enabling license while they remain in place.'
         } elseif ($ctx.PimActiveRoles -and -not $hasPimLicense) {
-            ' PIM activations detected, but no PIM-licensed SKU is held -- review whether the elevated role assignments are still needed; PIM licensing is assessed separately.'
+            ' PIM activations detected, but no PIM-licensed SKU is held -- review whether the elevated role assignments are still needed.'
         } elseif ($ctx.PimEligibleRoles -and $hasPimLicense) {
             ' PIM-eligible role assignments detected on a PIM-licensed account, with no recent activations on record -- review whether the eligibilities are still needed, and retain the PIM-enabling license while elevation is still expected.'
         } elseif ($ctx.PimEligibleRoles -and -not $hasPimLicense) {
-            ' PIM-eligible role assignments detected, but no PIM-licensed SKU is held, so they cannot be activated and may be stale -- review whether the eligibilities are still needed; PIM licensing is assessed separately.'
+            ' PIM-eligible role assignments detected, but no PIM-licensed SKU is held, so they cannot be activated and may be stale -- review whether the eligibilities are still needed.'
         } else { '' }
+        $pimNote = if ($pimBody) { "$pimBody$pimPointer" } else { '' }
         # Show role count rather than the full role list (some admins carry 15+ roles).
         $roleCount = if ($ctx.AdminRolesDisplay) {
             @($ctx.AdminRolesDisplay -split ',\s*' | Where-Object { $_ }).Count
