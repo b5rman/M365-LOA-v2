@@ -54509,3 +54509,162 @@ Describe 'PR-A A12 -- coherence wording' {
         }
     }
 }
+
+# ============================================================
+# PR-A FINAL WAVE (CRITICAL 1 + CRITICAL 2) -- 050's right-size lead must follow its evidence.
+#
+# The right-size block fires on a DISJUNCT ($hasCloudPc -or $hasRecentSignIn) but every lead
+# asserted the sign-in half, so a Cloud-PC-only seat 400 days idle rendered "the account signed
+# in recently (Cloud PC provisioned)". CRITICAL 2 is why nine reviews missed it: the existing
+# pin (the E1-BLOCKED ARM control above) was rebaselined to the new string at full exact-match
+# strength -- against New-F15Ctx, which hardcodes DaysSinceSignIn = 5 and therefore CANNOT
+# express the failing state. These fixtures parameterise the day count, including $null (never
+# signed in), so the assertions can actually go red.
+# ============================================================
+Describe 'PR-A final wave -- 050 right-size lead follows the evidence, not the gate' {
+    BeforeAll {
+        $script:leadS050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+
+        # -Days is a real parameter (untyped, so $null is a distinct case): the whole point of
+        # CRITICAL 2 is that a fixture pinning DaysSinceSignIn to a recent value cannot fail.
+        # -CpcStatusOnly reproduces the released shape exactly -- no Cloud PC ENTERPRISE
+        # entitlement, only a Cloud PC status record, which is the $hasCloudPc disjunct that
+        # outlives the sign-in evidence.
+        function script:New-LeadCtx050 {
+            param([switch]$CpcEnterprise, [switch]$CpcStatusOnly, $Days = 5)
+            $c = New-BaseUserContext
+            $c.HasAnyActivity = $false
+            $c.EmailTotal = 0; $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0; $c.EmailRead = 0
+            $c.TeamsCalls = 0; $c.TeamsPrivateMsg = 0; $c.TeamsMeetingsOrganized = 0
+            $c.ODSynced = 0; $c.ODViewed = 0; $c.ODShared = 0; $c.SPViewed = 0
+            $c.DaysSinceSignIn = $Days
+            $c.MailboxSizeMB = 1024; $c.ArchiveStatus = 'None'; $c.HasArchiveMailbox = $false
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            $c.M365App = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            $c.SkuList = @('SPE_E5'); $c.MonthlyCost = 61.04
+            if ($CpcEnterprise) {
+                $c.SkuList = @('SPE_E5', 'CPC_E_2C_8GB_128GB')
+                $c.HasCpcEnterprise = $true
+                $c.MonthlyCost = 61.04 + (Get-SkuMonthlyPrice 'CPC_E_2C_8GB_128GB')
+            }
+            if ($CpcStatusOnly) { $c.CpcStatus = 'provisioned' }
+            $c.AnnualCost = [math]::Round($c.MonthlyCost * 12, 2)
+            return $c
+        }
+
+        function script:Get-LeadRec050 {
+            param($Ctx, $Tenant)
+            if (-not $Tenant) { $Tenant = New-TestTenantContext }
+            return @(@(Invoke-Scenarios -Scenarios @($script:leadS050) -Context $Ctx -TenantContext $Tenant) |
+                Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
+        }
+
+        function script:Get-LeadMoney050 {
+            param($Rec)
+            $hatch = if ($Rec.Metadata.ContainsKey('NoActRightsizeSave')) { $Rec.Metadata['NoActRightsizeSave'] } else { 'ABSENT' }
+            return [PSCustomObject]@{
+                Savings = $Rec.Savings; Tier = $Rec.Tier; Confidence = $Rec.Confidence
+                Category = $Rec.Category; Tag = $Rec.Tag; Hatch = $hatch
+            }
+        }
+    }
+
+    Context 'The Cloud-PC-only seat -- the released defect' {
+        It 'THE FIX (E1 arm, 400 days idle): the lead names the Cloud PC, never a recent sign-in' {
+            $rec = Get-LeadRec050 -Ctx (New-LeadCtx050 -CpcStatusOnly -Days 400)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Potential savings' -Because 'non-vacuity: this fixture must land on the booked E1 right-size arm'
+            $rec.Text | Should -Not -Match 'signed in recently'
+            $rec.Text | Should -Match 'but a Cloud PC is assigned to the account \(Cloud PC provisioned\)'
+        }
+
+        It 'THE FIX (E1 arm, never signed in): a null day count reads the same way' {
+            $rec = Get-LeadRec050 -Ctx (New-LeadCtx050 -CpcStatusOnly -Days $null)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'Potential savings' -Because 'non-vacuity: the booked E1 right-size arm again'
+            $rec.Text | Should -Not -Match 'signed in recently'
+            $rec.Text | Should -Match 'but a Cloud PC is assigned to the account'
+        }
+
+        It 'THE FIX (E3 arm, 400 days idle): the Cloud PC Enterprise lead moves too' {
+            $rec = Get-LeadRec050 -Ctx (New-LeadCtx050 -CpcEnterprise -Days 400)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'meets Cloud PC prerequisites' -Because 'non-vacuity: this fixture must land on the E3 right-size arm'
+            $rec.Text | Should -Not -Match 'signed in recently'
+            $rec.Text | Should -Not -Match 'recent sign-in'
+            $rec.Text | Should -Match 'but a Cloud PC is assigned to the account'
+        }
+
+        It 'THE FIX (E1 blocked arm, 400 days idle): the blocked lead moves as well' {
+            $c = New-LeadCtx050 -CpcStatusOnly -Days 400
+            $c.IsLitigationHold = $true
+            $rec = Get-LeadRec050 -Ctx $c
+            $rec.Text | Should -Match 'is not viable' -Because 'non-vacuity: this fixture must land on the blocked arm'
+            $rec.Text | Should -Not -Match 'signed in recently'
+            $rec.Text | Should -Match 'but a Cloud PC is assigned to the account'
+        }
+
+        It 'THE FIX (blocked + unread-apps arm, 400 days idle): the hedged lead moves as well' {
+            # A DIFFERENT literal from the arm above (the hedged twin of the same blocked
+            # branch), so both spellings of the blocked lead are covered. NOTE: the two FU-15
+            # savings hedges at 050:574 / 050:888 deliberately keep their own
+            # "the user has recent activity" wording -- the brief ruled that phrasing vague
+            # but not falsifiable, so it is out of this fix's class and is NOT asserted here.
+            $t = New-TestTenantContext
+            $t.AvailableData = @($t.AvailableData | Where-Object { $_ -ne 'M365AppUsageData' })
+            $c = New-LeadCtx050 -CpcStatusOnly -Days 400
+            $c.IsLitigationHold = $true
+            $rec = Get-LeadRec050 -Ctx $c -Tenant $t
+            $rec.Text | Should -Match 'is not viable' -Because 'non-vacuity: this fixture must land on the blocked arm'
+            $rec.Text | Should -Match 'could not be measured this run' -Because 'non-vacuity: and on its unread-apps hedge'
+            $rec.Text | Should -Not -Match 'signed in recently'
+            $rec.Text | Should -Match 'but a Cloud PC is assigned to the account'
+        }
+    }
+
+    Context 'The true path and the money invariant' {
+        It 'CONTROL: a genuinely recent sign-in still says so, and still cites the sign-in date' {
+            $rec = Get-LeadRec050 -Ctx (New-LeadCtx050 -CpcStatusOnly -Days 5)
+            $rec.Text | Should -Match 'but the account signed in recently'
+            $rec.Text | Should -Match 'last Entra sign-in'
+        }
+
+        It 'CONTROL: the plain (no Cloud PC) recent-sign-in card keeps its wording shape' {
+            $rec = Get-LeadRec050 -Ctx (New-LeadCtx050 -Days 5)
+            $rec.Text | Should -Match 'No M365 workload activity detected, but the account signed in recently \(last Entra sign-in'
+        }
+
+        It 'ZERO MONEY MOVEMENT: the wording gate moves nothing across 5 / 400 / null days' {
+            $recent = Get-LeadRec050 -Ctx (New-LeadCtx050 -CpcStatusOnly -Days 5)
+            $stale  = Get-LeadRec050 -Ctx (New-LeadCtx050 -CpcStatusOnly -Days 400)
+            $never  = Get-LeadRec050 -Ctx (New-LeadCtx050 -CpcStatusOnly -Days $null)
+            $base = Get-LeadMoney050 $recent
+            foreach ($r in @($stale, $never)) {
+                $m = Get-LeadMoney050 $r
+                $m.Savings    | Should -Be $base.Savings
+                $m.Tier       | Should -Be $base.Tier
+                $m.Confidence | Should -Be $base.Confidence
+                $m.Category   | Should -Be $base.Category
+                $m.Tag        | Should -Be $base.Tag
+                $m.Hatch      | Should -Be $base.Hatch
+            }
+            $base.Savings | Should -BeGreaterThan 0 -Because 'non-vacuity: an all-zero comparison would prove nothing'
+        }
+    }
+
+    Context 'CLASS GUARD -- the lead may only be built once' {
+        It 'no 050 literal pairs a sign-in claim with the activity string directly' {
+            # CRITICAL 1 said "fix the class, not the 8 instances": the sibling at 050:563 was
+            # missed precisely because each lead carried its own copy. Exactly ONE literal may
+            # spell the recent-sign-in claim -- the shared selector -- and the elliptical
+            # "recent sign-in" spelling must be gone entirely.
+            $src050 = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\scenarios\050-NoActivity.ps1')
+            $src050 | Should -Not -BeNullOrEmpty -Because 'non-vacuity: a mistyped path must not read as "no violations"'
+            $src050 | Should -Match 'noActEvidenceClause050' -Because 'non-vacuity: the shared selector must exist for this guard to mean anything'
+            @([regex]::Matches($src050, [regex]::Escape('signed in recently ($activityStr)'))).Count |
+                Should -Be 1 -Because 'the recent-sign-in claim lives in the shared selector only -- a re-inlined copy is the defect returning'
+            @([regex]::Matches($src050, [regex]::Escape('recent sign-in ($activityStr)'))).Count |
+                Should -Be 0 -Because 'the 050:563 sibling spelling must not come back'
+        }
+    }
+}
