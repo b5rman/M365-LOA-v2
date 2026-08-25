@@ -147,9 +147,30 @@
                 # redirected, not dismissed. The clarifier sentence renders only where DfB is
                 # actually pitched (the PR #119 KEEP guard protects the FACT, not an
                 # unconditional render). Unmeasured devices keep the full pitch (RC2).
+                #
+                # B6 (PR-A coherence): MDO P1 is mailbox-layer protection, so pitching it on an
+                # account Microsoft 365 hosts no mailbox for contradicts the same assessment's
+                # own mailbox-location finding. BOTH arms pitch it, and a no-cloud-mailbox
+                # account can reach EITHER, so both are gated -- gating one would leave the
+                # contradiction live on the other path. Test-NoCloudMailbox is POSITIVE form,
+                # so 'Unknown' (sweep failed / -SkipEXO) and every pre-#125 fixture keep the
+                # unchanged pitch. The ENDPOINT half survives in both arms: endpoints exist
+                # regardless of where the mailbox lives, and deleting that remedy would trade
+                # one wrong claim for a missing one. TEXT-ONLY -- ComplianceCost is hard-set
+                # to 0 on this card either way.
+                $sgNoMailbox140 = Test-NoCloudMailbox -Ctx $ctx
+                $sgMdoNaSentence140 = "This account has no Exchange Online mailbox, so mailbox-layer protection such as MDO P1 does not apply to it."
                 $sgZeroDevices = $sgDevicesLoaded -and $ctx.ManagedDeviceCount -eq 0
                 $sgOption2 = if ($sgZeroDevices) {
-                    "Option 2: add standalone MDO P1 for email. Defender for Business would add endpoint protection, but no Intune-enrolled devices were found for this user -- verify whether unmanaged devices are in use before adding endpoint licensing."
+                    if ($sgNoMailbox140) {
+                        "Option 2: $sgMdoNaSentence140 Defender for Business would add endpoint protection, but no Intune-enrolled devices were found for this user -- verify whether unmanaged devices are in use before adding endpoint licensing."
+                    } else {
+                        "Option 2: add standalone MDO P1 for email. Defender for Business would add endpoint protection, but no Intune-enrolled devices were found for this user -- verify whether unmanaged devices are in use before adding endpoint licensing."
+                    }
+                } elseif ($sgNoMailbox140) {
+                    # The PR #119 KEEP guard protects the FACT that Defender for Business is
+                    # endpoint-only, and it still renders here because DfB is still pitched.
+                    "Option 2: add standalone Defender for Business for endpoints. Defender for Business alone covers endpoints only, not email. $sgMdoNaSentence140"
                 } else {
                     "Option 2: add standalone Defender for Business for endpoints, plus standalone MDO P1 for email. Defender for Business alone covers endpoints only, not email."
                 }

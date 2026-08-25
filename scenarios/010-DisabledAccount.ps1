@@ -531,7 +531,7 @@
             } elseif ($ctx.LastWorkloadActivity) {
                 " Most recently recorded M365 workload activity ($($ctx.LastWorkloadActivitySource)): $($ctx.LastWorkloadActivity), $(Get-LoaCountPhrase -Count $ctx.DaysSinceLastWorkloadActivity -Singular 'day') ago."
             } else {
-                " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account."
+                " The usage reports record no last-activity date for any workload (Exchange, Teams, OneDrive, or SharePoint) on this account."
             }
             $daMailboxNote = if ($null -ne $ctx.MailboxSizeMB) {
                 $daMbDisplay = if ([decimal]$ctx.MailboxSizeMB -ge 1024) { "$([math]::Round([decimal]$ctx.MailboxSizeMB / 1024, 1)) GB" } else { "$([int]$ctx.MailboxSizeMB) MB" }

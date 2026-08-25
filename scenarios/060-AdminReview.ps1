@@ -62,14 +62,26 @@
                           $ctx.EffectiveSkuSet.Contains("ENTRA_ID_GOVERNANCE") -or
                           $ctx.EffectiveSkuSet.Contains("ENTRA_ID_GOVERNANCE_P2") -or
                           $ctx.EffectiveSkuSet.Contains("ENTRA_SUITE"))
+        # C1 (PR-A coherence): these four sentences used to close on the LICENSING
+        # question ("retain Entra ID P2", "verify the licensing") -- which is exactly the
+        # assessment 110-ComplianceGaps already performs and prices under PIM_COMPLIANCE.
+        # Two cards asking the same licensing question is the duplication; this scenario's
+        # own question is the ADMIN-REVIEW one (are these role assignments still needed).
+        # Each branch is refocused on that question and points at the separate licensing
+        # assessment, but the FOUR STATES ARE PRESERVED: activations-vs-eligible-only is a
+        # real usage distinction, and licensed-vs-unlicensed is what makes an eligibility
+        # unusable (and therefore likely stale). Collapsing them into one sentence would
+        # delete both distinctions. 060 cannot see 110's later result, so the pointer is
+        # deliberately static -- it is accurate because 110 assesses PIM licensing whenever
+        # role eligibilities exist.
         $pimNote = if ($ctx.PimActiveRoles -and $hasPimLicense) {
-            ' PIM activations detected -- retain Entra ID P2.'
+            ' PIM activations detected on a PIM-licensed account -- review whether the elevated role assignments are still needed; PIM licensing is assessed separately.'
         } elseif ($ctx.PimActiveRoles -and -not $hasPimLicense) {
-            ' PIM activations detected but the user no longer holds a PIM-licensed SKU (Entra ID P2, Entra ID Governance, or Entra Suite) -- verify the licensing.'
+            ' PIM activations detected, but no PIM-licensed SKU is held -- review whether the elevated role assignments are still needed; PIM licensing is assessed separately.'
         } elseif ($ctx.PimEligibleRoles -and $hasPimLicense) {
-            ' PIM-eligible (no recent activations on record) -- retain Entra ID P2 if elevation is still expected; verify the eligibility is intentional.'
+            ' PIM-eligible role assignments detected on a PIM-licensed account, with no recent activations on record -- review whether the eligibilities are still needed; PIM licensing is assessed separately.'
         } elseif ($ctx.PimEligibleRoles -and -not $hasPimLicense) {
-            ' PIM-eligible role assignments detected, but without a PIM-licensed SKU (Entra ID P2, Entra ID Governance, or Entra Suite) they cannot be activated and may be stale.'
+            ' PIM-eligible role assignments detected, but no PIM-licensed SKU is held, so they cannot be activated and may be stale -- review whether the eligibilities are still needed; PIM licensing is assessed separately.'
         } else { '' }
         # Show role count rather than the full role list (some admins carry 15+ roles).
         $roleCount = if ($ctx.AdminRolesDisplay) {
@@ -98,7 +110,19 @@
             } else {
                 " No measured email or Teams workload activity in the period."
             }
-        } else { "" }
+        } else {
+            # B4 (PR-A coherence): the measured-zero sentence above is honest -- it renders
+            # only inside the ActivityData branch, where the counters really were measured.
+            # The unmeasured state was SILENT, so the card weighed "run daily work from a
+            # separate non-admin account" against usage evidence it never showed and never
+            # admitted it lacked. Say so instead.
+            #
+            # BF-109: the gate is the REPORT-LEVEL availability token above
+            # ($tenant.AvailableData -contains 'ActivityData'), never this user's own absence
+            # from a loaded report -- a user with no row in a report that DID download is a
+            # measured zero, and hedging there would hedge every quiet account in the tenant.
+            " Workload activity could not be measured for this account this run."
+        }
         $arPrivClause = if (-not $ctx.IsLowPrivAdmin -and $ctx.AdminPrivilegeLevel) {
             " Admin privilege level: $($ctx.AdminPrivilegeLevel)."
         } else { "" }
