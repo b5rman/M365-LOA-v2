@@ -209,7 +209,7 @@
 
             # Workload context: what M365 services the user IS active in
             $cpcWlParts = [System.Collections.Generic.List[string]]::new()
-            if ($ctx.EmailTotal -gt 0) { [void]$cpcWlParts.Add("$($ctx.EmailTotal) emails") }
+            if ($ctx.EmailTotal -gt 0) { [void]$cpcWlParts.Add("$(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails')") }
             if ($ctx.TeamsTotal -gt 0) { [void]$cpcWlParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsTotal -Singular 'Teams action')") }
             if ($ctx.ODTotal -gt 0) { [void]$cpcWlParts.Add("$(Get-LoaCountPhrase -Count $ctx.ODTotal -Singular 'OneDrive action')") }
             $cpcWlNote = if ($cpcWlParts.Count -gt 0) { " ($($cpcWlParts -join ', '))" } else { "" }

@@ -81,7 +81,7 @@
         # TeamsTotal summands, so what it genuinely ADDS here is the organized-meeting axis.
         $humanTeams135 = Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized
         $humanTeamsParts135 = [System.Collections.Generic.List[string]]::new()
-        if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$humanTeamsParts135.Add("$($ctx.TeamsMeetingsOrganized) organized Teams meetings") }
+        if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$humanTeamsParts135.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'organized Teams meeting')") }
         if ($ctx.TeamsCalls -gt 0)             { [void]$humanTeamsParts135.Add("$($ctx.TeamsCalls) Teams calls") }
         if ($ctx.TeamsPrivateMsg -gt 0)        { [void]$humanTeamsParts135.Add("$($ctx.TeamsPrivateMsg) private Teams chat messages") }
         $signInDataAvailable = ($tenant -and $tenant.ContainsKey('AvailableData') -and $tenant.AvailableData -contains 'SignInData')
@@ -117,7 +117,7 @@
             $hasMailReads135 = ([int]$ctx.EmailRead -gt 0)
             $dormantEvidenceParts135 = [System.Collections.Generic.List[string]]::new()
             foreach ($tp135 in $humanTeamsParts135) { [void]$dormantEvidenceParts135.Add($tp135) }
-            if ($hasMailReads135) { [void]$dormantEvidenceParts135.Add("$([int]$ctx.EmailRead) messages read in the mailbox") }
+            if ($hasMailReads135) { [void]$dormantEvidenceParts135.Add("$(Get-LoaCountPhrase -Count ([int]$ctx.EmailRead) -Singular 'message' -Plural 'messages') read in the mailbox") }
             # cubic r1 P2: name WHEN the counters occurred. "live ... participation" reads as
             # current or sign-in-window activity, but every counter here comes from the M365
             # activity reports for the selected reporting period (team-feedback precedent on

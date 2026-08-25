@@ -6856,7 +6856,7 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline extended' {
             $rec = $results | Where-Object { $_.Tag -eq 'FRONTLINE' }
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'F3 would deactivate Office on all PCs/Macs'
-            $rec.Text | Should -Match '1 desktop Office activation\(s\) found - F3 will deactivate Office on all PCs/Macs'
+            $rec.Text | Should -Match '1 desktop Office activation found - F3 will deactivate Office on all PCs/Macs'
             $rec.Text | Should -Not -Match 'Microsoft 365 Apps for Enterprise'
         }
     }
@@ -53314,7 +53314,7 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
         It 'NO CHIP: the single-activation review card books nothing, so the figure stays unbadged prose' {
             $rec = Get-S6Rec080 -Activation
             $rec | Should -Not -BeNullOrEmpty
-            $rec.Text | Should -Match '1 desktop activation\(s\) found' `
+            $rec.Text | Should -Match '1 desktop activation found' `
                 -Because 'non-vacuity: this fixture must land on the activation-review branch'
             $rec.Savings | Should -Be 0
             $rec.Confidence | Should -Be 'Review'

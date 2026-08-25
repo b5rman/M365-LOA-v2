@@ -941,7 +941,7 @@
                 # do not restate it here, just add the co-held-entitlement caveat.
                 $notes.Add("NOTE: this account also separately holds $(Resolve-SkuFriendlyName $coHeldAppsSku), which independently entitles desktop Office regardless of this downgrade -- verify before assuming F3 removes it.")
             } else {
-                $notes.Add("CAUTION: $winActTotal desktop Office activation(s) found - F3 will deactivate Office on all PCs/Macs.")
+                $notes.Add("CAUTION: $(Get-LoaCountPhrase -Count $winActTotal -Singular 'desktop Office activation') found - F3 will deactivate Office on all PCs/Macs.")
             }
         }
         # Windows Enterprise caveat: F3's Windows Enterprise E3 license has the same OS
@@ -1021,7 +1021,7 @@
             # deactivate Office -- drop the unconditional claim in that case; the notes
             # list already carries the nuanced, co-held-aware caveat.
             $deactivationClause = if ($coHeldAppsSku) { '' } else { ' -- F3 would deactivate Office on all PCs/Macs' }
-            $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) with no desktop Office app usage in report period, but $winActTotal desktop activation(s) found. A downgrade to $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) warrants investigation$deactivationClause.$bodyNoteStr080$noteStr"
+            $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) with no desktop Office app usage in report period, but $(Get-LoaCountPhrase -Count $winActTotal -Singular 'desktop activation') found. A downgrade to $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) warrants investigation$deactivationClause.$bodyNoteStr080$noteStr"
             $rec.Savings = 0  # Don't count review items as confirmed savings
         } else {
             $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps (no desktop). A downgrade to $targetName ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) may be worth considering.$bodyNoteStr080$noteStr"

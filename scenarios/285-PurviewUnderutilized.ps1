@@ -50,7 +50,7 @@
         $totalExtShared = $odExtShared + $spExtShared
 
         $actProfile = [System.Collections.Generic.List[string]]::new()
-        if ($ctx.EmailTotal -gt 0) { [void]$actProfile.Add("$($ctx.EmailTotal) emails") }
+        if ($ctx.EmailTotal -gt 0) { [void]$actProfile.Add("$(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails')") }
         if ($ctx.TeamsChatMsg -gt 0) { [void]$actProfile.Add("$($ctx.TeamsChatMsg) Teams Chat messages") }
         if ($totalExtShared -gt 0) { [void]$actProfile.Add("$totalExtShared files shared externally") }
         if ($ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 5120) {

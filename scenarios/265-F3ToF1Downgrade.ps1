@@ -153,14 +153,14 @@
         # (RC1 ord 87); the hedge sentence names it with the correct framing instead.
         $f3ActivityParts = [System.Collections.Generic.List[string]]::new()
         if ($ctx.TeamsChatMsg -gt 0) { [void]$f3ActivityParts.Add("$($ctx.TeamsChatMsg) Teams chat messages") }
-        if ($ctx.TeamsMeetings -gt 0) { [void]$f3ActivityParts.Add("$($ctx.TeamsMeetings) Teams meetings") }
+        if ($ctx.TeamsMeetings -gt 0) { [void]$f3ActivityParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsMeetings -Singular 'Teams meeting')") }
         # BF-048: TeamsMeetingsOrganized is not one of TeamsTotal's summands and was consulted
         # nowhere here, so for a meetings-only user this list stayed empty and control fell to
         # the elseif below, rendering "No activity detected across any workload in the report
         # period" -- the most absolute of the three false claims this batch removes. Adding the
         # part repairs the assertion AND improves the card, since organizing meetings needs no
         # mailbox and so does not block the F1 question.
-        if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$f3ActivityParts.Add("$($ctx.TeamsMeetingsOrganized) Teams meetings organized") }
+        if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$f3ActivityParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'Teams meeting organized' -Plural 'Teams meetings organized')") }
         $f3ActivityNote = if ($f3ActivityParts.Count -gt 0) {
             " Other activity: $($f3ActivityParts -join ', ')."
         } elseif (-not $ctx.HasAnyActivity -and $ctx.SPTotal -eq 0) {

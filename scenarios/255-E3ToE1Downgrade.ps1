@@ -710,7 +710,7 @@
 
         # Activity volume context
         $e1ActParts = [System.Collections.Generic.List[string]]::new()
-        if ($ctx.EmailTotal -gt 0) { [void]$e1ActParts.Add("$($ctx.EmailTotal) emails") }
+        if ($ctx.EmailTotal -gt 0) { [void]$e1ActParts.Add("$(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails')") }
         if ($ctx.TeamsTotal -gt 0) { [void]$e1ActParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsTotal -Singular 'Teams action')") }
         if ($ctx.SPTotal -gt 0) { [void]$e1ActParts.Add("$(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'SharePoint action')") }
         $e1ActNote = if ($e1ActParts.Count -gt 0) { " Activity: $($e1ActParts -join ', ')." } else { "" }

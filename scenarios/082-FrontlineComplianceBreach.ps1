@@ -80,7 +80,7 @@
         $fSkuName = Resolve-SkuFriendlyName $userFSku
         $productList = ($desktopProducts | Select-Object -Unique) -join ', '
         $rec = [Recommendation]::new()
-        $rec.Text = "$fSkuName user has $desktopActCount desktop Office activation(s) ($productList on Windows/Mac). F-series licenses only entitle web and mobile apps -- desktop activations require E3, E5, Business Standard/Premium, or a standalone Apps license. Review whether the F-series license is appropriate for this user."
+        $rec.Text = "$fSkuName user has $(Get-LoaCountPhrase -Count $desktopActCount -Singular 'desktop Office activation') ($productList on Windows/Mac). F-series licenses only entitle web and mobile apps -- desktop activations require E3, E5, Business Standard/Premium, or a standalone Apps license. Review whether the F-series license is appropriate for this user."
         $rec.ComplianceCost = 0; $rec.Confidence = 'High'; $rec.Tier = 3
         return $rec
     }

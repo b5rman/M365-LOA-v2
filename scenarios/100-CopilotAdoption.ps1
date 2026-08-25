@@ -333,19 +333,19 @@
                 } else {
                     # WATCHLIST - zero Copilot but active workloads (training candidate)
                     $wlParts = [System.Collections.Generic.List[string]]::new()
-                    if ($ctx.EmailTotal -gt 0) { [void]$wlParts.Add("$($ctx.EmailTotal) emails") }
+                    if ($ctx.EmailTotal -gt 0) { [void]$wlParts.Add("$(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails')") }
                     # BF-145: same second half as BF-048 below -- routing the reader here is
                     # only half the fix. EmailTotal is Send + Receive, so a reads-only mailbox
                     # rendered an EMPTY evidence list on a card that asserts the user "is active
                     # in M365 workloads".
-                    if ([int]$ctx.EmailRead -gt 0) { [void]$wlParts.Add("$([int]$ctx.EmailRead) emails read") }
-                    if ($ctx.TeamsChatMsg -gt 0) { [void]$wlParts.Add("$($ctx.TeamsChatMsg) Teams chats") }
-                    if ($ctx.TeamsMeetings -gt 0) { [void]$wlParts.Add("$($ctx.TeamsMeetings) Teams meetings") }
+                    if ([int]$ctx.EmailRead -gt 0) { [void]$wlParts.Add("$(Get-LoaCountPhrase -Count ([int]$ctx.EmailRead) -Singular 'email' -Plural 'emails') read") }
+                    if ($ctx.TeamsChatMsg -gt 0) { [void]$wlParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsChatMsg -Singular 'Teams chat')") }
+                    if ($ctx.TeamsMeetings -gt 0) { [void]$wlParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsMeetings -Singular 'Teams meeting')") }
                     # BF-048: routing the organizer here was only half the fix -- this list was
                     # built from TeamsMeetings (attended) and never TeamsMeetingsOrganized, so
                     # for a meetings-only user the evidence list rendered EMPTY and the card
                     # asserted activity it could not show.
-                    if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$wlParts.Add("$($ctx.TeamsMeetingsOrganized) Teams meetings organized") }
+                    if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$wlParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'Teams meeting organized' -Plural 'Teams meetings organized')") }
                     if ($ctx.SPTotal -gt 0) { [void]$wlParts.Add("$(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'SharePoint action')") }
                     if ($ctx.ODTotal -gt 0) { [void]$wlParts.Add("$(Get-LoaCountPhrase -Count $ctx.ODTotal -Singular 'OneDrive action')") }
                     $wlDetail = if ($wlParts.Count -gt 0) { " ($($wlParts -join ', '))" } else { "" }

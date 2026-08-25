@@ -269,7 +269,7 @@
             # render evidence that never mentions why the card fired. Separate part, not folded
             # into $bf056EmailCount: that figure is the one the Low bar tested (below 50 sent or
             # received), and adding reads to it would contradict the claim standing next to it.
-            if ($bf056MailReads) { [void]$bf056ActParts.Add("$([int]$ctx.EmailRead) messages read") }
+            if ($bf056MailReads) { [void]$bf056ActParts.Add("$(Get-LoaCountPhrase -Count ([int]$ctx.EmailRead) -Singular 'message' -Plural 'messages') read") }
             if ($ctx.TeamsTotal -gt 0) { [void]$bf056ActParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsTotal -Singular 'Teams chat, call, or meeting action' -Plural 'Teams chat, call, and meeting actions')") }
             if ($ctx.ODTotal -gt 0)    { [void]$bf056ActParts.Add("$(Get-LoaCountPhrase -Count $ctx.ODTotal -Singular 'OneDrive action')") }
             if ($ctx.SPTotal -gt 0)    { [void]$bf056ActParts.Add("$(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'SharePoint action')") }

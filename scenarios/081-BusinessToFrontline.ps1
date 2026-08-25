@@ -142,7 +142,7 @@
         # -- Benign activity context (SPTotal deliberately excluded -- when >0 it is the BLOCKING
         #    signal for the hedge below and must not double-present as benign context; mirrors 265). --
         $activityParts = [System.Collections.Generic.List[string]]::new()
-        if ($ctx.EmailTotal -gt 0) { [void]$activityParts.Add("$($ctx.EmailTotal) emails") }
+        if ($ctx.EmailTotal -gt 0) { [void]$activityParts.Add("$(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails')") }
         if ($ctx.TeamsTotal -gt 0) { [void]$activityParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsTotal -Singular 'Teams action')") }
         if ($ctx.ODTotal -gt 0)    { [void]$activityParts.Add("$(Get-LoaCountPhrase -Count $ctx.ODTotal -Singular 'OneDrive action')") }
         $activityNote = if ($activityParts.Count -gt 0) { " Activity in the last $rpDays days: $($activityParts -join ', ')." } else { "" }

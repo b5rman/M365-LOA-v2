@@ -187,7 +187,7 @@
 
             # Activity volume context
             $bdActParts = [System.Collections.Generic.List[string]]::new()
-            if ($ctx.EmailTotal -gt 0) { [void]$bdActParts.Add("$($ctx.EmailTotal) emails") }
+            if ($ctx.EmailTotal -gt 0) { [void]$bdActParts.Add("$(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails')") }
             if ($ctx.TeamsTotal -gt 0) { [void]$bdActParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsTotal -Singular 'Teams action')") }
             if ($ctx.ODTotal -gt 0) { [void]$bdActParts.Add("$(Get-LoaCountPhrase -Count $ctx.ODTotal -Singular 'OneDrive action')") }
             $bdActNote = if ($bdActParts.Count -gt 0) { " Activity: $($bdActParts -join ', ')." } else { "" }

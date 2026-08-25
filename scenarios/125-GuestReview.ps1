@@ -244,7 +244,7 @@
             # (UserContext.psm1:193), so it appeared in none of the counters above. Without it
             # the evidence list has nothing to name for the very guest whose meetings caused
             # the Confidence demotion below.
-            if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$activityParts.Add("$($ctx.TeamsMeetingsOrganized) Teams meetings organized") }
+            if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$activityParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'Teams meeting organized' -Plural 'Teams meetings organized')") }
             # Batch 3 Item 7: HasAnyActivity also trips on platform-usage booleans -- when the
             # counters are all zero, name the platform signal that fired instead of rendering
             # a bare "shows activity" (cascade precedent: 271-NeverActivated.ps1:88-98).

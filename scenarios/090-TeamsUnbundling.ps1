@@ -288,7 +288,7 @@
 
         # Activity contrast: what the user IS doing (validates the "0 Teams" finding)
         $contrastParts = [System.Collections.Generic.List[string]]::new()
-        if ($ctx.EmailTotal -gt 0) { [void]$contrastParts.Add("$($ctx.EmailTotal) emails") }
+        if ($ctx.EmailTotal -gt 0) { [void]$contrastParts.Add("$(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails')") }
         if ($ctx.SPTotal -gt 0) { [void]$contrastParts.Add("$(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'SharePoint action')") }
         if ($ctx.ODTotal -gt 0) { [void]$contrastParts.Add("$(Get-LoaCountPhrase -Count $ctx.ODTotal -Singular 'OneDrive action')") }
         $contrastNote = if ($contrastParts.Count -gt 0) { " Active elsewhere: $($contrastParts -join ', ')." } else { "" }
