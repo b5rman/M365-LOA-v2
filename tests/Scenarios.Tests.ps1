@@ -1654,7 +1654,7 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             $stale | Should -Not -BeNullOrEmpty
             $stale.Tier | Should -Be 2
             $stale.Savings | Should -Be 0
-            $expectedText = "No interactive sign-in for $($ctx.DaysSinceSignIn) days, however M365 workload activity was detected in the last 90 days." +
+            $expectedText = "No interactive sign-in for $($ctx.DaysSinceSignIn) days -- yet M365 workload activity was detected in the last 90 days." +
                 " Workload activity (last 90d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)." +
                 " Last non-interactive sign-in: $($ctx.LastNonInteractiveSignIn) ($($ctx.DaysSinceNonInteractive) days ago) -- background token refreshes keep this account working." +
                 " Review whether sign-in hygiene needs attention before considering any license changes."
@@ -5399,7 +5399,7 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
         $results = Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $script:tenant
         $rec = $results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match 'however activity was detected'
+        $rec.Text | Should -Match '-- yet activity was detected'
         $rec.Text | Should -Match '\(email activity\)'
         $rec.Text | Should -Match '0 emails sent, 5 received'
         $rec.Text | Should -Not -Match 'genuinely never signed in'
@@ -51589,7 +51589,7 @@ Describe 'Task S3 -- dormancy-family compaction (010/030/040/050, text-only)' {
 
         It 'Keeps every fact the 46-word run-on carried' {
             $rec = Get-S3Rec030Receive
-            $rec.Text | Should -Match 'No interactive sign-in on record, however activity was detected in the last 90 days'
+            $rec.Text | Should -Match 'No interactive sign-in on record -- yet activity was detected in the last 90 days'
             $rec.Text | Should -Match 'SMTP AUTH, delegated, or app-only access'
             $rec.Text | Should -Match 'receive-only mail flow'
             $rec.Text | Should -Match 'The receive-only profile \(0 sent, 11 received, no other workload activity\)'

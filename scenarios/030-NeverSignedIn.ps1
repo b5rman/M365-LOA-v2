@@ -621,7 +621,7 @@
             # sign-in record are non-interactive access (SMTP AUTH, delegated or app-only
             # access) or receive-only mail flow, neither of which requires an interactive
             # sign-in at all.
-            $rec.Text = "No interactive sign-in on record, however activity was detected in the last $rpd days ($activityStr). This may reflect non-interactive access (SMTP AUTH, delegated, or app-only access) or receive-only mail flow -- none of which requires an interactive sign-in.$automationOverrideNote$sharedMbxNote Review account usage.$wlSummary"
+            $rec.Text = "No interactive sign-in on record -- yet activity was detected in the last $rpd days ($activityStr). This may reflect non-interactive access (SMTP AUTH, delegated, or app-only access) or receive-only mail flow -- none of which requires an interactive sign-in.$automationOverrideNote$sharedMbxNote Review account usage.$wlSummary"
             $rec.Savings    = 0
             $rec.Confidence = 'Review'
             # Real-tenant audit finding (2026-07-12): this branch deliberately books

@@ -326,7 +326,7 @@
                 # flagged it for removal on the next 040 touch; deleting it changes no output.
                 # NOTE: 030-NeverSignedIn.ps1 has a LIVE variable of the same name -- its branch
                 # has no $clearlyActive gate and its text IS pinned by a test. Never sweep both.
-                $rec.Text       = "No interactive sign-in for $daysSinceSignIn days, however M365 workload activity was detected in the last $rpDays days$activityStr.$wlSummary$staleNiNote Review whether sign-in hygiene needs attention before considering any license changes."
+                $rec.Text       = "No interactive sign-in for $daysSinceSignIn days -- yet M365 workload activity was detected in the last $rpDays days$activityStr.$wlSummary$staleNiNote Review whether sign-in hygiene needs attention before considering any license changes."
                 $rec.Savings    = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier       = 2
