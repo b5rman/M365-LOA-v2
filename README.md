@@ -467,7 +467,7 @@ Current: **v0.9.162** -- latest change below; the full history (168 entries) is 
 - The executive summary's Teams Phone row now reports money on the same basis as it counts users. It
   counted every affected account but could only report money for accounts whose headline finding
   happened to be the Teams Phone one, so its two columns described different populations.
-- **Test coverage**: 5,414 -> 5,437 Pester tests.
+- **Test coverage**: 5,414 -> 5,456 Pester tests.
 
 ## License
 

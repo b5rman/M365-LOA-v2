@@ -27,7 +27,7 @@ Pester test count the change was gated on. The current release is summarised in
 - The executive summary's Teams Phone row now reports money on the same basis as it counts users. It
   counted every affected account but could only report money for accounts whose headline finding
   happened to be the Teams Phone one, so its two columns described different populations.
-- **Test coverage**: 5,414 -> 5,437 Pester tests.
+- **Test coverage**: 5,414 -> 5,456 Pester tests.
 
 ### v0.9.161 -- The PIM note stops contradicting the compliance card
 
