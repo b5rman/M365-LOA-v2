@@ -108,6 +108,12 @@
             $tpPstnAvailable = $tenant -and ($tenant.AvailableData -contains 'PstnData') -and $tenant.ContainsKey('PstnCallProfile')
             $tpRouteNote = ""
             $tpRouteAuthoritative = $false
+            # PR-C: the narrower of the two authority flags. $tpRouteAuthoritative is true on
+            # every arm that reached a determination INCLUDING the two nonzero-log arms, which
+            # determine the opposite thing (a route IS in use). Only the both-zero arm below --
+            # both logs collected, both complete, both zero -- establishes the ABSENCE the
+            # booking rests on, so the money keys on this flag and never on that one.
+            $tpBothZeroAuthoritative = $false
             if ($tpPstnAvailable) {
                 $tpProfile = if ($tenant.PstnCallProfile.ContainsKey($ctx.UPN)) { $tenant.PstnCallProfile[$ctx.UPN] } else { $null }
                 $tpCpCount = if ($tpProfile) { [int]$tpProfile.Total } else { 0 }
@@ -143,6 +149,7 @@
                     if ($tpDrLoaded -and $tpDrComplete) {
                         $tpRouteNote = " PSTN route check: 0 PSTN call records and 0 Direct Routing call records for this user in the last $tpWindow days."
                         $tpRouteAuthoritative = $true
+                        $tpBothZeroAuthoritative = $true
                     } elseif ($tpDrLoaded -and -not $tpDrComplete) {
                         # DR collected but paging-truncated: cannot make a confident DR-zero claim.
                         $tpRouteNote = " PSTN route check: 0 PSTN call records for this user in the last $tpWindow days (Calling Plan / Operator Connect / Teams Phone Mobile). The Direct Routing log was collected but truncated this run -- if Direct Routing is in use, confirm with the Teams administrator; otherwise there is no evidence a PSTN route is in use."
@@ -158,20 +165,73 @@
             # complete) the route note below already carries that determination: the nonzero
             # arms state it outright, and the fully-authoritative both-zero arm presents the
             # two authoritative zero counts and lets them speak -- its explicit determination
-            # sentence was deliberately trimmed (2026-07-28 card review). Either way the
+            # sentence was deliberately trimmed (2026-07-28 card review), and PR-C's reclaim
+            # sentence below does not reinstate one: it offers an option ("may be a candidate
+            # for reclaim -- or for a calling route") rather than declaring the route absent.
+            # Either way the
             # pre-DR-collection hedge ("If using Direct Routing ... review with the
             # Teams administrator") is stale and contradicts it -- collapse the preamble to
             # the factual opener. Keep the full hedge verbatim on the PstnData-unavailable /
             # DR-not-loaded / truncated paths where asking the Teams administrator is still
-            # genuinely the right next step. Savings/Tier/Confidence are unchanged below --
-            # 0 calls is not proof of no route; the note keeps its own safety framing.
+            # genuinely the right next step.
             $tpPreamble = if ($tpRouteAuthoritative) {
                 "Teams Phone SKU assigned but no Microsoft Calling Plan detected."
             } else {
                 "Teams Phone SKU assigned but no Microsoft Calling Plan detected. If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid. If no PSTN route is configured, review with the Teams administrator."
             }
-            $rec.Text = "$tpPreamble$tpRouteNote$dormancyNote"
-            $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+
+            # PR-C -- WHERE THE MONEY IS BOOKED, and why only there.
+            # On the fully authoritative both-zero arm ($tpBothZeroAuthoritative) both call
+            # logs were collected, both were complete, and both returned zero for this user:
+            # the audit has ESTABLISHED that no calling route carried traffic over the window,
+            # so the seat books the held phone SKU's annual cost at Confidence 'Medium'.
+            # Every other arm still books NOTHING, for two different reasons: the two nonzero
+            # arms determined the OPPOSITE (a route is in use), and on the truncated /
+            # DR-not-collected / no-PstnData arms 0 calls genuinely is not proof of no route --
+            # the unread pages may hold them -- so the old blanket judgment still stands there.
+            # The $dormancyNote safety line stays on EVERY arm: a working number nobody signs
+            # into is exactly the shared/resource-line pattern it warns about, and that matters
+            # MORE once money is attached to the card, not less.
+            #
+            # SKU pick: the FIRST bookable phone SKU in SkuList order -- deterministic, never
+            # price-sorted. PHONESYSTEM_VIRTUALUSER is excluded BY NAME, the same way
+            # Helpers.psm1's Get-TeamsDependentAddonNote excludes it (cubic PR #83, Finding 5):
+            # it is the Teams Phone RESOURCE ACCOUNT license (auto attendants, call queues),
+            # where placing no calls is the NORMAL state rather than evidence of waste.
+            # Excluding it via its 0.00 price instead would route it to the price guard below
+            # and print "not in the current price list" -- a different, and untrue, statement.
+            $tpPickedSku = $null
+            if ($tpBothZeroAuthoritative) {
+                foreach ($phoneSku in $ctx.SkuList) {
+                    if ($phoneSku -eq 'PHONESYSTEM_VIRTUALUSER') { continue }
+                    if ($teamsPhoneSkus.Contains($phoneSku)) { $tpPickedSku = $phoneSku; break }
+                }
+            }
+            $tpSavings = 0
+            $tpReclaimNote = ""
+            if ($tpPickedSku) {
+                $tpMonthly = Get-SkuMonthlyPrice $tpPickedSku
+                $tpReclaimLead = " With no calling route in evidence, this seat may be a candidate for reclaim -- or for a calling route if telephony is planned."
+                if ($tpMonthly -gt 0) {
+                    $tpSavings = [math]::Round($tpMonthly * 12, 2)
+                    # Money sentence LAST: the dashboards' extractAmount lifts a euro badge only
+                    # from a TRAILING money sentence, so anything appended after this buries it.
+                    $tpReclaimNote = "$tpReclaimLead Potential annual savings: $([char]0x20AC)$($tpSavings.ToString('N2'))."
+                } else {
+                    # R9 price guard (106/232/026 convention): an unpriced SKU never invents a
+                    # figure -- name the product and keep the Review/0 posture.
+                    $tpReclaimNote = "$tpReclaimLead $(Resolve-SkuFriendlyName $tpPickedSku) is not in the current price list, so no figure is quoted."
+                }
+            }
+            $rec.Text = "$tpPreamble$tpRouteNote$dormancyNote$tpReclaimNote"
+            $rec.Savings = $tpSavings
+            $rec.Confidence = if ($tpSavings -gt 0) { 'Medium' } else { 'Review' }
+            $rec.Tier = 2
+            # Single-claimant stamp keyed on the FIGURE, not on the arm: one $rec exit serves
+            # both the booked and the zeroed paths (unpriced SKU, resource account, every
+            # hedged arm), and only a claim that actually books euros may suppress a later
+            # scenario's finding on the same SKU.
+            if ($tpSavings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]@($tpPickedSku) }
             $results.Add($rec)
         }
 

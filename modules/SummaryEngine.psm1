@@ -389,9 +389,20 @@ function Build-ExecutiveSummary {
     # scope note keeps the reader from hunting standalone add-on findings here.
     & $addRow "Tier 2" "Inactive Audio Conferencing (E5-bundled; standalone add-ons under Unused Premium Add-Ons)" (& $tagCount @('AUDIO_CONF_SHELFWARE')) (& $catSavings "Inactive Audio Conferencing") ""
     # Teams Phone / Calling Plan row (2026-07-13): 105/106 findings previously had NO exec
-    # row at all (22 users on the run that surfaced it). Money = primary-partition sum over
-    # both scenarios' categories, same convention as every sibling row.
-    & $addRow "Tier 2" "Teams Phone / Calling Plan Review (unused or oversized PSTN)" (& $tagCount @('TEAMS_PHONE','TEAMS_PHONE_RIGHTSIZE','CALLING_PLAN_SHELFWARE','PSTN_RIGHTSIZE')) ((& $catSavings "Teams Phone Review") + (& $catSavings "Calling Plan Right-Sizing")) ""
+    # row at all (22 users on the run that surfaced it).
+    # PR-C: money switched from the two $catSavings categories to $tagSliceSavings over the
+    # SAME four tags the Users column counts. 105 is Priority 105 and routinely loses the
+    # primary slot -- on the reference run only 1 of the 50 seats it newly books held
+    # 'Teams Phone Review' as its primary Assessment Category (the other 49 lost it to
+    # Shelfware, Stale Sign-In, Teams Unbundling, Suite Inversion, Admin Review, Copilot
+    # Active), so the primary-partition sum would have printed ~50 Users against one seat's
+    # euros -- the PR #31 Copilot-undercount class, and exactly what :306-307 forbids.
+    # SLICE, not whole-row $tagSavings: a Shelfware-primary row's ENTIRE savings must not
+    # land here, only this tag's own column-98 slice. Same call shape as the four arbitrage
+    # rows (:384/:396/:397/:401), legacy fallback included. Slices are RAW pre-cap and are
+    # for DISPLAY rows only -- $tier2Total derives independently from $UserRows (:941, and
+    # :1205 says so), so a display row reading slices cannot double-book a subtotal.
+    & $addRow "Tier 2" "Teams Phone / Calling Plan Review (unused or oversized PSTN)" (& $tagCount @('TEAMS_PHONE','TEAMS_PHONE_RIGHTSIZE','CALLING_PLAN_SHELFWARE','PSTN_RIGHTSIZE')) (& $tagSliceSavings @('TEAMS_PHONE','TEAMS_PHONE_RIGHTSIZE','CALLING_PLAN_SHELFWARE','PSTN_RIGHTSIZE')) ""
     & $addRow "Tier 2" "Web-Only Mailbox (EXO Plan 1, <2 GB)" (& $tagCount @('EXO_KIOSK')) (& $catSavings "Exchange Kiosk Candidate") ""
     & $addRow "Tier 2" "E3 to E1 (web/mobile only, mailbox <50 GB)" (& $tagCount @('E3_TO_E1')) (& $tagSliceSavings @('E3_TO_E1')) ""
     & $addRow "Tier 2" "M365 E3 to Business Premium (<300 seats, cheaper)" (& $tagCount @('E3_TO_BP')) (& $tagSliceSavings @('E3_TO_BP')) ""

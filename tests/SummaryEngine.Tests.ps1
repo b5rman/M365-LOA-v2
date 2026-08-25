@@ -1248,8 +1248,14 @@ Describe 'Exec summary tag-based Users sweep (demoted findings must be counted)'
         $tpRow = $result | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Teams Phone*' }
         $tpRow | Should -Not -BeNullOrEmpty
         $tpRow.Users | Should -Be 4
-        # Money = primary-based sum over the two 105/106 categories only (tp1 0 + tp3 124 + tp4 104)
-        [decimal]$tpRow.'Annual Amount (EUR)' | Should -Be ([decimal]228)
+        # PR-C rebaseline, 228 -> 302. The money column moved from the two 105/106 CATEGORIES
+        # (primary-partition) to $tagSliceSavings over the same four TAGS the Users column
+        # counts, because 105 now books and routinely loses the primary slot. These fixtures
+        # carry no 'Savings Breakdown' column, so every matching row takes the documented
+        # legacy whole-row fallback: tp1 0 + tp2 74 + tp3 124 + tp4 104. The 74 is the change:
+        # tp2 is Dormant-primary and its TEAMS_PHONE_RIGHTSIZE tag was previously invisible
+        # here, which is exactly the count-and-money mismatch this row is meant not to have.
+        [decimal]$tpRow.'Annual Amount (EUR)' | Should -Be ([decimal]302)
     }
 
     It 'Admin-section Compliance Gap total counts demoted compliance tags' {
@@ -1729,5 +1735,84 @@ Describe 'BF-152 -- arbitrage display rows book only their own tag slice (column
         $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
         $row = $sum | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Reclaim (zero Copilot, zero M365)' } | Select-Object -First 1
         [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]400)
+    }
+}
+
+
+Describe 'PR-C -- the Teams Phone / Calling Plan exec row books tag SLICES, not the primary partition' {
+    BeforeAll {
+        # 105-TeamsPhone is Priority 105 and routinely loses the primary-category contest, so
+        # this row's Users column has always been $tagCount. Once 105 books real money its
+        # Amount column had to move to the SAME population or the row prints many users
+        # against one seat's euros -- the PR #31 Copilot-undercount class, and what
+        # SummaryEngine.psm1:306-307 forbids outright ("count and money must move together").
+        #
+        # Fixture shape mirrors a real run: the seat carries TEAMS_PHONE as a SECONDARY tag
+        # under a Shelfware primary. Under the old $catSavings form this row read EUR 0.
+        $script:prcRows = @(
+            (New-MockUserRow -UPN 'phone1@c.com' -AnnualCost 400 -Savings 400 -Category 'Shelfware' `
+                -Tags 'INACTIVE_ADDON;TEAMS_PHONE' -Breakdown 'INACTIVE_ADDON=295.60;TEAMS_PHONE=104.40')
+            (New-MockUserRow -UPN 'phone2@c.com' -AnnualCost 300 -Savings 104.40 -Category 'Teams Phone Review' `
+                -Tags 'TEAMS_PHONE' -Breakdown 'TEAMS_PHONE=104.40')
+        )
+        $script:prcSum = Build-ExecutiveSummary -UserRows $script:prcRows -SkuInventoryData @{}
+        $script:prcRow = $script:prcSum |
+            Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Teams Phone / Calling Plan*' } |
+            Select-Object -First 1
+    }
+
+    It 'counts both seats and books both TEAMS_PHONE slices -- one population, not two' {
+        $script:prcRow | Should -Not -BeNullOrEmpty
+        $script:prcRow.Users | Should -Be 2
+        [decimal]$script:prcRow.'Annual Amount (EUR)' | Should -Be ([decimal]208.80) `
+            -Because 'both seats carry a 104.40 TEAMS_PHONE slice, whichever category won their primary slot'
+    }
+
+    It 'takes ONLY the tag slice from a row whose primary finding is something else' {
+        # The killing detail: phone1 books 400 in total, but 295.60 of it is the co-fired
+        # Shelfware reclaim. Whole-row $tagSavings would attribute all 400 to this row.
+        $solo = Build-ExecutiveSummary -SkuInventoryData @{} -UserRows @(
+            (New-MockUserRow -UPN 'phone1@c.com' -AnnualCost 400 -Savings 400 -Category 'Shelfware' `
+                -Tags 'INACTIVE_ADDON;TEAMS_PHONE' -Breakdown 'INACTIVE_ADDON=295.60;TEAMS_PHONE=104.40')
+        )
+        $row = $solo | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Teams Phone / Calling Plan*' } | Select-Object -First 1
+        $row.Users | Should -Be 1
+        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]104.40) `
+            -Because 'the other 295.60 belongs to the co-fired Shelfware finding on the same row'
+    }
+
+    It 'the old primary-partition form would have read ZERO here (mutation evidence, stated)' {
+        # Non-vacuity: the two seats above sum to 208.80 under slices while the pre-PR-C
+        # $catSavings form -- ((catSavings "Teams Phone Review") + (catSavings "Calling Plan
+        # Right-Sizing")) -- sees only phone2's primary row, i.e. 104.40 of the 208.80. The
+        # gap IS the undercount, and it is asserted rather than described.
+        $catOnly = ($script:prcRows |
+            Where-Object { $_.'Assessment Category' -in @('Teams Phone Review','Calling Plan Right-Sizing') } |
+            Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
+        [decimal]$catOnly | Should -Be ([decimal]104.40)
+        [decimal]$script:prcRow.'Annual Amount (EUR)' | Should -BeGreaterThan ([decimal]$catOnly)
+    }
+
+    It 'a trimmed CSV without column 98 still falls back to whole-row savings (back-compat)' {
+        # Same legacy contract the four arbitrage rows rely on -- better than reporting 0.
+        $legacy = Build-ExecutiveSummary -SkuInventoryData @{} -UserRows @(
+            (New-MockUserRow -UPN 'old@c.com' -AnnualCost 300 -Savings 104.40 -Category 'Teams Phone Review' -Tags 'TEAMS_PHONE')
+        )
+        $row = $legacy | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Teams Phone / Calling Plan*' } | Select-Object -First 1
+        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]104.40)
+    }
+
+    It 'the .txt twin renders the Teams Phone line COUNT-ONLY, so it needs no money switch' {
+        # Verified rather than assumed: SummaryEngine.psm1:856 builds $phoneNoPlan from
+        # $tagCount alone and :1348 prints it with no amount, so there is no money twin that
+        # could drift out of step with the exec row above.
+        $src = Get-Content "$PSScriptRoot\..\modules\SummaryEngine.psm1" -Raw
+        $src | Should -Match '\$phoneNoPlan\s*=\s*&\s*\$tagCount'
+        $src | Should -Not -Match '\$phoneNoPlan\w*Savings'
+        $outPath = Export-OptimizationSummaryText -UserRows $script:prcRows -SummaryRows $script:prcSum `
+            -OutputFolder $TestDrive -Timestamp 'PRC001'
+        $line = @(Get-Content $outPath | Where-Object { $_ -match 'Teams Phone PSTN review' })[0]
+        $line | Should -Not -BeNullOrEmpty
+        $line | Should -Not -Match ([regex]::Escape([string][char]0x20AC)) -Because 'the line is a count, not a figure'
     }
 }

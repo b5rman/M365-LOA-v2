@@ -27451,7 +27451,12 @@ Describe 'Item 1 -- 105-TeamsPhone route-hedge preamble collapse on authoritativ
         $rec.Confidence | Should -Be 'Review'
     }
 
-    It 'Branch C (both-zero, DR loaded+complete): collapses the stale hedge, keeps the confident-absence note, money unchanged' {
+    It 'Branch C (both-zero, DR loaded+complete): collapses the stale hedge, keeps the confident-absence note, and BOOKS (PR-C)' {
+        # PR-C rebaselined this arm's money, NOT its wording. It is the only arm where both
+        # call logs were collected AND complete AND zero, i.e. the only one that establishes
+        # the ABSENCE a reclaim rests on -- so it books 12 x the held MCOEV price at Medium
+        # while every sibling It in this Describe still pins Savings 0 / Review. The preamble
+        # assertions below are this Describe's own subject and are unchanged.
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('MCOEV')
         $tenant = New-TestTenantContext
@@ -27466,9 +27471,9 @@ Describe 'Item 1 -- 105-TeamsPhone route-hedge preamble collapse on authoritativ
         $rec.Text | Should -Match 'no Microsoft Calling Plan detected'
         $rec.Text | Should -Not -Match 'If no PSTN route is configured, review with the Teams administrator'
         $rec.Text | Should -Not -Match 'If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid'
-        $rec.Savings | Should -Be 0
+        $rec.Savings | Should -Be 104.40
         $rec.Tier | Should -Be 2
-        $rec.Confidence | Should -Be 'Review'
+        $rec.Confidence | Should -Be 'Medium'
     }
 
     It 'Branch B (CP/OC/TPM calls present -- usage demonstrably present): collapses the stale hedge, keeps the presence note, money unchanged' {
@@ -55407,5 +55412,272 @@ Describe 'PIM pointer round 2 -- 060 mirrors 110 full emission condition' {
             $script:pgSrc060 | Should -Match '\$pimPointer\s*=\s*if \(-not \$hasPimEntitlement110 -and \$assessedBy110\)' `
                 -Because 'gating on either half alone is the defect this Describe exists to prevent'
         }
+    }
+}
+
+# =============================================================================
+# PR-C -- 105-TeamsPhone books the fully authoritative both-zero seat
+# =============================================================================
+# The base TEAMS_PHONE card used to be Review/Savings=0 on every arm. On arm 3a --
+# both call logs collected, both complete, both zero -- the audit has actually
+# ESTABLISHED that no calling route carried traffic, so that arm now books the held
+# phone SKU's annual cost at Confidence 'Medium'. Every other arm is unchanged and its
+# text is pinned BYTE-EXACT against the strings master (f0300ee) rendered, so a future
+# edit to the booked arm cannot leak into the hedged ones.
+Describe 'PR-C -- 105-TeamsPhone: the fully authoritative both-zero arm books a reclaim' {
+    BeforeAll {
+        $script:prcS105 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
+
+        # Master's rendered strings, captured from the scenario AT f0300ee before the
+        # change. -BeExactly against these is what makes "byte-identical" a real claim
+        # rather than a substring a reworded arm would still satisfy.
+        $script:prcMasterText = @{
+            ARM1_DR = 'Teams Phone SKU assigned but no Microsoft Calling Plan detected. PSTN route check: 4 Direct Routing call records for this user in the last 90 days -- a PSTN route IS configured and in use.'
+            ARM2_CP = 'Teams Phone SKU assigned but no Microsoft Calling Plan detected. PSTN route check: 7 PSTN call records for this user in the last 90 days -- PSTN usage is present. Note: conferencing dial-in/out rows count here too, and on their own do not prove a phone route; Direct Routing calls are logged separately and are not counted here.'
+            ARM3A   = 'Teams Phone SKU assigned but no Microsoft Calling Plan detected. PSTN route check: 0 PSTN call records and 0 Direct Routing call records for this user in the last 30 days.'
+            ARM3B   = 'Teams Phone SKU assigned but no Microsoft Calling Plan detected. If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid. If no PSTN route is configured, review with the Teams administrator. PSTN route check: 0 PSTN call records for this user in the last 30 days (Calling Plan / Operator Connect / Teams Phone Mobile). The Direct Routing log was collected but truncated this run -- if Direct Routing is in use, confirm with the Teams administrator; otherwise there is no evidence a PSTN route is in use.'
+            ARM3C   = 'Teams Phone SKU assigned but no Microsoft Calling Plan detected. If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid. If no PSTN route is configured, review with the Teams administrator. PSTN route check: 0 PSTN call records for this user in the last 30 days (Calling Plan / Operator Connect / Teams Phone Mobile). Direct Routing calls are not captured by this log -- if Direct Routing is in use, confirm with the Teams administrator; otherwise there is no evidence a PSTN route is in use.'
+            NOPSTN  = 'Teams Phone SKU assigned but no Microsoft Calling Plan detected. If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid. If no PSTN route is configured, review with the Teams administrator.'
+        }
+
+        # A phone-SKU holder with no calling plan -- the population the base branch assesses.
+        function script:New-PrcPhoneCtx {
+            param([string[]]$Skus = @('MCOEV'))
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus
+            $c.LicenseFriendly = 'Microsoft Teams Phone Standard'
+            return $c
+        }
+        # Arm 3a: PstnData present, no profile row (both counts zero), DR log loaded and
+        # complete (PstnDirectRoutingComplete absent defaults to complete, back-compat).
+        function script:New-PrcArm3aTenant {
+            $t = New-TestTenantContext
+            $t.AvailableData = @($t.AvailableData) + 'PstnData'
+            $t.PstnCallProfile = @{}
+            $t.PstnWindowDays = 30
+            $t.PstnDirectRoutingLoaded = $true
+            return $t
+        }
+        function script:Invoke-Prc105 {
+            param($Ctx, $Tenant, [hashtable[]]$Priors = @())
+            $chain = @($Priors) + @($script:prcS105)
+            $r = Invoke-Scenarios -Scenarios $chain -Context $Ctx -TenantContext $Tenant
+            return ($r | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1)
+        }
+    }
+
+    Context 'The booked arm (3a -- both logs complete, both zero)' {
+        It 'books 12x the held MCOEV price at Medium, Tier 2, and stamps the SKU it priced' {
+            # MCOEV is 8.70/mo in M365SkuPricing.csv -> 104.40/yr. Asserted BOTH as the
+            # literal the brief specifies and as a re-derivation from the live price list,
+            # so a catalogue change surfaces as a named disagreement rather than drifting
+            # silently in either direction.
+            $rec = Invoke-Prc105 -Ctx (New-PrcPhoneCtx) -Tenant (New-PrcArm3aTenant)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings    | Should -Be 104.40
+            $rec.Savings    | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'MCOEV') * 12, 2))
+            $rec.Confidence | Should -Be 'Medium'
+            $rec.Tier       | Should -Be 2
+            @($rec.Metadata.FlaggedSkus) | Should -Be @('MCOEV')
+        }
+
+        It 'keeps the authoritative route note and the collapsed preamble, and never re-opens the stale hedge' {
+            $rec = Invoke-Prc105 -Ctx (New-PrcPhoneCtx) -Tenant (New-PrcArm3aTenant)
+            $rec.Text | Should -Match 'PSTN route check: 0 PSTN call records and 0 Direct Routing call records for this user in the last 30 days\.'
+            $rec.Text | Should -Not -Match 'If no PSTN route is configured, review with the Teams administrator'
+            $rec.Text | Should -Match 'may be a candidate for reclaim'
+        }
+
+        It 'still books when a dormancy finding co-fired, and KEEPS the resource-line safety note' {
+            # The safety line matters MORE once money is booked -- a working number nobody
+            # signs into is exactly the resource-line pattern it warns about. No double-count:
+            # OutputWriter's Tier-1 MAX-replace supersedes this Tier-2 figure on such a seat.
+            $stub = New-B3wTagStub -Tag 'DORMANT' -Savings 400
+            $recD = Invoke-Prc105 -Ctx (New-PrcPhoneCtx) -Tenant (New-PrcArm3aTenant) -Priors @($stub)
+            $recD.Savings | Should -Be 104.40
+            $recD.Text | Should -Match 'confirm whether a Teams Phone number is assigned and serves a shared or resource line'
+            # Control: without the prior the safety line is absent, so the assertion above
+            # proves the note fired rather than matching text that is always present.
+            (Invoke-Prc105 -Ctx (New-PrcPhoneCtx) -Tenant (New-PrcArm3aTenant)).Text |
+                Should -Not -Match 'confirm whether a Teams Phone number is assigned'
+        }
+
+        It 'the money sentence is LAST and the dashboards chip it (canonical extractAmount set, no new regex)' {
+            # Through the REAL renderer chain: cleanBody -> extractAmount. A figure the
+            # renderer leaves buried in a bullet returns $null here even though the raw
+            # string plainly contains a euro amount -- the PR #197/#198 defect class.
+            $stub = New-B3wTagStub -Tag 'DORMANT' -Savings 400
+            $recD = Invoke-Prc105 -Ctx (New-PrcPhoneCtx) -Tenant (New-PrcArm3aTenant) -Priors @($stub)
+            $chip = (& $script:atxAmount $recD.Text).Chip
+            $chip | Should -Not -BeNullOrEmpty -Because 'a booked figure that does not chip renders as an ordinary bullet'
+            $chip | Should -Match 'Potential annual savings:'
+            $chip | Should -Match ([regex]::Escape([string][char]0x20AC))
+            # And with no dormancy note either -- the money sentence trails in both shapes.
+            (& $script:atxAmount (Invoke-Prc105 -Ctx (New-PrcPhoneCtx) -Tenant (New-PrcArm3aTenant)).Text).Chip |
+                Should -Not -BeNullOrEmpty
+        }
+    }
+
+    Context 'The resource-account guard -- PHONESYSTEM_VIRTUALUSER never books' {
+        It 'a holder of ONLY the resource-account license keeps Review/0, no stamp, master text' {
+            # Excluded BY NAME, not by its 0.00 price: an auto attendant / call queue
+            # legitimately places no calls, so 0 calls is its NORMAL state. The price-guard
+            # wording ("not in the current price list") would be a different -- and untrue --
+            # statement about it, which is why the card must read exactly as it did before.
+            $rec = Invoke-Prc105 -Ctx (New-PrcPhoneCtx -Skus @('PHONESYSTEM_VIRTUALUSER')) -Tenant (New-PrcArm3aTenant)
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Savings    | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Tier       | Should -Be 2
+            $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $rec.Text | Should -BeExactly $script:prcMasterText.ARM3A
+            $rec.Text | Should -Not -Match 'not in the current price list'
+        }
+
+        It 'the resource-account license is SKIPPED in favour of a real phone SKU held beside it' {
+            # SkuList order deliberately puts the virtual-user license FIRST: an exclusion
+            # that terminated the walk (or ran after the pick) would book nothing here.
+            $rec = Invoke-Prc105 -Ctx (New-PrcPhoneCtx -Skus @('PHONESYSTEM_VIRTUALUSER', 'MCOEV')) -Tenant (New-PrcArm3aTenant)
+            $rec.Savings | Should -Be 104.40
+            @($rec.Metadata.FlaggedSkus) | Should -Be @('MCOEV')
+        }
+
+        It 'PHONESYSTEM_VIRTUALUSER is a real member of SkuData.TeamsPhoneSkus (non-vacuity for the guard above)' {
+            # Without this the two tests above would still pass if the SKU had simply
+            # dropped out of the phone set, proving nothing about the exclusion.
+            $script:minimalSkuData.TeamsPhoneSkus.Contains('PHONESYSTEM_VIRTUALUSER') | Should -BeTrue
+        }
+    }
+
+    Context 'The price guard (R9) -- an unpriced phone SKU names the product and invents nothing' {
+        It 'MCOEV_GOV (a real TeamsPhoneSkus member with no price row) stays Review/0 and is named' {
+            (Get-SkuMonthlyPrice 'MCOEV_GOV') | Should -Be 0 -Because 'non-vacuity: this test only bites while the SKU is genuinely unpriced'
+            $script:minimalSkuData.TeamsPhoneSkus.Contains('MCOEV_GOV') | Should -BeTrue
+            $rec = Invoke-Prc105 -Ctx (New-PrcPhoneCtx -Skus @('MCOEV_GOV')) -Tenant (New-PrcArm3aTenant)
+            $rec.Savings    | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $rec.Text | Should -Match 'not in the current price list'
+            $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOEV_GOV')))
+            $rec.Text | Should -Not -Match ([regex]::Escape([string][char]0x20AC)) -Because 'a zero-savings card must never print a euro figure'
+        }
+    }
+
+    Context 'Every other arm is untouched -- byte-exact against master (f0300ee)' {
+        It 'Arm 1 (Direct Routing calls present): Review/0, text byte-identical' {
+            $t = New-TestTenantContext
+            $t.AvailableData = @($t.AvailableData) + 'PstnData'
+            $t.PstnCallProfile = @{ 'testuser@contoso.com' = @{ Total = 0; Conference = 0; DirectRouting = 4 } }
+            $t.PstnWindowDays = 90
+            $t.PstnDirectRoutingLoaded = $true
+            $rec = Invoke-Prc105 -Ctx (New-PrcPhoneCtx) -Tenant $t
+            $rec.Savings    | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $rec.Text | Should -BeExactly $script:prcMasterText.ARM1_DR
+        }
+
+        It 'Arm 2 (Calling Plan / PSTN usage present): Review/0, text byte-identical' {
+            $t = New-TestTenantContext
+            $t.AvailableData = @($t.AvailableData) + 'PstnData'
+            $t.PstnCallProfile = @{ 'testuser@contoso.com' = @{ Total = 7; Conference = 0 } }
+            $t.PstnWindowDays = 90
+            $rec = Invoke-Prc105 -Ctx (New-PrcPhoneCtx) -Tenant $t
+            $rec.Savings    | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $rec.Text | Should -BeExactly $script:prcMasterText.ARM2_CP
+        }
+
+        It 'Arm 3b (Direct Routing log truncated): Review/0, text byte-identical, full hedge intact' {
+            $t = New-PrcArm3aTenant
+            $t.PstnDirectRoutingComplete = $false
+            $rec = Invoke-Prc105 -Ctx (New-PrcPhoneCtx) -Tenant $t
+            $rec.Savings    | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $rec.Text | Should -BeExactly $script:prcMasterText.ARM3B
+        }
+
+        It 'Arm 3c (Direct Routing log never captured): Review/0, text byte-identical, full hedge intact' {
+            $t = New-PrcArm3aTenant
+            $t.Remove('PstnDirectRoutingLoaded')
+            $rec = Invoke-Prc105 -Ctx (New-PrcPhoneCtx) -Tenant $t
+            $rec.Savings    | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $rec.Text | Should -BeExactly $script:prcMasterText.ARM3C
+        }
+
+        It 'No PstnData at all: Review/0, text byte-identical, full stale-hedge preamble intact' {
+            $rec = Invoke-Prc105 -Ctx (New-PrcPhoneCtx) -Tenant (New-TestTenantContext)
+            $rec.Savings    | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $rec.Text | Should -BeExactly $script:prcMasterText.NOPSTN
+        }
+    }
+
+    Context 'The in-code justification tracks the code' {
+        It 'the comment above the preamble no longer claims Savings/Tier/Confidence are unchanged' {
+            # PR #202 fixed exactly this defect class: a comment left contradicting the code.
+            $src = Get-Content "$script:scenarioDir\105-TeamsPhone.ps1" -Raw
+            $src | Should -Not -Match 'Savings/Tier/Confidence are unchanged below' `
+                -Because 'arm 3a now books -- that justification is reversed for it'
+            $src | Should -Not -Match '0 calls is not proof of no route; the note keeps its own safety framing' `
+                -Because 'the blanket form of that claim is exactly what this change reverses'
+            $src | Should -Match 'fully authoritative both-zero arm' `
+                -Because 'the replacement comment must name the arm that books'
+        }
+    }
+}
+
+# TagDisplay RouteMap: TEAMS_PHONE crosses from informational to money-booking.
+# The route -- NOT the colour StyleMap, whose values are colour hashtables -- is what
+# decides whether a row's euros are BLANKED: ExcelWriter's Assessments pivot (:498) and
+# the heatmap tile's savings gate (M365-Heatmap.ps1:859) both suppress money on an 'info'
+# primary tag. Leaving TEAMS_PHONE 'info' would hide every euro this change books whose
+# primary tag is TEAMS_PHONE. tests/TagDisplay.Tests.ps1:94 also fails outright once the
+# savings-lane RemediationActions.json entry exists, so the two must move together.
+Describe 'PR-C -- TagDisplay RouteMap: TEAMS_PHONE routes savings, not info' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\TagDisplay.psm1" -Force -DisableNameChecking
+        $script:prcTagDisp = Get-LoaTagDisplay
+    }
+
+    It 'TEAMS_PHONE routes savings, not info' {
+        # The split is semantic: every 'savings' tag can book money, every 'info' tag never
+        # does. 105's fully authoritative both-zero arm now books, so the tag crosses.
+        $script:prcTagDisp.RouteMap['TEAMS_PHONE'] | Should -Be 'savings'
+    }
+
+    It 'a tag that books on SOME arms and 0 on others is still savings (SHARED_MAILBOX precedent)' {
+        # Non-vacuity for the rule above: SHARED_MAILBOX books 0 on its hold/oversize arms
+        # and routes 'savings' anyway, while its always-zero sibling KEYS route 'info'. That
+        # is the precedent TEAMS_PHONE now follows.
+        $script:prcTagDisp.RouteMap['SHARED_MAILBOX']        | Should -Be 'savings'
+        $script:prcTagDisp.RouteMap['SHARED_MAILBOX_HOLD']   | Should -Be 'info'
+        $script:prcTagDisp.RouteMap['TEAMS_PHONE_RIGHTSIZE'] | Should -Be 'savings'
+    }
+
+    It 'the money consumers really do blank an info-route row (non-vacuity for the route above)' {
+        # Without this the route assertion is just a string equality. Both surfaces read
+        # RouteMap through the SAME shape: look the primary tag up, treat anything other
+        # than 'savings' (bar the COPILOT_WATCHLIST carve-out) as booking no money of its own.
+        $excel = Get-Content "$PSScriptRoot\..\modules\ExcelWriter.psm1" -Raw
+        $excel | Should -Match '\$_routeMap\.ContainsKey\(\$firstTag\)' `
+            -Because 'the Assessments pivot gates its savings sum on the primary tag route'
+        $heat = Get-Content "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $heat | Should -Match '\$_tagRouteMap\.ContainsKey\(\$firstTag\)' `
+            -Because 'the tile savings gate reads the same map'
+    }
+
+    It 'StyleMap is a COLOUR map and carries no route values -- the two must not be confused' {
+        # Recorded because the two names read alike: StyleMap is ColorAssignment x Palette
+        # (tag -> @{bg;text;border}) and has no 'savings'/'info' vocabulary at all, so a
+        # route change applied there would be a silent no-op for the money gates above.
+        $script:prcTagDisp.StyleMap['TEAMS_PHONE'] | Should -BeOfType [hashtable]
+        @($script:prcTagDisp.StyleMap.Values | Where-Object { $_ -is [string] }).Count |
+            Should -Be 0 -Because 'no StyleMap value is a route string'
     }
 }
