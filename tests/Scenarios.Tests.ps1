@@ -12283,7 +12283,7 @@ Describe 'Scenario evaluation -- 085-SuiteInversion extended' {
         $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'AAD_PREMIUM')))
         $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_365_Copilot')))
         $rec.Text | Should -Match 'consolidating the base and the absorbed add-ons into one'
-        $rec.Text | Should -Not -Match 'a single Office 365 E5 licence'
+        $rec.Text | Should -Not -Match 'a single Office 365 E5 license'
     }
 
     It 'Batch 2b: a held suite fully contained in the M365 E5 target is named as superseded, not as surviving' {
@@ -37055,7 +37055,7 @@ Describe 'BF-107 -- 256-ExoOnlyDowngrade E5 family: alias hop, usable-preferred 
             $r.Count | Should -Be 1 -Because 'a silent drop would leave the row with no assessment (BF-026 class)'
             $r[0].Savings    | Should -Be 0
             $r[0].Confidence | Should -Be 'Review'
-            $r[0].Text | Should -Match 'holds no bundle detail for this licence edition' `
+            $r[0].Text | Should -Match 'holds no bundle detail for this license edition' `
                 -Because 'the reader must be told why no figure is stated'
             $grossWouldBe = [math]::Round(($synthPrice - $script:bf107Prices['EXCHANGESTANDARD']) * 12, 2)
             $grossWouldBe | Should -Not -Be ([math]::Round($synthPrice * 12, 2)) `
@@ -37087,7 +37087,7 @@ Describe 'BF-107 -- 256-ExoOnlyDowngrade E5 family: alias hop, usable-preferred 
         $r[0].Confidence | Should -Be 'Medium'
         $r[0].Savings | Should -Be ([math]::Round((($script:bf107Prices[$sku] - $script:bf107Prices['EXCHANGESTANDARD']) -
                                                    ($script:bf107Prices['AAD_PREMIUM_P2'] + $script:bf107Prices['ATP_ENTERPRISE'])) * 12, 2))
-        $r[0].Text | Should -Not -Match 'holds no bundle detail for this licence edition' `
+        $r[0].Text | Should -Not -Match 'holds no bundle detail for this license edition' `
             -Because 'the canonical supplied the bundle, so nothing about it is unestablishable'
     }
 }
@@ -41794,7 +41794,7 @@ Describe 'cubic PR #167 r1 -- evidence admitted at the gate is not discarded dow
             $rec | Should -Not -BeNullOrEmpty -Because 'the finding stays visible, it just states no figure'
             $rec.Savings | Should -Be 0
             $rec.Confidence | Should -Be 'Review'
-            $rec.Text | Should -Match 'holds no bundle detail for this licence edition'
+            $rec.Text | Should -Match 'holds no bundle detail for this license edition'
             $rec.Text | Should -Not -Match "verify the current SKU's price before acting" `
                 -Because 'the price is fine -- blaming it would name the wrong cause'
         }
@@ -48992,7 +48992,7 @@ Describe 'BF-167 -- 080-FrontlinePipeline rescue netting reads the entitlement, 
         $ctx = New-B167Ctx -DisabledPlans @('ATP_ENTERPRISE', 'AAD_PREMIUM')
         $rec = Get-B167Rescue -Ctx $ctx -Tenant (New-B167Tenant -DisabledPlans @('ATP_ENTERPRISE', 'AAD_PREMIUM'))
         $rec.Tag | Should -Be 'FRONTLINE_RESCUE'
-        $rec.Text | Should -Not -Match 'holds no bundle detail for this licence edition'
+        $rec.Text | Should -Not -Match 'holds no bundle detail for this license edition'
         $rec.Savings | Should -BeGreaterThan 0
     }
 
@@ -49918,8 +49918,8 @@ Describe 'FU-13 -- 255-E3ToE1Downgrade nets only what the downgrade actually tak
             $ctx.MdoCoverageNonBuiltIn = $true
             $rec = Get-F13E3Rec -Ctx $ctx -Tenant (New-F13E3Tenant)
             $rec | Should -Not -BeNullOrEmpty
-            $rec.Text | Should -Match 'does not\. Another licence on this account already provides Defender' -Because 'the explanation sits directly beside the loss fact, not trailing the co-held-Entra note'
-            ([regex]::Matches($rec.Text, [regex]::Escape('Another licence on this account already provides Defender'))).Count | Should -Be 1 -Because 'the dedicated branch consumes the note; the catch-all append must not double it'
+            $rec.Text | Should -Match 'does not\. Another license on this account already provides Defender' -Because 'the explanation sits directly beside the loss fact, not trailing the co-held-Entra note'
+            ([regex]::Matches($rec.Text, [regex]::Escape('Another license on this account already provides Defender'))).Count | Should -Be 1 -Because 'the dedicated branch consumes the note; the catch-all append must not double it'
         }
 
         It 'CLAIMED SURVIVOR: a prior claim booking the P2 standalone for removal keeps the netting' {

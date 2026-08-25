@@ -718,10 +718,10 @@
         # capitalised: both dashboards split prose into bullets on (?<=[.!?])\s+(?=[A-Z0-9]).
         $survivorNote256 = ""
         if (($bundlesEntraP1 -or $bundlesEntraP2) -and $ctx.CaPolicies -and $ctx.CaPolicies -ne '' -and $survivesEntra256) {
-            $survivorNote256 += " Another licence on this account already provides Microsoft Entra ID P1, so the Conditional Access dependency adds no replacement cost to this change."
+            $survivorNote256 += " Another license on this account already provides Microsoft Entra ID P1, so the Conditional Access dependency adds no replacement cost to this change."
         }
         if ($bundlesMdo -and ($ctx.MdoCoverageNonBuiltIn -or -not $exoVerified) -and $survivesMdo256) {
-            $survivorNote256 += " Another licence on this account already provides Defender for Office 365 (MDO P1), so that protection is not lost by this change."
+            $survivorNote256 += " Another license on this account already provides Defender for Office 365 (MDO P1), so that protection is not lost by this change."
         }
         # Its OWN sentence, deliberately not folded into $complianceNote: that note opens
         # with the "Note:" callout token, and formatRecBody tags only the sentence carrying
@@ -913,7 +913,7 @@
             # missing price and the missing bundle detail are two separate reasons no figure
             # is stated, and only this sentence names the second.
             $bundleUnknownNote = if (-not $suiteBundleKnown) {
-                " The licensing data available to this audit holds no bundle detail for this licence edition, so any identity or security add-ons it includes could not be netted out and no savings figure is stated here."
+                " The licensing data available to this audit holds no bundle detail for this license edition, so any identity or security add-ons it includes could not be netted out and no savings figure is stated here."
             } else { "" }
             # $mdoUnpricedNote renders only in this arm by construction -- the flag that sets it
             # is the same flag that forces this arm, so adding it to the confident text above

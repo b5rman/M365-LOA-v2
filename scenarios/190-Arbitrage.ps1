@@ -306,7 +306,7 @@
                     # 255's byte-identical survivor sentence (the twins rule): rendered only on
                     # a genuine release -- in scope AND a surviving provider killed the netting.
                     $survivorNote190 = if ([bool]$ctx.MdoCoverageNonBuiltIn -and $survivesMdo190) {
-                        " Another licence on this account already provides Defender for Office 365 (MDO P1), so that protection is not lost by this downgrade."
+                        " Another license on this account already provides Defender for Office 365 (MDO P1), so that protection is not lost by this downgrade."
                     } else { "" }
                     $mdoNote = if ($o365MdoAddon -gt 0) {
                         " Note: Office 365 E3 includes Defender for Office 365 (MDO P1), which E1 does not. The replacement MDO P1 add-on cost ($([char]0x20AC)$($o365MdoAddon.ToString('N2'))/mo) has been netted out of the savings figure below.$mdoFinding190$entraP1Note190"

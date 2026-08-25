@@ -312,7 +312,7 @@
                             " If the dependency is confirmed, a move to $cpcE3Name080 ($([char]0x20AC)$($cpcE3Price080.ToString('N2'))/mo) would free up to approximately $([char]0x20AC)$($cpcE3Save080.ToString('N2'))/yr."
                         } else { "" }
                         $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
-                        $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable, and this account also holds a $cpcG1Label080 license. The licensing data available to this audit holds no bundle detail for this licence edition, so whether the current suite supplies the Cloud PC's licensing prerequisites could not be confirmed and is assumed as a precaution -- an E1/Business Basic rescue is not proposed, and no savings figure is booked here.$cpcG1CondFigure080"
+                        $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable, and this account also holds a $cpcG1Label080 license. The licensing data available to this audit holds no bundle detail for this license edition, so whether the current suite supplies the Cloud PC's licensing prerequisites could not be confirmed and is assumed as a precaution -- an E1/Business Basic rescue is not proposed, and no savings figure is booked here.$cpcG1CondFigure080"
                         $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                         return $rec
                     }
@@ -555,7 +555,7 @@
                         # Cause-neutral wording ("the licensing data available to this audit"),
                         # copied from 256:743-745, since a spelling being absent from the
                         # catalogue is the observable fact whatever the reason for it.
-                        $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable, and $rescueTarget would otherwise be the rescue target. The licensing data available to this audit holds no bundle detail for this licence edition, so any identity or security add-ons it includes could not be netted out and no savings figure is stated here."
+                        $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. User has an active archive mailbox ($mbDisp) so $f3FriendlyName is not suitable, and $rescueTarget would otherwise be the rescue target. The licensing data available to this audit holds no bundle detail for this license edition, so any identity or security add-ons it includes could not be netted out and no savings figure is stated here."
                     } elseif ($compAddon -gt 0) {
                         # BF-102: the same basis/disclosure sentences belong here -- this arm
                         # blames the compliance add-ons for negating the benefit, so it must say
@@ -752,7 +752,7 @@
             $rec = [Recommendation]::new()
             $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
             $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
-            $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. The matching Frontline edition for this licence, $targetName, has no price in the current catalogue, so the saving from a downgrade could not be quantified. Review once current pricing for that edition is confirmed."
+            $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2'))/mo) but only uses web/mobile apps. The matching Frontline edition for this license, $targetName, has no price in the current catalogue, so the saving from a downgrade could not be quantified. Review once current pricing for that edition is confirmed."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             return $rec
         }
@@ -859,7 +859,7 @@
         # else supplies it afterwards. Capitalised: both dashboards split prose into bullets on
         # (?<=[.!?])\s+(?=[A-Z0-9]).
         $stdSurvivorNote080 = if (($mdoScopedStd080 -or -not $stdMdoChecked080) -and $stdSrcBundlesMdo080 -and $stdSurvivesMdo080) {
-            " Another licence on this account already provides Defender for Office 365 (MDO P1), so that protection is not lost by this downgrade."
+            " Another license on this account already provides Defender for Office 365 (MDO P1), so that protection is not lost by this downgrade."
         } else { "" }
         # Both figures are kept: the MEASURED one decides the prose that claims observed policy
         # scope, and the difference between them is the amount the precaution actually moved.

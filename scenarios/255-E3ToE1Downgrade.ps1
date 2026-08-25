@@ -549,10 +549,10 @@
         $survivorNote255 = ""
         $survivorNoteApplied255 = $false
         if ($inCaScope -and $srcBundlesEntraP1 -and $survivesCa255) {
-            $survivorNote255 += " Another licence on this account already provides Microsoft Entra ID P1, so the Conditional Access dependency adds no replacement cost to this downgrade."
+            $survivorNote255 += " Another license on this account already provides Microsoft Entra ID P1, so the Conditional Access dependency adds no replacement cost to this downgrade."
         }
         if ($inMdoScope -and $srcBundlesMdo -and $survivesMdo255) {
-            $survivorNote255 += " Another licence on this account already provides Defender for Office 365 (MDO P1), so that protection is not lost by this downgrade."
+            $survivorNote255 += " Another license on this account already provides Defender for Office 365 (MDO P1), so that protection is not lost by this downgrade."
         }
 
         [decimal]$compAddon = 0; $complianceNote = ""

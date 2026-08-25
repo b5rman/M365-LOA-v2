@@ -170,7 +170,7 @@
                         # so each renders as its own bullet, and so the advice sentence leads
                         # with "Consider " -- a member of the renderers' CLOSED isAdvisory set,
                         # which floats it to the end of the bullet list.
-                        "$copilotVariant assigned but no qualifying Business base license detected. $(Resolve-SkuFriendlyName $copilotSku) can only be added to Microsoft 365 Business Basic, Business Standard, Business Premium or Microsoft 365 Apps for Business (300-seat tenant cap). Consider whether the seat should hold a Business plan or the Enterprise Copilot add-on instead, or whether this Copilot licence belongs to another user."
+                        "$copilotVariant assigned but no qualifying Business base license detected. $(Resolve-SkuFriendlyName $copilotSku) can only be added to Microsoft 365 Business Basic, Business Standard, Business Premium or Microsoft 365 Apps for Business (300-seat tenant cap). Consider whether the seat should hold a Business plan or the Enterprise Copilot add-on instead, or whether this Copilot license belongs to another user."
                     } else {
                         "$copilotVariant assigned but no qualifying base license detected. Copilot requires at least one paid M365/O365 plan (E1-E5, F1/F3, Business Basic/Standard/Premium, Education A1-A5, Apps, or standalone Exchange/SharePoint/Teams). Consider assigning a qualifying base license, or reallocate the Copilot license."
                     }
@@ -190,7 +190,7 @@
                 $copilotPriced = $copilotPrice -gt 0
                 $cpPriceTag   = if ($copilotPriced) { "($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo)" } else { "(not in the current price list)" }
                 $cpPriceTagYr = if ($copilotPriced) { "($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo, $([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr)" } else { "(not in the current price list)" }
-                $cpUnpricedNote = if ($copilotPriced) { "" } else { " The held Copilot licence ($copilotSku) has no row in this run's price list, so no figure is booked -- confirm its cost before acting." }
+                $cpUnpricedNote = if ($copilotPriced) { "" } else { " The held Copilot license ($copilotSku) has no row in this run's price list, so no figure is booked -- confirm its cost before acting." }
                 $cpReclaimTail = if ($copilotPriced) { " Savings: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr)." } else { $cpUnpricedNote }
                 $cpUnmeasuredTail = if ($copilotPriced) { " Annual cost: $([char]0x20AC)$($copilotAnnual.ToString('N2'))." } else { $cpUnpricedNote }
                 $cpAtRiskTail = if ($copilotPriced) { " At-risk spend: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr)." } else { $cpUnpricedNote }

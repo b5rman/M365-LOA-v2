@@ -213,9 +213,9 @@
             " Additionally, the co-held $($supersededCoHeld -join ' and ') $supIsVerb fully contained in $e5Name -- consolidating would supersede $supRef as well (noted for completeness; no savings figure is claimed for $supRef here)."
         } else { "" }
         $consolidationPhrase = if ($uncoveredSurvivors.Count -gt 0) {
-            "consolidating the base and the absorbed add-ons into one $e5Name licence"
+            "consolidating the base and the absorbed add-ons into one $e5Name license"
         } else {
-            "consolidating to a single $e5Name licence"
+            "consolidating to a single $e5Name license"
         }
 
         # Price-guard (repo convention 106/232/026): when the held base or its family E5 target is
