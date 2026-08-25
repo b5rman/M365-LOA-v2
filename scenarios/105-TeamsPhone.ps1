@@ -221,6 +221,29 @@
             # beside one is genuinely over-licensed on a routeless seat and still books.
             # Excluding it via its 0.00 price instead would route it to the price guard and
             # print "not in the current price list" -- a different, and untrue, statement.
+            # KNOWN LIMIT -- the LEGACY resource-account shape is invisible to this filter, and
+            # cannot be detected from the data this tool collects. Microsoft documents that a
+            # resource account may still hold Teams Phone Standard (MCOEV) with NO
+            # PHONESYSTEM_VIRTUALUSER beside it, and instructs admins to migrate those
+            # ("If you currently have resource accounts configured with Teams Phone Standard
+            # licenses, you must switch to a Teams Phone Resource Account license" --
+            # microsoftteams/teams-add-on-licensing/virtual-user). Such an account is name-
+            # invisible here, and its traffic is invisible too: auto attendant / call queue rows
+            # are ucap_in/ucap_out, which carry no userPrincipalName and are skipped by
+            # PstnCollection.psm1 (:105 and :153). So it reads zero-zero and reaches this arm.
+            # ctx.IsPhoneResource does NOT help -- it is itself derived from holding
+            # PHONESYSTEM_VIRTUALUSER (UserContext.psm1:488), so it shares the blindness.
+            #
+            # The finding is nonetheless CORRECT for that account: per the same Learn page the
+            # licence is misassigned and should not be there. What would be wrong is the ACTION,
+            # so the fix lives in remediation/RemediationActions.json, whose Steps now lead with
+            # the auto-attendant/call-queue check and prescribe a SWAP to the free Resource
+            # Account licence in ONE license activity -- Microsoft warns that doing it in two
+            # can leave auto attendants and call queues non-functional.
+            #
+            # Primary protection is upstream: Learn says resource accounts "are disabled for
+            # sign in and must remain so", and :9 early-returns on a disabled account. Only a
+            # misconfigured, still-enabled legacy account reaches here.
             $tpPickedSku = $null
             if ($tpBothZeroAuthoritative) {
                 $tpCandidates = @($ctx.SkuList | Where-Object {

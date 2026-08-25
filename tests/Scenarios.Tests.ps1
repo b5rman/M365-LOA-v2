@@ -55699,10 +55699,17 @@ Describe 'PR-C -- TagDisplay RouteMap: TEAMS_PHONE routes savings, not info' {
         $script:prcTagDisp.RouteMap['TEAMS_PHONE_RIGHTSIZE'] | Should -Be 'savings'
     }
 
-    It 'the money consumers really do blank an info-route row (non-vacuity for the route above)' {
-        # Without this the route assertion is just a string equality. Both surfaces read
-        # RouteMap through the SAME shape: look the primary tag up, treat anything other
-        # than 'savings' (bar the COPILOT_WATCHLIST carve-out) as booking no money of its own.
+    It 'both money consumers still READ RouteMap by primary tag (drift guard -- NOT proof of blanking)' {
+        # HONEST SCOPE, corrected after review: this is a DRIFT GUARD, not a non-vacuity
+        # proof. It asserts only that both money surfaces still look the primary tag up in
+        # RouteMap -- so if either stops consuming the map, the route assertion above
+        # silently stops mattering and this fails. It does NOT demonstrate that an 'info'
+        # route blanks money: both files are untouched by this PR, so it passes with the
+        # change fully reverted. The blanking behaviour itself is exercised by neither
+        # test; proving it needs a full Export/render path and is recorded as not covered.
+        # Both surfaces read the map through the same shape: look the primary tag up, treat
+        # anything other than 'savings' (bar the COPILOT_WATCHLIST carve-out) as booking
+        # no money of its own.
         $excel = Get-Content "$PSScriptRoot\..\modules\ExcelWriter.psm1" -Raw
         $excel | Should -Match '\$_routeMap\.ContainsKey\(\$firstTag\)' `
             -Because 'the Assessments pivot gates its savings sum on the primary tag route'
