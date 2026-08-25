@@ -443,32 +443,31 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.161** -- latest change below; the full history (167 entries) is in
+Current: **v0.9.162** -- latest change below; the full history (168 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.161 -- The PIM note stops contradicting the compliance card
+### v0.9.162 -- A Teams Phone license with no calling route is costed, not just flagged
 
-- Two checks disagreed about the same account. The admin review treats a standalone Microsoft Entra
-  ID Governance P2 licence as PIM-enabling; the compliance check does not count it, so it still
-  raises a PIM licensing gap and prices the remedy. On an admin holding only that licence the two
-  cards contradicted: one said to retain the PIM-enabling licence, the other said none was held.
-- The admin review now decides its "PIM licensing is assessed separately" pointer from what the
-  compliance check actually does, rather than from whether a licence is held. Those are different
-  questions and were being answered by one test. The wording that names the held licence is
-  unchanged and still correct, so the affected admin now reads both -- the licence is worth keeping,
-  and the licensing question is assessed elsewhere.
-- Two in-code justifications were wrong and are corrected, including one claiming this licence can
-  only reach an account through a bundle. It can be held on its own, which is the whole population
-  the disagreement affects.
-- A second half of the same mistake is fixed with it. The compliance check skips room, equipment and
-  phone-resource accounts entirely, and skips disabled accounts that still hold a licence -- so for
-  an admin-flagged account of any of those kinds the pointer promised an assessment that never
-  appears. The pointer now follows every condition the compliance check applies, not just its
-  licence test, and a drift guard fails the test run if that check gains a condition the admin
-  review does not account for.
-- No figure changes: savings, tier, confidence and compliance cost are identical across all seven
-  PIM states.
-- **Test coverage**: 5,402 -> 5,414 Pester tests.
+- A Teams Phone license only does anything once a calling route is attached to it. Until now a Teams
+  Phone seat with no Microsoft Calling Plan was flagged for review and left there, because zero
+  recorded calls is not on its own proof that no route exists -- a seat can also be reached through
+  Direct Routing, Operator Connect, or Teams Phone Mobile, and Direct Routing is logged separately.
+- The audit now collects that second log as well. Where both logs were collected in full for the
+  period and both are empty for an account, the question is settled: no calling route carried traffic
+  for that seat. Those seats are now costed, so the license appears in the savings figures rather
+  than only in a review list.
+- Everything short of that is unchanged. If either log was truncated, or the Direct Routing log was
+  not collected, or a single call was recorded on either side, the assessment keeps its existing
+  wording and books nothing. Partial evidence is not read as absence.
+- Teams Phone resource-account licenses are deliberately excluded. Auto attendants and call queues
+  hold a zero-cost license and place no calls of their own, so silence is their normal state and says
+  nothing about waste.
+- The card keeps its existing caution: before removing a license, confirm whether a phone number is
+  still assigned and whether it serves a shared or resource line.
+- The executive summary's Teams Phone row now reports money on the same basis as it counts users. It
+  counted every affected account but could only report money for accounts whose headline finding
+  happened to be the Teams Phone one, so its two columns described different populations.
+- **Test coverage**: 5,414 -> 5,437 Pester tests.
 
 ## License
 

@@ -1,10 +1,33 @@
 # Changelog
 
-Current: **v0.9.161**
+Current: **v0.9.162**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.162 -- A Teams Phone license with no calling route is costed, not just flagged
+
+- A Teams Phone license only does anything once a calling route is attached to it. Until now a Teams
+  Phone seat with no Microsoft Calling Plan was flagged for review and left there, because zero
+  recorded calls is not on its own proof that no route exists -- a seat can also be reached through
+  Direct Routing, Operator Connect, or Teams Phone Mobile, and Direct Routing is logged separately.
+- The audit now collects that second log as well. Where both logs were collected in full for the
+  period and both are empty for an account, the question is settled: no calling route carried traffic
+  for that seat. Those seats are now costed, so the license appears in the savings figures rather
+  than only in a review list.
+- Everything short of that is unchanged. If either log was truncated, or the Direct Routing log was
+  not collected, or a single call was recorded on either side, the assessment keeps its existing
+  wording and books nothing. Partial evidence is not read as absence.
+- Teams Phone resource-account licenses are deliberately excluded. Auto attendants and call queues
+  hold a zero-cost license and place no calls of their own, so silence is their normal state and says
+  nothing about waste.
+- The card keeps its existing caution: before removing a license, confirm whether a phone number is
+  still assigned and whether it serves a shared or resource line.
+- The executive summary's Teams Phone row now reports money on the same basis as it counts users. It
+  counted every affected account but could only report money for accounts whose headline finding
+  happened to be the Teams Phone one, so its two columns described different populations.
+- **Test coverage**: 5,414 -> 5,437 Pester tests.
 
 ### v0.9.161 -- The PIM note stops contradicting the compliance card
 
