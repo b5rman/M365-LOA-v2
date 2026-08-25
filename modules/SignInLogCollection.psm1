@@ -138,7 +138,21 @@ function Get-NiSignatureAssessment {
     $n = [int]$NiProfile.EventCount
     $apps = [int]$NiProfile.DistinctApps
     $pct = [int]$NiProfile.DeviceBoundPct
-    $appList = if (@($NiProfile.TopApps).Count -gt 0) { " ($(@($NiProfile.TopApps) -join ', '))" } else { '' }
+    # D5 wording fix (Step 1): TopApps is capped at 3 (ConvertTo-NiUserProfile's own
+    # Select-Object -First 3), so once DistinctApps exceeds that cap the parenthetical
+    # named only the top 3 apps with no signal that the list was cut short --
+    # "8 distinct applications (A, B, C)" read as though A/B/C were the whole set.
+    # "including" is honest about a partial list; the bare list is kept when it really
+    # is the complete set (shown count reaches the distinct count).
+    $topAppsForList = @($NiProfile.TopApps)
+    $shownAppCount = $topAppsForList.Count
+    $appList = if ($shownAppCount -eq 0) {
+        ''
+    } elseif ($shownAppCount -lt $apps) {
+        " (including $($topAppsForList -join ', '))"
+    } else {
+        " ($($topAppsForList -join ', '))"
+    }
     $base = " Non-interactive sign-in log (last $WindowDays days): $n event$(if ($n -ne 1) {'s'}), $apps distinct application$(if ($apps -ne 1) {'s'})$appList, $pct% from a registered device."
     # Run-review item E (2026-07-24, real-tenant finding): 86 NI events from 'Microsoft
     # Authenticator App' alone (0% device-bound -- a personal, unenrolled phone) matched the
@@ -158,7 +172,19 @@ function Get-NiSignatureAssessment {
         return @{ Verdict = 'Inconclusive'; Evidence = "$base The traffic consists of Microsoft Authenticator sign-ins -- typically a user's phone performing MFA or passwordless checks, which keeps an account's non-interactive trail alive without indicating unattended automation." }
     }
     if ($pct -ge 50 -or $apps -ge 5) {
-        return @{ Verdict = 'UserDevice'; Evidence = "$base This pattern is consistent with a user's enrolled device or apps refreshing tokens, not unattended automation." }
+        # D5 wording fix (Step 2): the lead follows the ALREADY-COMPUTED device-bound
+        # share -- wording only, no new branch or threshold. At 0% device-bound this
+        # verdict was reached via the apps>=5 disjunct alone, so "a user's enrolled
+        # device" overclaims a device signal that is not present; the apps-refreshing-
+        # tokens half is what the evidence actually shows, so it leads instead. Above
+        # 0%, a device signal genuinely contributed, so the original sentence (which
+        # already covers both readings) stays verbatim.
+        $userDeviceTail = if ($pct -eq 0) {
+            "This pattern is consistent with apps refreshing tokens on a user's behalf, not unattended automation."
+        } else {
+            "This pattern is consistent with a user's enrolled device or apps refreshing tokens, not unattended automation."
+        }
+        return @{ Verdict = 'UserDevice'; Evidence = "$base $userDeviceTail" }
     }
     return @{ Verdict = 'Inconclusive'; Evidence = "$base The pattern is not distinctive enough to characterize either way." }
 }
