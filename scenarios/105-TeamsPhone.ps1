@@ -137,7 +137,7 @@
                     } else {
                         "Direct Routing calls are logged separately and are not counted here"
                     }
-                    $tpRouteNote = " PSTN route check: $tpCpCount PSTN call record$(if ($tpCpCount -eq 1) { '' } else { 's' }) for this user in the last $tpWindow days -- PSTN usage is present. Note: conferencing dial-in/out rows count here too and alone do not prove a phone route; $tpDrTail."
+                    $tpRouteNote = " PSTN route check: $tpCpCount PSTN call record$(if ($tpCpCount -eq 1) { '' } else { 's' }) for this user in the last $tpWindow days -- PSTN usage is present. Note: conferencing dial-in/out rows count here too, and on their own do not prove a phone route; $tpDrTail."
                     $tpRouteAuthoritative = $true
                 } elseif ($tpComplete) {
                     if ($tpDrLoaded -and $tpDrComplete) {
@@ -236,8 +236,8 @@
             -not $sharedMailboxClaimed -and -not $nonHumanPremiumClaimed) {
             # Teams activity context: is the user active in Teams but just not calling?
             $cpCtxParts = [System.Collections.Generic.List[string]]::new()
-            if ($ctx.TeamsMeetings -gt 0) { [void]$cpCtxParts.Add("$($ctx.TeamsMeetings) meetings") }
-            if ($ctx.TeamsChatMsg -gt 0) { [void]$cpCtxParts.Add("$($ctx.TeamsChatMsg) chat messages") }
+            if ($ctx.TeamsMeetings -gt 0) { [void]$cpCtxParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsMeetings -Singular 'meeting')") }
+            if ($ctx.TeamsChatMsg -gt 0) { [void]$cpCtxParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsChatMsg -Singular 'chat message')") }
             $cpCtxNote = if ($cpCtxParts.Count -gt 0) { " Other Teams usage: $($cpCtxParts -join ', ')." } else { "" }
 
             # RC2 (finding #37): on the fallback basis (PstnData unavailable), ctx.TeamsCalls

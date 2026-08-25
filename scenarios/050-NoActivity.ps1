@@ -190,7 +190,7 @@
                 if ($hasRecentSignIn) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'BACKGROUND_SYNC'; $rec.Category = 'Background Sync Only'
-                    $rec.Text = "User shows 0 interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $($ctx.ODSynced) file(s) in the background. The last Entra sign-in was $($ctx.DaysSinceSignIn) days ago, which contradicts the abandoned-device reading this pattern usually indicates. Review device status and whether the account is actively used -- no saving is claimed on this evidence."
+                    $rec.Text = "User shows 0 interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $(Get-LoaCountPhrase -Count $ctx.ODSynced -Singular 'file') in the background. The last Entra sign-in was $(Get-LoaCountPhrase -Count $ctx.DaysSinceSignIn -Singular 'day') ago, which contradicts the abandoned-device reading this pattern usually indicates. Review device status and whether the account is actively used -- no saving is claimed on this evidence."
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                     return $rec
                 }
@@ -220,7 +220,7 @@
                 if (-not $m365AppMeasured050) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'BACKGROUND_SYNC'; $rec.Category = 'Background Sync Only'
-                    $rec.Text = "User shows 0 recorded interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $($ctx.ODSynced) file(s) in the background. Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active Office web or mobile session cannot be ruled out -- and one would contradict the abandoned-device reading this pattern usually indicates. Review device status and whether the account is actively used -- no saving is claimed on this evidence."
+                    $rec.Text = "User shows 0 recorded interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $(Get-LoaCountPhrase -Count $ctx.ODSynced -Singular 'file') in the background. Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active Office web or mobile session cannot be ruled out -- and one would contradict the abandoned-device reading this pattern usually indicates. Review device status and whether the account is actively used -- no saving is claimed on this evidence."
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                     return $rec
                 }
@@ -232,7 +232,7 @@
                 $hold050bg = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'BACKGROUND_SYNC'; $rec.Category = 'Background Sync Only'
-                $rec.Text = "User shows 0 interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $($ctx.ODSynced) file(s) in the background. This usually indicates an abandoned, powered-on device. Review device status and whether the account is actively used before considering license removal.$($hold050bg.Suffix)"
+                $rec.Text = "User shows 0 interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $(Get-LoaCountPhrase -Count $ctx.ODSynced -Singular 'file') in the background. This usually indicates an abandoned, powered-on device. Review device status and whether the account is actively used before considering license removal.$($hold050bg.Suffix)"
                 $rec.Savings = $ctx.AnnualCost; $rec.Confidence = if ($hold050bg.Demote) { 'Review' } else { 'Medium' }; $rec.Tier = 1
                 return $rec
             }
@@ -312,9 +312,9 @@
                 # retention are smaller than what this account is already storing. The removal
                 # form is byte-identical to its pre-BF-165 self (it carries pinned tests).
                 $storageWarning = if ($rightSize050Fired) {
-                    " Note: user has data ($($storageParts -join ', ')) - verify the replacement plan's storage and retention limits cover it before changing the license."
+                    " Note: user has data ($($storageParts -join ', ')) -- verify the replacement plan's storage and retention limits cover it before changing the license."
                 } else {
-                    " Note: user has data ($($storageParts -join ', ')) - verify data retention before removing the license."
+                    " Note: user has data ($($storageParts -join ', ')) -- verify data retention before removing the license."
                 }
             }
         }
@@ -455,11 +455,27 @@
         if ($rightSize050Fired) {
             $activityDetail = @()
             if ($hasCloudPc) {
-                $cpcLastNote = if ($ctx.CpcDaysSinceSignIn) { "last Cloud PC connection $($ctx.CpcDaysSinceSignIn) days ago" } else { "Cloud PC provisioned" }
+                $cpcLastNote = if ($ctx.CpcDaysSinceSignIn) { "last Cloud PC connection $(Get-LoaCountPhrase -Count $ctx.CpcDaysSinceSignIn -Singular 'day') ago" } else { "Cloud PC provisioned" }
                 $activityDetail += $cpcLastNote
             }
-            if ($hasRecentSignIn) { $activityDetail += "last Entra sign-in $($ctx.DaysSinceSignIn) days ago" }
+            if ($hasRecentSignIn) { $activityDetail += "last Entra sign-in $(Get-LoaCountPhrase -Count $ctx.DaysSinceSignIn -Singular 'day') ago" }
             $activityStr = $activityDetail -join '; '
+
+            # CRITICAL 1 (PR-A final wave): the gate above is a DISJUNCT --
+            # $rightSize050Fired = (($hasCloudPc -or $hasRecentSignIn) -and AnnualCost > 0) --
+            # and $activityDetail only receives the "last Entra sign-in ..." element when
+            # $hasRecentSignIn is true. So every lead below has to say WHICH of the two inputs
+            # actually fired: a Cloud-PC-only seat with DaysSinceSignIn = 400, or with no
+            # sign-in ever recorded, was rendering "the account signed in recently (Cloud PC
+            # provisioned)" -- a specific, checkable claim its own parenthetical contradicts.
+            # ONE clause, selected from the already-computed flag and shared by all nine leads,
+            # so the claim cannot drift away from its evidence again. The else arm is safe by
+            # construction: -not $hasRecentSignIn inside this block implies $hasCloudPc.
+            $noActEvidenceClause050 = if ($hasRecentSignIn) {
+                "the account signed in recently ($activityStr)"
+            } else {
+                "a Cloud PC is assigned to the account ($activityStr)"
+            }
 
             # BF-132: $ctx.MonthlyCost is the sum of EVERY held SKU, so a held Cloud PC's own
             # price sat inside both right-size deltas below -- while the same sentence tells the
@@ -555,12 +571,12 @@
                     # NoActRightsizeSave -- OutputWriter's first-priority hatch. A bare Savings 0
                     # on this Tier-1 rec would read as UNSET and fall back to the FULL AnnualCost
                     # (the D5 trap), which is the opposite of what this arm is for.
-                    $rec.Text = "No email, Teams, OneDrive or SharePoint activity was recorded for this account, and the user has recent activity ($activityStr). Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so whether the current suite is oversized for this account cannot be established -- no saving is claimed on this evidence. If app usage is confirmed absent, $e3TargetName ($([char]0x20AC)$($e3Price.ToString('N2'))/mo, meets Cloud PC prerequisites) would free approximately $([char]0x20AC)$($netSave.ToString('N2'))/yr.$cpcRetainedNote050$storageWarning$powerPlatNote$copilotNote"
+                    $rec.Text = "No email, Teams, OneDrive or SharePoint activity was recorded, but $noActEvidenceClause050. Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so whether the current suite is oversized for this account cannot be established -- no saving is claimed on this evidence. If app usage is confirmed absent, $e3TargetName ($([char]0x20AC)$($e3Price.ToString('N2'))/mo, meets Cloud PC prerequisites) would free approximately $([char]0x20AC)$($netSave.ToString('N2'))/yr.$cpcRetainedNote050$storageWarning$powerPlatNote$copilotNote"
                     $rec.Savings = 0
                     $rec.Metadata['NoActRightsizeSave'] = [decimal]0
                     $rsAppsUnmeasured050 = $true
                 } elseif ($netSave -gt 0) {
-                    $rec.Text = "No M365 workload activity detected but recent sign-in ($activityStr). Current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider $e3TargetName ($([char]0x20AC)$($e3Price.ToString('N2'))/mo, meets Cloud PC prerequisites).$cpcRetainedNote050$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$($netSave.ToString('N2'))/yr."
+                    $rec.Text = "No M365 workload activity detected, but $noActEvidenceClause050. Current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider $e3TargetName ($([char]0x20AC)$($e3Price.ToString('N2'))/mo, meets Cloud PC prerequisites).$cpcRetainedNote050$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$($netSave.ToString('N2'))/yr."
                     $rec.Savings = $netSave
                     $rec.Metadata['NoActRightsizeSave'] = $netSave
                 } else {
@@ -585,9 +601,9 @@
                     # no-figure arm below.
                     if (-not $m365AppMeasured050) {
                         $rsAppsUnmeasured050 = $true
-                        $rec.Text = "No M365 workload activity was recorded, but user has recent activity ($activityStr) -- and Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active app session cannot be ruled out. $noSuiteSentence050$storageWarning$powerPlatNote$copilotNote"
+                        $rec.Text = "No M365 workload activity was recorded, but $noActEvidenceClause050 -- and Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active app session cannot be ruled out. $noSuiteSentence050$storageWarning$powerPlatNote$copilotNote"
                     } else {
-                        $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). $noSuiteSentence050$storageWarning$powerPlatNote$copilotNote"
+                        $rec.Text = "No M365 workload activity detected, but $noActEvidenceClause050. $noSuiteSentence050$storageWarning$powerPlatNote$copilotNote"
                     }
                     $rec.Savings = 0
                     $rec.Metadata['NoActRightsizeSave'] = [decimal]0
@@ -691,9 +707,9 @@
                     # the demotion-cause trail even though $e1ReviewOnly already forces Review.
                     if (-not $m365AppMeasured050) { $rsAppsUnmeasured050 = $true }
                     $e1BlockedLead050 = if (-not $m365AppMeasured050) {
-                        "No M365 workload activity was recorded, but user has recent activity ($activityStr) -- and Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active app session cannot be ruled out."
+                        "No M365 workload activity was recorded, but $noActEvidenceClause050 -- and Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active app session cannot be ruled out."
                     } else {
-                        "No M365 workload activity detected, but user has recent activity ($activityStr)."
+                        "No M365 workload activity detected, but $noActEvidenceClause050."
                     }
                     $rec.Text = "$e1BlockedLead050 A downgrade to $e1TargetName is not viable: $($blockers -join '; '). Review whether resolving the blocker(s) first, or $e1AltTarget050$e1AltExample050, would open a downgrade path.$storageWarning$powerPlatNote$copilotNote"
                     $rec.Savings = 0
@@ -803,7 +819,7 @@
                         # entirely when the only leg netted is the precautionary one -- otherwise
                         # the sentence would open with an empty list.
                         $noActCompNote = if ($compParts.Count -gt 0) {
-                            " Note: user is covered by $($compParts -join ' and ') - $measuredPriceNotes add-ons are required for compliance."
+                            " Note: user is covered by $($compParts -join ' and ') -- $measuredPriceNotes add-ons are required for compliance."
                         } else {
                             $mdoPriceStatedInNote = $true
                             " Note: $mdoPriceNote add-on cost has been netted out of the savings figure below."
@@ -869,7 +885,7 @@
                         # two ways of stating a downgrade, and this one is about whether the
                         # downgrade can be proposed at all. $holdUnverifiedNote is still rendered
                         # so a determined or unverified hold state is disclosed either way.
-                        $rec.Text = "No email, Teams, OneDrive or SharePoint activity was recorded for this account, and the user has recent activity ($activityStr). Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so whether basic web/mobile access would cover this account cannot be established -- no saving is claimed on this evidence. If app usage is confirmed absent, replacing the current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) with $e1TargetName ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) would free approximately $([char]0x20AC)$($netSave.ToString('N2'))/yr.$noActCompNote$holdUnverifiedNote$cpcRetainedNote050$storageWarning$powerPlatNote$copilotNote"
+                        $rec.Text = "No email, Teams, OneDrive or SharePoint activity was recorded, but $noActEvidenceClause050. Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so whether basic web/mobile access would cover this account cannot be established -- no saving is claimed on this evidence. If app usage is confirmed absent, replacing the current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) with $e1TargetName ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) would free approximately $([char]0x20AC)$($netSave.ToString('N2'))/yr.$noActCompNote$holdUnverifiedNote$cpcRetainedNote050$storageWarning$powerPlatNote$copilotNote"
                         $rec.Savings = 0
                         $rec.Metadata['NoActRightsizeSave'] = [decimal]0
                         $rsAppsUnmeasured050 = $true
@@ -889,14 +905,14 @@
                             # BF-132: the inline /mo figure is derived independently of $netSave,
                             # so it carries the same Cloud PC subtraction -- otherwise one
                             # sentence quotes two amounts that do not divide by 12.
-                            $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider replacing with $e1TargetName ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$holdUnverifiedNote$cpcRetainedNote050$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$([math]::Round(($ctx.MonthlyCost - $cpcMonthly050) - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
+                            $rec.Text = "No M365 workload activity detected, but $noActEvidenceClause050. The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider replacing with $e1TargetName ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$holdUnverifiedNote$cpcRetainedNote050$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$([math]::Round(($ctx.MonthlyCost - $cpcMonthly050) - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
                             $rec.Savings = $netSave
                         } else {
                             # RC2 (finding #43 twin): hold status unconfirmed -- keep the euro
                             # figure in prose as a conditional, zero the actual Savings (matches
                             # 120-ExoRightSizing's RC2 fix for the identical EXO-not-connected gap).
                             $e1ReviewOnly = $true
-                            $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider replacing with $e1TargetName ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$holdUnverifiedNote$cpcRetainedNote050$storageWarning$powerPlatNote$copilotNote If clear, would free approximately $([char]0x20AC)$([math]::Round(($ctx.MonthlyCost - $cpcMonthly050) - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
+                            $rec.Text = "No M365 workload activity detected, but $noActEvidenceClause050. The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider replacing with $e1TargetName ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$holdUnverifiedNote$cpcRetainedNote050$storageWarning$powerPlatNote$copilotNote If clear, would free approximately $([char]0x20AC)$([math]::Round(($ctx.MonthlyCost - $cpcMonthly050) - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
                             $rec.Savings = 0
                         }
                         $rec.Metadata['NoActRightsizeSave'] = $rec.Savings
@@ -913,9 +929,9 @@
                         # the lead hedges and Confidence follows via $rsAppsUnmeasured050.
                         if (-not $m365AppMeasured050) {
                             $rsAppsUnmeasured050 = $true
-                            $rec.Text = "No M365 workload activity was recorded, but user has recent activity ($activityStr) -- and Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active app session cannot be ruled out. The current license may warrant further review.$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote$complianceNote"
+                            $rec.Text = "No M365 workload activity was recorded, but $noActEvidenceClause050 -- and Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active app session cannot be ruled out. The current license may warrant further review.$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote$complianceNote"
                         } else {
-                            $rec.Text = "No M365 workload activity detected, but user has recent activity ($activityStr). The current license may warrant further review.$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote$complianceNote"
+                            $rec.Text = "No M365 workload activity detected, but $noActEvidenceClause050. The current license may warrant further review.$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote$complianceNote"
                         }
                         $rec.Savings = 0
                         $rec.Metadata['NoActRightsizeSave'] = [decimal]0

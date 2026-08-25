@@ -8,8 +8,17 @@
         # Batch 3 Item 1: shared name-list formatter -- 1-3 names inline, 4+ shows the
         # first three plus an ellipsis (the count itself is already in the sentence).
         function Format-PolicyNameList {
-            param([string[]]$Names)
+            param([string[]]$Names, [switch]$AsColonList)
             if (-not $Names -or $Names.Count -eq 0) { return "" }
+            # PR-A (G2): -AsColonList is used ONLY by the three PIM call sites below, which
+            # were rendering "N role(s) (A, B)" -- an ungrammatical count-1 case wrapped in a
+            # redundant nested paren (the outer PIM sentence already supplies its own parens).
+            # The CA/MDO call sites (unchanged, still call this with no switch) parenthesize
+            # and read fine as-is -- do NOT change their output form. Same 3-name cap either way.
+            if ($AsColonList) {
+                if ($Names.Count -le 3) { return ": $($Names -join ', ')" }
+                return ": $($Names[0..2] -join ', '), ..."
+            }
             if ($Names.Count -le 3) { return " ($($Names -join ', '))" }
             return " ($($Names[0..2] -join ', '), ...)"
         }
@@ -31,11 +40,20 @@
             # the rest, so no name is ever dropped silently. A SINGLE name longer than the
             # budget still renders whole (policy names are identifiers; truncating one
             # corrupts it -- the same property Format-PolicyNameList has always had).
+            # PR-A (D1): each shown name is wrapped in literal double quotes -- Microsoft-
+            # managed preset names carry their own embedded colon ("Microsoft-managed:
+            # Multifactor authentication...") which, unquoted, reads as a second clause of
+            # the sentence rather than an identifier. Quotes are non-whitespace characters
+            # attached directly to the name's own first/last word, so they add ZERO tokens
+            # to the budget below; the closing quote sits before the sentence's own
+            # separator (the terminal period, or the " and N more" overflow clause), never
+            # inside it.
             $maxNames = [Math]::Min(3, $Names.Count)
             for ($take = $maxNames; $take -ge 1; $take--) {
                 $shown = $Names[0..($take - 1)]
+                $quotedShown = $shown | ForEach-Object { "`"$_`"" }
                 $rest = $Names.Count - $take
-                $sentence = if ($rest -eq 0) { " ${Lead}: $($shown -join ', ')." } else { " ${Lead}: $($shown -join ', ') and $rest more." }
+                $sentence = if ($rest -eq 0) { " ${Lead}: $($quotedShown -join ', ')." } else { " ${Lead}: $($quotedShown -join ', ') and $rest more." }
                 $tokens = @($sentence -split '\s+' | Where-Object { $_ }).Count
                 if ($tokens -le 38 -or $take -eq 1) { return $sentence }
             }
@@ -76,10 +94,21 @@
             $pimActRoles  = @($ctx.PimActiveRoles  -split ';\s*' | Where-Object { $_.Trim() })
             $pimEligCount = $pimEligRoles.Count
             $pimActCount  = $pimActRoles.Count
-            $pimDetail = if ($pimEligCount -gt 0 -and $pimActCount -gt 0) { "eligible for $pimEligCount role(s)$(Format-PolicyNameList $pimEligRoles), $pimActCount active$(Format-PolicyNameList $pimActRoles)" }
-                         elseif ($pimEligCount -gt 0) { "eligible for $pimEligCount role(s)$(Format-PolicyNameList $pimEligRoles)" }
-                         else { "$pimActCount active role(s)$(Format-PolicyNameList $pimActRoles)" }
-            $rec.Text = "PIM role assignments detected ($pimDetail) but has no Entra ID P2, Entra ID Governance, or Entra Suite entitlement. PIM requires Entra ID P2 or Entra ID Governance (standalone P2: $([char]0x20AC)$($p2Cost.ToString('N2'))/mo, $([char]0x20AC)$($p2Annual.ToString('N2'))/yr, or included in M365 E5). Review whether assigning Entra ID P2 (or Entra ID Governance) or removing the PIM-eligible assignment is appropriate. P2 also covers Conditional Access (P1) requirements."
+            # PR-A (G2): count-1 pluralization + drop the nested-parens double-wrap. The
+            # both-lists branch keeps the two halves separated by "; " (not ", ") so a reader
+            # can tell an eligible count from an active count instead of reading one run-on
+            # count list -- each half still caps at 3 names via Format-PolicyNameList's
+            # existing, unchanged cap (shared with the CA branches further down this file).
+            $pimDetail = if ($pimEligCount -gt 0 -and $pimActCount -gt 0) {
+                $pimEligPhrase = "eligible for $(Get-LoaCountPhrase -Count $pimEligCount -Singular 'role')$(Format-PolicyNameList -Names $pimEligRoles -AsColonList)"
+                $pimActPhrase  = "$(Get-LoaCountPhrase -Count $pimActCount -Singular 'active role')$(Format-PolicyNameList -Names $pimActRoles -AsColonList)"
+                "$pimEligPhrase; $pimActPhrase"
+            } elseif ($pimEligCount -gt 0) {
+                "eligible for $(Get-LoaCountPhrase -Count $pimEligCount -Singular 'role')$(Format-PolicyNameList -Names $pimEligRoles -AsColonList)"
+            } else {
+                "$(Get-LoaCountPhrase -Count $pimActCount -Singular 'active role')$(Format-PolicyNameList -Names $pimActRoles -AsColonList)"
+            }
+            $rec.Text = "PIM role assignments detected ($pimDetail) but the account has no Entra ID P2, Entra ID Governance, or Entra Suite entitlement. PIM requires Entra ID P2 or Entra ID Governance (standalone P2: $([char]0x20AC)$($p2Cost.ToString('N2'))/mo, $([char]0x20AC)$($p2Annual.ToString('N2'))/yr, or included in M365 E5). Review whether assigning Entra ID P2 (or Entra ID Governance) or removing the PIM-eligible assignment is appropriate. P2 also covers Conditional Access (P1) requirements."
             $rec.ComplianceCost = $p2Annual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
         }

@@ -132,6 +132,10 @@
         # no such prior means this account's shared-mailbox status was never separately
         # assessed for retention, so the sentence would have nothing to refer back to.
         $retainDisclosure = if ($retainOnlyPrior) { ". The mailbox's own license must be retained per its separate assessment -- retaining it does not require this add-on, which is independently reclaimable." } else { "" }
+        # $retainDisclosure already ends in its own period when present; only the empty
+        # (no retain-only prior) path is missing a terminator, so append one ONLY then --
+        # otherwise the two periods would concatenate into ".." (same shape as 070-DuplicateDetection.ps1).
+        $addOnTerminator = if ($retainDisclosure) { '' } else { '.' }
 
         # High-confidence leg first (added before the hedged PBI leg) so a mixed finding's
         # top-line/primary rec reflects the more certain claim. Both recs are explicitly
@@ -145,7 +149,7 @@
             $rec.Tag = 'NON_HUMAN_ADDON'
             $rec.Category = 'Non-Human Add-On'
             $rec.Priority = 26
-            $rec.Text = "$nhType is holding user-interactive add-on license(s) -- $names -- that require an interactive sign-in to use. A shared, room, or equipment account cannot launch Copilot, Visio, or Project, so these add-ons may be candidates for removal. Annual add-on cost: $([char]0x20AC)$($annual.ToString('N2'))$retainDisclosure"
+            $rec.Text = "$nhType is holding user-interactive add-on license(s) -- $names -- that require an interactive sign-in to use. A shared, room, or equipment account cannot launch Copilot, Visio, or Project, so these add-ons may be candidates for removal. Annual add-on cost: $([char]0x20AC)$($annual.ToString('N2'))$retainDisclosure$addOnTerminator"
             $rec.Savings = $annual
             $rec.Confidence = 'High'
             $rec.Tier = 2
@@ -162,7 +166,7 @@
             $pbiRec.Priority = 26
             # Generic "Power BI licenses" (not "Power BI Pro") -- $pbiNames may resolve to
             # Premium Per User alone, so a Pro-specific claim would be internally inconsistent.
-            $pbiRec.Text = "$nhType is holding $pbiNames. Power BI licenses on a non-human account can indicate a service account used for dataset ownership or scheduled refresh in a shared-capacity workspace -- verify no Power BI Service dependency before reclaiming. Annual add-on cost: $([char]0x20AC)$($pbiAnnual.ToString('N2'))$retainDisclosure"
+            $pbiRec.Text = "$nhType is holding $pbiNames. Power BI licenses on a non-human account can indicate a service account used for dataset ownership or scheduled refresh in a shared-capacity workspace -- verify no Power BI Service dependency before reclaiming. Annual add-on cost: $([char]0x20AC)$($pbiAnnual.ToString('N2'))$retainDisclosure$addOnTerminator"
             $pbiRec.Savings = $pbiAnnual
             $pbiRec.Confidence = 'Review'
             $pbiRec.Tier = 2

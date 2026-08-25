@@ -940,7 +940,7 @@ function Get-CopilotCoHeldNote {
         if ($TargetHasDesktopApps) { "; Teams Copilot surfaces end with this switch" } else { ", and Teams Copilot surfaces end with this switch" }
     }
 
-    return " Note: the co-held Microsoft 365 Copilot add-on remains entitled on $TargetName (a qualifying Copilot base)$desktopClause$teamsClause."
+    return " Note: the co-held Microsoft 365 Copilot add-on remains supported on $TargetName (a qualifying Copilot base)$desktopClause$teamsClause."
 }
 
 function Test-SkuListHasTeamsBase {
@@ -1079,7 +1079,17 @@ function Get-TeamsDependentAddonNote {
         if ($otherBaseRemains) { return "" }
     }
 
-    $names = ($dependent | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
+    # IMPORTANT 3 (PR-A final wave): $dependent is UNBOUNDED -- every MCOEV* / MCOPSTN* /
+    # MCOMEETADV* spelling plus the whole TeamsPremiumSkus set can join it, and 101 users on
+    # the reference run hold two or more. A flat -join ' and ' renders "X and Y and Z" from
+    # three, in a sweep whose subject is grammar. Two names take the plain conjunction; three
+    # or more take the Oxford form, which is what the rest of the assessment text uses.
+    $tdaNames = @($dependent | ForEach-Object { Resolve-SkuFriendlyName $_ })
+    $names = if ($tdaNames.Count -gt 2) {
+        ($tdaNames[0..($tdaNames.Count - 2)] -join ', ') + ', and ' + $tdaNames[-1]
+    } else {
+        $tdaNames -join ' and '
+    }
     if ($dependent.Count -eq 1) {
         return " Note: this account also holds $names -- this standalone add-on requires a Teams-capable base license, which the proposed target does not provide; verify how it would be re-based (or whether it should be reviewed separately) before any change."
     }
@@ -4204,6 +4214,19 @@ function Test-AnyFullRemovalClaimed {
     return $false
 }
 
+function Get-LoaCountPhrase {
+    # PR-A (2026-08-25): count-aware noun phrase -- kills the "1 add-on(s)" / "1 days ago"
+    # interpolation class. Default plural = Singular + 's'.
+    param(
+        [Parameter(Mandatory)][long]$Count,
+        [Parameter(Mandatory)][string]$Singular,
+        [string]$Plural
+    )
+    if (-not $Plural) { $Plural = "${Singular}s" }
+    if ($Count -eq 1) { return "1 $Singular" }
+    return "$Count $Plural"
+}
+
 #endregion
 
 Export-ModuleMember -Function @(
@@ -4278,5 +4301,6 @@ Export-ModuleMember -Function @(
     'Get-HoldDisclosure',
     'Get-UnlicensedOneDriveRetentionFact',
     'Test-HasMailboxEvidence',
-    'Get-DuplicateNameLookup'
+    'Get-DuplicateNameLookup',
+    'Get-LoaCountPhrase'
 )

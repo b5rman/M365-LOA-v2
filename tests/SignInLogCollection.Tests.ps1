@@ -224,6 +224,42 @@ Describe 'Get-NiSignatureAssessment' {
         $rows += @(1..10 | ForEach-Object { [PSCustomObject]@{ appDisplayName = 'CustomDaemon'; deviceDetail = $null; ipAddress = '10.0.0.5'; clientAppUsed = 'Other clients' } })
         (Get-NiSignatureAssessment -NiProfile (ConvertTo-NiUserProfile -Rows $rows) -WindowDays 7).Verdict | Should -Be 'Automation'
     }
+
+    # D5 wording fix (Step 1): TopApps is capped at 3 (ConvertTo-NiUserProfile's own
+    # Select-Object -First 3). When DistinctApps exceeds the shown count the old text
+    # named only the top 3 with no signal the list was cut short -- "8 distinct
+    # applications (A, B, C)" read as if A/B/C were the complete set.
+    It 'Names a truncated app list with "including" when the shown apps are fewer than the distinct count' {
+        $profile = @{ EventCount = 10; DistinctApps = 8; DeviceBoundPct = 60; TopApps = @('AppA', 'AppB', 'AppC') }
+        $a = Get-NiSignatureAssessment -NiProfile $profile -WindowDays 7
+        $a.Evidence | Should -Match '8 distinct applications \(including AppA, AppB, AppC\)'
+    }
+
+    It 'Keeps the bare app list (no "including") when the shown apps equal the distinct count' {
+        $profile = @{ EventCount = 10; DistinctApps = 3; DeviceBoundPct = 60; TopApps = @('AppA', 'AppB', 'AppC') }
+        $a = Get-NiSignatureAssessment -NiProfile $profile -WindowDays 7
+        $a.Evidence | Should -Match '3 distinct applications \(AppA, AppB, AppC\)'
+        $a.Evidence | Should -Not -Match 'including'
+    }
+
+    # D5 wording fix (Step 2): the UserDevice lead now follows the ALREADY-COMPUTED
+    # device-bound share -- wording only. The Verdict assertions in both tests below are
+    # the guard that the Automation/UserDevice/Inconclusive thresholds were not touched.
+    It 'UserDevice at 0 percent device-bound (apps-driven) leads with the apps-refreshing-tokens wording, verdict unchanged' {
+        $profile = @{ EventCount = 10; DistinctApps = 5; DeviceBoundPct = 0; TopApps = @('App1', 'App2', 'App3', 'App4', 'App5') }
+        $a = Get-NiSignatureAssessment -NiProfile $profile -WindowDays 7
+        $a.Verdict  | Should -Be 'UserDevice' -Because 'apps >= 5 alone must still classify UserDevice -- the wording change must not move this threshold'
+        $a.Evidence | Should -Match "This pattern is consistent with apps refreshing tokens on a user's behalf, not unattended automation\."
+        $a.Evidence | Should -Not -Match "a user's enrolled device or apps refreshing tokens"
+    }
+
+    It 'UserDevice at 100 percent device-bound keeps the original enrolled-device wording, verdict unchanged' {
+        $profile = @{ EventCount = 10; DistinctApps = 3; DeviceBoundPct = 100; TopApps = @('App1', 'App2', 'App3') }
+        $a = Get-NiSignatureAssessment -NiProfile $profile -WindowDays 7
+        $a.Verdict  | Should -Be 'UserDevice' -Because 'pct >= 50 alone must still classify UserDevice -- the wording change must not move this threshold'
+        $a.Evidence | Should -Match "This pattern is consistent with a user's enrolled device or apps refreshing tokens, not unattended automation\."
+        $a.Evidence | Should -Not -Match "apps refreshing tokens on a user's behalf"
+    }
 }
 
 Describe 'Get-PaceSleepMs' {

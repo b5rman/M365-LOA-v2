@@ -2541,7 +2541,7 @@ Describe 'Get-CopilotCoHeldNote (task C8, twin of Get-StandaloneEntraP1Note; fix
     It 'Returns the disclosure when Microsoft_365_Copilot is co-held (full edition, no -TargetSku needed)' {
         $n = Get-CopilotCoHeldNote -SkuList @('SPE_E3', 'Microsoft_365_Copilot') -TargetName 'Office 365 E1'
         $n | Should -Match 'Microsoft 365 Copilot'
-        $n | Should -Match 'remains entitled on Office 365 E1'
+        $n | Should -Match 'remains supported on Office 365 E1'
         $n | Should -Match 'desktop'
     }
 
@@ -2551,7 +2551,7 @@ Describe 'Get-CopilotCoHeldNote (task C8, twin of Get-StandaloneEntraP1Note; fix
         # Basic) is genuinely on Learn's Copilot-Business eligible-base list.
         $n = Get-CopilotCoHeldNote -SkuList @('SPB', 'Microsoft_365_Copilot_Business') -TargetSku 'O365_BUSINESS_ESSENTIALS' -TargetName 'Business Basic' -SkuData $script:cpSkuData
         $n | Should -Match 'Microsoft 365 Copilot'
-        $n | Should -Match 'remains entitled on Business Basic'
+        $n | Should -Match 'remains supported on Business Basic'
     }
 
     It 'Returns empty when no Copilot SKU is held' {
@@ -2590,7 +2590,7 @@ Describe 'Get-CopilotCoHeldNote (task C8, twin of Get-StandaloneEntraP1Note; fix
         # false claim under the default (E1/Business-Basic-shaped) wording.
         $n = Get-CopilotCoHeldNote -SkuList @('SPE_E3', 'Microsoft_365_Copilot') -TargetName 'Microsoft 365 E3 (no Teams)' -TargetHasDesktopApps $true
         $n | Should -Match 'Microsoft 365 Copilot'
-        $n | Should -Match 'remains entitled on Microsoft 365 E3 \(no Teams\)'
+        $n | Should -Match 'remains supported on Microsoft 365 E3 \(no Teams\)'
         $n | Should -Match 'desktop'
         $n | Should -Not -Match 'are not included' -Because 'fix wave 2, FIX 4: shortened from "...are not part of this plan"'
     }
@@ -2644,13 +2644,13 @@ Describe 'Get-CopilotCoHeldNote (task C8, twin of Get-StandaloneEntraP1Note; fix
 
         It 'Renders for the Business edition on a no-Teams Business-family target too (090''s Business Premium/Standard/Basic no-Teams targets)' {
             $n = Get-CopilotCoHeldNote -SkuList @('SPB', 'Microsoft_365_Copilot_Business') -TargetSku 'Microsoft_365_Business_Premium_(no_Teams)' -TargetName 'Microsoft 365 Business Premium (no Teams)' -TargetKeepsTeams $false -SkuData $script:cpSkuData
-            $n | Should -Match 'remains entitled on Microsoft 365 Business Premium \(no Teams\)'
+            $n | Should -Match 'remains supported on Microsoft 365 Business Premium \(no Teams\)'
         }
 
         It 'Still renders for the FULL Microsoft_365_Copilot edition on a non-Business target with no -TargetSku (broadly eligible, no target-family check needed)' {
             $n = Get-CopilotCoHeldNote -SkuList @('SPE_E3', 'Microsoft_365_Copilot') -TargetName 'Office 365 E1'
             $n | Should -Not -Be ''
-            $n | Should -Match 'remains entitled on Office 365 E1'
+            $n | Should -Match 'remains supported on Office 365 E1'
         }
     }
 
@@ -3709,11 +3709,38 @@ Describe 'Get-TeamsDependentAddonNote (Batch 2 co-held disclosure)' {
         $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOEV')))
     }
 
-    It 'Names calling plans, Audio Conferencing and Teams Premium together' {
+    It 'Names calling plans, Audio Conferencing and Teams Premium together -- Oxford-joined at three' {
+        # IMPORTANT 3 (PR-A final wave). THE OLD VERSION OF THIS TEST IS WHY THE REGRESSION
+        # SHIPPED: it asserted only that each NAME appears, never the separator, so it passed
+        # unchanged when the join became ' and ' and the note started rendering
+        # "X and Y and Z". $dependent is unbounded (every MCOEV*/MCOPSTN*/MCOMEETADV*
+        # spelling plus the TeamsPremiumSkus set) and 101 users on the reference run hold two
+        # or more, so the separator is the thing that needed pinning. Names are derived from
+        # the catalogue rather than typed, so this cannot drift from Resolve-SkuFriendlyName.
         $note = Get-TeamsDependentAddonNote -SkuList @('MCOPSTN1', 'MCOMEETADV', 'Microsoft_Teams_Premium') -SkuData $script:tdaSkuData
-        $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOPSTN1')))
-        $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'MCOMEETADV')))
-        $note | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_Teams_Premium')))
+        $n1 = Resolve-SkuFriendlyName 'MCOPSTN1'
+        $n2 = Resolve-SkuFriendlyName 'MCOMEETADV'
+        $n3 = Resolve-SkuFriendlyName 'Microsoft_Teams_Premium'
+        $note | Should -Match ([regex]::Escape($n1))
+        $note | Should -Match ([regex]::Escape($n2))
+        $note | Should -Match ([regex]::Escape($n3))
+        $note | Should -BeExactly " Note: this account also holds $n1, $n2, and $n3 -- these standalone add-ons require a Teams-capable base license, which the proposed target does not provide; verify how they would be re-based (or whether they should be reviewed separately) before any change."
+        $note | Should -Not -Match ([regex]::Escape("$n1 and $n2")) -Because 'three add-ons must never chain plain conjunctions'
+    }
+
+    It 'Joins exactly two add-ons with a plain conjunction -- no Oxford comma at two' {
+        $note = Get-TeamsDependentAddonNote -SkuList @('MCOPSTN1', 'MCOMEETADV') -SkuData $script:tdaSkuData
+        $n1 = Resolve-SkuFriendlyName 'MCOPSTN1'
+        $n2 = Resolve-SkuFriendlyName 'MCOMEETADV'
+        $note | Should -Match ([regex]::Escape("holds $n1 and $n2 --"))
+        $note | Should -Not -Match ([regex]::Escape("$n1, and")) -Because 'a two-item list takes no serial comma'
+    }
+
+    It 'A single add-on is named on its own -- no separator of either kind' {
+        $note = Get-TeamsDependentAddonNote -SkuList @('STANDARDPACK', 'MCOEV') -SkuData $script:tdaSkuData
+        $n1 = Resolve-SkuFriendlyName 'MCOEV'
+        $note | Should -Match ([regex]::Escape("holds $n1 --"))
+        $note | Should -Match 'this standalone add-on requires'
     }
 
     It 'Returns an empty string when no Teams-dependent add-on is held' {
@@ -6692,4 +6719,11 @@ Describe 'Get-DesktopActivationCount (FU-12)' {
     It 'Tolerates a non-dictionary Activations value instead of throwing' {
         Get-DesktopActivationCount -Lookups @{ Activations = 'not a lookup' } -Upn 'a@x.com' | Should -Be 0
     }
+}
+
+Describe 'Get-LoaCountPhrase (PR-A pluralization)' {
+    It 'renders singular at count 1' { Get-LoaCountPhrase -Count 1 -Singular 'day' | Should -BeExactly '1 day' }
+    It 'renders default plural otherwise' { Get-LoaCountPhrase -Count 5 -Singular 'day' | Should -BeExactly '5 days' }
+    It 'renders zero as plural' { Get-LoaCountPhrase -Count 0 -Singular 'add-on' | Should -BeExactly '0 add-ons' }
+    It 'honors an explicit plural' { Get-LoaCountPhrase -Count 2 -Singular 'mailbox' -Plural 'mailboxes' | Should -BeExactly '2 mailboxes' }
 }

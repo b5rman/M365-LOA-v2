@@ -524,7 +524,7 @@ function Build-ExecutiveSummary {
     if ($bizFamilyConsumed -ge 255) {
         $familyPct = [math]::Round(($bizFamilyConsumed / 300) * 100)
         $bizDetailStr = $bizFamilyDetails -join '; '
-        & $addRow "Tenant" "BUSINESS 300-SEAT WARNING: $bizFamilyConsumed/300 used (${familyPct}%) - $bizDetailStr. Plan migration to Enterprise before hitting the cap." $bizFamilyConsumed "" ""
+        & $addRow "Tenant" "BUSINESS 300-SEAT WARNING: $bizFamilyConsumed/300 used (${familyPct}%) -- $bizDetailStr. Plan migration to Enterprise before hitting the cap." $bizFamilyConsumed "" ""
     }
 
     # -- Product-Specific --

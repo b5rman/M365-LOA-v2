@@ -20,9 +20,9 @@
         # anchor gates on SignInDataLoaded (155 has no sign-in DependsOn).
         $mbSizeDisplay = if ($hasOrphanedMail) { if ([decimal]$mbSizeMB -ge 1024) { "$([math]::Round([decimal]$mbSizeMB / 1024, 1)) GB" } else { "$([int]$mbSizeMB) MB" } } else { "" }
         $odSizeDisplay = if ($hasOrphanedOD) { if ([decimal]$odStorageMB -ge 1024) { "$([math]::Round([decimal]$odStorageMB / 1024, 1)) GB" } else { "$([int]$odStorageMB) MB" } } else { "" }
-        $odFilesSuffix = if ($hasOrphanedOD -and $ctx.ODFileCount -gt 0) { " ($($ctx.ODFileCount) files)" } else { "" }
+        $odFilesSuffix = if ($hasOrphanedOD -and $ctx.ODFileCount -gt 0) { " ($(Get-LoaCountPhrase -Count $ctx.ODFileCount -Singular 'file'))" } else { "" }
         $udSignInAnchor = if ($ctx.SignInDataLoaded) {
-            if ($ctx.LastSignIn) { " Last interactive sign-in: $($ctx.LastSignIn) ($($ctx.DaysSinceSignIn) days ago) -- staleness context only; the retention clocks above run from the license-removal date, which this audit does not capture." } else { " No interactive sign-in on record for this account." }
+            if ($ctx.LastSignIn) { " Last interactive sign-in: $($ctx.LastSignIn) ($(Get-LoaCountPhrase -Count $ctx.DaysSinceSignIn -Singular 'day') ago) -- staleness context only; the retention clocks above run from the license-removal date, which this audit does not capture." } else { " No interactive sign-in on record for this account." }
         } else { "" }
 
         # Deep-review Task 8 (DR-030), migrated onto the shared Get-HoldDisclosure helper
@@ -132,7 +132,7 @@
         } elseif ($hasOrphanedMail) {
             $rec.Text = "$($dataDetails -join '; ') present on an unlicensed account. Mailbox data is permanently deleted 30 days after license removal. Option 1: back up the data. Option 2: $sharedMbxOption. Option 3: re-license.$udSignInAnchor$holdUnverifiedNote"
         } else {
-            $rec.Text = "$($dataDetails -join '; ') present on an unlicensed account. Unlicensed OneDrive data becomes read-only after 60 days and is archived after 93 days, then enters deletion unless Microsoft 365 Archive billing is enabled. Archived data is billed at Microsoft's pay-as-you-go rate (USD 0.05/GB/month, plus a one-time USD 0.60/GB reactivation charge to restore access) when unlicensed-account billing is enabled. Option 1: transfer or grant another user access to the files. Option 2: back up the data. Option 3: enable Microsoft 365 Archive billing. Option 4: re-license.$udSignInAnchor"
+            $rec.Text = "$($dataDetails -join '; ') present on an unlicensed account. Unlicensed OneDrive data becomes read-only after 60 days and is archived after 93 days, then enters deletion unless Microsoft 365 Archive billing is enabled. Archived data is billed at Microsoft's pay-as-you-go rate (USD 0.05/GB/month, plus a one-time USD 0.60/GB reactivation charge to restore access) when unlicensed-account billing is enabled. Option 1: transfer the files or grant another user access to them. Option 2: back up the data. Option 3: enable Microsoft 365 Archive billing. Option 4: re-license.$udSignInAnchor"
         }
         $rec.Savings = 0
         # cubic round-1 (P2): the unverified-hold NOTE above disclosed the gap in prose but

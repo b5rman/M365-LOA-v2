@@ -56,7 +56,7 @@
         # sentence. Split into evidence / blind spot / verify -- every RC2 fact kept
         # (OneDrive-hosted diagrams, the SharePoint-only count, the admin-center check),
         # and the savings sentence stays LAST so extractAmount still chips it.
-        $rec.Text = "Visio Plan 1 ($([char]0x20AC)$($visioCost.ToString('N2'))/mo) alongside a Microsoft 365 suite that already includes the 'Visio in Microsoft 365' web app. Low SharePoint activity ($($ctx.SPViewed) files in the last $rpDays days) suggests the seeded web app may be sufficient. Actual Visio usage is not measured by the reports this tool collects -- web diagrams can also save to OneDrive, which this SharePoint-only count does not cover. Confirm via the Visio activity report in the admin center before acting. Annual savings: $([char]0x20AC)$($visioAnnual.ToString('N2'))"
+        $rec.Text = "Visio Plan 1 ($([char]0x20AC)$($visioCost.ToString('N2'))/mo) alongside a Microsoft 365 suite that already includes the 'Visio in Microsoft 365' web app. Low SharePoint activity ($(Get-LoaCountPhrase -Count $ctx.SPViewed -Singular 'file') in the last $rpDays days) suggests the seeded web app may be sufficient. Actual Visio usage is not measured by the reports this tool collects -- web diagrams can also save to OneDrive, which this SharePoint-only count does not cover. Confirm via the Visio activity report in the admin center before acting. Annual savings: $([char]0x20AC)$($visioAnnual.ToString('N2'))"
         $rec.Savings = $visioAnnual; $rec.Confidence = 'Review'; $rec.Tier = 2
         return $rec
     }

@@ -10,7 +10,7 @@
 
         if (-not $ctx.IsLicensed) {
             $rec = [Recommendation]::new()
-            $rec.Text = "$($ctx.MailboxType) - no user license assigned. Booking-only resource mailboxes require no license; a Teams Rooms Basic/Pro license is needed only when a Teams Rooms device signs in with this account."
+            $rec.Text = "$($ctx.MailboxType) -- no user license assigned. Booking-only resource mailboxes require no license; a Teams Rooms Basic/Pro license is needed only when a Teams Rooms device signs in with this account."
             $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
             return $rec
         }
@@ -80,7 +80,7 @@
             $nonRoomAnnual = [math]::Round($nonRoomCost * 12, 2)
             $rec = [Recommendation]::new()
             if ($nonRoomAnnual -gt 0) {
-                $rec.Text = "$($ctx.MailboxType) - resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal. Potential annual savings: $([char]0x20AC)$($nonRoomAnnual.ToString('N2'))"
+                $rec.Text = "$($ctx.MailboxType) -- resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal. Potential annual savings: $([char]0x20AC)$($nonRoomAnnual.ToString('N2'))"
                 $rec.Savings = $nonRoomAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
                 # BF-098: name every licence whose euros this figure consumes, so a later
                 # scenario proposing its own action on one of them can defer SKU-precisely.
@@ -92,7 +92,7 @@
                 # would read as claimed to a later SKU-precise defer and lose its own review.
                 $rec.Metadata.FlaggedSkus = [string[]]@($userNonRoomSkus | Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 })
             } else {
-                $rec.Text = "$($ctx.MailboxType) - resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal (no pricing data available for these SKUs -- verify cost before acting)."
+                $rec.Text = "$($ctx.MailboxType) -- resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal (no pricing data available for these SKUs -- verify cost before acting)."
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             }
             return $rec
@@ -113,7 +113,7 @@
             # single oversized bullet. Each route is now its own sentence (PR C2's 140/095
             # shape); both options stay visible per the both-options rule above.
             # Text-only -- Savings/Tier/Confidence unchanged.
-            $rec.Text = "$($ctx.MailboxType) - resource account holds $heldFriendly. Booking-only resource mailboxes require no license at all; a Teams Rooms Basic/Pro license is needed only when a Teams Rooms device signs in with this account. Option 1: remove the license entirely if this is a booking-only resource with no device. Option 2: replace it with Teams Rooms Basic/Pro if a Teams Rooms device is in use."
+            $rec.Text = "$($ctx.MailboxType) -- resource account holds $heldFriendly. Booking-only resource mailboxes require no license at all; a Teams Rooms Basic/Pro license is needed only when a Teams Rooms device signs in with this account. Option 1: remove the license entirely if this is a booking-only resource with no device. Option 2: replace it with Teams Rooms Basic/Pro if a Teams Rooms device is in use."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             return $rec
         }

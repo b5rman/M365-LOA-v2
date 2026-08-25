@@ -306,7 +306,7 @@
                     # 255's byte-identical survivor sentence (the twins rule): rendered only on
                     # a genuine release -- in scope AND a surviving provider killed the netting.
                     $survivorNote190 = if ([bool]$ctx.MdoCoverageNonBuiltIn -and $survivesMdo190) {
-                        " Another licence on this account already provides Defender for Office 365 (MDO P1), so that protection is not lost by this downgrade."
+                        " Another license on this account already provides Defender for Office 365 (MDO P1), so that protection is not lost by this downgrade."
                     } else { "" }
                     $mdoNote = if ($o365MdoAddon -gt 0) {
                         " Note: Office 365 E3 includes Defender for Office 365 (MDO P1), which E1 does not. The replacement MDO P1 add-on cost ($([char]0x20AC)$($o365MdoAddon.ToString('N2'))/mo) has been netted out of the savings figure below.$mdoFinding190$entraP1Note190"
@@ -327,6 +327,27 @@
                     # above passes as if the hold/archive risk had been confirmed clear even when it
                     # was never checked. Hedge instead of asserting the E1 fit as confirmed.
                     $exoDataVerified190 = Test-ExoDataVerified -Tenant $tenant -Ctx $ctx
+                    # B3 (PR-A coherence): 085-SuiteInversion runs at Priority 85, BEFORE this
+                    # scenario, so $priorResults genuinely can already carry its tags here. When
+                    # it does, the same assessment shows a move UP to an E5 suite beside this
+                    # move DOWN to E1, and nothing tells the reader they are alternatives rather
+                    # than a sum. Unlike 255, this branch carries no 085 deference at all, so a
+                    # savings-bearing SUITE_INVERSION really can land next to this card.
+                    #
+                    # The reference is one-sided by construction: 085 cannot see later scenarios
+                    # and is deliberately left alone. PRESENCE-gated only -- it reads no amount
+                    # and moves no figure -- and deliberately family-neutral about the target,
+                    # because 085's E5 pick follows the held base's family and Teams variant.
+                    # BYTE-IDENTICAL to 255's copy (the twins rule for this scenario pair).
+                    # LEADING SPACE OUTSIDE, trailing space INSIDE. A literal period followed
+                    # immediately by an interpolation ("downgrading.$e5Xref190 If clear") cannot
+                    # split: both the dashboards' bullet splitter and the ratchet's static
+                    # tokenizer need (?<=[.!?])\s+ , and there is no whitespace after that
+                    # period. Written this way the boundary survives in BOTH gate states, and
+                    # the gate-off string stays byte-identical to what this arm rendered before.
+                    $e5Xref190 = if ($priorResults.ContainsKey('SUITE_INVERSION') -or $priorResults.ContainsKey('E5_CONSOLIDATION')) {
+                        "A separate E5 consolidation option appears in this assessment -- that option and this downgrade are alternative directions for this account's suite licensing, not additive actions. "
+                    } else { "" }
                     # Twin of 255-E3ToE1Downgrade: the recipient sweep can now say WHY the
                     # fields are unmeasured, and "no Exchange Online mailbox" closes the
                     # question rather than leaving it open (PR #125). Refines the existing
@@ -352,11 +373,11 @@
                     $o365MbxNote190 = if ($holdAnswered190) { "" } else { " Mailbox ($($ctx.MailboxSizeMB) MB) is under Office 365 E1's 50 GB limit." }
                     if ($exoDataVerified190 -or $holdAnswered190) {
                         $holdNote190 = if ($holdAnswered190) { Get-NoCloudMailboxHoldNote } else { "" }
-                        $rec.Text = "Holds Office 365 E3 ($([char]0x20AC)$($o365E3Price.ToString('N2'))/mo) but uses web/mobile apps only (no desktop app usage detected in the last $rpDays190 days).$o365MbxNote190$holdNote190 A downgrade to Office 365 E1 ($([char]0x20AC)$($o365E1Price.ToString('N2'))/mo) may be worth considering.$mdoNote Potential savings: $([char]0x20AC)$($o365MonthlyShown.ToString('N2'))/mo ($([char]0x20AC)$($o365E3Save.ToString('N2'))/yr)."
+                        $rec.Text = "Holds Office 365 E3 ($([char]0x20AC)$($o365E3Price.ToString('N2'))/mo) but uses web/mobile apps only (no desktop app usage detected in the last $rpDays190 days).$o365MbxNote190$holdNote190 A downgrade to Office 365 E1 ($([char]0x20AC)$($o365E1Price.ToString('N2'))/mo) may be worth considering.$mdoNote ${e5Xref190}Potential savings: $([char]0x20AC)$($o365MonthlyShown.ToString('N2'))/mo ($([char]0x20AC)$($o365E3Save.ToString('N2'))/yr)."
                         $rec.Savings = $o365E3Save
                         $rec.Confidence = if ($o365MdoAddon -gt 0) { 'Review' } else { 'Medium' }
                     } else {
-                        $rec.Text = "Holds Office 365 E3 ($([char]0x20AC)$($o365E3Price.ToString('N2'))/mo) but uses web/mobile apps only (no desktop app usage detected in the last $rpDays190 days).$o365MbxNote190 Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading.$mdoNote If clear, Office 365 E1 ($([char]0x20AC)$($o365E1Price.ToString('N2'))/mo) would free approximately $([char]0x20AC)$($o365MonthlyShown.ToString('N2'))/mo ($([char]0x20AC)$($o365E3Save.ToString('N2'))/yr)."
+                        $rec.Text = "Holds Office 365 E3 ($([char]0x20AC)$($o365E3Price.ToString('N2'))/mo) but uses web/mobile apps only (no desktop app usage detected in the last $rpDays190 days).$o365MbxNote190 Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading.$mdoNote ${e5Xref190}If clear, Office 365 E1 ($([char]0x20AC)$($o365E1Price.ToString('N2'))/mo) would free approximately $([char]0x20AC)$($o365MonthlyShown.ToString('N2'))/mo ($([char]0x20AC)$($o365E3Save.ToString('N2'))/yr)."
                         $rec.Savings = 0
                         $rec.Confidence = 'Review'
                     }
@@ -378,7 +399,12 @@
                     $actKnown190 = ($tenant -and $tenant.ContainsKey('AvailableData') -and @($tenant.AvailableData) -contains 'ActivationsData')
                     $actCount190 = Get-DesktopActivationCount -Lookups $tenant.Lookups -Upn $ctx.UPN
                     $rec.Text += if (-not $actKnown190) { "" }
-                                 elseif ($actCount190 -gt 0) { " Note: $actCount190 desktop activation(s) exist for this account; verify they are no longer used before the change." }
+                                 elseif ($actCount190 -gt 0) {
+                                     $actNoun190 = Get-LoaCountPhrase -Count $actCount190 -Singular 'desktop activation'
+                                     $actVerb190 = if ($actCount190 -eq 1) { 'exists' } else { 'exist' }
+                                     $actRef190  = if ($actCount190 -eq 1) { 'it is' } else { 'they are' }
+                                     " Note: $actNoun190 $actVerb190 for this account; verify $actRef190 no longer used before the change."
+                                 }
                                  else { " No desktop Office activations are recorded for this account either." }
                     $rec.Tier = 2
                     # BF-146 producer stamp (batch-B class (b)). This branch's subject SKU is

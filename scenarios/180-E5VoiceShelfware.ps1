@@ -188,8 +188,8 @@
         # evidence about Audio Conferencing dial-in usage -- never frame them as proof that
         # "voice specifically is unused".
         $voiceCtxParts = [System.Collections.Generic.List[string]]::new()
-        if ($ctx.TeamsMeetings -gt 0) { [void]$voiceCtxParts.Add("$($ctx.TeamsMeetings) meetings") }
-        if ($ctx.TeamsChatMsg -gt 0) { [void]$voiceCtxParts.Add("$($ctx.TeamsChatMsg) chat messages") }
+        if ($ctx.TeamsMeetings -gt 0) { [void]$voiceCtxParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsMeetings -Singular 'meeting')") }
+        if ($ctx.TeamsChatMsg -gt 0) { [void]$voiceCtxParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsChatMsg -Singular 'chat message')") }
         if ($pstnEvidence.Authoritative) {
             $voiceCtx = if ($voiceCtxParts.Count -gt 0) { " Other Teams activity: $($voiceCtxParts -join ', ')." } else { "" }
             $verifyNote = ""

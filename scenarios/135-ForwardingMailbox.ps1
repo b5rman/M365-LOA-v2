@@ -81,9 +81,9 @@
         # TeamsTotal summands, so what it genuinely ADDS here is the organized-meeting axis.
         $humanTeams135 = Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized
         $humanTeamsParts135 = [System.Collections.Generic.List[string]]::new()
-        if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$humanTeamsParts135.Add("$($ctx.TeamsMeetingsOrganized) organized Teams meetings") }
-        if ($ctx.TeamsCalls -gt 0)             { [void]$humanTeamsParts135.Add("$($ctx.TeamsCalls) Teams calls") }
-        if ($ctx.TeamsPrivateMsg -gt 0)        { [void]$humanTeamsParts135.Add("$($ctx.TeamsPrivateMsg) private Teams chat messages") }
+        if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$humanTeamsParts135.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'organized Teams meeting')") }
+        if ($ctx.TeamsCalls -gt 0)             { [void]$humanTeamsParts135.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsCalls -Singular 'Teams call')") }
+        if ($ctx.TeamsPrivateMsg -gt 0)        { [void]$humanTeamsParts135.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsPrivateMsg -Singular 'private Teams chat message')") }
         $signInDataAvailable = ($tenant -and $tenant.ContainsKey('AvailableData') -and $tenant.AvailableData -contains 'SignInData')
         if ($signInDataAvailable -and ($ctx.IsDormant -or ($ctx.LastSignIn -eq "" -and $ctx.EmailTotal -eq 0))) {
             $daysPart = if ($ctx.DaysSinceSignIn -ne '' -and $null -ne $ctx.DaysSinceSignIn) { "for $($ctx.DaysSinceSignIn) days" } else { 'on record' }
@@ -117,7 +117,7 @@
             $hasMailReads135 = ([int]$ctx.EmailRead -gt 0)
             $dormantEvidenceParts135 = [System.Collections.Generic.List[string]]::new()
             foreach ($tp135 in $humanTeamsParts135) { [void]$dormantEvidenceParts135.Add($tp135) }
-            if ($hasMailReads135) { [void]$dormantEvidenceParts135.Add("$([int]$ctx.EmailRead) messages read in the mailbox") }
+            if ($hasMailReads135) { [void]$dormantEvidenceParts135.Add("$(Get-LoaCountPhrase -Count ([int]$ctx.EmailRead) -Singular 'message' -Plural 'messages') read in the mailbox") }
             # cubic r1 P2: name WHEN the counters occurred. "live ... participation" reads as
             # current or sign-in-window activity, but every counter here comes from the M365
             # activity reports for the selected reporting period (team-feedback precedent on
@@ -186,10 +186,10 @@
             # would present the same events twice as independent evidence (self-review
             # 2026-07-10). Chat>0 implies TeamsTotal>0, so the gate loses nothing.
             $workloadParts = [System.Collections.Generic.List[string]]::new()
-            if ($ctx.TeamsTotal -gt 0)   { [void]$workloadParts.Add("$($ctx.TeamsTotal) Teams actions") }
-            elseif ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$workloadParts.Add("$($ctx.TeamsMeetingsOrganized) organized Teams meetings") }
-            if ($ctx.ODTotal -gt 0)      { [void]$workloadParts.Add("$($ctx.ODTotal) OneDrive actions") }
-            if ($ctx.SPTotal -gt 0)      { [void]$workloadParts.Add("$($ctx.SPTotal) SharePoint actions") }
+            if ($ctx.TeamsTotal -gt 0)   { [void]$workloadParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsTotal -Singular 'Teams action')") }
+            elseif ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$workloadParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'organized Teams meeting')") }
+            if ($ctx.ODTotal -gt 0)      { [void]$workloadParts.Add("$(Get-LoaCountPhrase -Count $ctx.ODTotal -Singular 'OneDrive action')") }
+            if ($ctx.SPTotal -gt 0)      { [void]$workloadParts.Add("$(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'SharePoint action')") }
             $hasOtherWorkloadActivity = $workloadParts.Count -gt 0
 
             $branchSavings = $reclaimSavings
@@ -204,7 +204,7 @@
                 'Converting to a free Mail Contact is an option.'
             }
             $rec = [Recommendation]::new()
-            $rec.Text = "Mailbox forwards all mail to $fwdTargetDisplay (forward-only, no local delivery) with low exchange activity ($($ctx.EmailTotal) emails). $actionClause$compWarning$holdWarning"
+            $rec.Text = "Mailbox forwards all mail to $fwdTargetDisplay (forward-only, no local delivery) with low exchange activity ($(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails')). $actionClause$compWarning$holdWarning"
             $rec.Savings = $branchSavings; $rec.Confidence = $branchConfidence; $rec.Tier = 2
             return $rec
         }

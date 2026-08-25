@@ -70,7 +70,14 @@
                 foreach ($isCap in @(
                     @{ Ids = @('AAD_PREMIUM_P2', 'AAD_PREMIUM'); Label = 'Entra ID P1' },
                     @{ Ids = @('RIGHTSMANAGEMENT'); Label = 'Azure Information Protection P1' })) {
-                    $isProvider = $null; $isMatchedId = $null
+                    # A1/B2 (PR-A coherence): the attribution used to stop at the FIRST
+                    # supplier found ("(via X)") -- which reads as though only that one
+                    # license carries the capability, and quietly hides a second supplier
+                    # that would still survive if X were itself removed by another card.
+                    # Collect EVERY held supplier and name them all. TEXT-ONLY: the outer
+                    # loop is per-CAPABILITY, so $isIndependent.Count (which drives the
+                    # closing clause, the strip clause and the pluralisation) is unchanged.
+                    $isProviders = @(); $isMatchedIds = @()
                     foreach ($isSku in $isOtherSkus) {
                         $isResolved = if ($isAliases.ContainsKey($isSku)) { $isAliases[$isSku] } else { $isSku }
                         $isHit = @($isCap.Ids | Where-Object {
@@ -84,13 +91,17 @@
                             }
                             return $false
                         }) | Select-Object -First 1
-                        if ($isHit) { $isProvider = $isSku; $isMatchedId = $isHit; break }
+                        if ($isHit) { $isProviders += $isSku; $isMatchedIds += $isHit }
                     }
-                    if ($isProvider) {
+                    if ($isProviders.Count -gt 0) {
                         # cubic r3: a P2 match supersedes P1 -- say so, or the card leaves
-                        # P2 looking unchecked while crediting only P1.
-                        $isLabel = if ($isMatchedId -eq 'AAD_PREMIUM_P2') { 'Entra ID P1 and P2' } else { $isCap.Label }
-                        $isIndependent += "$isLabel (via $(Resolve-SkuFriendlyName $isProvider))"
+                        # P2 looking unchecked while crediting only P1. Now that the full
+                        # supplier list is collected, ANY P2 supplier earns the P2 label:
+                        # keying it on the first hit alone would credit only P1 when the
+                        # P1 supplier merely happens to sort ahead of the P2 one.
+                        $isLabel = if ($isMatchedIds -contains 'AAD_PREMIUM_P2') { 'Entra ID P1 and P2' } else { $isCap.Label }
+                        $isNames = @($isProviders | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ', '
+                        $isIndependent += "$isLabel (supplied by: $isNames)"
                     }
                 }
                 # cubic r1 F15 + r2: the closing must match what was actually checked. EMS E5

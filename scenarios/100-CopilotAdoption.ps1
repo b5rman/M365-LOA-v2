@@ -170,7 +170,7 @@
                         # so each renders as its own bullet, and so the advice sentence leads
                         # with "Consider " -- a member of the renderers' CLOSED isAdvisory set,
                         # which floats it to the end of the bullet list.
-                        "$copilotVariant assigned but no qualifying Business base license detected. $(Resolve-SkuFriendlyName $copilotSku) can only be added to Microsoft 365 Business Basic, Business Standard, Business Premium or Microsoft 365 Apps for Business (300-seat tenant cap). Consider whether the seat should hold a Business plan or the Enterprise Copilot add-on instead, or whether this Copilot licence belongs to another user."
+                        "$copilotVariant assigned but no qualifying Business base license detected. $(Resolve-SkuFriendlyName $copilotSku) can only be added to Microsoft 365 Business Basic, Business Standard, Business Premium or Microsoft 365 Apps for Business (300-seat tenant cap). Consider whether the seat should hold a Business plan or the Enterprise Copilot add-on instead, or whether this Copilot license belongs to another user."
                     } else {
                         "$copilotVariant assigned but no qualifying base license detected. Copilot requires at least one paid M365/O365 plan (E1-E5, F1/F3, Business Basic/Standard/Premium, Education A1-A5, Apps, or standalone Exchange/SharePoint/Teams). Consider assigning a qualifying base license, or reallocate the Copilot license."
                     }
@@ -190,7 +190,7 @@
                 $copilotPriced = $copilotPrice -gt 0
                 $cpPriceTag   = if ($copilotPriced) { "($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo)" } else { "(not in the current price list)" }
                 $cpPriceTagYr = if ($copilotPriced) { "($([char]0x20AC)$($copilotPrice.ToString('N2'))/mo, $([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr)" } else { "(not in the current price list)" }
-                $cpUnpricedNote = if ($copilotPriced) { "" } else { " The held Copilot licence ($copilotSku) has no row in this run's price list, so no figure is booked -- confirm its cost before acting." }
+                $cpUnpricedNote = if ($copilotPriced) { "" } else { " The held Copilot license ($copilotSku) has no row in this run's price list, so no figure is booked -- confirm its cost before acting." }
                 $cpReclaimTail = if ($copilotPriced) { " Savings: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr)." } else { $cpUnpricedNote }
                 $cpUnmeasuredTail = if ($copilotPriced) { " Annual cost: $([char]0x20AC)$($copilotAnnual.ToString('N2'))." } else { $cpUnpricedNote }
                 $cpAtRiskTail = if ($copilotPriced) { " At-risk spend: $([char]0x20AC)$($copilotPrice.ToString('N2'))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2'))/yr)." } else { $cpUnpricedNote }
@@ -333,21 +333,21 @@
                 } else {
                     # WATCHLIST - zero Copilot but active workloads (training candidate)
                     $wlParts = [System.Collections.Generic.List[string]]::new()
-                    if ($ctx.EmailTotal -gt 0) { [void]$wlParts.Add("$($ctx.EmailTotal) emails") }
+                    if ($ctx.EmailTotal -gt 0) { [void]$wlParts.Add("$(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails')") }
                     # BF-145: same second half as BF-048 below -- routing the reader here is
                     # only half the fix. EmailTotal is Send + Receive, so a reads-only mailbox
                     # rendered an EMPTY evidence list on a card that asserts the user "is active
                     # in M365 workloads".
-                    if ([int]$ctx.EmailRead -gt 0) { [void]$wlParts.Add("$([int]$ctx.EmailRead) emails read") }
-                    if ($ctx.TeamsChatMsg -gt 0) { [void]$wlParts.Add("$($ctx.TeamsChatMsg) Teams chats") }
-                    if ($ctx.TeamsMeetings -gt 0) { [void]$wlParts.Add("$($ctx.TeamsMeetings) Teams meetings") }
+                    if ([int]$ctx.EmailRead -gt 0) { [void]$wlParts.Add("$(Get-LoaCountPhrase -Count ([int]$ctx.EmailRead) -Singular 'email' -Plural 'emails') read") }
+                    if ($ctx.TeamsChatMsg -gt 0) { [void]$wlParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsChatMsg -Singular 'Teams chat')") }
+                    if ($ctx.TeamsMeetings -gt 0) { [void]$wlParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsMeetings -Singular 'Teams meeting')") }
                     # BF-048: routing the organizer here was only half the fix -- this list was
                     # built from TeamsMeetings (attended) and never TeamsMeetingsOrganized, so
                     # for a meetings-only user the evidence list rendered EMPTY and the card
                     # asserted activity it could not show.
-                    if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$wlParts.Add("$($ctx.TeamsMeetingsOrganized) Teams meetings organized") }
-                    if ($ctx.SPTotal -gt 0) { [void]$wlParts.Add("$($ctx.SPTotal) SharePoint actions") }
-                    if ($ctx.ODTotal -gt 0) { [void]$wlParts.Add("$($ctx.ODTotal) OneDrive actions") }
+                    if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$wlParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'Teams meeting organized' -Plural 'Teams meetings organized')") }
+                    if ($ctx.SPTotal -gt 0) { [void]$wlParts.Add("$(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'SharePoint action')") }
+                    if ($ctx.ODTotal -gt 0) { [void]$wlParts.Add("$(Get-LoaCountPhrase -Count $ctx.ODTotal -Singular 'OneDrive action')") }
                     $wlDetail = if ($wlParts.Count -gt 0) { " ($($wlParts -join ', '))" } else { "" }
 
                     $rec = [Recommendation]::new()
@@ -454,7 +454,7 @@
                     # printing "EUR 0.00/mo (EUR 0.00/yr)" reads as a measured zero rather than a
                     # missing price. Savings was already 0 on this branch, so no money moves.
                     $tpPotential = if ($tpPriced) { " Potential savings: $([char]0x20AC)$($tpCost.ToString('N2'))/mo ($([char]0x20AC)$($tpAnnual.ToString('N2'))/yr)." } else { $tpNoPriceNote }
-                    $rec.Text = "Has both Teams Premium$tpMo and Microsoft 365 Copilot. Copilot includes Teams Intelligent Recap. This user organized $($ctx.TeamsMeetingsOrganized) meeting(s) -- review whether Premium's advanced webinar branding is needed.$tpPotential"
+                    $rec.Text = "Has both Teams Premium$tpMo and Microsoft 365 Copilot. Copilot includes Teams Intelligent Recap. This user organized $(Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'meeting') -- review whether Premium's advanced webinar branding is needed.$tpPotential"
                     # Savings stay 0: the user IS organizing meetings, so Teams Premium may be
                     # in legitimate use -- claiming the full annual cost would inflate the
                     # savings column for a Review-confidence finding (text says "potential").

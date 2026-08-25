@@ -53,7 +53,7 @@
             if ($mbSizeMB -ge $thresholdMB) {
                 $pctUsed = [math]::Round($mbSizeMB / $quotaMB * 100, 0)
                 $mbDisplay = if ($mbSizeMB -ge 1024) { "$([math]::Round($mbSizeMB / 1024, 1)) GB" } else { "${mbSizeMB} MB" }
-                $emailCtx = if ($ctx.EmailTotal -gt 0) { ", $($ctx.EmailTotal) emails in the report period ($($ctx.EmailIntensity) intensity)" } else { "" }
+                $emailCtx = if ($ctx.EmailTotal -gt 0) { ", $(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails') in the report period ($($ctx.EmailIntensity) intensity)" } else { "" }
                 # RC7 ordinal 59: "Adding Exchange Online Archiving" was wrong for two real
                 # populations this branch covers: (a) an SPB holder, whose suiteIncludes
                 # already bundles EXCHANGE_ARCHIVE (M365SkuData.json) -- they'd be told to buy
@@ -92,10 +92,10 @@
         if ($hasExoPlan2OrHigher -and $null -ne $mbSizeMB -and $mbSizeMB -ge 92160) {
             $pctUsed = [math]::Round($mbSizeMB / 102400 * 100, 0)
             $mbDisplay = if ($mbSizeMB -ge 1024) { "$([math]::Round($mbSizeMB / 1024, 1)) GB" } else { "${mbSizeMB} MB" }
-            $emailCtx2 = if ($ctx.EmailTotal -gt 0) { ", $($ctx.EmailTotal) emails in the report period ($($ctx.EmailIntensity) intensity)" } else { "" }
+            $emailCtx2 = if ($ctx.EmailTotal -gt 0) { ", $(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails') in the report period ($($ctx.EmailIntensity) intensity)" } else { "" }
             $rec = [Recommendation]::new()
             $rec.Tag = 'MAILBOX_STORAGE'; $rec.Category = 'Mailbox Storage Warning'
-            $rec.Text = "Primary mailbox is $mbDisplay (${pctUsed}% of 100 GB limit)$emailCtx2. Auto-expanding archive only covers the archive mailbox -- consider moving older data to the archive."
+            $rec.Text = "Primary mailbox is $mbDisplay (${pctUsed}% of 100 GB limit)$emailCtx2. The auto-expanding archive covers only the archive mailbox -- consider moving older data to the archive."
             $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
             $results.Add($rec)
         }
@@ -125,8 +125,8 @@
             $odGB = [math]::Round($odStorageMB / 1024, 1)
             $pctUsed = [math]::Round($odStorageMB / 1048576 * 100, 0)
             $odCtxParts = [System.Collections.Generic.List[string]]::new()
-            if ($ctx.ODFileCount -gt 0) { [void]$odCtxParts.Add("$($ctx.ODFileCount) files stored") }
-            if ($ctx.ODTotal -gt 0) { [void]$odCtxParts.Add("$($ctx.ODTotal) OneDrive actions in the report period") }
+            if ($ctx.ODFileCount -gt 0) { [void]$odCtxParts.Add("$(Get-LoaCountPhrase -Count $ctx.ODFileCount -Singular 'file') stored") }
+            if ($ctx.ODTotal -gt 0) { [void]$odCtxParts.Add("$(Get-LoaCountPhrase -Count $ctx.ODTotal -Singular 'OneDrive action') in the report period") }
             $odCtx = if ($odCtxParts.Count -gt 0) { ", $($odCtxParts -join ', ')" } else { "" }
 
             # Standalone SPO/OneDrive for Business Plan 1/2 are retired products (end of
@@ -263,22 +263,22 @@
             # contradicts the "below 50" claim standing next to it if they ever diverged. A
             # card whose job is to state measured activity should quote the number it gated on.
             $bf056EmailCount = [int]$ctx.EmailSend + [int]$ctx.EmailReceive
-            if ($bf056EmailCount -gt 0) { [void]$bf056ActParts.Add("$bf056EmailCount emails sent or received") }
+            if ($bf056EmailCount -gt 0) { [void]$bf056ActParts.Add("$(Get-LoaCountPhrase -Count $bf056EmailCount -Singular 'email sent or received' -Plural 'emails sent or received')") }
             # BF-073: reads are now one of the signals the activity conjunct accepts, so the
             # card must be able to name them -- a user admitted on reads alone would otherwise
             # render evidence that never mentions why the card fired. Separate part, not folded
             # into $bf056EmailCount: that figure is the one the Low bar tested (below 50 sent or
             # received), and adding reads to it would contradict the claim standing next to it.
-            if ($bf056MailReads) { [void]$bf056ActParts.Add("$([int]$ctx.EmailRead) messages read") }
-            if ($ctx.TeamsTotal -gt 0) { [void]$bf056ActParts.Add("$($ctx.TeamsTotal) Teams chat, call, and meeting actions") }
-            if ($ctx.ODTotal -gt 0)    { [void]$bf056ActParts.Add("$($ctx.ODTotal) OneDrive actions") }
-            if ($ctx.SPTotal -gt 0)    { [void]$bf056ActParts.Add("$($ctx.SPTotal) SharePoint actions") }
+            if ($bf056MailReads) { [void]$bf056ActParts.Add("$(Get-LoaCountPhrase -Count ([int]$ctx.EmailRead) -Singular 'message' -Plural 'messages') read") }
+            if ($ctx.TeamsTotal -gt 0) { [void]$bf056ActParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsTotal -Singular 'Teams chat, call, or meeting action' -Plural 'Teams chat, call, and meeting actions')") }
+            if ($ctx.ODTotal -gt 0)    { [void]$bf056ActParts.Add("$(Get-LoaCountPhrase -Count $ctx.ODTotal -Singular 'OneDrive action')") }
+            if ($ctx.SPTotal -gt 0)    { [void]$bf056ActParts.Add("$(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'SharePoint action')") }
             if ($bf056ActParts.Count -eq 0) {
                 # Reachable with all four counters at 0: the activity conjunct also accepts an
                 # organized Teams meeting (not a TeamsTotal summand) and the client-platform
                 # flags that feed ctx.HasAnyActivity. Cite whichever of those was recorded so the
                 # card always names its own evidence rather than leaving the reader to guess.
-                if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$bf056ActParts.Add("$($ctx.TeamsMeetingsOrganized) Teams meeting(s) organized") }
+                if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$bf056ActParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'Teams meeting organized' -Plural 'Teams meetings organized')") }
                 if ($ctx.TeamsPlatStr) { [void]$bf056ActParts.Add("Teams client platforms: $($ctx.TeamsPlatStr)") }
                 $bf056AppPlat = [System.Collections.Generic.List[string]]::new()
                 if ($ctx.UsesDesktop) { [void]$bf056AppPlat.Add('desktop') }

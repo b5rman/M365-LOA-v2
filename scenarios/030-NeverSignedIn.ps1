@@ -415,7 +415,7 @@
             # activity signal of any kind. (040-Dormant.ps1's sibling override never had this
             # gap -- it folds $hasHumanTeamsSignal into its own branch-selecting flag before
             # either branch runs.)
-            $wlSummary = " Workload activity (last ${rpd}d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)."
+            $wlSummary = " Workload activity (last ${rpd}d): $(Get-LoaCountPhrase -Count ([int]$ctx.EmailSend) -Singular 'email' -Plural 'emails') sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)."
 
             # Receive-only shape + blockers ($isReceiveOnlyShape, $rcvArchiveBlocked,
             # $rcvOversize) are computed once, above, before the verdict-Automation branch --
@@ -621,7 +621,7 @@
             # sign-in record are non-interactive access (SMTP AUTH, delegated or app-only
             # access) or receive-only mail flow, neither of which requires an interactive
             # sign-in at all.
-            $rec.Text = "No interactive sign-in on record, however activity was detected in the last $rpd days ($activityStr). This may reflect non-interactive access (SMTP AUTH, delegated, or app-only access) or receive-only mail flow -- none of which requires an interactive sign-in.$automationOverrideNote$sharedMbxNote Review account usage.$wlSummary"
+            $rec.Text = "No interactive sign-in on record -- yet activity was detected in the last $rpd days ($activityStr). This may reflect non-interactive access (SMTP AUTH, delegated, or app-only access) or receive-only mail flow -- none of which requires an interactive sign-in.$automationOverrideNote$sharedMbxNote Review account usage.$wlSummary"
             $rec.Savings    = 0
             $rec.Confidence = 'Review'
             # Real-tenant audit finding (2026-07-12): this branch deliberately books
@@ -651,7 +651,7 @@
             $activityLine = if ($identityOnly030) {
                 "Holds only identity-class paid licenses ($idNames030) -- these carry no Exchange, Teams, OneDrive or SharePoint services, so no workload activity is expected."
             } elseif ($hasActivityData) {
-                "Last ${rpd}d - emails: $([int]$ctx.EmailSend) sent, $([int]$ctx.EmailReceive) received, Teams $([int]$ctx.TeamsTotal), OneDrive $([int]$ctx.ODTotal), SharePoint $([int]$ctx.SPTotal)."
+                "Last ${rpd}d -- emails: $([int]$ctx.EmailSend) sent, $([int]$ctx.EmailReceive) received, Teams $([int]$ctx.TeamsTotal), OneDrive $([int]$ctx.ODTotal), SharePoint $([int]$ctx.SPTotal)."
             } else {
                 "No interactive sign-in on record (workload activity reports not loaded -- counts unavailable)."
             }

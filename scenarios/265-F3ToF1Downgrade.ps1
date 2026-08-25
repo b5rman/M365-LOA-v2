@@ -152,15 +152,15 @@
         # branch below and must not double-present as benign "Other activity" context
         # (RC1 ord 87); the hedge sentence names it with the correct framing instead.
         $f3ActivityParts = [System.Collections.Generic.List[string]]::new()
-        if ($ctx.TeamsChatMsg -gt 0) { [void]$f3ActivityParts.Add("$($ctx.TeamsChatMsg) Teams chat messages") }
-        if ($ctx.TeamsMeetings -gt 0) { [void]$f3ActivityParts.Add("$($ctx.TeamsMeetings) Teams meetings") }
+        if ($ctx.TeamsChatMsg -gt 0) { [void]$f3ActivityParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsChatMsg -Singular 'Teams chat message')") }
+        if ($ctx.TeamsMeetings -gt 0) { [void]$f3ActivityParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsMeetings -Singular 'Teams meeting')") }
         # BF-048: TeamsMeetingsOrganized is not one of TeamsTotal's summands and was consulted
         # nowhere here, so for a meetings-only user this list stayed empty and control fell to
         # the elseif below, rendering "No activity detected across any workload in the report
         # period" -- the most absolute of the three false claims this batch removes. Adding the
         # part repairs the assertion AND improves the card, since organizing meetings needs no
         # mailbox and so does not block the F1 question.
-        if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$f3ActivityParts.Add("$($ctx.TeamsMeetingsOrganized) Teams meetings organized") }
+        if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$f3ActivityParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'Teams meeting organized' -Plural 'Teams meetings organized')") }
         $f3ActivityNote = if ($f3ActivityParts.Count -gt 0) {
             " Other activity: $($f3ActivityParts -join ', ')."
         } elseif (-not $ctx.HasAnyActivity -and $ctx.SPTotal -eq 0) {
@@ -185,7 +185,7 @@
         $downgradeImpactNote = " Note: F1's Office web and mobile apps are view-only (not full edit like F3), and Power Apps/Power Automate for Microsoft 365, Forms, and To Do are not included in F1 -- confirm the user does not rely on these before downgrading."
 
         $closingSentence = if ($hasCollabActivity) {
-            "The $($ctx.SPTotal) SharePoint actions in the period suggest the user is working with content -- F1's view-only web apps cannot edit files, so review what that activity is before treating this as a savings candidate. A confirmed downgrade would reduce spend by $([char]0x20AC)$($annualSave.ToString('N2'))/yr."
+            "SharePoint activity in the period ($(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'action')) suggests the user is working with content -- F1's view-only web apps cannot edit files, so review what that activity is before treating this as a savings candidate. A confirmed downgrade would reduce spend by $([char]0x20AC)$($annualSave.ToString('N2'))/yr."
         } else {
             "Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
         }

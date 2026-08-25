@@ -148,6 +148,30 @@
         } else { @() }
         if ($suiteInversionClaimedSkus255 -contains $userE3) { return $null }
 
+        # B3 (PR-A coherence): past the SKU-precise defer above, 085 can STILL be on this
+        # user's assessment -- E5_CONSOLIDATION is deliberately not deferred (this card's own
+        # comment block records why: 085 says the E5 move is not cheaper and KEEPS the E3, so
+        # the downgrade is a live ALTERNATIVE), and a SUITE_INVERSION claim on a co-held second
+        # E3 spelling leaves this seat's card standing. In both states the reader sees a move UP
+        # to an E5 suite beside this move DOWN to E1 with nothing saying they are alternatives
+        # rather than a sum. 085 runs at Priority 85, BEFORE this scenario, so $priorResults is
+        # well-defined here; the reference is one-sided by construction because 085 cannot see
+        # later scenarios and is deliberately left alone.
+        #
+        # PRESENCE-gated only -- reads no amount, moves no figure. Deliberately family-neutral
+        # about the target (085's E5 pick follows the held base's family and Teams variant) and
+        # about whose base license it is (a claim on a co-held second E3 is not this seat's).
+        # BYTE-IDENTICAL to 190-Arbitrage's copy (the twins rule for this scenario pair).
+        # LEADING SPACE OUTSIDE, trailing space INSIDE. A literal period followed
+        # immediately by an interpolation ("downgrading.$e5Xref255 If clear") cannot
+        # split: both the dashboards' bullet splitter and the ratchet's static
+        # tokenizer need (?<=[.!?])\s+ , and there is no whitespace after that
+        # period. Written this way the boundary survives in BOTH gate states, and
+        # the gate-off string stays byte-identical to what this arm rendered before.
+        $e5Xref255 = if ($priorResults.ContainsKey('SUITE_INVERSION') -or $priorResults.ContainsKey('E5_CONSOLIDATION')) {
+            "A separate E5 consolidation option appears in this assessment -- that option and this downgrade are alternative directions for this account's suite licensing, not additive actions. "
+        } else { "" }
+
         # 090-TeamsUnbundling (Priority 90, runs first) may already have proposed a
         # no-Teams swap for the SAME E3 seat (SPE_E3/MICROSOFT365_E3/ENTERPRISEPACK are all
         # in 090's trigger list -- the same three SKUs $e3Suites above matches) -- both
@@ -316,7 +340,12 @@
         $actKnown255 = ($tenant -and $tenant.ContainsKey('AvailableData') -and @($tenant.AvailableData) -contains 'ActivationsData')
         $actCount255 = Get-DesktopActivationCount -Lookups $tenant.Lookups -Upn $ctx.UPN
         $actNote255 = if (-not $actKnown255) { "" }
-                      elseif ($actCount255 -gt 0) { " Note: $actCount255 desktop activation(s) exist for this account; verify they are no longer used before the change." }
+                      elseif ($actCount255 -gt 0) {
+                          $actNoun255 = Get-LoaCountPhrase -Count $actCount255 -Singular 'desktop activation'
+                          $actVerb255 = if ($actCount255 -eq 1) { 'exists' } else { 'exist' }
+                          $actRef255  = if ($actCount255 -eq 1) { 'it is' } else { 'they are' }
+                          " Note: $actNoun255 $actVerb255 for this account; verify $actRef255 no longer used before the change."
+                      }
                       else { " No desktop Office activations are recorded for this account either." }
         # CAPITALISED and its own sentence: both dashboards split prose into bullets on
         # (?<=[.!?])\s+(?=[A-Z0-9]), so a lowercase-initial sentence is glued onto the
@@ -359,7 +388,7 @@
             $hedgeMbxNote255 = if ($hedgeMbxUnknown255) {
                 " The mailbox size could not be measured this run, so the fit against $e1Name's quota is unverified."
             } else { "" }
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo), but the Microsoft 365 Apps usage report was not collected this run, so desktop app usage could not be measured. A move to $e1Name rests on this account using only web and mobile apps -- verify desktop app usage before considering it. If desktop apps are confirmed unused$hedgeCondClause255, the change would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr (before any compliance add-on netting).$hedgeExoNote255$hedgeMbxNote255$hedgeCpcNote255"
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo), but the Microsoft 365 Apps usage report was not collected this run, so desktop app usage could not be measured. A move to $e1Name rests on this account using only web and mobile apps -- verify desktop app usage before considering it. ${e5Xref255}If desktop apps are confirmed unused$hedgeCondClause255, the change would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr (before any compliance add-on netting).$hedgeExoNote255$hedgeMbxNote255$hedgeCpcNote255"
             $rec.Savings = 0
             $rec.Confidence = 'Review'
             $rec.Tier = 2
@@ -444,7 +473,7 @@
             # fact and the consequence are separate facts and now read as separate bullets.
             # The hedged $cpcSupplyVerb and the conditional $cpcPrereqList are untouched --
             # both carry the RC2 fail-closed contract this card's comments above record.
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop). This account also holds $cpcProductName255, and $e3Name $cpcSupplyVerb its $cpcPrereqList. $e1Name does not include them, so acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately. If the Cloud PC dependency is ruled out, the downgrade would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr (before any compliance add-on netting).$actNote255"
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop). This account also holds $cpcProductName255, and $e3Name $cpcSupplyVerb its $cpcPrereqList. $e1Name does not include them, so acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately. ${e5Xref255}If the Cloud PC dependency is ruled out, the downgrade would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2'))/yr (before any compliance add-on netting).$actNote255"
             $rec.Savings = 0
             $rec.Confidence = 'Review'
             $rec.Tier = 2
@@ -544,10 +573,10 @@
         $survivorNote255 = ""
         $survivorNoteApplied255 = $false
         if ($inCaScope -and $srcBundlesEntraP1 -and $survivesCa255) {
-            $survivorNote255 += " Another licence on this account already provides Microsoft Entra ID P1, so the Conditional Access dependency adds no replacement cost to this downgrade."
+            $survivorNote255 += " Another license on this account already provides Microsoft Entra ID P1, so the Conditional Access dependency adds no replacement cost to this downgrade."
         }
         if ($inMdoScope -and $srcBundlesMdo -and $survivesMdo255) {
-            $survivorNote255 += " Another licence on this account already provides Defender for Office 365 (MDO P1), so that protection is not lost by this downgrade."
+            $survivorNote255 += " Another license on this account already provides Defender for Office 365 (MDO P1), so that protection is not lost by this downgrade."
         }
 
         [decimal]$compAddon = 0; $complianceNote = ""
@@ -705,9 +734,9 @@
 
         # Activity volume context
         $e1ActParts = [System.Collections.Generic.List[string]]::new()
-        if ($ctx.EmailTotal -gt 0) { [void]$e1ActParts.Add("$($ctx.EmailTotal) emails") }
-        if ($ctx.TeamsTotal -gt 0) { [void]$e1ActParts.Add("$($ctx.TeamsTotal) Teams actions") }
-        if ($ctx.SPTotal -gt 0) { [void]$e1ActParts.Add("$($ctx.SPTotal) SharePoint actions") }
+        if ($ctx.EmailTotal -gt 0) { [void]$e1ActParts.Add("$(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails')") }
+        if ($ctx.TeamsTotal -gt 0) { [void]$e1ActParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsTotal -Singular 'Teams action')") }
+        if ($ctx.SPTotal -gt 0) { [void]$e1ActParts.Add("$(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'SharePoint action')") }
         $e1ActNote = if ($e1ActParts.Count -gt 0) { " Activity: $($e1ActParts -join ', ')." } else { "" }
 
         # RC2 (finding #43 twin, this file's instance of the same EXO-not-connected blind
@@ -794,7 +823,7 @@
             #     the bullet list: "Desktop app access and Plan 2 features may" is a near-miss
             #     against the renderers' closed isAdvisory set ("Desktop app access may"),
             #     pinned as such in tests/HeatmapHtml.Tests.ps1.
-            $rec.Text = "$lead$e1ActNote $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost.$complianceNote$copilotNote255$actNote255 Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))."
+            $rec.Text = "$lead$e1ActNote $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost.$complianceNote$copilotNote255$actNote255 ${e5Xref255}Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))."
             $bookedPath255 = $true
             $rec.Savings = $netAnnualSave
         } elseif ($exoDataVerified255 -or $holdAnswered255) {
@@ -810,10 +839,10 @@
             # EXO-unverified branch below -- $mailboxSizeUnknown is ALSO true whenever EXO
             # itself is unverified (a null size with no verified data at all), and that
             # broader, genuinely-unmeasured case must keep the original wording.
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$e1ActNote If mailbox size is confirmed under 50 GB, $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost, freeing approximately $([char]0x20AC)$($netAnnualSave.ToString('N2'))/yr.$complianceNote"
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$e1ActNote ${e5Xref255}If mailbox size is confirmed under 50 GB, $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost, freeing approximately $([char]0x20AC)$($netAnnualSave.ToString('N2'))/yr.$complianceNote"
             $rec.Savings = 0
         } else {
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$e1ActNote Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading. If clear, $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost, freeing approximately $([char]0x20AC)$($netAnnualSave.ToString('N2'))/yr.$complianceNote"
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2'))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$e1ActNote Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading. ${e5Xref255}If clear, $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost, freeing approximately $([char]0x20AC)$($netAnnualSave.ToString('N2'))/yr.$complianceNote"
             $rec.Savings = 0
         }
         # FU-12: the twin of 190-Arbitrage's identical addition, byte-identical wording. This

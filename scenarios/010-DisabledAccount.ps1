@@ -274,7 +274,7 @@
             # 020:196 sentence keeps the three-copy drift pin honest.
             $earlyMdoChecked010 = if ($tenant -and $tenant.ContainsKey('MdoCoverageChecked')) { [bool]$tenant.MdoCoverageChecked } else { $true }
             $earlyMdoWarning010 = if (-not $earlyMdoChecked010) {
-                " Note: MDO policy scope was not evaluated - verify this mailbox is not covered by Defender policies before removing license."
+                " Note: MDO policy scope was not evaluated -- verify this mailbox is not covered by Defender policies before removing license."
             } else { "" }
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_ACCOUNT_REVIEW'
@@ -457,7 +457,7 @@
             # dashboards eject from the bullet list, stays last.
             $dsmMdoChecked010 = if ($tenant -and $tenant.ContainsKey('MdoCoverageChecked')) { [bool]$tenant.MdoCoverageChecked } else { $true }
             $dsmMdoWarning010 = if (-not $dsmMdoChecked010) {
-                " Note: MDO policy scope was not evaluated - verify this mailbox is not covered by Defender policies before removing license."
+                " Note: MDO policy scope was not evaluated -- verify this mailbox is not covered by Defender policies before removing license."
             } else { "" }
             $rec = [Recommendation]::new()
             $rec.Tag        = 'DISABLED_SHARED_MAILBOX'
@@ -515,7 +515,7 @@
             # recipient sweep) fails closed and keeps the question open.
             $daMdoChecked010 = if ($tenant -and $tenant.ContainsKey('MdoCoverageChecked')) { [bool]$tenant.MdoCoverageChecked } else { $true }
             $daMdoWarning010 = if ((-not $daMdoChecked010) -and -not $noCloudMailbox) {
-                " Note: MDO policy scope was not evaluated - verify this mailbox is not covered by Defender policies before removing license."
+                " Note: MDO policy scope was not evaluated -- verify this mailbox is not covered by Defender policies before removing license."
             } else { "" }
 
             # Batch 3 Item 2: account-specific anchors so 76 byte-identical cards become
@@ -523,15 +523,15 @@
             # (including the ActiveUserDetail hedge). RC2: sign-in claims gate on
             # SignInDataLoaded; mailbox size renders only when a size is known.
             $daSignInNote = if ($ctx.SignInDataLoaded) {
-                if ($ctx.LastSignIn) { " Last interactive sign-in: $($ctx.LastSignIn) ($($ctx.DaysSinceSignIn) days ago)." }
+                if ($ctx.LastSignIn) { " Last interactive sign-in: $($ctx.LastSignIn) ($(Get-LoaCountPhrase -Count $ctx.DaysSinceSignIn -Singular 'day') ago)." }
                 else { " No interactive sign-in on record for this account." }
             } else { "" }
             $daWorkloadNote = if ($ctx.MissingDataSources -contains 'ActiveUserDetail') {
                 " Workload activity history could not be verified for this account (ActiveUserDetail data unavailable)."
             } elseif ($ctx.LastWorkloadActivity) {
-                " Most recently recorded M365 workload activity ($($ctx.LastWorkloadActivitySource)): $($ctx.LastWorkloadActivity), $($ctx.DaysSinceLastWorkloadActivity) days ago."
+                " Most recently recorded M365 workload activity ($($ctx.LastWorkloadActivitySource)): $($ctx.LastWorkloadActivity), $(Get-LoaCountPhrase -Count $ctx.DaysSinceLastWorkloadActivity -Singular 'day') ago."
             } else {
-                " No M365 workload activity (Exchange, Teams, OneDrive, or SharePoint) has ever been recorded for this account."
+                " The usage reports record no last-activity date for any workload (Exchange, Teams, OneDrive, or SharePoint) on this account."
             }
             $daMailboxNote = if ($null -ne $ctx.MailboxSizeMB) {
                 $daMbDisplay = if ([decimal]$ctx.MailboxSizeMB -ge 1024) { "$([math]::Round([decimal]$ctx.MailboxSizeMB / 1024, 1)) GB" } else { "$([int]$ctx.MailboxSizeMB) MB" }

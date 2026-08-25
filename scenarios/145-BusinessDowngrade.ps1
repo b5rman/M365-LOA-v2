@@ -187,9 +187,9 @@
 
             # Activity volume context
             $bdActParts = [System.Collections.Generic.List[string]]::new()
-            if ($ctx.EmailTotal -gt 0) { [void]$bdActParts.Add("$($ctx.EmailTotal) emails") }
-            if ($ctx.TeamsTotal -gt 0) { [void]$bdActParts.Add("$($ctx.TeamsTotal) Teams actions") }
-            if ($ctx.ODTotal -gt 0) { [void]$bdActParts.Add("$($ctx.ODTotal) OneDrive actions") }
+            if ($ctx.EmailTotal -gt 0) { [void]$bdActParts.Add("$(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails')") }
+            if ($ctx.TeamsTotal -gt 0) { [void]$bdActParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsTotal -Singular 'Teams action')") }
+            if ($ctx.ODTotal -gt 0) { [void]$bdActParts.Add("$(Get-LoaCountPhrase -Count $ctx.ODTotal -Singular 'OneDrive action')") }
             $bdActNote = if ($bdActParts.Count -gt 0) { " Activity: $($bdActParts -join ', ')." } else { "" }
 
             # Task C8 (2026-07-25) / fix wave 1 (2026-07-25): a co-held Microsoft 365

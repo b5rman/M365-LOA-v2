@@ -37,7 +37,7 @@
         # already holds, so they carry no seat-cap risk and are left ungated) (seat-cap
         # protection sweep, 2026-07-12).
         $combinedArbitrageSeats = Get-CombinedArbitrageSeats -Tenant $tenant
-        $crossFamilyNote = "Note: Business and Enterprise licenses can coexist but require coordination - 300-seat Business cap, separate app deployment channels, and endpoint configuration alignment apply. Consult your Microsoft partner."
+        $crossFamilyNote = "Note: Business and Enterprise licenses can coexist but require coordination -- 300-seat Business cap, separate app deployment channels, and endpoint configuration alignment apply. Consult your Microsoft partner."
 
         # -- Frankenstein Frontline - F-series base + expensive add-ons exceeding suite cost --
         # BF-150 -- held-OR-canonical (the PR #146/#153 alias rule). The three raw literals

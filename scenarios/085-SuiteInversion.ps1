@@ -213,9 +213,9 @@
             " Additionally, the co-held $($supersededCoHeld -join ' and ') $supIsVerb fully contained in $e5Name -- consolidating would supersede $supRef as well (noted for completeness; no savings figure is claimed for $supRef here)."
         } else { "" }
         $consolidationPhrase = if ($uncoveredSurvivors.Count -gt 0) {
-            "consolidating the base and the absorbed add-ons into one $e5Name licence"
+            "consolidating the base and the absorbed add-ons into one $e5Name license"
         } else {
-            "consolidating to a single $e5Name licence"
+            "consolidating to a single $e5Name license"
         }
 
         # Price-guard (repo convention 106/232/026): when the held base or its family E5 target is
@@ -237,7 +237,7 @@
                 $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus paid add-on(s) that a same-family $e5Name would absorb ($absorbedOnlyFriendly). The current suite or its $e5Name target is not in the price catalogue, so the delta could not be quantified -- review whether consolidating to $e5Name is worthwhile once current pricing is confirmed.$uncoveredNote$supersededNote"
             } else {
                 $allAddonFriendly = ($paidAddons | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
-                $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus $($paidAddons.Count) paid add-on(s) ($allAddonFriendly). The current suite or its $e5Name target is not in the price catalogue, so whether a same-family consolidation is worthwhile could not be assessed -- review once current pricing is confirmed.$uncoveredNote$supersededNote"
+                $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus $(Get-LoaCountPhrase -Count $paidAddons.Count -Singular 'paid add-on') ($allAddonFriendly). The current suite or its $e5Name target is not in the price catalogue, so whether a same-family consolidation is worthwhile could not be assessed -- review once current pricing is confirmed.$uncoveredNote$supersededNote"
             }
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             return $rec
@@ -261,7 +261,7 @@
         if ($delta -gt 0) {
             $rec.Tag = 'SUITE_INVERSION'
             $annualSave = [math]::Round($delta * 12, 2)
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus $($absorbedAddons.Count) add-on(s) ($addonFriendly) that $e5Name already bundles, totalling $([char]0x20AC)$($currentCombined.ToString('N2'))/mo. $e5Name is $([char]0x20AC)$($e5Cost.ToString('N2'))/mo -- consider $consolidationPhrase.$uncoveredNote$supersededNote"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus $(Get-LoaCountPhrase -Count $absorbedAddons.Count -Singular 'add-on') ($addonFriendly) that $e5Name already bundles, totalling $([char]0x20AC)$($currentCombined.ToString('N2'))/mo. $e5Name is $([char]0x20AC)$($e5Cost.ToString('N2'))/mo -- consider $consolidationPhrase.$uncoveredNote$supersededNote"
             $rec.Savings = $annualSave
             # Single-claimant metadata (2026-07-20 deep review Slice 1 CRITICAL fix): name
             # the absorbed add-ons this savings-bearing rec claimed so a later scenario
@@ -289,7 +289,7 @@
             $rec.Metadata = @{ FlaggedSkus = [string[]](@($absorbedAddons) + @($hasE3)) }
         } else {
             $rec.Tag = 'E5_CONSOLIDATION'
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus $($absorbedAddons.Count) add-on(s) ($addonFriendly) that $e5Name already bundles, at $([char]0x20AC)$($currentCombined.ToString('N2'))/mo. $e5Name is $([char]0x20AC)$($e5Cost.ToString('N2'))/mo -- not cheaper, but review whether $consolidationPhrase would simplify management.$uncoveredNote$supersededNote"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus $(Get-LoaCountPhrase -Count $absorbedAddons.Count -Singular 'add-on') ($addonFriendly) that $e5Name already bundles -- totalling $([char]0x20AC)$($currentCombined.ToString('N2'))/mo. $e5Name is $([char]0x20AC)$($e5Cost.ToString('N2'))/mo -- not cheaper, but review whether $consolidationPhrase would simplify management.$uncoveredNote$supersededNote"
             $rec.Savings = 0
         }
         $rec.Confidence = 'High'; $rec.Tier = 2

@@ -41,9 +41,9 @@
 
         # Activity context: show what the user IS doing to contextualize the shelfware finding
         $swActParts = [System.Collections.Generic.List[string]]::new()
-        if ($ctx.EmailTotal -gt 0) { [void]$swActParts.Add("$($ctx.EmailTotal) emails") }
-        if ($ctx.TeamsTotal -gt 0) { [void]$swActParts.Add("$($ctx.TeamsTotal) Teams actions") }
-        if ($ctx.SPTotal -gt 0) { [void]$swActParts.Add("$($ctx.SPTotal) SharePoint actions") }
+        if ($ctx.EmailTotal -gt 0) { [void]$swActParts.Add("$(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails')") }
+        if ($ctx.TeamsTotal -gt 0) { [void]$swActParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsTotal -Singular 'Teams action')") }
+        if ($ctx.SPTotal -gt 0) { [void]$swActParts.Add("$(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'SharePoint action')") }
         $swActNote = if ($swActParts.Count -gt 0) { " User is active elsewhere: $($swActParts -join ', ')." } else { "" }
 
         $shelfwareProductMap = @{
@@ -86,7 +86,7 @@
                 if ($ctx.TeamsMeetingsOrganized -lt 3) {
                     $shelfCost = [math]::Round((Get-SkuMonthlyPrice $sku) * 12, 2)
                     if ($shelfCost -le 0) { continue }
-                    $mtgNote = if ($ctx.TeamsMeetingsOrganized -eq 0) { "organized 0 meetings" } else { "organized only $($ctx.TeamsMeetingsOrganized) meeting(s)" }
+                    $mtgNote = if ($ctx.TeamsMeetingsOrganized -eq 0) { "organized 0 meetings" } else { "organized only $(Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'meeting')" }
                     $hasAttendeeActivity = ($ctx.TeamsTotal -gt 0)
                     $rec = [Recommendation]::new()
                     $rec.Tier = 2

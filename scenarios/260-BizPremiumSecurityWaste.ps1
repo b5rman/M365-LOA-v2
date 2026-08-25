@@ -289,10 +289,10 @@
         # Capitalised: both dashboards split prose into bullets on (?<=[.!?])\s+(?=[A-Z0-9]).
         $survivorNote260 = ""
         if ($inCaScope -and $srcBundlesCa260 -and $survivesCa260) {
-            $survivorNote260 += " Another licence on this account already provides Microsoft Entra ID P1, so the Conditional Access dependency adds no replacement cost to this downgrade."
+            $survivorNote260 += " Another license on this account already provides Microsoft Entra ID P1, so the Conditional Access dependency adds no replacement cost to this downgrade."
         }
         if (($inMdoScope -or -not $mdoChecked260) -and $srcBundlesMdo260 -and $survivesMdo260) {
-            $survivorNote260 += " Another licence on this account already provides Defender for Office 365 (MDO P1), so that protection is not lost by this downgrade."
+            $survivorNote260 += " Another license on this account already provides Defender for Office 365 (MDO P1), so that protection is not lost by this downgrade."
         }
 
         # Batch 2 (co-held disclosure): the Defender/Purview Suite *for Business* add-ons
