@@ -160,6 +160,48 @@
         if (-not $naSubjectBundlesTeams -or $naTeamsRetained) { $naBizBasicSkus += @('Microsoft_365_Business_Basic_(no Teams)', 'Microsoft_365_Business_Basic_EEA_(no_Teams)') }
         $naHeldBasic = @($ctx.SkuList | Where-Object { $_ -in $naBizBasicSkus }) | Select-Object -First 1
 
+        # A3 (PR-B): the bridge below -- "these are alternative resolutions of the same
+        # overlap, not additive actions" -- fired only for a co-held Business BASIC, while this
+        # card's own closing names TWO right-size candidates: Office 365 E1 and Business Basic.
+        # A co-held E1 that 070-DuplicateDetection already claims as redundant is the same
+        # overlap and needs the same bridge, or the reader is told to remove the desktop-bearing
+        # seat here AND the E1 seat there, as if the two were additive.
+        #
+        # Held-OR-canonical (the PR #153 rule) so the test can only ever WIDEN, with the HELD
+        # spelling kept for display. SKU-precise: only a seat a savings-bearing 070 rec actually
+        # claims qualifies -- the same Test-SkuClaimedByPrior call the Basic arm makes.
+        # Deliberately NOT Teams-gated the way $naBizBasicSkus above is: that gate exists
+        # because naming a no-Teams TARGET would quietly reduce the user's Teams position,
+        # whereas this bridge only discloses a seat the user ALREADY holds.
+        #
+        # Evaluated only when NO Basic is co-held, so with one the two arms below stay
+        # byte-identical to what they have always rendered.
+        #
+        # The list is exactly the two CANONICAL bases this card's own closing names (see
+        # $naE1Label / $naBasicLabel further down). Every EEA / no-Teams / SMB spelling of
+        # either reaches them through PlanCapabilityAliases, which is what makes the
+        # held-OR-canonical form below load-bearing rather than belt-and-braces -- a literal
+        # list of all eight spellings would leave the alias leg unfalsifiable.
+        $naOverlapCandidateSkus = @('O365_BUSINESS_ESSENTIALS', 'STANDARDPACK')
+        $naClaimedOverlapSku = if ($naHeldBasic) { $null } else {
+            @($ctx.SkuList | Where-Object {
+                (($_ -in $naOverlapCandidateSkus) -or ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $naOverlapCandidateSkus)) -and
+                (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $_)
+            })[0]
+        }
+        # Which seat the bridge speaks about: the co-held Basic when 070 claimed it (today's
+        # behaviour), otherwise the widened candidate.
+        $naBridgeSku = if ($naHeldBasic -and (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $naHeldBasic)) {
+            $naHeldBasic
+        } else { $naClaimedOverlapSku }
+        # The bridge's seat noun. 'Basic' on the Basic path keeps every existing string
+        # byte-identical; a widened seat is named by its catalogue name, because there is no
+        # "E1 seat" shorthand a reader would recognise the way "Basic seat" reads.
+        $naBridgeSeatNoun = if ($naClaimedOverlapSku) { Resolve-SkuFriendlyName $naClaimedOverlapSku } else { 'Basic' }
+        # "A Microsoft 365 Business Basic seat" but "An Office 365 E1 seat" -- the widened
+        # names start with a vowel, so the article cannot stay a literal 'A'.
+        $naBridgeArticle = if ("$(if ($naBridgeSku) { Resolve-SkuFriendlyName $naBridgeSku })" -match '^[AEIOU]') { 'An' } else { 'A' }
+
         # cubic r4 P2 (conf 10): freed-cost disclosure for the co-held-Basic branches below --
         # summed monthly price of the matched Apps-bearing SKUs, priced-only (price-guard
         # convention: omit the sentence rather than render a zero/garbage figure). Mirrors
@@ -174,26 +216,26 @@
         # claim the grace window exists to prevent -- so when the age is unmeasured the figure is
         # withheld rather than hedged in place.
         $naFreedCostNote = if ($naAppsMonthly -gt 0 -and -not $naAgeUnknown) {
-            " Removing the desktop-bearing seat$(if ($naMatchedAppsSkus.Count -gt 1) { 's' }) would free $([char]0x20AC)$([math]::Round($naAppsAnnual, 2).ToString('N2'))/yr, and no new Basic purchase is needed since one is already assigned."
+            " Removing the desktop-bearing seat$(if ($naMatchedAppsSkus.Count -gt 1) { 's' }) would free $([char]0x20AC)$([math]::Round($naAppsAnnual, 2).ToString('N2'))/yr, and no new $naBridgeSeatNoun purchase is needed since one is already assigned."
         } else { "" }
 
-        $naCoHeldNote = if ($naHeldBasic) {
-            if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $naHeldBasic) {
-                # cubic r4 P1 (conf 10): applying both cards as written would have removed
-                # BOTH licenses (this card directed removing the desktop-bearing seat while
-                # the duplicate-license card separately claims the Basic seat) -- reworded to
-                # present the two findings as alternative resolutions of the same overlap,
-                # not additive actions.
-                # PR S6 (assessment-text plan, Task 7): this was ONE 51-word rendered sentence
-                # -- the live worst on the 20260824 run. Cut at the fact boundary into an
-                # OBSERVATION (there is an overlap, and the two cards are alternatives -- 33
-                # rendered words) and an ACTION. No fact is dropped, and the action now leads
-                # with the renderers' closed isAdvisory form ("Review "), so it floats to the
-                # end of the bullet list where this card's advice belongs.
-                " A $(Resolve-SkuFriendlyName $naHeldBasic) seat is already assigned to this user and is separately flagged as redundant by the duplicate-license assessment -- these are alternative resolutions of the same overlap, not additive actions. Review that finding's covering license first, as it may indicate the Basic seat is the one to remove. If the existing Basic seat is retained, right-sizing here means removing this desktop-bearing seat rather than acquiring another Basic seat.$naFreedCostNote"
-            } else {
-                " A $(Resolve-SkuFriendlyName $naHeldBasic) seat is already assigned to this user -- right-sizing here means removing this desktop-bearing seat rather than acquiring a new Basic seat.$naFreedCostNote"
-            }
+        # cubic r4 P1 (conf 10): applying both cards as written would have removed BOTH
+        # licenses (this card directed removing the desktop-bearing seat while the
+        # duplicate-license card separately claims the Basic seat) -- reworded to present the
+        # two findings as alternative resolutions of the same overlap, not additive actions.
+        # PR S6 (assessment-text plan, Task 7): this was ONE 51-word rendered sentence -- the
+        # live worst on the 20260824 run. Cut at the fact boundary into an OBSERVATION (there
+        # is an overlap, and the two cards are alternatives -- 33 rendered words) and an
+        # ACTION. No fact is dropped, and the action now leads with the renderers' closed
+        # isAdvisory form ("Review "), so it floats to the end of the bullet list where this
+        # card's advice belongs.
+        # A3 (PR-B): the bridge arm is now reached by $naBridgeSku, which is the co-held Basic
+        # when 070 claimed it and any other claimed right-size candidate otherwise -- the
+        # wording is unchanged, only the seat it names is widened.
+        $naCoHeldNote = if ($naBridgeSku) {
+            " $naBridgeArticle $(Resolve-SkuFriendlyName $naBridgeSku) seat is already assigned to this user and is separately flagged as redundant by the duplicate-license assessment -- these are alternative resolutions of the same overlap, not additive actions. Review that finding's covering license first, as it may indicate the $naBridgeSeatNoun seat is the one to remove. If the existing $naBridgeSeatNoun seat is retained, right-sizing here means removing this desktop-bearing seat rather than acquiring another $naBridgeSeatNoun seat.$naFreedCostNote"
+        } elseif ($naHeldBasic) {
+            " A $(Resolve-SkuFriendlyName $naHeldBasic) seat is already assigned to this user -- right-sizing here means removing this desktop-bearing seat rather than acquiring a new Basic seat.$naFreedCostNote"
         } else { "" }
 
         # Item 6 (PR C 2026-07-24): when another scenario already named and priced a

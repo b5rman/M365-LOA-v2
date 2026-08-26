@@ -38,10 +38,35 @@
         #   - 60+ days: normal Never Signed In assessment below
         # Only applies when the creation date is actually known -- an unknown date keeps
         # the existing ambiguous-wording treatment.
+        #
+        # A2 (PR-B): the watch is a NARRATIVE -- "provisioned, not touched yet, give it time"
+        # -- and measured workload activity falsifies it outright. On the 20260825 reference
+        # run 1 of 3 watch rows carried 173 sent / 2,932 received / 3,617 read and was still
+        # told "This is likely onboarding lag rather than license waste". So the watch is now
+        # emitted only for a genuinely untouched account; an in-band account WITH activity
+        # falls through to the "activity detected despite no sign-in" branch, which describes
+        # what was actually observed.
+        #
+        # The six counters below are exactly the numeric terms that branch's own gate reads
+        # first (see the elseif further down), so a non-zero here STRUCTURALLY guarantees that
+        # gate is satisfied: such an account can never reach the flat "genuinely never signed
+        # in" else, which books the full annual cost. What it CAN otherwise reach are the two
+        # Tier-1 AUTOMATION_ACCOUNT branches and the two SHARED_MBX_CANDIDATE exits, and the
+        # band suppressed all four today -- deliberately, per this same comment's "applying to
+        # every branch incl. the AUTOMATION_ACCOUNT pattern". $onboardingBand030 keeps that
+        # suppression exactly, so the ONLY change for an in-band account is watch -> activity
+        # rec: same Tier 2, same Savings 0, same Review, and the rec still carries the
+        # NEVER_SIGNED_IN tag (ScenarioEngine stamps the scenario Tag on an unset rec), so the
+        # ~30 downstream guards keying on NEVER_SIGNED_IN / ONBOARDING_WATCH keep deferring.
+        $onboardingBand030 = $false
         if ("$($ctx.DaysSinceAccountCreated)" -match '^\d+$') {
             $createdDays = [int]$ctx.DaysSinceAccountCreated
             if ($createdDays -lt 30) { return $null }
-            if ($createdDays -lt 60) {
+            if ($createdDays -lt 60 -and ($ctx.EmailSend -gt 0 -or $ctx.EmailReceive -gt 0 -or [int]$ctx.EmailRead -gt 0 -or
+                                          $ctx.TeamsTotal -gt 0 -or $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0)) {
+                $onboardingBand030 = $true
+            }
+            elseif ($createdDays -lt 60) {
                 $watch = [Recommendation]::new()
                 $watch.Tag        = 'ONBOARDING_WATCH'
                 $watch.Category   = 'Onboarding Watch'
@@ -250,7 +275,11 @@
         # is that the verdict outranks the shared-mailbox conversion route because converting
         # a mailbox automation still authenticates against would break the automation.
         # 040-Dormant's twin gate DOES read them, because its population is not that one.
-        if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal -and -not $hasTeamsClientUse030) {
+        # A2 (PR-B): $onboardingBand030 -- an in-band account never reached this branch before
+        # (the band returned its watch first) and must not start reaching it now: this arm
+        # books the full annual cost at Tier 1, and the grace band's own rationale explicitly
+        # covers it ("a weeks-old service account may still be mid-deployment").
+        if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal -and -not $hasTeamsClientUse030 -and -not $onboardingBand030) {
             # RC-F7 (cubic r1): mirror the file's existing $patternSignal idiom below -- a
             # role match (Directory Synchronization Accounts) is not a "naming pattern", so
             # the corroboration sentence must not claim one when the role is what matched.
@@ -299,7 +328,9 @@
             return $results.ToArray()
         }
 
-        if ($isServiceAccountByPattern -and $ctx.NiSignatureVerdict -ne 'UserDevice') {
+        # A2 (PR-B): same reason as the verdict branch above -- Tier 1, full annual cost, and
+        # the band suppressed it today. See $onboardingBand030's own comment at the top.
+        if ($isServiceAccountByPattern -and $ctx.NiSignatureVerdict -ne 'UserDevice' -and -not $onboardingBand030) {
             $patternSignal = if ($ctx.AdminRoles -match 'Directory Synchronization Accounts') { "Directory Synchronization Accounts role" } else { "service account UPN pattern" }
             # Hold-safety disclosure (adversarial review item 3, 2026-07-19): mirrors the
             # verdict branch above -- migrated onto the shared Get-HoldDisclosure helper
@@ -423,8 +454,16 @@
             $mdoP1Cost   = [decimal](Get-SkuMonthlyPrice 'ATP_ENTERPRISE')
             $mdoP1Annual = [math]::Round($mdoP1Cost * 12, 2)
 
+            # A2 (PR-B): $onboardingBand030 keeps an in-band account out of BOTH
+            # SHARED_MBX_CANDIDATE exits. This one books 0, but it returns a rec tagged
+            # SHARED_MBX_CANDIDATE and nothing else, dropping NEVER_SIGNED_IN from
+            # priorResults -- which would stop the ~30 downstream deference guards firing and
+            # let a Tier-1 money card surface on a 30-59-day-old account. The sibling exit
+            # below books real money outright. Both stay suppressed exactly as the band
+            # suppressed them today; the generic activity rec at the foot of this branch still
+            # names the conversion option in prose whenever the shape is clean.
             if ($isReceiveOnlyShape -and [int]$ctx.EmailReceive -gt 100 -and [decimal]$ctx.MailboxSizeMB -gt 100 -and
-                ($rcvArchiveBlocked -or $rcvOversize)) {
+                ($rcvArchiveBlocked -or $rcvOversize) -and -not $onboardingBand030) {
                 # Blocked variant (twin of 040's): the conversion opportunity exists but the
                 # free path does not -- name the blocker, keep money in prose (RC1).
                 # cubic P2 x2 (2026-07-16, twins of 040's fix): the retained license is
@@ -525,7 +564,8 @@
                 return $results.ToArray()
             }
 
-            if ($isReceiveOnlyShape -and [int]$ctx.EmailReceive -gt 100 -and [decimal]$ctx.MailboxSizeMB -gt 100) {
+            # A2 (PR-B): the money-bearing twin of the blocked exit above -- see its comment.
+            if ($isReceiveOnlyShape -and [int]$ctx.EmailReceive -gt 100 -and [decimal]$ctx.MailboxSizeMB -gt 100 -and -not $onboardingBand030) {
                 # Full conversion thresholds met (mirrors 040-Dormant's SHARED_MBX_CANDIDATE
                 # gates: meaningful inbound flow + retained content) -- emit the specific
                 # conversion rec INSTEAD of the generic activity rec, exactly as 040's
@@ -724,6 +764,34 @@
             $rec.Confidence = if ($hold030.Demote) { 'Review' } else { $_signInConfidence }
             $rec.Tier       = 1
             $results.Add($rec)
+        }
+
+        # A2 (PR-B), the second half of the in-band change -- and it is LOAD-BEARING, not
+        # tidying. MEASURED (whole-scenario-set sweep over 13 licence stacks at 45d vs 90d):
+        # dropping the ONBOARDING_WATCH tag for this population newly books EUR 104-352 of
+        # 095-Shelfware INACTIVE_ADDON and EUR 32-60 of 081-BusinessToFrontline
+        # FRONTLINE_DOWNGRADE on 30-59-day-old accounts. The grace band's contract with its
+        # ~34 downstream deference guards rides on THIS TAG ALONE: six of them
+        # (081/085/095/100/130/150) key on nothing else, and every other guard's
+        # NEVER_SIGNED_IN half is either the same blanket ContainsKey or the SAVINGS-AWARE
+        # Test-FullCostRemovalClaimed -- which a Savings-0 activity rec does not satisfy.
+        #
+        # The account is still 30-59 days old, so the band genuinely still applies to every
+        # OTHER scenario. What was wrong was only the NARRATIVE this card told about it. So
+        # the rec keeps the activity branch's text -- that is the whole of A2 -- and every
+        # other field is re-stamped to exactly what the watch emits today: same Tag, Category
+        # and Priority, with Tier 2 / Savings 0 / Review already matching. Nothing downstream,
+        # in either dashboard or in the remediation engine, can tell the difference.
+        #
+        # Safe by construction: the four $onboardingBand030 guards above leave the generic
+        # activity rec as the ONLY reachable emission for an in-band account, and that rec is
+        # Savings 0 / Tier 2 / Review. The single-rec shape is pinned by test.
+        if ($onboardingBand030) {
+            foreach ($_bandRec in $results) {
+                $_bandRec.Tag      = 'ONBOARDING_WATCH'
+                $_bandRec.Category = 'Onboarding Watch'
+                $_bandRec.Priority = 9999
+            }
         }
 
         return $results.ToArray()

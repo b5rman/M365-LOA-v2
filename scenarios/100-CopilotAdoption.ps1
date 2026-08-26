@@ -450,14 +450,25 @@
                 } else {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'AI_OVERLAP_REVIEW'; $rec.Category = 'Copilot Adoption'
-                    # BF-050: the "Potential savings" clause is dropped entirely when unpriced --
-                    # printing "EUR 0.00/mo (EUR 0.00/yr)" reads as a measured zero rather than a
+                    # BF-050: the figure clause is dropped entirely when unpriced -- printing
+                    # "EUR 0.00/mo (EUR 0.00/yr)" reads as a measured zero rather than a
                     # missing price. Savings was already 0 on this branch, so no money moves.
-                    $tpPotential = if ($tpPriced) { " Potential savings: $([char]0x20AC)$($tpCost.ToString('N2'))/mo ($([char]0x20AC)$($tpAnnual.ToString('N2'))/yr)." } else { $tpNoPriceNote }
+                    # The unpriced arm ($tpNoPriceNote) is untouched by the rewording below:
+                    # it already quotes no figure at all.
+                    #
+                    # PR-B (B1): this card books NOTHING by design (see the Savings comment
+                    # below) yet it rendered its figure under "Potential savings:" -- the
+                    # BOOKING voice this repo reserves for a booked amount, and since v0.9.159
+                    # a TRAILING one of those labels is lifted into a euro BADGE, so a EUR 0
+                    # finding advertised money its own Savings column does not carry. Moved to
+                    # the standing zero-fork conditional voice (195/210/232's "would otherwise
+                    # save about"), which states why the figure is not booked and matches no
+                    # extractAmount pattern, so it cannot chip. The magnitude stays visible.
+                    $tpPotential = if ($tpPriced) { " Removing Teams Premium would otherwise save about $([char]0x20AC)$($tpCost.ToString('N2'))/mo ($([char]0x20AC)$($tpAnnual.ToString('N2'))/yr) -- shown for comparison only and not booked, since the meetings organized may be legitimate Premium use." } else { $tpNoPriceNote }
                     $rec.Text = "Has both Teams Premium$tpMo and Microsoft 365 Copilot. Copilot includes Teams Intelligent Recap. This user organized $(Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'meeting') -- review whether Premium's advanced webinar branding is needed.$tpPotential"
                     # Savings stay 0: the user IS organizing meetings, so Teams Premium may be
                     # in legitimate use -- claiming the full annual cost would inflate the
-                    # savings column for a Review-confidence finding (text says "potential").
+                    # savings column for a Review-confidence finding.
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                     $results.Add($rec)
                 }
