@@ -67,6 +67,7 @@
                 # a direct-identity hit on; only the SuiteIncludes-based hit below is gated).
                 $isUserDisabled = if ($tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
                 $isIndependent = @()
+                $isClaimedOut = @()
                 # B2 (PR-D): PR-A made this name EVERY held supplier instead of only the
                 # first, which fixed the "hides a second supplier" half. The other half was
                 # still live: a supplier another card BOOKS FOR REMOVAL on this same seat was
@@ -80,7 +81,25 @@
                 # documented consumption-contract trap). Savings-aware by the helper's own
                 # contract -- a hedged or price-guarded stamp books nothing and is NOT a claim,
                 # so a Review-only prior leaves the attribution exactly as it was.
-                $isClaimedSkus = Get-PriorClaimedSkus -PriorResults $priorResults
+                # REMOVAL claims only, and the distinction is load-bearing (Grok r1 HIGH):
+                # Get-PriorClaimedSkus answers "whose euros are booked", which is NOT the same
+                # question. Its own docstring names 125-GuestReview's NETTING case, where the
+                # licence is subtracted from a baseline but STAYS on the seat -- such a SKU still
+                # supplies the capability and must still count as a survivor. Only a card that
+                # proposes REMOVING the licence invalidates the survival claim, and on the live
+                # 20260825 run that card is 070-DuplicateDetection. Tag-scoped for that reason;
+                # Test-SkuClaimedByPrior is the canonical single-SKU form (the idiom 230/240 use).
+                # TWO axes, and BOTH are required -- neither helper alone is the predicate:
+                #   Test-SkuClaimedByPrior is TAG-scoped but NOT savings-aware (Helpers:4-26 --
+                #     it returns true on any stamp, including a Savings=0 blocked/hedged card,
+                #     which by this repo's rule is not a claim at all).
+                #   Get-PriorClaimedSkus IS savings-aware but tag-AGNOSTIC, so it also catches
+                #     125-GuestReview's netting, where the licence stays on the seat and does
+                #     still supply the capability.
+                # Intersecting them gives the only set that invalidates a survival claim:
+                # booked euros UNDER a tag that proposes removing the licence.
+                $isRemovalTags = @('DUPLICATE', 'DUPLICATE_REVIEW')
+                $isBookedSkus  = Get-PriorClaimedSkus -PriorResults $priorResults
                 foreach ($isCap in @(
                     @{ Ids = @('AAD_PREMIUM_P2', 'AAD_PREMIUM'); Label = 'Entra ID P1' },
                     @{ Ids = @('RIGHTSMANAGEMENT'); Label = 'Azure Information Protection P1' })) {
@@ -89,8 +108,10 @@
                     # license carries the capability, and quietly hides a second supplier
                     # that would still survive if X were itself removed by another card.
                     # Collect EVERY held supplier and name them all. TEXT-ONLY: the outer
-                    # loop is per-CAPABILITY, so $isIndependent.Count (which drives the
-                    # closing clause, the strip clause and the pluralisation) is unchanged.
+                    # loop is per-CAPABILITY. NOTE (PR-D): that PR-A sentence used to end
+                    # '...is unchanged' -- no longer true. The removal-claim filter below CAN
+                    # drop a capability from $isIndependent, which is exactly its purpose, and
+                    # the closing clause, strip clause and pluralisation all move with it.
                     $isProviders = @(); $isMatchedIds = @()
                     foreach ($isSku in $isOtherSkus) {
                         $isResolved = if ($isAliases.ContainsKey($isSku)) { $isAliases[$isSku] } else { $isSku }
@@ -112,7 +133,19 @@
                     # does NOT survive, so this capability is not added to $isIndependent at
                     # all -- which correctly flips the closing clause and the strip clause
                     # rather than asserting a survival the rest of the report contradicts.
-                    $isSurviving = @($isProviders | Where-Object { $isClaimedSkus -notcontains $_ })
+                    $isSurviving = @($isProviders | Where-Object {
+                        -not (($isBookedSkus -contains $_) -and
+                              (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags $isRemovalTags -Sku $_))
+                    })
+                    if ($isProviders.Count -gt 0 -and $isSurviving.Count -eq 0) {
+                        # Suppliers WERE found and every one is proposed for removal elsewhere.
+                        # This is NOT the same state as "none found", and the closings below are
+                        # written for "none found" -- saying "no independently-held replacement
+                        # detected" or "not supplied by other held licenses" here would be false
+                        # (it was detected; it IS held). Tracked separately so the text can say
+                        # what is actually true. (Grok r1 HIGH x2.)
+                        $isClaimedOut += $isCap.Label
+                    }
                     if ($isSurviving.Count -gt 0) {
                         # cubic r3: a P2 match supersedes P1 -- say so, or the card leaves
                         # P2 looking unchecked while crediting only P1. Now that the full
@@ -137,7 +170,14 @@
                 # checked capabilities, so with both verified nothing named remains unchecked,
                 # and with one verified the other is a known (checked) loss, not an unknown.
                 $isSurvivesNote = if ($isIndependent.Count -gt 0) {
-                    $isClosing = if ($matchedEmsSuite[0] -eq 'EMSPREMIUM') {
+                    # A claimed-out capability was DETECTED and IS held, so neither closing
+                    # below can speak for it: E3's says no replacement was detected, E5's files it
+                    # among workloads never individually checked. Both are false in that state
+                    # (Grok r1 HIGH). $isClaimedOutNote carries the real explanation, so the
+                    # closing stands down rather than asserting something the report contradicts.
+                    $isClosing = if ($isClaimedOut.Count -gt 0) {
+                        ''
+                    } elseif ($matchedEmsSuite[0] -eq 'EMSPREMIUM') {
                         "; the remaining bundled workloads named above were not individually checked for independent coverage and may still be affected"
                     } elseif ($isIndependent.Count -ge 2) {
                         " -- that accounts for both workloads named above"
@@ -146,9 +186,21 @@
                     }
                     " Note: not all of that coverage would be lost -- $($isIndependent -join ' and ') would survive removal of the suite, as other held licenses supply $(if ($isIndependent.Count -eq 1) { 'that workload' } else { 'those workloads' }) independently$isClosing."
                 } else { "" }
+                # The state the closings above cannot express: a supplier exists and is held, but
+                # another finding proposes removing it, so it cannot be offered as what survives.
+                # Says so plainly rather than borrowing a "nothing was found" clause.
+                $isClaimedOutNote = if ($isClaimedOut.Count -gt 0) {
+                    " Note: $($isClaimedOut -join ' and ') is also supplied by another license on this account, but that license is itself flagged as redundant elsewhere in this report -- acting on both findings would leave $(if ($isClaimedOut.Count -eq 1) { 'that workload' } else { 'those workloads' }) uncovered, so treat them as one decision rather than two."
+                } else { "" }
                 # cubic r1 F14: the lead clause is conditional on whether any coverage survives.
-                $isStripClause = if ($isIndependent.Count -gt 0) { 'would strip the parts of that coverage not supplied by other held licenses' } else { 'would strip that identity and information-protection coverage too' }
-                $rec.Text = "User holds $emsName but has 0 enrolled devices, so its Intune (MDM/MAM) workload appears unused. $emsName is a suite -- Intune is only one of its workloads; it also bundles $bundleNote. Reclaiming the unused device-management value by removing the suite $isStripClause, so review whether those workloads are relied on first. If none of them are needed either, the suite may be a candidate for reclaim.$isSurvivesNote"
+                $isStripClause = if ($isIndependent.Count -gt 0) {
+                    'would strip the parts of that coverage not supplied by other held licenses'
+                } elseif ($isClaimedOut.Count -gt 0) {
+                    # A supplier IS held here -- the old else asserted the coverage is simply lost,
+                    # which contradicts the disclosure sentence two clauses later.
+                    'would strip that identity and information-protection coverage from this suite'
+                } else { 'would strip that identity and information-protection coverage too' }
+                $rec.Text = "User holds $emsName but has 0 enrolled devices, so its Intune (MDM/MAM) workload appears unused. $emsName is a suite -- Intune is only one of its workloads; it also bundles $bundleNote. Reclaiming the unused device-management value by removing the suite $isStripClause, so review whether those workloads are relied on first. If none of them are needed either, the suite may be a candidate for reclaim.$isSurvivesNote$isClaimedOutNote"
             } else {
                 $rec.Text = "User holds a standalone Intune license but has 0 enrolled devices. The MDM/MAM capability is entirely unused -- removing the standalone license or enrolling devices may be worth considering."
             }
