@@ -56319,3 +56319,305 @@ Describe 'PR-B Grok round -- the in-band conversion offer keeps its OneDrive war
             -Because 'a narrower, still-true claim -- widening scope here was a judgment call left to the owner'
     }
 }
+
+
+Describe 'PR-D B2 -- a survivor claim never credits a licence another card removes' {
+    BeforeAll {
+        $script:pd225 = $script:allScenarios | Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' }
+        $script:pd010 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+
+        # EMS suite + 0 enrolled devices is 225's suite arm; the co-held standalone Entra ID P1
+        # is the supplier the survivor sentence credits -- and the exact SKU 070 books for
+        # removal on the live 20260825 run.
+        function script:New-PdEmsCtx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EMS', 'AAD_PREMIUM')
+            $ctx.ManagedDeviceCount = 0
+            $ctx.IsAdmin = $false
+            $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $true
+            $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+            # 225 requires the Intune capability to be present (:36) -- an EMS holder has it.
+            $ctx.Capabilities = @{ IntunePlan1 = $true }
+            return $ctx
+        }
+        # 225's zero-device arm is gated on tenant.ManagedDevicesLoaded (:40) -- without it the
+        # premise "0 enrolled devices" is unverifiable and the scenario stays silent.
+        function script:New-PdIntuneTenant {
+            $t = New-TestTenantContext
+            $t.ManagedDevicesLoaded = $true
+            return $t
+        }
+        # A prior card that BOOKS euros against the named supplier.
+        # cubic r3 P3: thin wrapper over the file-scope New-B2wClaim (tests:193), which
+        # already emits this exact shape via GetNewClosure. The previous local copy built its
+        # Evaluate with string-interpolated [scriptblock]::Create -- a second, more fragile
+        # stub mechanism for no gain.
+        function script:New-PdClaimStub {
+            param([string]$Sku = 'AAD_PREMIUM', [decimal]$Savings = 104.40, [string]$Tag = 'DUPLICATE')
+            return (New-B2wClaim -Tag $Tag -Sku $Sku -Savings $Savings)
+        }
+
+        function script:Get-PdIntuneRec {
+            param($Scenarios)
+            return @(@(Invoke-Scenarios -Scenarios $Scenarios -Context (New-PdEmsCtx) -TenantContext (New-PdIntuneTenant)) |
+                Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' })[0]
+        }
+    }
+
+    It 'B2 CONTROL: with no prior claim the surviving supplier is still named' {
+        $rec = Get-PdIntuneRec @($script:pd225)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'would survive removal of the suite' `
+            -Because 'the fixture must reach the survivor sentence, or the claim test below pins nothing'
+        $rec.Text | Should -Match 'supplied by:'
+    }
+
+    It 'B2: a supplier another card books for removal is NOT credited as the survivor' {
+        $rec = Get-PdIntuneRec @((New-PdClaimStub), $script:pd225)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'would survive removal of the suite' `
+            -Because 'the only supplier is booked for removal elsewhere -- nothing survives'
+        $rec.Text | Should -Not -Match 'supplied by:'
+    }
+
+    It 'B2: a Savings=0 prior stamp is NOT a claim -- attribution unchanged' {
+        $rec = Get-PdIntuneRec @((New-PdClaimStub -Savings 0), $script:pd225)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'would survive removal of the suite' `
+            -Because 'Get-PriorClaimedSkus is savings-aware -- a hedged or blocked stamp books nothing'
+    }
+
+    It 'B2: the strip clause follows the survival finding, not the raw supplier list' {
+        $withClaim = Get-PdIntuneRec @((New-PdClaimStub), $script:pd225)
+        $noClaim   = Get-PdIntuneRec @($script:pd225)
+        $noClaim.Text   | Should -Match 'not supplied by other held licenses'
+        $withClaim.Text | Should -Not -Match 'not supplied by other held licenses' `
+            -Because 'with no surviving supplier the lead clause must stop implying one exists'
+    }
+
+    It 'B2 MIXED: with two suppliers and one claimed, only the unclaimed one is named' {
+        # Both AAD_PREMIUM and AAD_PREMIUM_P2 satisfy 225's Entra ID P1 capability
+        # ($isCap.Ids), so this seat has TWO suppliers and exactly one is booked away.
+        $ctx = New-PdEmsCtx
+        $ctx.SkuList = @('EMS', 'AAD_PREMIUM', 'AAD_PREMIUM_P2')
+        $rec = @(@(Invoke-Scenarios -Scenarios @((New-PdClaimStub -Sku 'AAD_PREMIUM_P2'), $script:pd225) `
+            -Context $ctx -TenantContext (New-PdIntuneTenant)) |
+            Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'would survive removal of the suite' `
+            -Because 'one supplier is unclaimed, so the capability genuinely does survive'
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'AAD_PREMIUM')))
+        $rec.Text | Should -Not -Match ([regex]::Escape((Resolve-SkuFriendlyName 'AAD_PREMIUM_P2'))) `
+            -Because 'a licence another card removes must not be named as what survives'
+    }
+
+    It 'B2 MIXED: the P1/P2 label follows the surviving supplier, not the claimed one' {
+        $ctx = New-PdEmsCtx
+        $ctx.SkuList = @('EMS', 'AAD_PREMIUM', 'AAD_PREMIUM_P2')
+        $claimed = @(@(Invoke-Scenarios -Scenarios @((New-PdClaimStub -Sku 'AAD_PREMIUM_P2'), $script:pd225) `
+            -Context $ctx -TenantContext (New-PdIntuneTenant)) |
+            Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' })[0]
+        $free = @(@(Invoke-Scenarios -Scenarios @($script:pd225) -Context $ctx -TenantContext (New-PdIntuneTenant)) |
+            Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' })[0]
+        $free.Text    | Should -Match 'Entra ID P1 and P2' `
+            -Because 'with nothing claimed the P2 supplier is real and the label says so'
+        $claimed.Text | Should -Not -Match 'Entra ID P1 and P2' `
+            -Because 'the only P2 supplier is booked for removal -- promising P2 would be false'
+    }
+
+    It 'B2 AIP ARM: the filter is not Entra-only -- a claimed AIP supplier is handled too' {
+        # Grok r1: every original fixture held Entra SKUs only, so a mutation that skipped the
+        # filter for the RIGHTSMANAGEMENT capability (or deleted that arm) stayed green.
+        $ctx = New-PdEmsCtx
+        $ctx.SkuList = @('EMS', 'RIGHTSMANAGEMENT')
+        $free = @(@(Invoke-Scenarios -Scenarios @($script:pd225) -Context $ctx -TenantContext (New-PdIntuneTenant)) |
+            Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' })[0]
+        $claimed = @(@(Invoke-Scenarios -Scenarios @((New-PdClaimStub -Sku 'RIGHTSMANAGEMENT'), $script:pd225) `
+            -Context $ctx -TenantContext (New-PdIntuneTenant)) |
+            Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' })[0]
+        $free.Text    | Should -Match 'would survive removal of the suite'
+        $claimed.Text | Should -Not -Match 'would survive removal of the suite'
+        $claimed.Text | Should -Match 'flagged as redundant elsewhere in this report'
+    }
+
+    It 'B2 REVERSE MIXED: claiming the P1 supplier leaves the P2 one as the survivor' {
+        # The mirror of the MIXED case -- guards a label bug that keys on "P2 not claimed"
+        # rather than on which suppliers actually survive.
+        $ctx = New-PdEmsCtx
+        $ctx.SkuList = @('EMS', 'AAD_PREMIUM', 'AAD_PREMIUM_P2')
+        $rec = @(@(Invoke-Scenarios -Scenarios @((New-PdClaimStub -Sku 'AAD_PREMIUM'), $script:pd225) `
+            -Context $ctx -TenantContext (New-PdIntuneTenant)) |
+            Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' })[0]
+        $rec.Text | Should -Match 'would survive removal of the suite'
+        $rec.Text | Should -Match 'Entra ID P1 and P2' `
+            -Because 'the surviving supplier IS the P2 one, so the label must still promise P2'
+        $rec.Text | Should -Not -Match ([regex]::Escape((Resolve-SkuFriendlyName 'AAD_PREMIUM')) + '[,\s]')
+    }
+
+    It 'B2 NETTING IS NOT REMOVAL: a booked claim under a non-removal tag leaves the survivor standing' {
+        # Grok r1 HIGH: Get-PriorClaimedSkus answers "whose euros are booked", which includes
+        # 125-GuestReview's netting -- where the licence STAYS on the seat and therefore still
+        # supplies the capability. The filter is scoped to removal tags for exactly this reason.
+        $nettingStub = @{
+            Tag = 'GUEST_REVIEW'; Category = 'Guest Review'; Tier = 2; Confidence = 'High'; Priority = 125
+            Evaluate = {
+                param($c,$p,$t)
+                $r = [Recommendation]::new()
+                $r.Tag = 'GUEST_REVIEW'; $r.Text = 'stub'; $r.Tier = 2; $r.Confidence = 'High'
+                $r.Savings = 104.40
+                $r.Metadata = @{ FlaggedSkus = [string[]]@('AAD_PREMIUM') }
+                return $r
+            }
+        }
+        $rec = Get-PdIntuneRec @($nettingStub, $script:pd225)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'would survive removal of the suite' `
+            -Because 'a netted licence is still held and still supplies the capability'
+    }
+
+    It 'B2 CLOSINGS: a claimed-out capability never reads as "no replacement detected"' {
+        # Grok r1 HIGH: the E3 closing and the strip clause were both written for "none found".
+        $ctx = New-PdEmsCtx
+        $ctx.SkuList = @('EMS', 'AAD_PREMIUM', 'RIGHTSMANAGEMENT')
+        $rec = @(@(Invoke-Scenarios -Scenarios @((New-PdClaimStub -Sku 'AAD_PREMIUM'), $script:pd225) `
+            -Context $ctx -TenantContext (New-PdIntuneTenant)) |
+            Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'would survive removal of the suite' `
+            -Because 'AIP is unclaimed and genuinely survives -- the fixture must reach the mixed state'
+        $rec.Text | Should -Not -Match 'no independently-held replacement detected' `
+            -Because 'the Entra supplier WAS detected and IS held -- it is claimed, not absent'
+        $rec.Text | Should -Match 'flagged as redundant elsewhere in this report'
+    }
+
+    It 'B2 STRIP CLAUSE: never claims "not supplied by other held licenses" when one is held' {
+        $ctx = New-PdEmsCtx
+        $ctx.SkuList = @('EMS', 'AAD_PREMIUM')
+        $rec = @(@(Invoke-Scenarios -Scenarios @((New-PdClaimStub -Sku 'AAD_PREMIUM'), $script:pd225) `
+            -Context $ctx -TenantContext (New-PdIntuneTenant)) |
+            Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' })[0]
+        $rec.Text | Should -Not -Match 'not supplied by other held licenses'
+        $rec.Text | Should -Match 'would strip that identity and information-protection coverage from this suite'
+        $rec.Text | Should -Not -Match 'coverage too' `
+            -Because 'the old else asserted the coverage is simply lost, contradicting the disclosure'
+    }
+
+    It 'B2: the disclosure sentence starts with a capital so the renderer keeps it a bullet' {
+        $ctx = New-PdEmsCtx
+        $ctx.SkuList = @('EMS', 'AAD_PREMIUM')
+        $rec = @(@(Invoke-Scenarios -Scenarios @((New-PdClaimStub -Sku 'AAD_PREMIUM'), $script:pd225) `
+            -Context $ctx -TenantContext (New-PdIntuneTenant)) |
+            Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' })[0]
+        $rec.Text | Should -Match '\. Note: Entra ID P1 is also supplied by another license' `
+            -Because 'a terminal period must precede the callout or it merges into the previous sentence'
+        $rec.Savings | Should -Be 0
+        $rec.Tier | Should -Be 2
+    }
+
+
+    It 'B2 E5 CAVEAT: a claimed-out capability never costs EMS E5 its unverified-workloads caveat' {
+        # cubic r1 P2: EMS E5 bundles Defender for Identity and Defender for Cloud Apps BEYOND
+        # the two capabilities checked here, so its caveat is true regardless of the claimed-out
+        # state -- suppressing it traded a false claim for a missing one.
+        $ctx = New-PdEmsCtx
+        $ctx.SkuList = @('EMSPREMIUM', 'AAD_PREMIUM', 'RIGHTSMANAGEMENT')
+        $rec = @(@(Invoke-Scenarios -Scenarios @((New-PdClaimStub -Sku 'AAD_PREMIUM'), $script:pd225) `
+            -Context $ctx -TenantContext (New-PdIntuneTenant)) |
+            Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'would survive removal of the suite' `
+            -Because 'AIP survives -- the fixture must reach the mixed E5 state'
+        $rec.Text | Should -Match 'flagged as redundant elsewhere in this report'
+        $rec.Text | Should -Match 'were not individually checked for independent coverage' `
+            -Because 'Defender for Identity and Defender for Cloud Apps remain genuinely unverified'
+        $rec.Text | Should -Match 'beyond the two checked here' `
+            -Because 'the claimed-out capability WAS checked and must not be filed among the unchecked'
+    }
+
+    It 'B2 E5 CONTROL: with nothing claimed the E5 closing is byte-identical to before' {
+        $ctx = New-PdEmsCtx
+        $ctx.SkuList = @('EMSPREMIUM', 'AAD_PREMIUM', 'RIGHTSMANAGEMENT')
+        $rec = @(@(Invoke-Scenarios -Scenarios @($script:pd225) -Context $ctx -TenantContext (New-PdIntuneTenant)) |
+            Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' })[0]
+        $rec.Text | Should -Match 'the remaining bundled workloads named above were not individually checked'
+        $rec.Text | Should -Not -Match 'beyond the two checked here' `
+            -Because 'the unclaimed path must not drift -- it is the byte-identical control'
+    }
+
+    It 'B2 E3 CONTROL: E3 bundles exactly the two checked, so it correctly stands its closing down' {
+        $ctx = New-PdEmsCtx
+        $ctx.SkuList = @('EMS', 'AAD_PREMIUM', 'RIGHTSMANAGEMENT')
+        $rec = @(@(Invoke-Scenarios -Scenarios @((New-PdClaimStub -Sku 'AAD_PREMIUM'), $script:pd225) `
+            -Context $ctx -TenantContext (New-PdIntuneTenant)) |
+            Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' })[0]
+        $rec.Text | Should -Not -Match 'were not individually checked for independent coverage' `
+            -Because 'EMS E3 has no unchecked remainder -- that caveat would be false here'
+        $rec.Text | Should -Not -Match 'no independently-held replacement detected'
+    }
+
+
+    It 'B2 E5 NO SURVIVOR: the caveat still renders when EVERY checked supplier is claimed' {
+        # cubic r2 P2: $isClosing lives inside the survivor-note guard, so with $isIndependent
+        # empty the E5 caveat disappeared -- the same omission one level deeper. The caveat is
+        # about workloads BEYOND the two checked, so it is true regardless of survivors.
+        $ctx = New-PdEmsCtx
+        $ctx.SkuList = @('EMSPREMIUM', 'AAD_PREMIUM')
+        $rec = @(@(Invoke-Scenarios -Scenarios @((New-PdClaimStub -Sku 'AAD_PREMIUM'), $script:pd225) `
+            -Context $ctx -TenantContext (New-PdIntuneTenant)) |
+            Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'would survive removal of the suite' `
+            -Because 'the only checked supplier is claimed -- the fixture must reach the no-survivor state'
+        $rec.Text | Should -Match 'flagged as redundant elsewhere in this report'
+        $rec.Text | Should -Match 'beyond the two checked here' `
+            -Because 'Defender for Identity and Defender for Cloud Apps are still unverified'
+        $rec.Text | Should -Match 'may still be affected\.'
+    }
+
+    It 'B2 E3 NO SURVIVOR CONTROL: E3 gets no such caveat -- it has no unchecked remainder' {
+        $ctx = New-PdEmsCtx
+        $ctx.SkuList = @('EMS', 'AAD_PREMIUM')
+        $rec = @(@(Invoke-Scenarios -Scenarios @((New-PdClaimStub -Sku 'AAD_PREMIUM'), $script:pd225) `
+            -Context $ctx -TenantContext (New-PdIntuneTenant)) |
+            Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' })[0]
+        $rec.Text | Should -Match 'flagged as redundant elsewhere in this report'
+        $rec.Text | Should -Not -Match 'beyond the two checked here' `
+            -Because 'EMS E3 bundles exactly the two capabilities checked -- that caveat would be false'
+    }
+
+
+    It 'B2 DOWNGRADE: a P2 downgrade claim keeps the supplier but drops the P2 promise' {
+        # cubic r3 P2: 200-EntraP2Downgrade swaps Entra ID P2 for P1, so the licence still
+        # supplies the P1 capability afterwards -- it stays a survivor -- but P2 goes away and
+        # the label is the only place that shows.
+        $ctx = New-PdEmsCtx
+        $ctx.SkuList = @('EMS', 'AAD_PREMIUM_P2')
+        $rec = @(@(Invoke-Scenarios -Scenarios @((New-PdClaimStub -Sku 'AAD_PREMIUM_P2' -Tag 'ENTRA_P2_DOWNGRADE'), $script:pd225) `
+            -Context $ctx -TenantContext (New-PdIntuneTenant)) |
+            Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'would survive removal of the suite' `
+            -Because 'a downgrade leaves Entra ID P1 in place -- inventing a coverage gap would be false'
+        $rec.Text | Should -Not -Match 'Entra ID P1 and P2' `
+            -Because 'the report proposes removing the P2 licence -- promising P2 contradicts it'
+    }
+
+    It 'B2 DOWNGRADE CONTROL: with no downgrade claim the P2 promise stands' {
+        $ctx = New-PdEmsCtx
+        $ctx.SkuList = @('EMS', 'AAD_PREMIUM_P2')
+        $rec = @(@(Invoke-Scenarios -Scenarios @($script:pd225) -Context $ctx -TenantContext (New-PdIntuneTenant)) |
+            Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' })[0]
+        $rec.Text | Should -Match 'Entra ID P1 and P2'
+    }
+
+    It 'B2 DOWNGRADE: a Savings=0 downgrade stamp is not a claim and keeps the P2 promise' {
+        $ctx = New-PdEmsCtx
+        $ctx.SkuList = @('EMS', 'AAD_PREMIUM_P2')
+        $rec = @(@(Invoke-Scenarios -Scenarios @((New-PdClaimStub -Sku 'AAD_PREMIUM_P2' -Tag 'ENTRA_P2_DOWNGRADE' -Savings 0), $script:pd225) `
+            -Context $ctx -TenantContext (New-PdIntuneTenant)) |
+            Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' })[0]
+        $rec.Text | Should -Match 'Entra ID P1 and P2' `
+            -Because 'the savings axis applies to downgrade claims exactly as it does to removals'
+    }
+
+}
