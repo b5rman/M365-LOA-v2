@@ -67,6 +67,20 @@
                 # a direct-identity hit on; only the SuiteIncludes-based hit below is gated).
                 $isUserDisabled = if ($tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
                 $isIndependent = @()
+                # B2 (PR-D): PR-A made this name EVERY held supplier instead of only the
+                # first, which fixed the "hides a second supplier" half. The other half was
+                # still live: a supplier another card BOOKS FOR REMOVAL on this same seat was
+                # still named as the thing that "would survive". On the live 20260825 run the
+                # survivor sentence credited "Microsoft Entra ID P1" -- the exact standalone
+                # SKU the DUPLICATE segment one card away reclaims. A licence being removed
+                # cannot be what keeps the capability alive.
+                #
+                # ASSIGN-then-filter, never pipe: Get-PriorClaimedSkus returns the
+                # leading-comma `,[string[]]` form and piping it nests the array (the
+                # documented consumption-contract trap). Savings-aware by the helper's own
+                # contract -- a hedged or price-guarded stamp books nothing and is NOT a claim,
+                # so a Review-only prior leaves the attribution exactly as it was.
+                $isClaimedSkus = Get-PriorClaimedSkus -PriorResults $priorResults
                 foreach ($isCap in @(
                     @{ Ids = @('AAD_PREMIUM_P2', 'AAD_PREMIUM'); Label = 'Entra ID P1' },
                     @{ Ids = @('RIGHTSMANAGEMENT'); Label = 'Azure Information Protection P1' })) {
@@ -93,14 +107,27 @@
                         }) | Select-Object -First 1
                         if ($isHit) { $isProviders += $isSku; $isMatchedIds += $isHit }
                     }
-                    if ($isProviders.Count -gt 0) {
+                    # Only a supplier no prior card has claimed can carry a SURVIVAL claim.
+                    # When every supplier found is already booked for removal the capability
+                    # does NOT survive, so this capability is not added to $isIndependent at
+                    # all -- which correctly flips the closing clause and the strip clause
+                    # rather than asserting a survival the rest of the report contradicts.
+                    $isSurviving = @($isProviders | Where-Object { $isClaimedSkus -notcontains $_ })
+                    if ($isSurviving.Count -gt 0) {
                         # cubic r3: a P2 match supersedes P1 -- say so, or the card leaves
                         # P2 looking unchecked while crediting only P1. Now that the full
                         # supplier list is collected, ANY P2 supplier earns the P2 label:
                         # keying it on the first hit alone would credit only P1 when the
                         # P1 supplier merely happens to sort ahead of the P2 one.
-                        $isLabel = if ($isMatchedIds -contains 'AAD_PREMIUM_P2') { 'Entra ID P1 and P2' } else { $isCap.Label }
-                        $isNames = @($isProviders | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ', '
+                        # The P1/P2 label must follow the SURVIVING suppliers only: keying it
+                        # on the full match list would promise P2 coverage supplied solely by
+                        # a licence another card removes.
+                        $isSurvivingIds = @()
+                        for ($isIx = 0; $isIx -lt $isProviders.Count; $isIx++) {
+                            if ($isSurviving -contains $isProviders[$isIx]) { $isSurvivingIds += $isMatchedIds[$isIx] }
+                        }
+                        $isLabel = if ($isSurvivingIds -contains 'AAD_PREMIUM_P2') { 'Entra ID P1 and P2' } else { $isCap.Label }
+                        $isNames = @($isSurviving | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ', '
                         $isIndependent += "$isLabel (supplied by: $isNames)"
                     }
                 }

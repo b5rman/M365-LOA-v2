@@ -56319,3 +56319,114 @@ Describe 'PR-B Grok round -- the in-band conversion offer keeps its OneDrive war
             -Because 'a narrower, still-true claim -- widening scope here was a judgment call left to the owner'
     }
 }
+
+
+Describe 'PR-D B2 -- a survivor claim never credits a licence another card removes' {
+    BeforeAll {
+        $script:pd225 = $script:allScenarios | Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' }
+        $script:pd010 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+
+        # EMS suite + 0 enrolled devices is 225's suite arm; the co-held standalone Entra ID P1
+        # is the supplier the survivor sentence credits -- and the exact SKU 070 books for
+        # removal on the live 20260825 run.
+        function script:New-PdEmsCtx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EMS', 'AAD_PREMIUM')
+            $ctx.ManagedDeviceCount = 0
+            $ctx.IsAdmin = $false
+            $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $true
+            $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
+            # 225 requires the Intune capability to be present (:36) -- an EMS holder has it.
+            $ctx.Capabilities = @{ IntunePlan1 = $true }
+            return $ctx
+        }
+        # 225's zero-device arm is gated on tenant.ManagedDevicesLoaded (:40) -- without it the
+        # premise "0 enrolled devices" is unverifiable and the scenario stays silent.
+        function script:New-PdIntuneTenant {
+            $t = New-TestTenantContext
+            $t.ManagedDevicesLoaded = $true
+            return $t
+        }
+        # A prior card that BOOKS euros against the named supplier.
+        function script:New-PdClaimStub {
+            param([string]$Sku = 'AAD_PREMIUM', [decimal]$Savings = 104.40)
+            return @{
+                Tag = 'DUPLICATE'; Category = 'Duplicate License'; Tier = 2; Confidence = 'High'; Priority = 70
+                Evaluate = [scriptblock]::Create(@"
+                    param(`$c,`$p,`$t)
+                    `$r = [Recommendation]::new()
+                    `$r.Tag = 'DUPLICATE'; `$r.Text = 'stub'; `$r.Tier = 2; `$r.Confidence = 'High'
+                    `$r.Savings = $Savings
+                    `$r.Metadata = @{ FlaggedSkus = [string[]]@('$Sku') }
+                    return `$r
+"@)
+            }
+        }
+        function script:Get-PdIntuneRec {
+            param($Scenarios)
+            return @(@(Invoke-Scenarios -Scenarios $Scenarios -Context (New-PdEmsCtx) -TenantContext (New-PdIntuneTenant)) |
+                Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' })[0]
+        }
+    }
+
+    It 'B2 CONTROL: with no prior claim the surviving supplier is still named' {
+        $rec = Get-PdIntuneRec @($script:pd225)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'would survive removal of the suite' `
+            -Because 'the fixture must reach the survivor sentence, or the claim test below pins nothing'
+        $rec.Text | Should -Match 'supplied by:'
+    }
+
+    It 'B2: a supplier another card books for removal is NOT credited as the survivor' {
+        $rec = Get-PdIntuneRec @((New-PdClaimStub), $script:pd225)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'would survive removal of the suite' `
+            -Because 'the only supplier is booked for removal elsewhere -- nothing survives'
+        $rec.Text | Should -Not -Match 'supplied by:'
+    }
+
+    It 'B2: a Savings=0 prior stamp is NOT a claim -- attribution unchanged' {
+        $rec = Get-PdIntuneRec @((New-PdClaimStub -Savings 0), $script:pd225)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'would survive removal of the suite' `
+            -Because 'Get-PriorClaimedSkus is savings-aware -- a hedged or blocked stamp books nothing'
+    }
+
+    It 'B2: the strip clause follows the survival finding, not the raw supplier list' {
+        $withClaim = Get-PdIntuneRec @((New-PdClaimStub), $script:pd225)
+        $noClaim   = Get-PdIntuneRec @($script:pd225)
+        $noClaim.Text   | Should -Match 'not supplied by other held licenses'
+        $withClaim.Text | Should -Not -Match 'not supplied by other held licenses' `
+            -Because 'with no surviving supplier the lead clause must stop implying one exists'
+    }
+
+    It 'B2 MIXED: with two suppliers and one claimed, only the unclaimed one is named' {
+        # Both AAD_PREMIUM and AAD_PREMIUM_P2 satisfy 225's Entra ID P1 capability
+        # ($isCap.Ids), so this seat has TWO suppliers and exactly one is booked away.
+        $ctx = New-PdEmsCtx
+        $ctx.SkuList = @('EMS', 'AAD_PREMIUM', 'AAD_PREMIUM_P2')
+        $rec = @(@(Invoke-Scenarios -Scenarios @((New-PdClaimStub -Sku 'AAD_PREMIUM_P2'), $script:pd225) `
+            -Context $ctx -TenantContext (New-PdIntuneTenant)) |
+            Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'would survive removal of the suite' `
+            -Because 'one supplier is unclaimed, so the capability genuinely does survive'
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'AAD_PREMIUM')))
+        $rec.Text | Should -Not -Match ([regex]::Escape((Resolve-SkuFriendlyName 'AAD_PREMIUM_P2'))) `
+            -Because 'a licence another card removes must not be named as what survives'
+    }
+
+    It 'B2 MIXED: the P1/P2 label follows the surviving supplier, not the claimed one' {
+        $ctx = New-PdEmsCtx
+        $ctx.SkuList = @('EMS', 'AAD_PREMIUM', 'AAD_PREMIUM_P2')
+        $claimed = @(@(Invoke-Scenarios -Scenarios @((New-PdClaimStub -Sku 'AAD_PREMIUM_P2'), $script:pd225) `
+            -Context $ctx -TenantContext (New-PdIntuneTenant)) |
+            Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' })[0]
+        $free = @(@(Invoke-Scenarios -Scenarios @($script:pd225) -Context $ctx -TenantContext (New-PdIntuneTenant)) |
+            Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' })[0]
+        $free.Text    | Should -Match 'Entra ID P1 and P2' `
+            -Because 'with nothing claimed the P2 supplier is real and the label says so'
+        $claimed.Text | Should -Not -Match 'Entra ID P1 and P2' `
+            -Because 'the only P2 supplier is booked for removal -- promising P2 would be false'
+    }
+}
