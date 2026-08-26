@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,486 tests
+tests/                                   # 29 Pester test files, 5,489 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -453,7 +453,7 @@ Current: **v0.9.163** -- latest change below; the full history (169 entries) is 
   different card in the same report proposes removing -- so the reassurance rested on something
   the reader was being told to give up. The claim now rests only on licences no other finding is
   removing, and where every supplier is being removed it is dropped rather than made.
-- **Test coverage**: 5,474 -> 5,486 Pester tests.
+- **Test coverage**: 5,474 -> 5,489 Pester tests.
 
 ## License
 

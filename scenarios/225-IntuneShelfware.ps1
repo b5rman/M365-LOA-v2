@@ -175,10 +175,24 @@
                     # among workloads never individually checked. Both are false in that state
                     # (Grok r1 HIGH). $isClaimedOutNote carries the real explanation, so the
                     # closing stands down rather than asserting something the report contradicts.
-                    $isClosing = if ($isClaimedOut.Count -gt 0) {
+                    # cubic r1 P2: the first draft suppressed the closing outright whenever a
+                    # capability was claimed out. That is right for EMS E3 -- it bundles EXACTLY
+                    # the two capabilities checked here, so with one surviving and one disclosed
+                    # nothing named remains unexplained, and its "no replacement detected" wording
+                    # would be false about a supplier that WAS detected. It is wrong for EMS E5,
+                    # which bundles Defender for Identity and Defender for Cloud Apps BEYOND the
+                    # two checked: those really are unverified and dropping that caveat trades a
+                    # false claim for a missing one. E5 therefore keeps a closing in every state,
+                    # but in the claimed-out state it says "beyond the two checked here" so the
+                    # claimed-out capability -- which WAS checked -- is not filed among them.
+                    $isClosing = if ($matchedEmsSuite[0] -eq 'EMSPREMIUM') {
+                        if ($isClaimedOut.Count -gt 0) {
+                            "; the other bundled workloads named above -- beyond the two checked here -- were not individually checked for independent coverage and may still be affected"
+                        } else {
+                            "; the remaining bundled workloads named above were not individually checked for independent coverage and may still be affected"
+                        }
+                    } elseif ($isClaimedOut.Count -gt 0) {
                         ''
-                    } elseif ($matchedEmsSuite[0] -eq 'EMSPREMIUM') {
-                        "; the remaining bundled workloads named above were not individually checked for independent coverage and may still be affected"
                     } elseif ($isIndependent.Count -ge 2) {
                         " -- that accounts for both workloads named above"
                     } else {

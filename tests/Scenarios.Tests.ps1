@@ -56519,4 +56519,45 @@ Describe 'PR-D B2 -- a survivor claim never credits a licence another card remov
         $rec.Tier | Should -Be 2
     }
 
+
+    It 'B2 E5 CAVEAT: a claimed-out capability never costs EMS E5 its unverified-workloads caveat' {
+        # cubic r1 P2: EMS E5 bundles Defender for Identity and Defender for Cloud Apps BEYOND
+        # the two capabilities checked here, so its caveat is true regardless of the claimed-out
+        # state -- suppressing it traded a false claim for a missing one.
+        $ctx = New-PdEmsCtx
+        $ctx.SkuList = @('EMSPREMIUM', 'AAD_PREMIUM', 'RIGHTSMANAGEMENT')
+        $rec = @(@(Invoke-Scenarios -Scenarios @((New-PdClaimStub -Sku 'AAD_PREMIUM'), $script:pd225) `
+            -Context $ctx -TenantContext (New-PdIntuneTenant)) |
+            Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'would survive removal of the suite' `
+            -Because 'AIP survives -- the fixture must reach the mixed E5 state'
+        $rec.Text | Should -Match 'flagged as redundant elsewhere in this report'
+        $rec.Text | Should -Match 'were not individually checked for independent coverage' `
+            -Because 'Defender for Identity and Defender for Cloud Apps remain genuinely unverified'
+        $rec.Text | Should -Match 'beyond the two checked here' `
+            -Because 'the claimed-out capability WAS checked and must not be filed among the unchecked'
+    }
+
+    It 'B2 E5 CONTROL: with nothing claimed the E5 closing is byte-identical to before' {
+        $ctx = New-PdEmsCtx
+        $ctx.SkuList = @('EMSPREMIUM', 'AAD_PREMIUM', 'RIGHTSMANAGEMENT')
+        $rec = @(@(Invoke-Scenarios -Scenarios @($script:pd225) -Context $ctx -TenantContext (New-PdIntuneTenant)) |
+            Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' })[0]
+        $rec.Text | Should -Match 'the remaining bundled workloads named above were not individually checked'
+        $rec.Text | Should -Not -Match 'beyond the two checked here' `
+            -Because 'the unclaimed path must not drift -- it is the byte-identical control'
+    }
+
+    It 'B2 E3 CONTROL: E3 bundles exactly the two checked, so it correctly stands its closing down' {
+        $ctx = New-PdEmsCtx
+        $ctx.SkuList = @('EMS', 'AAD_PREMIUM', 'RIGHTSMANAGEMENT')
+        $rec = @(@(Invoke-Scenarios -Scenarios @((New-PdClaimStub -Sku 'AAD_PREMIUM'), $script:pd225) `
+            -Context $ctx -TenantContext (New-PdIntuneTenant)) |
+            Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' })[0]
+        $rec.Text | Should -Not -Match 'were not individually checked for independent coverage' `
+            -Because 'EMS E3 has no unchecked remainder -- that caveat would be false here'
+        $rec.Text | Should -Not -Match 'no independently-held replacement detected'
+    }
+
 }
