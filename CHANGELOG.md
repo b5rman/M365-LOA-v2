@@ -29,7 +29,7 @@ Pester test count the change was gated on. The current release is summarised in
 - A cross-reference that tells the reader two findings are alternative resolutions of the same overlap,
   rather than two things to do, previously appeared for only one kind of co-held licence. It now
   appears for the others as well, and those cards are marked for review consistently.
-- **Test coverage**: 5,414 -> 5,461 Pester tests.
+- **Test coverage**: 5,414 -> 5,463 Pester tests.
 
 ### v0.9.161 -- The PIM note stops contradicting the compliance card
 

@@ -56094,5 +56094,38 @@ Describe 'PR-B -- coherence-logic fixes (B5 / B1 / A2 / A3)' {
             # the client JS and kills every inline script in the page.
             $script:prbGuideEntry | Should -Not -Match "''"
         }
+
+        It 'neither string prescribes UNCONDITIONAL deferral -- the card may name an option to act on now' {
+            # Second half of the same contradiction, and the half the first fix round left open.
+            # Rewording the IDLE claim was not enough: the copy still said the only action was to
+            # wait for the 60-day mark, while an in-band receive-only card proposes a concrete
+            # conversion worth roughly EUR 390/yr RIGHT NOW (pinned by the It below). Deferral is
+            # correct only for the shape where nothing was measured, so both strings must scope it.
+            $script:prbWatchEntry | Should -Not -BeNullOrEmpty
+            $script:prbWatchEntry | Should -Match 'Read the per-user card first'
+            $script:prbWatchEntry | Should -Match 'acted on now rather than deferred'
+            $script:prbWatchEntry | Should -Match 'Where nothing was measured'
+            # The VerificationQuestion must not presuppose the account is not yet in use.
+            $script:prbWatchEntry | Should -Not -Match 'Has this account finished onboarding'
+
+            $script:prbGuideEntry | Should -Match 'Where nothing was measured'
+            $script:prbGuideEntry | Should -Match 'does not have to wait for the 60-day mark'
+        }
+
+        It 'the in-band receive-only card really does put an option forward (non-vacuity for the above)' {
+            # Without this, the copy pins above assert a scope for a shape nobody proves exists,
+            # and a later edit that silently suppressed the conversion offer in band would leave
+            # them passing while the copy became over-broad in the opposite direction.
+            # Reuses this file's own PR-B band helpers rather than hand-rolling a context --
+            # New-PrbBandCtx already produces the in-band receive-only shape the copy is about.
+            $script:prb030 | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the 030 definition must be loaded'
+            $ctx = New-PrbBandCtx -Receive 2932 -MailboxMB 500
+            $recs = @(Invoke-Scenarios -Scenarios @($script:prb030) -Context $ctx -TenantContext (New-TestTenantContext))
+
+            $recs.Count | Should -Be 1 -Because 'an in-band account emits exactly one re-stamped rec'
+            $recs[0].Tag      | Should -Be 'ONBOARDING_WATCH' -Because 'the foot re-stamp still runs'
+            $recs[0].Savings  | Should -Be 0
+            $recs[0].Text     | Should -Match 'shared mailbox' -Because 'this is the option the copy above must not tell the reader to defer'
+        }
     }
 }

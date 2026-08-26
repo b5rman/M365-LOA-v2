@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,461 tests
+tests/                                   # 29 Pester test files, 5,463 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -469,7 +469,7 @@ Current: **v0.9.162** -- latest change below; the full history (168 entries) is 
 - A cross-reference that tells the reader two findings are alternative resolutions of the same overlap,
   rather than two things to do, previously appeared for only one kind of co-held licence. It now
   appears for the others as well, and those cards are marked for review consistently.
-- **Test coverage**: 5,414 -> 5,461 Pester tests.
+- **Test coverage**: 5,414 -> 5,463 Pester tests.
 
 ## License
 
