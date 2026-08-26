@@ -56208,3 +56208,114 @@ Describe 'PR-B -- coherence-logic fixes (B5 / B1 / A2 / A3)' {
         }
     }
 }
+
+Describe 'PR-B Grok round -- the in-band conversion offer keeps its OneDrive warning (G1/G2)' {
+    BeforeAll {
+        $script:gk030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        $script:gk100 = $script:allScenarios | Where-Object { $_.Tag -eq 'COPILOT' }
+
+        # The exact shape Grok named: receive-only, meets 030's own SHARED_MBX_CANDIDATE
+        # thresholds (>100 received, >100 MB retained), and sitting on real OneDrive content.
+        # At >=60 days it takes the :641 exit and is warned; in band, :596's guard sends it to
+        # the fall-through instead -- which is the offer that had lost the warning.
+        function script:New-GkOdCtx {
+            param([int]$Days = 45, [decimal]$OdMB = 5000)
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'testuser@contoso.com'
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false
+            $ctx.DaysSinceAccountCreated = $Days
+            $ctx.AccountCreatedDate = '2026-07-15'
+            $ctx.MailboxType = 'UserMailbox'; $ctx.MailboxLocation = 'Cloud'
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 300; $ctx.EmailRead = 0
+            $ctx.EmailTotal = 300
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $ctx.MailboxSizeMB = 500
+            $ctx.ODStorageMB = $OdMB
+            $ctx.IsAdmin = $false; $ctx.IsLitigationHold = $false
+            $ctx.HasArchiveMailbox = $false; $ctx.ArchiveStatus = 'None'
+            $ctx.AnnualCost = 396.00
+            return $ctx
+        }
+        function script:Get-GkRec {
+            param($Ctx)
+            return @(@(Invoke-Scenarios -Scenarios @($script:gk030) -Context $Ctx `
+                -TenantContext (New-TestTenantContext)))[0]
+        }
+        $script:gkOdClaim = 'back up or migrate this content before removing the license'
+    }
+
+    It 'G1: the IN-BAND card that offers conversion also carries the OneDrive destruction warning' {
+        $rec = Get-GkRec (New-GkOdCtx -Days 45)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tag | Should -Be 'ONBOARDING_WATCH' -Because 'the re-stamp still owns the in-band tag'
+        $rec.Text | Should -Match 'Consider whether conversion to a shared mailbox' `
+            -Because 'the fixture must actually reach the conversion offer, or this pins nothing'
+        $rec.Text | Should -Match ([regex]::Escape($script:gkOdClaim))
+    }
+
+    It 'G1: the warning renders as its own callout -- a terminal period precedes IMPORTANT' {
+        $rec = Get-GkRec (New-GkOdCtx -Days 45)
+        $rec.Text | Should -Match '\.\s+IMPORTANT: the mailbox is preserved by conversion' `
+            -Because 'a " -- IMPORTANT:" join would merge it into the previous sentence and lose the callout'
+    }
+
+    It 'G1 CONTROL: the >=60-day twin of the same shape carries the identical warning' {
+        $rec = Get-GkRec (New-GkOdCtx -Days 90)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match ([regex]::Escape($script:gkOdClaim)) `
+            -Because 'parity between the two ages is the whole point of the fix'
+    }
+
+    It 'G1 NEGATIVE: no OneDrive content means no warning -- the guard can still fail' {
+        $rec = Get-GkRec (New-GkOdCtx -Days 45 -OdMB 50)
+        $rec.Text | Should -Match 'Consider whether conversion to a shared mailbox'
+        $rec.Text | Should -Not -Match ([regex]::Escape($script:gkOdClaim))
+    }
+
+    It 'G1: no money moves -- the in-band card stays Savings 0 / Tier 2 / Review' {
+        $rec = Get-GkRec (New-GkOdCtx -Days 45)
+        $rec.Savings | Should -Be 0
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Review'
+    }
+
+    It 'G2: 100 no longer asserts absence of activity under an ONBOARDING_WATCH prior' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot', 'Microsoft_Teams_Premium')
+        $ctx.HasAnyActivity = $true
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Microsoft Teams Copilot Last Activity Date' = '2025-03-20' }
+        $ctx.TeamsMeetingsOrganized = 0
+        $stub = @{
+            Tag = 'ONBOARDING_WATCH'; Category = 'Onboarding Watch'; Tier = 2; Confidence = 'Review'; Priority = 9999
+            Evaluate = { param($c,$p,$t) $r = [Recommendation]::new(); $r.Tag='ONBOARDING_WATCH'; $r.Text='stub'; $r.Savings=0; $r.Tier=2; $r.Confidence='Review'; return $r }
+        }
+        $results = Invoke-Scenarios -Scenarios @($stub, $script:gk100) -Context $ctx -TenantContext (New-TestTenantContext)
+        ($results | Where-Object { $_.Tag -eq 'ONBOARDING_WATCH' }).Count | Should -Be 1 `
+            -Because 'the fixture must actually trip the prior tag, or the note is never appended'
+        $rec = @($results | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'still inside its onboarding window' `
+            -Because 'the note must actually be on this card for the rest of this test to mean anything'
+        $rec.Text | Should -Not -Match 'the absence of activity is expected provisioning lag' `
+            -Because 'ONBOARDING_WATCH now also covers accounts with measured delegated activity'
+        $rec.Text | Should -Match 'held back from reclaim by its age rather than by being idle'
+        $rec.Text | Should -Match 'no saving is claimed here' `
+            -Because 'the zeroing rationale is load-bearing and must survive the rewording'
+    }
+
+    It 'G2: the deferral half is conditional, not unconditional' {
+        $src = Get-Content -Raw -LiteralPath "$PSScriptRoot\..\scenarios\100-CopilotAdoption.ps1"
+        $src | Should -Match 'where nothing was measured, re-check once the account passes 60 days' `
+            -Because 'deferral is right only for the shape that measured nothing'
+        $src | Should -Not -Match '-- no saving is claimed here\. Re-check once the account passes 60 days\."' `
+            -Because 'that is the unconditional form this PR corrected on the other two surfaces'
+    }
+
+    It 'G2 SCOPE CONTROL: 150 sibling note is deliberately untouched (its claim is Cloud-PC-scoped)' {
+        $src = Get-Content -Raw -LiteralPath "$PSScriptRoot\..\scenarios\150-CloudPcUtilization.ps1"
+        $src | Should -Match 'the absence of Cloud PC connections is expected provisioning lag' `
+            -Because 'a narrower, still-true claim -- widening scope here was a judgment call left to the owner'
+    }
+}

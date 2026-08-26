@@ -673,6 +673,18 @@
                     $netProse = if ($rawNet -lt [decimal]0) { [decimal]0 } else { $rawNet }
                     $sharedMbxNote += " Note: the mailbox is in MDO policy scope -- a converted shared mailbox keeps that protection only with a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr), netting approximately $([char]0x20AC)$($netProse.ToString('N2'))/yr."
                 }
+                # G1 (Grok cross-vendor review, 2026-08-26): the >=60-day twin of this same
+                # conversion offer (:641) carries $odConversionNote030; this fall-through is where
+                # the IN-BAND population lands instead, because :596's band guard keeps it out of
+                # that exit. Identical offer, identical OneDrive destruction risk -- the warning
+                # has to travel with the offer, or a 45-day card invites exactly the action the
+                # 90-day card warns about, while this PR's own category copy tells the reader that
+                # such an option can be acted on now. Appended LAST: both preceding forms end with
+                # a terminal period (the caveat's "before acting." / the MDO note's "/yr."), so the
+                # " IMPORTANT:" sentence renders as its own callout instead of merging into the
+                # previous one (the callout join rule). No money moves -- this branch is
+                # Savings=0 / Tier 2 / Review and stays so.
+                $sharedMbxNote += $odConversionNote030
             }
 
             # The NI log itself read as automation (steady traffic, one app, no device), but
