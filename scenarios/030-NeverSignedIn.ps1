@@ -55,9 +55,14 @@
         # band suppressed all four today -- deliberately, per this same comment's "applying to
         # every branch incl. the AUTOMATION_ACCOUNT pattern". $onboardingBand030 keeps that
         # suppression exactly, so the ONLY change for an in-band account is watch -> activity
-        # rec: same Tier 2, same Savings 0, same Review, and the rec still carries the
-        # NEVER_SIGNED_IN tag (ScenarioEngine stamps the scenario Tag on an unset rec), so the
-        # ~30 downstream guards keying on NEVER_SIGNED_IN / ONBOARDING_WATCH keep deferring.
+        # rec: same Tier 2, same Savings 0, same Review -- and the emitted rec is re-stamped
+        # back to the watch's own Tag / Category / Priority by the block at the FOOT of this
+        # Evaluate, so every downstream guard sees exactly what it sees today. Read that block
+        # before changing anything here: leaving the rec tagged NEVER_SIGNED_IN is NOT safe.
+        # Six guards (081/085/095/100/130/150) key on ONBOARDING_WATCH and nothing else, and
+        # their NEVER_SIGNED_IN half is the SAVINGS-AWARE Test-FullCostRemovalClaimed, which a
+        # Savings-0 activity rec does not satisfy -- measured, that drop newly books EUR 104-352
+        # of 095 and EUR 32-60 of 081 on a 30-59-day-old account.
         $onboardingBand030 = $false
         if ("$($ctx.DaysSinceAccountCreated)" -match '^\d+$') {
             $createdDays = [int]$ctx.DaysSinceAccountCreated
