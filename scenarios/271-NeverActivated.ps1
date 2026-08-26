@@ -156,8 +156,13 @@
             if ($naOther -eq 'TEAMS1' -or $naCanonical -eq 'TEAMS1') { $naTeamsRetained = $true; break }
             if ($naSuiteIncludes.ContainsKey($naOther) -and (@($naSuiteIncludes[$naOther]) -contains 'TEAMS1')) { $naTeamsRetained = $true; break }
         }
+        # Hoisted into its own name (cubic PR #204 P2): this IS the Teams-preservation
+        # condition, and the widened bridge below has to read the same one rather than a
+        # second copy. Naming a no-Teams edition is only safe when removing the desktop-bearing
+        # seat leaves the Teams position untouched.
+        $naTeamsPositionSafe = (-not $naSubjectBundlesTeams -or $naTeamsRetained)
         $naBizBasicSkus = @('O365_BUSINESS_ESSENTIALS', 'SMB_BUSINESS_ESSENTIALS', 'M365_BUSINESS_BASIC')
-        if (-not $naSubjectBundlesTeams -or $naTeamsRetained) { $naBizBasicSkus += @('Microsoft_365_Business_Basic_(no Teams)', 'Microsoft_365_Business_Basic_EEA_(no_Teams)') }
+        if ($naTeamsPositionSafe) { $naBizBasicSkus += @('Microsoft_365_Business_Basic_(no Teams)', 'Microsoft_365_Business_Basic_EEA_(no_Teams)') }
         $naHeldBasic = @($ctx.SkuList | Where-Object { $_ -in $naBizBasicSkus }) | Select-Object -First 1
 
         # A3 (PR-B): the bridge below -- "these are alternative resolutions of the same
@@ -170,9 +175,22 @@
         # Held-OR-canonical (the PR #153 rule) so the test can only ever WIDEN, with the HELD
         # spelling kept for display. SKU-precise: only a seat a savings-bearing 070 rec actually
         # claims qualifies -- the same Test-SkuClaimedByPrior call the Basic arm makes.
-        # Deliberately NOT Teams-gated the way $naBizBasicSkus above is: that gate exists
-        # because naming a no-Teams TARGET would quietly reduce the user's Teams position,
-        # whereas this bridge only discloses a seat the user ALREADY holds.
+        # TEAMS-GATED on the same $naTeamsPositionSafe as $naBizBasicSkus above (cubic PR #204
+        # P2). An earlier draft argued the gate did not apply because this bridge only
+        # DISCLOSES a seat the user already holds -- but the bridge does not stop at
+        # disclosure: it says the held seat "may be the one to remove". So a no-Teams Basic
+        # that :164 deliberately excluded, beside an Apps suite that supplies Teams, fell
+        # through the canonical hop to O365_BUSINESS_ESSENTIALS and got named anyway --
+        # precisely what that gate exists to prevent, and it reached the no-Teams E1 spellings
+        # too.
+        #
+        # Applied WHOLESALE here, not per-spelling, and that is not a widening: a WITH-Teams
+        # candidate is itself a retained non-subject SKU supplying TEAMS1, so it forces
+        # $naTeamsRetained true and the gate open BY CONSTRUCTION. A per-spelling refinement
+        # (Test-SkuIsNoTeams as a second disjunct) was written and removed for exactly that
+        # reason -- it was unfalsifiable, and a guard that cannot fire is the drift this repo
+        # bans. A test holds the construction: a with-Teams candidate keeps its bridge on a
+        # subject that bundles Teams.
         #
         # Evaluated only when NO Basic is co-held, so with one the two arms below stay
         # byte-identical to what they have always rendered.
@@ -184,17 +202,21 @@
         # list of all eight spellings would leave the alias leg unfalsifiable.
         #
         # THE TWO ENTRIES ARE NOT SYMMETRIC, and the asymmetry is why the alias leg must stay.
-        # 'O365_BUSINESS_ESSENTIALS' can never match on the HELD leg here: it is unconditionally
-        # in $naBizBasicSkus above, so holding it always sets $naHeldBasic, which short-circuits
-        # this whole assignment to $null. It is reachable only through Resolve-SkuCanonicalBase,
-        # as the target of the four Basic-family aliases. 'STANDARDPACK' matches on either leg.
-        # Deleting the canonical hop as "belt-and-braces" would therefore delete the entire
-        # Basic-family half of this widening AND every no-Teams E1 spelling; two tests fail
-        # exactly there.
+        # 'O365_BUSINESS_ESSENTIALS' can never match on the HELD leg here, nor via its aliases:
+        # every Basic-family spelling that could reach it is in $naBizBasicSkus above (the
+        # three with-Teams ones unconditionally, the two no-Teams ones exactly when
+        # $naTeamsPositionSafe), so holding any of them either sets $naHeldBasic -- which
+        # short-circuits this whole assignment to $null -- or is Teams-gated out here as well.
+        # It is carried for completeness and as the canonical target the hop resolves to.
+        # 'STANDARDPACK' is the live entry: it matches on the held leg directly, and its two
+        # no-Teams spellings reach it ONLY through Resolve-SkuCanonicalBase. Deleting the
+        # canonical hop as "belt-and-braces" would therefore delete every no-Teams E1 spelling
+        # from this widening; a gate-open test fails exactly there.
         $naOverlapCandidateSkus = @('O365_BUSINESS_ESSENTIALS', 'STANDARDPACK')
         $naClaimedOverlapSku = if ($naHeldBasic) { $null } else {
             @($ctx.SkuList | Where-Object {
                 (($_ -in $naOverlapCandidateSkus) -or ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $naOverlapCandidateSkus)) -and
+                $naTeamsPositionSafe -and
                 (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $_)
             })[0]
         }

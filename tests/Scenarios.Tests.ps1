@@ -55679,8 +55679,21 @@ Describe 'PR-B -- coherence-logic fixes (B5 / B1 / A2 / A3)' {
             $rec.Text | Should -Not -Match 'Potential savings:'
             $rec.Text | Should -Not -Match 'Potential annual savings:'
             # The magnitude stays visible -- the fix removes the CLAIM, not the number.
-            $rec.Text | Should -Match '8[.,]70'
-            $rec.Text | Should -Match '104[.,]40'
+            # Derived from the price data rather than replicated as a literal (the PR #198
+            # anchoring rule): this test's subject is the VOICE, so a price-list edit must not
+            # break it, and an unanchored '8[.,]70' could false-match inside a larger amount.
+            # The /mo and /yr suffixes word-bound both figures.
+            $tpMo = Get-SkuMonthlyPrice 'Microsoft_Teams_Premium'
+            $tpMo | Should -BeGreaterThan 0 -Because 'non-vacuity: a zero price would make both assertions compare 0 to 0'
+            $tpYr = [math]::Round($tpMo * 12, 2)
+            # Scoped to the COMPARISON SENTENCE, not the whole card: the headline already
+            # carries "(EUR 8,70/mo)", so a whole-text match would pass on a sentence quoting
+            # any figure at all -- verified by mutating the sentence to render the annual
+            # amount in the /mo slot, which a whole-text pin did not catch.
+            $cmp = ([regex]::Match($rec.Text, 'Removing Teams Premium would otherwise save about.*?legitimate Premium use\.')).Value
+            $cmp | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the comparison sentence must be locatable'
+            $cmp | Should -Match ([regex]::Escape("$($tpMo.ToString('N2'))/mo"))
+            $cmp | Should -Match ([regex]::Escape("$($tpYr.ToString('N2'))/yr"))
         }
 
         It 'CONTROL (BF-050): the unpriced Teams Premium arm is untouched -- no figure, no badge' {
@@ -55741,22 +55754,53 @@ Describe 'PR-B -- coherence-logic fixes (B5 / B1 / A2 / A3)' {
             $r[0].Confidence | Should -Be 'Review'
         }
 
-        It 'EACH of the six counters on its own is enough to displace the narrative, and none of them books money' {
+        It 'EACH of the ELEVEN activity terms on its own displaces the narrative, and none books money' {
+            # cubic PR #204 P1: the band originally mirrored only the six numeric counters and
+            # silently dropped the activity gate's continuation line, so an in-band account
+            # whose only evidence was desktop-app or Teams-client usage was still told
+            # "onboarding lag". The last five cases are the ones that used to fail.
             $cases = @(
-                @{ n = 'EmailSend';   p = @{ Send = 4 } }
-                @{ n = 'EmailReceive'; p = @{ Receive = 4 } }
-                @{ n = 'EmailRead';   p = @{ Read = 4 } }
-                @{ n = 'TeamsTotal';  p = @{ Teams = 4 } }
-                @{ n = 'ODTotal';     p = @{ OneDrive = 4 } }
-                @{ n = 'SPTotal';     p = @{ SharePoint = 4 } }
+                @{ n = 'EmailSend';          f = { param($c) $c.EmailSend = 4 } }
+                @{ n = 'EmailReceive';       f = { param($c) $c.EmailReceive = 4 } }
+                @{ n = 'EmailRead';          f = { param($c) $c.EmailRead = 4 } }
+                @{ n = 'TeamsTotal';         f = { param($c) $c.TeamsTotal = 4 } }
+                @{ n = 'ODTotal';            f = { param($c) $c.ODTotal = 4 } }
+                @{ n = 'SPTotal';            f = { param($c) $c.SPTotal = 4 } }
+                @{ n = 'UsesDesktop';        f = { param($c) $c.UsesDesktop = $true } }
+                @{ n = 'UsesWeb';            f = { param($c) $c.UsesWeb = $true } }
+                @{ n = 'UsesMobile';         f = { param($c) $c.UsesMobile = $true } }
+                @{ n = 'human Teams signal'; f = { param($c) $c.TeamsMeetingsOrganized = 2 } }
+                @{ n = 'Teams client use';   f = { param($c) $c.TeamsUsesDesktop = $true } }
             )
             foreach ($c in $cases) {
-                $p = $c.p
-                $r = @(Invoke-Scenarios -Scenarios @($script:prb030) -Context (New-PrbBandCtx @p) -TenantContext (New-TestTenantContext))
+                $ctx = New-PrbBandCtx
+                & $c.f $ctx
+                $r = @(Invoke-Scenarios -Scenarios @($script:prb030) -Context $ctx -TenantContext (New-TestTenantContext))
                 $r.Count | Should -Be 1 -Because "$($c.n) must produce exactly one rec"
                 $r[0].Text | Should -Not -Match ([regex]::Escape($script:prbLagClaim)) -Because "$($c.n) falsifies the onboarding narrative"
+                $r[0].Tag | Should -Be 'ONBOARDING_WATCH' -Because "$($c.n) must keep the deference key"
                 $r[0].Savings | Should -Be 0 -Because "$($c.n) must not move money"
                 $r[0].Tier | Should -Be 2
+                $r[0].Confidence | Should -Be 'Review'
+            }
+        }
+
+        It 'the band gate and the activity gate are ONE expression, not two mirrors' {
+            # The defect was a hand-maintained copy that drifted the day it was written. This
+            # pins the structural fix: exactly one assignment of the predicate, and both gates
+            # read that variable rather than restating any term.
+            $src = Get-Content -LiteralPath (Join-Path $script:scenarioDir '030-NeverSignedIn.ps1') -Raw
+            $src.Length | Should -BeGreaterThan 2000 -Because 'non-vacuity: a mistyped path must not read as clean'
+            ([regex]::Matches($src, '\$hasWorkloadSignal030\s*=\s*\(')).Count |
+                Should -Be 1 -Because 'one definition -- a second would be the drift this fix removes'
+            $src | Should -Match 'if \(\$createdDays -lt 60 -and \$hasWorkloadSignal030\) \{'
+            $src | Should -Match '\} elseif \(\$hasWorkloadSignal030\) \{'
+            # And the predicate really does carry all eleven terms.
+            $def = ([regex]::Match($src, '\$hasWorkloadSignal030\s*=\s*\((?<body>[\s\S]*?)\)\r?\n')).Groups['body'].Value
+            $def | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the definition must be locatable'
+            foreach ($term in @('EmailSend', 'EmailReceive', 'EmailRead', 'TeamsTotal', 'ODTotal', 'SPTotal',
+                                'UsesDesktop', 'UsesWeb', 'UsesMobile', 'hasHumanTeamsSignal', 'hasTeamsClientUse030')) {
+                $def | Should -Match ([regex]::Escape($term)) -Because "the shared predicate must carry $term"
             }
         }
 
@@ -55991,16 +56035,50 @@ Describe 'PR-B -- coherence-logic fixes (B5 / B1 / A2 / A3)' {
         It 'held-OR-CANONICAL: a no-Teams E1 spelling reaches the bridge only through the alias hop' {
             # Office_365_E1_(no_Teams) is NOT in the candidate list -- it aliases to
             # STANDARDPACK, which is. Dropping the canonical leg kills exactly this case.
-            $rec = Get-PrbNaRec -Skus @('SPE_E3', 'Office_365_E1_(no_Teams)') -Chained
+            # The co-held standalone Teams SKU is what OPENS the Teams-preservation gate
+            # (Teams survives removal of the desktop-bearing seat), which the canonical leg
+            # now honours exactly as $naBizBasicSkus does.
+            $rec = Get-PrbNaRec -Skus @('SPE_E3', 'Microsoft_Teams_EEA_New', 'Office_365_E1_(no_Teams)') -Chained
             $rec.Text | Should -Match ([regex]::Escape($script:prbBridge))
             $rec.Text | Should -Match 'An Office 365 E1 \(no Teams\) seat is already assigned'
             $rec.Savings | Should -Be 0
         }
 
         It 'held-OR-CANONICAL: the same holds for a no-Teams Business Basic spelling' {
-            $rec = Get-PrbNaRec -Skus @('M365_BUSINESS_STANDARD', 'Microsoft_365_Business_Basic_EEA_(no_Teams)') -Chained
+            $rec = Get-PrbNaRec -Skus @('M365_BUSINESS_STANDARD', 'Microsoft_Teams_EEA_New', 'Microsoft_365_Business_Basic_EEA_(no_Teams)') -Chained
             $rec.Text | Should -Match ([regex]::Escape($script:prbBridge))
             $rec.Text | Should -Match 'seat is already assigned'
+            $rec.Savings | Should -Be 0
+        }
+
+        # cubic PR #204 P2. $naBizBasicSkus admits a no-Teams Basic spelling ONLY when removing
+        # the desktop-bearing seat leaves the Teams position untouched (271:160). The canonical
+        # leg was added without that gate, so a no-Teams spelling the gate had deliberately
+        # excluded fell straight through the alias hop and got named anyway -- and the bridge
+        # does not merely disclose the seat, it says it "may be the one to remove".
+        It 'TEAMS GATE: a no-Teams spelling gets NO bridge when the subject bundles Teams and none is retained' {
+            foreach ($shape in @(
+                @{ n = 'no-Teams E1';    s = @('SPE_E3', 'Office_365_E1_(no_Teams)') }
+                @{ n = 'no-Teams Basic'; s = @('M365_BUSINESS_STANDARD', 'Microsoft_365_Business_Basic_EEA_(no_Teams)') }
+            )) {
+                $rec = Get-PrbNaRec -Skus $shape.s -Chained
+                $rec | Should -Not -BeNullOrEmpty -Because "271 must still fire for $($shape.n)"
+                $rec.Text | Should -Not -Match ([regex]::Escape($script:prbBridge)) -Because "$($shape.n): the Teams gate is closed"
+                $rec.Text | Should -Not -Match 'seat is already assigned'
+                $rec.Savings | Should -Be 0
+            }
+        }
+
+        It 'TEAMS GATE: a WITH-Teams candidate keeps its bridge -- the gate is open by construction' {
+            # SPE_E3 bundles Teams, so the gate would be closed on its own -- but STANDARDPACK
+            # is itself a retained non-subject SKU supplying TEAMS1, which forces
+            # $naTeamsRetained true. That is WHY the gate could be applied wholesale rather
+            # than per-spelling: a with-Teams candidate can never close it. This test holds
+            # that construction, so a future change that breaks it fails here rather than
+            # silently deleting with-Teams bridges.
+            $rec = Get-PrbNaRec -Skus @('SPE_E3', 'STANDARDPACK') -Chained
+            $rec.Text | Should -Match ([regex]::Escape($script:prbBridge))
+            $rec.Text | Should -Match 'An Office 365 E1 seat is already assigned'
             $rec.Savings | Should -Be 0
         }
 
@@ -56017,7 +56095,7 @@ Describe 'PR-B -- coherence-logic fixes (B5 / B1 / A2 / A3)' {
             # actively flags as redundant). Both bridge shapes now demote; the no-overlap
             # card stays Medium, which is what proves the demotion is not unconditional.
             (Get-PrbNaRec -Skus @('SPE_E3', 'STANDARDPACK') -Chained).Confidence | Should -Be 'Review'
-            (Get-PrbNaRec -Skus @('SPE_E3', 'Office_365_E1_(no_Teams)') -Chained).Confidence | Should -Be 'Review'
+            (Get-PrbNaRec -Skus @('SPE_E3', 'Microsoft_Teams_EEA_New', 'Office_365_E1_(no_Teams)') -Chained).Confidence | Should -Be 'Review'
             # Unchanged by construction -- a co-held Basic satisfies the second disjunct.
             (Get-PrbNaRec -Skus @('M365_BUSINESS_STANDARD', 'M365_BUSINESS_BASIC') -Chained).Confidence | Should -Be 'Review'
             (Get-PrbNaRec -Skus @('SPE_E3', 'M365_BUSINESS_BASIC')).Confidence | Should -Be 'Review'
@@ -56033,6 +56111,7 @@ Describe 'PR-B -- coherence-logic fixes (B5 / B1 / A2 / A3)' {
                 @{ s = @('SPE_E3', 'M365_BUSINESS_BASIC'); c = $false }
                 @{ s = @('SPE_E3', 'STANDARDPACK'); c = $true }
                 @{ s = @('SPE_E3', 'STANDARDPACK'); c = $false }
+                @{ s = @('SPE_E3', 'Microsoft_Teams_EEA_New', 'Office_365_E1_(no_Teams)'); c = $true }
                 @{ s = @('SPE_E3', 'Office_365_E1_(no_Teams)'); c = $true }
                 @{ s = @('SPE_E3'); c = $false }
             )

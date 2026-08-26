@@ -39,6 +39,45 @@
         # Only applies when the creation date is actually known -- an unknown date keeps
         # the existing ambiguous-wording treatment.
         #
+        # Real-tenant finding (2026-07-19): a profiled NI-log 'Automation' verdict (steady
+        # traffic, one app, 0% device-bound) is also exactly what a human's Teams client on
+        # an unregistered device produces -- gates the verdict-Automation branch below on
+        # the absence of direct human-interaction evidence (see Test-HasHumanTeamsSignal).
+        $hasHumanTeamsSignal = Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized
+        # BF-110: this file read no Teams CLIENT signal at all -- TeamsUsesDesktop/Web/Mobile
+        # come from the teamsDeviceUsage report, a DIFFERENT report from the teamsActivity
+        # counters TeamsTotal sums, so a Teams lurker (client open, reads channels, posts
+        # nothing, joins no meeting) has every device flag true and TeamsTotal 0. 030 was out
+        # of step with its own context object here: UserContext.psm1's HasAnyActivity already
+        # reads those three booleans. PR #161 widened rather than narrowed the gap by routing
+        # ChromeOS onto TeamsUsesWeb -- the Uses* booleans below cover only the five Office
+        # desktop/web/mobile apps and never Teams.
+        #
+        # Same expression as 090:10 / 091:45-48 (PR #160), TeamsPlatStr included: it is the
+        # structural guard for any future platform column wired up without its own boolean,
+        # not dead code. TeamsTotal and TeamsMeetingsOrganized are deliberately NOT folded in
+        # here -- each consumer below already handles them (via $hasHumanTeamsSignal or its
+        # own TeamsTotal term), and keeping this flag to the client axis alone is what makes
+        # each call site readable as 'the axis 030 could not see'.
+        $hasTeamsClientUse030 = ($ctx.TeamsUsesDesktop -or $ctx.TeamsUsesWeb -or $ctx.TeamsUsesMobile -or
+                                 ($ctx.TeamsPlatStr -and $ctx.TeamsPlatStr -ne ''))
+        # THE activity signal, computed ONCE and read by exactly two gates: the onboarding
+        # band immediately below, and the "activity detected despite no sign-in" elseif far
+        # further down. They were two hand-maintained copies for one PR and immediately
+        # drifted -- the band mirrored only the six numeric counters and silently dropped the
+        # continuation line's five (UsesDesktop/UsesWeb/UsesMobile + the two Teams flags), so
+        # an in-band account whose only evidence was desktop-app or Teams-client usage was
+        # still told "onboarding lag" while the tool held evidence it was in use. Three
+        # reviewers read the two gates as equal because the first line of each matched.
+        #
+        # One variable, two readers: the equality is now STRUCTURAL, not a claim a reader has
+        # to verify by eye. The two flags above are hoisted here for it -- both are pure reads
+        # of ctx (Test-HasHumanTeamsSignal is a single boolean expression over three ints),
+        # nothing between here and their old position consumed them, and no other ordering
+        # depends on it.
+        $hasWorkloadSignal030 = ($ctx.EmailSend -gt 0 -or $ctx.EmailReceive -gt 0 -or [int]$ctx.EmailRead -gt 0 -or $ctx.TeamsTotal -gt 0 -or $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0 -or
+                                 $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or $hasHumanTeamsSignal -or $hasTeamsClientUse030)
+
         # A2 (PR-B): the watch is a NARRATIVE -- "provisioned, not touched yet, give it time"
         # -- and measured workload activity falsifies it outright. On the 20260825 reference
         # run 1 of 3 watch rows carried 173 sent / 2,932 received / 3,617 read and was still
@@ -47,12 +86,16 @@
         # falls through to the "activity detected despite no sign-in" branch, which describes
         # what was actually observed.
         #
-        # The six counters below are exactly the numeric terms that branch's own gate reads
-        # first (see the elseif further down), so a non-zero here STRUCTURALLY guarantees that
-        # gate is satisfied: such an account can never reach the flat "genuinely never signed
-        # in" else, which books the full annual cost. The band's early return suppressed EVERY
-        # other emission in this file today, deliberately, per this same comment's "applying to
-        # every branch incl. the AUTOMATION_ACCOUNT pattern". Of those, four can actually be
+        # $hasWorkloadSignal030 is the SAME VARIABLE the "activity detected despite no
+        # sign-in" elseif reads -- not a mirror of it, so the two can no longer disagree, and
+        # a true value here structurally guarantees that gate is satisfied: such an account
+        # can never reach the flat "genuinely never signed in" else, which books the full
+        # annual cost. (cubic PR #204 P1: this used to be a SIX-term copy of an ELEVEN-term
+        # gate, which left desktop-app and Teams-client evidence unhonoured in band.)
+        #
+        # The band's early return suppressed EVERY other emission in this file today,
+        # deliberately, per this same comment's "applying to every branch incl. the
+        # AUTOMATION_ACCOUNT pattern". Of those, four can actually be
         # reached once the return is gone -- the two Tier-1 AUTOMATION_ACCOUNT branches and the
         # two SHARED_MBX_CANDIDATE exits -- so $onboardingBand030 guards exactly those four,
         # and the ONLY change for an in-band account is watch -> activity rec: same Tier 2,
@@ -70,8 +113,7 @@
         if ("$($ctx.DaysSinceAccountCreated)" -match '^\d+$') {
             $createdDays = [int]$ctx.DaysSinceAccountCreated
             if ($createdDays -lt 30) { return $null }
-            if ($createdDays -lt 60 -and ($ctx.EmailSend -gt 0 -or $ctx.EmailReceive -gt 0 -or [int]$ctx.EmailRead -gt 0 -or
-                                          $ctx.TeamsTotal -gt 0 -or $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0)) {
+            if ($createdDays -lt 60 -and $hasWorkloadSignal030) {
                 $onboardingBand030 = $true
             }
             elseif ($createdDays -lt 60) {
@@ -137,29 +179,8 @@
         $isServiceAccountByPattern = ($ctx.UPN -match '(svc_|_svc@|sync_|_sync@|admin_|_admin@|noreply@|do-?not-?reply@|scanner@|printer@|fax@|room_|conf_)' -or
                                       ($ctx.AdminRoles -match 'Directory Synchronization Accounts'))
 
-        # Real-tenant finding (2026-07-19): a profiled NI-log 'Automation' verdict (steady
-        # traffic, one app, 0% device-bound) is also exactly what a human's Teams client on
-        # an unregistered device produces -- gates the verdict-Automation branch below on
-        # the absence of direct human-interaction evidence (see Test-HasHumanTeamsSignal).
-        $hasHumanTeamsSignal = Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized
-        # BF-110: this file read no Teams CLIENT signal at all -- TeamsUsesDesktop/Web/Mobile
-        # come from the teamsDeviceUsage report, a DIFFERENT report from the teamsActivity
-        # counters TeamsTotal sums, so a Teams lurker (client open, reads channels, posts
-        # nothing, joins no meeting) has every device flag true and TeamsTotal 0. 030 was out
-        # of step with its own context object here: UserContext.psm1's HasAnyActivity already
-        # reads those three booleans. PR #161 widened rather than narrowed the gap by routing
-        # ChromeOS onto TeamsUsesWeb -- the Uses* booleans below cover only the five Office
-        # desktop/web/mobile apps and never Teams.
-        #
-        # Same expression as 090:10 / 091:45-48 (PR #160), TeamsPlatStr included: it is the
-        # structural guard for any future platform column wired up without its own boolean,
-        # not dead code. TeamsTotal and TeamsMeetingsOrganized are deliberately NOT folded in
-        # here -- each consumer below already handles them (via $hasHumanTeamsSignal or its
-        # own TeamsTotal term), and keeping this flag to the client axis alone is what makes
-        # each call site readable as 'the axis 030 could not see'.
-        $hasTeamsClientUse030 = ($ctx.TeamsUsesDesktop -or $ctx.TeamsUsesWeb -or $ctx.TeamsUsesMobile -or
-                                 ($ctx.TeamsPlatStr -and $ctx.TeamsPlatStr -ne ''))
-        # BF-110 (cubic r1, P1): the flag above is a NEGATION at every site that matters -- the
+        # BF-110 (cubic r1, P1): $hasTeamsClientUse030 (hoisted above the grace band) is a
+        # NEGATION at every site that matters -- the
         # receive-only shape gate requires -not $hasTeamsClientUse030, and the flat
         # never-signed-in branch is reached only when it is false. Read from a run where the
         # teamsDeviceUsage report was never collected, that negation is not a measured "no
@@ -355,8 +376,7 @@
             $rec.Confidence = if ($hold030Pattern.Demote) { 'Review' } else { 'Medium' }
             $rec.Tier       = 1
             $results.Add($rec)
-        } elseif ($ctx.EmailSend -gt 0 -or $ctx.EmailReceive -gt 0 -or [int]$ctx.EmailRead -gt 0 -or $ctx.TeamsTotal -gt 0 -or $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0 -or
-                 $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or $hasHumanTeamsSignal -or $hasTeamsClientUse030) {
+        } elseif ($hasWorkloadSignal030) {
             # BF-073: EmailRead is added on the same reasoning, and ONLY here. It is a separate
             # field from EmailTotal's Send + Receive sum (UserContext.psm1:177 vs :178), so an
             # account whose mailbox is demonstrably being opened -- but which neither sent nor
