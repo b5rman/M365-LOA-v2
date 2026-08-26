@@ -182,6 +182,15 @@
         # either reaches them through PlanCapabilityAliases, which is what makes the
         # held-OR-canonical form below load-bearing rather than belt-and-braces -- a literal
         # list of all eight spellings would leave the alias leg unfalsifiable.
+        #
+        # THE TWO ENTRIES ARE NOT SYMMETRIC, and the asymmetry is why the alias leg must stay.
+        # 'O365_BUSINESS_ESSENTIALS' can never match on the HELD leg here: it is unconditionally
+        # in $naBizBasicSkus above, so holding it always sets $naHeldBasic, which short-circuits
+        # this whole assignment to $null. It is reachable only through Resolve-SkuCanonicalBase,
+        # as the target of the four Basic-family aliases. 'STANDARDPACK' matches on either leg.
+        # Deleting the canonical hop as "belt-and-braces" would therefore delete the entire
+        # Basic-family half of this widening AND every no-Teams E1 spelling; two tests fail
+        # exactly there.
         $naOverlapCandidateSkus = @('O365_BUSINESS_ESSENTIALS', 'STANDARDPACK')
         $naClaimedOverlapSku = if ($naHeldBasic) { $null } else {
             @($ctx.SkuList | Where-Object {
@@ -312,7 +321,14 @@
         $rec.Tier       = 2
         # cubic r4 P2 (conf 10): a co-held Basic seat is an overlap a human must resolve --
         # set AFTER the base Confidence assignment so it overrides only on this path.
-        if ($naHeldBasic) { $rec.Confidence = 'Review' }
+        #
+        # A3 fix round (PR-B): $naBridgeSku joins it. Keyed on $naHeldBasic alone the demotion
+        # ran the wrong way round -- a co-held Basic with NO 070 claim demoted, while a co-held
+        # E1 that 070 ACTIVELY flags as redundant stayed Medium, so the weaker signal demoted
+        # and the stronger did not for structurally the same overlap. The Basic behaviour is
+        # unchanged by construction (a co-held Basic always satisfies the second disjunct).
+        # rec.Savings is 0 on every path in this file, so nothing moves financially.
+        if ($naBridgeSku -or $naHeldBasic) { $rec.Confidence = 'Review' }
         return $rec
     }
 }

@@ -50,19 +50,22 @@
         # The six counters below are exactly the numeric terms that branch's own gate reads
         # first (see the elseif further down), so a non-zero here STRUCTURALLY guarantees that
         # gate is satisfied: such an account can never reach the flat "genuinely never signed
-        # in" else, which books the full annual cost. What it CAN otherwise reach are the two
-        # Tier-1 AUTOMATION_ACCOUNT branches and the two SHARED_MBX_CANDIDATE exits, and the
-        # band suppressed all four today -- deliberately, per this same comment's "applying to
-        # every branch incl. the AUTOMATION_ACCOUNT pattern". $onboardingBand030 keeps that
-        # suppression exactly, so the ONLY change for an in-band account is watch -> activity
-        # rec: same Tier 2, same Savings 0, same Review -- and the emitted rec is re-stamped
-        # back to the watch's own Tag / Category / Priority by the block at the FOOT of this
-        # Evaluate, so every downstream guard sees exactly what it sees today. Read that block
-        # before changing anything here: leaving the rec tagged NEVER_SIGNED_IN is NOT safe.
-        # Six guards (081/085/095/100/130/150) key on ONBOARDING_WATCH and nothing else, and
-        # their NEVER_SIGNED_IN half is the SAVINGS-AWARE Test-FullCostRemovalClaimed, which a
-        # Savings-0 activity rec does not satisfy -- measured, that drop newly books EUR 104-352
-        # of 095 and EUR 32-60 of 081 on a 30-59-day-old account.
+        # in" else, which books the full annual cost. The band's early return suppressed EVERY
+        # other emission in this file today, deliberately, per this same comment's "applying to
+        # every branch incl. the AUTOMATION_ACCOUNT pattern". Of those, four can actually be
+        # reached once the return is gone -- the two Tier-1 AUTOMATION_ACCOUNT branches and the
+        # two SHARED_MBX_CANDIDATE exits -- so $onboardingBand030 guards exactly those four,
+        # and the ONLY change for an in-band account is watch -> activity rec: same Tier 2,
+        # same Savings 0, same Review, and the emitted rec is re-stamped back to the watch's
+        # own Tag / Category / Priority by the block at the FOOT of this Evaluate, so every
+        # downstream guard sees exactly what it sees today. Read that block before changing
+        # anything here: leaving the rec tagged NEVER_SIGNED_IN is NOT safe. Six guards
+        # (081/085/095/100/130/150) key on ONBOARDING_WATCH and nothing else; their
+        # NEVER_SIGNED_IN coverage comes from the SAVINGS-AWARE Test-FullCostRemovalClaimed
+        # (130 from its own savings-aware tag loop at 130:51-54, which carries no
+        # ONBOARDING_WATCH term at all), and a Savings-0 activity rec satisfies neither --
+        # measured, that drop newly books EUR 104-352 of 095 and EUR 32-60 of 081 on a
+        # 30-59-day-old account.
         $onboardingBand030 = $false
         if ("$($ctx.DaysSinceAccountCreated)" -match '^\d+$') {
             $createdDays = [int]$ctx.DaysSinceAccountCreated
@@ -777,16 +780,24 @@
         # 095-Shelfware INACTIVE_ADDON and EUR 32-60 of 081-BusinessToFrontline
         # FRONTLINE_DOWNGRADE on 30-59-day-old accounts. The grace band's contract with its
         # ~34 downstream deference guards rides on THIS TAG ALONE: six of them
-        # (081/085/095/100/130/150) key on nothing else, and every other guard's
-        # NEVER_SIGNED_IN half is either the same blanket ContainsKey or the SAVINGS-AWARE
-        # Test-FullCostRemovalClaimed -- which a Savings-0 activity rec does not satisfy.
+        # (081/085/095/100/130/150) key on nothing else, and their NEVER_SIGNED_IN coverage is
+        # the SAVINGS-AWARE Test-FullCostRemovalClaimed (130's is its own savings-aware tag
+        # loop at 130:51-54, which carries no ONBOARDING_WATCH term at all) -- which a
+        # Savings-0 activity rec does not satisfy. Every other guard pairs the two keys.
         #
         # The account is still 30-59 days old, so the band genuinely still applies to every
         # OTHER scenario. What was wrong was only the NARRATIVE this card told about it. So
         # the rec keeps the activity branch's text -- that is the whole of A2 -- and every
         # other field is re-stamped to exactly what the watch emits today: same Tag, Category
-        # and Priority, with Tier 2 / Savings 0 / Review already matching. Nothing downstream,
-        # in either dashboard or in the remediation engine, can tell the difference.
+        # and Priority, with Tier 2 / Savings 0 / Review already matching.
+        #
+        # SCOPE OF THAT CLAIM, and it matters: no downstream consumer can tell the difference
+        # in any FIELD it branches on. The TEXT is deliberately different -- that is the whole
+        # of A2 -- and both dashboards plus the remediation per-user detail render rec.Text,
+        # so CATEGORY-LEVEL COPY about this tag has to describe both shapes. It was reworded
+        # with this change (M365-Heatmap.ps1's Onboarding Watch guide entry and
+        # remediation/RemediationActions.json's ONBOARDING_WATCH prerequisite and steps); a
+        # future edit to either must keep covering an account that DOES show activity.
         #
         # Safe by construction: the four $onboardingBand030 guards above leave the generic
         # activity rec as the ONLY reachable emission for an in-band account, and that rec is

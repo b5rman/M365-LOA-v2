@@ -55428,6 +55428,7 @@ Describe 'PR-B -- coherence-logic fixes (B5 / B1 / A2 / A3)' {
         $script:prb100 = $script:allScenarios | Where-Object { $_.Tag -eq 'COPILOT' }
         $script:prb030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
         $script:prb070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $script:prb081 = $script:allScenarios | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' }
         $script:prb095 = $script:allScenarios | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }
         $script:prb245 = $script:allScenarios | Where-Object { $_.Tag -eq 'SPO_PLAN_MISMATCH' }
         $script:prb271 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' }
@@ -55590,11 +55591,20 @@ Describe 'PR-B -- coherence-logic fixes (B5 / B1 / A2 / A3)' {
             ([regex]::Matches($rec.Text, [regex]::Escape($script:prbActNote3))).Count | Should -Be 1
         }
 
-        It 'TWIN: 190 and 255 still render the byte-identical activation sentence' {
+        It 'TWIN: the activation sentence 190 renders is byte-identical to 255''s' {
+            # Fix round: this used to assert each card CONTAINS one hardcoded constant, which
+            # is a containment check against a third string -- it would pass with the two
+            # files drifted apart in any way the constant does not cover, and it duplicated
+            # the pre-existing FU-12 guard. Same shape as the Item-2 twin below: extract the
+            # sentence from each rendering independently and compare them to EACH OTHER.
             $r190 = Get-PrbE3ToE1 -Scenario $script:prb190 -Ctx (New-PrbE3Ctx) -Tenant (New-PrbActTenant -Activations 3)
             $r255 = Get-PrbE3ToE1 -Scenario $script:prb255 -Ctx (New-PrbE3Ctx -Skus @('SPE_E3')) -Tenant (New-PrbActTenant -Activations 3)
-            $r190.Text | Should -BeLike "*$script:prbActNote3*"
-            $r255.Text | Should -BeLike "*$script:prbActNote3*"
+            $rx = ' Note: \d+ desktop activations? .*?before the change\.'
+            $m190 = [regex]::Match($r190.Text, $rx)
+            $m255 = [regex]::Match($r255.Text, $rx)
+            $m190.Success | Should -BeTrue -Because 'non-vacuity: 190 must carry an activation sentence'
+            $m255.Success | Should -BeTrue -Because 'non-vacuity: 255 must carry an activation sentence'
+            $m190.Value | Should -BeExactly $m255.Value
         }
     }
 
@@ -55829,6 +55839,54 @@ Describe 'PR-B -- coherence-logic fixes (B5 / B1 / A2 / A3)' {
                 $r[0].Tag | Should -Be 'SHARED_MBX_CANDIDATE'
                 $r[0].Savings | Should -BeGreaterThan 0
             }
+
+            # The test above cannot reach the BLOCKED exit: with no archive and a mailbox
+            # under 50 GB, $rcvArchiveBlocked and $rcvOversize are both false. That exit is
+            # the more dangerous of the two, because it RETURNS before the foot re-stamp --
+            # so without its guard an in-band account emits SHARED_MBX_CANDIDATE alone,
+            # ONBOARDING_WATCH never enters priorResults, and every downstream guard reopens.
+            # Its own Savings is 0; the money is entirely downstream, which is why the third
+            # test here chains a real consumer.
+            It 'the BLOCKED conversion exit is closed in band too -- it returns before the foot re-stamp' {
+                foreach ($blocker in @('archive', 'oversize')) {
+                    $ctx = New-PrbBandCtx -Receive 300 -MailboxMB 500
+                    if ($blocker -eq 'archive') { $ctx.HasArchiveMailbox = $true } else { $ctx.MailboxSizeMB = 60000 }
+                    $r = @(Invoke-Scenarios -Scenarios @($script:prb030) -Context $ctx -TenantContext (New-TestTenantContext))
+                    $r.Count | Should -Be 1 -Because "the $blocker shape must still produce exactly one rec"
+                    $r[0].Tag | Should -Be 'ONBOARDING_WATCH' -Because "the $blocker exit must not strip the deference key"
+                    $r[0].Savings | Should -Be 0
+                    $r[0].Text | Should -Not -Match 'Conversion to an unlicensed shared mailbox is blocked'
+                }
+            }
+
+            It 'CONTROL: both blocked shapes DO reach that exit at 90 days -- the guard is not vacuous' {
+                foreach ($blocker in @('archive', 'oversize')) {
+                    $ctx = New-PrbBandCtx -Days 90 -Receive 300 -MailboxMB 500
+                    if ($blocker -eq 'archive') { $ctx.HasArchiveMailbox = $true } else { $ctx.MailboxSizeMB = 60000 }
+                    $r = @(Invoke-Scenarios -Scenarios @($script:prb030) -Context $ctx -TenantContext (New-TestTenantContext))
+                    $r[0].Tag | Should -Be 'SHARED_MBX_CANDIDATE' -Because "the $blocker shape must genuinely reach the blocked exit out of band"
+                    $r[0].Text | Should -Match 'Conversion to an unlicensed shared mailbox is blocked'
+                    $r[0].Savings | Should -Be 0
+                }
+            }
+
+            It 'the blocked shape keeps downstream money closed in band, and opens it at 90 days' {
+                # The blocked exit books nothing itself -- this is what its guard actually
+                # protects. 095 is the measured consumer from the sweep.
+                $mk = {
+                    param([int]$Days)
+                    $c = New-PrbBandCtx -Days $Days -Receive 300 -MailboxMB 500 -Skus @('SPE_E3', 'VISIOCLIENT')
+                    $c.HasArchiveMailbox = $true
+                    return $c
+                }
+                $inBand = @(Invoke-Scenarios -Scenarios @($script:prb030, $script:prb095) -Context (& $mk 45) -TenantContext (New-TestTenantContext))
+                @($inBand | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }) | Should -BeNullOrEmpty
+                ($inBand | Measure-Object -Property Savings -Sum).Sum | Should -Be 0
+
+                $outBand = @(Invoke-Scenarios -Scenarios @($script:prb030, $script:prb095) -Context (& $mk 90) -TenantContext (New-TestTenantContext))
+                @($outBand | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }).Count |
+                    Should -Be 1 -Because 'non-vacuity: 095 must genuinely fire on this stack once the band no longer applies'
+            }
         }
 
         Context 'the deference mirror -- no downstream money may newly surface' {
@@ -55845,6 +55903,28 @@ Describe 'PR-B -- coherence-logic fixes (B5 / B1 / A2 / A3)' {
                 $addon = @($r | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
                 $addon.Count | Should -Be 1
                 $addon[0].Savings | Should -BeGreaterThan 0
+            }
+
+            It '081-BusinessToFrontline stays silent beside an in-band activity card (the measured EUR 60.24 case)' {
+                # The second regression the foot comment cites. Same shape as the 095 pair:
+                # 081 keys on ONBOARDING_WATCH alone, so the re-stamp is the only thing
+                # holding it, and an E1 stack is the population it prices.
+                $ctx = New-PrbLiveBandCtx -Skus @('STANDARDPACK')
+                $ctx.UsesWeb = $true
+                $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+                $r = @(Invoke-Scenarios -Scenarios @($script:prb030, $script:prb081) -Context $ctx -TenantContext (New-TestTenantContext))
+                @($r | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' }) | Should -BeNullOrEmpty
+                ($r | Measure-Object -Property Savings -Sum).Sum | Should -Be 0
+            }
+
+            It 'CONTROL: at 90 days 081 DOES fire on the identical stack' {
+                $ctx = New-PrbLiveBandCtx -Days 90 -Skus @('STANDARDPACK')
+                $ctx.UsesWeb = $true
+                $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+                $r = @(Invoke-Scenarios -Scenarios @($script:prb030, $script:prb081) -Context $ctx -TenantContext (New-TestTenantContext))
+                $fd = @($r | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' })
+                $fd.Count | Should -Be 1
+                $fd[0].Savings | Should -BeGreaterThan 0
             }
 
             It '245-SharePointMismatch stays silent in BOTH in-band states' {
@@ -55931,6 +56011,22 @@ Describe 'PR-B -- coherence-logic fixes (B5 / B1 / A2 / A3)' {
             $rec.Savings | Should -Be 0
         }
 
+        It 'the Review demotion follows the OVERLAP, not just the Basic spelling' {
+            # Fix round: keyed on $naHeldBasic alone the weaker signal demoted (a co-held
+            # Basic with no 070 claim) while the stronger did not (a co-held E1 that 070
+            # actively flags as redundant). Both bridge shapes now demote; the no-overlap
+            # card stays Medium, which is what proves the demotion is not unconditional.
+            (Get-PrbNaRec -Skus @('SPE_E3', 'STANDARDPACK') -Chained).Confidence | Should -Be 'Review'
+            (Get-PrbNaRec -Skus @('SPE_E3', 'Office_365_E1_(no_Teams)') -Chained).Confidence | Should -Be 'Review'
+            # Unchanged by construction -- a co-held Basic satisfies the second disjunct.
+            (Get-PrbNaRec -Skus @('M365_BUSINESS_STANDARD', 'M365_BUSINESS_BASIC') -Chained).Confidence | Should -Be 'Review'
+            (Get-PrbNaRec -Skus @('SPE_E3', 'M365_BUSINESS_BASIC')).Confidence | Should -Be 'Review'
+            # CONTROL: no overlap at all -- and an unclaimed co-held E1 is not an overlap
+            # this card can act on, so it stays Medium too.
+            (Get-PrbNaRec -Skus @('SPE_E3')).Confidence | Should -Be 'Medium'
+            (Get-PrbNaRec -Skus @('SPE_E3', 'STANDARDPACK')).Confidence | Should -Be 'Medium'
+        }
+
         It 'SAVINGS PIN: every shape above books exactly 0 -- this item moves text only' {
             $shapes = @(
                 @{ s = @('M365_BUSINESS_STANDARD', 'M365_BUSINESS_BASIC'); c = $true }
@@ -55945,6 +56041,58 @@ Describe 'PR-B -- coherence-logic fixes (B5 / B1 / A2 / A3)' {
                 $rec | Should -Not -BeNullOrEmpty -Because "271 must fire for $($sh.s -join '+')"
                 $rec.Savings | Should -Be 0
             }
+        }
+    }
+
+    # -------------------------------------------------------------------------------------
+    # FIX ROUND -- the ONBOARDING_WATCH tag now carries two card shapes, so its CATEGORY-LEVEL
+    # copy may no longer assert that the seat is idle. Both strings render beside the card:
+    # the guide entry is the modal opened from the heatmap tile, and the remediation
+    # prerequisite/steps appear in the remediation dashboard modal and in the proposal docx.
+    # The sharpest contradiction is an in-band receive-only account, which now reaches 030's
+    # prose conversion offer ("would free the license (approximately EUR X/yr)") -- under a
+    # category whose copy said the seat was provisioning lag and should be left alone. That is
+    # the repo's class-(c) contradictory-advice shape.
+    #
+    # Source scans, deliberately, and they live here rather than in GuideCoverage.Tests.ps1 /
+    # RemediationEngine.Tests.ps1 because those two check PRESENCE and schema -- neither can
+    # see that a present string became false. Each has a non-vacuity anchor first.
+    # -------------------------------------------------------------------------------------
+    Context 'FIX ROUND -- the ONBOARDING_WATCH category copy covers both shapes' {
+        BeforeAll {
+            $script:prbRepoRoot = Split-Path -Parent $PSScriptRoot
+            $script:prbActionsJson = Get-Content -LiteralPath (Join-Path $script:prbRepoRoot 'remediation\RemediationActions.json') -Raw
+            $script:prbHeatmapSrc = Get-Content -LiteralPath (Join-Path $script:prbRepoRoot 'M365-Heatmap.ps1') -Raw
+            $script:prbWatchEntry = ([regex]::Match($script:prbActionsJson, '"ONBOARDING_WATCH":\s*\{[^}]*\}')).Value
+            $script:prbGuideEntry = ([regex]::Match($script:prbHeatmapSrc, "'Onboarding Watch':'[^']*'")).Value
+        }
+
+        It 'the remediation action no longer asserts the seat is idle' {
+            $script:prbWatchEntry | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the ONBOARDING_WATCH entry must be locatable'
+            $script:prbWatchEntry | Should -Not -Match 'zero usage at this age'
+            $script:prbWatchEntry | Should -Not -Match 'still idle'
+            # It says WHY the seat is held back instead: its age.
+            $script:prbWatchEntry | Should -Match 'held back from reclaim by its age'
+            $script:prbWatchEntry | Should -Match '30-59 days old'
+        }
+
+        It 'the heatmap guide entry no longer asserts onboarding lag as fact' {
+            $script:prbGuideEntry | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the guide entry must be locatable'
+            $script:prbGuideEntry | Should -Not -Match 'likely onboarding lag, not license waste'
+            $script:prbGuideEntry | Should -Match 'held back from reclaim by its age, not by being idle'
+            $script:prbGuideEntry | Should -Match 'the per-user card states what was measured'
+            # The tile Desc is deliberately untouched -- "no sign-in yet" is still literally
+            # true, since 030 gates on the absence of an INTERACTIVE sign-in.
+            $script:prbHeatmapSrc | Should -Match "Desc='New account \(30-59d\), no sign-in yet'"
+        }
+
+        It 'the two strings stay ASCII and JS-safe (the PR #116 class)' {
+            foreach ($t in @($script:prbWatchEntry, $script:prbGuideEntry)) {
+                $t | Should -Not -Match '[^\x00-\x7F]'
+            }
+            # A doubled apostrophe inside the single-quoted here-string emits a literal '' into
+            # the client JS and kills every inline script in the page.
+            $script:prbGuideEntry | Should -Not -Match "''"
         }
     }
 }
