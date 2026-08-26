@@ -46,7 +46,16 @@
         # necessity -- the watch card is always Savings=0, so a savings-aware term would be
         # a permanent no-op.
         $onboardingWatch = $priorResults.ContainsKey('ONBOARDING_WATCH')
-        $onboardingWatchNote = " This account is still inside its onboarding window, so the absence of activity is expected provisioning lag rather than evidence of an unused license -- no saving is claimed here. Re-check once the account passes 60 days."
+        # G2 (Grok cross-vendor review, 2026-08-26): this note asserted BOTH claims PR-B
+        # corrected in the heatmap guide and RemediationActions.json, and for the same reason --
+        # 030's watch band no longer implies an idle account, so ONBOARDING_WATCH now reaches
+        # accounts with measured delegated / shared / non-interactive activity. Left as it was,
+        # this card asserted "the absence of activity" on a user whose Onboarding Watch card,
+        # rendered beside it, lists what that activity is -- the self-contradiction class this
+        # PR exists to close. The deferral half went the same way: an in-band card that names a
+        # concrete option no longer has to wait for the 60-day mark. The "no saving is claimed
+        # here" clause is load-bearing and unchanged -- it is why this scenario zeroes.
+        $onboardingWatchNote = " This account is still inside its onboarding window, so it is held back from reclaim by its age rather than by being idle -- no saving is claimed here. Where activity was measured for it, the account's Onboarding Watch card names what that activity is; where nothing was measured, re-check once the account passes 60 days."
         if (-not $tenant -or -not $tenant.SkuData) { return $null }
 
         $copilotProductivitySkus = $tenant.SkuData.CopilotProductivitySkus
@@ -450,14 +459,25 @@
                 } else {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'AI_OVERLAP_REVIEW'; $rec.Category = 'Copilot Adoption'
-                    # BF-050: the "Potential savings" clause is dropped entirely when unpriced --
-                    # printing "EUR 0.00/mo (EUR 0.00/yr)" reads as a measured zero rather than a
+                    # BF-050: the figure clause is dropped entirely when unpriced -- printing
+                    # "EUR 0.00/mo (EUR 0.00/yr)" reads as a measured zero rather than a
                     # missing price. Savings was already 0 on this branch, so no money moves.
-                    $tpPotential = if ($tpPriced) { " Potential savings: $([char]0x20AC)$($tpCost.ToString('N2'))/mo ($([char]0x20AC)$($tpAnnual.ToString('N2'))/yr)." } else { $tpNoPriceNote }
+                    # The unpriced arm ($tpNoPriceNote) is untouched by the rewording below:
+                    # it already quotes no figure at all.
+                    #
+                    # PR-B (B1): this card books NOTHING by design (see the Savings comment
+                    # below) yet it rendered its figure under "Potential savings:" -- the
+                    # BOOKING voice this repo reserves for a booked amount, and since v0.9.159
+                    # a TRAILING one of those labels is lifted into a euro BADGE, so a EUR 0
+                    # finding advertised money its own Savings column does not carry. Moved to
+                    # the standing zero-fork conditional voice (195/210/232's "would otherwise
+                    # save about"), which states why the figure is not booked and matches no
+                    # extractAmount pattern, so it cannot chip. The magnitude stays visible.
+                    $tpPotential = if ($tpPriced) { " Removing Teams Premium would otherwise save about $([char]0x20AC)$($tpCost.ToString('N2'))/mo ($([char]0x20AC)$($tpAnnual.ToString('N2'))/yr) -- shown for comparison only and not booked, since the meetings organized may be legitimate Premium use." } else { $tpNoPriceNote }
                     $rec.Text = "Has both Teams Premium$tpMo and Microsoft 365 Copilot. Copilot includes Teams Intelligent Recap. This user organized $(Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'meeting') -- review whether Premium's advanced webinar branding is needed.$tpPotential"
                     # Savings stay 0: the user IS organizing meetings, so Teams Premium may be
                     # in legitimate use -- claiming the full annual cost would inflate the
-                    # savings column for a Review-confidence finding (text says "potential").
+                    # savings column for a Review-confidence finding.
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                     $results.Add($rec)
                 }

@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,414 tests
+tests/                                   # 29 Pester test files, 5,474 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,32 +443,41 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.161** -- latest change below; the full history (167 entries) is in
+Current: **v0.9.162** -- latest change below; the full history (168 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.161 -- The PIM note stops contradicting the compliance card
+### v0.9.162 -- Cards that agree with themselves: a restored savings badge, an honest onboarding note
 
-- Two checks disagreed about the same account. The admin review treats a standalone Microsoft Entra
-  ID Governance P2 licence as PIM-enabling; the compliance check does not count it, so it still
-  raises a PIM licensing gap and prices the remedy. On an admin holding only that licence the two
-  cards contradicted: one said to retain the PIM-enabling licence, the other said none was held.
-- The admin review now decides its "PIM licensing is assessed separately" pointer from what the
-  compliance check actually does, rather than from whether a licence is held. Those are different
-  questions and were being answered by one test. The wording that names the held licence is
-  unchanged and still correct, so the affected admin now reads both -- the licence is worth keeping,
-  and the licensing question is assessed elsewhere.
-- Two in-code justifications were wrong and are corrected, including one claiming this licence can
-  only reach an account through a bundle. It can be held on its own, which is the whole population
-  the disagreement affects.
-- A second half of the same mistake is fixed with it. The compliance check skips room, equipment and
-  phone-resource accounts entirely, and skips disabled accounts that still hold a licence -- so for
-  an admin-flagged account of any of those kinds the pointer promised an assessment that never
-  appears. The pointer now follows every condition the compliance check applies, not just its
-  licence test, and a drift guard fails the test run if that check gains a condition the admin
-  review does not account for.
-- No figure changes: savings, tier, confidence and compliance cost are identical across all seven
-  PIM states.
-- **Test coverage**: 5,402 -> 5,414 Pester tests.
+- A new account that has not signed in yet is held back from reclaim assessment for its first sixty
+  days, on the assumption that a quiet new seat is provisioning lag rather than waste. That assumption
+  was stated as fact even when the account was plainly busy -- one account sending and receiving
+  thousands of messages through delegated access was still described as likely onboarding lag. The
+  card now describes the activity that was actually measured. The seat is still held back from reclaim
+  for its full sixty days, because the reason for the grace period is the account's age, not its
+  quietness -- so no figure changes anywhere.
+- The wording of that category has been corrected to match. It previously told the reader that zero
+  usage at this age is expected, which is no longer true of everything the category now covers.
+- The Office 365 E3 to E1 downgrade card lost its savings badge whenever desktop activation data was
+  available, because a closing remark about activations was placed after the figure and the badge is
+  only attached to a closing figure. The remark now comes first and the badge is back.
+- That same card did not mention a co-held Microsoft 365 Copilot add-on, though the equivalent card
+  elsewhere in the report does. On an account with measured Copilot use, a separate add-on cost went
+  unmentioned beside a downgrade proposal. It is now stated on both.
+- A Teams Premium card that deliberately books nothing -- because the user does organize meetings --
+  presented its figure in the same voice the report uses for savings it is actually claiming. It now
+  reads as a comparison rather than a proposal, matching how every other unbooked figure is presented.
+- A cross-reference that tells the reader two findings are alternative resolutions of the same overlap,
+  rather than two things to do, previously appeared for only one kind of co-held licence. It now
+  appears for the others as well, and those cards are marked for review consistently.
+- A conversion option offered to a new account inside its onboarding window did not carry the
+  OneDrive warning that the same option carries once the account is older. Converting a mailbox
+  preserves the mail but not the account's OneDrive content, and the older card says so. The two
+  now read the same, so the warning travels with the offer at every age.
+- One card still described accounts in the onboarding window as having no activity, after the
+  category was widened to include accounts that do show activity through delegated or shared
+  access. It now matches the wording used everywhere else, and defers only where nothing was
+  measured.
+- **Test coverage**: 5,414 -> 5,474 Pester tests.
 
 ## License
 

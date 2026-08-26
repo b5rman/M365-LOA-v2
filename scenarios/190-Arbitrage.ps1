@@ -371,16 +371,6 @@
                     # clause is omitted unconditionally once the question is determined, not
                     # merely when the number happens to be null.
                     $o365MbxNote190 = if ($holdAnswered190) { "" } else { " Mailbox ($($ctx.MailboxSizeMB) MB) is under Office 365 E1's 50 GB limit." }
-                    if ($exoDataVerified190 -or $holdAnswered190) {
-                        $holdNote190 = if ($holdAnswered190) { Get-NoCloudMailboxHoldNote } else { "" }
-                        $rec.Text = "Holds Office 365 E3 ($([char]0x20AC)$($o365E3Price.ToString('N2'))/mo) but uses web/mobile apps only (no desktop app usage detected in the last $rpDays190 days).$o365MbxNote190$holdNote190 A downgrade to Office 365 E1 ($([char]0x20AC)$($o365E1Price.ToString('N2'))/mo) may be worth considering.$mdoNote ${e5Xref190}Potential savings: $([char]0x20AC)$($o365MonthlyShown.ToString('N2'))/mo ($([char]0x20AC)$($o365E3Save.ToString('N2'))/yr)."
-                        $rec.Savings = $o365E3Save
-                        $rec.Confidence = if ($o365MdoAddon -gt 0) { 'Review' } else { 'Medium' }
-                    } else {
-                        $rec.Text = "Holds Office 365 E3 ($([char]0x20AC)$($o365E3Price.ToString('N2'))/mo) but uses web/mobile apps only (no desktop app usage detected in the last $rpDays190 days).$o365MbxNote190 Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading.$mdoNote ${e5Xref190}If clear, Office 365 E1 ($([char]0x20AC)$($o365E1Price.ToString('N2'))/mo) would free approximately $([char]0x20AC)$($o365MonthlyShown.ToString('N2'))/mo ($([char]0x20AC)$($o365E3Save.ToString('N2'))/yr)."
-                        $rec.Savings = 0
-                        $rec.Confidence = 'Review'
-                    }
                     # FU-12: the Activations report answers a question this card's own premise
                     # depends on and never asked. "Desktop app access ... may not be needed" is
                     # inferred from the M365 Apps USAGE report (opened in the window), while the
@@ -396,16 +386,55 @@
                     # "(no desktop activations)" claim from this very sentence precisely because
                     # nothing read the report; reading it makes the claim legitimate again.
                     # Wording is byte-identical to 255-E3ToE1Downgrade's (the twins rule).
+                    #
+                    # PR-B (B5, item 1): built ONCE here, ABOVE the branch, because the booked
+                    # arm now interpolates it AHEAD of its trailing money sentence. Both
+                    # dashboards lift a euro badge only from a TRAILING money sentence, so the
+                    # old unconditional `$rec.Text +=` left the figure buried in a bullet on
+                    # every booked card of a run where the activations report loaded (1 of 1 on
+                    # the reference run). 255's twin was reordered the same way in PR S4 -- only
+                    # the ASSEMBLY ORDER differs between the two files, never this wording.
                     $actKnown190 = ($tenant -and $tenant.ContainsKey('AvailableData') -and @($tenant.AvailableData) -contains 'ActivationsData')
                     $actCount190 = Get-DesktopActivationCount -Lookups $tenant.Lookups -Upn $ctx.UPN
-                    $rec.Text += if (-not $actKnown190) { "" }
-                                 elseif ($actCount190 -gt 0) {
-                                     $actNoun190 = Get-LoaCountPhrase -Count $actCount190 -Singular 'desktop activation'
-                                     $actVerb190 = if ($actCount190 -eq 1) { 'exists' } else { 'exist' }
-                                     $actRef190  = if ($actCount190 -eq 1) { 'it is' } else { 'they are' }
-                                     " Note: $actNoun190 $actVerb190 for this account; verify $actRef190 no longer used before the change."
-                                 }
-                                 else { " No desktop Office activations are recorded for this account either." }
+                    $actNote190 = if (-not $actKnown190) { "" }
+                                  elseif ($actCount190 -gt 0) {
+                                      $actNoun190 = Get-LoaCountPhrase -Count $actCount190 -Singular 'desktop activation'
+                                      $actVerb190 = if ($actCount190 -eq 1) { 'exists' } else { 'exist' }
+                                      $actRef190  = if ($actCount190 -eq 1) { 'it is' } else { 'they are' }
+                                      " Note: $actNoun190 $actVerb190 for this account; verify $actRef190 no longer used before the change."
+                                  }
+                                  else { " No desktop Office activations are recorded for this account either." }
+                    # PR-B (B5, item 2): the co-held Copilot disclosure 255's booked arm has
+                    # carried since task C8 and this twin never called at all -- on the one live
+                    # card whose Copilot segment shows measured Word/Excel/PowerPoint use, a
+                    # EUR 327/yr add-on sat undisclosed beside a booked downgrade. Office 365 E1
+                    # is on the full edition's Learn-published qualifying-base list, so the note
+                    # is reassurance the reader would otherwise have to establish themselves.
+                    #
+                    # 255's call shape exactly: Teams continuity comes from
+                    # Get-TeamsContinuityForSwap (a USER-CAPABILITY question -- reading the
+                    # target's own bundle alone was fix wave 2's CRITICAL), and the target name
+                    # from the catalogue rather than this branch's own display literal. BOOKED
+                    # ARM ONLY, exactly as in 255: the hedged arm proposes nothing to reassure
+                    # about. Placed BEFORE the money sentence for the same reason as $actNote190.
+                    $e1KeepsTeams190 = Get-TeamsContinuityForSwap -SkuList $ctx.SkuList -ReplacedSku 'ENTERPRISEPACK' -TargetSku 'STANDARDPACK' -SkuData $tenant.SkuData -RequireSourceHadTeams
+                    $copilotNote190 = Get-CopilotCoHeldNote -SkuList $ctx.SkuList -TargetSku 'STANDARDPACK' -TargetName (Resolve-SkuFriendlyName 'STANDARDPACK') -TargetKeepsTeams $e1KeepsTeams190 -SkuData $tenant.SkuData
+                    $bookedPath190 = $false
+                    if ($exoDataVerified190 -or $holdAnswered190) {
+                        $holdNote190 = if ($holdAnswered190) { Get-NoCloudMailboxHoldNote } else { "" }
+                        $rec.Text = "Holds Office 365 E3 ($([char]0x20AC)$($o365E3Price.ToString('N2'))/mo) but uses web/mobile apps only (no desktop app usage detected in the last $rpDays190 days).$o365MbxNote190$holdNote190 A downgrade to Office 365 E1 ($([char]0x20AC)$($o365E1Price.ToString('N2'))/mo) may be worth considering.$mdoNote$copilotNote190$actNote190 ${e5Xref190}Potential savings: $([char]0x20AC)$($o365MonthlyShown.ToString('N2'))/mo ($([char]0x20AC)$($o365E3Save.ToString('N2'))/yr)."
+                        $rec.Savings = $o365E3Save
+                        $rec.Confidence = if ($o365MdoAddon -gt 0) { 'Review' } else { 'Medium' }
+                        $bookedPath190 = $true
+                    } else {
+                        $rec.Text = "Holds Office 365 E3 ($([char]0x20AC)$($o365E3Price.ToString('N2'))/mo) but uses web/mobile apps only (no desktop app usage detected in the last $rpDays190 days).$o365MbxNote190 Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading.$mdoNote ${e5Xref190}If clear, Office 365 E1 ($([char]0x20AC)$($o365E1Price.ToString('N2'))/mo) would free approximately $([char]0x20AC)$($o365MonthlyShown.ToString('N2'))/mo ($([char]0x20AC)$($o365E3Save.ToString('N2'))/yr)."
+                        $rec.Savings = 0
+                        $rec.Confidence = 'Review'
+                    }
+                    # PR-B (B5, item 1) -- 255's idiom: the hedged arm carries no trailing
+                    # money sentence to protect, so it keeps the append; the booked arm above
+                    # interpolates the same note ahead of its figure. One note, never two.
+                    if (-not $bookedPath190) { $rec.Text += $actNote190 }
                     $rec.Tier = 2
                     # BF-146 producer stamp (batch-B class (b)). This branch's subject SKU is
                     # the fixed literal ENTERPRISEPACK its own gate at :194 tests for, so a

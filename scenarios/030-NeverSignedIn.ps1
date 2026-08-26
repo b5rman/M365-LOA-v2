@@ -38,10 +38,85 @@
         #   - 60+ days: normal Never Signed In assessment below
         # Only applies when the creation date is actually known -- an unknown date keeps
         # the existing ambiguous-wording treatment.
+        #
+        # Real-tenant finding (2026-07-19): a profiled NI-log 'Automation' verdict (steady
+        # traffic, one app, 0% device-bound) is also exactly what a human's Teams client on
+        # an unregistered device produces -- gates the verdict-Automation branch below on
+        # the absence of direct human-interaction evidence (see Test-HasHumanTeamsSignal).
+        $hasHumanTeamsSignal = Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized
+        # BF-110: this file read no Teams CLIENT signal at all -- TeamsUsesDesktop/Web/Mobile
+        # come from the teamsDeviceUsage report, a DIFFERENT report from the teamsActivity
+        # counters TeamsTotal sums, so a Teams lurker (client open, reads channels, posts
+        # nothing, joins no meeting) has every device flag true and TeamsTotal 0. 030 was out
+        # of step with its own context object here: UserContext.psm1's HasAnyActivity already
+        # reads those three booleans. PR #161 widened rather than narrowed the gap by routing
+        # ChromeOS onto TeamsUsesWeb -- the Uses* booleans below cover only the five Office
+        # desktop/web/mobile apps and never Teams.
+        #
+        # Same expression as 090:10 / 091:45-48 (PR #160), TeamsPlatStr included: it is the
+        # structural guard for any future platform column wired up without its own boolean,
+        # not dead code. TeamsTotal and TeamsMeetingsOrganized are deliberately NOT folded in
+        # here -- each consumer below already handles them (via $hasHumanTeamsSignal or its
+        # own TeamsTotal term), and keeping this flag to the client axis alone is what makes
+        # each call site readable as 'the axis 030 could not see'.
+        $hasTeamsClientUse030 = ($ctx.TeamsUsesDesktop -or $ctx.TeamsUsesWeb -or $ctx.TeamsUsesMobile -or
+                                 ($ctx.TeamsPlatStr -and $ctx.TeamsPlatStr -ne ''))
+        # THE activity signal, computed ONCE and read by exactly two gates: the onboarding
+        # band immediately below, and the "activity detected despite no sign-in" elseif far
+        # further down. They were two hand-maintained copies for one PR and immediately
+        # drifted -- the band mirrored only the six numeric counters and silently dropped the
+        # continuation line's five (UsesDesktop/UsesWeb/UsesMobile + the two Teams flags), so
+        # an in-band account whose only evidence was desktop-app or Teams-client usage was
+        # still told "onboarding lag" while the tool held evidence it was in use. Three
+        # reviewers read the two gates as equal because the first line of each matched.
+        #
+        # One variable, two readers: the equality is now STRUCTURAL, not a claim a reader has
+        # to verify by eye. The two flags above are hoisted here for it -- both are pure reads
+        # of ctx (Test-HasHumanTeamsSignal is a single boolean expression over three ints),
+        # nothing between here and their old position consumed them, and no other ordering
+        # depends on it.
+        $hasWorkloadSignal030 = ($ctx.EmailSend -gt 0 -or $ctx.EmailReceive -gt 0 -or [int]$ctx.EmailRead -gt 0 -or $ctx.TeamsTotal -gt 0 -or $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0 -or
+                                 $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or $hasHumanTeamsSignal -or $hasTeamsClientUse030)
+
+        # A2 (PR-B): the watch is a NARRATIVE -- "provisioned, not touched yet, give it time"
+        # -- and measured workload activity falsifies it outright. On the 20260825 reference
+        # run 1 of 3 watch rows carried 173 sent / 2,932 received / 3,617 read and was still
+        # told "This is likely onboarding lag rather than license waste". So the watch is now
+        # emitted only for a genuinely untouched account; an in-band account WITH activity
+        # falls through to the "activity detected despite no sign-in" branch, which describes
+        # what was actually observed.
+        #
+        # $hasWorkloadSignal030 is the SAME VARIABLE the "activity detected despite no
+        # sign-in" elseif reads -- not a mirror of it, so the two can no longer disagree, and
+        # a true value here structurally guarantees that gate is satisfied: such an account
+        # can never reach the flat "genuinely never signed in" else, which books the full
+        # annual cost. (cubic PR #204 P1: this used to be a SIX-term copy of an ELEVEN-term
+        # gate, which left desktop-app and Teams-client evidence unhonoured in band.)
+        #
+        # The band's early return suppressed EVERY other emission in this file today,
+        # deliberately, per this same comment's "applying to every branch incl. the
+        # AUTOMATION_ACCOUNT pattern". Of those, four can actually be
+        # reached once the return is gone -- the two Tier-1 AUTOMATION_ACCOUNT branches and the
+        # two SHARED_MBX_CANDIDATE exits -- so $onboardingBand030 guards exactly those four,
+        # and the ONLY change for an in-band account is watch -> activity rec: same Tier 2,
+        # same Savings 0, same Review, and the emitted rec is re-stamped back to the watch's
+        # own Tag / Category / Priority by the block at the FOOT of this Evaluate, so every
+        # downstream guard sees exactly what it sees today. Read that block before changing
+        # anything here: leaving the rec tagged NEVER_SIGNED_IN is NOT safe. Six guards
+        # (081/085/095/100/130/150) key on ONBOARDING_WATCH and nothing else; their
+        # NEVER_SIGNED_IN coverage comes from the SAVINGS-AWARE Test-FullCostRemovalClaimed
+        # (130 from its own savings-aware tag loop at 130:51-54, which carries no
+        # ONBOARDING_WATCH term at all), and a Savings-0 activity rec satisfies neither --
+        # measured, that drop newly books EUR 104-352 of 095 and EUR 32-60 of 081 on a
+        # 30-59-day-old account.
+        $onboardingBand030 = $false
         if ("$($ctx.DaysSinceAccountCreated)" -match '^\d+$') {
             $createdDays = [int]$ctx.DaysSinceAccountCreated
             if ($createdDays -lt 30) { return $null }
-            if ($createdDays -lt 60) {
+            if ($createdDays -lt 60 -and $hasWorkloadSignal030) {
+                $onboardingBand030 = $true
+            }
+            elseif ($createdDays -lt 60) {
                 $watch = [Recommendation]::new()
                 $watch.Tag        = 'ONBOARDING_WATCH'
                 $watch.Category   = 'Onboarding Watch'
@@ -104,29 +179,8 @@
         $isServiceAccountByPattern = ($ctx.UPN -match '(svc_|_svc@|sync_|_sync@|admin_|_admin@|noreply@|do-?not-?reply@|scanner@|printer@|fax@|room_|conf_)' -or
                                       ($ctx.AdminRoles -match 'Directory Synchronization Accounts'))
 
-        # Real-tenant finding (2026-07-19): a profiled NI-log 'Automation' verdict (steady
-        # traffic, one app, 0% device-bound) is also exactly what a human's Teams client on
-        # an unregistered device produces -- gates the verdict-Automation branch below on
-        # the absence of direct human-interaction evidence (see Test-HasHumanTeamsSignal).
-        $hasHumanTeamsSignal = Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized
-        # BF-110: this file read no Teams CLIENT signal at all -- TeamsUsesDesktop/Web/Mobile
-        # come from the teamsDeviceUsage report, a DIFFERENT report from the teamsActivity
-        # counters TeamsTotal sums, so a Teams lurker (client open, reads channels, posts
-        # nothing, joins no meeting) has every device flag true and TeamsTotal 0. 030 was out
-        # of step with its own context object here: UserContext.psm1's HasAnyActivity already
-        # reads those three booleans. PR #161 widened rather than narrowed the gap by routing
-        # ChromeOS onto TeamsUsesWeb -- the Uses* booleans below cover only the five Office
-        # desktop/web/mobile apps and never Teams.
-        #
-        # Same expression as 090:10 / 091:45-48 (PR #160), TeamsPlatStr included: it is the
-        # structural guard for any future platform column wired up without its own boolean,
-        # not dead code. TeamsTotal and TeamsMeetingsOrganized are deliberately NOT folded in
-        # here -- each consumer below already handles them (via $hasHumanTeamsSignal or its
-        # own TeamsTotal term), and keeping this flag to the client axis alone is what makes
-        # each call site readable as 'the axis 030 could not see'.
-        $hasTeamsClientUse030 = ($ctx.TeamsUsesDesktop -or $ctx.TeamsUsesWeb -or $ctx.TeamsUsesMobile -or
-                                 ($ctx.TeamsPlatStr -and $ctx.TeamsPlatStr -ne ''))
-        # BF-110 (cubic r1, P1): the flag above is a NEGATION at every site that matters -- the
+        # BF-110 (cubic r1, P1): $hasTeamsClientUse030 (hoisted above the grace band) is a
+        # NEGATION at every site that matters -- the
         # receive-only shape gate requires -not $hasTeamsClientUse030, and the flat
         # never-signed-in branch is reached only when it is false. Read from a run where the
         # teamsDeviceUsage report was never collected, that negation is not a measured "no
@@ -250,7 +304,11 @@
         # is that the verdict outranks the shared-mailbox conversion route because converting
         # a mailbox automation still authenticates against would break the automation.
         # 040-Dormant's twin gate DOES read them, because its population is not that one.
-        if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal -and -not $hasTeamsClientUse030) {
+        # A2 (PR-B): $onboardingBand030 -- an in-band account never reached this branch before
+        # (the band returned its watch first) and must not start reaching it now: this arm
+        # books the full annual cost at Tier 1, and the grace band's own rationale explicitly
+        # covers it ("a weeks-old service account may still be mid-deployment").
+        if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal -and -not $hasTeamsClientUse030 -and -not $onboardingBand030) {
             # RC-F7 (cubic r1): mirror the file's existing $patternSignal idiom below -- a
             # role match (Directory Synchronization Accounts) is not a "naming pattern", so
             # the corroboration sentence must not claim one when the role is what matched.
@@ -299,7 +357,9 @@
             return $results.ToArray()
         }
 
-        if ($isServiceAccountByPattern -and $ctx.NiSignatureVerdict -ne 'UserDevice') {
+        # A2 (PR-B): same reason as the verdict branch above -- Tier 1, full annual cost, and
+        # the band suppressed it today. See $onboardingBand030's own comment at the top.
+        if ($isServiceAccountByPattern -and $ctx.NiSignatureVerdict -ne 'UserDevice' -and -not $onboardingBand030) {
             $patternSignal = if ($ctx.AdminRoles -match 'Directory Synchronization Accounts') { "Directory Synchronization Accounts role" } else { "service account UPN pattern" }
             # Hold-safety disclosure (adversarial review item 3, 2026-07-19): mirrors the
             # verdict branch above -- migrated onto the shared Get-HoldDisclosure helper
@@ -316,8 +376,7 @@
             $rec.Confidence = if ($hold030Pattern.Demote) { 'Review' } else { 'Medium' }
             $rec.Tier       = 1
             $results.Add($rec)
-        } elseif ($ctx.EmailSend -gt 0 -or $ctx.EmailReceive -gt 0 -or [int]$ctx.EmailRead -gt 0 -or $ctx.TeamsTotal -gt 0 -or $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0 -or
-                 $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or $hasHumanTeamsSignal -or $hasTeamsClientUse030) {
+        } elseif ($hasWorkloadSignal030) {
             # BF-073: EmailRead is added on the same reasoning, and ONLY here. It is a separate
             # field from EmailTotal's Send + Receive sum (UserContext.psm1:177 vs :178), so an
             # account whose mailbox is demonstrably being opened -- but which neither sent nor
@@ -423,8 +482,16 @@
             $mdoP1Cost   = [decimal](Get-SkuMonthlyPrice 'ATP_ENTERPRISE')
             $mdoP1Annual = [math]::Round($mdoP1Cost * 12, 2)
 
+            # A2 (PR-B): $onboardingBand030 keeps an in-band account out of BOTH
+            # SHARED_MBX_CANDIDATE exits. This one books 0, but it returns a rec tagged
+            # SHARED_MBX_CANDIDATE and nothing else, dropping NEVER_SIGNED_IN from
+            # priorResults -- which would stop the ~30 downstream deference guards firing and
+            # let a Tier-1 money card surface on a 30-59-day-old account. The sibling exit
+            # below books real money outright. Both stay suppressed exactly as the band
+            # suppressed them today; the generic activity rec at the foot of this branch still
+            # names the conversion option in prose whenever the shape is clean.
             if ($isReceiveOnlyShape -and [int]$ctx.EmailReceive -gt 100 -and [decimal]$ctx.MailboxSizeMB -gt 100 -and
-                ($rcvArchiveBlocked -or $rcvOversize)) {
+                ($rcvArchiveBlocked -or $rcvOversize) -and -not $onboardingBand030) {
                 # Blocked variant (twin of 040's): the conversion opportunity exists but the
                 # free path does not -- name the blocker, keep money in prose (RC1).
                 # cubic P2 x2 (2026-07-16, twins of 040's fix): the retained license is
@@ -525,7 +592,8 @@
                 return $results.ToArray()
             }
 
-            if ($isReceiveOnlyShape -and [int]$ctx.EmailReceive -gt 100 -and [decimal]$ctx.MailboxSizeMB -gt 100) {
+            # A2 (PR-B): the money-bearing twin of the blocked exit above -- see its comment.
+            if ($isReceiveOnlyShape -and [int]$ctx.EmailReceive -gt 100 -and [decimal]$ctx.MailboxSizeMB -gt 100 -and -not $onboardingBand030) {
                 # Full conversion thresholds met (mirrors 040-Dormant's SHARED_MBX_CANDIDATE
                 # gates: meaningful inbound flow + retained content) -- emit the specific
                 # conversion rec INSTEAD of the generic activity rec, exactly as 040's
@@ -605,6 +673,18 @@
                     $netProse = if ($rawNet -lt [decimal]0) { [decimal]0 } else { $rawNet }
                     $sharedMbxNote += " Note: the mailbox is in MDO policy scope -- a converted shared mailbox keeps that protection only with a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr), netting approximately $([char]0x20AC)$($netProse.ToString('N2'))/yr."
                 }
+                # G1 (Grok cross-vendor review, 2026-08-26): the >=60-day twin of this same
+                # conversion offer (:641) carries $odConversionNote030; this fall-through is where
+                # the IN-BAND population lands instead, because :596's band guard keeps it out of
+                # that exit. Identical offer, identical OneDrive destruction risk -- the warning
+                # has to travel with the offer, or a 45-day card invites exactly the action the
+                # 90-day card warns about, while this PR's own category copy tells the reader that
+                # such an option can be acted on now. Appended LAST: both preceding forms end with
+                # a terminal period (the caveat's "before acting." / the MDO note's "/yr."), so the
+                # " IMPORTANT:" sentence renders as its own callout instead of merging into the
+                # previous one (the callout join rule). No money moves -- this branch is
+                # Savings=0 / Tier 2 / Review and stays so.
+                $sharedMbxNote += $odConversionNote030
             }
 
             # The NI log itself read as automation (steady traffic, one app, no device), but
@@ -724,6 +804,42 @@
             $rec.Confidence = if ($hold030.Demote) { 'Review' } else { $_signInConfidence }
             $rec.Tier       = 1
             $results.Add($rec)
+        }
+
+        # A2 (PR-B), the second half of the in-band change -- and it is LOAD-BEARING, not
+        # tidying. MEASURED (whole-scenario-set sweep over 13 licence stacks at 45d vs 90d):
+        # dropping the ONBOARDING_WATCH tag for this population newly books EUR 104-352 of
+        # 095-Shelfware INACTIVE_ADDON and EUR 32-60 of 081-BusinessToFrontline
+        # FRONTLINE_DOWNGRADE on 30-59-day-old accounts. The grace band's contract with its
+        # ~34 downstream deference guards rides on THIS TAG ALONE: six of them
+        # (081/085/095/100/130/150) key on nothing else, and their NEVER_SIGNED_IN coverage is
+        # the SAVINGS-AWARE Test-FullCostRemovalClaimed (130's is its own savings-aware tag
+        # loop at 130:51-54, which carries no ONBOARDING_WATCH term at all) -- which a
+        # Savings-0 activity rec does not satisfy. Every other guard pairs the two keys.
+        #
+        # The account is still 30-59 days old, so the band genuinely still applies to every
+        # OTHER scenario. What was wrong was only the NARRATIVE this card told about it. So
+        # the rec keeps the activity branch's text -- that is the whole of A2 -- and every
+        # other field is re-stamped to exactly what the watch emits today: same Tag, Category
+        # and Priority, with Tier 2 / Savings 0 / Review already matching.
+        #
+        # SCOPE OF THAT CLAIM, and it matters: no downstream consumer can tell the difference
+        # in any FIELD it branches on. The TEXT is deliberately different -- that is the whole
+        # of A2 -- and both dashboards plus the remediation per-user detail render rec.Text,
+        # so CATEGORY-LEVEL COPY about this tag has to describe both shapes. It was reworded
+        # with this change (M365-Heatmap.ps1's Onboarding Watch guide entry and
+        # remediation/RemediationActions.json's ONBOARDING_WATCH prerequisite and steps); a
+        # future edit to either must keep covering an account that DOES show activity.
+        #
+        # Safe by construction: the four $onboardingBand030 guards above leave the generic
+        # activity rec as the ONLY reachable emission for an in-band account, and that rec is
+        # Savings 0 / Tier 2 / Review. The single-rec shape is pinned by test.
+        if ($onboardingBand030) {
+            foreach ($_bandRec in $results) {
+                $_bandRec.Tag      = 'ONBOARDING_WATCH'
+                $_bandRec.Category = 'Onboarding Watch'
+                $_bandRec.Priority = 9999
+            }
         }
 
         return $results.ToArray()
