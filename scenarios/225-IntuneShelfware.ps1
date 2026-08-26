@@ -99,6 +99,14 @@
                 # Intersecting them gives the only set that invalidates a survival claim:
                 # booked euros UNDER a tag that proposes removing the licence.
                 $isRemovalTags = @('DUPLICATE', 'DUPLICATE_REVIEW')
+                # cubic r3 P2: a DOWNGRADE is a third state, neither "removed" nor "untouched".
+                # 200-EntraP2Downgrade (Priority 200, runs first) stamps FlaggedSkus with
+                # AAD_PREMIUM_P2 (200:143) and proposes swapping that licence for Entra ID P1.
+                # So the SKU still supplies the P1 capability afterwards -- it must stay a
+                # survivor -- but it can no longer promise P2, and the label is the only place
+                # that distinction shows. Excluding it wholesale would invent a coverage gap;
+                # ignoring it would promise P2 coverage the report is removing.
+                $isDowngradeTags = @('ENTRA_P2_DOWNGRADE')
                 $isBookedSkus  = Get-PriorClaimedSkus -PriorResults $priorResults
                 foreach ($isCap in @(
                     @{ Ids = @('AAD_PREMIUM_P2', 'AAD_PREMIUM'); Label = 'Entra ID P1' },
@@ -157,7 +165,16 @@
                         # a licence another card removes.
                         $isSurvivingIds = @()
                         for ($isIx = 0; $isIx -lt $isProviders.Count; $isIx++) {
-                            if ($isSurviving -contains $isProviders[$isIx]) { $isSurvivingIds += $isMatchedIds[$isIx] }
+                            if ($isSurviving -notcontains $isProviders[$isIx]) { continue }
+                            $isIdHere = $isMatchedIds[$isIx]
+                            # Downgrade-claimed P2 keeps supplying P1, so the id it contributes to
+                            # the label falls back to the replacement rather than dropping out.
+                            if ($isIdHere -eq 'AAD_PREMIUM_P2' -and
+                                ($isBookedSkus -contains $isProviders[$isIx]) -and
+                                (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags $isDowngradeTags -Sku $isProviders[$isIx])) {
+                                $isIdHere = 'AAD_PREMIUM'
+                            }
+                            $isSurvivingIds += $isIdHere
                         }
                         $isLabel = if ($isSurvivingIds -contains 'AAD_PREMIUM_P2') { 'Entra ID P1 and P2' } else { $isCap.Label }
                         $isNames = @($isSurviving | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ', '

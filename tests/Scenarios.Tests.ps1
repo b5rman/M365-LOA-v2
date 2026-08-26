@@ -56348,20 +56348,15 @@ Describe 'PR-D B2 -- a survivor claim never credits a licence another card remov
             return $t
         }
         # A prior card that BOOKS euros against the named supplier.
+        # cubic r3 P3: thin wrapper over the file-scope New-B2wClaim (tests:193), which
+        # already emits this exact shape via GetNewClosure. The previous local copy built its
+        # Evaluate with string-interpolated [scriptblock]::Create -- a second, more fragile
+        # stub mechanism for no gain.
         function script:New-PdClaimStub {
-            param([string]$Sku = 'AAD_PREMIUM', [decimal]$Savings = 104.40)
-            return @{
-                Tag = 'DUPLICATE'; Category = 'Duplicate License'; Tier = 2; Confidence = 'High'; Priority = 70
-                Evaluate = [scriptblock]::Create(@"
-                    param(`$c,`$p,`$t)
-                    `$r = [Recommendation]::new()
-                    `$r.Tag = 'DUPLICATE'; `$r.Text = 'stub'; `$r.Tier = 2; `$r.Confidence = 'High'
-                    `$r.Savings = $Savings
-                    `$r.Metadata = @{ FlaggedSkus = [string[]]@('$Sku') }
-                    return `$r
-"@)
-            }
+            param([string]$Sku = 'AAD_PREMIUM', [decimal]$Savings = 104.40, [string]$Tag = 'DUPLICATE')
+            return (New-B2wClaim -Tag $Tag -Sku $Sku -Savings $Savings)
         }
+
         function script:Get-PdIntuneRec {
             param($Scenarios)
             return @(@(Invoke-Scenarios -Scenarios $Scenarios -Context (New-PdEmsCtx) -TenantContext (New-PdIntuneTenant)) |
@@ -56588,6 +56583,41 @@ Describe 'PR-D B2 -- a survivor claim never credits a licence another card remov
         $rec.Text | Should -Match 'flagged as redundant elsewhere in this report'
         $rec.Text | Should -Not -Match 'beyond the two checked here' `
             -Because 'EMS E3 bundles exactly the two capabilities checked -- that caveat would be false'
+    }
+
+
+    It 'B2 DOWNGRADE: a P2 downgrade claim keeps the supplier but drops the P2 promise' {
+        # cubic r3 P2: 200-EntraP2Downgrade swaps Entra ID P2 for P1, so the licence still
+        # supplies the P1 capability afterwards -- it stays a survivor -- but P2 goes away and
+        # the label is the only place that shows.
+        $ctx = New-PdEmsCtx
+        $ctx.SkuList = @('EMS', 'AAD_PREMIUM_P2')
+        $rec = @(@(Invoke-Scenarios -Scenarios @((New-PdClaimStub -Sku 'AAD_PREMIUM_P2' -Tag 'ENTRA_P2_DOWNGRADE'), $script:pd225) `
+            -Context $ctx -TenantContext (New-PdIntuneTenant)) |
+            Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'would survive removal of the suite' `
+            -Because 'a downgrade leaves Entra ID P1 in place -- inventing a coverage gap would be false'
+        $rec.Text | Should -Not -Match 'Entra ID P1 and P2' `
+            -Because 'the report proposes removing the P2 licence -- promising P2 contradicts it'
+    }
+
+    It 'B2 DOWNGRADE CONTROL: with no downgrade claim the P2 promise stands' {
+        $ctx = New-PdEmsCtx
+        $ctx.SkuList = @('EMS', 'AAD_PREMIUM_P2')
+        $rec = @(@(Invoke-Scenarios -Scenarios @($script:pd225) -Context $ctx -TenantContext (New-PdIntuneTenant)) |
+            Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' })[0]
+        $rec.Text | Should -Match 'Entra ID P1 and P2'
+    }
+
+    It 'B2 DOWNGRADE: a Savings=0 downgrade stamp is not a claim and keeps the P2 promise' {
+        $ctx = New-PdEmsCtx
+        $ctx.SkuList = @('EMS', 'AAD_PREMIUM_P2')
+        $rec = @(@(Invoke-Scenarios -Scenarios @((New-PdClaimStub -Sku 'AAD_PREMIUM_P2' -Tag 'ENTRA_P2_DOWNGRADE' -Savings 0), $script:pd225) `
+            -Context $ctx -TenantContext (New-PdIntuneTenant)) |
+            Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' })[0]
+        $rec.Text | Should -Match 'Entra ID P1 and P2' `
+            -Because 'the savings axis applies to downgrade claims exactly as it does to removals'
     }
 
 }
