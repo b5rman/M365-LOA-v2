@@ -56560,4 +56560,34 @@ Describe 'PR-D B2 -- a survivor claim never credits a licence another card remov
         $rec.Text | Should -Not -Match 'no independently-held replacement detected'
     }
 
+
+    It 'B2 E5 NO SURVIVOR: the caveat still renders when EVERY checked supplier is claimed' {
+        # cubic r2 P2: $isClosing lives inside the survivor-note guard, so with $isIndependent
+        # empty the E5 caveat disappeared -- the same omission one level deeper. The caveat is
+        # about workloads BEYOND the two checked, so it is true regardless of survivors.
+        $ctx = New-PdEmsCtx
+        $ctx.SkuList = @('EMSPREMIUM', 'AAD_PREMIUM')
+        $rec = @(@(Invoke-Scenarios -Scenarios @((New-PdClaimStub -Sku 'AAD_PREMIUM'), $script:pd225) `
+            -Context $ctx -TenantContext (New-PdIntuneTenant)) |
+            Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'would survive removal of the suite' `
+            -Because 'the only checked supplier is claimed -- the fixture must reach the no-survivor state'
+        $rec.Text | Should -Match 'flagged as redundant elsewhere in this report'
+        $rec.Text | Should -Match 'beyond the two checked here' `
+            -Because 'Defender for Identity and Defender for Cloud Apps are still unverified'
+        $rec.Text | Should -Match 'may still be affected\.'
+    }
+
+    It 'B2 E3 NO SURVIVOR CONTROL: E3 gets no such caveat -- it has no unchecked remainder' {
+        $ctx = New-PdEmsCtx
+        $ctx.SkuList = @('EMS', 'AAD_PREMIUM')
+        $rec = @(@(Invoke-Scenarios -Scenarios @((New-PdClaimStub -Sku 'AAD_PREMIUM'), $script:pd225) `
+            -Context $ctx -TenantContext (New-PdIntuneTenant)) |
+            Where-Object { $_.Tag -eq 'INTUNE_SHELFWARE' })[0]
+        $rec.Text | Should -Match 'flagged as redundant elsewhere in this report'
+        $rec.Text | Should -Not -Match 'beyond the two checked here' `
+            -Because 'EMS E3 bundles exactly the two capabilities checked -- that caveat would be false'
+    }
+
 }

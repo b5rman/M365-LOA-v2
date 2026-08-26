@@ -13,7 +13,7 @@ Pester test count the change was gated on. The current release is summarised in
   different card in the same report proposes removing -- so the reassurance rested on something
   the reader was being told to give up. The claim now rests only on licences no other finding is
   removing, and where every supplier is being removed it is dropped rather than made.
-- **Test coverage**: 5,474 -> 5,489 Pester tests.
+- **Test coverage**: 5,474 -> 5,491 Pester tests.
 
 ### v0.9.162 -- Cards that agree with themselves: a restored savings badge, an honest onboarding note
 

@@ -203,6 +203,16 @@
                 # The state the closings above cannot express: a supplier exists and is held, but
                 # another finding proposes removing it, so it cannot be offered as what survives.
                 # Says so plainly rather than borrowing a "nothing was found" clause.
+                # cubic r2 P2: $isClosing above lives INSIDE the $isSurvivesNote guard
+                # ($isIndependent.Count -gt 0), so when EVERY checked supplier is claimed out
+                # that note does not render and the E5 caveat went with it -- the same omission
+                # cubic caught one round earlier, one level deeper. The caveat is about workloads
+                # BEYOND the two checked here, so its truth does not depend on whether either of
+                # those two survived; it is carried here, where it renders in exactly the state
+                # the survivor note cannot reach.
+                $isE5NoSurvivorCaveat = if ($matchedEmsSuite[0] -eq 'EMSPREMIUM' -and $isIndependent.Count -eq 0 -and $isClaimedOut.Count -gt 0) {
+                    " The other bundled workloads named above -- beyond the two checked here -- were not individually checked for independent coverage and may still be affected."
+                } else { "" }
                 $isClaimedOutNote = if ($isClaimedOut.Count -gt 0) {
                     " Note: $($isClaimedOut -join ' and ') is also supplied by another license on this account, but that license is itself flagged as redundant elsewhere in this report -- acting on both findings would leave $(if ($isClaimedOut.Count -eq 1) { 'that workload' } else { 'those workloads' }) uncovered, so treat them as one decision rather than two."
                 } else { "" }
@@ -214,7 +224,7 @@
                     # which contradicts the disclosure sentence two clauses later.
                     'would strip that identity and information-protection coverage from this suite'
                 } else { 'would strip that identity and information-protection coverage too' }
-                $rec.Text = "User holds $emsName but has 0 enrolled devices, so its Intune (MDM/MAM) workload appears unused. $emsName is a suite -- Intune is only one of its workloads; it also bundles $bundleNote. Reclaiming the unused device-management value by removing the suite $isStripClause, so review whether those workloads are relied on first. If none of them are needed either, the suite may be a candidate for reclaim.$isSurvivesNote$isClaimedOutNote"
+                $rec.Text = "User holds $emsName but has 0 enrolled devices, so its Intune (MDM/MAM) workload appears unused. $emsName is a suite -- Intune is only one of its workloads; it also bundles $bundleNote. Reclaiming the unused device-management value by removing the suite $isStripClause, so review whether those workloads are relied on first. If none of them are needed either, the suite may be a candidate for reclaim.$isSurvivesNote$isClaimedOutNote$isE5NoSurvivorCaveat"
             } else {
                 $rec.Text = "User holds a standalone Intune license but has 0 enrolled devices. The MDM/MAM capability is entirely unused -- removing the standalone license or enrolling devices may be worth considering."
             }
