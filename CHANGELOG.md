@@ -1,10 +1,26 @@
 # Changelog
 
-Current: **v0.9.163**
+Current: **v0.9.164**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.164 -- The workload-history note stops contradicting measured counters and hybrid mailboxes
+
+- Dormant and disabled-account assessments carry a workload-history note; when no last-activity
+  date exists it read as "no activity" -- flatly contradicted two sentences away when the same card
+  showed a real received-mail count. A receive-only mailbox legitimately has counters and no date
+  (Exchange's last-activity date tracks sends and reads, not passive receipt), so the note now
+  states the measured received count and why no date exists.
+- The same note named Exchange among the workloads the usage reports checked, on accounts whose
+  mailbox is not hosted in Exchange Online -- something those reports structurally cannot see, and
+  on a heavily hybrid tenant that claim rendered on most of the cards carrying the note. For such
+  accounts the note now covers only the cloud-side workloads (Teams, OneDrive, SharePoint) and
+  states that email activity is outside the email usage reports' scope.
+- Assessment verdicts and figures are unchanged -- this is wording accuracy only, pinned by tests
+  on both populations.
+- **Test coverage**: 5,494 -> 5,510 Pester tests.
 
 ### v0.9.163 -- A survivor claim stops crediting a licence the report is removing
 

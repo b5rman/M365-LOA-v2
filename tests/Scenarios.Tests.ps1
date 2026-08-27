@@ -56621,3 +56621,245 @@ Describe 'PR-D B2 -- a survivor claim never credits a licence another card remov
     }
 
 }
+
+# =========================================================================================
+# FU-R2 (2026-08-27) -- the shared workload-history note (040 $workloadHistoryNote /
+# 010 $daWorkloadNote) told two lies on run 20260827_081439:
+#   (a) RECEIVE-ONLY: "no last-activity date for any workload" rendered beside non-zero
+#       Exchange: Received counters on the same card (3 Cloud rows, one Tier 1 booking
+#       EUR 104.40 -- verdict verified correct: 1184 days dormant, 0 sent / 0 read, so
+#       the passive receipts are exactly the spam/automated mail 040:49-54 documents).
+#       Fix: when a received count was measured, say so and say why no date exists --
+#       Exchange's last-activity date tracks sends and reads, not passive receipt.
+#   (b) NO CLOUD MAILBOX: the sentence named Exchange among the workloads the reports
+#       checked, on accounts whose mailbox the cloud usage reports structurally cannot
+#       see (13 OnPremises + 1 None rows -- the PR #140 class). Fix: rescope to
+#       Teams/OneDrive/SharePoint and state the email-report scope fact, gated on
+#       Helpers' Test-NoCloudMailbox (location-only BY DESIGN -- report visibility is a
+#       location question; the cross-premises-archive carve-out is a HOLD question and
+#       deliberately not applied here).
+# ARM ORDER is load-bearing: hedge -> dated -> receive -> no-cloud -> flat. Receive
+# outranks no-cloud so a migration-window account with residual measured counters gets
+# the measured-counters reading instead of a "cannot be measured" claim that would
+# contradict sibling segments reading the same counters.
+# The three new literals are byte-identical twins across 010/040 (source-scan below).
+# Text-only: every money field is pinned unchanged in both populations.
+# Fixtures live in this Describe's own BeforeAll (the -FullNameFilter rule).
+# =========================================================================================
+Describe 'FU-R2 -- workload-history note: receive-only counters + no-cloud-mailbox rescope' {
+    BeforeAll {
+        $script:fur2s040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:fur2s010 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $script:fur2t    = New-TestTenantContext
+
+        # The three FU-R2 literals, byte-exact as both scenario files must carry them.
+        $script:fur2FlatSentence = ' The usage reports record no last-activity date for any workload (Exchange, Teams, OneDrive, or SharePoint) on this account.'
+        $script:fur2RecvTail     = " received in the reporting period, but passive receipt does not set Exchange's last-activity date, which tracks sends and reads."
+        $script:fur2RescopeArm   = ' The usage reports record no last-activity date for Teams, OneDrive, or SharePoint on this account. Email activity cannot be measured because the email usage reports only cover mailboxes hosted in Exchange Online.'
+
+        function script:New-Fur2DormantCtx {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true
+            $ctx.DaysSinceSignIn = 90
+            $ctx.HasAnyActivity = $false
+            $ctx.AnnualCost = 400
+            return $ctx
+        }
+        function script:New-Fur2DisabledCtx {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            return $ctx
+        }
+        function script:Get-Fur2Rec {
+            param($Scenario, $Ctx, [string]$Tag)
+            $results = @(Invoke-Scenarios -Scenarios @($Scenario) -Context $Ctx -TenantContext $script:fur2t)
+            return @($results | Where-Object { $_.Tag -eq $Tag })[0]
+        }
+    }
+
+    Context '(a) receive-only counters' {
+        It '040 base DORMANT (Cloud receive-only) names the measured received count and why no date exists' {
+            $ctx = New-Fur2DormantCtx
+            $ctx.MailboxLocation = 'Cloud'
+            $ctx.EmailReceive = 13; $ctx.EmailTotal = 13
+            $ctx.HasAnyActivity = $true
+            $rec = Get-Fur2Rec $script:fur2s040 $ctx 'DORMANT'
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match ([regex]::Escape($script:fur2FlatSentence)) `
+                -Because 'the head sentence still states the measured absence of a date'
+            $rec.Text | Should -Match ([regex]::Escape("13 emails were$($script:fur2RecvTail)")) `
+                -Because 'the card must say what WAS measured instead of reading as "no activity"'
+            # Text-only invariance: the dormancy verdict was verified correct, money never moves.
+            $rec.Savings | Should -Be 400
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'High'
+        }
+
+        It '040 renders the singular form for a single received email' {
+            $ctx = New-Fur2DormantCtx
+            $ctx.MailboxLocation = 'Cloud'
+            $ctx.EmailReceive = 1; $ctx.EmailTotal = 1
+            $ctx.HasAnyActivity = $true
+            $rec = Get-Fur2Rec $script:fur2s040 $ctx 'DORMANT'
+            $rec.Text | Should -Match ([regex]::Escape("1 email was$($script:fur2RecvTail)"))
+        }
+
+        It '010 DISABLED_ACCOUNT (Cloud, received counters) carries the identical receive clause' {
+            $ctx = New-Fur2DisabledCtx
+            $ctx.MailboxLocation = 'Cloud'
+            $ctx.EmailReceive = 42; $ctx.EmailTotal = 42
+            $rec = Get-Fur2Rec $script:fur2s010 $ctx 'DISABLED_ACCOUNT'
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match ([regex]::Escape("42 emails were$($script:fur2RecvTail)"))
+            $rec.Savings | Should -Be 400
+            $rec.Tier | Should -Be 1
+        }
+    }
+
+    Context '(b) no cloud mailbox' {
+        It '040 base DORMANT (OnPremises, zero counters) rescopes the claim to the cloud-side workloads' {
+            $ctx = New-Fur2DormantCtx
+            $ctx.MailboxLocation = 'OnPremises'
+            $rec = Get-Fur2Rec $script:fur2s040 $ctx 'DORMANT'
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match ([regex]::Escape($script:fur2RescopeArm))
+            $rec.Text | Should -Not -Match 'for any workload \(Exchange' `
+                -Because 'cloud usage reports structurally cannot see an on-prem mailbox -- naming Exchange as checked is the PR #140 class'
+            $rec.Savings | Should -Be 400
+            $rec.Tier | Should -Be 1
+            $rec.Confidence | Should -Be 'High'
+        }
+
+        It '040 treats MailboxLocation None as the same no-cloud-mailbox state' {
+            $ctx = New-Fur2DormantCtx
+            $ctx.MailboxLocation = 'None'
+            $rec = Get-Fur2Rec $script:fur2s040 $ctx 'DORMANT'
+            $rec.Text | Should -Match ([regex]::Escape($script:fur2RescopeArm))
+        }
+
+        It '040 AUTOMATION_ACCOUNT sub-tag carries the rescoped note too (the note is shared)' {
+            $ctx = New-Fur2DormantCtx
+            $ctx.MailboxLocation = 'OnPremises'
+            $ctx.HasRecentNonInteractive = $true
+            $ctx.DaysSinceNonInteractive = 2
+            $ctx.LastNonInteractiveSignIn = '2026-07-09'
+            $rec = Get-Fur2Rec $script:fur2s040 $ctx 'AUTOMATION_ACCOUNT'
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match ([regex]::Escape($script:fur2RescopeArm))
+        }
+
+        It '010 DISABLED_ACCOUNT (OnPremises) renders the rescoped note beside its no-mailbox lead' {
+            $ctx = New-Fur2DisabledCtx
+            $ctx.MailboxLocation = 'OnPremises'
+            $rec = Get-Fur2Rec $script:fur2s010 $ctx 'DISABLED_ACCOUNT'
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'There is no Exchange Online mailbox for this account'
+            $rec.Text | Should -Match ([regex]::Escape($script:fur2RescopeArm))
+            $rec.Text | Should -Not -Match 'for any workload \(Exchange'
+        }
+    }
+
+    Context 'arm precedence and fail-closed controls' {
+        It '040 CONTROL: Unknown location with zero counters keeps the flat sentence (fail-closed)' {
+            $ctx = New-Fur2DormantCtx
+            $rec = Get-Fur2Rec $script:fur2s040 $ctx 'DORMANT'
+            $rec.Text | Should -Match ([regex]::Escape($script:fur2FlatSentence))
+            $rec.Text | Should -Not -Match 'cannot be measured'
+            $rec.Text | Should -Not -Match 'passive receipt'
+        }
+
+        It '010 CONTROL: default disabled fixture keeps the flat sentence (fail-closed)' {
+            $ctx = New-Fur2DisabledCtx
+            $rec = Get-Fur2Rec $script:fur2s010 $ctx 'DISABLED_ACCOUNT'
+            $rec.Text | Should -Match ([regex]::Escape($script:fur2FlatSentence))
+            $rec.Text | Should -Not -Match 'cannot be measured'
+        }
+
+        It '040: the ActiveUserDetail hedge outranks both new arms' {
+            $ctx = New-Fur2DormantCtx
+            $ctx.MailboxLocation = 'OnPremises'
+            $ctx.MissingDataSources = @('ActiveUserDetail')
+            $rec = Get-Fur2Rec $script:fur2s040 $ctx 'DORMANT'
+            $rec.Text | Should -Match 'Workload activity history could not be verified'
+            $rec.Text | Should -Not -Match 'cannot be measured because the email usage reports'
+        }
+
+        It '040: a recorded workload date outranks the rescope' {
+            $ctx = New-Fur2DormantCtx
+            $ctx.MailboxLocation = 'OnPremises'
+            $ctx.LastWorkloadActivity = '2026-01-30'
+            $ctx.DaysSinceLastWorkloadActivity = 164
+            $ctx.LastWorkloadActivitySource = 'Teams'
+            $rec = Get-Fur2Rec $script:fur2s040 $ctx 'DORMANT'
+            $rec.Text | Should -Match 'Most recently recorded M365 workload activity'
+            $rec.Text | Should -Not -Match 'cannot be measured'
+        }
+
+        It '040 ARM ORDER: OnPremises with residual measured counters takes the receive arm, not the rescope' {
+            # Migration-window edge: the counters are real measured data (the row existed while
+            # the mailbox was cloud-hosted), so "cannot be measured" would contradict sibling
+            # segments reading the same counters. Receive outranks no-cloud by design.
+            $ctx = New-Fur2DormantCtx
+            $ctx.MailboxLocation = 'OnPremises'
+            $ctx.EmailReceive = 7; $ctx.EmailTotal = 7
+            $ctx.HasAnyActivity = $true
+            $rec = Get-Fur2Rec $script:fur2s040 $ctx 'DORMANT'
+            $rec.Text | Should -Match ([regex]::Escape("7 emails were$($script:fur2RecvTail)"))
+            $rec.Text | Should -Not -Match 'cannot be measured'
+        }
+    }
+
+    Context 'twin byte-identity (source scan)' {
+        It 'the receive clause, its count interpolation, and the rescoped arm are byte-identical in 010 and 040' {
+            $src040 = Get-Content "$PSScriptRoot\..\scenarios\040-Dormant.ps1" -Raw
+            $src010 = Get-Content "$PSScriptRoot\..\scenarios\010-DisabledAccount.ps1" -Raw
+            # Non-vacuity: Contains() on the exact bytes -- a reworded twin fails here, not silently.
+            $recvInterp = "`$(Get-LoaCountPhrase -Count ([int]`$ctx.EmailReceive) -Singular 'email was' -Plural 'emails were')"
+            foreach ($needle in @($script:fur2RecvTail, $script:fur2RescopeArm, $recvInterp)) {
+                $src040.Contains($needle) | Should -BeTrue -Because "040 must carry the FU-R2 literal: $needle"
+                $src010.Contains($needle) | Should -BeTrue -Because "010 must carry the FU-R2 literal: $needle"
+            }
+        }
+
+        It 'the ENTIRE five-arm chain is byte-identical between 010 and 040 (order and leads included)' {
+            # Local code-reviewer finding on this PR (mutation-demonstrated): the Contains()
+            # scan above is order-independent and skips the receive arm's LEADING sentence,
+            # so a reworded 010 lead or a swapped 010 arm order passed every test. Extract
+            # the whole assignment chain from each file -- anchored on the hedge condition,
+            # which occurs exactly once per file -- and compare the full text, so ANY
+            # single-file drift (order, leads, gates, literals) fails loudly.
+            # The terminator must be a 12-space close brace at END OF LINE: every
+            # intermediate arm closes as "} elseif (" / "} else {" on the same line, so a
+            # bare `\n            \}` stops the lazy match at the FIRST arm and the guard
+            # goes vacuous (caught by mutation-verifying this very test).
+            $rx = [regex]::new("if \(\`$ctx\.MissingDataSources -contains 'ActiveUserDetail'\) \{.*?\r?\n            \}(?=\r?\n)", 'Singleline')
+            foreach ($f in @('040-Dormant.ps1', '010-DisabledAccount.ps1')) {
+                $m = $rx.Matches((Get-Content "$PSScriptRoot\..\scenarios\$f" -Raw))
+                $m.Count | Should -Be 1 -Because "the chain anchor must occur exactly once in $f (non-vacuity)"
+                Set-Variable -Name ("chain" + $f.Substring(0, 3)) -Value ($m[0].Value -replace "`r`n", "`n")
+            }
+            $chain010 | Should -BeExactly $chain040 -Because 'the 010/040 twin contract covers the whole chain, not just its literals'
+        }
+    }
+
+    Context '010 twin behaves like 040 (reviewer-flagged gaps)' {
+        It '010 ARM ORDER: OnPremises with residual measured counters takes the receive arm, not the rescope' {
+            $ctx = New-Fur2DisabledCtx
+            $ctx.MailboxLocation = 'OnPremises'
+            $ctx.EmailReceive = 9; $ctx.EmailTotal = 9
+            $rec = Get-Fur2Rec $script:fur2s010 $ctx 'DISABLED_ACCOUNT'
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match ([regex]::Escape("9 emails were$($script:fur2RecvTail)"))
+            $rec.Text | Should -Not -Match 'cannot be measured'
+        }
+
+        It '010 receive arm keeps the flat head sentence ahead of the receive clause' {
+            $ctx = New-Fur2DisabledCtx
+            $ctx.MailboxLocation = 'Cloud'
+            $ctx.EmailReceive = 42; $ctx.EmailTotal = 42
+            $rec = Get-Fur2Rec $script:fur2s010 $ctx 'DISABLED_ACCOUNT'
+            $rec.Text | Should -Match ([regex]::Escape("$($script:fur2FlatSentence) 42 emails were")) `
+                -Because 'the measured-absence head sentence must precede the explanation, as in 040'
+        }
+    }
+}

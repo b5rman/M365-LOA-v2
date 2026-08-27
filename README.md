@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,494 tests
+tests/                                   # 29 Pester test files, 5,510 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,17 +443,24 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.163** -- latest change below; the full history (169 entries) is in
+Current: **v0.9.164** -- latest change below; the full history (170 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.163 -- A survivor claim stops crediting a licence the report is removing
+### v0.9.164 -- The workload-history note stops contradicting measured counters and hybrid mailboxes
 
-- When a suite is proposed for reclaim, the card names the coverage that would survive because
-  another licence on the same account supplies it independently. It could name a licence that a
-  different card in the same report proposes removing -- so the reassurance rested on something
-  the reader was being told to give up. The claim now rests only on licences no other finding is
-  removing, and where every supplier is being removed it is dropped rather than made.
-- **Test coverage**: 5,474 -> 5,494 Pester tests.
+- Dormant and disabled-account assessments carry a workload-history note; when no last-activity
+  date exists it read as "no activity" -- flatly contradicted two sentences away when the same card
+  showed a real received-mail count. A receive-only mailbox legitimately has counters and no date
+  (Exchange's last-activity date tracks sends and reads, not passive receipt), so the note now
+  states the measured received count and why no date exists.
+- The same note named Exchange among the workloads the usage reports checked, on accounts whose
+  mailbox is not hosted in Exchange Online -- something those reports structurally cannot see, and
+  on a heavily hybrid tenant that claim rendered on most of the cards carrying the note. For such
+  accounts the note now covers only the cloud-side workloads (Teams, OneDrive, SharePoint) and
+  states that email activity is outside the email usage reports' scope.
+- Assessment verdicts and figures are unchanged -- this is wording accuracy only, pinned by tests
+  on both populations.
+- **Test coverage**: 5,494 -> 5,510 Pester tests.
 
 ## License
 

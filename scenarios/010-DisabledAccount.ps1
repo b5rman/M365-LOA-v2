@@ -526,10 +526,23 @@
                 if ($ctx.LastSignIn) { " Last interactive sign-in: $($ctx.LastSignIn) ($(Get-LoaCountPhrase -Count $ctx.DaysSinceSignIn -Singular 'day') ago)." }
                 else { " No interactive sign-in on record for this account." }
             } else { "" }
+            # FU-R2 (2026-08-27): receive-only and no-cloud-mailbox arms, byte-identical
+            # twins with 040-Dormant's $workloadHistoryNote -- see the full rationale
+            # there. Two notes specific to this file: the rescoped arm's scope sentence
+            # COMPLEMENTS (never restates) $daHoldLead's "There is no Exchange Online
+            # mailbox" lead below -- the lead states the account fact, this states the
+            # report-scope fact; and the arm deliberately reads the bare location
+            # predicate, NOT this file's archive-adjusted $noCloudMailbox -- an on-prem
+            # primary mailbox's email activity is invisible to the usage reports whether
+            # or not a cloud archive exists (the archive carve-out is a HOLD question).
             $daWorkloadNote = if ($ctx.MissingDataSources -contains 'ActiveUserDetail') {
                 " Workload activity history could not be verified for this account (ActiveUserDetail data unavailable)."
             } elseif ($ctx.LastWorkloadActivity) {
                 " Most recently recorded M365 workload activity ($($ctx.LastWorkloadActivitySource)): $($ctx.LastWorkloadActivity), $(Get-LoaCountPhrase -Count $ctx.DaysSinceLastWorkloadActivity -Singular 'day') ago."
+            } elseif ([int]$ctx.EmailReceive -gt 0) {
+                " The usage reports record no last-activity date for any workload (Exchange, Teams, OneDrive, or SharePoint) on this account. $(Get-LoaCountPhrase -Count ([int]$ctx.EmailReceive) -Singular 'email was' -Plural 'emails were') received in the reporting period, but passive receipt does not set Exchange's last-activity date, which tracks sends and reads."
+            } elseif (Test-NoCloudMailbox -Ctx $ctx) {
+                " The usage reports record no last-activity date for Teams, OneDrive, or SharePoint on this account. Email activity cannot be measured because the email usage reports only cover mailboxes hosted in Exchange Online."
             } else {
                 " The usage reports record no last-activity date for any workload (Exchange, Teams, OneDrive, or SharePoint) on this account."
             }
