@@ -56820,5 +56820,46 @@ Describe 'FU-R2 -- workload-history note: receive-only counters + no-cloud-mailb
                 $src010.Contains($needle) | Should -BeTrue -Because "010 must carry the FU-R2 literal: $needle"
             }
         }
+
+        It 'the ENTIRE five-arm chain is byte-identical between 010 and 040 (order and leads included)' {
+            # Local code-reviewer finding on this PR (mutation-demonstrated): the Contains()
+            # scan above is order-independent and skips the receive arm's LEADING sentence,
+            # so a reworded 010 lead or a swapped 010 arm order passed every test. Extract
+            # the whole assignment chain from each file -- anchored on the hedge condition,
+            # which occurs exactly once per file -- and compare the full text, so ANY
+            # single-file drift (order, leads, gates, literals) fails loudly.
+            # The terminator must be a 12-space close brace at END OF LINE: every
+            # intermediate arm closes as "} elseif (" / "} else {" on the same line, so a
+            # bare `\n            \}` stops the lazy match at the FIRST arm and the guard
+            # goes vacuous (caught by mutation-verifying this very test).
+            $rx = [regex]::new("if \(\`$ctx\.MissingDataSources -contains 'ActiveUserDetail'\) \{.*?\r?\n            \}(?=\r?\n)", 'Singleline')
+            foreach ($f in @('040-Dormant.ps1', '010-DisabledAccount.ps1')) {
+                $m = $rx.Matches((Get-Content "$PSScriptRoot\..\scenarios\$f" -Raw))
+                $m.Count | Should -Be 1 -Because "the chain anchor must occur exactly once in $f (non-vacuity)"
+                Set-Variable -Name ("chain" + $f.Substring(0, 3)) -Value ($m[0].Value -replace "`r`n", "`n")
+            }
+            $chain010 | Should -BeExactly $chain040 -Because 'the 010/040 twin contract covers the whole chain, not just its literals'
+        }
+    }
+
+    Context '010 twin behaves like 040 (reviewer-flagged gaps)' {
+        It '010 ARM ORDER: OnPremises with residual measured counters takes the receive arm, not the rescope' {
+            $ctx = New-Fur2DisabledCtx
+            $ctx.MailboxLocation = 'OnPremises'
+            $ctx.EmailReceive = 9; $ctx.EmailTotal = 9
+            $rec = Get-Fur2Rec $script:fur2s010 $ctx 'DISABLED_ACCOUNT'
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match ([regex]::Escape("9 emails were$($script:fur2RecvTail)"))
+            $rec.Text | Should -Not -Match 'cannot be measured'
+        }
+
+        It '010 receive arm keeps the flat head sentence ahead of the receive clause' {
+            $ctx = New-Fur2DisabledCtx
+            $ctx.MailboxLocation = 'Cloud'
+            $ctx.EmailReceive = 42; $ctx.EmailTotal = 42
+            $rec = Get-Fur2Rec $script:fur2s010 $ctx 'DISABLED_ACCOUNT'
+            $rec.Text | Should -Match ([regex]::Escape("$($script:fur2FlatSentence) 42 emails were")) `
+                -Because 'the measured-absence head sentence must precede the explanation, as in 040'
+        }
     }
 }
