@@ -20,7 +20,7 @@ Pester test count the change was gated on. The current release is summarised in
   states that email activity is outside the email usage reports' scope.
 - Assessment verdicts and figures are unchanged -- this is wording accuracy only, pinned by tests
   on both populations.
-- **Test coverage**: 5,494 -> 5,507 Pester tests.
+- **Test coverage**: 5,494 -> 5,510 Pester tests.
 
 ### v0.9.163 -- A survivor claim stops crediting a licence the report is removing
 

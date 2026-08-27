@@ -460,7 +460,7 @@ Current: **v0.9.164** -- latest change below; the full history (170 entries) is 
   states that email activity is outside the email usage reports' scope.
 - Assessment verdicts and figures are unchanged -- this is wording accuracy only, pinned by tests
   on both populations.
-- **Test coverage**: 5,494 -> 5,507 Pester tests.
+- **Test coverage**: 5,494 -> 5,510 Pester tests.
 
 ## License
 
