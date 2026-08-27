@@ -379,10 +379,34 @@
             # candidate -- see the DESIGN NOTE in 010-DisabledAccount.ps1's litigation-hold block
             # for the full rationale across all five hold-handling scenarios.
             $removalNote = " The license may be a candidate for removal or reassignment."
+            # FU-R2 (2026-08-27): two new arms between the dated arm and the flat absence
+            # claim, byte-identical twins with 010-DisabledAccount's $daWorkloadNote.
+            # (a) RECEIVE-ONLY: the flat sentence rendered beside non-zero Exchange:
+            #     Received counters on the same card (Exchange's last-activity date tracks
+            #     sends and reads, NOT passive receipt, so a receive-only mailbox
+            #     legitimately has counters and no date) -- say what was measured instead
+            #     of a bare absence a sibling segment's counter flatly contradicts. The
+            #     clause only renders on a MEASURED non-zero (a failed emailActivity
+            #     download leaves EmailReceive 0), never on unmeasured data.
+            # (b) NO CLOUD MAILBOX: naming Exchange among the checked workloads on an
+            #     account whose mailbox the cloud usage reports structurally cannot see is
+            #     the PR #140 "a re-run will not change that" class -- rescope to the
+            #     cloud-side workloads and state the email-report scope fact.
+            #     Test-NoCloudMailbox is location-only BY DESIGN here: report visibility
+            #     is a location question, so the cross-premises-archive carve-out (a HOLD
+            #     question) is deliberately not applied. Positive-form: 'Unknown' fails
+            #     closed to the flat arm.
+            # ARM ORDER is load-bearing: receive outranks no-cloud so a migration-window
+            # account with residual measured counters gets the measured-counters reading
+            # rather than a "cannot be measured" claim beside visible counters.
             $workloadHistoryNote = if ($ctx.MissingDataSources -contains 'ActiveUserDetail') {
                 " Workload activity history could not be verified for this account (ActiveUserDetail data unavailable)."
             } elseif ($ctx.LastWorkloadActivity) {
                 " Most recently recorded M365 workload activity ($($ctx.LastWorkloadActivitySource)): $($ctx.LastWorkloadActivity), $(Get-LoaCountPhrase -Count $ctx.DaysSinceLastWorkloadActivity -Singular 'day') ago."
+            } elseif ([int]$ctx.EmailReceive -gt 0) {
+                " The usage reports record no last-activity date for any workload (Exchange, Teams, OneDrive, or SharePoint) on this account. $(Get-LoaCountPhrase -Count ([int]$ctx.EmailReceive) -Singular 'email was' -Plural 'emails were') received in the reporting period, but passive receipt does not set Exchange's last-activity date, which tracks sends and reads."
+            } elseif (Test-NoCloudMailbox -Ctx $ctx) {
+                " The usage reports record no last-activity date for Teams, OneDrive, or SharePoint on this account. Email activity cannot be measured because the email usage reports only cover mailboxes hosted in Exchange Online."
             } else {
                 " The usage reports record no last-activity date for any workload (Exchange, Teams, OneDrive, or SharePoint) on this account."
             }
