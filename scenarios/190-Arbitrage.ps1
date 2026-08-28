@@ -469,7 +469,7 @@
         # `-eq "SPE_E3"` and so was immune to SkuList ORDER; widening the candidate set is what
         # introduced the order dependency, because everything below (target, price, quota, name)
         # hangs off this one pick. A co-held spelling that is unpriced or has no suiteIncludes
-        # entry -- e.g. `O365_w/o Teams Bundle_M3` -- would otherwise silently delete the whole
+        # entry -- e.g. `O365_w/o Teams Bundle_M3_(500_seats_min)_HUB` -- would otherwise silently delete the whole
         # finding purely by sorting earlier than a priced one. Same 'mapped-preferred pick'
         # correction already applied in 250-AudioConfShelfware and 180-E5VoiceShelfware.
         # The fallback keeps the fail-closed behaviour for a genuinely undeterminable spelling:

@@ -19887,8 +19887,9 @@ Describe 'PR2 -- scenario fold-ins (2026-07-04)' {
         }
 
         It 'Project Plan 3 priced-downgrade branch (PROJECT_P1 priced) renders Option 1/Option 2 sentences, not the old Options: (1) run-on' {
-            # PROJECT_P1 has no price row in M365SkuPricing.csv today, so the priced Options
-            # branch (line 251) never fires in production -- inject a price to exercise it,
+            # PROJECT_P1 gained a price row (9.14) on 2026-08-28, so the priced Options branch
+            # DOES now fire in production. This It keeps its own injected price so the arithmetic
+            # below stays pinned to hardcoded literals independent of the catalogue -- inject,
             # same idiom as the MCOMEETADV/EXCHANGEENTERPRISE price-guard tests elsewhere in
             # this file ($script:minimalSkuData is the SAME hashtable Get-SkuMonthlyPrice reads).
             $originalPrice = $script:minimalSkuData.MonthlyPrices['PROJECT_P1']
@@ -19958,7 +19959,11 @@ Describe 'PR2 -- scenario fold-ins (2026-07-04)' {
             # plain clause when this 45/55-word run-on was split in two. The RC7 claim
             # this test exists for -- Project names the real web-capability loss instead
             # of borrowing Visio's "keeps the licensed web app" -- is asserted unchanged.
-            $r[0].Text | Should -Match 'keeps basic web-based task updates,? but drops full Project Online access and Roadmap editing'
+            # Pinned to the PRICED branch's exact wording (095-Shelfware.ps1:268, no comma).
+            # A `,?` here would accept the unpriced wording (:291) too, and since PROJECT_P1 is
+            # priced that would silently stop discriminating which branch ran -- with no other
+            # assertion anywhere in the suite pinning either punctuation form.
+            $r[0].Text | Should -Match 'keeps basic web-based task updates but drops full Project Online access and Roadmap editing'
         }
 
         It 'Project Plan 5 (Premium) downgrade mention additionally names the Plan-5-only portfolio/resource-capacity loss' {
@@ -33674,16 +33679,25 @@ Describe 'BF-052 / BF-053 review follow-ups' {
         # The pre-widening trigger was a single -eq "SPE_E3" and so could not depend on
         # SkuList order. Widening the candidate set introduced the dependency, because the
         # target, price, quota and rendered names all hang off this one pick.
-        # `O365_w/o Teams Bundle_M3` aliases to SPE_E3 (so it now matches) but has NO price row.
+        # The unpriced spelling must be one that aliases to SPE_E3 (so it matches the widened
+        # candidate set) yet has NO price row -- otherwise this It stops testing what it claims.
+        # It was `O365_w/o Teams Bundle_M3` until the 2026-08-28 catalogue-gap pass priced that
+        # row at 36.43, which is ALSO Microsoft_365_E3_(no_Teams)'s price -- so the comparison
+        # below would have passed trivially, with both candidates priced and identical, while
+        # silently covering nothing. Re-pointed to the HUB spelling, which aliases to SPE_E3 and
+        # is genuinely unpriced today; the precondition below is the drift guard that will fail
+        # loudly rather than quietly if a future pricing sweep prices it too.
+        (Get-SkuMonthlyPrice 'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB') | Should -Be 0 -Because 'this It only tests order-independence while the first-sorting spelling is genuinely unpriced'
+        (Get-SkuMonthlyPrice 'Microsoft_365_E3_(no_Teams)') | Should -BeGreaterThan 0 -Because 'and only while the other candidate genuinely IS priced'
         $unpricedFirst = New-BaseUserContext
-        $unpricedFirst.SkuList = @('O365_w/o Teams Bundle_M3', 'Microsoft_365_E3_(no_Teams)')
+        $unpricedFirst.SkuList = @('O365_w/o Teams Bundle_M3_(500_seats_min)_HUB', 'Microsoft_365_E3_(no_Teams)')
         $unpricedFirst.UsesDesktop = $true; $unpricedFirst.TeamsUsesDesktop = $false
         $unpricedFirst.IsAdmin = $false; $unpricedFirst.IsLowPrivAdmin = $false
         $unpricedFirst.MailboxSizeMB = 10000
         $t1 = New-TestTenantContext; $t1.TenantFamily = 'Business'; $t1.E3ToBpEligible = $true
 
         $pricedFirst = New-BaseUserContext
-        $pricedFirst.SkuList = @('Microsoft_365_E3_(no_Teams)', 'O365_w/o Teams Bundle_M3')
+        $pricedFirst.SkuList = @('Microsoft_365_E3_(no_Teams)', 'O365_w/o Teams Bundle_M3_(500_seats_min)_HUB')
         $pricedFirst.UsesDesktop = $true; $pricedFirst.TeamsUsesDesktop = $false
         $pricedFirst.IsAdmin = $false; $pricedFirst.IsLowPrivAdmin = $false
         $pricedFirst.MailboxSizeMB = 10000
@@ -52309,7 +52323,11 @@ Describe 'Task S5 -- shelfware/add-on family compaction (095/100/215/220 text-on
                 $script:minimalSkuData.MonthlyPrices.Remove('PROJECT_P1')
                 $results = Invoke-Scenarios -Scenarios @($script:s5s095) -Context $ctx -TenantContext (New-TestTenantContext)
             } finally {
+                # Symmetric restore: put back exactly what was there, INCLUDING the absent case.
+                # $hadPrice is always true while the CSV row exists, so the else arm is unreachable
+                # today -- it is here so the helper cannot leave a key behind if that ever changes.
                 if ($hadPrice) { $script:minimalSkuData.MonthlyPrices['PROJECT_P1'] = $originalPrice }
+                else           { [void]$script:minimalSkuData.MonthlyPrices.Remove('PROJECT_P1') }
             }
             return $results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' } | Select-Object -First 1
         }
