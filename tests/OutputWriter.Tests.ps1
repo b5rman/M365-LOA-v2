@@ -422,35 +422,41 @@ Describe 'Build-UserRow' {
         }
     }
 
-    Context 'Cloud PC Total Hours column label (Batch 3 FIX 2: -ReportPeriod-driven)' {
-        It 'Uses the D30-derived "(30d)" label when -ReportPeriod D30 is passed' {
-            $ctx = New-MinimalUserContext
-            $ctx.CpcUsageHours = 12.3
-            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' `
-                -SkuInventoryData (New-MinimalSkuInventoryData) -ReportPeriod 'D30'
-            $names = $row.PSObject.Properties.Name
-            $names | Should -Contain 'Cloud PC Total Hours (30d)'
-            $names | Should -Not -Contain 'Cloud PC Total Hours (90d)'
+    # BF-172 (2026-08-28): this Context previously pinned the OPPOSITE invariant -- a
+    # -ReportPeriod-derived '(Nd)' suffix on the Cloud PC hours header. That label was built on
+    # a false premise: SkuInventory requests getTotalAggregatedRemoteConnectionReports with
+    # select/top/skip ONLY (no timespan filter), so the hours follow neither -ReportPeriod nor
+    # any window this tool picks, and Microsoft's own utilization doc describes the device-list
+    # 'Time connected' column as covering the last four weeks. The header is now static and
+    # window-less; these tests pin that no period can reintroduce a window claim.
+    Context 'Cloud PC Total Hours column header is window-less (BF-172)' {
+        It 'Emits the static "Cloud PC Total Hours" header for every -ReportPeriod value, and for none at all' {
+            foreach ($period in @('D7', 'D30', 'D90', 'D180', 'garbage')) {
+                $ctx = New-MinimalUserContext
+                $ctx.CpcUsageHours = 12.3
+                $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' `
+                    -SkuInventoryData (New-MinimalSkuInventoryData) -ReportPeriod $period
+                $row.PSObject.Properties.Name | Should -Contain 'Cloud PC Total Hours' -Because "-ReportPeriod $period must not reach the header"
+                $row.'Cloud PC Total Hours' | Should -Be 12.3 -Because "the value must still land under the static name on -ReportPeriod $period"
+            }
+            $ctxDefault = New-MinimalUserContext
+            $ctxDefault.CpcUsageHours = 12.3
+            $rowDefault = Build-UserRow -Context $ctxDefault -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $rowDefault.PSObject.Properties.Name | Should -Contain 'Cloud PC Total Hours'
+            $rowDefault.'Cloud PC Total Hours' | Should -Be 12.3
         }
 
-        It 'Uses the D7-derived "(7d)" label when -ReportPeriod D7 is passed' {
-            $ctx = New-MinimalUserContext
-            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' `
-                -SkuInventoryData (New-MinimalSkuInventoryData) -ReportPeriod 'D7'
-            $row.PSObject.Properties.Name | Should -Contain 'Cloud PC Total Hours (7d)'
-        }
-
-        It 'Defaults to "(90d)" when -ReportPeriod is not passed (backward compatibility)' {
-            $ctx = New-MinimalUserContext
-            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
-            $row.PSObject.Properties.Name | Should -Contain 'Cloud PC Total Hours (90d)'
-        }
-
-        It 'Falls back to "(90d)" for a malformed/unrecognized -ReportPeriod value (no blank header)' {
-            $ctx = New-MinimalUserContext
-            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' `
-                -SkuInventoryData (New-MinimalSkuInventoryData) -ReportPeriod 'garbage'
-            $row.PSObject.Properties.Name | Should -Contain 'Cloud PC Total Hours (90d)'
+        It 'No column header carries a period-derived "(Nd)" hours label on any -ReportPeriod' {
+            # The discriminating half: a reintroduced label would still satisfy a bare
+            # Should -Contain on some other name, so scan every header for the old shape.
+            foreach ($period in @('D7', 'D30', 'D90', 'D180', 'garbage')) {
+                $ctx = New-MinimalUserContext
+                $ctx.CpcUsageHours = 12.3
+                $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' `
+                    -SkuInventoryData (New-MinimalSkuInventoryData) -ReportPeriod $period
+                $offenders = @($row.PSObject.Properties.Name | Where-Object { $_ -match 'Total Hours \(\d+d\)' })
+                $offenders | Should -BeNullOrEmpty -Because "-ReportPeriod $period must not produce a window-claiming header (got: $($offenders -join ', '))"
+            }
         }
     }
 

@@ -1,10 +1,48 @@
 # Changelog
 
-Current: **v0.9.169**
+Current: **v0.9.170**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.170 -- A Cloud PC's own age is read in the right calendar again; Defender coverage is never claimed for a mailbox that doesn't exist
+
+- A Cloud PC's build date and its last-connection date were being read back in the machine's own
+  regional calendar instead of the calendar they were written in. On a machine set to day-before-
+  month formatting, a genuine 12 August build date silently became a future date and clamped the
+  machine's age to zero, and any date past the 12th of the month failed to parse at all -- so the
+  safeguard that keeps a newly-built Cloud PC from being flagged as waste was, on those machines,
+  running on garbage input for every Cloud PC in the tenant. On a live assessment-quality review
+  run this had silently suppressed a real finding worth EUR 452.40, with the card contradicting
+  itself by stating the machine had been provisioned the same day it also reported a connection 28
+  days earlier. Both dates are now used exactly as the report returns them, so the age and last-
+  connection checks run on the real dates regardless of the machine's regional settings.
+- An account's Defender for Office 365 coverage could be credited purely from a match on its UPN
+  domain, with no check that the account has a mailbox at all. Over a hundred cards on a live
+  assessment-quality review run stated, in the same breath, that an account has no Exchange Online
+  mailbox and that a Defender for Office 365 licence is required to protect it -- mail-flow
+  protection has nothing to protect when there is no mailbox to deliver to. That domain-only
+  signal is now withheld whenever an account has no Exchange Online mailbox anywhere; an on-
+  premises hybrid mailbox is left untouched, since mail routed through it can still pass through
+  cloud-based protection.
+- The Cloud PC connection report has never been scoped to a 90-day window, or to any window this
+  tool chooses -- Microsoft's own documentation describes it as covering roughly the last four
+  weeks. Every place that still claimed "90 days" -- the per-user CSV column header, the executive
+  summary's Cloud PC rows, and the text report -- now says so honestly: the column header reads
+  "Cloud PC Total Hours" with no window claimed, and the wording describes the report's own recent
+  window instead of a figure it never measured.
+- Two executive-summary rows -- Teams Unbundling and the Frontline right-sizing row -- reported a
+  user count for one population but summed the money for a larger one, because the euro figure
+  took a user's whole assessment total even when part of it belonged to an unrelated Cloud PC
+  finding riding along on the same account. Both rows now book only the money their own finding
+  accounts for, matching the user count printed beside it. Cloud PC reclaim and downsizing money,
+  which previously had no row of its own anywhere in the executive summary and sat invisible
+  inside the subtotal, now has one -- "Cloud PC Reclaim / Downsize (dormant, never-used, or low-
+  usage Cloud PC)", EUR 2,714.40 across 7 users on the same live review run.
+- **Test coverage**: 5,553 -> 5,590 Pester tests, covering the calendar-safe date helper and its
+  three call sites, the mailbox-presence gate on the domain-based Defender coverage fallback, the
+  window-less column header, and the three corrected executive-summary rows.
 
 ### v0.9.169 -- A Cloud PC nobody has connected to is called dormant, not "low usage"
 

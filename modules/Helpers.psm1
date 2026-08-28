@@ -3936,6 +3936,46 @@ function Test-NoCloudMailbox {
     return [bool]($Ctx.MailboxLocation -in @('OnPremises', 'None'))
 }
 
+function Test-MdoCoverageDomainScopeOnly {
+    <#
+    .SYNOPSIS
+        $true when an MDO coverage string is non-empty AND every source in it is a
+        DomainScope:* entry -- i.e. the coverage rests ONLY on the UPN-domain heuristic,
+        with no per-mailbox or tenant-wide source behind it.
+    .DESCRIPTION
+        BF-171 (run analysis 2026-08-28). The orchestrator's domain-based MDO fallback
+        credits `DomainScope:<domain>` coverage by UPN-domain match alone, with no check
+        that the account has a mailbox at all -- an account with NO Exchange Online
+        mailbox anywhere (MailboxLocation 'None': a Power BI + Project-only holder, an
+        adm_* account) then reads as "covered by 1 MDO policy" and every consumer repeats
+        it (110-ComplianceGaps prices MDO P1 for a mailbox that does not exist; the
+        030/040/050 policy-dependency notes render the count). MDO's mail-delivery
+        protections have nothing to act on for such an account (028's issue-#44
+        reasoning, verbatim).
+
+        This predicate isolates the domain-only case so the orchestrator can withhold
+        the assignment for a no-mailbox account without touching a mixed coverage set --
+        a per-mailbox (SafeLinks:/SafeAttach:/AntiPhish:) or tenant-wide source
+        structurally implies a mailbox exists, so a set that mixes those with
+        DomainScope entries must NOT read as domain-only. Fail closed toward KEEPING
+        coverage: an empty string is not "domain-only" either (there is nothing to gate),
+        and a mixed set is not "domain-only" (some other signal disagrees).
+    .PARAMETER Coverage
+        The joined MDO coverage string (Helpers/orchestrator idiom: sources joined with
+        "; ", i.e. semicolon AND a space -- PR #147's canonical split is `-split ';\s*'`
+        plus a Trim on each token; a bare `-split ';'` leaves a leading space on every
+        token after the first and silently breaks the `^DomainScope:` match).
+    .OUTPUTS
+        [bool]
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([string]$Coverage)
+    $srcs = @("$Coverage" -split ';\s*' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    if ($srcs.Count -eq 0) { return $false }
+    return (@($srcs | Where-Object { $_ -notmatch '^DomainScope:' }).Count -eq 0)
+}
+
 function Test-HoldQuestionAnswered {
     <#
     .SYNOPSIS
@@ -4296,6 +4336,7 @@ Export-ModuleMember -Function @(
     'Test-ExoDataVerified',
     'Get-LoaMailboxLocation',
     'Test-NoCloudMailbox',
+    'Test-MdoCoverageDomainScopeOnly',
     'Test-HoldQuestionAnswered',
     'Get-NoCloudMailboxHoldNote',
     'Get-HoldDisclosure',
