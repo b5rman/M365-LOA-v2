@@ -6399,7 +6399,14 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $rec.Confidence | Should -Be 'High'
             $rec.Savings | Should -Be 114.96
             $mbDisplay = "$([math]::Round(3000 / 1024, 1)) GB"
-            $expectedText = "Distribution-shape mailbox -- 0 sent / 250 received in 90d, $mbDisplay retained, and no interactive sign-in on record. May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved). Potential annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))."
+            # Task L (2026-08-28) rebaseline: every distribution-shape conversion card now
+            # carries the mail-flow recency sentence. This fixture leaves ActiveUser at its
+            # class default, i.e. ActiveUserDetail has NO ROW for the user, so the state-1
+            # named-cause clause is the correct render here -- and pinning it in this
+            # whole-text pin is deliberate: it is the state every pre-Task-L fixture in this
+            # file lands on, so a regression that started emitting a bare or blank date would
+            # fail right here. Money/Tier/Confidence above are untouched by design.
+            $expectedText = "Distribution-shape mailbox -- 0 sent / 250 received in 90d, $mbDisplay retained, and no interactive sign-in on record. The usage reports carry no activity row for this mailbox, so how recently anyone sent or read from it could not be determined. May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved). Potential annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))."
             $rec.Text | Should -Be $expectedText
             ($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 0
         }
@@ -57925,5 +57932,323 @@ Describe 'Owner decision 2026-08-28 -- 260 suppresses the netted-to-zero downgra
             Should -BeGreaterThan 0 -Because 'non-vacuity: the booked money label is still the card''s money sentence'
         @($lines | Where-Object { $_ -match '^\s*if \(\$netAnnualSave -gt 0\) \{' }).Count |
             Should -Be 1 -Because 'the netted figure itself is the suppression predicate'
+    }
+}
+
+# ============================================================================
+# Task L (owner request 2026-08-28) -- mail-flow RECENCY on every distribution-shape /
+# receive-only conversion card.
+#
+# THE QUESTION AND WHAT THE DATA ACTUALLY ANSWERS. On a card reading "Distribution-shape
+# mailbox -- 0 sent / 102 received in 90d, 102 MB retained, and no interactive sign-in on
+# record", the owner asked what happens if most of those receives landed in the past week
+# -- that would be an ACTIVE mailbox, and the card said nothing either way. Two verified
+# facts bound the answer (Microsoft Learn, 2026-08-28):
+#   * getEmailActivityUserDetail carries AGGREGATE period counts only, so a within-window
+#     receive DISTRIBUTION is not collected and ">50% in the past week" is not computable;
+#   * exchangeLastActivityDate is "The date when user last read or sent email" -- RECEIVE
+#     does NOT set it, exactly as this repo's own FU-R2 / PR #206 arm already states.
+# So the held signal answers the actionable half: is anyone still WORKING this mailbox?
+# Every sentence therefore names a "send or read" and never an arrival.
+#
+# SEVEN EMITTERS, ONE SENTENCE. 030 and 040 each have a blocked / MDO-two-path / free
+# conversion exit, and 030 additionally names the conversion option in prose below the
+# thresholds. All seven call Helpers' Get-MailboxFlowRecencyNote with the same arguments,
+# so the 030<->040 twins are byte-identical BY CONSTRUCTION rather than by hand-maintained
+# copies -- the drift class the S2 Substring pin and the FU-R2 whole-chain guard exist to
+# catch. A test below proves that equality directly.
+#
+# TEXT-ONLY. Savings / Tier / Confidence / Tag are pinned EQUAL across all three recency
+# states on every arm, including the two money-bearing ones: the recency fact changes what
+# the reader should check before RETIRING an address, never the conversion economics.
+# ============================================================================
+Describe 'Task L -- distribution-shape cards state mail-flow recency' {
+    # DISCOVERY SCOPE, deliberately NOT inside BeforeAll. Pester 5 evaluates -ForEach when it
+    # DISCOVERS tests, which happens before any BeforeAll runs -- so an -ForEach fed from a
+    # BeforeAll variable reads $null and the It generates ZERO tests while the run still
+    # reports green. That happened here: the first draft parked this list in BeforeAll, the
+    # three per-arm Its silently contributed nothing, and a mutation that deleted a whole
+    # splice from 040 survived them. Anything an -ForEach consumes belongs here; anything only
+    # an It BODY reads may stay in BeforeAll.
+    $script:tlArms = @('030blocked','030mdo','030free','030prose','040blocked','040mdo','040free')
+
+    BeforeAll {
+        $script:tlS030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        $script:tlS040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:tlTenant = New-TestTenantContext
+        $script:tlNow = [datetime]::UtcNow
+
+        # The three recency states every arm is exercised against. Dates are computed from
+        # UtcNow because the scenario calls the helper without an injected clock -- that is
+        # the production path, and pinning it here keeps the test honest about it.
+        #   LIVE  = 2 days  (inside the 7-day bar)
+        #   STALE = 200 days (beyond the fixture tenant's InactiveSignInDays = 30)
+        #   NOROW = no ActiveUserDetail row at all (the state every pre-Task-L fixture hits)
+        $script:tlLiveDate  = $script:tlNow.AddDays(-2).ToString('yyyy-MM-dd')
+        $script:tlStaleDate = $script:tlNow.AddDays(-200).ToString('yyyy-MM-dd')
+        # 'mid' = 20 days: inside NEITHER bar, so the card states the date with no
+        # characterization. It exists because a twin comparison run only at 2 and 200 days
+        # cannot see a THRESHOLD drift between the two files -- a mutation that passed one
+        # file a different -RecentDays survived the first draft of the twin test, since day 2
+        # stays live and day 200 stays stale under any plausible bar. 20 sits in the band that
+        # moves.
+        $script:tlMidDate   = $script:tlNow.AddDays(-20).ToString('yyyy-MM-dd')
+        # Every state, in the order the helper evaluates them.
+        $script:tlStates = @('live','mid','stale','norow')
+
+        function script:New-TlCtx {
+            param(
+                [ValidateSet('live', 'mid', 'stale', 'norow')][string]$State,
+                [switch]$Dormant, [switch]$Mdo, [switch]$Blocked, [switch]$BelowThresholds
+            )
+            $c = New-BaseUserContext
+            $c.AnnualCost = 114.96
+            $c.MailboxType = 'UserMailbox'
+            $c.IsAdmin = $false
+            $c.EmailSend = 0
+            $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+            if ($BelowThresholds) {
+                # Under the SHARED_MBX_CANDIDATE gates (receive > 100 AND size > 100 MB), so
+                # 030 falls through to the generic activity rec that names the option in prose.
+                $c.EmailReceive = 50; $c.MailboxSizeMB = 50; $c.HasAnyActivity = $true
+            } else {
+                $c.EmailReceive = 250; $c.MailboxSizeMB = 3000
+            }
+            if ($Blocked) { $c.ArchiveStatus = 'Active' }
+            if ($Mdo) { $c.MdoCoverageNonBuiltIn = $true; $c.MdoPolicyCoverage = 'AntiPhish:Default' }
+            if ($Dormant) {
+                $c.IsDormant = $true; $c.DaysSinceSignIn = 279; $c.HasAnyActivity = $true
+            } else {
+                $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; $c.IsDormant = $false
+                if (-not $BelowThresholds) { $c.HasAnyActivity = $false }
+            }
+            if ($State -ne 'norow') {
+                $d = switch ($State) { 'live' { $script:tlLiveDate } 'mid' { $script:tlMidDate } default { $script:tlStaleDate } }
+                $c.ActiveUser = [PSCustomObject]@{ 'Exchange Last Activity Date' = $d }
+            }
+            return $c
+        }
+
+        # One card per (arm, state). $Arm names the emitter; the tag differs for the prose one.
+        function script:Get-TlRec {
+            param(
+                [ValidateSet('030blocked','030mdo','030free','030prose','040blocked','040mdo','040free')][string]$Arm,
+                [ValidateSet('live','mid','stale','norow')][string]$State
+            )
+            switch ($Arm) {
+                '030blocked' { $s = $script:tlS030; $tag = 'SHARED_MBX_CANDIDATE'; $c = New-TlCtx -State $State -Blocked }
+                '030mdo'     { $s = $script:tlS030; $tag = 'SHARED_MBX_CANDIDATE'; $c = New-TlCtx -State $State -Mdo }
+                '030free'    { $s = $script:tlS030; $tag = 'SHARED_MBX_CANDIDATE'; $c = New-TlCtx -State $State }
+                '030prose'   { $s = $script:tlS030; $tag = 'NEVER_SIGNED_IN';      $c = New-TlCtx -State $State -BelowThresholds }
+                '040blocked' { $s = $script:tlS040; $tag = 'SHARED_MBX_CANDIDATE'; $c = New-TlCtx -State $State -Dormant -Blocked }
+                '040mdo'     { $s = $script:tlS040; $tag = 'SHARED_MBX_CANDIDATE'; $c = New-TlCtx -State $State -Dormant -Mdo }
+                '040free'    { $s = $script:tlS040; $tag = 'SHARED_MBX_CANDIDATE'; $c = New-TlCtx -State $State -Dormant }
+            }
+            return @(Invoke-Scenarios -Scenarios @($s) -Context $c -TenantContext $script:tlTenant) |
+                Where-Object { $_.Tag -eq $tag } | Select-Object -First 1
+        }
+
+        # The marker that proves a fixture landed on the intended emitter rather than a sibling.
+        $script:tlArmMark = @{
+            '030blocked' = 'Conversion to an unlicensed shared mailbox is blocked'
+            '030mdo'     = 'Two paths worth considering'
+            '030free'    = 'May be a candidate for conversion to a shared mailbox'
+            '030prose'   = 'matches a mailbox used only to receive mail'
+            '040blocked' = 'Conversion to an unlicensed shared mailbox is blocked'
+            '040mdo'     = 'Two paths worth considering'
+            '040free'    = 'May be a candidate for conversion to a shared mailbox'
+        }
+    }
+
+    Context 'Every emitter carries the sentence, in every recency state' {
+        It 'COVERAGE FLOOR: all seven emitters are routable and carry the sentence, without relying on -ForEach expansion' {
+            # A loop INSIDE an It cannot be emptied by the discovery-scope trap above, so this
+            # is the assertion that structurally cannot go vacuous. The -ForEach Its below give
+            # per-arm granularity on top of it; this one guarantees the coverage exists at all.
+            #
+            # It iterates $script:tlArmMark (a BeforeAll variable) rather than $script:tlArms:
+            # Pester's discovery and run passes do NOT share script scope, so the discovery-scope
+            # list the -ForEach needs reads $null here -- and `@($null).Count` is 1, which is
+            # exactly how the first draft of this guard failed loudly instead of silently.
+            @($script:tlArmMark.Keys).Count | Should -Be 7 -Because 'three emitters in 030, three in 040, plus 030''s below-thresholds prose option'
+            foreach ($arm in $script:tlArmMark.Keys) {
+                $r = Get-TlRec -Arm $arm -State 'live'
+                $r | Should -Not -BeNullOrEmpty -Because "arm $arm must produce a card"
+                $r.Text | Should -Match ([regex]::Escape($script:tlArmMark[$arm])) -Because "arm $arm must land on its own emitter"
+                $r.Text | Should -Match 'The most recent send or read recorded on this mailbox is ' -Because "arm $arm must carry the mail-flow recency sentence"
+            }
+        }
+
+        It 'ARM <_>: renders the live-use, plain, may-no-longer-be-read, and named-cause states' -ForEach $script:tlArms {
+            $arm = $_
+            $live  = Get-TlRec -Arm $arm -State 'live'
+            $mid   = Get-TlRec -Arm $arm -State 'mid'
+            $stale = Get-TlRec -Arm $arm -State 'stale'
+            $norow = Get-TlRec -Arm $arm -State 'norow'
+            foreach ($r in @($live, $mid, $stale, $norow)) {
+                $r | Should -Not -BeNullOrEmpty -Because "non-vacuity: arm $arm must produce a card in every state"
+                $r.Text | Should -Match ([regex]::Escape($script:tlArmMark[$arm])) -Because "arm $arm must land on ITS OWN emitter, not a sibling's (routing-drift discriminator)"
+            }
+
+            # THE DAY COUNT IS DELIBERATELY LOOSE HERE, and only here. The scenario calls the
+            # helper WITHOUT an injected clock -- that is the production path and this Describe
+            # exercises it on purpose -- so the count is computed from [datetime]::UtcNow at
+            # assertion time while the fixture date was computed from UtcNow in BeforeAll. A run
+            # that straddles UTC midnight makes those differ by one, which is a flaky test and
+            # not a defect. The DATE and the BAND are what these arms owe; the exact integer and
+            # its singularization are pinned deterministically against an injected clock in
+            # tests/Helpers.Tests.ps1's Task L Describe.
+            # State 3 -- LIVE.
+            $live.Text | Should -Match "The most recent send or read recorded on this mailbox is $([regex]::Escape($script:tlLiveDate)), \d+ days ago, so the address is in live use"
+            $live.Text | Should -Match 'conversion preserves that, while retiring it would break the senders feeding it\.'
+
+            # State 4 -- PLAIN. Between the bars the card states the date and CHARACTERIZES
+            # NOTHING; asserting both absences is what makes this band a real third reading
+            # rather than a silent alias of one of its neighbours.
+            $mid.Text | Should -Match "The most recent send or read recorded on this mailbox is $([regex]::Escape($script:tlMidDate)), \d+ days ago\."
+            $mid.Text | Should -Not -Match 'in live use'
+            $mid.Text | Should -Not -Match 'no longer be read'
+
+            # State 5 -- UNREAD. Never a claim about arrival winding down: the card's own
+            # headline counts a non-zero receive total.
+            $stale.Text | Should -Match "The most recent send or read recorded on this mailbox is $([regex]::Escape($script:tlStaleDate)), \d+ days ago, so the mail arriving here may no longer be read by anyone"
+            $stale.Text | Should -Match 'consider whether the address can be retired rather than converted\.'
+            $stale.Text | Should -Not -Match 'winding down'
+
+            # State 1 -- UNMEASURED, cause named, and NEVER a blank or bare date.
+            $norow.Text | Should -Match 'The usage reports carry no activity row for this mailbox, so how recently anyone sent or read from it could not be determined\.'
+            $norow.Text | Should -Not -Match 'recorded on this mailbox is\s*[,.]' -Because 'a blank date must never be rendered as a determination'
+            $norow.Text | Should -Not -Match 'recorded on this mailbox is \d' -Because 'the no-row state has no date to render at all'
+            $norow.Text | Should -Not -Match '\bdays ago\b'
+        }
+
+        It 'ARM <_>: money, Tier, Confidence and Tag are IDENTICAL across every recency state (text-only enrichment)' -ForEach $script:tlArms {
+            $arm = $_
+            $recs = $script:tlStates | ForEach-Object { Get-TlRec -Arm $arm -State $_ }
+            @($recs).Count | Should -Be $script:tlStates.Count
+            foreach ($field in @('Savings', 'Tier', 'Confidence', 'Tag', 'Category', 'Priority')) {
+                $vals = @($recs | ForEach-Object { $_.$field } | Select-Object -Unique)
+                @($vals).Count | Should -Be 1 -Because "arm $arm must not move $field with the recency state (got: $($vals -join ' / '))"
+            }
+        }
+    }
+
+    Context 'The money-bearing arms keep their exact figures' {
+        # The spec's explicit control: the MDO two-path arm books a NETTED figure and the free
+        # arm books the full annual cost. Both are pinned to their pre-Task-L values in every
+        # state, so a recency-driven money regression cannot hide behind an equality check.
+        It '<Arm> books <Savings> at Tier <Tier> / <Conf> in every recency state' -ForEach @(
+            @{ Arm = '030mdo';  Savings = 94.20;  Tier = 2; Conf = 'High' }
+            @{ Arm = '040mdo';  Savings = 94.20;  Tier = 2; Conf = 'High' }
+            @{ Arm = '030free'; Savings = 114.96; Tier = 1; Conf = 'High' }
+            @{ Arm = '040free'; Savings = 114.96; Tier = 1; Conf = 'High' }
+            @{ Arm = '030blocked'; Savings = 0;   Tier = 2; Conf = 'Review' }
+            @{ Arm = '040blocked'; Savings = 0;   Tier = 2; Conf = 'Review' }
+            @{ Arm = '030prose';   Savings = 0;   Tier = 2; Conf = 'Review' }
+        ) {
+            foreach ($state in $script:tlStates) {
+                $r = Get-TlRec -Arm $Arm -State $state
+                $r.Savings    | Should -Be $Savings    -Because "arm $Arm state $state"
+                $r.Tier       | Should -Be $Tier       -Because "arm $Arm state $state"
+                $r.Confidence | Should -Be $Conf       -Because "arm $Arm state $state"
+            }
+        }
+
+        It 'The free-conversion arms keep the money sentence LAST, so the euro badge still chips' {
+            # PR #200's money-sentence-LAST contract: the recency sentence is spliced into the
+            # EVIDENCE position, before the action and its figure, never after it.
+            foreach ($arm in @('030free', '040free')) {
+                foreach ($state in $script:tlStates) {
+                    $r = Get-TlRec -Arm $arm -State $state
+                    $chip = & $script:atxChip (& $script:atxRendered $r.Text)
+                    $chip | Should -Not -BeNullOrEmpty -Because "arm $arm state $state must still surface a euro badge"
+                    $chip | Should -Match '114' -Because "the badge must still carry the booked figure ($arm / $state)"
+                }
+            }
+        }
+    }
+
+    # NOTE: no angle brackets in this block name. Pester 5 expands <name> templates in
+    # Describe/Context/It names, so a literal '030 <-> 040' is parsed as the expression $-
+    # and the whole Context dies in discovery with CommandNotFoundException.
+    Context 'The 030 and 040 twins stay byte-identical' {
+        It 'The recency sentence is character-for-character equal between 030 and 040 on every matching state' {
+            # Both files call the SAME helper with the same arguments, so this equality is
+            # structural. The test exists because a future edit that inlines either copy --
+            # the exact drift the S2 Substring pin and the FU-R2 whole-chain guard were written
+            # for -- would break here first.
+            $rx = 'The (?:most recent send or read[^.]*\.|usage reports (?:carry|record) no[^.]*\.)'
+            foreach ($pair in @(@('030blocked','040blocked'), @('030mdo','040mdo'), @('030free','040free'))) {
+                foreach ($state in $script:tlStates) {
+                    $a = (Get-TlRec -Arm $pair[0] -State $state).Text
+                    $b = (Get-TlRec -Arm $pair[1] -State $state).Text
+                    $ma = [regex]::Match($a, $rx); $mb = [regex]::Match($b, $rx)
+                    $ma.Success | Should -BeTrue  -Because "non-vacuity: $($pair[0]) / $state must carry the sentence"
+                    $mb.Success | Should -BeTrue  -Because "non-vacuity: $($pair[1]) / $state must carry the sentence"
+                    $ma.Value | Should -BeExactly $mb.Value -Because "$($pair[0]) and $($pair[1]) are deliberate twins ($state)"
+                }
+            }
+        }
+
+        It 'The pre-existing S2 twin region is untouched: the sentence sits BEFORE the blocker clause' {
+            # The S2 pin compares 030 and 040 from 'Conversion to an unlicensed shared mailbox
+            # is blocked' onward. Splicing into the evidence position keeps that region -- and
+            # the Option 1 / Option 2 ordering inside it -- exactly as it was.
+            foreach ($arm in @('030blocked','040blocked')) {
+                $t = (Get-TlRec -Arm $arm -State 'live').Text
+                $iNote = $t.IndexOf('The most recent send or read')
+                $iBlk  = $t.IndexOf('Conversion to an unlicensed shared mailbox is blocked')
+                $iNote | Should -BeGreaterThan -1
+                $iBlk  | Should -BeGreaterThan -1
+                $iNote | Should -BeLessThan $iBlk -Because "$arm must carry the recency fact as evidence, ahead of the blocker and its options"
+            }
+        }
+    }
+
+    Context 'Render budget' {
+        It 'ARM <_>: every rendered body sentence fits the 40-word budget and nothing glues, in all three states' -ForEach $script:tlArms {
+            $arm = $_
+            foreach ($state in $script:tlStates) {
+                $r = Get-TlRec -Arm $arm -State $state
+                $body = (& $script:atxAmount $r.Text).Body
+                foreach ($s in @($body -csplit '(?<=[.!?])\s+(?=[A-Z0-9])')) {
+                    if ($s -match $script:atxCalloutLead) { continue }
+                    (& $script:atxWordCount $s) | Should -BeLessOrEqual 40 -Because "$arm / $state renders an over-budget bullet: '$s'"
+                }
+                $r.Text | Should -Not -CMatch '[.!?]\s+[a-z]' -Because "$arm / $state must not glue a lowercase follow-on onto the previous bullet"
+                $r.Text | Should -Not -Match '\s\s' -Because "$arm / $state must not double-space at the splice point"
+            }
+        }
+    }
+
+    Context 'Source contracts' {
+        It 'Both files splice the SHARED helper -- neither may re-inline the sentence' {
+            $s030 = Get-Content (Join-Path $script:scenarioDir '030-NeverSignedIn.ps1') -Raw
+            $s040 = Get-Content (Join-Path $script:scenarioDir '040-Dormant.ps1') -Raw
+            $s030.Length | Should -BeGreaterThan 2000 -Because 'non-vacuity: a scan that read nothing would pass'
+            $s040.Length | Should -BeGreaterThan 2000 -Because 'non-vacuity: a scan that read nothing would pass'
+            $s030 | Should -Match 'Get-MailboxFlowRecencyNote -Ctx \$ctx -Tenant \$tenant'
+            $s040 | Should -Match 'Get-MailboxFlowRecencyNote -Ctx \$ctx -Tenant \$tenant'
+            # The literal sentence must live in ONE place. Re-inlining it in a scenario is the
+            # drift that would let the twins diverge silently.
+            foreach ($src in @($s030, $s040)) {
+                $src | Should -Not -Match 'most recent send or read recorded'
+                $src | Should -Not -Match 'passive receipt does not set that date'
+            }
+        }
+
+        It 'Every splice uses the ${...} trailing-space form after a real sentence boundary' {
+            # A leading-space note form would read "record.X Next" in the STATIC source (no
+            # whitespace after the period), gluing two sentences for the AssessmentTextBudget
+            # leg (b) ratchet and reporting a length nobody ever renders.
+            foreach ($f in @(@('030-NeverSignedIn.ps1','mailFlowRecency030'), @('040-Dormant.ps1','mailFlowRecency040'))) {
+                $lines = @(Get-Content (Join-Path $script:scenarioDir $f[0]) | Where-Object { $_ -notmatch '^\s*#' })
+                $spliced = @($lines | Where-Object { $_ -match [regex]::Escape('${' + $f[1] + '}') })
+                $spliced.Count | Should -BeGreaterThan 0 -Because "non-vacuity: $($f[0]) must splice the note"
+                foreach ($l in $spliced) {
+                    $l | Should -Match ([regex]::Escape('. ${' + $f[1] + '}')) -Because "every splice in $($f[0]) must follow a period + space: $l"
+                }
+            }
+        }
     }
 }

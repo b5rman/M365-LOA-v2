@@ -6964,3 +6964,211 @@ Describe 'Format-PolicyNameBulletSentences -- one sentence per policy name' {
         }
     }
 }
+
+# ============================================================================
+# Task L (owner request 2026-08-28) -- Get-MailboxFlowRecencyNote.
+#
+# The owner asked, of a card reading "0 sent / 102 received in 90d": what if more than
+# half of those receives landed in the past week? Two verified facts bound what may be
+# claimed, and these tests exist to keep both honest:
+#
+#   (1) getEmailActivityUserDetail carries AGGREGATE period counts only -- no
+#       within-window distribution -- so the literal ">50% in the past week" is NOT
+#       computable and must never be implied.
+#   (2) office365ActiveUserDetail.exchangeLastActivityDate is "The date when user last
+#       read or sent email" (Graph v1.0 resource reference; the admin-centre Exchange
+#       activity report agrees: "the last time the user performed a read or send email
+#       activity"). RECEIVE is a separate metric and does NOT set it -- which is the same
+#       fact this repo already prints on these cards via FU-R2 / PR #206.
+#
+# So every sentence is about a SEND OR READ, never about mail arriving. A test below
+# pins that vocabulary directly, because "still arriving as recently as <date>" is the
+# single most natural -- and false -- way to word this feature.
+# ============================================================================
+Describe 'Task L -- Get-MailboxFlowRecencyNote (mail-flow recency on conversion cards)' {
+    BeforeAll {
+        $script:mfrNow = [datetime]::ParseExact('2026-08-28', 'yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
+        $script:mfrTenant = @{ InactiveSignInDays = 30 }
+
+        # A ctx stand-in: the helper's $Ctx is deliberately UNTYPED (Helpers.psm1 has no
+        # `using module Classes.psm1`), and it reads exactly two members.
+        function script:New-MfrCtx {
+            param([string]$Date, [switch]$NoRow, [switch]$NoColumn, [string[]]$Missing = @())
+            $row = if ($NoRow) { $null }
+                   elseif ($NoColumn) { [PSCustomObject]@{ 'Teams Last Activity Date' = '2026-08-01' } }
+                   else { [PSCustomObject]@{ 'Exchange Last Activity Date' = $Date } }
+            return [PSCustomObject]@{ ActiveUser = $row; MissingDataSources = $Missing }
+        }
+        # A date exactly $Ago days before the pinned clock.
+        function script:Get-MfrDate { param([int]$Ago) return $script:mfrNow.AddDays(-$Ago).ToString('yyyy-MM-dd') }
+        function script:Get-MfrNote {
+            param([int]$Ago, [hashtable]$Tenant = $script:mfrTenant)
+            return Get-MailboxFlowRecencyNote -Ctx (New-MfrCtx -Date (Get-MfrDate $Ago)) -Tenant $Tenant -Now $script:mfrNow
+        }
+        # The rendered-word mirror (cleanBody's separator collapse, then whitespace tokens).
+        $script:mfrWords = {
+            param([string]$Text)
+            $t = "$Text".Trim() -replace '\s*--\s*', ', ' -replace ';\s*', ', '
+            return @($t -split '\s+' | Where-Object { $_ }).Count
+        }
+    }
+
+    Context 'The five states' {
+        It 'State 1 (no ActiveUserDetail row) names the cause and renders NO date' {
+            $n = Get-MailboxFlowRecencyNote -Ctx (New-MfrCtx -NoRow) -Tenant $script:mfrTenant -Now $script:mfrNow
+            $n | Should -BeExactly 'The usage reports carry no activity row for this mailbox, so how recently anyone sent or read from it could not be determined. '
+            $n | Should -Not -Match '\d{4}-\d{2}-\d{2}' -Because 'a card with no row must never print a date'
+            $n | Should -Not -Match '\bdays? ago\b' -Because 'no row means no day count either'
+        }
+
+        It 'State 1 also fires on the MissingDataSources marker alone (the two upstream signals are read together)' {
+            # UserContext.psm1:284 stamps the marker on exactly `-not $au`, so upstream they
+            # coincide -- but a fixture can set one and not the other, and reading only one
+            # would let the other take a dated branch with no date to render.
+            $n = Get-MailboxFlowRecencyNote -Ctx (New-MfrCtx -Date (Get-MfrDate 2) -Missing @('ActiveUserDetail')) -Tenant $script:mfrTenant -Now $script:mfrNow
+            $n | Should -Match 'carry no activity row'
+            $n | Should -Not -Match '\d{4}-\d{2}-\d{2}'
+        }
+
+        It 'State 2 (row present, blank date) states the MEASURED absence and the passive-receipt mechanism' {
+            $n = Get-MailboxFlowRecencyNote -Ctx (New-MfrCtx -Date '') -Tenant $script:mfrTenant -Now $script:mfrNow
+            $n | Should -BeExactly 'The usage reports record no send or read for this mailbox, and passive receipt does not set that date -- how recently anyone worked the mailbox cannot be determined. '
+            $n | Should -Match 'passive receipt does not set that date' -Because 'without it a blank date reads as "no mail arrived", contradicting the receive counter in the card''s own headline'
+            $n | Should -Not -Match '\d{4}-\d{2}-\d{2}'
+        }
+
+        It 'State 2 also covers a row that has no Exchange column at all, and does not throw' {
+            { Get-MailboxFlowRecencyNote -Ctx (New-MfrCtx -NoColumn) -Tenant $script:mfrTenant -Now $script:mfrNow } | Should -Not -Throw
+            (Get-MailboxFlowRecencyNote -Ctx (New-MfrCtx -NoColumn) -Tenant $script:mfrTenant -Now $script:mfrNow) |
+                Should -Match 'record no send or read'
+        }
+
+        It 'State 3 (LIVE) dates the activity and points at conversion, not retirement' {
+            $n = Get-MfrNote -Ago 2
+            $n | Should -BeExactly "The most recent send or read recorded on this mailbox is $(Get-MfrDate 2), 2 days ago, so the address is in live use -- conversion preserves that, while retiring it would break the senders feeding it. "
+        }
+
+        It 'State 4 (between the bars) states the date with NO characterization' {
+            $n = Get-MfrNote -Ago 14
+            $n | Should -BeExactly "The most recent send or read recorded on this mailbox is $(Get-MfrDate 14), 14 days ago. "
+            $n | Should -Not -Match 'live use'
+            $n | Should -Not -Match 'no longer be read'
+        }
+
+        It 'State 5 (UNREAD) is about READING, never about arrival winding down' {
+            $n = Get-MfrNote -Ago 149
+            $n | Should -BeExactly "The most recent send or read recorded on this mailbox is $(Get-MfrDate 149), 149 days ago, so the mail arriving here may no longer be read by anyone -- consider whether the address can be retired rather than converted. "
+            # The card's own headline counts a NON-ZERO receive total by construction, so a
+            # "inbound flow is winding down" claim would contradict the sentence beside it.
+            $n | Should -Not -Match 'winding down'
+            $n | Should -Not -Match 'no longer arriv'
+        }
+    }
+
+    Context 'Thresholds' {
+        It 'The LIVE bar is 7 days inclusive: day 7 is live, day 8 is not' {
+            (Get-MfrNote -Ago 7) | Should -Match 'in live use'
+            (Get-MfrNote -Ago 8) | Should -Not -Match 'in live use'
+        }
+
+        It 'MUTANT GUARD: flipping the LIVE comparison would move day 7 out of the live band' {
+            # -le vs -lt is the boundary this pins; a strict -lt renders day 7 as PLAIN.
+            (Get-MfrNote -Ago 7) | Should -BeExactly "The most recent send or read recorded on this mailbox is $(Get-MfrDate 7), 7 days ago, so the address is in live use -- conversion preserves that, while retiring it would break the senders feeding it. "
+            (Get-MfrNote -Ago 6) | Should -Match 'in live use'
+        }
+
+        It 'The STALE bar is the tenant''s own -InactiveSignInDays, not a hardcoded 30' {
+            # THE REASON: a hardcoded 30 would let the card say "may no longer be read" at 31
+            # days on a run where the operator declared 60 days to be the dormancy bar --
+            # contradicting the very card it sits on ("no sign-in for Nd (flagged at 60+ days)").
+            (Get-MfrNote -Ago 100 -Tenant @{ InactiveSignInDays = 30 })  | Should -Match 'no longer be read'
+            (Get-MfrNote -Ago 100 -Tenant @{ InactiveSignInDays = 180 }) | Should -Not -Match 'no longer be read'
+            (Get-MfrNote -Ago 100 -Tenant @{ InactiveSignInDays = 180 }) | Should -Match '100 days ago\. $'
+            # And the boundary is inclusive at the bar itself.
+            (Get-MfrNote -Ago 60 -Tenant @{ InactiveSignInDays = 60 }) | Should -Match 'no longer be read'
+            (Get-MfrNote -Ago 59 -Tenant @{ InactiveSignInDays = 60 }) | Should -Not -Match 'no longer be read'
+        }
+
+        It 'A missing tenant key (and a null tenant) falls back to 30 -- 040:27''s idiom' {
+            (Get-MfrNote -Ago 45 -Tenant @{}) | Should -Match 'no longer be read'
+            $n = Get-MailboxFlowRecencyNote -Ctx (New-MfrCtx -Date (Get-MfrDate 45)) -Now $script:mfrNow
+            $n | Should -Match 'no longer be read'
+        }
+
+        It 'A bar below 8 collapses the middle band and can never double-characterize (LIVE wins)' {
+            $n = Get-MfrNote -Ago 6 -Tenant @{ InactiveSignInDays = 5 }
+            $n | Should -Match 'in live use'
+            $n | Should -Not -Match 'no longer be read'
+        }
+    }
+
+    Context 'Render contracts' {
+        It 'Every state fits the 40-word body budget, starts [A-Z], ends "period + single trailing space", and is not a callout' {
+            $states = @(
+                (Get-MailboxFlowRecencyNote -Ctx (New-MfrCtx -NoRow)  -Tenant $script:mfrTenant -Now $script:mfrNow)
+                (Get-MailboxFlowRecencyNote -Ctx (New-MfrCtx -Date '') -Tenant $script:mfrTenant -Now $script:mfrNow)
+                (Get-MfrNote -Ago 2), (Get-MfrNote -Ago 14), (Get-MfrNote -Ago 149)
+            )
+            $states.Count | Should -Be 5 -Because 'non-vacuity: all five states must be exercised'
+            foreach ($s in $states) {
+                $s | Should -Match '^[A-Z]' -Because "a lowercase start GLUES onto the previous bullet (PR #107): '$s'"
+                $s | Should -Match '\. $' -Because "the SPLICE CONTRACT is one sentence, terminal period, single trailing space: '$s'"
+                $s | Should -Not -Match '^\s' -Because 'the return carries NO leading space -- callers splice ". ${note}<next>"'
+                $s | Should -Not -Match '\b(NOTE|SECURITY|CAUTION|IMPORTANT):' -Because 'this is a finding, not a callout -- a callout is ejected from the bullet list'
+                (& $script:mfrWords $s) | Should -BeLessOrEqual 40 -Because "over-budget body sentence: '$s'"
+                @($s -csplit '(?<=[.!?])\s+(?=[A-Z0-9])').Count | Should -Be 1 -Because "the note must render as exactly ONE bullet: '$s'"
+            }
+        }
+
+        It 'SPLICE CONTRACT: the sentence lands as its own bullet and leaves the following sentence intact' {
+            $note = Get-MfrNote -Ago 2
+            $spliced = "Distribution-shape mailbox -- 0 sent / 250 received in 90d. ${note}Conversion to an unlicensed shared mailbox is blocked: reasons."
+            $rendered = $spliced -replace '\s*--\s*', ', '
+            $parts = @($rendered -csplit '(?<=[.!?])\s+(?=[A-Z0-9])')
+            $parts.Count | Should -Be 3
+            $parts[-1] | Should -BeExactly 'Conversion to an unlicensed shared mailbox is blocked: reasons.'
+            $spliced | Should -Not -Match '\s\s' -Because 'the trailing-space form must not produce a double space'
+        }
+    }
+
+    Context 'The claim boundary -- what this data cannot say' {
+        It 'No state ever claims a within-window receive DISTRIBUTION (the owner''s literal question is not computable)' {
+            foreach ($s in @((Get-MfrNote -Ago 2), (Get-MfrNote -Ago 14), (Get-MfrNote -Ago 149),
+                             (Get-MailboxFlowRecencyNote -Ctx (New-MfrCtx -NoRow) -Now $script:mfrNow),
+                             (Get-MailboxFlowRecencyNote -Ctx (New-MfrCtx -Date '') -Now $script:mfrNow))) {
+                $s | Should -Not -Match '%'            -Because 'a percentage of receives is not derivable from aggregate period counts'
+                $s | Should -Not -Match 'half'
+                $s | Should -Not -Match 'past week'
+                $s | Should -Not -Match 'still arriving as recently'  -Because 'receives do NOT set exchangeLastActivityDate -- this is the false wording the feature must never drift back to'
+            }
+        }
+
+        It 'Every DATED state names the signal as a send or read -- never as arrival' {
+            foreach ($ago in @(2, 14, 149)) {
+                (Get-MfrNote -Ago $ago) | Should -Match '^The most recent send or read recorded on this mailbox is ' `
+                    -Because 'the lead is the honest source statement; "mail was still arriving" would assert what this date cannot measure'
+            }
+        }
+
+        It 'Day counts are singularized (the "1 days ago" class Get-LoaCountPhrase exists to kill)' {
+            (Get-MfrNote -Ago 1) | Should -Match ', 1 day ago,'
+            (Get-MfrNote -Ago 1) | Should -Not -Match '1 days'
+            (Get-MfrNote -Ago 2) | Should -Match ', 2 days ago,'
+        }
+
+        It 'A future-dated row clamps to 0 rather than rendering a negative day count' {
+            # The usage reports lag 24-48h and carry their own refresh date, so a same-day row
+            # can sit marginally ahead of UtcNow.
+            $n = Get-MailboxFlowRecencyNote -Ctx (New-MfrCtx -Date '2026-08-30') -Tenant $script:mfrTenant -Now $script:mfrNow
+            $n | Should -Match ', 0 days ago,'
+            $n | Should -Not -Match '-\d+ days'
+            $n | Should -Match 'in live use'
+        }
+
+        It 'Dates are re-rendered canonically, so a differently-formatted report value cannot leak through' {
+            $n = Get-MailboxFlowRecencyNote -Ctx (New-MfrCtx -Date '2026-08-26T00:00:00Z') -Tenant $script:mfrTenant -Now $script:mfrNow
+            $n | Should -Match 'is 2026-08-26, '
+            $n | Should -Not -Match 'T00:00:00'
+        }
+    }
+}
