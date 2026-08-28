@@ -1,10 +1,50 @@
 # Changelog
 
-Current: **v0.9.173**
+Current: **v0.9.176**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.176 -- Every table column sorts on click
+
+- Only two of the report's tables could be re-ordered. Every column header in both HTML
+  dashboards now sorts on click: the per-category and per-license drill-downs, the license
+  inventory, the licensing-groups list, the workload usage matrix, the unassigned-seat and
+  Copilot lists, and all three tables in the remediation plan. Amounts sort by value rather
+  than as text, dates sort as dates, and a cell holding no value -- an unpriced license, an
+  amount that could not be confirmed, a group whose membership could not be read -- always
+  sorts to the bottom whichever way the arrow points. Every table still opens in the order it
+  always did, because nothing re-orders until a header is clicked; the workload columns sort
+  by how much of the entitlement is in use rather than alphabetically; and in the remediation
+  plan a row's "addressed" tick stays with its own user through any sort, so the progress you
+  have recorded cannot drift onto someone else.
+- **Test coverage**: gated on 5,685 passing Pester tests (26 added: the sorting rules
+  themselves, a pin per table that it is really wired up, and the row-identity guarantee the
+  remediation checklist depends on).
+
+### v0.9.175 -- The Copilot tab appears only when the tenant holds Copilot
+
+- On a tenant holding no Copilot licenses at all, the dashboard still showed a Copilot tab
+  full of zeros -- and a leftover adoption-trend file from an earlier run could even re-reveal
+  it. The tab (button and panel both) is now rendered only when at least one account actually
+  holds a Copilot license, decided from license assignments alone: a tenant with Copilot
+  seats but a failed usage report keeps the tab with its hedged wording, and seats with zero
+  usage keep it too -- that reclaim story is what the tab exists for. The Word report's
+  Copilot figures are unaffected in every state.
+- **Test coverage**: gated on 5,659 passing Pester tests (8 added across the three
+  visibility states, including the extraction contract the Word report depends on).
+
+### v0.9.174 -- A hovered table header follows the light theme
+
+- In the dashboard's white theme, hovering a sortable table header (for example the Category
+  column in a finding's drill-down) painted the dark theme's deep purple fill under
+  light-theme text -- a 1.7-to-1 contrast patch on an otherwise white table. The hover color
+  now follows the chosen theme through its own design token: a soft lavender in the light
+  theme (5.4-to-1 against the header text), and the exact same fill as before in the dark
+  theme, verified by hovering the reported element in a real browser in both themes.
+- **Test coverage**: gated on 5,651 passing Pester tests (2 added: a both-themes guard
+  over every header-hover fill and a contrast pin computed from the declared values).
 
 ### v0.9.173 -- A room's Teams Rooms license question is answered from its own sign-in record
 

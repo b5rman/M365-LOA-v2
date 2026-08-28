@@ -523,7 +523,9 @@ Describe 'M365-Heatmap.ps1 -- Copilot adoption trend chart (auto-discovered M365
     }
 
     It 'Defines dedicated containers for all three Copilot Adoption zones, matrix above trend' {
-        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        # -Licenses carries a Copilot SKU: the tab's markup is emitted only for a tenant that
+        # actually HOLDS Copilot (owner rule 2026-08-28), and holding is read off this column.
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'trend-container')
         $html | Should -BeLike '*id="copilot-hero-section"*'
         $html | Should -BeLike '*id="copilot-trend-section"*'
@@ -551,12 +553,16 @@ Describe 'M365-Heatmap.ps1 -- Copilot adoption trend chart (auto-discovered M365
         $html | Should -BeLike '*Cloud PC analytics use a Microsoft Graph beta endpoint*'
     }
 
-    It 'Unhides the Copilot tab from within renderCopilotTrendChart itself (CodeRabbit: trend data can exist with zero current holders)' {
-        # No 'Copilot Active'/COPILOT_ACTIVE row at all -- COPILOT_ROI.total is 0, so
-        # renderCopilotHero() never unhides #copilot-tab-btn. Historical trend data (e.g. every
-        # Copilot license was removed since the last snapshot) must still be reachable, so
-        # renderCopilotTrendChart() must unhide the tab on its own rather than depending on
-        # renderCopilotHero() having already done it.
+    It 'REBASELINED (owner rule 2026-08-28): trend history alone no longer surfaces the Copilot tab on a zero-holder tenant' {
+        # SUPERSEDES the earlier CodeRabbit position ("trend data can exist with zero current
+        # holders, so renderCopilotTrendChart() must unhide the tab on its own"). That reveal
+        # is TREND-derived -- tenant-wide adoption telemetry that survives every Copilot
+        # license being removed -- and it is exactly what put a Copilot tab full of zeros on
+        # the reference run. The owner's three-state rule makes tab visibility LICENSE-derived:
+        # zero Copilot-bearing SKUs held => no tab, whatever the trend CSV still carries.
+        # The trend renderer's own getElementById('copilot-tab-btn') line is untouched; with
+        # the button omitted from the markup its existing `if (tabBtn)` guard makes it a no-op.
+        # ACCEPTED CONSEQUENCE: a leftover trend history is not rendered on a zero-holder tenant.
         $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT')
         $trend = @(
             (New-CopilotTrendRow -Date '20/07/2026' -Enabled 100 -Active 40)
@@ -567,10 +573,10 @@ Describe 'M365-Heatmap.ps1 -- Copilot adoption trend chart (auto-discovered M365
         $roiMatch = [regex]::Match($html, 'const COPILOT_ROI\s*=\s*(\{.*\});')
         ($roiMatch.Groups[1].Value | ConvertFrom-Json).total | Should -Be 0 -Because 'this fixture has zero current Copilot holders'
         $trendMatch = [regex]::Match($html, 'const COPILOT_TREND\s*=\s*(\[.*?\]);')
-        @($trendMatch.Groups[1].Value | ConvertFrom-Json).Count | Should -Be 2 -Because 'trend history exists despite zero current holders'
+        @($trendMatch.Groups[1].Value | ConvertFrom-Json).Count | Should -Be 2 -Because 'trend history exists despite zero current holders -- the data is embedded, only the UI is gated'
 
-        $fnBody = [regex]::Match($html, 'function renderCopilotTrendChart\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
-        $fnBody | Should -Match "getElementById\('copilot-tab-btn'\)" -Because 'the trend renderer must not rely solely on renderCopilotHero() to unhide the tab'
+        $html | Should -Not -Match 'id="copilot-tab-btn"' -Because 'trend telemetry is not a license: it must not resurface the tab on a tenant that holds no Copilot'
+        $html | Should -Not -Match 'id="panel-7"'
     }
 
     It 'Embeds per-app active series (Teams/Chat/Outlook/etc.) in COPILOT_TREND rows' {
@@ -688,9 +694,179 @@ Describe 'M365-Heatmap.ps1 -- Copilot adoption trend chart (auto-discovered M365
     }
 }
 
+Describe 'M365-Heatmap.ps1 -- Copilot tab is conditional on HELD Copilot licenses (owner rule 2026-08-28)' {
+    # THE RULE (three owner-agreed states):
+    #   1. zero Copilot-bearing SKUs held tenant-wide -> HIDE the tab (nav button + panel);
+    #   2. holders exist but the Copilot usage report failed -> SHOW (hiding masks a data gap);
+    #   3. holders exist with zero usage -> SHOW (that is the reclaim/watchlist story).
+    # The discriminator is LICENSE data ($copilotHolders, filtered off 'Assigned Licenses'),
+    # never usage data -- see the state-2 control below, which proves an unmeasured usage
+    # report leaves the tab up. States 2 and 3 are indistinguishable at this layer BY DESIGN
+    # (both have holders) and both resolve to "show": HOLDERS => tab visible.
+    BeforeAll {
+        # Uses M365-AssessmentDoc.ps1:576's regex VERBATIM -- the docx pipeline re-ingests
+        # COPILOT_ROI from the rendered HTML, so the const must survive in EVERY state.
+        # AssessmentDoc matches it against the whole -Raw file with no (?s), so its greedy
+        # '.*' is already bounded to the const's own line; iterating lines here is equivalent.
+        function script:Get-AssessmentDocCopilotRoi {
+            param([string]$Html)
+            foreach ($line in ($Html -split "`r?`n")) {
+                if ($line -match 'const COPILOT_ROI\s*=\s*(\{.*\});') { return ($Matches[1] | ConvertFrom-Json) }
+            }
+            return $null
+        }
+    }
+
+    It 'STATE 1 -- a tenant holding no Copilot gets no nav button and no panel' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500')
+            (New-HeatmapUserRow -Upn 'b@c.com' -Name 'Bob' -Category 'Dormant' -AllTags 'DORMANT' -Savings '250' -Licenses 'Office 365 E1')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cptab-state1')
+
+        $html | Should -Not -Match 'id="copilot-tab-btn"' -Because 'state 1 hides the nav button'
+        $html | Should -Not -Match 'id="panel-7"'          -Because 'state 1 hides the panel too -- @media print forces every .panel visible, so a nav-only gate would still print it'
+        $html | Should -Not -Match 'id="copilot-hero-section"'
+        $html | Should -Not -Match 'id="copilot-matrix-section"'
+        $html | Should -Not -Match 'id="copilot-trend-section"'
+        $html | Should -Not -Match 'showTab\(7\)'
+    }
+
+    It 'STATE 1 -- COPILOT_ROI is STILL emitted and still extractable by AssessmentDoc''s own regex' {
+        # BINDING CONTRACT: hiding the tab hides UI, never the data constants. If this const
+        # disappears the Word report loses its Copilot figures and reports nothing, not zero.
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500')
+        $summary = @(
+            [PSCustomObject]@{ Tier = 'Copilot'; Category = 'Total Copilot Holders'; Users = '0'; 'Annual Amount (EUR)' = ''; 'Pct of Spend' = '' }
+            [PSCustomObject]@{ Tier = 'Copilot'; Category = 'Active Users (Copilot usage detected)'; Users = '0'; 'Annual Amount (EUR)' = ''; 'Pct of Spend' = '' }
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cptab-state1-const') -SummaryRows $summary
+
+        $html | Should -Not -Match 'id="copilot-tab-btn"' -Because 'this fixture must really be in the hidden state, or the const assertion below proves nothing'
+
+        $roi = Get-AssessmentDocCopilotRoi -Html $html
+        $roi | Should -Not -BeNullOrEmpty -Because 'AssessmentDoc.ps1:576 must still find const COPILOT_ROI on one line in the hidden state'
+        [int]$roi.total | Should -Be 0
+        # The sibling constants AssessmentDoc extracts the same way must survive too.
+        $html | Should -Match 'const TILES\s*=\s*\['
+        $html | Should -Match 'const POOL_SKUS\s*=\s*\['
+        $html | Should -Match 'const SUB_ALERTS\s*=\s*\['
+        $html | Should -Match 'const CP_HOLDERS\s*=\s*\[' -Because 'CP_HOLDERS membership is pinned (PR #134) and is not gated either'
+    }
+
+    It 'STATE 1 -- the remaining tabs and panels stay index-aligned for showTab()' {
+        # showTab() pairs .panel and .tab-btn BY INDEX. Both Copilot elements are the LAST of
+        # their kind, so omitting them must leave a contiguous 0..6 pairing on both sides.
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cptab-state1-idx')
+
+        $panelIds = @([regex]::Matches($html, 'class="panel[^"]*" id="panel-(\d+)"') | ForEach-Object { [int]$_.Groups[1].Value })
+        $tabIdx   = @([regex]::Matches($html, 'onclick="showTab\((\d+)\)"')          | ForEach-Object { [int]$_.Groups[1].Value })
+        ($panelIds -join ',') | Should -Be '0,1,2,3,4,5,6' -Because 'panel-7 is gone and the rest stay contiguous in DOM order'
+        ($tabIdx -join ',')   | Should -Be '0,1,2,3,4,5,6' -Because 'the copilot button is gone and the rest stay contiguous in DOM order'
+    }
+
+    It 'STATE 3 (control) -- a Copilot holder with zero usage keeps the tab' {
+        # The discriminating control: identical shape to state 1 except the holder's
+        # 'Assigned Licenses' carries a Copilot SKU. No Copilot activity anywhere.
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500')
+            (New-HeatmapUserRow -Upn 'cp@c.com' -Name 'Cara' -Category 'Copilot Reclaim' -AllTags 'COPILOT_RECLAIM' -Savings '312' -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cptab-state3')
+
+        $html | Should -Match 'id="copilot-tab-btn"' -Because 'holders exist, so the reclaim story must stay reachable'
+        $html | Should -Match 'id="panel-7"'
+        $html | Should -Match 'showTab\(7\)'
+        $roi = Get-AssessmentDocCopilotRoi -Html $html
+        [int]$roi.total | Should -Be 1 -Because 'the holder is counted off the license column, not off usage'
+    }
+
+    It 'COLUMN DISCRIMINATOR (CodeRabbit PR #217) -- the gate reads Assigned Licenses, not License Friendly Names' {
+        # New-HeatmapUserRow fills BOTH columns from -Licenses, so every other visibility
+        # fixture is blind to which column drives the gate: a mutation rebuilding the
+        # holder list from the friendly-names column would pass them all. Split the two
+        # columns in BOTH directions so exactly one column can satisfy each assertion.
+        $holder = New-HeatmapUserRow -Upn 'cp@c.com' -Name 'Cara' -Category 'Copilot Reclaim' -AllTags 'COPILOT_RECLAIM' -Savings '312' -Licenses 'Microsoft 365 E5'
+        $holder.'Assigned Licenses' = 'SPE_E5; Microsoft_365_Copilot'   # partnumbers only; friendly names carry NO Copilot
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500')
+            $holder
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cptab-colA')
+        $html | Should -Match 'id="copilot-tab-btn"' -Because 'Assigned Licenses carries Copilot, so the tab must show even though the friendly names do not'
+
+        # Mirror: friendly names claim Copilot, the license-assignment column does not.
+        $decoy = New-HeatmapUserRow -Upn 'fn@c.com' -Name 'Finn' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '10' -Licenses 'Microsoft 365 Copilot'
+        $decoy.'Assigned Licenses' = 'SPE_E5'
+        $rows2 = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500')
+            $decoy
+        )
+        $html2 = Invoke-Heatmap -Rows $rows2 -Folder (Join-Path $TestDrive 'cptab-colB')
+        $html2 | Should -Not -Match 'id="copilot-tab-btn"' -Because 'a friendly-name mention without a Copilot license assignment must not surface the tab'
+        $html2 | Should -Match 'const COPILOT_ROI' -Because 'the docx extraction contract holds in the hidden state here too'
+    }
+
+    It 'STATE 2 (control) -- an UNMEASURED Copilot usage report still keeps the tab (the discriminator is license data, not usage data)' {
+        # A failed beta usage report empties per-user USAGE, never the license assignment
+        # column, so it can never turn state 2 into state 1. This fixture carries the exact
+        # tenant-wide fallback wording 100-CopilotAdoption.ps1 emits when the report was
+        # unavailable -- COPILOT_ROI.measured goes false while the tab stays up.
+        $unmeasured = 'Copilot usage report was unavailable this run -- verify before reclaiming.'
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500')
+            (New-HeatmapUserRow -Upn 'cp@c.com' -Name 'Cara' -Category 'Copilot Reclaim' -AllTags 'COPILOT_RECLAIM' -Savings '0' -Recommendation $unmeasured -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cptab-state2')
+
+        $roi = Get-AssessmentDocCopilotRoi -Html $html
+        $roi.measured | Should -Be $false -Because 'this fixture must really be the unmeasured state, or the assertion below proves nothing'
+        [int]$roi.total | Should -Be 1
+        $html | Should -Match 'id="copilot-tab-btn"' -Because 'hiding the tab here would mask a data gap -- state 2 shows with its hedged content'
+        $html | Should -Match 'id="panel-7"'
+    }
+
+    It 'SPLICE-SITE PIN -- the nav button and the panel reach the page ONLY through the holder-gated variables' {
+        # PR #134 lesson: a static-literal assertion passes even when a feature is computed
+        # but never concatenated. Pin the actual splice, and pin that the gate is derived
+        # from the LICENSE-derived holder list rather than from usage/trend data.
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+
+        $src | Should -Match '(?m)^\$copilotHasHolders\s*=\s*@\(\$copilotHolders\)\.Count\s*-gt\s*0\s*$' -Because 'the gate must be license-derived (holder count), the whole point of the rule'
+        $src | Should -Not -Match '\$copilotHasHolders\s*=.*\$copilotUsageMeasured' -Because 'a usage-derived gate would hide the tab on a failed report -- state 2 must stay visible'
+        $src | Should -Not -Match '\$copilotHasHolders\s*=.*copilotTrend'            -Because 'a trend-derived gate is what put a zeros-only tab on the reference run'
+
+        # The markup is spliced from the gated variables, not written literally in the here-string.
+        $src | Should -Match '(?m)^\$copilotTabBtnHtml\s*$' -Because 'the nav-button splice site must be the variable'
+        $src | Should -Match '(?m)^\$copilotPanelHtml\s*$'  -Because 'the panel splice site must be the variable'
+        $navLiterals = [regex]::Matches($src, 'id="copilot-tab-btn"')
+        $navLiterals.Count | Should -Be 1 -Because 'the nav button markup must exist exactly once -- inside the holder-gated $copilotTabBtnHtml assignment'
+        $panelLiterals = [regex]::Matches($src, 'id="panel-7"')
+        $panelLiterals.Count | Should -Be 1 -Because 'the panel markup must exist exactly once -- inside the holder-gated $copilotPanelHtml assignment'
+
+        # And both literals must sit inside the $copilotHasHolders branch, not loose in the here-string.
+        $gateIdx  = $src.IndexOf('$copilotHasHolders = @($copilotHolders).Count -gt 0')
+        $gateIdx  | Should -BeGreaterThan -1
+        $navIdx   = $src.IndexOf('id="copilot-tab-btn"')
+        $panelIdx = $src.IndexOf('id="panel-7"')
+        $navIdx   | Should -BeGreaterThan $gateIdx -Because 'the only nav-button literal lives in the gated assignment that follows the gate'
+        $panelIdx | Should -BeGreaterThan $gateIdx -Because 'the only panel literal lives in the gated assignment that follows the gate'
+    }
+
+    It 'SPLICE-SITE PIN -- the const emission carries the do-not-gate contract for the docx pipeline' {
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $contractIdx = $src.IndexOf('CONTRACT (do not gate these on tenant state)')
+        $contractIdx | Should -BeGreaterThan -1 -Because 'the emission site must state the AssessmentDoc re-ingestion contract'
+        $roiIdx = $src.IndexOf('const COPILOT_ROI = $jsCopilotRoi;')
+        $roiIdx | Should -BeGreaterThan $contractIdx -Because 'the contract comment must sit at the const emission site it governs'
+    }
+}
+
 Describe 'M365-Heatmap.ps1 -- Copilot Adoption Hero Zone (Zone 1)' {
     It 'Defines a dedicated hero container and renderer, called from the bootstrap IIFE' {
-        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        # -Licenses carries a Copilot SKU -- the tab markup is holder-gated (owner rule 2026-08-28).
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'hero-container')
         $html | Should -BeLike '*id="copilot-hero-section"*'
         $html | Should -BeLike '*function renderCopilotHero()*'
@@ -795,7 +971,8 @@ Describe 'M365-Heatmap.ps1 -- Copilot Adoption Hero Zone (Zone 1)' {
 
 Describe 'M365-Heatmap.ps1 -- Copilot App Penetration & Daily Depth matrix (Zone 3)' {
     It 'Keeps all 8 App Penetration bars, with reach bar width matching the /total label (D2/W5 fix)' {
-        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        # -Licenses carries a Copilot SKU -- the tab markup is holder-gated (owner rule 2026-08-28).
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'matrix-bars')
         $html | Should -BeLike '*id="copilot-matrix-section"*'
         $html | Should -BeLike '*function renderCopilotMatrix()*'
@@ -2787,6 +2964,87 @@ Describe 'Light theme: browser-painted colours and control contrast' {
             }
         }
     }
+
+    It 'A sortable header hover fill resolves through tokens BOTH theme blocks define' {
+        # Reported from a real run: in the light theme the hovered "Category" header of a
+        # tile drill-down modal painted a dark indigo with barely-readable text. The rule
+        # resolved through a token the light block never restates, so the hover kept its
+        # dark value while the rest of the page went light -- th text measured 1.73:1 on it
+        # (WCAG AA wants 4.5:1). This is the class guard: whatever token a header hover
+        # names, both themes have to define it. A dashboard with no such rule contributes
+        # nothing here, so the sweep asserts it found at least one rule overall.
+        $seen = 0
+        foreach ($f in $script:tcFiles) {
+            $src = Get-Content (Join-Path $script:tcRoot $f) -Raw
+            $dark  = [regex]::Match($src, '(?s):root\{(.*?)\}').Groups[1].Value
+            $light = [regex]::Match($src, '(?s):root\[data-theme="light"\]\{(.*?)\}').Groups[1].Value
+
+            foreach ($rule in [regex]::Matches($src, '(?m)^[^\r\n{}]*\bth\b[^\r\n{}]*:hover[^\r\n{}]*\{[^}]*\}')) {
+                if ($rule.Value -notmatch 'background') { continue }
+                $seen++
+                $tokens = @([regex]::Matches($rule.Value, 'var\((--[a-z0-9-]+)\)') | ForEach-Object { $_.Groups[1].Value })
+                $tokens.Count | Should -BeGreaterThan 0 `
+                    -Because "$f paints a header hover with a literal colour instead of a token, so it cannot follow the theme: $($rule.Value)"
+                foreach ($t in $tokens) {
+                    $dark  | Should -Match ([regex]::Escape($t) + '\s*:') -Because "$f dark theme must define $t"
+                    $light | Should -Match ([regex]::Escape($t) + '\s*:') `
+                        -Because "$f light theme must restate $t, or the header hover keeps its dark fill while the page is light"
+                }
+            }
+        }
+        $seen | Should -BeGreaterThan 0 -Because 'a vacuous sweep would hide exactly the rule this guards'
+    }
+
+    It 'The heatmap header hover keeps its dark fill and clears WCAG AA in the light theme' {
+        # The value half of the guard above. Dark is pinned to the fill this rule has always
+        # painted, so the fix provably changed nothing for dark-theme viewers; light is
+        # checked by computing the real contrast of the header text token against it, so a
+        # future edit cannot quietly drop a too-dark (or too-pale) colour in.
+        $src = Get-Content (Join-Path $script:tcRoot 'M365-Heatmap.ps1') -Raw
+        $rule = [regex]::Match($src, '\bth:hover\{[^}]*\}')
+        $rule.Success | Should -BeTrue -Because 'the heatmap must style its sortable header hover'
+        $rule.Value | Should -Not -Match '--purple-dim' `
+            -Because 'that token is declared only in the dark block, so it paints the dark fill in light mode'
+
+        $token = [regex]::Match($rule.Value, 'background:var\((--[a-z0-9-]+)\)').Groups[1].Value
+        $token | Should -Not -BeNullOrEmpty
+
+        $dark  = [regex]::Match($src, '(?s):root\{(.*?)\}').Groups[1].Value
+        $light = [regex]::Match($src, '(?s):root\[data-theme="light"\]\{(.*?)\}').Groups[1].Value
+        $hexOf = { param($css, $name) [regex]::Match($css, [regex]::Escape($name) + '\s*:\s*(#[0-9a-fA-F]{6})').Groups[1].Value }
+
+        $darkHover  = & $hexOf $dark  $token
+        $lightHover = & $hexOf $light $token
+        $lightText  = & $hexOf $light '--text-secondary'
+        foreach ($v in @($darkHover, $lightHover, $lightText)) {
+            $v | Should -Match '^#[0-9a-fA-F]{6}$' -Because 'every value this test reasons about must have been read out of the source'
+        }
+
+        $darkHover.ToLower() | Should -Be '#362878' `
+            -Because 'the dark theme must keep the exact fill it painted before the light-theme fix'
+        $lightHover.ToLower() | Should -Not -Be '#362878' `
+            -Because 'the light theme must not reuse the dark fill -- that is the reported defect'
+
+        # WCAG 2.x relative luminance, flat so no scriptblock calls another one.
+        $contrastOf = {
+            param([string]$hexA, [string]$hexB)
+            $lums = foreach ($hex in @($hexA, $hexB)) {
+                $lin = foreach ($i in 0, 2, 4) {
+                    $c = [Convert]::ToInt32($hex.TrimStart('#').Substring($i, 2), 16) / 255.0
+                    if ($c -le 0.03928) { $c / 12.92 } else { [math]::Pow((($c + 0.055) / 1.055), 2.4) }
+                }
+                0.2126 * $lin[0] + 0.7152 * $lin[1] + 0.0722 * $lin[2]
+            }
+            $hi = [math]::Max($lums[0], $lums[1]); $lo = [math]::Min($lums[0], $lums[1])
+            [math]::Round((($hi + 0.05) / ($lo + 0.05)), 2)
+        }
+        # Self-check: the reported defect must score below the bar, or this maths proves nothing.
+        (& $contrastOf '#54586e' '#362878') | Should -BeLessThan 4.5 `
+            -Because 'the pre-fix light-theme pairing is the case this assertion has to be able to catch'
+
+        (& $contrastOf $lightText $lightHover) | Should -BeGreaterOrEqual 4.5 `
+            -Because "13px header text needs WCAG AA on the hover fill; $lightText on $lightHover does not reach it"
+    }
 }
 
 Describe 'M365-Heatmap.ps1 -- tile membership + category/tile lens split (BF-141, BF-142)' {
@@ -2898,5 +3156,351 @@ Describe 'M365-Heatmap.ps1 -- tile membership + category/tile lens split (BF-141
             @($keys | Where-Object { $lower.Contains($_) -and $_ -ne 'default' }).Count |
                 Should -BeGreaterThan 0 -Because "catColor('$cat') must find a key before falling through to 'default'"
         }
+    }
+}
+
+# Task K -- every column header in every data table is click-sortable. The heatmap already
+# had two data-driven sortable tables (the User Analysis tab and the capability matrix, both
+# re-rendering from their own arrays); everything else -- the drill-down modals, the License
+# Inventory, the License Groups table -- rendered fixed-order rows with no way to re-order
+# them. Those now carry an `lsort` marker and are sorted by moving DOM row nodes.
+#
+# Two things this Describe exists to protect. First the SPLICE SITES: a sort utility that is
+# emitted but never attached to a table is invisible in every source-presence test, so each
+# table's marker is pinned inside the function that renders it, and the one re-apply call is
+# pinned on its own. Second the INITIAL-ORDER CONTRACTS: each of these tables renders in a
+# deliberate order (pool waste biggest-first, paid SKUs by annual cost, the user table by
+# savings) and a sort must only ever happen on a click, so those comparators are pinned too.
+Describe 'M365-Heatmap.ps1 -- universal sortable table headers (task K)' {
+    BeforeAll {
+        $script:kRoot = Split-Path $PSCommandPath -Parent | Split-Path -Parent
+        $script:kSrc  = Get-Content (Join-Path $script:kRoot 'M365-Heatmap.ps1') -Raw
+        function script:Get-KFn {
+            param([string]$Src, [string]$Name)
+            return [regex]::Match($Src, "function $Name\([^)]*\) \{[\s\S]*?\r?\n\}").Value
+        }
+    }
+
+    It 'Marks the table inside every data-rendering function sortable' {
+        # Per-function, so a dropped marker names the table it was dropped from instead of
+        # moving a single count. This is the splice-site pin: the helpers existing is not the
+        # same thing as a table being wired to them.
+        foreach ($fn in 'showTileModal', 'showPoolModal', 'showSkuCatModal', 'showSkuModal',
+                        'showCopilotAppGap', 'renderSkuInventory') {
+            $body = Get-KFn $script:kSrc $fn
+            $body | Should -Not -BeNullOrEmpty -Because "$fn must exist for this pin to mean anything"
+            $body | Should -Match '<table class="lsort"' -Because "$fn renders a data table that has to be sortable"
+        }
+        # The License Groups table is static markup with a JS-rendered tbody, so its marker
+        # lives on the tag rather than inside a function.
+        $script:kSrc.Contains('<table id="group-table" class="lsort">') | Should -BeTrue
+    }
+
+    It 'Leaves the Assessment Guide legend tables alone, deliberately' {
+        # Reference copy, not report data: the tier / confidence / admin-badge / usage-matrix
+        # legends read in the order the explanation is written in, and three of the four carry
+        # no header row at all. Sorting them would be meaningless, so they are not marked.
+        $guide = Get-KFn $script:kSrc 'showTileGuide'
+        $guide | Should -Not -BeNullOrEmpty
+        $guide | Should -Not -Match 'lsort'
+        $guide | Should -Match '<table style="width:100%;border-collapse:collapse;font-size:13px">' `
+            -Because 'a vacuous pass would hide the fact that this function renders tables at all'
+    }
+
+    It 'Re-applies an active sort when a table rebuilds its own rows' {
+        # renderGroupTable replaces #group-tbody on every keystroke in its filter box. Without
+        # this call the rows silently revert to their rendered order while the header still
+        # shows its arrow -- the sort would look applied and not be.
+        $fn = Get-KFn $script:kSrc 'renderGroupTable'
+        $fn | Should -Not -BeNullOrEmpty
+        $fn | Should -Match "lsortReapply\(document\.getElementById\('group-table'\)\)"
+    }
+
+    It 'Splits the License Inventory into one tbody per bucket so a sort cannot merge them' {
+        # Paid / trial / free are three separate populations with three separate orderings.
+        # lsortApply sorts WITHIN each tbody, so giving each bucket its own tbody is what keeps
+        # a click on the euro column from scattering them into one undifferentiated list.
+        $fn = Get-KFn $script:kSrc 'renderSkuInventory'
+        $fn | Should -Not -BeNullOrEmpty
+        $fn | Should -Match 'const section = \(header, items\)'
+        $fn | Should -Match "section\('', paid\) \+ section\(trialHeader, trialPriced\) \+ section\(freeHeader, free\)"
+        # Initial order inside each bucket is untouched: paid and trial by annual cost, free by
+        # seats consumed. Nothing sorts until a header is clicked.
+        $fn | Should -Match 'b\.annual - a\.annual'
+        $fn | Should -Match 'b\.consumed - a\.consumed'
+    }
+
+    It 'Wires the six workload columns into the capability matrix own sort machinery' {
+        # Workload cells are labels with an ordinal meaning (High > Medium > ... > N/A), so they
+        # sort by rank rather than alphabetically -- and they go through sortCapTable rather than
+        # the generic DOM sorter, because that table re-renders from CAP_USERS on every keystroke
+        # in its filter box and a DOM-level sort would be thrown away by the next one.
+        foreach ($k in 'ex', 'tm', 'dt', 'od', 'sp', 'co') {
+            $script:kSrc.Contains("onclick=`"sortCapTable('$k')`" data-capcol=`"$k`"") | Should -BeTrue `
+                -Because "the $k workload column header must be clickable"
+        }
+        $script:kSrc.Contains("const CAP_RANK = { 'High': 6, 'Medium': 5, 'Active': 4, 'Low': 3, 'Unused': 2, 'No license': 1, 'N/A': 0 }") |
+            Should -BeTrue -Because 'the ordering has to follow the legend printed above the table'
+        # The rank reads the label capCellUser() produces, so a new cell state cannot drift away
+        # from this ordering unnoticed.
+        $script:kSrc | Should -Match 'capCellUser\(u\[ck\.k\], u\[ck\.kU\], ck\.kI'
+        (Get-KFn $script:kSrc 'renderCapMatrix') | Should -Match 'CAP_KEYS\.some\(c => c\.k === capSortCol\)'
+    }
+
+    It 'Shows the sort direction on the two pre-existing sortable tables' {
+        # Their caret is a literal glyph in the markup, so both directions used to render the
+        # same down-arrow. The class is what CSS flips it with.
+        $script:kSrc.Contains("th.classList.toggle('sort-asc', th.dataset.col === col && sortAsc)") | Should -BeTrue
+        $script:kSrc.Contains("th.classList.toggle('sort-asc', th.dataset.capcol === col && capSortAsc)") | Should -BeTrue
+        $script:kSrc.Contains('th.sorted.sort-asc .sort-icon{display:inline-block;transform:rotate(180deg)}') | Should -BeTrue
+    }
+
+    It 'Styles the sortable-header indicator so it reads as the same control in both themes' {
+        $script:kSrc.Contains('table.lsort th{cursor:pointer;user-select:none}') | Should -BeTrue
+        $script:kSrc.Contains('table.lsort th.lsort-active::after{opacity:1}') | Should -BeTrue
+        $script:kSrc.Contains('table.lsort th.lsort-asc::after{transform:rotate(180deg)}') | Should -BeTrue
+        # The caret glyph itself, as a CSS escape (this file is ASCII by invariant).
+        $script:kSrc.Contains("table.lsort th::after{content:'" + [char]0x5C + "25BC'") | Should -BeTrue
+    }
+
+    It 'Leaves every initial-order contract exactly where it was' {
+        $script:kSrc.Contains("let sortCol = 'Savings', sortAsc = false;") | Should -BeTrue `
+            -Because 'the User Analysis tab still opens on savings, descending'
+        $script:kSrc.Contains("let capSortCol = 'sav', capSortAsc = false;") | Should -BeTrue
+        (Get-KFn $script:kSrc 'showPoolModal') | Should -Match 'POOL_SKUS\.filter\(s => s\.waste > 0\)'
+        # And nothing sorts by itself: lsortApply is reached only from a header click or from a
+        # re-render that had a sort active.
+        ([regex]::Matches($script:kSrc, 'lsortApply\(')).Count | Should -Be 3 `
+            -Because 'the definition plus exactly two callers -- lsortReapply and lsortHeaderClick'
+    }
+
+    It 'Attaches one delegated listener, and lets a real control in a header keep its click' {
+        $script:kSrc.Contains("if (t.closest('[data-chk-all],a,button,input,select,label')) { return; }") |
+            Should -BeTrue -Because 'ticking the select-all box must never also re-order the table'
+        $script:kSrc.Contains("var table = th.closest('table.lsort');") | Should -BeTrue
+        $script:kSrc.Contains('th.parentNode.parentNode !== table.tHead') | Should -BeTrue `
+            -Because 'only a real header cell sorts -- a th used inside a body row must not'
+    }
+}
+
+# The behaviour, not the source. `node --check` elsewhere in this file proves the emitted
+# script parses; this Describe RUNS the shipped sort helpers -- lifted out of the rendered
+# HTML, never a copy maintained here -- against the value shapes both dashboards print.
+Describe 'M365-Heatmap.ps1 -- sortable header behaviour (node)' -Skip:(-not $script:hasNode) {
+    BeforeAll {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500')
+        )
+        $script:kHtml = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'lsort-rt')
+
+        function script:Get-KLsortJs {
+            param([string]$Html)
+            $pats = @(
+                'var LSORT_NOVALUE = [^\r\n]*',
+                'var LSORT_ISO  = [^\r\n]*',
+                'var LSORT_DMY  = [^\r\n]*',
+                'function lsortCellText\(td\) \{[\s\S]*?\r?\n\}',
+                'function lsortNum\(s\) \{[\s\S]*?\r?\n\}',
+                'function lsortDate\(s\) \{[\s\S]*?\r?\n\}',
+                'function lsortOrder\(vals, dir\) \{[\s\S]*?\r?\n\}',
+                'function lsortApply\(table, col, dir\) \{[\s\S]*?\r?\n\}',
+                'function lsortHeaderClick\(th, table\) \{[\s\S]*?\r?\n\}'
+            )
+            $out = foreach ($p in $pats) {
+                $m = [regex]::Match($Html, $p)
+                if (-not $m.Success) { throw "could not lift '$p' out of the rendered HTML" }
+                $m.Value
+            }
+            return ($out -join "`n")
+        }
+
+        # A table object just rich enough for lsortApply: rows that own their cells, a checkbox
+        # cell whose state has to travel with its own row, and an appendChild that moves nodes
+        # the way a real tbody does (a node has one parent, so appending removes it first).
+        $script:kShim = @'
+function CL(s){this._s=(s||'').split(/\s+/).filter(Boolean);}
+CL.prototype.contains=function(c){return this._s.indexOf(c)>=0;};
+CL.prototype.add=function(c){if(!this.contains(c))this._s.push(c);};
+CL.prototype.remove=function(c){var i=this._s.indexOf(c);if(i>=0)this._s.splice(i,1);};
+function Cell(text, chkDone, sortKey){this.textContent=text;this._chk=chkDone;
+  this._s=(sortKey===undefined?null:sortKey);}
+Cell.prototype.getAttribute=function(n){return n==='data-sort'?this._s:null;};
+// Honours the selector, so a lsortCellText that asked for something the markup does not
+// carry gets null here too rather than a free match.
+Cell.prototype.querySelector=function(sel){
+  if(this._chk===null){return null;}
+  var hit=String(sel||'').split(',').some(function(one){
+    return /^\s*\[data-(rs-)?chk\]\s*$/.test(one);});
+  return hit?{classList:new CL(this._chk?'row-chk done':'row-chk')}:null;};
+function Row(id, cells){this.id=id;this.cells=cells;this.parentNode=null;}
+function Body(rows){var self=this;this.rows=rows;rows.forEach(function(r){r.parentNode=self;});}
+Body.prototype.appendChild=function(n){var self=this;var list=(n&&n.__frag)?n.children:[n];
+  list.forEach(function(r){if(r.parentNode){var i=r.parentNode.rows.indexOf(r);if(i>=0){r.parentNode.rows.splice(i,1);}}
+  r.parentNode=self;self.rows.push(r);});};
+function Th(i){this.cellIndex=i;this.classList=new CL('');}
+function Table(bodies, ncols){this.tBodies=bodies;this._a={};var hdr={cells:[]};
+  for(var i=0;i<ncols;i++){var t=new Th(i);t.parentNode=hdr;hdr.cells.push(t);}
+  this.tHead={rows:[hdr]};}
+Table.prototype.getAttribute=function(n){return Object.prototype.hasOwnProperty.call(this._a,n)?this._a[n]:null;};
+Table.prototype.setAttribute=function(n,v){this._a[n]=v;};
+var document={createDocumentFragment:function(){return {__frag:true,children:[],appendChild:function(n){this.children.push(n);}};},
+              addEventListener:function(){}};
+function mkTable(spec){
+  var rows=spec.map(function(r){return new Row(r.id, r.cells.map(function(c){
+    return new Cell(c.t, c.d===undefined?null:c.d, c.s);}));});
+  return new Table([new Body(rows)], spec[0].cells.length);
+}
+function ids(t){return t.tBodies[0].rows.map(function(r){return r.id;});}
+function doneIds(t){return t.tBodies[0].rows.filter(function(r){
+  var c=r.cells[0].querySelector('[data-chk]'); return c && c.classList.contains('done');}).map(function(r){return r.id;});}
+'@
+
+        function script:Invoke-KNode {
+            param([string]$Body)
+            $js = $script:kShim + "`n" + (Get-KLsortJs -Html $script:kHtml) + "`n" + $Body
+            $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-lsort-$([guid]::NewGuid().ToString('N')).js")
+            try {
+                [System.IO.File]::WriteAllText($tmp, $js, [System.Text.Encoding]::UTF8)
+                $raw = (& node $tmp 2>&1 | Out-String)
+                if ($LASTEXITCODE -ne 0) { throw "node harness failed (exit $LASTEXITCODE):`n$raw" }
+                return $raw.Trim()
+            } finally { Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue }
+        }
+    }
+
+    It 'Reads a euro amount in either of the two formats these dashboards print' {
+        # The heatmap prints en-GB ("1,234.56" / euro-1,234); the remediation plan prints de-DE
+        # ("1.234,56", and bare-thousands "1.234" when it rounds to whole euros). Mirrors
+        # Parse-Decimal's own rule, including its negative-aware European branch (audit #10).
+        $out = Invoke-KNode -Body @'
+var E = '\u20AC';
+var cases = ['1.234,56','1,234.56','1.234','452.40',E+'1,234','1.234 '+E,E+'1,234/yr','5 / 10','42%','-114,96','0.123'];
+console.log(JSON.stringify(cases.map(lsortNum)));
+'@
+        $out | Should -Be '[1234.56,1234.56,1234,452.4,1234,1234,1234,5,42,-114.96,0.123]'
+    }
+
+    It 'Sorts a euro column by value, not by the look of the string' {
+        # The case that makes this worth having: 1.234,56 is bigger than 999,00, and a string
+        # compare says the opposite.
+        $out = Invoke-KNode -Body @'
+console.log(JSON.stringify(lsortOrder(['999,00','1.234,56'], -1)));
+'@
+        $out | Should -Be '[1,0]'
+    }
+
+    It 'Treats an unreadable group member count as no value, not as text' {
+        # SkuInventory writes -1 when a group's member-count lookup fails, and the License
+        # Groups table renders that as "?". A "?" is neither a number nor an empty cell, so
+        # without this rule ONE failed lookup drags the whole Members column onto the text
+        # compare -- where 12 sorts before 9 -- and puts the unknown row first. Reproduced
+        # against the shipped helpers before it was fixed.
+        $out = Invoke-KNode -Body @'
+function cell(s){return {textContent:s, querySelector:function(){return null;}};}
+var raw = ['12','9','?','30'];
+var vals = raw.map(function(s){return lsortCellText(cell(s));});
+console.log(JSON.stringify([lsortCellText(cell('?')),
+                            lsortOrder(vals,1).map(function(i){return raw[i];}),
+                            lsortOrder(vals,-1).map(function(i){return raw[i];})]));
+'@
+        $out | Should -Be '["",["9","12","30","?"],["30","12","9","?"]]' `
+            -Because 'the three real counts must sort numerically and the unknown one must sit last in both directions'
+    }
+
+    It 'Sorts empty and dash-placeholder cells LAST in both directions' {
+        # An absent value is not a small one. The dashes matter because this report renders "-"
+        # for an unpriced SKU, "--" for a price-unconfirmed delta and a long dash where a user's
+        # savings are booked under another tile -- all of them mean "no value here", so none of
+        # them may float to the top when the arrow turns over.
+        $out = Invoke-KNode -Body @'
+function cell(s){return {textContent:s, querySelector:function(){return null;}};}
+var vals = ['\u20AC30','','\u20AC10','--','-'].map(function(s){return lsortCellText(cell(s));});
+console.log(JSON.stringify([lsortOrder(vals,1), lsortOrder(vals,-1)]));
+'@
+        $out | Should -Be '[[2,0,1,3,4],[0,2,1,3,4]]'
+    }
+
+    It 'Sorts a column whose cells print their unit, without rewording the cell' {
+        # The pool table's seat column renders "N seat(s)" -- a number with its unit beside it,
+        # which no numeric parser can read, so the column fell back to a text compare and put
+        # "12 seat(s)" above "5 seat(s)". Rewording the cell to suit the sorter would change what
+        # the reader sees, so the bare value travels in data-sort and the cell keeps its text.
+        # This is the shared rule, pinned here beside the other no-value cases; the remediation
+        # suite pins it again against really-rendered pool markup.
+        $out = Invoke-KNode -Body @'
+function cell(s, k){return {textContent:s, querySelector:function(){return null;},
+                            getAttribute:function(n){return n==='data-sort'?(k===undefined?null:k):null;}};}
+var withUnit = ['5 seat(s)','12 seat(s)','2 seat(s)'];
+// Without a key the column is unreadable as numbers and falls back to text.
+var bare = withUnit.map(function(s){return lsortCellText(cell(s));});
+// With one, it sorts by value while the cell text is untouched.
+var keyed = withUnit.map(function(s){return lsortCellText(cell(s, s.replace(/[^0-9-]/g,'')));});
+var t = mkTable([{id:'a', cells:[{t:'5 seat(s)', s:'5'}]},
+                 {id:'b', cells:[{t:'12 seat(s)', s:'12'}]},
+                 {id:'c', cells:[{t:'2 seat(s)', s:'2'}]}]);
+lsortHeaderClick(t.tHead.rows[0].cells[0], t);
+console.log(JSON.stringify([lsortNum('5 seat(s)'), bare, lsortOrder(bare,1), keyed, lsortOrder(keyed,1),
+                            ids(t), t.tBodies[0].rows.map(function(r){return r.cells[0].textContent;})]));
+'@
+        $out | Should -Be ('[null,["5 seat(s)","12 seat(s)","2 seat(s)"],[1,2,0],' +
+                           '["5","12","2"],[2,0,1],["c","a","b"],["2 seat(s)","5 seat(s)","12 seat(s)"]]') `
+            -Because 'the unit makes the cell unreadable as a number (12 leads on a text compare); the data-sort key restores the numeric order and the rendered text is unchanged'
+    }
+
+    It 'Toggles direction on a second click and leaves equal rows in their rendered order' {
+        $out = Invoke-KNode -Body @'
+var t = mkTable([
+  {id:'a', cells:[{t:'\u20AC10'}]}, {id:'b', cells:[{t:'\u20AC30'}]},
+  {id:'c', cells:[{t:'\u20AC20'}]}, {id:'d', cells:[{t:''}]}]);
+var th = t.tHead.rows[0].cells[0];
+lsortHeaderClick(th, t); var asc = ids(t);
+var flags = [th.classList.contains('lsort-active'), th.classList.contains('lsort-asc')];
+lsortHeaderClick(th, t); var desc = ids(t);
+var tie = mkTable([{id:'x',cells:[{t:'same'}]},{id:'y',cells:[{t:'same'}]},{id:'z',cells:[{t:'same'}]}]);
+lsortHeaderClick(tie.tHead.rows[0].cells[0], tie); var tieAsc = ids(tie);
+lsortHeaderClick(tie.tHead.rows[0].cells[0], tie); var tieDesc = ids(tie);
+console.log(JSON.stringify([asc, desc, flags, tieAsc, tieDesc]));
+'@
+        $out | Should -Be '[["a","c","b","d"],["b","c","a","d"],[true,true],["x","y","z"],["x","y","z"]]'
+    }
+
+    It 'Keeps a text column on a case-insensitive compare, and reads a date column as dates' {
+        $out = Invoke-KNode -Body @'
+console.log(JSON.stringify([
+  lsortOrder(['beta','Alpha','gamma'], 1),
+  lsortOrder(['10','9','n/a'], 1),
+  lsortOrder(['10','9'], 1),
+  lsortOrder(['02/01/2026','01/02/2026'], 1),
+  lsortDate('01/02/2026'), lsortDate('2026-02-01')]));
+'@
+        $out | Should -Be '[[1,0,2],[0,1,2],[1,0],[0,1],20260201,20260201]' `
+            -Because 'one non-numeric cell keeps the whole column on the text compare, and a date must not be read as its leading number'
+    }
+
+    It 'Moves whole rows, so a checkbox stays attached to the row it was rendered on' {
+        # The binding contract the remediation plan depends on: progress is keyed by rowKey
+        # (package + user), the checkbox lives inside its own row, and sorting re-orders row
+        # NODES rather than re-rendering from an index. If it ever rebuilt rows positionally,
+        # the two ticked users below would come back attached to whichever rows landed in
+        # positions 1 and 3.
+        $out = Invoke-KNode -Body @'
+var t = mkTable([
+  {id:'u0', cells:[{t:'', d:false}, {t:'Delta'}]},
+  {id:'u1', cells:[{t:'', d:true },  {t:'Alpha'}]},
+  {id:'u2', cells:[{t:'', d:false}, {t:'Charlie'}]},
+  {id:'u3', cells:[{t:'', d:true },  {t:'Bravo'}]}]);
+var byName = t.tHead.rows[0].cells[1], byChk = t.tHead.rows[0].cells[0];
+lsortHeaderClick(byName, t);
+var nameAsc = ids(t), doneAfterName = doneIds(t).sort();
+// DESCENDING by name first, so the two done rows sit at the BOTTOM. Ascending by name
+// already happens to group them first, which would leave the progress-column click below
+// unable to move anything and unable to fail.
+lsortHeaderClick(byName, t);
+var nameDesc = ids(t);
+lsortHeaderClick(byChk, t);
+console.log(JSON.stringify([nameAsc, doneAfterName, nameDesc, ids(t), doneIds(t).sort()]));
+'@
+        $out | Should -Be '[["u1","u3","u2","u0"],["u1","u3"],["u0","u2","u3","u1"],["u3","u1","u0","u2"],["u1","u3"]]' `
+            -Because 'the same two users stay ticked through every sort, and the progress column really moves the done rows up from the bottom'
     }
 }

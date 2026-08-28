@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,649 tests
+tests/                                   # 29 Pester test files, 5,685 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,24 +443,24 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.173** -- latest change below; the full history (178 entries) is in
+Current: **v0.9.176** -- latest change below; the full history (181 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.173 -- A room's Teams Rooms license question is answered from its own sign-in record
+### v0.9.176 -- Every table column sorts on click
 
-- The room and equipment mailbox card used to close with "a Teams Rooms Basic/Pro license is
-  needed only when a Teams Rooms device signs in with this account" -- asking the reader to
-  establish a fact the audit had already collected. The card now states the determination
-  from measured signals, strongest first: an account whose sign-in is blocked cannot have a
-  device signing in at all (booking-only confirmed); an account with no interactive or
-  non-interactive sign-in on record is booking-only today, said with full confidence only
-  when Entra's records cover the account's whole lifetime (interactive records begin April
-  2020, non-interactive May 2020 -- the stricter boundary governs); an account WITH a sign-in
-  on record names the evidence, adds the Intune-enrolled device count when the device
-  inventory was actually collected, and asks which device uses the account; and when sign-in
-  data was not collected on the run, the card keeps the question and names the cause. No
-  figure moved -- the card stays informational.
-- **Test coverage**: gated on 5,649 passing Pester tests (30 added across the four states,
-  including both-directions Intune-gate pins and the April/May 2020 record-boundary).
+- Only two of the report's tables could be re-ordered. Every column header in both HTML
+  dashboards now sorts on click: the per-category and per-license drill-downs, the license
+  inventory, the licensing-groups list, the workload usage matrix, the unassigned-seat and
+  Copilot lists, and all three tables in the remediation plan. Amounts sort by value rather
+  than as text, dates sort as dates, and a cell holding no value -- an unpriced license, an
+  amount that could not be confirmed, a group whose membership could not be read -- always
+  sorts to the bottom whichever way the arrow points. Every table still opens in the order it
+  always did, because nothing re-orders until a header is clicked; the workload columns sort
+  by how much of the entitlement is in use rather than alphabetically; and in the remediation
+  plan a row's "addressed" tick stays with its own user through any sort, so the progress you
+  have recorded cannot drift onto someone else.
+- **Test coverage**: gated on 5,685 passing Pester tests (26 added: the sorting rules
+  themselves, a pin per table that it is really wired up, and the row-identity guarantee the
+  remediation checklist depends on).
 
 See [LICENSE](LICENSE) for details.

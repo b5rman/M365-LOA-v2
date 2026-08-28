@@ -3273,3 +3273,404 @@ Describe 'M365-RemediationPlan.ps1 -- emitted JavaScript syntax guard (node --ch
         }
     }
 }
+
+# Task K -- every column header in this dashboard's three tables is click-sortable. None of
+# them was before: the affected-users table, the pool package's SKU pseudo-rows and the
+# right-sizing candidates all rendered in a fixed order with no way to re-order them.
+#
+# The binding constraint here is row identity. Progress is stored per rowKey (package key +
+# user key) and read back through an index attribute on the row, with the click handlers
+# delegated onto #modal-content rather than bound per row. A sort that rebuilt rows -- or
+# that re-numbered them -- would silently re-point every checkbox at a different user. The
+# implementation therefore moves row NODES, and the runtime Describe below proves it on the
+# markup the shipped renderer actually emits.
+Describe 'M365-RemediationPlan.ps1 -- universal sortable table headers (task K)' {
+    BeforeAll {
+        $script:kRoot = Split-Path $PSCommandPath -Parent | Split-Path -Parent
+        $script:kSrc  = Get-Content (Join-Path $script:kRoot 'M365-RemediationPlan.ps1') -Raw
+        $script:kHeat = Get-Content (Join-Path $script:kRoot 'M365-Heatmap.ps1') -Raw
+    }
+
+    It 'Marks all three tables sortable' {
+        # Every table this dashboard renders, pinned by its own header row so a dropped marker
+        # names the table it was dropped from. There is no fourth table -- the per-user
+        # drill-down renders its licences and its evidence stack as lists, not tables.
+        $pins = @(
+            '<table class="modal-table lsort"><thead><tr><th class="chk-cell"></th><th>User</th><th>Current base</th><th>Candidate base</th>'
+            "<table class=`"modal-table lsort`"><thead><tr>' + selectAllTh + '<th>Name</th><th>Unassigned seats</th>"
+            "<table class=`"modal-table lsort`"><thead><tr>' + selectAllTh + '<th>Name</th><th>UPN</th>"
+        )
+        foreach ($p in $pins) { $script:kSrc.Contains($p) | Should -BeTrue -Because "this table must be sortable: $p" }
+        ([regex]::Matches($script:kSrc, 'class="modal-table lsort"')).Count | Should -Be 3 `
+            -Because 'the right-sizing candidates, the pool SKU rows and the affected-users table -- and nothing else renders a table'
+        ([regex]::Matches($script:kSrc, '<table class="modal-table">')).Count | Should -Be 0 `
+            -Because 'an unmarked modal table would be the one table a reader cannot re-order'
+    }
+
+    It 'Ships the sort helpers byte-identical to the heatmap copy' {
+        # These two files deliberately duplicate shared helpers (cleanBody, extractAmount,
+        # formatRecBody already do) instead of sharing a source file. A KEEP-IN-SYNC comment
+        # alone is a weaker guarantee than a test, so the whole block is compared.
+        $rx = '// ---- Universal sortable table headers[\s\S]*?\r?\n\}\);\r?\n'
+        $a = [regex]::Match($script:kSrc, $rx).Value
+        $b = [regex]::Match($script:kHeat, $rx).Value
+        $a | Should -Not -BeNullOrEmpty -Because 'the remediation dashboard must carry the block'
+        $b | Should -Not -BeNullOrEmpty -Because 'the heatmap must carry the block'
+        $a.Length | Should -BeGreaterThan 3000 -Because 'a truncated capture would make the comparison meaningless'
+        $a | Should -BeExactly $b -Because 'the two copies must not drift'
+    }
+
+    It 'Keeps the header hover on tokens both themes define' {
+        # These th are not position:sticky (unlike the heatmap's), so the hover can use one of
+        # the shared translucent overlay tokens -- and it has to be a token, or the hover keeps
+        # its dark value while the page is light. The class guard in HeatmapHtml.Tests.ps1
+        # sweeps this rule too; this pins the specific choice.
+        $script:kSrc.Contains('.modal-table.lsort th:hover{background:var(--overlay-2)}') | Should -BeTrue
+        $script:kSrc.Contains('.modal-table.lsort th{cursor:pointer;user-select:none}') | Should -BeTrue
+        $script:kSrc.Contains('.modal-table.lsort th.lsort-active::after{opacity:1}') | Should -BeTrue
+        $script:kSrc.Contains('.modal-table.lsort th.lsort-asc::after{transform:rotate(180deg)}') | Should -BeTrue
+        $script:kSrc.Contains(".modal-table.lsort th::after{content:'" + [char]0x5C + "25BC'") | Should -BeTrue
+        # The progress column's header now carries that caret next to its select-all box, on
+        # one line -- without the nowrap the caret dropped under the box and pushed the whole
+        # header row from 30px to 48px (measured in a browser).
+        $script:kSrc.Contains('.modal-table th.chk-cell,.modal-table td.chk-cell{width:48px') | Should -BeTrue
+        $script:kSrc.Contains('.modal-table th.chk-cell{white-space:nowrap}') | Should -BeTrue
+        # Every OTHER header carries its caret out of the flow. These headers wrap (the
+        # heatmap's are nowrap), and in flow the caret pushed the right-sizing modal's header
+        # block from 65px to 83px; reserving its width in the padding keeps all three tables
+        # at exactly the header height they had before the columns became sortable.
+        $script:kSrc.Contains('.modal-table.lsort th:not(.chk-cell){position:relative;padding-right:16px}') | Should -BeTrue
+        $script:kSrc.Contains('.modal-table.lsort th:not(.chk-cell)::after{position:absolute;right:4px;top:6px;margin-left:0}') | Should -BeTrue
+    }
+
+    It 'Leaves every initial-order contract exactly where it was' {
+        # Nothing sorts until a header is clicked, so each table still renders in the order it
+        # always did: affected users A->Z by display name, pool SKU rows biggest-reclaim-first,
+        # right-sizing candidates delta-descending.
+        $script:kSrc | Should -Match "return String\(a\.Name \|\| a\.UPN \|\| ''\)\.localeCompare\(String\(b\.Name \|\| b\.UPN \|\| ''\), undefined, \{ sensitivity: 'base' \}\);"
+        $script:kSrc | Should -Match 'return \(Number\(b\.SavingsEUR\) \|\| 0\) - \(Number\(a\.SavingsEUR\) \|\| 0\);'
+        # Operand order, not just the two operands: '.*-.*' matches a - b as readily as b - a,
+        # so it passed whether the shortlist ran biggest-first or smallest-first. Pinned the way
+        # the card's own comparator assertion above already does it.
+        $script:kSrc | Should -Match 'DeltaBaseAnnualEUR \|\| 0\) - Number\(a\.DeltaBaseAnnualEUR' `
+            -Because 'the right-sizing shortlist stays delta-descending'
+        ([regex]::Matches($script:kSrc, 'lsortApply\(')).Count | Should -Be 3 `
+            -Because 'the definition plus exactly two callers -- lsortReapply and lsortHeaderClick -- so nothing sorts on its own'
+    }
+
+    It 'Lets the select-all control keep its own click' {
+        # The progress column's header holds a real widget. The column is still sortable, but
+        # ticking select-all must never also re-order the table under the reader's hand.
+        $script:kSrc.Contains("if (t.closest('[data-chk-all],a,button,input,select,label')) { return; }") | Should -BeTrue
+        $script:kSrc.Contains('data-chk-all="1"') | Should -BeTrue -Because 'the widget this carve-out names must actually exist'
+    }
+
+    It 'Keeps row identity in the markup a sort re-orders' {
+        # The sort moves row nodes, so everything that identifies a row has to live ON the row:
+        # its index attribute and its own checkbox. Both are pinned here because the runtime
+        # Describe below reads them back out of the rendered markup.
+        $script:kSrc.Contains("'<tr class=`"u-row' + (done ? ' done' : '') + '`" data-u=`"' + ui + '`">'") | Should -BeTrue
+        $script:kSrc.Contains("'<td class=`"chk-cell`"><span class=`"row-chk' + (done ? ' done' : '') + '`" data-chk=`"1`" data-u=`"' + ui + '`"") | Should -BeTrue
+        $script:kSrc.Contains("var row = e.target.closest('tr.u-row');") | Should -BeTrue `
+            -Because 'the row drill-down is delegated onto a stable parent, which is why re-ordering rows is safe'
+    }
+}
+
+# Runs the SHIPPED renderer and the SHIPPED sort helpers -- both lifted out of a rendered
+# fixture report, never copies kept here -- so the row-identity claim is tested on the exact
+# markup a customer's dashboard emits rather than on a hand-written imitation of it.
+Describe 'M365-RemediationPlan.ps1 -- sorting keeps progress bound to its own row (node)' -Skip:(-not $script:hasNode) {
+    BeforeAll {
+        # Five users behind one action, so the affected-users table has enough rows for an
+        # ordering to be unambiguous. Names are deliberately out of alphabetical order in the
+        # CSV so "renders A->Z" is a real claim about the renderer, not about the fixture.
+        $folder = Join-Path $TestDrive 'lsort-rows'
+        New-Item -ItemType Directory -Path $folder -Force | Out-Null
+        $names = 'Delta Person', 'Alpha Person', 'Echo Person', 'Bravo Person', 'Charlie Person'
+        $i = 0
+        $rows = foreach ($n in $names) {
+            $i++
+            [PSCustomObject]@{
+                'User Principal Name' = "u$i@contoso.com"; 'Display Name' = $n; 'Department' = 'IT'
+                'All Tags' = 'DISABLED_ACCOUNT'
+                'Estimated Annual Savings (EUR)' = "$($i * 100)"
+                'Estimated Compliance Cost (EUR)' = '0'
+                'Assigned Licenses' = 'Microsoft 365 E3'
+                'Annual License Cost (EUR)' = "$($i * 100)"
+                'Assessment' = 'Account sign-in is blocked, no litigation hold detected. Review whether the license can be removed.'
+            }
+        }
+        $rows | Export-Csv -Path (Join-Path $folder 'M365_LicenseOptimization_20990101_000000.csv') -NoTypeInformation -Encoding UTF8
+        # Three unassigned-seat SKUs, deliberately shaped so both pool columns discriminate:
+        # the seat counts straddle a decade boundary (2 / 12 / 5) where a text compare puts 12
+        # first, and the euro amounts straddle a thousands separator (de-DE '1.986' vs '794')
+        # where a text compare puts 1.986 last.
+        @(
+            [PSCustomObject]@{
+                'SkuPartNumber' = 'SPE_E3'; 'Friendly Name' = 'Microsoft 365 E3'; 'AppliesTo' = 'User'
+                'Total' = 100; 'ConsumedUnits' = 95; 'Available' = 5
+                'Monthly Unit Price (EUR)' = '33.10'
+                'Next Lifecycle Date' = '27/06/2099'; 'Subscription Status' = 'Enabled'; 'Is Trial' = 'False'
+            }
+            [PSCustomObject]@{
+                'SkuPartNumber' = 'ENTERPRISEPACK'; 'Friendly Name' = 'Office 365 E3'; 'AppliesTo' = 'User'
+                'Total' = 50; 'ConsumedUnits' = 38; 'Available' = 12
+                'Monthly Unit Price (EUR)' = '13.79'
+                'Next Lifecycle Date' = '27/06/2099'; 'Subscription Status' = 'Enabled'; 'Is Trial' = 'False'
+            }
+            [PSCustomObject]@{
+                'SkuPartNumber' = 'STANDARDPACK'; 'Friendly Name' = 'Office 365 E1'; 'AppliesTo' = 'User'
+                'Total' = 20; 'ConsumedUnits' = 18; 'Available' = 2
+                'Monthly Unit Price (EUR)' = '8.20'
+                'Next Lifecycle Date' = '27/06/2099'; 'Subscription Status' = 'Enabled'; 'Is Trial' = 'False'
+            }
+        ) | Export-Csv -Path (Join-Path $folder 'M365_SkuInventory_20990101_000000.csv') -NoTypeInformation -Encoding UTF8
+        $script:kRowsHtml = Invoke-Renderer -Folder $folder
+
+        function script:Get-KJs {
+            param([string]$Html, [string[]]$Patterns)
+            $out = foreach ($p in $Patterns) {
+                $m = [regex]::Match($Html, $p)
+                if (-not $m.Success) { throw "could not lift '$p' out of the rendered HTML" }
+                $m.Value
+            }
+            return ($out -join "`n")
+        }
+
+        $script:kLift = Get-KJs -Html $script:kRowsHtml -Patterns @(
+            '(?:const|var) REMPLAN += [\s\S]*?;\r?\n',
+            'var LSORT_NOVALUE = [^\r\n]*',
+            'var LSORT_ISO  = [^\r\n]*',
+            'var LSORT_DMY  = [^\r\n]*',
+            'function lsortCellText\(td\) \{[\s\S]*?\r?\n\}',
+            'function lsortNum\(s\) \{[\s\S]*?\r?\n\}',
+            'function lsortDate\(s\) \{[\s\S]*?\r?\n\}',
+            'function lsortOrder\(vals, dir\) \{[\s\S]*?\r?\n\}',
+            'function lsortApply\(table, col, dir\) \{[\s\S]*?\r?\n\}',
+            'function lsortHeaderClick\(th, table\) \{[\s\S]*?\r?\n\}',
+            'function escHtml\(s\) \{[\s\S]*?\r?\n\}',
+            'function asArray\(x\)[^\r\n]*',
+            'function fmtEur\(n\) \{[\s\S]*?\r?\n\}',
+            'function riskChip\([\s\S]*?\r?\n\}',
+            'function progressBarHtml\([\s\S]*?\r?\n\}',
+            'function userKeyOf\([^\r\n]*',
+            'function pkgKeyOf\([^\r\n]*',
+            'function rowKey\([^\r\n]*',
+            'function pkgKeys\([^\r\n]*',
+            'function progCount\([^\r\n]*',
+            'function progIsDone\([^\r\n]*',
+            'function crossTileHint\([\s\S]*?\r?\n\}',
+            'function renderPackageModal\(p, isCompliance\) \{[\s\S]*?\r?\n\}'
+        )
+
+        # Everything renderPackageModal reaches for that is pure page chrome, plus a DOM stub
+        # and a reader that turns its emitted markup back into the row objects lsortApply works
+        # on. The reader is deliberately dumb: it only records what identifies a row (its index
+        # attribute) and what a sort must preserve (each cell's text and the checkbox state).
+        $script:kPre = @'
+var PROGRESS = {}, USER_OCCUR = {}, DEMO_applied = false;
+var _rsModalActive = false, _modalPkg = null, _modalIsComp = false, _modalUsers = [];
+function updateModalProgress(){} function updateSelectAllState(){}
+function renderPhases(){} function renderProgressToolbar(){}
+function CL(s){this._s=(s||'').split(/\s+/).filter(Boolean);}
+CL.prototype.contains=function(c){return this._s.indexOf(c)>=0;};
+CL.prototype.add=function(c){if(!this.contains(c))this._s.push(c);};
+CL.prototype.remove=function(c){var i=this._s.indexOf(c);if(i>=0){this._s.splice(i,1);}};
+var __els={};
+var document={
+  getElementById:function(id){ if(!__els[id]){__els[id]={innerHTML:'',classList:new CL('')};} return __els[id]; },
+  createDocumentFragment:function(){return {__frag:true,children:[],appendChild:function(n){this.children.push(n);}};},
+  addEventListener:function(){}
+};
+function txt(h){return h.replace(/<[^>]*>/g,'').replace(/&amp;/g,'&').replace(/&#39;/g,"'").trim();}
+function Cell(inner,attrs){this._i=inner;this._a=attrs||'';this.textContent=txt(inner);}
+Cell.prototype.getAttribute=function(n){
+  var m=new RegExp(n+'="([^"]*)"').exec(this._a);return m?m[1]:null;};
+// Honours the selector it is handed: it answers only when the cell's own span really
+// carries one of the requested attributes. Ignoring the argument made the progress-column
+// assertion unfailable -- a lsortCellText selector that matches nothing in a real browser
+// still got a span back here. Attribute names are read out of the selector rather than
+// listed, so [data-chk] and [data-rs-chk] are both discriminated without an allow-list.
+Cell.prototype.querySelector=function(sel){
+  var m=/<span ([^>]*)>/.exec(this._i);
+  if(!m){return null;}
+  var tag=m[1];
+  var hit=String(sel||'').split(',').some(function(one){
+    var a=/^\s*\[([A-Za-z-]+)\]\s*$/.exec(one);
+    return a ? tag.indexOf(a[1]+'=')>=0 : false;});
+  if(!hit){return null;}
+  var c=/class="([^"]*)"/.exec(tag);
+  return {classList:new CL(c?c[1]:'')};};
+function Row(u,cells){this.u=u;this.cells=cells;this.parentNode=null;}
+function Body(rows){var self=this;this.rows=rows;rows.forEach(function(r){r.parentNode=self;});}
+Body.prototype.appendChild=function(n){var self=this;var list=(n&&n.__frag)?n.children:[n];
+  list.forEach(function(r){if(r.parentNode){var i=r.parentNode.rows.indexOf(r);if(i>=0){r.parentNode.rows.splice(i,1);}}
+  r.parentNode=self;self.rows.push(r);});};
+function Th(i){this.cellIndex=i;this.classList=new CL('');}
+function Table(rows,ncols){this.tBodies=[new Body(rows)];this._a={};var hdr={cells:[]};
+  for(var i=0;i<ncols;i++){var t=new Th(i);t.parentNode=hdr;hdr.cells.push(t);}
+  this.tHead={rows:[hdr]};}
+Table.prototype.getAttribute=function(n){return Object.prototype.hasOwnProperty.call(this._a,n)?this._a[n]:null;};
+Table.prototype.setAttribute=function(n,v){this._a[n]=v;};
+function readTable(html){
+  var t=/<table class="modal-table lsort">[\s\S]*?<\/table>/.exec(html)[0];
+  var body=/<tbody>([\s\S]*?)<\/tbody>/.exec(t)[1];
+  var rows=[], rx=/<tr([^>]*)>([\s\S]*?)<\/tr>/g, m;
+  while((m=rx.exec(body))){
+    var cells=[], crx=/<td([^>]*)>([\s\S]*?)<\/td>/g, c;
+    while((c=crx.exec(m[2]))){cells.push(new Cell(c[2],c[1]));}
+    // Pool rows carry no data-u on the <tr> (they are SKUs, not users); fall back to the
+    // rendered position so the same reader serves both tables.
+    var du=/data-u="(\d+)"/.exec(m[1]);
+    rows.push(new Row(du?du[1]:String(rows.length), cells));
+  }
+  return new Table(rows, rows[0].cells.length);
+}
+function names(t){return t.tBodies[0].rows.map(function(r){return r.cells[1].textContent;});}
+function idxs(t){return t.tBodies[0].rows.map(function(r){return r.u;});}
+function doneNames(t){return t.tBodies[0].rows.filter(function(r){
+  var c=r.cells[0].querySelector('[data-chk]'); return c&&c.classList.contains('done');})
+  .map(function(r){return r.cells[1].textContent;}).sort();}
+'@
+
+        function script:Invoke-KRemNode {
+            param([string]$Body)
+            $js = $script:kPre + "`n" + $script:kLift + "`n" + $Body
+            $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-rmlsort-$([guid]::NewGuid().ToString('N')).js")
+            try {
+                [System.IO.File]::WriteAllText($tmp, $js, [System.Text.Encoding]::UTF8)
+                $raw = (& node $tmp 2>&1 | Out-String)
+                if ($LASTEXITCODE -ne 0) { throw "node harness failed (exit $LASTEXITCODE):`n$raw" }
+                return $raw.Trim()
+            } finally { Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue }
+        }
+
+        $script:kFind = @'
+function findPool(){
+  var phs = asArray(REMPLAN.Phases);
+  for (var i=0;i<phs.length;i++){
+    var pks = asArray(phs[i].Packages);
+    for (var j=0;j<pks.length;j++){
+      if (asArray(pks[j].Tags).indexOf('UNASSIGNED_POOL') >= 0) { return pks[j]; }
+    }
+  }
+  throw new Error('no unassigned-pool package in the fixture plan');
+}
+function findPkg(){
+  var phs = asArray(REMPLAN.Phases);
+  for (var i=0;i<phs.length;i++){
+    var pks = asArray(phs[i].Packages);
+    for (var j=0;j<pks.length;j++){
+      if (asArray(pks[j].Users).length >= 5 && asArray(pks[j].Tags).indexOf('UNASSIGNED_POOL') < 0) { return pks[j]; }
+    }
+  }
+  throw new Error('no five-user package in the fixture plan');
+}
+'@
+    }
+
+    It 'Renders the affected-users table A->Z and only re-orders it on a click' {
+        $out = Invoke-KRemNode -Body ($script:kFind + @'
+var p = findPkg();
+renderPackageModal(p, false);
+var t = readTable(document.getElementById('modal-content').innerHTML);
+console.log(JSON.stringify(names(t)));
+'@)
+        $out | Should -Be '["Alpha Person","Bravo Person","Charlie Person","Delta Person","Echo Person"]' `
+            -Because 'the CSV order is Delta/Alpha/Echo/Bravo/Charlie, so this is the renderer sorting, not the fixture'
+    }
+
+    It 'Keeps every checkbox attached to its own user through a sort' {
+        # Two users are marked addressed BEFORE the render, so their state is in the markup.
+        # After sorting by Name descending and then by the progress column, the SAME two users
+        # must still be ticked -- and each row must still carry the index attribute it was
+        # rendered with, because that index is what the delegated click handler resolves back
+        # to a user and a rowKey.
+        $out = Invoke-KRemNode -Body ($script:kFind + @'
+var p = findPkg(), us = asArray(p.Users);
+var picked = us.filter(function(u){ return u.Name === 'Bravo Person' || u.Name === 'Echo Person'; });
+picked.forEach(function(u){ PROGRESS[rowKey(p, false, u)] = true; });
+renderPackageModal(p, false);
+var t = readTable(document.getElementById('modal-content').innerHTML);
+var before = { names: names(t), idxs: idxs(t), done: doneNames(t) };
+var th = t.tHead.rows[0].cells;
+lsortHeaderClick(th[1], t);            // Name, ascending -- already the rendered order
+lsortHeaderClick(th[1], t);            // Name, descending
+var desc = { names: names(t), idxs: idxs(t), done: doneNames(t) };
+lsortHeaderClick(th[0], t);            // progress column: done first
+var chk = { names: names(t), done: doneNames(t) };
+console.log(JSON.stringify([before, desc, chk]));
+'@)
+        $expected = '[' +
+            '{"names":["Alpha Person","Bravo Person","Charlie Person","Delta Person","Echo Person"],"idxs":["0","1","2","3","4"],"done":["Bravo Person","Echo Person"]},' +
+            '{"names":["Echo Person","Delta Person","Charlie Person","Bravo Person","Alpha Person"],"idxs":["4","3","2","1","0"],"done":["Bravo Person","Echo Person"]},' +
+            '{"names":["Echo Person","Bravo Person","Delta Person","Charlie Person","Alpha Person"],"done":["Bravo Person","Echo Person"]}]'
+        $out | Should -Be $expected -Because 'reversing the table must reverse the index attributes with it, and the two ticked users must stay ticked'
+    }
+
+    It 'Sorts a RENDERED pool table by seats and by euros, both by value' {
+        # Driven off the markup renderPackageModal actually emits for the unassigned-seat
+        # package, not off hand-written literals: a change to the euro format, to the seat
+        # wording, or to either column's position has to be able to fail this.
+        #
+        # The seat cell reads "N seat(s)" -- a number with its unit beside it, which no numeric
+        # parser can read, so the column fell back to a text compare and put 12 above 5. The cell
+        # keeps its wording and hands the sorter the bare count in data-sort.
+        #
+        # Both orderings are asserted against the NUMERIC sort of the values actually rendered,
+        # and each carries its own non-vacuity check: the lexical order of those same values has
+        # to differ, or the assertion could not tell the two apart.
+        $out = Invoke-KRemNode -Body ($script:kFind + @'
+var p = findPool();
+renderPackageModal(p, false);
+var html = document.getElementById('modal-content').innerHTML;
+var t = readTable(html);
+function col(i){ return t.tBodies[0].rows.map(function(r){ return r.cells[i].textContent; }); }
+// The reference ordering is computed with the SHIPPED helpers over the REAL rendered cells,
+// so it reads each column exactly the way the sorter does -- the seat column through its
+// data-sort key, the euro column through its text.
+function keyed(i){ return t.tBodies[0].rows.map(function(r){
+  return { text: r.cells[i].textContent, key: lsortCellText(r.cells[i]) }; }); }
+var seatsK = keyed(2), eurosK = keyed(3);
+function byNum(k){ return k.slice().sort(function(x,y){ return lsortNum(x.key)-lsortNum(y.key); })
+  .map(function(o){ return o.text; }); }
+function byText(k){ return k.map(function(o){ return o.text; }).sort(); }
+var seats = col(2), euros = col(3);
+// Every seat cell keeps its unit AND carries its own bare count.
+var seatCells = html.match(/<td data-sort="[^"]*">[^<]*<\/td>/g) || [];
+var stamped = seatCells.map(function(c){
+  var m = /<td data-sort="([^"]*)">([^<]*)<\/td>/.exec(c);
+  return { sort: m[1], text: m[2], agrees: m[1] === m[2].replace(/[^0-9-]/g, '') };
+});
+var th = t.tHead.rows[0].cells;
+lsortHeaderClick(th[2], t); var seatsAsc = col(2);
+lsortHeaderClick(th[3], t); var eurosAsc = col(3);
+lsortHeaderClick(th[3], t); var eurosDesc = col(3);
+console.log(JSON.stringify({
+  rows: seats.length,
+  stamped: stamped,
+  unitKept: seats.every(function(v){ return /seat\(s\)/.test(v); }),
+  seatsAscIsNumeric: JSON.stringify(seatsAsc) === JSON.stringify(byNum(seatsK)),
+  seatsLexicalDiffers: JSON.stringify(byNum(seatsK)) !== JSON.stringify(byText(seatsK)),
+  eurosAscIsNumeric: JSON.stringify(eurosAsc) === JSON.stringify(byNum(eurosK)),
+  eurosLexicalDiffers: JSON.stringify(byNum(eurosK)) !== JSON.stringify(byText(eurosK)),
+  eurosReverses: JSON.stringify(eurosDesc) === JSON.stringify(byNum(eurosK).reverse()),
+  seatsAsc: seatsAsc, eurosAsc: eurosAsc
+}));
+'@)
+        $r = $out | ConvertFrom-Json
+        $r.rows | Should -BeGreaterThan 2 -Because 'a one-row table has no order to get wrong'
+        $r.unitKept | Should -BeTrue -Because 'the fix must not have reworded the cell'
+        @($r.stamped).Count | Should -Be $r.rows -Because 'every seat cell carries a sort key'
+        @($r.stamped | Where-Object { -not $_.agrees }) | Should -BeNullOrEmpty `
+            -Because 'the sort key and the rendered wording both come from the same value'
+        $r.seatsLexicalDiffers | Should -BeTrue `
+            -Because 'if these rendered seat counts sorted the same either way the assertion below would be vacuous'
+        $r.seatsAscIsNumeric | Should -BeTrue -Because 'a text compare would lead with 12 seat(s)'
+        $r.eurosLexicalDiffers | Should -BeTrue `
+            -Because 'if these rendered amounts sorted the same either way the assertion below would be vacuous'
+        $r.eurosAscIsNumeric | Should -BeTrue `
+            -Because 'pool amounts print de-DE, where the dot is a thousands separator and a text compare misreads it'
+        $r.eurosReverses | Should -BeTrue -Because 'the second click reverses the column'
+    }
+}
