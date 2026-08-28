@@ -4389,8 +4389,9 @@ function Get-MailboxFlowRecencyNote {
 
         So the honest question this note answers is not "is mail still arriving" -- the
         header's own receive counter is the only evidence of that -- but "is anyone still
-        WORKING this mailbox", which is the actionable half of the owner's question and the
-        half that decides convert-vs-retire. Every sentence below therefore names the signal
+        WORKING this mailbox", which is the actionable half of the owner's question and an
+        INPUT to the convert-vs-retire decision -- never a verdict on it (see NO PREFERENCE).
+        Every sentence below therefore names the signal
         as a "send or read", never as arrival.
 
         FIVE STATES, in evaluation order. The two unmeasured ones are deliberately distinct
@@ -4405,7 +4406,8 @@ function Get-MailboxFlowRecencyNote {
                          matching the FU-R2 precedent for this identical state.
           3. LIVE     -- within $RecentDays: someone is still working the mailbox.
           4. PLAIN    -- between the two bars: the date, with no characterization.
-          5. UNREAD   -- at or beyond the stale bar: the mail may no longer be read.
+          5. UNREAD   -- at or beyond the stale bar: it may no longer be read by anyone.
+                         STATES THE FACT AND STOPS -- see NO PREFERENCE below.
 
         THRESHOLDS. $RecentDays = 7 is a real constant with three independent justifications:
         it is the owner's own framing ("the past week"); D7 is the shortest period Microsoft
@@ -4425,6 +4427,18 @@ function Get-MailboxFlowRecencyNote {
         the one reference-run account matching the shape reads 1,972 of its 1,982 received
         messages). That reading strengthens the conversion advice rather than weakening it,
         which is why the LIVE state points at conversion and away from retirement.
+
+        NO PREFERENCE (local review, 2026-08-29 -- HIGH). This note supplies the recency FACT
+        and issues no recommendation of its own. It splices in FRONT of arms whose own option
+        structure already presents the paths -- "May be a candidate for conversion..." with a
+        savings badge attached, "Option 1 / Option 2", "Path A / Path B", "Consider whether
+        conversion..." -- so a preference clause here argues with the card's own action
+        guidance one bullet later. The UNREAD state originally closed "-- consider whether the
+        address can be retired rather than converted", which rendered immediately before the
+        card recommended conversion and booked its money. The fact alone carries the signal;
+        the card's existing options remain the sole action guidance. Do NOT reintroduce a
+        recommendation clause in any state, and do not make the arms' conversion sentences
+        conditional instead -- that is long-pinned arm text and money-line structure.
 
         SPLICE CONTRACT -- the Format-PolicyNameBulletSentences form, NOT the repo's usual
         leading-space note idiom. Callers write:  "<headline>. ${note}<next sentence>"
@@ -4518,11 +4532,13 @@ function Get-MailboxFlowRecencyNote {
 
     $staleDays = if ($Tenant -and $Tenant.ContainsKey('InactiveSignInDays')) { [int]$Tenant.InactiveSignInDays } else { 30 }
 
-    # State 5 -- UNREAD. Deliberately about READING, not about arrival: the card's own receive
-    # counter is non-zero by construction, so an "inbound flow is winding down" claim would
-    # contradict the very sentence it sits beside.
+    # State 5 -- UNREAD. Two constraints, both learned from review. (a) Deliberately about
+    # READING, not arrival: the card's own receive counter is non-zero by construction, so an
+    # "inbound flow is winding down" claim would contradict the sentence it sits beside -- and
+    # the arrival vocabulary is disclaimed above, so no state may say "mail arriving".
+    # (b) FACT ONLY, no recommendation: see the NO PREFERENCE block in the docstring.
     if ($days -ge $staleDays) {
-        return "$lead, so the mail arriving here may no longer be read by anyone -- consider whether the address can be retired rather than converted. "
+        return "$lead, so it may no longer be read by anyone. "
     }
 
     # State 4 -- PLAIN. Between the bars, the date carries no characterization.

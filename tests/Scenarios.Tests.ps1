@@ -58110,10 +58110,12 @@ Describe 'Task L -- distribution-shape cards state mail-flow recency' {
             $mid.Text | Should -Not -Match 'no longer be read'
 
             # State 5 -- UNREAD. Never a claim about arrival winding down: the card's own
-            # headline counts a non-zero receive total.
-            $stale.Text | Should -Match "The most recent send or read recorded on this mailbox is $([regex]::Escape($script:tlStaleDate)), \d+ days ago, so the mail arriving here may no longer be read by anyone"
-            $stale.Text | Should -Match 'consider whether the address can be retired rather than converted\.'
+            # headline counts a non-zero receive total. And never a recommendation -- see the
+            # cross-sentence coherence Context below for why the retire clause was removed.
+            $stale.Text | Should -Match "The most recent send or read recorded on this mailbox is $([regex]::Escape($script:tlStaleDate)), \d+ days ago, so it may no longer be read by anyone\."
             $stale.Text | Should -Not -Match 'winding down'
+            $stale.Text | Should -Not -Match 'mail arriving'
+            $stale.Text | Should -Not -Match 'retired rather than converted'
 
             # State 1 -- UNMEASURED, cause named, and NEVER a blank or bare date.
             $norow.Text | Should -Match 'The usage reports carry no activity row for this mailbox, so how recently anyone sent or read from it could not be determined\.'
@@ -58202,6 +58204,53 @@ Describe 'Task L -- distribution-shape cards state mail-flow recency' {
                 $iBlk  | Should -BeGreaterThan -1
                 $iNote | Should -BeLessThan $iBlk -Because "$arm must carry the recency fact as evidence, ahead of the blocker and its options"
             }
+        }
+    }
+
+    # ------------------------------------------------------------------------------------
+    # Local review 2026-08-29, HIGH. The UNREAD state closed "-- consider whether the address
+    # can be retired rather than converted". Verified against the real renderer chain, that
+    # clause became the bullet immediately BEFORE the card's own action guidance: the
+    # unconditional "May be a candidate for conversion to a shared mailbox..." with its
+    # savings badge still attached (030:656 / 040:772), the "Consider whether conversion..."
+    # arm (030:685), and "Option 2" / "Path A" on the blocked and MDO arms. The card argued
+    # against conversion, then recommended it and booked its money.
+    #
+    # The fix was to make the note state the FACT and stop -- not to make the arms' conversion
+    # sentences conditional, which would touch long-pinned arm text and money-line structure.
+    # These tests pin the removed clause ABSENT while proving the fact AND the card's own
+    # action guidance both still render, so a future edit cannot restore the contradiction
+    # and cannot silently delete the offer either.
+    # ------------------------------------------------------------------------------------
+    Context 'Cross-sentence coherence -- the note informs the decision, it never takes a side' {
+        It 'ARM <_>: the UNREAD state carries the fact, the card keeps its own action guidance, and no retire preference survives' -ForEach $script:tlArms {
+            $arm = $_
+            $r = Get-TlRec -Arm $arm -State 'stale'
+            $r | Should -Not -BeNullOrEmpty -Because "non-vacuity: arm $arm must produce a card"
+            $r.Text | Should -Match 'The most recent send or read recorded on this mailbox is ' -Because "arm $arm must still carry the recency FACT"
+            $r.Text | Should -Match 'so it may no longer be read by anyone\.'
+            $r.Text | Should -Match ([regex]::Escape($script:tlArmMark[$arm])) -Because "arm $arm must still carry its own action guidance"
+            $r.Text | Should -Not -Match 'retired rather than converted' -Because "arm $arm must not argue against the action it then recommends"
+            $r.Text | Should -Not -Match 'can be retired'
+            $r.Text | Should -Not -Match 'mail arriving'
+        }
+
+        It 'The three conversion-OFFERING arms keep the offer, the badge and the booked figure in the UNREAD state' {
+            # The narrowest form of the finding: on these three the recency sentence sits
+            # directly in front of an offer to convert, two of them booking real money. Fact,
+            # offer and figure must all coexist -- removing the contradiction must not have
+            # removed the offer.
+            foreach ($arm in @('030free', '040free')) {
+                $r = Get-TlRec -Arm $arm -State 'stale'
+                $r.Text | Should -Match 'May be a candidate for conversion to a shared mailbox'
+                $r.Text | Should -Not -Match 'retired rather than converted'
+                $r.Savings | Should -Be 114.96 -Because "arm $arm books the full annual cost in every recency state"
+                (& $script:atxChip (& $script:atxRendered $r.Text)) | Should -Not -BeNullOrEmpty `
+                    -Because "arm $arm must still surface its euro badge beside the offer"
+            }
+            $p = Get-TlRec -Arm '030prose' -State 'stale'
+            $p.Text | Should -Match 'Consider whether conversion to a shared mailbox'
+            $p.Text | Should -Not -Match 'retired rather than converted'
         }
     }
 

@@ -7055,13 +7055,24 @@ Describe 'Task L -- Get-MailboxFlowRecencyNote (mail-flow recency on conversion 
             $n | Should -Not -Match 'no longer be read'
         }
 
-        It 'State 5 (UNREAD) is about READING, never about arrival winding down' {
+        It 'State 5 (UNREAD) is about READING, never arrival, and recommends nothing' {
             $n = Get-MfrNote -Ago 149
-            $n | Should -BeExactly "The most recent send or read recorded on this mailbox is $(Get-MfrDate 149), 149 days ago, so the mail arriving here may no longer be read by anyone -- consider whether the address can be retired rather than converted. "
-            # The card's own headline counts a NON-ZERO receive total by construction, so a
-            # "inbound flow is winding down" claim would contradict the sentence beside it.
+            $n | Should -BeExactly "The most recent send or read recorded on this mailbox is $(Get-MfrDate 149), 149 days ago, so it may no longer be read by anyone. "
+            # The card's own headline counts a NON-ZERO receive total by construction, so an
+            # "inbound flow is winding down" claim would contradict the sentence beside it --
+            # and the arrival vocabulary is disclaimed outright, so no state may say it.
             $n | Should -Not -Match 'winding down'
             $n | Should -Not -Match 'no longer arriv'
+            $n | Should -Not -Match 'mail arriving'
+            # NO PREFERENCE (local review 2026-08-29, HIGH). This state used to close
+            # "-- consider whether the address can be retired rather than converted", which
+            # rendered as the bullet immediately BEFORE the card's own conversion offer and its
+            # savings badge: the card argued against conversion, then recommended it and booked
+            # the money. The note states the fact and stops; the card's options are the sole
+            # action guidance. Pinned ABSENT so the clause cannot come back.
+            $n | Should -Not -Match 'retired rather than converted'
+            $n | Should -Not -Match 'can be retired'
+            $n | Should -Not -Match 'consider whether'
         }
     }
 
@@ -7140,6 +7151,7 @@ Describe 'Task L -- Get-MailboxFlowRecencyNote (mail-flow recency on conversion 
                 $s | Should -Not -Match 'half'
                 $s | Should -Not -Match 'past week'
                 $s | Should -Not -Match 'still arriving as recently'  -Because 'receives do NOT set exchangeLastActivityDate -- this is the false wording the feature must never drift back to'
+                $s | Should -Not -Match 'mail arriving'               -Because 'the LOW finding: the UNREAD state said "the mail arriving here", reintroducing the very vocabulary this block disclaims'
             }
         }
 
