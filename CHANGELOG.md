@@ -15,7 +15,7 @@ Pester test count the change was gated on. The current release is summarised in
   seats but a failed usage report keeps the tab with its hedged wording, and seats with zero
   usage keep it too -- that reclaim story is what the tab exists for. The Word report's
   Copilot figures are unaffected in every state.
-- **Test coverage**: gated on 5,658 passing Pester tests (7 added across the three
+- **Test coverage**: gated on 5,659 passing Pester tests (8 added across the three
   visibility states, including the extraction contract the Word report depends on).
 
 ### v0.9.174 -- A hovered table header follows the light theme

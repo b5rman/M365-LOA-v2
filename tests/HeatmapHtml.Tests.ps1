@@ -782,6 +782,32 @@ Describe 'M365-Heatmap.ps1 -- Copilot tab is conditional on HELD Copilot license
         [int]$roi.total | Should -Be 1 -Because 'the holder is counted off the license column, not off usage'
     }
 
+    It 'COLUMN DISCRIMINATOR (CodeRabbit PR #217) -- the gate reads Assigned Licenses, not License Friendly Names' {
+        # New-HeatmapUserRow fills BOTH columns from -Licenses, so every other visibility
+        # fixture is blind to which column drives the gate: a mutation rebuilding the
+        # holder list from the friendly-names column would pass them all. Split the two
+        # columns in BOTH directions so exactly one column can satisfy each assertion.
+        $holder = New-HeatmapUserRow -Upn 'cp@c.com' -Name 'Cara' -Category 'Copilot Reclaim' -AllTags 'COPILOT_RECLAIM' -Savings '312' -Licenses 'Microsoft 365 E5'
+        $holder.'Assigned Licenses' = 'SPE_E5; Microsoft_365_Copilot'   # partnumbers only; friendly names carry NO Copilot
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500')
+            $holder
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cptab-colA')
+        $html | Should -Match 'id="copilot-tab-btn"' -Because 'Assigned Licenses carries Copilot, so the tab must show even though the friendly names do not'
+
+        # Mirror: friendly names claim Copilot, the license-assignment column does not.
+        $decoy = New-HeatmapUserRow -Upn 'fn@c.com' -Name 'Finn' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '10' -Licenses 'Microsoft 365 Copilot'
+        $decoy.'Assigned Licenses' = 'SPE_E5'
+        $rows2 = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500')
+            $decoy
+        )
+        $html2 = Invoke-Heatmap -Rows $rows2 -Folder (Join-Path $TestDrive 'cptab-colB')
+        $html2 | Should -Not -Match 'id="copilot-tab-btn"' -Because 'a friendly-name mention without a Copilot license assignment must not surface the tab'
+        $html2 | Should -Match 'const COPILOT_ROI' -Because 'the docx extraction contract holds in the hidden state here too'
+    }
+
     It 'STATE 2 (control) -- an UNMEASURED Copilot usage report still keeps the tab (the discriminator is license data, not usage data)' {
         # A failed beta usage report empties per-user USAGE, never the license assignment
         # column, so it can never turn state 2 into state 1. This fixture carries the exact
