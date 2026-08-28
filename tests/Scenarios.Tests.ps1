@@ -24706,6 +24706,12 @@ Describe 'Batch 3 -- 110-ComplianceGaps policy/role names (Item 1)' {
         $rec.Text | Should -Match ([regex]::Escape('CA policy 1 of 10: "Policy 1".'))
         $rec.Text | Should -Match ([regex]::Escape('CA policy 8 of 10: "Policy 8".'))
         $rec.Text | Should -Not -Match 'Policy 9' -Because 'the 9th name is past the cap'
+            # CodeRabbit (PR #214): excluding only Policy 9 let a mutant render policies
+            # 1-8 plus Policy 10 while the tail still said 'And 2 more'. Pin the exact
+            # rendered-count and the 10th name's absence. Fails when the cap slice is
+            # widened or the skip is not contiguous.
+            $rec.Text | Should -Not -Match 'Policy 10' -Because 'the 10th name is also past the cap'
+            @([regex]::Matches($rec.Text, 'CA policy \d+ of 10: ')).Count | Should -Be 8
         $rec.Text | Should -Match ([regex]::Escape('And 2 more CA policies apply.')) -Because 'a withheld name is counted, never silently dropped'
         $rec.Text | Should -Not -Match '\.\.\.' -Because 'a bare ellipsis drops names without saying how many'
     }
