@@ -1403,7 +1403,11 @@ function Export-OptimizationSummaryText {
     # ── DATA QUALITY ──
     [void]$sb.AppendLine("DATA QUALITY:")
     [void]$sb.AppendLine("  Users with missing sources  : $missingSourceUsers$(if ($missingSourceUsers -gt 0) { ' <- one or more report sources unavailable' } else { '' })")
-    [void]$sb.AppendLine("  Users with unknown SKUs     : $dataGapUsers$(if ($dataGapUsers -gt 0) { ' <- cost/right-size data may be incomplete' } else { '' })")
+    # DATA_GAP is the Cloud PC usage-collection gap, not an unrecognised SKU: the licence is
+    # named and priced, the usage API is what did not answer. The old label had never been seen
+    # by a customer because the card could not fire until the collection failure became
+    # detectable -- so this is the first run where it would have been read, and read wrongly.
+    [void]$sb.AppendLine("  Cloud PC usage not collected: $dataGapUsers$(if ($dataGapUsers -gt 0) { ' <- Cloud PC utilization could not be assessed for these users' } else { '' })")
     [void]$sb.AppendLine("  Frontline REVIEW (data gap) : $frontlineReview$(if ($frontlineReview -gt 0) { ' <- missing M365 app platform data' } else { '' })")
     $businessReview = & $tagCount @('BIZ_BASIC_REVIEW')
     [void]$sb.AppendLine("  Business REVIEW (data gap)  : $businessReview$(if ($businessReview -gt 0) { ' <- missing M365 app platform data' } else { '' })")

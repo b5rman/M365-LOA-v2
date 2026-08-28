@@ -56941,6 +56941,53 @@ Describe 'Cloud PC usage collection -- scenario-side consequences (2026-08-28)' 
         $gap[0].Tier | Should -Be 3
     }
 
+    It 'MONEY: 050-NoActivity treats a same-day sign-in exactly like a one-day-old one' {
+        # The same coercion class, found by review in the tool's most expensive card. 050:90 used
+        # `-ne ''` on DaysSinceSignIn, so a user who signed in TODAY failed the recent-sign-in
+        # test and took the flat FULL-COST removal instead of the right-size card -- worse
+        # treatment than someone who signed in 29 days ago. Asserted as AGREEMENT between day 0
+        # and day 1 rather than against a hardcoded figure, so it tracks the catalogue.
+        $mk = {
+            param($days)
+            $c = New-BaseUserContext
+            $c.SkuList = @('SPE_E3')
+            $c.HasAnyActivity = $false
+            $c.DaysSinceSignIn = $days
+            $c.SignInDataLoaded = $true
+            $c.LastSignIn = '2026-08-28'
+            # ActiveUser is REQUIRED: Invoke-Scenarios swallows an exception from Evaluate, so a
+            # null-field crash presents identically to "the scenario did not fire" (documented
+            # fixture trap). Without it this It fails as Count 0 and proves nothing.
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            return $c
+        }
+        $s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $r0 = @(Invoke-Scenarios -Scenarios @($s050) -Context (& $mk 0) -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        $r1 = @(Invoke-Scenarios -Scenarios @($s050) -Context (& $mk 1) -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        $r0.Count | Should -Be 1
+        $r1.Count | Should -Be 1
+        $r0[0].Savings    | Should -Be $r1[0].Savings    -Because 'a sign-in today is at least as recent as one yesterday -- it must not book MORE'
+        $r0[0].Confidence | Should -Be $r1[0].Confidence
+    }
+
+    It 'CONTROL: a genuinely old sign-in still differs from a same-day one' {
+        # Non-vacuity for the It above -- if every day count produced the same rec, the agreement
+        # assertion would be trivially satisfied and would pin nothing.
+        $mk = {
+            param($days)
+            $c = New-BaseUserContext
+            $c.SkuList = @('SPE_E3'); $c.DaysSinceSignIn = $days
+            $c.HasAnyActivity = $false
+            $c.SignInDataLoaded = $true; $c.LastSignIn = '2026-08-28'
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            return $c
+        }
+        $s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $r0  = @(Invoke-Scenarios -Scenarios @($s050) -Context (& $mk 0)  -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        $r90 = @(Invoke-Scenarios -Scenarios @($s050) -Context (& $mk 90) -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        $r0[0].Text | Should -Not -Be $r90[0].Text -Because 'the 30-day recency window must still mean something'
+    }
+
     It 'and a failed collection still books NO money, recent sign-in or not' {
         foreach ($d in @(0, 1, 30)) {
             $ctx = New-Cpc28Ctx -DaysSinceSignIn $d

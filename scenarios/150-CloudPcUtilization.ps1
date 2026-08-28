@@ -211,7 +211,9 @@
 
             # Activity context
             $cpcActivityParts = @()
-            if ($ctx.CpcDaysSinceSignIn -ne $null -and $ctx.CpcDaysSinceSignIn -ne '') {
+            # Same coercion class as :127 above -- a Cloud PC connected TODAY silently dropped
+            # its "last connection 0 days ago" note. Text-only, but it is the same defect.
+            if (-not [string]::IsNullOrWhiteSpace([string]$ctx.CpcDaysSinceSignIn)) {
                 $cpcD2 = $ctx.CpcDaysSinceSignIn; $cpcActivityParts += "last Cloud PC connection $cpcD2 day$(if ([int]$cpcD2 -ne 1) {'s'}) ago"
             }
             if ($ctx.LastSignIn -ne '') {

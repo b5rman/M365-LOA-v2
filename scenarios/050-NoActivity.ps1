@@ -87,7 +87,16 @@
         # whether this seat has a Cloud PC or a recent sign-in. Both are pure ctx reads, and
         # both guards are ordered so the [int] cast only runs on a present, non-empty value.
         $hasCloudPc = ($ctx.HasCpcEnterprise -or ($ctx.CpcStatus -and $ctx.CpcStatus -ne ''))
-        $hasRecentSignIn = ($null -ne $ctx.DaysSinceSignIn -and $ctx.DaysSinceSignIn -ne '' -and [int]$ctx.DaysSinceSignIn -lt 30)
+        # CLASS FIX (2026-08-28): the former `-ne ''` term was DEAD for a same-day value.
+        # DaysSinceSignIn is [object] holding [int] or "" (Classes.psm1:59), and PowerShell
+        # coerces the empty string to 0 for that comparison, so `0 -ne ''` is FALSE.
+        # Here that meant a user who signed in TODAY failed the recent-sign-in test and took the
+        # flat full-cost removal instead of the right-size card -- worse treatment than someone
+        # who signed in 29 days ago, on this repo's most expensive card class. Reproduced against
+        # the real Evaluate block: DaysSinceSignIn=0 booked the full AnnualCost at High, while
+        # DaysSinceSignIn=1 booked the right-size delta at Medium, same fixture otherwise.
+        # Canonical idiom, shared with 150:127 and 215-WindowsLicenseWaste.ps1:50.
+        $hasRecentSignIn = (-not [string]::IsNullOrWhiteSpace([string]$ctx.DaysSinceSignIn) -and [int]$ctx.DaysSinceSignIn -lt 30)
 
         # The held Cloud PC partnumbers, resolved ONCE for the two consumers below: the
         # passive-sync hand-off in the gate that follows, and the BF-132 price subtraction in

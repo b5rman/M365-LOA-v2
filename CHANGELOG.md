@@ -22,9 +22,20 @@ Pester test count the change was gated on. The current release is summarised in
   data had been returned. A failed or empty collection is now recognised as a failure, so it can
   no longer produce a saving.
 - A user who had signed in on the day the audit ran was handled differently from one who signed in
-  the day before, because of how an empty value compares against zero. That inconsistency could put
-  a Cloud PC assessment on an actively-used machine. Same-day sign-ins are now treated like any
-  other recent sign-in.
+  the day before, because of how an empty value compares against zero. Reviewing that turned up the
+  same mistake in four places, and one of them was costing real money outside Cloud PC entirely: in
+  the zero-usage assessment, an account whose last sign-in was the same day was written up for full
+  licence removal, while the identical account signed in a day earlier was written up for a cheaper
+  replacement licence. The later the sign-in, the harsher the finding -- the opposite of the
+  intended behaviour. All four sites now treat a same-day value as the recent value it is.
+- The report is fetched a page at a time. If a later page failed after earlier pages had succeeded,
+  the run still counted as measured, and every Cloud PC on the pages that were never fetched looked
+  identical to a Cloud PC nobody had connected to -- so they were assessed for removal at full cost
+  with high confidence. A partially-read report is now reported as not collected.
+- The count of affected users was labelled "users with unknown SKUs" on the summary and "unknown
+  SKU, incomplete analysis" on the dashboard. Neither is true of this group: the licence is
+  recognised and priced, it is the usage data that is missing. Both now say so. This mattered
+  because the change above is what lets that count be non-zero for the first time.
 - When the Cloud PC statistics genuinely cannot be collected, the affected users now carry a note
   saying so, instead of the note being suppressed for anyone who had signed in recently. Suppressing
   it there meant the people most likely to be using a Cloud PC were the least likely to be told the
@@ -32,8 +43,8 @@ Pester test count the change was gated on. The current release is summarised in
 - The provisioned-device fallback no longer reports a Cloud PC record's last modification time as a
   "last connection" date. On the run that surfaced this, that produced dates that were wrong by
   months, including one machine reported as connected the same day.
-- **Test coverage**: 5,510 -> 5,519 Pester tests. Every new guard is mutation-verified: reverting
-  any one of the four fixes fails its own test and no other.
+- **Test coverage**: 5,510 -> 5,524 Pester tests. Every fix is mutation-verified: reverting any
+  one of them fails its own guard and nothing else.
 
 ### v0.9.164 -- The workload-history note stops contradicting measured counters and hybrid mailboxes
 
