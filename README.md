@@ -443,19 +443,24 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.172** -- latest change below; the full history (177 entries) is in
+Current: **v0.9.173** -- latest change below; the full history (178 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.172 -- Compliance cards list each Conditional Access policy on its own line
+### v0.9.173 -- A room's Teams Rooms license question is answered from its own sign-in record
 
-- A Licensing Compliance Gap card used to pack the Conditional Access policy names into one
-  long bracketed sentence, which the dashboards render as a single dense bullet -- and past
-  the third name the list was cut off with an ellipsis. Each policy now renders as its own
-  bullet ("CA policy 1 of 6: ..."), every name in full, capped at eight with an "And N more"
-  line when a tenant scopes more than that. Risk-based Conditional Access cards received the
-  same treatment so adjacent cards read consistently. Presentation only -- no figure, count,
-  or determination changed.
-- **Test coverage**: gated on 5,619 passing Pester tests (20 added: 12 for the new helper
-  including splitter-compatibility, 8 rendered-pipeline scenario pins).
+- The room and equipment mailbox card used to close with "a Teams Rooms Basic/Pro license is
+  needed only when a Teams Rooms device signs in with this account" -- asking the reader to
+  establish a fact the audit had already collected. The card now states the determination
+  from measured signals, strongest first: an account whose sign-in is blocked cannot have a
+  device signing in at all (booking-only confirmed); an account with no interactive or
+  non-interactive sign-in on record is booking-only today, said with full confidence only
+  when Entra's records cover the account's whole lifetime (interactive records begin April
+  2020, non-interactive May 2020 -- the stricter boundary governs); an account WITH a sign-in
+  on record names the evidence, adds the Intune-enrolled device count when the device
+  inventory was actually collected, and asks which device uses the account; and when sign-in
+  data was not collected on the run, the card keeps the question and names the cause. No
+  figure moved -- the card stays informational.
+- **Test coverage**: gated on GATE_COUNT passing Pester tests (30 added across the four states,
+  including both-directions Intune-gate pins and the April/May 2020 record-boundary).
 
 See [LICENSE](LICENSE) for details.
