@@ -6439,6 +6439,61 @@ Describe 'Get-PriorClaimedSkus (BF-101) -- which SKUs on this seat are already s
 # ============================================================
 # Round-2 batch D wave D1 -- BF-111
 # ============================================================
+Describe '2026-08-28 catalogue-gap pass -- the three new 0.00 rows and their suppression-gate reach' {
+    # WHY THIS EXISTS. Adding an explicit 0.00 row is NOT inert data. SkuInventory.psm1:135-138
+    # and Helpers.psm1:2505-2508 both build FreeSkuSet from exactly the pricing rows whose value
+    # is 0 -- a SKU with NO row is never in it. So pricing a free product at 0.00 moves it
+    # unpriced -> priced-free, and Test-IdentityOnlyLicenseStack excludes FreeSkuSet members from
+    # its paid-SKU test. That WIDENS a suppression gate feeding 030/040/050/280, and this
+    # helper's own docstring warns that "widening a SUPPRESSION gate deletes findings when
+    # wrong". The behaviour was previously asserted nowhere for these three SKUs.
+    BeforeAll {
+        # Self-contained on purpose: the file's other catalogue fixture ($script:d2Sku) is built
+        # in a Describe that runs AFTER this one, so reusing it would read $null at Run time.
+        $script:cg28Sku  = Initialize-SkuData -ScriptRoot (Split-Path -Parent $PSScriptRoot) -WarningAction SilentlyContinue
+        $script:cg28Free = $script:cg28Sku.FreeSkuSet
+        $script:cg28New  = @('CCIBOTS_PRIVPREV_VIRAL','Power_Pages_vTrial_for_Makers','Microsoft_Teams_Exploratory_Dept')
+    }
+
+    It 'each new 0.00 row is loaded as priced-free, not as unpriced' {
+        foreach ($sku in $script:cg28New) {
+            # Priced-free and unpriced are INDISTINGUISHABLE through Get-SkuMonthlyPrice (both
+            # return 0) -- FreeSkuSet membership is the only thing that separates them, which is
+            # exactly why this is asserted on the set and not on the price.
+            $script:cg28Free.Contains($sku) | Should -BeTrue -Because "$sku carries an explicit 0.00 row, so it must load as priced-free"
+        }
+    }
+
+    It 'the free-SKU set is built from explicit rows only -- a SKU with no row stays PAID' {
+        # Non-vacuity + the discriminator for the test above: if FreeSkuSet were built from
+        # "price resolves to 0" rather than "has a 0.00 row", every unpriced SKU would be in it
+        # and the assertions here would pass for the wrong reason.
+        (Get-SkuMonthlyPrice 'SPE_E5_CALLINGMINUTES') | Should -Be 0 -Because 'the probe must genuinely be unpriced'
+        $script:cg28Free.Contains('SPE_E5_CALLINGMINUTES') | Should -BeFalse -Because 'an unpriced SKU resolves to 0 but must NOT count as free'
+    }
+
+    It 'DECLARED CONSEQUENCE: an identity seat co-holding one of these now reads as identity-only' {
+        # This is the behaviour change the catalogue rows ship, pinned so it is a decision on
+        # the record rather than a side effect nobody wrote down. Direction is deliberate and
+        # matches the products already on the list -- TEAMS_EXPLORATORY, FLOW_FREE, POWERAPPS_VIRAL
+        # and FLOW_P2_VIRAL are all already 0.00 on master, and these three are the departmental
+        # and viral-trial spellings of that same class.
+        foreach ($sku in $script:cg28New) {
+            (Test-IdentityOnlyLicenseStack -SkuList @('AAD_PREMIUM', $sku) -FreeSkuSet $script:cg28Free) |
+                Should -BeTrue -Because "a free $sku alongside a paid identity SKU leaves the stack identity-only"
+        }
+    }
+
+    It 'and the gate still OPENS on a genuinely paid co-held workload SKU' {
+        # The killing mutant for the It above: if FreeSkuSet swallowed everything, this would
+        # also return true and the widening would be unbounded rather than scoped to free SKUs.
+        foreach ($sku in $script:cg28New) {
+            (Test-IdentityOnlyLicenseStack -SkuList @('AAD_PREMIUM', $sku, 'STANDARDPACK') -FreeSkuSet $script:cg28Free) |
+                Should -BeFalse -Because 'a paid workload SKU must still break the identity-only test'
+        }
+    }
+}
+
 Describe 'BF-111 -- Test-IdentityOnlyLicenseStack recognises Entra ID Governance P2' {
     # ENTRA_ID_GOVERNANCE_P2 was the one identity SKU missing from the helper's list. It is a
     # real, independently-held partnumber (060-AdminReview.ps1:43-44 already classes it with
