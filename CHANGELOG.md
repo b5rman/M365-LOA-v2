@@ -1,10 +1,35 @@
 # Changelog
 
-Current: **v0.9.166**
+Current: **v0.9.167**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.167 -- A Cloud PC nobody has connected to is called dormant, not "low usage"
+
+- The Cloud PC findings decided whether a machine counted as dormant by looking at the PERSON, not
+  the machine: if the account had signed into Microsoft 365 recently, the machine could never be
+  reported as dormant no matter what its own usage showed. On the first audit ever to collect real
+  Cloud PC hours, every one of the seven machines with zero recorded hours was filed under "low
+  usage" -- the label meant for machines used a little -- and the executive summary's "Dormant
+  Cloud PC (0 hours)" line reported zero, on the same page as seven machines that had recorded
+  exactly zero. Two of them had never been switched on since being created, which the report said
+  in the card text while still calling them low usage.
+- Dormancy is now decided by the machine's own recorded hours. A Cloud PC with no connection time
+  is reported as dormant, and one that has never been connected to is reported as never used,
+  whatever its owner is doing elsewhere. The person's own inactivity still matters -- it is stated
+  in the card and it raises the confidence, because two independent signals are stronger than one
+  -- it just no longer decides what the finding is called.
+- Nothing about the money changes: the same machines are flagged for the same amounts. What changes
+  is which finding they appear under, and therefore which remediation action they are routed to --
+  a machine never switched on now goes to the low-risk "reclaim never-used Cloud PCs" step instead
+  of a review that asks whether its size suits a usage pattern it does not have.
+- Machines genuinely used a little are unaffected and keep the low-usage finding, which now means
+  what it says.
+- **Test coverage**: 5,528 -> 5,534 Pester tests. The re-tagging is mutation-verified, and ten
+  existing tests that pinned the old behaviour were re-examined one by one and rewritten to assert
+  what they were each actually protecting.
 
 ### v0.9.166 -- Cloud PC usage statistics are actually collected
 

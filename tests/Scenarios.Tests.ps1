@@ -8032,7 +8032,7 @@ Describe 'Scenario evaluation -- 150-CloudPcUtilization' {
         $dormant.Text | Should -Match 'no recent sign-in activity'
     }
 
-    It 'Fires CPC_LOW_USAGE for 0 connected hours on an otherwise active user' {
+    It 'Fires CPC_DORMANT for 0 connected hours even on an otherwise active user' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E3', 'CPC_E_2C_8GB_128GB')
         [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
@@ -8047,7 +8047,9 @@ Describe 'Scenario evaluation -- 150-CloudPcUtilization' {
         $tenant.LkpCloudPcUsageHours = @{ ($ctx.UPN) = [decimal]0 }
         $tenant.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 45 }
         $results = Invoke-Scenarios -Scenarios @($script:scenario150) -Context $ctx -TenantContext $tenant
-        $low = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
+        # 2026-08-28: a MEASURED zero is a fact about the MACHINE, so the tag is dormant-class
+        # whatever the human does in Entra. Confidence stays Medium -- one signal, not two.
+        $low = $results | Where-Object { $_.Tag -in @('CPC_DORMANT','CPC_NEVER_SIGNED_IN') }
         $low | Should -Not -BeNullOrEmpty
         $low.Confidence | Should -Be 'Medium'
         $low.Text | Should -Match 'the user is active in other M365 services'
@@ -8085,7 +8087,7 @@ Describe 'Scenario evaluation -- 150-CloudPcUtilization' {
     # while the held Cloud PC has a price row.
     Context 'SignInDataLoaded gate on blank-LastSignIn dormancy inference (Batch 3 fix, both CPC branches)' {
 
-        It '[lkpCpcHours contains UPN, 0 hours] Does NOT fire CPC_DORMANT/CPC_NEVER_SIGNED_IN when LastSignIn is blank but SignInDataLoaded is false' {
+        It '[lkpCpcHours contains UPN, 0 hours] Does NOT infer USER dormancy when LastSignIn is blank but SignInDataLoaded is false' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3', 'CPC_E_2C_8GB_128GB')
             [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
@@ -8096,10 +8098,14 @@ Describe 'Scenario evaluation -- 150-CloudPcUtilization' {
             $tenant.LkpCloudPcUsageHours = @{ ($ctx.UPN) = [decimal]0 }
             $tenant.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 30 }
             $results = Invoke-Scenarios -Scenarios @($script:scenario150) -Context $ctx -TenantContext $tenant
-            ($results | Where-Object { $_.Tag -in @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN') }) | Should -BeNullOrEmpty
-            $low = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
+            # 2026-08-28: this guard protects the USER-dormancy inference, which since the
+            # machine/human split is carried by CONFIDENCE and wording, not by the tag. The tag
+            # is dormant-class because the MACHINE measured zero -- a separate, measured axis.
+            # Medium (not High) is the assertion that proves no dormancy was inferred from the
+            # missing sign-in data; High is the corroborated reading this fixture must never reach.
+            $low = $results | Where-Object { $_.Tag -in @('CPC_DORMANT','CPC_NEVER_SIGNED_IN') }
             $low | Should -Not -BeNullOrEmpty
-            $low.Confidence | Should -Be 'Medium'
+            $low.Confidence | Should -Be 'Medium' -Because 'a blank LastSignIn with no sign-in data must not be read as user dormancy'
         }
 
         It '[lkpCpcHours contains UPN, 0 hours] STILL fires CPC_DORMANT when LastSignIn is genuinely blank AND SignInDataLoaded is true' {
@@ -23646,7 +23652,7 @@ Describe 'RC1 -- 150-CloudPcUtilization downsize delta (ord 54)' {
         $ctx = New-Cpc150Ctx 'CPC_E_2C_8GB_128GB'
         $tenant = New-Cpc150Tenant $ctx 0
         $results = Invoke-Scenarios -Scenarios @($script:s150rc1) -Context $ctx -TenantContext $tenant
-        $low = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
+        $low = $results | Where-Object { $_.Tag -in @('CPC_DORMANT','CPC_NEVER_SIGNED_IN') }
         $low | Should -Not -BeNullOrEmpty
         $low.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'CPC_E_2C_8GB_128GB') * 12, 2)) -Because 'zero measured hours is a reclaim signal, not a downsize signal'
     }
@@ -23969,19 +23975,19 @@ Describe 'RC6 -- 150-CloudPcUtilization zero-hours branches (ord 53+55)' {
         $rec.Text | Should -Not -Match '0 connected hours in the last \d+ days'
     }
 
-    It 'ord 55: CPC_LOW_USAGE (0 hours, active elsewhere) does not claim a specific day-count window' {
+    It 'ord 55: the 0-hour card (active elsewhere) does not claim a specific day-count window' {
         $ctx = New-Rc6ZeroHoursCtx
         $ctx.IsDormant = $false; $ctx.LastSignIn = '2025-03-20'; $ctx.DaysSinceSignIn = 11
         $ctx.EmailTotal = 14; $ctx.TeamsTotal = 22
         $tenant = New-Rc6ZeroHoursTenant $ctx
         $results = Invoke-Scenarios -Scenarios @($script:s150rc6) -Context $ctx -TenantContext $tenant
-        $rec = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
+        $rec = $results | Where-Object { $_.Tag -in @('CPC_DORMANT','CPC_NEVER_SIGNED_IN') }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match "connection report's recent window"
         $rec.Text | Should -Not -Match '0 connected hours in the last \d+ days'
     }
 
-    It 'ord 53: CPC_LOW_USAGE (0 hours) does not claim other-service activity when no workload evidence exists' {
+    It 'ord 53: the 0-hour card does not claim other-service activity when no workload evidence exists' {
         # cpcWlParts is empty here -- the old code unconditionally asserted "the user is
         # active in other M365 services" regardless of whether any counter was nonzero.
         $ctx = New-Rc6ZeroHoursCtx
@@ -23989,7 +23995,7 @@ Describe 'RC6 -- 150-CloudPcUtilization zero-hours branches (ord 53+55)' {
         $ctx.EmailTotal = 0; $ctx.TeamsTotal = 0; $ctx.ODTotal = 0
         $tenant = New-Rc6ZeroHoursTenant $ctx
         $results = Invoke-Scenarios -Scenarios @($script:s150rc6) -Context $ctx -TenantContext $tenant
-        $rec = $results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }
+        $rec = $results | Where-Object { $_.Tag -in @('CPC_DORMANT','CPC_NEVER_SIGNED_IN') }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Not -Match 'the user is active in other M365 services'
         $rec.Text | Should -Match 'no measured Exchange, Teams, or OneDrive activity'
@@ -26268,10 +26274,10 @@ Describe 'Task D2 -- full-cost-removal deference sweep + 245 PSTN evidence gate'
             ($supp | Where-Object { $_.Tag -ne 'DORMANT' }) | Should -BeNullOrEmpty
         }
 
-        It 'Fires CPC_LOW_USAGE with no prior results (control for the right-size-defer test below)' {
+        It 'Fires the 0-hour Cloud PC card with no prior results (control for the right-size-defer test below)' {
             $f = New-D2Cpc150LowUsageFixture
             $fires = Invoke-Scenarios -Scenarios @($script:d2s150) -Context $f.Ctx -TenantContext $f.Tenant
-            ($fires | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }) | Should -Not -BeNullOrEmpty
+            ($fires | Where-Object { $_.Tag -in @('CPC_DORMANT','CPC_NEVER_SIGNED_IN') }) | Should -Not -BeNullOrEmpty
         }
 
         It 'Defers to a prior NO_ACTIVITY right-size rec (Metadata.NoActRightsizeSave) -- the documented real money loss (NoActRightsizeSave silently overrides a co-fired 150 rec''s euros)' {
@@ -40294,12 +40300,13 @@ Describe 'BF-075 -- 150 does not read an Entra sign-in as a Cloud PC connection'
     }
 
     It 'THE LANDMINE: a never-connected Cloud PC is assessed even though the user signed into Entra yesterday' {
-        # The emitted tag is CPC_LOW_USAGE, not CPC_NEVER_SIGNED_IN, and that is correct: the
-        # user IS active in Entra, so 150's 0-hour arm takes its not-dormant leg. CPC_LOW_USAGE
-        # is therefore the arm this fix makes reachable -- before it, the recent Entra sign-in
-        # suppressed every utilization rec AND the DATA_GAP notice for this seat.
+        # 2026-08-28: the emitted tag is now CPC_NEVER_SIGNED_IN. It used to be CPC_LOW_USAGE
+        # because 150's 0-hour arm keyed on the USER's Entra activity; the tag now keys on the
+        # MACHINE, and Graph has measured this one as never connected. BF-075's own point is
+        # unchanged and is what the assertion still tests: the card FIRES at all -- before that
+        # fix, the recent Entra sign-in suppressed every utilization rec AND the DATA_GAP notice.
         $results = Invoke-Scenarios -Scenarios @($script:d1s150) -Context (New-D1CpcCtx $true) -TenantContext (New-D1CpcTenant)
-        @($results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }) | Should -Not -BeNullOrEmpty
+        @($results | Where-Object { $_.Tag -in @('CPC_DORMANT','CPC_NEVER_SIGNED_IN') }) | Should -Not -BeNullOrEmpty
     }
 
     It 'NON-VACUITY CONTROL: without the never-signed-in evidence the recent Entra sign-in still suppresses' {
@@ -40312,7 +40319,7 @@ Describe 'BF-075 -- 150 does not read an Entra sign-in as a Cloud PC connection'
 
     It 'The card names the never-connected fact it now acts on, and books the Cloud PC cost' {
         $results = Invoke-Scenarios -Scenarios @($script:d1s150) -Context (New-D1CpcCtx $true) -TenantContext (New-D1CpcTenant)
-        $rec = @($results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' })[0]
+        $rec = @($results | Where-Object { $_.Tag -in @('CPC_DORMANT','CPC_NEVER_SIGNED_IN') })[0]
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'never been signed into since provisioning'
         $expectedCpc = [math]::Round((Get-SkuMonthlyPrice 'CPC_E_2C_8GB_128GB') * 12, 2)
@@ -44067,9 +44074,11 @@ Describe 'FU-07 -- a passive-sync Cloud PC seat is handed from 050 to 150, and 1
             # 050 early-returns on either one (050:21-22), so a fixture carrying them would
             # satisfy the "050 is silent" assertion below for a reason that has nothing to do
             # with the hand-off. That constraint is also why the receiving card is
-            # CPC_LOW_USAGE rather than CPC_DORMANT -- 150's dormant arm (150:234) keys on
-            # exactly the two states 050 refuses to assess, so no seat can reach the hand-off
-            # and that arm at once.
+            # 2026-08-28: this used to force the receiving card to CPC_LOW_USAGE, because 150's
+            # dormant arm keyed on exactly the two states 050 refuses to assess, so no seat could
+            # reach the hand-off and that arm at once. The tag now keys on the MACHINE's measured
+            # hours instead, so the hand-off lands on CPC_DORMANT; the constraint above still
+            # holds and is still why this seat's CONFIDENCE is Medium rather than High.
             $ctx.DaysSinceSignIn = 60
             return $ctx
         }
@@ -44097,7 +44106,11 @@ Describe 'FU-07 -- a passive-sync Cloud PC seat is handed from 050 to 150, and 1
         # Half two -- the half BF-133 never asserted: the receiver actually took it, WITH money.
         $cpc = @($results | Where-Object { $_.Tag -in @('CPC_DORMANT', 'CPC_NEVER_SIGNED_IN', 'CPC_LOW_USAGE') })
         $cpc.Count | Should -Be 1 -Because 'the seat has to be assessed by somebody -- a hand-off into silence is the failure mode this test exists for'
-        $cpc[0].Tag      | Should -Be 'CPC_LOW_USAGE' -Because 'this seat is neither dormant nor never-signed-in -- see the fixture note'
+        # 2026-08-28: the tag now keys on the MACHINE. This fixture supplies 0 measured hours,
+        # so the receiving card is dormant-class; the seat's user is NOT Entra-dormant, which is
+        # what the fixture note below is about and what still selects Medium confidence.
+        $cpc[0].Tag        | Should -Be 'CPC_DORMANT' -Because 'the machine measured zero connected hours -- a fact about the Cloud PC, not its owner'
+        $cpc[0].Confidence | Should -Be 'Medium' -Because 'the USER is not dormant, so there is one signal here, not two'
         $cpc[0].Savings  | Should -BeGreaterThan 0 -Because "150's deferral flag reads NO_ACTIVITY/BACKGROUND_SYNC presence, so a card from 050 would have zeroed this seat's only remaining figure"
         $cpc[0].Savings  | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'CPC_E_2C_8GB_128GB') * 12, 2)) -Because 'the figure is the Cloud PC annual cost, not the suite'
         # And no prerequisite noise: the fixture supplies all three, so the one card above is
@@ -44131,7 +44144,7 @@ Describe 'FU-07 -- a passive-sync Cloud PC seat is handed from 050 to 150, and 1
     It 'CONTROL: 150 alone reaches the same card, so the chain adds no suppression of its own' {
         $ctx = New-Fu07Ctx
         $results = @(Invoke-Scenarios -Scenarios @($script:fu07s150) -Context $ctx -TenantContext (New-Fu07Tenant))
-        @($results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' }).Count | Should -Be 1
+        @($results | Where-Object { $_.Tag -in @('CPC_DORMANT','CPC_NEVER_SIGNED_IN') }).Count | Should -Be 1
     }
 
     It 'FIXTURE CONTROL: the same shape minus the Cloud PC still takes 050s full-reclaim arm -- the Describe verifies its own fixture' {
@@ -57046,5 +57059,90 @@ Describe 'Cloud PC usage collection -- scenario-side consequences (2026-08-28)' 
             @($results | Where-Object { $_.Savings -gt 0 }) |
                 Should -BeNullOrEmpty -Because "an unmeasured collection must never book money (DaysSinceSignIn=$d)"
         }
+    }
+}
+
+# ============================================================
+# Cloud PC: a machine with ZERO measured hours is a DORMANT Cloud PC, whatever the human is doing
+# in Entra. Only reachable since PR #208 made connection hours arrive at all -- on the first real
+# run all 7 zero-hour machines were filed as "low usage" and the exec summary's "Dormant Cloud PC
+# (0 hours)" row read 0, contradicting the tool's own printed methodology.
+# ============================================================
+Describe 'Cloud PC dormant-vs-low-usage tagging keys on the MACHINE (2026-08-28)' {
+    BeforeAll {
+        $script:cpcTag = $script:allScenarios | Where-Object { $_.Tag -eq 'CLOUD_PC' }
+        function script:New-CpcTagCtx {
+            param([decimal]$Hours = 0, [switch]$UserDormant, [switch]$NeverSignedIn)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C_8GB_128GB')
+            [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
+            [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
+            $ctx.SignInDataLoaded  = $true
+            $ctx.CpcNeverSignedIn  = [bool]$NeverSignedIn
+            if ($UserDormant) { $ctx.IsDormant = $true;  $ctx.DaysSinceSignIn = 200; $ctx.LastSignIn = '2026-01-01' }
+            else              { $ctx.IsDormant = $false; $ctx.DaysSinceSignIn = 1;   $ctx.LastSignIn = '2026-08-27' }
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            return $ctx
+        }
+        function script:Invoke-CpcTag {
+            param($Ctx, [decimal]$Hours = 0)
+            $t = New-TestTenantContext
+            $t.CloudPcUsageLoaded = $true
+            $t.LkpCloudPcUsageHours = @{ ($Ctx.UPN) = $Hours }
+            # 30 >= 14 so the recent-connection proxy does not suppress the money block
+            $t.LkpCloudPcDaysSinceSignIn = @{ ($Ctx.UPN) = 30 }
+            return @(Invoke-Scenarios -Scenarios @($script:cpcTag) -Context $Ctx -TenantContext $t)
+        }
+    }
+
+    It 'zero hours + an Entra-ACTIVE user is CPC_DORMANT, not CPC_LOW_USAGE' {
+        # THE DEFECT. 150 split on the USER's Entra dormancy, so a machine measured at 0 hours held
+        # by anyone who signs in was filed "low usage" -- the label for the 1-9.9 band.
+        $r = Invoke-CpcTag (New-CpcTagCtx) 0
+        $cpc = @($r | Where-Object { $_.Tag -like 'CPC_*' })
+        $cpc.Count | Should -Be 1
+        $cpc[0].Tag      | Should -Be 'CPC_DORMANT'
+        $cpc[0].Category | Should -Be 'Dormant Cloud PC'
+    }
+
+    It 'zero hours + never connected + an Entra-ACTIVE user is CPC_NEVER_SIGNED_IN' {
+        # The strongest evidence the tool can hold -- Graph confirming the machine was never
+        # switched on -- must not be filed under the weakest label.
+        $r = Invoke-CpcTag (New-CpcTagCtx -NeverSignedIn) 0
+        $cpc = @($r | Where-Object { $_.Tag -like 'CPC_*' })
+        $cpc[0].Tag      | Should -Be 'CPC_NEVER_SIGNED_IN'
+        $cpc[0].Category | Should -Be 'Dormant Cloud PC'
+    }
+
+    It 'zero hours + an Entra-dormant user stays CPC_DORMANT at High confidence (unchanged)' {
+        $r = Invoke-CpcTag (New-CpcTagCtx -UserDormant) 0
+        $cpc = @($r | Where-Object { $_.Tag -like 'CPC_*' })
+        $cpc[0].Tag        | Should -Be 'CPC_DORMANT'
+        $cpc[0].Confidence | Should -Be 'High' -Because 'user dormancy CORROBORATES the machine evidence -- two signals, not one'
+    }
+
+    It 'the Entra-active arm keeps Medium confidence -- one signal, not two' {
+        # Confidence is EVIDENCE STRENGTH in this repo. Re-tagging must not silently promote
+        # a single-signal finding to the confidence of a corroborated one.
+        $r = Invoke-CpcTag (New-CpcTagCtx) 0
+        @($r | Where-Object { $_.Tag -like 'CPC_*' })[0].Confidence | Should -Be 'Medium'
+    }
+
+    It 'KILLING MUTANT: 1-9.9 real hours is still CPC_LOW_USAGE -- the label keeps its meaning' {
+        # If the fix simply renamed every card to dormant, this would fail. CPC_LOW_USAGE must
+        # still exist and must still mean what it says.
+        $r = Invoke-CpcTag (New-CpcTagCtx) 5.5
+        $cpc = @($r | Where-Object { $_.Tag -like 'CPC_*' })
+        $cpc.Count | Should -Be 1
+        $cpc[0].Tag | Should -Be 'CPC_LOW_USAGE'
+        $cpc[0].Category | Should -Not -Be 'Dormant Cloud PC'
+    }
+
+    It 'MONEY PIN: re-tagging moves no euro on any arm' {
+        $active  = @(Invoke-CpcTag (New-CpcTagCtx) 0             | Where-Object { $_.Tag -like 'CPC_*' })[0]
+        $dormant = @(Invoke-CpcTag (New-CpcTagCtx -UserDormant) 0 | Where-Object { $_.Tag -like 'CPC_*' })[0]
+        $active.Savings | Should -Be $dormant.Savings -Because 'both are a zero-usage machine; the tag changed, not the finding'
+        $active.Savings | Should -BeGreaterThan 0
+        $active.Tier    | Should -Be $dormant.Tier
     }
 }

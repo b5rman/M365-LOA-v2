@@ -253,23 +253,34 @@
                     # date-range parameter anywhere in the collection call (SkuInventory.psm1
                     # sends only select/top/skip), so the window is fixed by the API, not by
                     # -ReportPeriod. Mirrors RC1 ord 54's already-shipped phrasing (:151/:156).
+                    # BF-142: a dormant / never-connected Cloud PC is a DIFFERENT finding
+                    # from the low-usage right-size this scenario defaults to, so it gets its
+                    # own Category (030's ONBOARDING_WATCH precedent). KEEP IN LOCKSTEP with
+                    # M365-Heatmap.ps1's '^dormant.cloud.pc$' tile CatKey.
+                    #
+                    # 2026-08-28: the tag is decided by the MACHINE, not by the human. This
+                    # block is reached only on a MEASURED zero -- Graph returned a row for this
+                    # Cloud PC and it recorded no connected time -- and that is a fact about the
+                    # machine whatever its owner does in Entra. The gate used to be the user's
+                    # own dormancy, which made CPC_DORMANT / CPC_NEVER_SIGNED_IN structurally
+                    # UNREACHABLE for anyone who signs in: on the first run that ever produced
+                    # real hours, all 7 zero-hour machines were filed CPC_LOW_USAGE -- the label
+                    # for the 1-9.9 band -- the exec summary's "Dormant Cloud PC (0 hours)" row
+                    # read 0, and two machines whose own card says "never been signed into since
+                    # provisioning" were described as low usage. The file's own BF-142 note above
+                    # already stated the intent; only the discriminator was wrong, and it could
+                    # not be observed until PR #208 made hours arrive.
+                    $rec.Tag = if ($ctx.CpcNeverSignedIn) { 'CPC_NEVER_SIGNED_IN' } else { 'CPC_DORMANT' }
+                    $rec.Category = 'Dormant Cloud PC'
+                    # The user's OWN dormancy still selects the wording and the confidence --
+                    # it is real corroborating evidence, just not what the tag turns on. Two
+                    # independent signals (machine idle AND human absent) genuinely are stronger
+                    # than one, and Confidence means evidence strength in this repo.
                     if ($ctx.IsDormant -or ($ctx.SignInDataLoaded -and $ctx.LastSignIn -eq '')) {
-                        # BF-142: a dormant / never-connected Cloud PC is a DIFFERENT finding
-                        # from the low-usage right-size this scenario defaults to, so it gets
-                        # its own Category (030's ONBOARDING_WATCH precedent). Leaving the
-                        # default 'Cloud PC Review' let the heatmap's "Under 10 connected
-                        # hours recorded" tile primary-match -- and book the full reclaim of --
-                        # rows that recorded ZERO hours, while the Dormant Cloud PC tile
-                        # listed the same users with no money. KEEP IN LOCKSTEP with the
-                        # sibling no-usage-row arm below and with M365-Heatmap.ps1's
-                        # '^dormant.cloud.pc$' tile CatKey.
-                        $rec.Tag = if ($ctx.CpcNeverSignedIn) { 'CPC_NEVER_SIGNED_IN' } else { 'CPC_DORMANT' }
-                        $rec.Category = 'Dormant Cloud PC'
                         # BF-153: an unpriced Cloud PC cannot carry a High-confidence reclaim.
                         $rec.Confidence = if ($cpcFullyPriced) { 'High' } else { 'Review' }
                         $rec.Text = "$cpcFriendly $cpcPriceTag has 0 connected hours in the Cloud PC connection report's recent window and no recent sign-in activity.$cpcNeverNote$cpcActivityStr The Cloud PC license may be a candidate for removal or reassignment.$cpcCostTail"
                     } else {
-                        $rec.Tag = 'CPC_LOW_USAGE'
                         # BF-153: Review when the held Cloud PC has no price row (see $cpcPriced above).
                         $rec.Confidence = if ($cpcFullyPriced) { 'Medium' } else { 'Review' }
                         # BF-075: $cpcNeverNote is rendered here as well as on the dormant arm
