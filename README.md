@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,746 tests
+tests/                                   # 29 Pester test files, 5,755 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -453,16 +453,17 @@ Current: **v0.9.177** -- latest change below; the full history (182 entries) is 
   whether anyone is still dealing with it -- which is the question that decides whether the
   address should be converted to a free shared mailbox or retired outright. Every one of
   these cards now states the most recent date on which anyone sent or read mail in the
-  mailbox, and how long ago that was: recently, and the address is in live use, so
-  conversion preserves it; long ago, and it may no longer be read by anyone. Where no such
-  date exists the card says so and names why, rather than leaving a blank -- either the
-  usage reports carry no activity row for the account, or they record no send or read for
-  it, which is not the same as no mail arriving, because simply receiving a message does not
-  update that date. The date is stated as a fact; the card's own options remain the only
-  action it recommends. Nothing about the savings, the tier or the confidence of any card
-  changes.
-- **Test coverage**: gated on 5,746 passing Pester tests (61 added: the five states of
-  the new sentence, the thresholds that separate them, the seven cards that carry it, and a
-  guard that the fact never argues against the option the same card offers).
+  mailbox, and how long ago that was: recently, and the mailbox is in live use; long ago,
+  and it may no longer be read by anyone. Where no such date is available the card says so
+  and names which of three reasons applies -- the usage reports carry no activity row for
+  the account, they carry a date this run could not read, or they record no send or read at
+  all, which is not the same as no mail arriving, because simply receiving a message does
+  not update that date. The date is stated as a fact and nothing more: the card's own
+  options remain the only action it recommends, and a path that would free nothing now says
+  so instead of quoting a saving of zero. Nothing about the savings, the tier or the
+  confidence of any card changes.
+- **Test coverage**: gated on 5,755 passing Pester tests (70 added: the six states of
+  the new sentence, the thresholds that separate them, the seven cards that carry it, and
+  guards that the fact never argues for or against the options the same card offers).
 
 See [LICENSE](LICENSE) for details.

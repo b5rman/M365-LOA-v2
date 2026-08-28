@@ -58099,8 +58099,8 @@ Describe 'Task L -- distribution-shape cards state mail-flow recency' {
             # its singularization are pinned deterministically against an injected clock in
             # tests/Helpers.Tests.ps1's Task L Describe.
             # State 3 -- LIVE.
-            $live.Text | Should -Match "The most recent send or read recorded on this mailbox is $([regex]::Escape($script:tlLiveDate)), \d+ days ago, so the address is in live use"
-            $live.Text | Should -Match 'conversion preserves that, while retiring it would break the senders feeding it\.'
+            $live.Text | Should -Match "The most recent send or read recorded on this mailbox is $([regex]::Escape($script:tlLiveDate)), \d+ days ago, so the mailbox is in live use\."
+            $live.Text | Should -Not -Match 'conversion preserves' -Because 'CodeRabbit PR #219: the LIVE arm states the fact and stops, like every other dated state'
 
             # State 4 -- PLAIN. Between the bars the card states the date and CHARACTERIZES
             # NOTHING; asserting both absences is what makes this band a real third reading
@@ -58233,6 +58233,49 @@ Describe 'Task L -- distribution-shape cards state mail-flow recency' {
             $r.Text | Should -Not -Match 'retired rather than converted' -Because "arm $arm must not argue against the action it then recommends"
             $r.Text | Should -Not -Match 'can be retired'
             $r.Text | Should -Not -Match 'mail arriving'
+        }
+
+        It 'ARM <_>: the LIVE state states the fact without taking the OTHER side either' -ForEach $script:tlArms {
+            # The mirror of the UNREAD guard. A preference that AGREES with the card's offer is
+            # still a preference, and on the blocked and MDO arms it fronts an Option 1 /
+            # Option 2 structure that deliberately presents both paths (CodeRabbit PR #219).
+            $arm = $_
+            $r = Get-TlRec -Arm $arm -State 'live'
+            $r | Should -Not -BeNullOrEmpty -Because "non-vacuity: arm $arm must produce a card"
+            $r.Text | Should -Match 'so the mailbox is in live use\.' -Because "arm $arm must still carry the recency FACT"
+            $r.Text | Should -Match ([regex]::Escape($script:tlArmMark[$arm])) -Because "arm $arm must still carry its own action guidance"
+            $r.Text | Should -Not -Match 'conversion preserves'
+            $r.Text | Should -Not -Match 'retiring it would break'
+            $r.Text | Should -Not -Match 'senders feeding it'
+        }
+
+        It 'A zeroed MDO netting states its cause instead of speaking in the booking voice' {
+            # CodeRabbit PR #219, and REACHABLE on the real price list rather than defensive:
+            # Exchange Online Kiosk is 1.73/mo and ATP_ENTERPRISE is 1.73/mo, so a Kiosk-only
+            # distribution mailbox in MDO scope nets EXACTLY 0 -- the card booked 0 and still
+            # said "potential net savings EUR 0,00/yr" at High confidence. The house rule (the
+            # PR #199/#200 zero-fork contract) is that a card booking no saving never uses the
+            # booking voice. Both twins are pinned, and the non-zero path is pinned unchanged.
+            $kioskAnnual = [math]::Round([decimal](Get-SkuMonthlyPrice 'EXCHANGEDESKLESS') * 12, 2)
+            $kioskAnnual | Should -Be ([math]::Round([decimal](Get-SkuMonthlyPrice 'ATP_ENTERPRISE') * 12, 2)) `
+                -Because 'non-vacuity: this fixture only proves the zero-net arm while the two catalogue prices match'
+            foreach ($pair in @(@('030', $script:tlS030, $false), @('040', $script:tlS040, $true))) {
+                $c = New-TlCtx -State 'live' -Mdo -Dormant:$pair[2]
+                $c.SkuList = @('EXCHANGEDESKLESS')
+                $c.AnnualCost = $kioskAnnual
+                $r = @(Invoke-Scenarios -Scenarios @($pair[1]) -Context $c -TenantContext $script:tlTenant) |
+                     Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' } | Select-Object -First 1
+                $r | Should -Not -BeNullOrEmpty -Because "$($pair[0]) must still produce the MDO card"
+                $r.Savings | Should -Be 0 -Because "$($pair[0]) books nothing once the add-on costs as much as the licence"
+                $r.Text | Should -Match 'Two paths worth considering' -Because "$($pair[0]) must land on the MDO two-path arm"
+                $r.Text | Should -Not -Match 'potential net savings' -Because "$($pair[0]) must not speak in the booking voice while booking 0"
+                $r.Text | Should -Match 'the add-on costs at least as much as the license, so this path frees nothing'
+            }
+            # The non-zero path is untouched: a normally-priced stack still books and still says so.
+            $ok = Get-TlRec -Arm '030mdo' -State 'live'
+            $ok.Savings | Should -Be 94.20
+            $ok.Text | Should -Match 'potential net savings'
+            $ok.Text | Should -Not -Match 'frees nothing'
         }
 
         It 'The three conversion-OFFERING arms keep the offer, the badge and the booked figure in the UNREAD state' {

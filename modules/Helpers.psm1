@@ -4394,20 +4394,27 @@ function Get-MailboxFlowRecencyNote {
         Every sentence below therefore names the signal
         as a "send or read", never as arrival.
 
-        FIVE STATES, in evaluation order. The two unmeasured ones are deliberately distinct
+        SIX STATES, in evaluation order. The three unmeasured ones are deliberately distinct
         because they are different determinations, and the maximize-usable-signals directive
         is to state the determination rather than hedge a fact already in hand:
-          1. NO ROW   -- ActiveUserDetail has no row for this user (UserContext.psm1:284
-                         stamps 'ActiveUserDetail' into MissingDataSources on exactly that
-                         condition). Genuinely unmeasured; name the cause.
-          2. NO DATE  -- row present, the Exchange date blank or unparseable. A MEASURED
-                         absence, not a gap -- but it must never read as "no mail arrived",
-                         so the passive-receipt mechanism is stated. Draws NO conclusion,
-                         matching the FU-R2 precedent for this identical state.
-          3. LIVE     -- within $RecentDays: someone is still working the mailbox.
-          4. PLAIN    -- between the two bars: the date, with no characterization.
-          5. UNREAD   -- at or beyond the stale bar: it may no longer be read by anyone.
-                         STATES THE FACT AND STOPS -- see NO PREFERENCE below.
+          1. NO ROW     -- ActiveUserDetail has no row for this user (UserContext.psm1:284
+                           stamps 'ActiveUserDetail' into MissingDataSources on exactly that
+                           condition). Genuinely unmeasured; name the cause.
+          2. UNREADABLE -- row present, a value WAS reported, and it would not parse. Also
+                           unmeasured, and NOT the same determination as state 3: the report
+                           carried a date and this run could not read it, so claiming the
+                           reports "record no send or read" would assert a measured absence
+                           about data that was never measured (the RC2 class). Get-CopilotActiveApps
+                           in this same file holds the identical line -- an unreadable date
+                           leaves DaysAgo $null rather than collapsing into a real value.
+          3. NO DATE    -- row present, the Exchange date genuinely blank. A MEASURED absence,
+                           not a gap -- but it must never read as "no mail arrived", so the
+                           passive-receipt mechanism is stated. Draws NO conclusion, matching
+                           the FU-R2 precedent for this identical state.
+          4. LIVE       -- within $RecentDays: the mailbox is in live use.
+          5. PLAIN      -- between the two bars: the date, with no characterization.
+          6. UNREAD     -- at or beyond the stale bar: it may no longer be read by anyone.
+        States 4-6 all STATE THE FACT AND STOP -- see NO PREFERENCE below.
 
         THRESHOLDS. $RecentDays = 7 is a real constant with three independent justifications:
         it is the owner's own framing ("the past week"); D7 is the shortest period Microsoft
@@ -4439,6 +4446,12 @@ function Get-MailboxFlowRecencyNote {
         the card's existing options remain the sole action guidance. Do NOT reintroduce a
         recommendation clause in any state, and do not make the arms' conversion sentences
         conditional instead -- that is long-pinned arm text and money-line structure.
+        The LIVE arm broke the same rule in the other direction and was trimmed for it
+        (CodeRabbit, PR #219): it closed "conversion preserves that, while retiring it would
+        break the senders feeding it", which AGREES with the offer instead of contradicting
+        it -- but a preference is a preference, and on the blocked and MDO arms it fronted an
+        Option 1 / Option 2 structure that deliberately presents both paths. Every dated
+        state now ends at the fact.
 
         SPLICE CONTRACT -- the Format-PolicyNameBulletSentences form, NOT the repo's usual
         leading-space note idiom. Callers write:  "<headline>. ${note}<next sentence>"
@@ -4502,14 +4515,28 @@ function Get-MailboxFlowRecencyNote {
     $prop = $auRow.PSObject.Properties['Exchange Last Activity Date']
     if ($prop) { $rawDate = [string]$prop.Value }
 
-    # State 2 -- row present, no usable date. A MEASURED absence: state the fact and the
-    # mechanism, and draw no conclusion (the FU-R2 precedent for this exact state). The
-    # passive-receipt clause is load-bearing: without it a blank date reads as "no mail
-    # arrived", contradicting the receive counter in the card's own headline.
+    # States 2 and 3 are SEPARATE determinations and must never be collapsed (CodeRabbit,
+    # PR #219). A blank cell is a measured absence; a value this run could not read is an
+    # unmeasured one, and saying the reports "record no send or read" about it asserts a
+    # measurement that never happened -- the RC2 class. Get-CopilotActiveApps (this file)
+    # holds the same line for the same reason: an unreadable date leaves DaysAgo $null.
     $dt = [datetime]::MinValue
-    $parsed = (-not [string]::IsNullOrWhiteSpace($rawDate)) -and
+    $hasRawDate = -not [string]::IsNullOrWhiteSpace($rawDate)
+    $parsed = $hasRawDate -and
               [datetime]::TryParse($rawDate, [System.Globalization.CultureInfo]::InvariantCulture,
                                    [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$dt)
+
+    # State 2 -- UNREADABLE. Name the parse failure; never a measured-absence claim, and never
+    # the raw value itself (it is report data of unknown shape and would land unescaped in two
+    # HTML dashboards).
+    if ($hasRawDate -and -not $parsed) {
+        return "The usage reports carry a last send or read date for this mailbox that could not be read, so how recently anyone worked it could not be determined. "
+    }
+
+    # State 3 -- NO DATE. A MEASURED absence: state the fact and the mechanism, and draw no
+    # conclusion (the FU-R2 precedent for this exact state). The passive-receipt clause is
+    # load-bearing: without it a blank date reads as "no mail arrived", contradicting the
+    # receive counter in the card's own headline.
     if (-not $parsed) {
         return "The usage reports record no send or read for this mailbox, and passive receipt does not set that date -- how recently anyone worked the mailbox cannot be determined. "
     }
@@ -4525,14 +4552,19 @@ function Get-MailboxFlowRecencyNote {
     $dateStr = $dt.ToString('yyyy-MM-dd')
     $lead = "The most recent send or read recorded on this mailbox is $dateStr, $(Get-LoaCountPhrase -Count $days -Singular 'day') ago"
 
-    # State 3 -- LIVE.
+    # State 4 -- LIVE. Fact only, exactly like state 6: the closing clause used to read
+    # "conversion preserves that, while retiring it would break the senders feeding it",
+    # which is a directional preference and so violated this function's own NO PREFERENCE
+    # contract -- the same defect as the UNREAD arm, pointing the other way (CodeRabbit,
+    # PR #219). "in live use" survives because it is a pure consequence of a send or read
+    # inside the window, with no recommendation attached.
     if ($days -le $RecentDays) {
-        return "$lead, so the address is in live use -- conversion preserves that, while retiring it would break the senders feeding it. "
+        return "$lead, so the mailbox is in live use. "
     }
 
     $staleDays = if ($Tenant -and $Tenant.ContainsKey('InactiveSignInDays')) { [int]$Tenant.InactiveSignInDays } else { 30 }
 
-    # State 5 -- UNREAD. Two constraints, both learned from review. (a) Deliberately about
+    # State 6 -- UNREAD. Two constraints, both learned from review. (a) Deliberately about
     # READING, not arrival: the card's own receive counter is non-zero by construction, so an
     # "inbound flow is winding down" claim would contradict the sentence it sits beside -- and
     # the arrival vocabulary is disclaimed above, so no state may say "mail arriving".
@@ -4541,7 +4573,7 @@ function Get-MailboxFlowRecencyNote {
         return "$lead, so it may no longer be read by anyone. "
     }
 
-    # State 4 -- PLAIN. Between the bars, the date carries no characterization.
+    # State 5 -- PLAIN. Between the bars, the date carries no characterization.
     return "$lead. "
 }
 

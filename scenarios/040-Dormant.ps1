@@ -748,7 +748,25 @@
                 # and truncate the decimal result.
                 $rawNet = [math]::Round($ctx.AnnualCost - $mdoP1Annual, 2)
                 $netSavings = if ($rawNet -lt [decimal]0) { [decimal]0 } else { $rawNet }
-                $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d -- currently in MDO policy scope. ${mailFlowRecency040}Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) so the MDO policy remains enforceable -- potential net savings $([char]0x20AC)$($netSavings.ToString('N2'))/yr. Path B: excluding this mailbox from MDO policy scope and removing the license -- potential savings $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr.$odConversionNote"
+                # v0.9.177 (CodeRabbit, PR #219): a card that books no saving must never
+                # speak in the booking voice -- state the cause instead (the PR #199/#200
+                # zero-fork contract, and the 080 precedent of deciding the money label
+                # AFTER every zeroing path). Both legs are REACHABLE on the real price
+                # list, not defensive: Exchange Online Kiosk is 1.73/mo and ATP_ENTERPRISE
+                # is 1.73/mo, so a Kiosk-only distribution mailbox in MDO scope nets
+                # exactly 0 (reproduced), and an all-unpriced stack books 0 on both legs.
+                # KEEP BYTE-TWINNED with the sibling file.
+                $pathANet = if ($netSavings -gt 0) {
+                    "potential net savings $([char]0x20AC)$($netSavings.ToString('N2'))/yr"
+                } else {
+                    "the add-on costs at least as much as the license, so this path frees nothing"
+                }
+                $pathBNet = if ($ctx.AnnualCost -gt 0) {
+                    "potential savings $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+                } else {
+                    "current pricing data does not show an annual cost to quote"
+                }
+                $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d -- currently in MDO policy scope. ${mailFlowRecency040}Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) so the MDO policy remains enforceable -- $pathANet. Path B: excluding this mailbox from MDO policy scope and removing the license -- $pathBNet.$odConversionNote"
                 $rec2.Savings    = $netSavings
                 $rec2.Confidence = 'High'
                 # Tier 2, NOT 1 (2026-07-16 fix): this branch books a NETTED figure -- at

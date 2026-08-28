@@ -625,10 +625,28 @@
                     # literal would bind Math.Max(Int32,Int32) and truncate the decimal.
                     $rawNet = [math]::Round($ctx.AnnualCost - $mdoP1Annual, 2)
                     $netSavings = if ($rawNet -lt [decimal]0) { [decimal]0 } else { $rawNet }
+                    # v0.9.177 (CodeRabbit, PR #219): a card that books no saving must never
+                    # speak in the booking voice -- state the cause instead (the PR #199/#200
+                    # zero-fork contract, and the 080 precedent of deciding the money label
+                    # AFTER every zeroing path). Both legs are REACHABLE on the real price
+                    # list, not defensive: Exchange Online Kiosk is 1.73/mo and ATP_ENTERPRISE
+                    # is 1.73/mo, so a Kiosk-only distribution mailbox in MDO scope nets
+                    # exactly 0 (reproduced), and an all-unpriced stack books 0 on both legs.
+                    # KEEP BYTE-TWINNED with the sibling file.
+                    $pathANet = if ($netSavings -gt 0) {
+                        "potential net savings $([char]0x20AC)$($netSavings.ToString('N2'))/yr"
+                    } else {
+                        "the add-on costs at least as much as the license, so this path frees nothing"
+                    }
+                    $pathBNet = if ($ctx.AnnualCost -gt 0) {
+                        "potential savings $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+                    } else {
+                        "current pricing data does not show an annual cost to quote"
+                    }
                     # BF-110 (cubic r1): the conversion offers carry the Teams-client caveat --
                     # the shape they rest on asserts no other workload use, and acting on them
                     # removes the licence and any Teams client with it.
-                    $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record -- currently in MDO policy scope. ${mailFlowRecency030}Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) so the MDO policy remains enforceable -- potential net savings $([char]0x20AC)$($netSavings.ToString('N2'))/yr. Path B: excluding this mailbox from MDO policy scope and removing the license -- potential savings $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr.$teamsClientCaveat030$odConversionNote030"
+                    $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record -- currently in MDO policy scope. ${mailFlowRecency030}Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) so the MDO policy remains enforceable -- $pathANet. Path B: excluding this mailbox from MDO policy scope and removing the license -- $pathBNet.$teamsClientCaveat030$odConversionNote030"
                     $rec.Savings    = $netSavings
                     $rec.Confidence = 'High'
                     # Tier 2: NETTED figure -- at Tier 1, OutputWriter's D5 rule would fall

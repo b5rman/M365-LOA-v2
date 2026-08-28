@@ -7043,9 +7043,32 @@ Describe 'Task L -- Get-MailboxFlowRecencyNote (mail-flow recency on conversion 
                 Should -Match 'record no send or read'
         }
 
-        It 'State 3 (LIVE) dates the activity and points at conversion, not retirement' {
+        It 'State 4 (LIVE) dates the activity and STOPS -- no preference, like every dated state' {
             $n = Get-MfrNote -Ago 2
-            $n | Should -BeExactly "The most recent send or read recorded on this mailbox is $(Get-MfrDate 2), 2 days ago, so the address is in live use -- conversion preserves that, while retiring it would break the senders feeding it. "
+            $n | Should -BeExactly "The most recent send or read recorded on this mailbox is $(Get-MfrDate 2), 2 days ago, so the mailbox is in live use. "
+            # CodeRabbit PR #219: this arm used to close "conversion preserves that, while
+            # retiring it would break the senders feeding it" -- a directional preference, and
+            # so the same NO PREFERENCE violation as the UNREAD arm, pointing the other way.
+            # It fronted an Option 1 / Option 2 structure that deliberately presents both
+            # paths. Pinned ABSENT in both directions so neither can come back.
+            $n | Should -Not -Match 'conversion preserves'
+            $n | Should -Not -Match 'retiring it would break'
+            $n | Should -Not -Match 'senders feeding it'
+        }
+
+        It 'State 2 (UNREADABLE) names the parse failure and never claims a measured absence' {
+            # CodeRabbit PR #219 / the RC2 class: a value WAS reported and this run could not
+            # read it. Saying the reports "record no send or read" would assert a measurement
+            # that never happened. Get-CopilotActiveApps in the same module holds the same
+            # line -- an unreadable date leaves DaysAgo $null rather than becoming a value.
+            foreach ($garbage in @('not-a-date', '??', '0000-00-00', 'N/A')) {
+                $n = Get-MailboxFlowRecencyNote -Ctx (New-MfrCtx -Date $garbage) -Tenant $script:mfrTenant -Now $script:mfrNow
+                $n | Should -BeExactly "The usage reports carry a last send or read date for this mailbox that could not be read, so how recently anyone worked it could not be determined. " `
+                    -Because "'$garbage' is an unreadable value, not an absent one"
+                $n | Should -Not -Match 'record no send or read' -Because "'$garbage' must not read as a MEASURED absence"
+                $n | Should -Not -Match ([regex]::Escape($garbage)) -Because 'the raw report value must not reach two HTML dashboards unescaped'
+                $n | Should -Not -Match '\d{4}-\d{2}-\d{2}'
+            }
         }
 
         It 'State 4 (between the bars) states the date with NO characterization' {
@@ -7084,7 +7107,7 @@ Describe 'Task L -- Get-MailboxFlowRecencyNote (mail-flow recency on conversion 
 
         It 'MUTANT GUARD: flipping the LIVE comparison would move day 7 out of the live band' {
             # -le vs -lt is the boundary this pins; a strict -lt renders day 7 as PLAIN.
-            (Get-MfrNote -Ago 7) | Should -BeExactly "The most recent send or read recorded on this mailbox is $(Get-MfrDate 7), 7 days ago, so the address is in live use -- conversion preserves that, while retiring it would break the senders feeding it. "
+            (Get-MfrNote -Ago 7) | Should -BeExactly "The most recent send or read recorded on this mailbox is $(Get-MfrDate 7), 7 days ago, so the mailbox is in live use. "
             (Get-MfrNote -Ago 6) | Should -Match 'in live use'
         }
 
@@ -7118,9 +7141,10 @@ Describe 'Task L -- Get-MailboxFlowRecencyNote (mail-flow recency on conversion 
             $states = @(
                 (Get-MailboxFlowRecencyNote -Ctx (New-MfrCtx -NoRow)  -Tenant $script:mfrTenant -Now $script:mfrNow)
                 (Get-MailboxFlowRecencyNote -Ctx (New-MfrCtx -Date '') -Tenant $script:mfrTenant -Now $script:mfrNow)
+                (Get-MailboxFlowRecencyNote -Ctx (New-MfrCtx -Date 'not-a-date') -Tenant $script:mfrTenant -Now $script:mfrNow)
                 (Get-MfrNote -Ago 2), (Get-MfrNote -Ago 14), (Get-MfrNote -Ago 149)
             )
-            $states.Count | Should -Be 5 -Because 'non-vacuity: all five states must be exercised'
+            $states.Count | Should -Be 6 -Because 'non-vacuity: all six states must be exercised'
             foreach ($s in $states) {
                 $s | Should -Match '^[A-Z]' -Because "a lowercase start GLUES onto the previous bullet (PR #107): '$s'"
                 $s | Should -Match '\. $' -Because "the SPLICE CONTRACT is one sentence, terminal period, single trailing space: '$s'"
@@ -7146,6 +7170,7 @@ Describe 'Task L -- Get-MailboxFlowRecencyNote (mail-flow recency on conversion 
         It 'No state ever claims a within-window receive DISTRIBUTION (the owner''s literal question is not computable)' {
             foreach ($s in @((Get-MfrNote -Ago 2), (Get-MfrNote -Ago 14), (Get-MfrNote -Ago 149),
                              (Get-MailboxFlowRecencyNote -Ctx (New-MfrCtx -NoRow) -Now $script:mfrNow),
+                             (Get-MailboxFlowRecencyNote -Ctx (New-MfrCtx -Date 'not-a-date') -Now $script:mfrNow),
                              (Get-MailboxFlowRecencyNote -Ctx (New-MfrCtx -Date '') -Now $script:mfrNow))) {
                 $s | Should -Not -Match '%'            -Because 'a percentage of receives is not derivable from aggregate period counts'
                 $s | Should -Not -Match 'half'
