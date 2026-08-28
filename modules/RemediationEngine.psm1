@@ -198,6 +198,23 @@ function Build-RemediationPlan {
         }
     }
 
+    # Is per-tag savings attribution MEASURED for this run? The 'Savings Breakdown' column (col 98,
+    # PR #114) is what lets the single-claimant pick route an earner to the tag that actually booked
+    # their money; without it the pick falls back to first-mapped-non-hygiene, which can credit the
+    # wrong tag. That was harmless while it only decided which package a figure appeared under --
+    # but the emit-time member filter turns it into a DELETION, and deleting a person on an
+    # inference we know is unreliable is the unmeasured-read-as-measured class this repo treats as
+    # a defect. Reproduced on a legacy shape: an earner mis-routed to tag T makes T look productive,
+    # and a genuine zero-savings review member under T is then dropped. So the filter stands down
+    # for the whole run when the column is absent -- everyone is listed, exactly as before this
+    # change. Keyed on the COLUMN, never its value: a present-but-empty cell is a measured zero
+    # (the BF-152 three-state rule), not missing data. Run-level like $exoVerified above, because
+    # OutputWriter emits the column unconditionally, so within one export it is all-or-nothing.
+    $attributionMeasured = $true
+    foreach ($r in $UserRows) {
+        if (-not $r.PSObject.Properties['Savings Breakdown']) { $attributionMeasured = $false; break }
+    }
+
     # Accumulators keyed by "<Phase>|<Action>" so same-Action tags merge
     $pkgAcc  = @{}   # key -> @{ Def; Phase; Tags(HashSet); Users(List) ; SavingsEUR }
     $compAcc = @{}   # same shape, ComplianceCostEUR instead of SavingsEUR
@@ -328,11 +345,22 @@ function Build-RemediationPlan {
                     Tags = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
                     Users = [System.Collections.Generic.List[object]]::new()
                     SavingsEUR = [decimal]0
+                    # The package key is "<phase>|<Action>", so two DIFFERENT tags sharing one
+                    # Action string merge into this one accumulator (4 such pairs exist today).
+                    # UserTags is index-aligned with Users by construction -- both are appended
+                    # in the same block below -- and TagSavings carries each tag's own subtotal,
+                    # so the emit-time filter can ask "did THIS member's tag earn anything?"
+                    # rather than "did the merged package earn anything?".
+                    UserTags = [System.Collections.Generic.List[string]]::new()
+                    TagSavings = @{}
                 }
             }
             [void]$pkgAcc[$key].Tags.Add($savTag)
             $pkgAcc[$key].Users.Add($userObj)
+            $pkgAcc[$key].UserTags.Add("$savTag")
             $pkgAcc[$key].SavingsEUR += $savings
+            if (-not $pkgAcc[$key].TagSavings.ContainsKey("$savTag")) { $pkgAcc[$key].TagSavings["$savTag"] = [decimal]0 }
+            $pkgAcc[$key].TagSavings["$savTag"] += $savings
         } elseif ($savings -gt 0) {
             # No mapped savings action -- strand in the loud Unplanned appendix, but label
             # it under a meaningful tag. Skip compliance-lane tags (they never earn savings
@@ -429,8 +457,74 @@ function Build-RemediationPlan {
     $newPackage = {
         param($acc, [bool]$isCompliance)
         $def = $acc.Def
+        # 2026-08-28 -- A PACKAGE THAT BOOKS MONEY LISTS ONLY THE USERS IT BOOKS IT FOR.
+        # A row can be conditionally zeroed by a hedge (the Cloud PC provisioning-age floor, the
+        # onboarding-window hedge, a hold-bound shared mailbox that must NOT be unlicensed) and
+        # still carry the savings-lane tag that routes it here -- so it appeared in an action
+        # list telling the consultant to reclaim or unlicense it, with EUR 0 beside its name.
+        #
+        # The discriminator is the member's OWN ROUTING TAG's total, not the user's own figure,
+        # not the Hygiene flag, and NOT the package total. Measured on the reference run: 163 of
+        # 255 memberships book EUR 0, and most legitimately -- 'Downgrade Business Premium to
+        # Standard' (94 users) and 'Right-size resource-account licensing' (29) are whole reviews
+        # that book nothing for ANYONE, and both are Hygiene:false, so suppressing per-user or on
+        # Hygiene would delete them outright. A tag that earns nothing all run IS the review; a
+        # zero member under a tag that DID earn is the odd one out -- the hedged row that must
+        # not be actioned.
+        #
+        # Keyed per TAG rather than per package because the package key is "<phase>|<Action>" and
+        # four Actions are shared by two tags each -- two of those pairs mix a Hygiene review tag
+        # with a money-earning sibling ('Downgrade Business Standard to Basic' merges BIZ_DOWNGRADE
+        # with BIZ_BASIC_REVIEW; 'Consolidate stacked add-ons to suite' merges FRANKENSTEIN with
+        # FRANKENSTEIN_FRONTLINE). On a package total the review members are purged the moment any
+        # sibling books money, landing in no package and not in Unplanned either -- silently
+        # deleting exactly the population this filter exists to protect. Verified: 3 of 5 synthetic
+        # members vanished under the package-total form. Per-tag can only ever remove a SUBSET of
+        # what per-package removed, so it is strictly the safer of the two.
+        #
+        # Money is untouched: SavingsEUR below is the pre-filter accumulator total and is never
+        # recomputed from the kept members, so no package total, tier subtotal or headline moves.
+        # The stronger claim -- that the rendered member figures still SUM to the package total --
+        # holds only because per-row savings are non-negative (see the clamp note below): the keep
+        # condition drops on `-le 0`, so a hypothetical NEGATIVE member would leave the list while
+        # its contribution stayed in the total, and the dashboard renders both figures side by
+        # side. Unreachable from real pipeline output; documented rather than defended against,
+        # because `-ne 0` would instead show a negative euro figure to a customer.
+        # No `-and $acc.SavingsEUR -gt 0` short-circuit here: with a per-tag rule it would be a
+        # provable no-op (a zero package total means every tag total is zero, so the loop keeps
+        # everyone anyway) and therefore un-mutatable code -- removing it changed no test.
+        # That proof assumes per-row savings are NON-NEGATIVE, which this pure transform does not
+        # enforce itself: OutputWriter.psm1:141 clamps with [math]::Max([decimal]0, ...) before any
+        # figure reaches the CSV. A hand-edited CSV carrying a negative could net a tag total to
+        # zero beside a real earner, and the member would then be KEPT -- the safe direction (a
+        # hedge stays visible; a real finding is never hidden), which is why this is documented
+        # rather than defended against.
+        #
+        # `-not $isCompliance` is KEPT even though it currently reads as a no-op, and the
+        # difference matters: it is a LANE BOUNDARY, not a redundant condition. Compliance
+        # accumulators are built without UserTags/TagSavings, so every member there resolves to
+        # tagEarned=0 and is kept regardless -- an accident of that accumulator's shape, not an
+        # intent. Give it those keys one day and this filter would start deleting compliance
+        # members silently. Mutating it to $true kills no test; that is expected, not a reason
+        # to delete it.
+        #
+        # It is NOT a StrictMode guard, though it looks like one. Both post-processors run
+        # `Set-StrictMode -Version Latest`, under which `$acc.UserTags` on a compliance
+        # accumulator WOULD throw PropertyNotFoundException -- but Set-StrictMode does not cross
+        # into a module's own session state, and this module never sets it, so the read returns
+        # $null here. Measured both halves directly; do not re-derive it from the caller's mode.
+        $accUsers = @($acc.Users)
+        if (-not $isCompliance -and $attributionMeasured) {
+            $kept = [System.Collections.Generic.List[object]]::new()
+            for ($ui = 0; $ui -lt $accUsers.Count; $ui++) {
+                $uTag = if ($ui -lt $acc.UserTags.Count) { $acc.UserTags[$ui] } else { '' }
+                $tagEarned = if ($uTag -and $acc.TagSavings.ContainsKey($uTag)) { [decimal]$acc.TagSavings[$uTag] } else { [decimal]0 }
+                if ($accUsers[$ui].SavingsEUR -gt 0 -or $tagEarned -le 0) { $kept.Add($accUsers[$ui]) }
+            }
+            $accUsers = @($kept)
+        }
         $ovh = if (-not $isCompliance -and [int]$def.Phase -eq 2) { $overhead } else { 0 }
-        $hours = Get-PackageEffortHours -ActionDef $def -UserCount $acc.Users.Count -ConfirmationOverheadMin $ovh
+        $hours = Get-PackageEffortHours -ActionDef $def -UserCount $accUsers.Count -ConfirmationOverheadMin $ovh
         $sav = if ($isCompliance) { [decimal]0 } else { $acc.SavingsEUR }
         $prereqs = @($def.Prerequisites)
         if (-not $exoVerified) {
@@ -453,8 +547,8 @@ function Build-RemediationPlan {
             Prerequisites = $prereqs
             Steps  = "$($def.Steps)"
             VerificationQuestion = if ($def.PSObject.Properties['VerificationQuestion']) { "$($def.VerificationQuestion)" } else { '' }
-            Users  = @($acc.Users)
-            UserCount = $acc.Users.Count
+            Users  = @($accUsers)
+            UserCount = $accUsers.Count
             SavingsEUR = $sav
             ComplianceCostEUR = if ($isCompliance) { $acc.ComplianceCostEUR } else { [decimal]0 }
             EffortHours = $hours
@@ -464,6 +558,13 @@ function Build-RemediationPlan {
     }
 
     $phases = foreach ($n in 1..3) {
+        # NO UserCount -gt 0 guard here, deliberately: the filter above provably cannot empty a
+        # package. A tag that earned nothing keeps ALL its members, and a tag that earned something
+        # keeps at least the member who earned it (per-row savings are non-negative -- clamped at
+        # OutputWriter.psm1:141, see the note at the filter -- so a positive tag total needs a
+        # positive member). Every member therefore belongs to a tag that kept someone. A guard for
+        # the empty state would be unfalsifiable code, and the test that claimed to cover it never
+        # reached it.
         $pkgs = @($pkgAcc.Values | Where-Object { $_.Phase -eq $n } |
             ForEach-Object { & $newPackage $_ $false })
         if ($n -eq 1 -and $poolPackage) { $pkgs = @($pkgs) + @($poolPackage) }
@@ -480,7 +581,29 @@ function Build-RemediationPlan {
     # miss users whose only action is in the compliance lane -- it's pool-free by
     # construction (the pool package is built separately, below) and a row landing
     # in both lanes is only ever added once (decided per-row, not per-accumulator).
-    $totUsers = $distinctUsers.Count
+    # PR #59 built $distinctUsers per-row (never a sum of package UserCount). The emit-time
+    # filter above can now remove a user from the only savings package they joined -- the
+    # single-claimant rule guarantees at most one -- so a row can end up represented nowhere.
+    # Subtract exactly those, and ONLY those: a suppressed user who still has a compliance
+    # action is still in scope. Blank-UPN rows keep PR #59's per-row sentinel and are left
+    # counted, which is both the pre-existing behaviour and the conservative direction.
+    # .Trim() on BOTH sides is load-bearing, not cosmetic: $distinctUsers stores the TRIMMED UPN
+    # (see $rowUpn above) while $userObj.UPN keeps the raw cell, and OrdinalIgnoreCase does not
+    # ignore whitespace -- so a padded UPN in a hand-edited CSV would miss here and subtract a
+    # user who is visibly IN a rendered package. Measured before the fix: a padded row booking
+    # EUR 452.40 rendered with UserCount=1 while Totals.UserCount read 0.
+    $survivingUpns = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($pkg in @($phases | ForEach-Object { $_.Packages })) {
+        # The synthetic pool package's "Users" are SKU pseudo-rows reusing UPN for a part number
+        # (ENTERPRISEPACK, ...). Excluded explicitly rather than relying on a part number never
+        # colliding with a real UPN -- both renderers already skip it the same way.
+        if (@($pkg.Tags) -contains 'UNASSIGNED_POOL') { continue }
+        foreach ($u in @($pkg.Users)) { if ("$($u.UPN)".Trim()) { [void]$survivingUpns.Add("$($u.UPN)".Trim()) } }
+    }
+    foreach ($cp in $compliance) {
+        foreach ($u in @($cp.Users)) { if ("$($u.UPN)".Trim()) { [void]$survivingUpns.Add("$($u.UPN)".Trim()) } }
+    }
+    $totUsers = @($distinctUsers | Where-Object { $_ -like '<blank-upn-*' -or $survivingUpns.Contains("$_") }).Count
     $totComp  = [decimal](($compliance | Measure-Object -Property ComplianceCostEUR -Sum).Sum + 0)
 
     # -- Target-license model (base-license-only view, T2b) -----------------------------------

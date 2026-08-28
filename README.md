@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,539 tests
+tests/                                   # 29 Pester test files, 5,542 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,10 +443,10 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.167** -- latest change below; the full history (173 entries) is in
+Current: **v0.9.169** -- latest change below; the full history (174 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.167 -- A Cloud PC nobody has connected to is called dormant, not "low usage"
+### v0.9.169 -- A Cloud PC nobody has connected to is called dormant, not "low usage"
 
 - The Cloud PC findings decided whether a machine counted as dormant by looking at the PERSON, not
   the machine: if the account had signed into Microsoft 365 recently, the machine could never be
