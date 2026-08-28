@@ -39,7 +39,7 @@ Pester test count the change was gated on. The current release is summarised in
   and still decides -- except where the report has separately confirmed the machine was never
   connected to, which it can do even with no usage row. That card used to say "never been signed
   into since provisioning" while being filed as low usage.
-- **Test coverage**: 5,528 -> 5,539 Pester tests. The re-tagging and the provisioning floor are
+- **Test coverage**: 5,542 -> 5,553 Pester tests. The re-tagging and the provisioning floor are
   mutation-verified, and eleven existing tests that pinned the old behaviour were re-examined one
   by one and rewritten to assert what they were each actually protecting -- one of them had been
   pinning the self-contradiction as correct.

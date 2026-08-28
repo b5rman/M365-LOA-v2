@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,542 tests
+tests/                                   # 29 Pester test files, 5,553 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -479,7 +479,7 @@ Current: **v0.9.169** -- latest change below; the full history (174 entries) is 
   and still decides -- except where the report has separately confirmed the machine was never
   connected to, which it can do even with no usage row. That card used to say "never been signed
   into since provisioning" while being filed as low usage.
-- **Test coverage**: 5,528 -> 5,539 Pester tests. The re-tagging and the provisioning floor are
+- **Test coverage**: 5,542 -> 5,553 Pester tests. The re-tagging and the provisioning floor are
   mutation-verified, and eleven existing tests that pinned the old behaviour were re-examined one
   by one and rewritten to assert what they were each actually protecting -- one of them had been
   pinning the self-contradiction as correct.
