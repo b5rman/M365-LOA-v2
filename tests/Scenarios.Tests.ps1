@@ -19947,8 +19947,10 @@ Describe 'PR2 -- scenario fold-ins (2026-07-04)' {
             # PROJECT_P1 carries a price row since the 2026-08-28 catalogue-gap pass, so this
             # now takes the PRICED Option 1/Option 2 branch. The RC7 claim under test is
             # branch-independent -- Project must name its own web-capability loss instead of
-            # borrowing Visio's "keeps the licensed web app" -- so it is asserted below in a
-            # form both wordings satisfy (they differ only in a comma before "but drops").
+            # borrowing Visio's "keeps the licensed web app" -- but the assertion below is
+            # deliberately pinned to the PRICED branch's exact wording rather than to a form
+            # both branches satisfy, so it still discriminates which branch ran (see the note
+            # on the assertion itself).
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3', 'PROJECTPROFESSIONAL')
             $results = Invoke-Scenarios -Scenarios @($script:q095) -Context $ctx -TenantContext $script:pr2Tenant
