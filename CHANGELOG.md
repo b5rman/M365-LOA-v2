@@ -1,10 +1,27 @@
 # Changelog
 
-Current: **v0.9.175**
+Current: **v0.9.176**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.176 -- Every table column sorts on click
+
+- Only two of the report's tables could be re-ordered. Every column header in both HTML
+  dashboards now sorts on click: the per-category and per-license drill-downs, the license
+  inventory, the licensing-groups list, the workload usage matrix, the unassigned-seat and
+  Copilot lists, and all three tables in the remediation plan. Amounts sort by value rather
+  than as text, dates sort as dates, and a cell holding no value -- an unpriced license, an
+  amount that could not be confirmed, a group whose membership could not be read -- always
+  sorts to the bottom whichever way the arrow points. Every table still opens in the order it
+  always did, because nothing re-orders until a header is clicked; the workload columns sort
+  by how much of the entitlement is in use rather than alphabetically; and in the remediation
+  plan a row's "addressed" tick stays with its own user through any sort, so the progress you
+  have recorded cannot drift onto someone else.
+- **Test coverage**: gated on 5,685 passing Pester tests (26 added: the sorting rules
+  themselves, a pin per table that it is really wired up, and the row-identity guarantee the
+  remediation checklist depends on).
 
 ### v0.9.175 -- The Copilot tab appears only when the tenant holds Copilot
 

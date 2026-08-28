@@ -1578,6 +1578,19 @@ th{background:var(--navy-surface);color:var(--text-secondary);font-weight:600;pa
 th:hover{background:var(--th-hover)}
 th .sort-icon{font-size:10px;margin-left:4px;opacity:.4}
 th.sorted .sort-icon{opacity:1}
+/* Direction on the two data-driven sortable tables (the User Analysis table and the
+   capability matrix): their glyph is a literal down-caret in the markup, so ascending
+   flips it rather than swapping the character. */
+th.sorted.sort-asc .sort-icon{display:inline-block;transform:rotate(180deg)}
+/* Universal sortable headers -- every table carrying .lsort gets click-to-sort columns
+   (see the lsort* helpers in the script below). The indicator deliberately reuses the
+   caret vocabulary above: dim on every sortable column, opaque on the active one, and
+   rotated when the sort is ascending. Rendered through ::after so no header markup has
+   to carry an icon span. */
+table.lsort th{cursor:pointer;user-select:none}
+table.lsort th::after{content:'\25BC';font-size:10px;margin-left:4px;opacity:.4;display:inline-block}
+table.lsort th.lsort-active::after{opacity:1}
+table.lsort th.lsort-asc::after{transform:rotate(180deg)}
 td{padding:9px 12px;border-bottom:1px solid var(--overlay-row);vertical-align:middle;color:var(--text-primary)}
 tr.clickable-row{cursor:pointer}
 tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
@@ -1870,7 +1883,7 @@ $copilotTabBtnHtml
       </div>
     </div>
     <div class="tbl-wrap">
-      <table>
+      <table id="group-table" class="lsort">
         <thead>
           <tr>
             <th style="text-align:left">Group Name</th>
@@ -1912,12 +1925,12 @@ $copilotTabBtnHtml
             <th class="user-col"  onclick="sortCapTable('n')"    data-capcol="n">User <span class="sort-icon">&#9660;</span></th>
             <th onclick="sortCapTable('sav')"  data-capcol="sav">Savings/yr <span class="sort-icon">&#9660;</span></th>
             <th onclick="sortCapTable('comp')" data-capcol="comp">Cost/yr <span class="sort-icon">&#9660;</span></th>
-            <th>Exchange</th>
-            <th>Teams</th>
-            <th>Desktop</th>
-            <th>OneDrive</th>
-            <th>SharePoint</th>
-            <th>Copilot</th>
+            <th onclick="sortCapTable('ex')" data-capcol="ex">Exchange <span class="sort-icon">&#9660;</span></th>
+            <th onclick="sortCapTable('tm')" data-capcol="tm">Teams <span class="sort-icon">&#9660;</span></th>
+            <th onclick="sortCapTable('dt')" data-capcol="dt">Desktop <span class="sort-icon">&#9660;</span></th>
+            <th onclick="sortCapTable('od')" data-capcol="od">OneDrive <span class="sort-icon">&#9660;</span></th>
+            <th onclick="sortCapTable('sp')" data-capcol="sp">SharePoint <span class="sort-icon">&#9660;</span></th>
+            <th onclick="sortCapTable('co')" data-capcol="co">Copilot <span class="sort-icon">&#9660;</span></th>
             <th style="text-align:left" onclick="sortCapTable('cat')" data-capcol="cat">Category <span class="sort-icon">&#9660;</span></th>
           </tr>
         </thead>
@@ -2017,6 +2030,175 @@ function escHtml(s) {
   if (s == null) return '';
   return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 }
+
+// ---- Universal sortable table headers -------------------------------------------
+// KEEP IN SYNC with the copy in the sibling dashboard -- this block is byte-identical in
+// M365-Heatmap.ps1 and M365-RemediationPlan.ps1. The two files deliberately duplicate
+// shared helpers instead of sharing a source file (cleanBody / extractAmount /
+// formatRecBody follow the same rule), so the selectors below name widgets only one of
+// the two dashboards renders; on the other side those branches simply never match.
+//
+// Any <table class="lsort"> gets click-to-sort column headers. NOTHING sorts until a
+// header is clicked, so each table's deliberate initial order -- affected users A-Z,
+// pool rows biggest-reclaim-first, right-sizing candidates delta-descending, the tile
+// modal's savings-descending list -- is exactly what renders first.
+//
+// Rows move as DOM NODES within their own <tbody>. That is what keeps every per-row
+// binding intact through a sort: an inline onclick, a data-u / data-tl index attribute,
+// a checkbox's .done class and the rowKey it maps to all travel with the row they were
+// rendered on, so re-ordering can never re-point a checkbox at a different user. Each
+// <tbody> also sorts independently, which keeps a sectioned table (the License Inventory
+// splits paid / trial / free) grouped -- rows sort inside their own section.
+var LSORT_NOVALUE = /^[\s\u2013\u2014?-]+$/;
+var LSORT_ISO  = /^(\d{4})-(\d{2})-(\d{2})$/;
+var LSORT_DMY  = /^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/;
+
+// The sort key of one rendered cell. '' means "no value", and those always sort last.
+// A placeholder is a no-value cell, not the literal glyph: this report renders "-" for an
+// unpriced SKU, "--" for a price-unconfirmed delta, a long dash where a user's savings are
+// booked under another tile, and "?" for a group whose member count could not be read. The
+// "?" matters as much as the dashes -- it sits in an otherwise numeric column, and without
+// this it would drag the whole Members column onto the text compare, where 12 sorts before 9.
+function lsortCellText(td) {
+  if (!td) { return ''; }
+  // An explicit key wins. A cell that renders its unit beside the number ("6 seat(s)") is
+  // not readable as a number, and rewording the cell to suit the sorter would change what
+  // the reader sees -- so the bare value travels in data-sort and the cell keeps its text.
+  // Only the pool table's seat column needs this today: a sweep of every sortable column in
+  // both dashboards, driven off really-rendered markup, found no other cell that prints a
+  // unit inline (euro amounts, percentages and "5 / 10" ratios all read as numbers already).
+  var explicit = td.getAttribute ? td.getAttribute('data-sort') : null;
+  if (explicit !== null && explicit !== undefined) { return explicit; }
+  // The progress column carries no text at all -- its value IS the checkbox state.
+  var chk = td.querySelector ? td.querySelector('[data-chk],[data-rs-chk]') : null;
+  if (chk) { return chk.classList.contains('done') ? 'done' : 'open'; }
+  var s = (td.textContent || '').replace(/\s+/g, ' ').trim();
+  return LSORT_NOVALUE.test(s) ? '' : s;
+}
+
+// Numeric reading of a rendered cell; NaN when the cell is not a number. Mirrors
+// Parse-Decimal (M365-Heatmap.ps1) / ConvertTo-RemDecimal (RemediationEngine.psm1):
+// negative-aware, and it reads both the en-GB "1,234.56" the heatmap prints and the
+// de-DE "1.234,56" (and bare-thousands "1.234") the remediation plan prints. A group
+// separator is only ever recognised in runs of exactly three digits behind a non-zero
+// lead, so a genuine "0.123" stays a fraction instead of becoming one hundred and
+// twenty-three. "1.234" IS read as 1234, which is right for every amount either dashboard
+// prints today; a future column rendering exactly three decimal places would need its own
+// rule rather than this one.
+function lsortNum(s) {
+  var t = String(s).replace(/[\u20AC\u00A3$%\s\u00A0]/g, '');
+  if (t.indexOf('/') >= 0) { t = t.split('/')[0]; }   // "5 / 10" seats, "1.234 EUR/yr"
+  if (!t) { return NaN; }
+  var neg = t.charAt(0) === '-';
+  if (neg) { t = t.substring(1); }
+  var v = NaN;
+  if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(t))     { v = parseFloat(t.replace(/\./g, '')); }
+  else if (/^[1-9]\d{0,2}(,\d{3})+$/.test(t)) { v = parseFloat(t.replace(/,/g, '')); }
+  else if (/^[\d.]+,\d{1,2}$/.test(t))        { v = parseFloat(t.replace(/\./g, '').replace(',', '.')); }
+  else if (/^[\d,]+\.\d{1,2}$/.test(t))       { v = parseFloat(t.replace(/,/g, '')); }
+  else if (/^\d+(\.\d+)?$/.test(t))           { v = parseFloat(t); }
+  if (isNaN(v)) { return NaN; }
+  return neg ? -v : v;
+}
+
+// Date reading; NaN when the cell is not a date. Returns a comparable yyyymmdd integer.
+// dd/MM/yyyy is the shape every date this report renders already uses (subscription
+// renewal dates, the pool package's true-down deadline); the ISO form is accepted too.
+function lsortDate(s) {
+  var t = String(s).trim(), m = LSORT_ISO.exec(t);
+  if (m) { return Number(m[1]) * 10000 + Number(m[2]) * 100 + Number(m[3]); }
+  m = LSORT_DMY.exec(t);
+  if (m) { return Number(m[3]) * 10000 + Number(m[2]) * 100 + Number(m[1]); }
+  return NaN;
+}
+
+// The ordering itself, kept pure so it can be reasoned about -- and tested -- without a
+// DOM: it takes the column's rendered cell strings and returns row indexes in sorted
+// order. A column counts as dates or numbers only when EVERY value-carrying cell in it
+// reads as one, so a single text cell keeps the whole column on the text compare. Dates
+// are decided before numbers, because "01/02/2026" would otherwise read as the number 1.
+function lsortOrder(vals, dir) {
+  var filled = [], i;
+  for (i = 0; i < vals.length; i++) { if (vals[i] !== '') { filled.push(vals[i]); } }
+  var asDate = filled.length > 0 && filled.every(function(v) { return !isNaN(lsortDate(v)); });
+  var asNum  = !asDate && filled.length > 0 && filled.every(function(v) { return !isNaN(lsortNum(v)); });
+  var keyed = [];
+  for (i = 0; i < vals.length; i++) {
+    keyed.push({
+      i: i,
+      empty: vals[i] === '',
+      n: asDate ? lsortDate(vals[i]) : (asNum ? lsortNum(vals[i]) : 0),
+      s: String(vals[i]).toLowerCase()
+    });
+  }
+  keyed.sort(function(a, b) {
+    // An absent value is not a small one, so empty cells sit at the bottom in BOTH
+    // directions rather than flipping to the top when the arrow turns over.
+    if (a.empty !== b.empty) { return a.empty ? 1 : -1; }
+    var c = 0;
+    if (!a.empty) { c = (asDate || asNum) ? (a.n - b.n) : a.s.localeCompare(b.s); }
+    if (dir < 0) { c = -c; }
+    return c || (a.i - b.i);   // stable: equal keys keep the order they were rendered in
+  });
+  return keyed.map(function(k) { return k.i; });
+}
+
+function lsortApply(table, col, dir) {
+  var bodies = table.tBodies, b, i;
+  for (b = 0; b < bodies.length; b++) {
+    var tb = bodies[b], rows = [], vals = [];
+    for (i = 0; i < tb.rows.length; i++) {
+      rows.push(tb.rows[i]);
+      vals.push(lsortCellText(tb.rows[i].cells[col]));
+    }
+    if (rows.length < 2) { continue; }
+    var order = lsortOrder(vals, dir), frag = document.createDocumentFragment();
+    for (i = 0; i < order.length; i++) { frag.appendChild(rows[order[i]]); }
+    tb.appendChild(frag);
+  }
+}
+
+// Re-runs the active sort after a table rebuilt its rows in place -- the License Groups
+// table replaces its own tbody every time its filter box changes, and without this the
+// sort silently reverts while the header still shows an arrow. A table nobody has sorted
+// yet carries no state, so it is left exactly as rendered.
+function lsortReapply(table) {
+  if (!table) { return; }
+  var col = table.getAttribute('data-lsort-col');
+  if (col === null || col === '') { return; }
+  lsortApply(table, Number(col), table.getAttribute('data-lsort-dir') === '-1' ? -1 : 1);
+}
+
+function lsortHeaderClick(th, table) {
+  var col = th.cellIndex;
+  var same = table.getAttribute('data-lsort-col') === String(col);
+  var dir = (same && table.getAttribute('data-lsort-dir') === '1') ? -1 : 1;
+  table.setAttribute('data-lsort-col', String(col));
+  table.setAttribute('data-lsort-dir', dir > 0 ? '1' : '-1');
+  var hdr = th.parentNode, i;
+  for (i = 0; i < hdr.cells.length; i++) {
+    hdr.cells[i].classList.remove('lsort-active');
+    hdr.cells[i].classList.remove('lsort-asc');
+  }
+  th.classList.add('lsort-active');
+  if (dir > 0) { th.classList.add('lsort-asc'); }
+  lsortApply(table, col, dir);
+}
+
+// ONE delegated listener covers every sortable table on the page, including the ones that
+// only exist while a modal is open. A header cell that holds a real control (the
+// select-all checkbox at the head of the progress column) stays sortable, but the control
+// itself keeps its own click -- ticking select-all must never also re-order the table.
+document.addEventListener('click', function(e) {
+  var t = e.target;
+  if (!t || !t.closest) { return; }
+  if (t.closest('[data-chk-all],a,button,input,select,label')) { return; }
+  var th = t.closest('th');
+  if (!th) { return; }
+  var table = th.closest('table.lsort');
+  if (!table || !table.tHead || !th.parentNode || th.parentNode.parentNode !== table.tHead) { return; }
+  lsortHeaderClick(th, table);
+});
 function admBadge(level) {
   if (!level) return '';
   const c = level === 'High' ? '#ff9f80' : 'var(--text-dim)';
@@ -2187,11 +2369,18 @@ function renderSkuInventory() {
   const sectionHeader = (label, count) => '<tr><td colspan="7" style="text-align:left;font-size:11px;font-weight:600;color:var(--text-dim);text-transform:uppercase;letter-spacing:.05em;padding-top:14px">' + label + ' (' + count + ')</td></tr>';
   const trialHeader = trialPriced.length ? sectionHeader('Trial (not yet billed)', trialPriced.length) : '';
   const freeHeader = free.length ? sectionHeader('Free &amp; unpriced', free.length) : '';
+  // One <tbody> per bucket, and each section heading in a tbody of its own. The headers are
+  // sortable (lsort), and lsortApply orders rows WITHIN each tbody -- so a click on the euro
+  // column re-orders the paid SKUs among themselves and leaves the trial and free sections
+  // where they are, instead of scattering three deliberately separate populations into one
+  // undifferentiated list. Row order inside every section is untouched until that click.
+  const section = (header, items) => (items.length ? (header ? '<tbody>' + header + '</tbody>' : '')
+    + '<tbody>' + items.map(rowHtml).join('') + '</tbody>' : '');
   box.innerHTML = '<div class="card">'
     + '<h3>License Inventory <span style="font-size:12px;font-weight:400;color:var(--text-dim);margin-left:8px">' + SKU_INVENTORY.length + ' license type(s) -- ' + paidConsumed + ' of ' + paidTotal + ' paid seats in use</span></h3>'
-    + '<div class="tbl-wrap" style="margin-top:12px"><table>'
+    + '<div class="tbl-wrap" style="margin-top:12px"><table class="lsort">'
     + '<thead><tr><th style="text-align:left">License</th><th>Assigned / Total</th><th>Available</th><th>Utilization</th><th>&euro;/mo per seat</th><th>&euro;/yr assigned</th><th style="text-align:left">Status</th></tr></thead>'
-    + '<tbody>' + paid.map(rowHtml).join('') + trialHeader + trialPriced.map(rowHtml).join('') + freeHeader + free.map(rowHtml).join('') + '</tbody>'
+    + section('', paid) + section(trialHeader, trialPriced) + section(freeHeader, free)
     + '</table></div>'
     + '<p style="font-size:11px;color:var(--text-dim);margin-top:10px">Assigned-seat annual cost at list price. Unassigned paid seats also appear in the Pool Waste tile on the Overview tab.</p>'
     + '</div>';
@@ -2745,7 +2934,7 @@ function showCopilotAppGap(appName) {
   const displayName = appName === 'Chat' ? 'Copilot Chat' : appName;
   let html = '<h2 style="color:var(--p-teal);margin-bottom:4px">No Copilot ' + escHtml(displayName) + ' Activity</h2>';
   html += '<div style="color:var(--text-secondary);font-size:13px;margin-bottom:16px">' + notUsing.length + ' of ' + CP_HOLDERS.length + ' Copilot holder(s) have no Copilot ' + escHtml(displayName) + ' activity in ' + COPILOT_PERIOD_LABEL + '</div>';
-  html += '<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:var(--navy-surface);border-bottom:1px solid var(--navy-border)"><th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Name</th><th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Department</th><th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Active In</th></tr></thead><tbody>';
+  html += '<table class="lsort" style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:var(--navy-surface);border-bottom:1px solid var(--navy-border)"><th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Name</th><th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Department</th><th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Active In</th></tr></thead><tbody>';
   notUsing.sort((a,b) => (a.Name||'').localeCompare(b.Name||'')).forEach(u => {
     const activeIn = u.CpApps ? escHtml(u.CpApps).replace(/;\s*/g, ' - ') : '<span style="color:var(--text-dim)">None</span>';
     const hasDetail = USERS.some(x => x.UPN === u.UPN);
@@ -3149,7 +3338,7 @@ function showTileModal(idx) {
   document.getElementById('modal-content').innerHTML = `
     <h2 style="font-size:17px;color:var(--p-teal);margin-bottom:16px">${escHtml(t.label)}</h2>
     ${countOnlyNote}
-    <table style="width:100%;border-collapse:collapse;font-size:13px">
+    <table class="lsort" style="width:100%;border-collapse:collapse;font-size:13px">
       <thead>
         <tr style="background:var(--navy-surface);border-bottom:1px solid var(--navy-border)">
           <th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">User</th>
@@ -3189,7 +3378,7 @@ function showPoolModal() {
   document.getElementById('modal-content').innerHTML = `
     <h2 style="font-size:17px;color:var(--text-secondary);margin-bottom:4px">Unassigned Licenses</h2>
     <div style="font-size:12px;color:var(--text-dim);margin-bottom:16px">Paid licenses in the tenant pool with unassigned seats generating waste</div>
-    <table style="width:100%;border-collapse:collapse;font-size:13px">
+    <table class="lsort" style="width:100%;border-collapse:collapse;font-size:13px">
       <thead>
         <tr style="background:var(--navy-surface);border-bottom:1px solid var(--navy-border)">
           <th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">License SKU</th>
@@ -3240,7 +3429,12 @@ let capSortCol = 'sav', capSortAsc = false;
 
 function sortTable(col) {
   if (sortCol === col) sortAsc = !sortAsc; else { sortCol = col; sortAsc = (col !== 'Savings' && col !== 'Cost'); }
-  document.querySelectorAll('th[data-col]').forEach(th => th.classList.toggle('sorted', th.dataset.col === col));
+  document.querySelectorAll('th[data-col]').forEach(th => {
+    th.classList.toggle('sorted', th.dataset.col === col);
+    // The caret glyph is a literal in the markup, so ascending flips it via CSS rather
+    // than swapping the character -- the header showed the same arrow both ways before.
+    th.classList.toggle('sort-asc', th.dataset.col === col && sortAsc);
+  });
   renderUserTable();
 }
 
@@ -3499,7 +3693,7 @@ function showSkuCatModal(skuIdx, segIdx) {
   document.getElementById('modal-content').innerHTML = `
     <h3 style="margin-bottom:4px">${escHtml(skuName)}</h3>
     <p style="color:var(--text-dim);margin-bottom:16px"><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${color};vertical-align:middle;margin-right:4px"></span>${escHtml(catName)} \u2022 ${matched.length} user(s)</p>
-    <table style="width:100%;border-collapse:collapse;font-size:13px">
+    <table class="lsort" style="width:100%;border-collapse:collapse;font-size:13px">
       <thead><tr style="background:var(--navy-surface);font-size:12px;color:var(--text-secondary)">
         <th style="text-align:left;padding:8px 12px">User</th>
         <th style="text-align:left;padding:8px 12px">Department</th>
@@ -3544,7 +3738,7 @@ function showSkuModal(skuIdx) {
   mc.innerHTML = `
     <h3 style="margin-bottom:4px">${escHtml(skuName)}</h3>
     <p style="color:var(--text-dim);margin-bottom:16px">${matched.length} user(s) with assessments</p>
-    <table style="width:100%;border-collapse:collapse">
+    <table class="lsort" style="width:100%;border-collapse:collapse">
       <thead><tr style="background:var(--navy-surface);font-size:12px;color:var(--text-secondary)">
         <th style="text-align:left;padding:8px 12px">User</th>
         <th style="text-align:left;padding:8px 12px">Department</th>
@@ -3629,8 +3823,25 @@ const CAP_KEYS = [
 
 function sortCapTable(col) {
   if (capSortCol === col) capSortAsc = !capSortAsc; else { capSortCol = col; capSortAsc = (col !== 'sav' && col !== 'comp'); }
-  document.querySelectorAll('th[data-capcol]').forEach(th => th.classList.toggle('sorted', th.dataset.capcol === col));
+  document.querySelectorAll('th[data-capcol]').forEach(th => {
+    th.classList.toggle('sorted', th.dataset.capcol === col);
+    th.classList.toggle('sort-asc', th.dataset.capcol === col && capSortAsc);
+  });
   renderCapMatrix();
+}
+
+// Rank of a workload cell for the six capability columns. Sorting them alphabetically would
+// read as noise -- "High" would land between "Active" and "Low", and "No license" between
+// "Medium" and "N/A" -- because the rendered cell is a label whose meaning is ordinal. The
+// rank therefore follows the legend printed above the table. capCellUser() is the single
+// source of that label, so an unrecognised state ranks below every known one rather than
+// silently taking some other state's place.
+const CAP_RANK = { 'High': 6, 'Medium': 5, 'Active': 4, 'Low': 3, 'Unused': 2, 'No license': 1, 'N/A': 0 };
+function capCellRank(u, key) {
+  const ck = CAP_KEYS.filter(c => c.k === key)[0];
+  if (!ck) return 0;
+  const label = capCellUser(u[ck.k], u[ck.kU], ck.kI ? (u[ck.kI] || '') : '').label;
+  return CAP_RANK[label] !== undefined ? CAP_RANK[label] : 0;
 }
 
 function renderCapMatrix() {
@@ -3643,6 +3854,12 @@ function renderCapMatrix() {
   const q = (document.getElementById('cap-filter').value || '').toLowerCase();
   let data = q ? capArr.filter(u => (u.n||'').toLowerCase().includes(q) || (u.upn||'').toLowerCase().includes(q)) : [...capArr];
   data.sort((a,b) => {
+    // The six workload columns sort by usage rank, not by the raw provisioned flag: the
+    // rendered cell is a label, and its meaning is ordinal.
+    if (CAP_KEYS.some(c => c.k === capSortCol)) {
+      const ra = capCellRank(a, capSortCol), rb = capCellRank(b, capSortCol);
+      return capSortAsc ? ra-rb : rb-ra;
+    }
     let va = a[capSortCol] != null ? a[capSortCol] : '', vb = b[capSortCol] != null ? b[capSortCol] : '';
     if (typeof va === 'number') return capSortAsc ? va-vb : vb-va;
     va = String(va).toLowerCase(); vb = String(vb).toLowerCase();
@@ -3709,6 +3926,10 @@ function renderGroupTable() {
     +'<td style="text-align:center;color:var(--text-secondary)">'+escHtml(g.skuSeats||'')+'</td>'
     +'<td style="text-align:left">'+skuBadges(g.skus)+'</td></tr>'
   ).join('');
+  // The rows were just replaced, so an active sort has to be re-run over the new set --
+  // otherwise typing in the filter box silently reverts the order while the header keeps
+  // showing its arrow. Untouched when nobody has sorted this table yet.
+  lsortReapply(document.getElementById('group-table'));
 }
 
 // ── Welcome overlay ──────────────────────────────────────────────────────────
