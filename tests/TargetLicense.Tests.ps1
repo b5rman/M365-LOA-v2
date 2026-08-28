@@ -256,12 +256,14 @@ Describe 'Get-ResolvedSkuPrice' {
         InModuleScope TargetLicense {
             # The brief's original example ('Office_365_E3_(no_Teams)') is PRICED on master today
             # (19.79, added by PR #111), which would silently turn this into a held-first test.
-            # Substituted per the brief's own drift note with a spelling that is genuinely unpriced:
-            # the no-Audio-Conferencing E5 variant, which alias-resolves to a priced SPE_E5.
+            # Its replacement ('Microsoft_365_E5_without_Audio_Conferencing') was priced in turn by
+            # the 2026-08-28 catalogue-gap pass (58.00) -- the drift guard below caught it exactly as
+            # designed. Substituted again with a spelling that is genuinely unpriced today:
+            # the E5 calling-minutes variant, which alias-resolves to a priced SPE_E5.
             # The precondition below is the drift guard -- if a future pricing sweep prices the held
             # row, this fails loudly here instead of quietly pinning the wrong branch.
-            (Get-SkuMonthlyPrice 'Microsoft_365_E5_without_Audio_Conferencing') | Should -Be ([decimal]0) -Because 'the fallback branch is only exercised while the held spelling stays unpriced'
-            $r = Get-ResolvedSkuPrice -Held 'Microsoft_365_E5_without_Audio_Conferencing' -Canonical 'SPE_E5'
+            (Get-SkuMonthlyPrice 'SPE_E5_CALLINGMINUTES') | Should -Be ([decimal]0) -Because 'the fallback branch is only exercised while the held spelling stays unpriced'
+            $r = Get-ResolvedSkuPrice -Held 'SPE_E5_CALLINGMINUTES' -Canonical 'SPE_E5'
             $r.MonthlyEUR | Should -Be ([decimal]61.04); $r.Priced | Should -BeTrue
         }
     }
@@ -282,10 +284,10 @@ Describe 'Get-ResolvedSkuPrice' {
             # relied upon from there: if a CSP sweep ever prices this row, the second pair below
             # silently degrades into a THIRD priced-held case and this It stops covering the
             # unpriced-held shape it claims to cover -- with every assertion still green.
-            (Get-SkuMonthlyPrice 'Microsoft_365_E5_without_Audio_Conferencing') | Should -Be ([decimal]0) -Because 'the unpriced-held shape below is only exercised while this spelling stays unpriced'
+            (Get-SkuMonthlyPrice 'SPE_E5_CALLINGMINUTES') | Should -Be ([decimal]0) -Because 'the unpriced-held shape below is only exercised while this spelling stays unpriced'
             foreach ($pair in @(
                 @{ Held = 'MICROSOFT365_E3';                              Canonical = 'SPE_E3' }  # priced held
-                @{ Held = 'Microsoft_365_E5_without_Audio_Conferencing';  Canonical = 'SPE_E5' }  # unpriced held + priced canonical
+                @{ Held = 'SPE_E5_CALLINGMINUTES';                       Canonical = 'SPE_E5' }  # unpriced held + priced canonical
             )) {
                 $viaResolved = (Get-ResolvedSkuPrice -Held $pair.Held -Canonical $pair.Canonical).MonthlyEUR
                 $viaCurrent  = (Resolve-CurrentBaseSku -AssignedSkus @($pair.Held) -SkuData $Sku).MonthlyEUR

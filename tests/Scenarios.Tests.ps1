@@ -19825,15 +19825,27 @@ Describe 'PR2 -- scenario fold-ins (2026-07-04)' {
             $r[0].Text | Should -BeLike '*remove entirely*'
             $r[0].Text | Should -BeLike '*seeds the Visio web app*'
         }
-        It 'Project Plan 3 keeps full-cost savings while PROJECT_P1 has no price row, with a no-figure downgrade mention' {
+        It 'Project Plan 3 books the Planner Plan 1 downgrade delta now that PROJECT_P1 carries a price row' {
+            # PROJECT_P1 gained a M365SkuPricing.csv row (9.14) in the 2026-08-28 catalogue-gap
+            # pass, so the branch the old assertion pinned -- full cost plus the "no price is on
+            # file" mention -- is no longer reachable for this SKU. That is the auto-switch the
+            # downgrade code was written for: it keys on the TARGET price, never on a hardcoded
+            # list, so the test follows the behaviour instead of pinning a catalogue gap.
+            # Non-vacuity: assert the target really is priced, or the delta below proves nothing.
+            (Get-SkuMonthlyPrice 'PROJECT_P1') | Should -BeGreaterThan 0
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3', 'PROJECTPROFESSIONAL')
             $results = Invoke-Scenarios -Scenarios @($script:q095) -Context $ctx -TenantContext $script:pr2Tenant
             $r = @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
             $r.Count | Should -Be 1
-            $r[0].Savings | Should -Be 351.60
+            # Derived from the catalogue -- a hardcoded literal would silently stop tracking a
+            # future CSP price change on either side of the delta.
+            $projDelta = [math]::Round(((Get-SkuMonthlyPrice 'PROJECTPROFESSIONAL') - (Get-SkuMonthlyPrice 'PROJECT_P1')) * 12, 2)
+            $r[0].Savings | Should -Be $projDelta
             $r[0].Text | Should -BeLike '*Planner Plan 1*'
-            $r[0].Text | Should -BeLike '*no price is on file*'
+            $r[0].Text | Should -Match 'Option 1: downgrade to Planner Plan 1'
+            $r[0].Text | Should -Match 'Option 2: remove entirely'
+            $r[0].Text | Should -Not -BeLike '*no price is on file*'
         }
         It 'Visio Plan 2 alongside an already-held Plan 1 does not offer downgrade-into-owned; keeps full cost' {
             $ctx = New-BaseUserContext
@@ -19931,8 +19943,11 @@ Describe 'PR2 -- scenario fold-ins (2026-07-04)' {
 
     Context 'RC7 (ordinal 32) -- Project does not get Visio''s "keeps the licensed web app" claim' {
         It 'Project Plan 3 downgrade mention names the real web-capability loss, not Visio''s "keeps the licensed web app" claim' {
-            # PROJECT_P1 has no price row in M365SkuPricing.csv, so this takes the unpriced
-            # "Alternatively, a downgrade..." branch, not the priced-downgrade branch.
+            # PROJECT_P1 carries a price row since the 2026-08-28 catalogue-gap pass, so this
+            # now takes the PRICED Option 1/Option 2 branch. The RC7 claim under test is
+            # branch-independent -- Project must name its own web-capability loss instead of
+            # borrowing Visio's "keeps the licensed web app" -- so it is asserted below in a
+            # form both wordings satisfy (they differ only in a comma before "but drops").
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3', 'PROJECTPROFESSIONAL')
             $results = Invoke-Scenarios -Scenarios @($script:q095) -Context $ctx -TenantContext $script:pr2Tenant
@@ -19943,7 +19958,7 @@ Describe 'PR2 -- scenario fold-ins (2026-07-04)' {
             # plain clause when this 45/55-word run-on was split in two. The RC7 claim
             # this test exists for -- Project names the real web-capability loss instead
             # of borrowing Visio's "keeps the licensed web app" -- is asserted unchanged.
-            $r[0].Text | Should -Match 'keeps basic web-based task updates, but drops full Project Online access and Roadmap editing'
+            $r[0].Text | Should -Match 'keeps basic web-based task updates,? but drops full Project Online access and Roadmap editing'
         }
 
         It 'Project Plan 5 (Premium) downgrade mention additionally names the Plan-5-only portfolio/resource-capacity loss' {
@@ -52273,15 +52288,29 @@ Describe 'Task S5 -- shelfware/add-on family compaction (095/100/215/220 text-on
 
         # -- Fixtures ---------------------------------------------------------
         function script:Get-S5Rec095Unpriced {
-            # 095's activations-verifiable branch with an UNPRICED downgrade target
-            # (PROJECT_P1 has no price row), which appends the "Alternatively, a
-            # downgrade ..." alternative. -Premium exercises the Plan-5-only extra
-            # clause -- the longest shape this file can render.
+            # 095's activations-verifiable branch with an UNPRICED downgrade target, which
+            # appends the "Alternatively, a downgrade ..." alternative. -Premium exercises
+            # the Plan-5-only extra clause -- the longest shape this file can render.
+            #
+            # PROJECT_P1 gained a price row (9.14) in the 2026-08-28 catalogue-gap pass, and
+            # VISIOONLINE_PLAN1 was already priced, so 095's downgradeTargetMap now has NO
+            # unpriced target left and this branch is unreachable from the live catalogue.
+            # The price is therefore removed for the duration of the call rather than the
+            # fixture being re-pointed at another SKU (there is none) or deleted (the branch
+            # is still live code, reachable the moment a CSP sweep drops a target row).
+            # Same mutate-and-restore idiom as the PROJECT_P1 priced-branch tests above.
             param([switch]$Premium, [switch]$Active)
             $ctx = New-BaseUserContext
             $ctx.SkuList = @($(if ($Premium) { 'PROJECTPREMIUM' } else { 'PROJECTPROFESSIONAL' }))
             if ($Active) { $ctx.EmailTotal = 30 }
-            $results = Invoke-Scenarios -Scenarios @($script:s5s095) -Context $ctx -TenantContext (New-TestTenantContext)
+            $hadPrice = $script:minimalSkuData.MonthlyPrices.ContainsKey('PROJECT_P1')
+            $originalPrice = if ($hadPrice) { $script:minimalSkuData.MonthlyPrices['PROJECT_P1'] } else { $null }
+            try {
+                $script:minimalSkuData.MonthlyPrices.Remove('PROJECT_P1')
+                $results = Invoke-Scenarios -Scenarios @($script:s5s095) -Context $ctx -TenantContext (New-TestTenantContext)
+            } finally {
+                if ($hadPrice) { $script:minimalSkuData.MonthlyPrices['PROJECT_P1'] = $originalPrice }
+            }
             return $results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' } | Select-Object -First 1
         }
         function script:Get-S5Rec095Visio {

@@ -1,10 +1,29 @@
 # Changelog
 
-Current: **v0.9.164**
+Current: **v0.9.165**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.165 -- Seven licence prices the catalogue was missing
+
+- Five paid products carried no price row, so every seat of them was costed at zero: they added
+  nothing to the reported annual spend, and any reclaim or downgrade involving them either quoted
+  no figure or quoted one that ignored them. Planner Plan 1 and Microsoft 365 E5 without Audio
+  Conferencing are now priced, along with two alternate partnumber spellings of products already
+  in the catalogue (Microsoft 365 Business Premium no-Teams and the M365 E3 no-Teams bundle) --
+  a tenant holding one of those spellings previously showed that licence as free.
+- Because Planner Plan 1 now has a price, Project Plan 3 and Plan 5 shelfware assessments switch
+  from "no price is on file for that plan" to a costed downgrade option: the card books the
+  difference between the held plan and Planner Plan 1 rather than the full plan cost. This is the
+  behaviour the downgrade logic was written for -- it keys on the target price, so no code changed.
+- Three genuinely free products (Copilot Studio Viral Trial, Power Pages vTrial for Makers, Teams
+  Exploratory Dept) gained explicit zero rows. Assessments distinguish "free" from "price unknown"
+  and hedge on the latter, so these were being hedged as unknown when their cost is a known zero.
+- **Test coverage**: 5,510 Pester tests, unchanged in count -- three suites used these SKUs as
+  their deliberately-unpriced fixtures and were re-pointed or made to inject the unpriced state,
+  so each price guard still proves what it claims.
 
 ### v0.9.164 -- The workload-history note stops contradicting measured counters and hybrid mailboxes
 
