@@ -483,6 +483,25 @@ header p{margin-top:4px;color:var(--text-secondary);font-size:13px;position:rela
 .modal-table th.num{text-align:right}
 .modal-table tr.u-row{cursor:pointer}
 .modal-table tr.u-row:hover td{background:rgba(61,218,215,.07)}
+/* Sortable headers. Unlike the heatmap's, these th are not position:sticky, so the hover
+   fill can be one of the shared translucent overlay tokens -- both theme blocks define it,
+   which is what keeps the hover following the theme instead of freezing at its dark value.
+   The caret is drawn with ::after so no header markup has to carry an icon span: dim on
+   every sortable column, opaque on the active one, flipped while the sort is ascending. */
+.modal-table.lsort th{cursor:pointer;user-select:none}
+.modal-table.lsort th:hover{background:var(--overlay-2)}
+.modal-table.lsort th::after{content:'\25BC';font-size:9px;margin-left:4px;opacity:.4;display:inline-block}
+/* Column headers here WRAP (the heatmap's are nowrap), and the six headers of the
+   right-sizing table already sit at their wrap point inside the modal -- an in-flow
+   caret pushed that header block from 65px to 83px. Taking the caret out of the flow
+   and reserving its width in the padding instead keeps every header exactly as tall as
+   it was before the column became sortable. The progress column is excluded: it has no
+   text to wrap, and its select-all box is centred, so an overlaid caret would land on
+   top of the box rather than beside it. */
+.modal-table.lsort th:not(.chk-cell){position:relative;padding-right:16px}
+.modal-table.lsort th:not(.chk-cell)::after{position:absolute;right:4px;top:6px;margin-left:0}
+.modal-table.lsort th.lsort-active::after{opacity:1}
+.modal-table.lsort th.lsort-asc::after{transform:rotate(180deg)}
 .back-link{display:inline-block;font-size:12px;color:var(--p-teal);text-decoration:none;margin-top:4px}
 .back-link:hover{text-decoration:underline}
 .comp-card:hover{transform:translateY(-2px);box-shadow:0 6px 20px var(--shadow-md);border-color:var(--overlay-12)}
@@ -603,7 +622,12 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 .pkg-progress.complete .pp-fill{background:#5fdc8a}
 .pkg-progress .pp-txt{font-family:'JetBrains Mono',monospace;font-size:10px;color:var(--text-secondary);white-space:nowrap}
 #modal-progress{margin:2px 0 12px}
-.modal-table th.chk-cell,.modal-table td.chk-cell{width:34px;text-align:center;padding-left:4px;padding-right:4px}
+.modal-table th.chk-cell,.modal-table td.chk-cell{width:48px;text-align:center;padding-left:4px;padding-right:4px}
+/* The progress column's header holds the select-all widget AND, since it became
+   sortable, the shared sort caret. Without nowrap the caret drops onto a second line
+   under the box, which pushes the whole header row from 30px to 48px and lets the
+   column collapse back to the width of the box alone. */
+.modal-table th.chk-cell{white-space:nowrap}
 .row-chk{display:inline-block;width:16px;height:16px;border:1.5px solid var(--navy-border);border-radius:4px;cursor:pointer;vertical-align:middle;position:relative;transition:all .12s}
 .row-chk:hover{border-color:var(--p-teal)}
 .row-chk.done{background:var(--p-teal);border-color:var(--p-teal)}
@@ -865,6 +889,167 @@ function escHtml(s) {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 }
+
+// ---- Universal sortable table headers -------------------------------------------
+// KEEP IN SYNC with the copy in the sibling dashboard -- this block is byte-identical in
+// M365-Heatmap.ps1 and M365-RemediationPlan.ps1. The two files deliberately duplicate
+// shared helpers instead of sharing a source file (cleanBody / extractAmount /
+// formatRecBody follow the same rule), so the selectors below name widgets only one of
+// the two dashboards renders; on the other side those branches simply never match.
+//
+// Any <table class="lsort"> gets click-to-sort column headers. NOTHING sorts until a
+// header is clicked, so each table's deliberate initial order -- affected users A-Z,
+// pool rows biggest-reclaim-first, right-sizing candidates delta-descending, the tile
+// modal's savings-descending list -- is exactly what renders first.
+//
+// Rows move as DOM NODES within their own <tbody>. That is what keeps every per-row
+// binding intact through a sort: an inline onclick, a data-u / data-tl index attribute,
+// a checkbox's .done class and the rowKey it maps to all travel with the row they were
+// rendered on, so re-ordering can never re-point a checkbox at a different user. Each
+// <tbody> also sorts independently, which keeps a sectioned table (the License Inventory
+// splits paid / trial / free) grouped -- rows sort inside their own section.
+var LSORT_NOVALUE = /^[\s\u2013\u2014?-]+$/;
+var LSORT_ISO  = /^(\d{4})-(\d{2})-(\d{2})$/;
+var LSORT_DMY  = /^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/;
+
+// The sort key of one rendered cell. '' means "no value", and those always sort last.
+// A placeholder is a no-value cell, not the literal glyph: this report renders "-" for an
+// unpriced SKU, "--" for a price-unconfirmed delta, a long dash where a user's savings are
+// booked under another tile, and "?" for a group whose member count could not be read. The
+// "?" matters as much as the dashes -- it sits in an otherwise numeric column, and without
+// this it would drag the whole Members column onto the text compare, where 12 sorts before 9.
+function lsortCellText(td) {
+  if (!td) { return ''; }
+  // The progress column carries no text at all -- its value IS the checkbox state.
+  var chk = td.querySelector ? td.querySelector('[data-chk],[data-rs-chk]') : null;
+  if (chk) { return chk.classList.contains('done') ? 'done' : 'open'; }
+  var s = (td.textContent || '').replace(/\s+/g, ' ').trim();
+  return LSORT_NOVALUE.test(s) ? '' : s;
+}
+
+// Numeric reading of a rendered cell; NaN when the cell is not a number. Mirrors
+// Parse-Decimal (M365-Heatmap.ps1) / ConvertTo-RemDecimal (RemediationEngine.psm1):
+// negative-aware, and it reads both the en-GB "1,234.56" the heatmap prints and the
+// de-DE "1.234,56" (and bare-thousands "1.234") the remediation plan prints. A group
+// separator is only ever recognised in runs of exactly three digits behind a non-zero
+// lead, so a genuine "0.123" stays a fraction instead of becoming one hundred and
+// twenty-three. "1.234" IS read as 1234, which is right for every amount either dashboard
+// prints today; a future column rendering exactly three decimal places would need its own
+// rule rather than this one.
+function lsortNum(s) {
+  var t = String(s).replace(/[\u20AC\u00A3$%\s\u00A0]/g, '');
+  if (t.indexOf('/') >= 0) { t = t.split('/')[0]; }   // "5 / 10" seats, "1.234 EUR/yr"
+  if (!t) { return NaN; }
+  var neg = t.charAt(0) === '-';
+  if (neg) { t = t.substring(1); }
+  var v = NaN;
+  if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(t))     { v = parseFloat(t.replace(/\./g, '')); }
+  else if (/^[1-9]\d{0,2}(,\d{3})+$/.test(t)) { v = parseFloat(t.replace(/,/g, '')); }
+  else if (/^[\d.]+,\d{1,2}$/.test(t))        { v = parseFloat(t.replace(/\./g, '').replace(',', '.')); }
+  else if (/^[\d,]+\.\d{1,2}$/.test(t))       { v = parseFloat(t.replace(/,/g, '')); }
+  else if (/^\d+(\.\d+)?$/.test(t))           { v = parseFloat(t); }
+  if (isNaN(v)) { return NaN; }
+  return neg ? -v : v;
+}
+
+// Date reading; NaN when the cell is not a date. Returns a comparable yyyymmdd integer.
+// dd/MM/yyyy is the shape every date this report renders already uses (subscription
+// renewal dates, the pool package's true-down deadline); the ISO form is accepted too.
+function lsortDate(s) {
+  var t = String(s).trim(), m = LSORT_ISO.exec(t);
+  if (m) { return Number(m[1]) * 10000 + Number(m[2]) * 100 + Number(m[3]); }
+  m = LSORT_DMY.exec(t);
+  if (m) { return Number(m[3]) * 10000 + Number(m[2]) * 100 + Number(m[1]); }
+  return NaN;
+}
+
+// The ordering itself, kept pure so it can be reasoned about -- and tested -- without a
+// DOM: it takes the column's rendered cell strings and returns row indexes in sorted
+// order. A column counts as dates or numbers only when EVERY value-carrying cell in it
+// reads as one, so a single text cell keeps the whole column on the text compare. Dates
+// are decided before numbers, because "01/02/2026" would otherwise read as the number 1.
+function lsortOrder(vals, dir) {
+  var filled = [], i;
+  for (i = 0; i < vals.length; i++) { if (vals[i] !== '') { filled.push(vals[i]); } }
+  var asDate = filled.length > 0 && filled.every(function(v) { return !isNaN(lsortDate(v)); });
+  var asNum  = !asDate && filled.length > 0 && filled.every(function(v) { return !isNaN(lsortNum(v)); });
+  var keyed = [];
+  for (i = 0; i < vals.length; i++) {
+    keyed.push({
+      i: i,
+      empty: vals[i] === '',
+      n: asDate ? lsortDate(vals[i]) : (asNum ? lsortNum(vals[i]) : 0),
+      s: String(vals[i]).toLowerCase()
+    });
+  }
+  keyed.sort(function(a, b) {
+    // An absent value is not a small one, so empty cells sit at the bottom in BOTH
+    // directions rather than flipping to the top when the arrow turns over.
+    if (a.empty !== b.empty) { return a.empty ? 1 : -1; }
+    var c = 0;
+    if (!a.empty) { c = (asDate || asNum) ? (a.n - b.n) : a.s.localeCompare(b.s); }
+    if (dir < 0) { c = -c; }
+    return c || (a.i - b.i);   // stable: equal keys keep the order they were rendered in
+  });
+  return keyed.map(function(k) { return k.i; });
+}
+
+function lsortApply(table, col, dir) {
+  var bodies = table.tBodies, b, i;
+  for (b = 0; b < bodies.length; b++) {
+    var tb = bodies[b], rows = [], vals = [];
+    for (i = 0; i < tb.rows.length; i++) {
+      rows.push(tb.rows[i]);
+      vals.push(lsortCellText(tb.rows[i].cells[col]));
+    }
+    if (rows.length < 2) { continue; }
+    var order = lsortOrder(vals, dir), frag = document.createDocumentFragment();
+    for (i = 0; i < order.length; i++) { frag.appendChild(rows[order[i]]); }
+    tb.appendChild(frag);
+  }
+}
+
+// Re-runs the active sort after a table rebuilt its rows in place -- the License Groups
+// table replaces its own tbody every time its filter box changes, and without this the
+// sort silently reverts while the header still shows an arrow. A table nobody has sorted
+// yet carries no state, so it is left exactly as rendered.
+function lsortReapply(table) {
+  if (!table) { return; }
+  var col = table.getAttribute('data-lsort-col');
+  if (col === null || col === '') { return; }
+  lsortApply(table, Number(col), table.getAttribute('data-lsort-dir') === '-1' ? -1 : 1);
+}
+
+function lsortHeaderClick(th, table) {
+  var col = th.cellIndex;
+  var same = table.getAttribute('data-lsort-col') === String(col);
+  var dir = (same && table.getAttribute('data-lsort-dir') === '1') ? -1 : 1;
+  table.setAttribute('data-lsort-col', String(col));
+  table.setAttribute('data-lsort-dir', dir > 0 ? '1' : '-1');
+  var hdr = th.parentNode, i;
+  for (i = 0; i < hdr.cells.length; i++) {
+    hdr.cells[i].classList.remove('lsort-active');
+    hdr.cells[i].classList.remove('lsort-asc');
+  }
+  th.classList.add('lsort-active');
+  if (dir > 0) { th.classList.add('lsort-asc'); }
+  lsortApply(table, col, dir);
+}
+
+// ONE delegated listener covers every sortable table on the page, including the ones that
+// only exist while a modal is open. A header cell that holds a real control (the
+// select-all checkbox at the head of the progress column) stays sortable, but the control
+// itself keeps its own click -- ticking select-all must never also re-order the table.
+document.addEventListener('click', function(e) {
+  var t = e.target;
+  if (!t || !t.closest) { return; }
+  if (t.closest('[data-chk-all],a,button,input,select,label')) { return; }
+  var th = t.closest('th');
+  if (!th) { return; }
+  var table = th.closest('table.lsort');
+  if (!table || !table.tHead || !th.parentNode || th.parentNode.parentNode !== table.tHead) { return; }
+  lsortHeaderClick(th, table);
+});
 
 // Theme toggle: flip data-theme on <html>, persist, sync button label
 function toggleTheme(){
@@ -1651,7 +1836,7 @@ function renderRightsizingModal() {
     // Column three is headed "Candidate base", never "Target base": every row here is a
     // proposal at Review confidence, and a "target" heading reads as a decision already taken.
     // The euro column is the DELTA a move saves, never the rung's cost.
-    h += '<table class="modal-table"><thead><tr><th class="chk-cell"></th><th>User</th><th>Current base</th><th>Candidate base</th>'
+    h += '<table class="modal-table lsort"><thead><tr><th class="chk-cell"></th><th>User</th><th>Current base</th><th>Candidate base</th>'
        + '<th class="num">Base delta &#8364;/yr</th><th>In plan</th></tr></thead><tbody>';
     rsMovers.forEach(function(u, i) {
       // Realization is the SAME engine field the withdrawn tab's status chip read. Committed
@@ -1969,7 +2154,7 @@ function renderPackageModal(p, isCompliance) {
     // Part number dropped (2026-07-13, Bruno ask) -- SKU friendly Name is enough for
     // this audience; "unassigned" moves to the column header instead of every row.
     if (isPool) {
-      h += '<table class="modal-table"><thead><tr>' + selectAllTh + '<th>Name</th><th>Unassigned seats</th><th class="num">&#8364;/yr</th></tr></thead><tbody>';
+      h += '<table class="modal-table lsort"><thead><tr>' + selectAllTh + '<th>Name</th><th>Unassigned seats</th><th class="num">&#8364;/yr</th></tr></thead><tbody>';
       users.forEach(function(u, ui) {
         var rk = rowKey(p, isCompliance, u), done = progIsDone(rk);
         h += '<tr' + (done ? ' class="done"' : '') + '>' + chkTd(ui, done) + '<td>' + escHtml(u.Name) + '</td><td>' + escHtml(u.Dept) + '</td><td class="num">' + fmtEur(u.SavingsEUR) + '</td></tr>';
@@ -1978,7 +2163,7 @@ function renderPackageModal(p, isCompliance) {
       // The cross-tile column is always the OPPOSITE lane (a user has at most one
       // savings + one compliance tile), so name it after that lane directly.
       var otherLane = isCompliance ? 'Savings' : 'Compliance';
-      h += '<table class="modal-table"><thead><tr>' + selectAllTh + '<th>Name</th><th>UPN</th><th class="xt-cell" title="Status in the ' + otherLane + ' track">' + otherLane + '</th></tr></thead><tbody>';
+      h += '<table class="modal-table lsort"><thead><tr>' + selectAllTh + '<th>Name</th><th>UPN</th><th class="xt-cell" title="Status in the ' + otherLane + ' track">' + otherLane + '</th></tr></thead><tbody>';
       users.forEach(function(u, ui) {
         var rk = rowKey(p, isCompliance, u), done = progIsDone(rk);
         h += '<tr class="u-row' + (done ? ' done' : '') + '" data-u="' + ui + '">' + chkTd(ui, done) + '<td>' + escHtml(u.Name) + '</td><td>' + escHtml(u.UPN) + '</td><td class="xt-cell">' + crossTileHint(u, rk) + '</td></tr>';
