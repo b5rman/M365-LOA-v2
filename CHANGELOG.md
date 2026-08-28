@@ -1,10 +1,21 @@
 # Changelog
 
-Current: **v0.9.173**
+Current: **v0.9.174**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.174 -- A hovered table header follows the light theme
+
+- In the dashboard's white theme, hovering a sortable table header (for example the Category
+  column in a finding's drill-down) painted the dark theme's deep purple fill under
+  light-theme text -- a 1.7-to-1 contrast patch on an otherwise white table. The hover color
+  now follows the chosen theme through its own design token: a soft lavender in the light
+  theme (5.4-to-1 against the header text), and the exact same fill as before in the dark
+  theme, verified by hovering the reported element in a real browser in both themes.
+- **Test coverage**: gated on 5,651 passing Pester tests (2 added: a both-themes guard
+  over every header-hover fill and a contrast pin computed from the declared values).
 
 ### v0.9.173 -- A room's Teams Rooms license question is answered from its own sign-in record
 

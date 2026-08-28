@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,649 tests
+tests/                                   # 29 Pester test files, 5,651 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,24 +443,18 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.173** -- latest change below; the full history (178 entries) is in
+Current: **v0.9.174** -- latest change below; the full history (179 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.173 -- A room's Teams Rooms license question is answered from its own sign-in record
+### v0.9.174 -- A hovered table header follows the light theme
 
-- The room and equipment mailbox card used to close with "a Teams Rooms Basic/Pro license is
-  needed only when a Teams Rooms device signs in with this account" -- asking the reader to
-  establish a fact the audit had already collected. The card now states the determination
-  from measured signals, strongest first: an account whose sign-in is blocked cannot have a
-  device signing in at all (booking-only confirmed); an account with no interactive or
-  non-interactive sign-in on record is booking-only today, said with full confidence only
-  when Entra's records cover the account's whole lifetime (interactive records begin April
-  2020, non-interactive May 2020 -- the stricter boundary governs); an account WITH a sign-in
-  on record names the evidence, adds the Intune-enrolled device count when the device
-  inventory was actually collected, and asks which device uses the account; and when sign-in
-  data was not collected on the run, the card keeps the question and names the cause. No
-  figure moved -- the card stays informational.
-- **Test coverage**: gated on 5,649 passing Pester tests (30 added across the four states,
-  including both-directions Intune-gate pins and the April/May 2020 record-boundary).
+- In the dashboard's white theme, hovering a sortable table header (for example the Category
+  column in a finding's drill-down) painted the dark theme's deep purple fill under
+  light-theme text -- a 1.7-to-1 contrast patch on an otherwise white table. The hover color
+  now follows the chosen theme through its own design token: a soft lavender in the light
+  theme (5.4-to-1 against the header text), and the exact same fill as before in the dark
+  theme, verified by hovering the reported element in a real browser in both themes.
+- **Test coverage**: gated on 5,651 passing Pester tests (2 added: a both-themes guard
+  over every header-hover fill and a contrast pin computed from the declared values).
 
 See [LICENSE](LICENSE) for details.
