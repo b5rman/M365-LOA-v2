@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,524 tests
+tests/                                   # 29 Pester test files, 5,528 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -483,7 +483,7 @@ Current: **v0.9.166** -- latest change below; the full history (172 entries) is 
 - The provisioned-device fallback no longer reports a Cloud PC record's last modification time as a
   "last connection" date. On the run that surfaced this, that produced dates that were wrong by
   months, including one machine reported as connected the same day.
-- **Test coverage**: 5,510 -> 5,524 Pester tests. Every fix is mutation-verified: reverting any
+- **Test coverage**: 5,514 -> 5,528 Pester tests. Every fix is mutation-verified: reverting any
   one of them fails its own guard and nothing else.
 
 ## License
