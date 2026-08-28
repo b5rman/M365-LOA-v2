@@ -1,0 +1,123 @@
+# CodeRabbit configuration for M365-LOA
+# Schema: https://storage.googleapis.com/coderabbit_public_assets/schema.v2.json
+#
+# The substance lives in .github/REVIEW-GUIDELINES.md (320 lines, written for any reviewer,
+# human or automated). This file exists to put the parts a reviewer keeps needing IN FRONT of
+# it, because a guidelines file sitting in .github/ is not read automatically.
+#
+# Everything below is a repo convention that has already produced a wrong finding at least
+# once. Keep it that way: add an entry when a reviewer raises something that was deliberate,
+# rather than re-arguing it per PR.
+
+language: en-GB
+
+tone_instructions: >
+  Direct and evidence-first. State the file:line and the concrete failing scenario for every
+  finding. Do not raise style preferences. This repository prices customer licences, so a
+  finding that moves money outranks everything else.
+
+reviews:
+  profile: assertive
+  high_level_summary: true
+  poem: false
+  collapse_walkthrough: true
+  auto_review:
+    enabled: true
+    drafts: false
+
+  path_filters:
+    # v0.7.1 monolithic baseline, kept for reference only -- never edited, never shipped.
+    - "!Golden Image/**"
+    # Timestamped audit artefacts from real tenants.
+    - "!output/**"
+
+  path_instructions:
+    - path: "**/*.{ps1,psm1}"
+      instructions: >
+        Read .github/REVIEW-GUIDELINES.md before reviewing; it is the authoritative brief and
+        sections 1-4 carry the weight.
+
+        THE CENTRAL FACT: modules/OutputWriter.psm1 SUMS the Savings of every fired Tier 1/2
+        recommendation on a user row, and Tier 1 REPLACES the summed total with the MAX over
+        the Tier-1 set. So two scenarios booking euros for the same licence, or for two
+        mutually exclusive replacements of the same seat, silently overstate the customer's
+        savings. Most real defects in this repository's history are that class. A Tier-1
+        recommendation with Savings=0 is re-inflated to the full annual cost by that override
+        -- never "just zero" a Tier-1 rec; move it to Tier 2 or use the documented hatch.
+
+        UNMEASURED IS NOT ZERO. A failed report download, an absent column, or an
+        unconnected service must never read as a confirmed zero. Cards hedge and book no
+        saving when the evidence was not collected. Flag any code that treats missing data
+        as a measured negative; that is a defect class here, not a nitpick.
+
+        DELIBERATE, DO NOT RAISE: KEEP-IN-SYNC duplicate helpers where a real import would be
+        circular or would reset module state (flag DIVERGENCE between the copies, never their
+        existence); presence-based defer guards that look like they should be savings-aware
+        (check the class in section 1.1 first -- for contradictory-advice guards, presence is
+        correct); long scenario files and long functions; Evaluate blocks without try/catch
+        (the engine catches, logs at ERROR and continues by design); guard-imports that are
+        deliberately not -Force or -Global; literal SKU lists where the alias map has no
+        entries for that family; comment or line length; leading-underscore local variable
+        names; .Contains() on a HashSet; Sort-Object without -Stable where order is not
+        consumed; indentation on lines the PR does not touch.
+
+        Business Basic/Standard/Premium mailbox quota is 100 GB (July 2026 change) and
+        ExchangeOnlineManagement is pinned below 3.9.x on purpose -- neither is a bug.
+
+    - path: "scenarios/**/*.ps1"
+      instructions: >
+        Assessment text is ADVISORY by contract: "consider whether", "may be a candidate
+        for" -- never "remove" or "downgrade to". Text must not open with an ALL-CAPS tag
+        prefix, and uses " -- " as the separator, never a single dash.
+
+        A card that books no saving must not use the booking voice. "Potential savings: EUR
+        X" on a zeroed card is a finding; the conditional form ("would otherwise save about
+        EUR X ... shown for comparison only") is the correct one.
+
+        A scenario that prices only the first qualifying SKU a user holds MUST stamp
+        Metadata.FlaggedSkus, or a tag-keyed guard elsewhere silently drops an unrelated
+        seat's finding. Consumers use Test-SkuClaimedByPrior; never re-inline that loop.
+
+        Membership tests run against the alias-resolved SKU (held OR canonical, never
+        canonical-only). A scenario proposing a SWAP needs a variant-aware target before its
+        trigger may widen -- pointing a no-Teams holder at a with-Teams product is a known
+        defect class.
+
+    - path: "tests/**/*.ps1"
+      instructions: >
+        A guard that cannot fail is a defect here, not coverage. Every new pinning test
+        should be mutation-verifiable: state which change to the source would make it fail.
+        Call out tests that pass whether or not the behaviour they name is present, and
+        tests whose fixture cannot reach the branch they claim to exercise.
+
+        Fixture trap: [UserContext] defaults CaPolicies / RiskPolicies / MdoPolicyCoverage to
+        $null while the orchestrator sets them to '', and $null -ne '' is TRUE -- so a
+        hand-built fixture that leaves them unset silently takes the in-scope branch of every
+        policy gate. New-BaseUserContext sets all three; direct [UserContext]::new() fixtures
+        must too.
+
+        Pester does NOT run under Set-StrictMode, and Set-StrictMode does not cross into a
+        module's own session state -- do not infer runtime behaviour of module code from a
+        caller's strict mode.
+
+    - path: "{CHANGELOG.md,README.md}"
+      instructions: >
+        HEADING LEVELS ARE FIXED. Every release entry in CHANGELOG.md uses "### vX.Y.Z" and
+        none uses "##". README derives its "(N entries)" figure by counting "^### v", so
+        promoting a single entry to h2 makes it an outlier AND breaks that count. Do not
+        raise MD001 heading-increment on release headings; a full re-levelling would be its
+        own dedicated docs change.
+
+        TEST COUNTS COME FROM A MEASURED RUN, never from statically counting `It` blocks.
+        CI is disabled (billing), so a local full-suite run is the gate, and tests/ uses many
+        -ForEach and -TestCases sites that static counting misses by dozens. Do check that
+        the count is consistent across CHANGELOG.md, README's Version section, README's
+        Project Structure block and the PR description -- that drifts often and is worth
+        flagging.
+
+        Entries describe what changed for the customer reading the assessment, in plain
+        prose. Do not suggest tightening them into terse bullet fragments.
+
+knowledge_base:
+  learnings:
+    scope: local
