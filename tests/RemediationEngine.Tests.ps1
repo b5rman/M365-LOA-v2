@@ -1407,3 +1407,108 @@ Describe 'Build-RemediationPlan TargetLicense wiring (T2b)' {
         @($quietWarn).Count | Should -Be 0
     }
 }
+
+# ============================================================
+# A package that BOOKS money lists only the users it books it for (2026-08-28).
+# A row can be conditionally zeroed by a hedge and still carry the savings-lane tag that routes
+# it into a reclaim package -- so the plan told a consultant to reclaim a Cloud PC provisioned
+# six days ago, or to unlicense a hold-bound shared mailbox, with EUR 0 beside the name.
+# ============================================================
+Describe 'Savings packages exclude zero-attribution members (2026-08-28)' {
+    BeforeAll {
+        # Reuse the file-level $script:actionsPath from the top BeforeAll -- rebuilding the
+        # path here is what broke first (an escape ate a character out of the folder name).
+        $script:zaActions = Import-RemediationActions -Path $script:actionsPath
+        $script:zaCfg     = @{ HourlyRateEUR = [decimal]125 }
+        function script:New-ZaRow {
+            param([string]$Upn, [string]$Tags, [string]$Savings, [string]$Comp = '0')
+            return [PSCustomObject]@{
+                'User Principal Name' = $Upn; 'Display Name' = $Upn; 'Department' = 'IT'
+                'All Tags' = $Tags
+                'Estimated Annual Savings (EUR)' = $Savings
+                'Estimated Compliance Cost (EUR)' = $Comp
+                'Annual License Cost (EUR)' = '452.40'
+                'License Friendly Names' = 'Windows 365 Enterprise 2 vCPU'
+                'Assessment' = 'fixture'; 'Assessment Tier' = '2'
+            }
+        }
+        function script:Get-ZaPkg {
+            param($Rows, [string]$Action)
+            $plan = Build-RemediationPlan -UserRows $Rows -SkuRows @() -ActionData $script:zaActions -Config $script:zaCfg
+            return @($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { $_.Action -eq $Action })[0]
+        }
+    }
+
+    It 'a hedged (EUR 0) member is dropped from a package that books money' {
+        $rows = @(
+            (New-ZaRow 'real@contoso.com'   'CPC_NEVER_SIGNED_IN' '452.40'),
+            (New-ZaRow 'hedged@contoso.com' 'CPC_NEVER_SIGNED_IN' '0')
+        )
+        $pkg = Get-ZaPkg $rows 'Reclaim never-used Cloud PCs'
+        $pkg.UserCount | Should -Be 1
+        @($pkg.Users.UPN) | Should -Be @('real@contoso.com')
+        $pkg.SavingsEUR | Should -Be 452.40 -Because 'the removed member contributed nothing, so no subtotal moves'
+    }
+
+    It 'a package that books NOTHING keeps every member -- it IS the review' {
+        # The discriminator is the PACKAGE total, not the user's own figure. Measured on the
+        # reference run: 'Downgrade Business Premium to Standard' (94 users) and 'Right-size
+        # resource-account licensing' (29) book EUR 0 for everyone, and both are Hygiene:false --
+        # a per-user or Hygiene-based rule would delete them outright.
+        $rows = @(
+            (New-ZaRow 'a@contoso.com' 'BIZ_PREMIUM_WASTE' '0'),
+            (New-ZaRow 'b@contoso.com' 'BIZ_PREMIUM_WASTE' '0')
+        )
+        $pkg = Get-ZaPkg $rows 'Downgrade Business Premium to Standard'
+        $pkg | Should -Not -BeNullOrEmpty -Because 'a whole-package review must survive'
+        $pkg.UserCount | Should -Be 2
+    }
+
+    It 'KILLING MUTANT: the filter is package-scoped, not a blanket zero-savings purge' {
+        # Same two zero rows as above PLUS a paying row under a different tag. The review package
+        # must still keep both of its zero members even though money exists elsewhere in the plan.
+        $rows = @(
+            (New-ZaRow 'a@contoso.com' 'BIZ_PREMIUM_WASTE' '0'),
+            (New-ZaRow 'b@contoso.com' 'BIZ_PREMIUM_WASTE' '0'),
+            (New-ZaRow 'c@contoso.com' 'CPC_NEVER_SIGNED_IN' '452.40')
+        )
+        (Get-ZaPkg $rows 'Downgrade Business Premium to Standard').UserCount | Should -Be 2
+        (Get-ZaPkg $rows 'Reclaim never-used Cloud PCs').UserCount | Should -Be 1
+    }
+
+    It 'a package emptied entirely by the filter does not render' {
+        # Only reachable when every member was hedged. Its money was already zero, so nothing moves.
+        $rows = @( (New-ZaRow 'hedged@contoso.com' 'CPC_NEVER_SIGNED_IN' '0') )
+        $plan = Build-RemediationPlan -UserRows $rows -SkuRows @() -ActionData $script:zaActions -Config $script:zaCfg
+        $all = @($plan.Phases | ForEach-Object { $_.Packages })
+        @($all | Where-Object { $_.UserCount -le 0 }) | Should -BeNullOrEmpty
+    }
+
+    It 'the compliance lane is untouched -- it never books savings, so the filter must not reach it' {
+        $rows = @( (New-ZaRow 'comp@contoso.com' 'CA_MDO_COMBINED' '0' '97.68') )
+        $plan = Build-RemediationPlan -UserRows $rows -SkuRows @() -ActionData $script:zaActions -Config $script:zaCfg
+        $lane = @($plan.ComplianceLane)
+        $lane.Count | Should -BeGreaterThan 0
+        @($lane[0].Users).Count | Should -Be 1 -Because 'a compliance member always books zero savings by definition'
+    }
+
+    It 'Totals.UserCount stops counting a user the plan no longer asks anyone to act on' {
+        $rows = @(
+            (New-ZaRow 'real@contoso.com'   'CPC_NEVER_SIGNED_IN' '452.40'),
+            (New-ZaRow 'hedged@contoso.com' 'CPC_NEVER_SIGNED_IN' '0')
+        )
+        $plan = Build-RemediationPlan -UserRows $rows -SkuRows @() -ActionData $script:zaActions -Config $script:zaCfg
+        $plan.Totals.UserCount | Should -Be 1 -Because 'the hedged user appears in no package and has no compliance action'
+    }
+
+    It 'but a suppressed user WITH a compliance action is still in scope' {
+        # The subtraction must be precise: removed from the reclaim list, still a person the
+        # engagement touches.
+        $rows = @(
+            (New-ZaRow 'real@contoso.com' 'CPC_NEVER_SIGNED_IN' '452.40'),
+            (New-ZaRow 'both@contoso.com' 'CPC_NEVER_SIGNED_IN;CA_MDO_COMBINED' '0' '97.68')
+        )
+        $plan = Build-RemediationPlan -UserRows $rows -SkuRows @() -ActionData $script:zaActions -Config $script:zaCfg
+        $plan.Totals.UserCount | Should -Be 2
+    }
+}

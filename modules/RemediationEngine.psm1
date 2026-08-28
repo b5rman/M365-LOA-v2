@@ -429,8 +429,29 @@ function Build-RemediationPlan {
     $newPackage = {
         param($acc, [bool]$isCompliance)
         $def = $acc.Def
+        # 2026-08-28 -- A PACKAGE THAT BOOKS MONEY LISTS ONLY THE USERS IT BOOKS IT FOR.
+        # A row can be conditionally zeroed by a hedge (the Cloud PC provisioning-age floor, the
+        # onboarding-window hedge, a hold-bound shared mailbox that must NOT be unlicensed) and
+        # still carry the savings-lane tag that routes it here -- so it appeared in an action
+        # list telling the consultant to reclaim or unlicense it, with EUR 0 beside its name.
+        #
+        # The discriminator is the PACKAGE total, not the user's own figure, and not the
+        # Hygiene flag. Measured on the reference run: 163 of 261 memberships book EUR 0, and
+        # most legitimately -- 'Downgrade Business Premium to Standard' (94 users) and
+        # 'Right-size resource-account licensing' (29) are whole-package reviews that book
+        # nothing for ANYONE, and both are Hygiene:false, so suppressing per-user or on Hygiene
+        # would delete them outright. A package whose own total is zero IS the review; a zero
+        # member inside a package that books money is the odd one out, and is exactly the
+        # hedged row that must not be actioned.
+        #
+        # Money is untouched by construction: every user removed here contributes EUR 0, so
+        # SavingsEUR below is unchanged and every subtotal still reconciles.
+        $accUsers = @($acc.Users)
+        if (-not $isCompliance -and $acc.SavingsEUR -gt 0) {
+            $accUsers = @($accUsers | Where-Object { $_.SavingsEUR -gt 0 })
+        }
         $ovh = if (-not $isCompliance -and [int]$def.Phase -eq 2) { $overhead } else { 0 }
-        $hours = Get-PackageEffortHours -ActionDef $def -UserCount $acc.Users.Count -ConfirmationOverheadMin $ovh
+        $hours = Get-PackageEffortHours -ActionDef $def -UserCount $accUsers.Count -ConfirmationOverheadMin $ovh
         $sav = if ($isCompliance) { [decimal]0 } else { $acc.SavingsEUR }
         $prereqs = @($def.Prerequisites)
         if (-not $exoVerified) {
@@ -453,8 +474,8 @@ function Build-RemediationPlan {
             Prerequisites = $prereqs
             Steps  = "$($def.Steps)"
             VerificationQuestion = if ($def.PSObject.Properties['VerificationQuestion']) { "$($def.VerificationQuestion)" } else { '' }
-            Users  = @($acc.Users)
-            UserCount = $acc.Users.Count
+            Users  = @($accUsers)
+            UserCount = $accUsers.Count
             SavingsEUR = $sav
             ComplianceCostEUR = if ($isCompliance) { $acc.ComplianceCostEUR } else { [decimal]0 }
             EffortHours = $hours
@@ -465,7 +486,10 @@ function Build-RemediationPlan {
 
     $phases = foreach ($n in 1..3) {
         $pkgs = @($pkgAcc.Values | Where-Object { $_.Phase -eq $n } |
-            ForEach-Object { & $newPackage $_ $false })
+            ForEach-Object { & $newPackage $_ $false } |
+            # A package can only empty when every member was a zero-savings hedge, which means
+            # there is no action left to present. Its money was already zero, so no subtotal moves.
+            Where-Object { $_.UserCount -gt 0 })
         if ($n -eq 1 -and $poolPackage) { $pkgs = @($pkgs) + @($poolPackage) }
         $pkgs = @($pkgs | Sort-Object -Property SavingsEUR -Descending)
         [PSCustomObject]@{ Number = $n; Packages = $pkgs }
@@ -480,7 +504,20 @@ function Build-RemediationPlan {
     # miss users whose only action is in the compliance lane -- it's pool-free by
     # construction (the pool package is built separately, below) and a row landing
     # in both lanes is only ever added once (decided per-row, not per-accumulator).
-    $totUsers = $distinctUsers.Count
+    # PR #59 built $distinctUsers per-row (never a sum of package UserCount). The emit-time
+    # filter above can now remove a user from the only savings package they joined -- the
+    # single-claimant rule guarantees at most one -- so a row can end up represented nowhere.
+    # Subtract exactly those, and ONLY those: a suppressed user who still has a compliance
+    # action is still in scope. Blank-UPN rows keep PR #59's per-row sentinel and are left
+    # counted, which is both the pre-existing behaviour and the conservative direction.
+    $survivingUpns = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($pkg in @($phases | ForEach-Object { $_.Packages })) {
+        foreach ($u in @($pkg.Users)) { if ($u.UPN) { [void]$survivingUpns.Add("$($u.UPN)") } }
+    }
+    foreach ($cp in $compliance) {
+        foreach ($u in @($cp.Users)) { if ($u.UPN) { [void]$survivingUpns.Add("$($u.UPN)") } }
+    }
+    $totUsers = @($distinctUsers | Where-Object { $_ -like '<blank-upn-*' -or $survivingUpns.Contains("$_") }).Count
     $totComp  = [decimal](($compliance | Measure-Object -Property ComplianceCostEUR -Sum).Sum + 0)
 
     # -- Target-license model (base-license-only view, T2b) -----------------------------------

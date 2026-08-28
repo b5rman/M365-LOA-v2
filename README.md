@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,528 tests
+tests/                                   # 29 Pester test files, 5,535 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,48 +443,30 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.166** -- latest change below; the full history (172 entries) is in
+Current: **v0.9.168** -- latest change below; the full history (173 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.166 -- Cloud PC usage statistics are actually collected
+### v0.9.168 -- A reclaim list only names the people it is actually reclaiming from
 
-- Cloud PC utilization was never assessed on any tenant, and the audit did not say so. The usage
-  report request was written to the wrong convention: Microsoft returns this report as a stream
-  (a JSON body served under a binary content type), and the Graph client refuses to read that
-  unless it is told to take the response as a file, so the request failed every single time. No
-  audit run on record has ever contained a Cloud PC connection hour. The request now takes the
-  report the same way every other usage report in the tool already does, so Cloud PC hours,
-  last-connection dates and per-machine usage are collected and assessed for the first time.
-- The failure was recorded as a success, which is what made it expensive rather than merely
-  invisible. With no hours to read, the audit treated "we have no usage data for this person" as
-  "this person has not used their Cloud PC", and assessed three Cloud PCs as unused at their full
-  annual cost -- while the assessment text on those same cards said, correctly, that no connection
-  data had been returned. A failed or empty collection is now recognised as a failure, so it can
-  no longer produce a saving.
-- A user who had signed in on the day the audit ran was handled differently from one who signed in
-  the day before, because of how an empty value compares against zero. Reviewing that turned up the
-  same mistake in four places, and one of them was costing real money outside Cloud PC entirely: in
-  the zero-usage assessment, an account whose last sign-in was the same day was written up for full
-  licence removal, while the identical account signed in a day earlier was written up for a cheaper
-  replacement licence. The later the sign-in, the harsher the finding -- the opposite of the
-  intended behaviour. All four sites now treat a same-day value as the recent value it is.
-- The report is fetched a page at a time. If a later page failed after earlier pages had succeeded,
-  the run still counted as measured, and every Cloud PC on the pages that were never fetched looked
-  identical to a Cloud PC nobody had connected to -- so they were assessed for removal at full cost
-  with high confidence. A partially-read report is now reported as not collected.
-- The count of affected users was labelled "users with unknown SKUs" on the summary and "unknown
-  SKU, incomplete analysis" on the dashboard. Neither is true of this group: the licence is
-  recognised and priced, it is the usage data that is missing. Both now say so. This mattered
-  because the change above is what lets that count be non-zero for the first time.
-- When the Cloud PC statistics genuinely cannot be collected, the affected users now carry a note
-  saying so, instead of the note being suppressed for anyone who had signed in recently. Suppressing
-  it there meant the people most likely to be using a Cloud PC were the least likely to be told the
-  tool could not measure it.
-- The provisioned-device fallback no longer reports a Cloud PC record's last modification time as a
-  "last connection" date. On the run that surfaced this, that produced dates that were wrong by
-  months, including one machine reported as connected the same day.
-- **Test coverage**: 5,514 -> 5,528 Pester tests. Every fix is mutation-verified: reverting any
-  one of them fails its own guard and nothing else.
+- The remediation plan groups people into action packages. A finding can be deliberately reduced to
+  no saving -- a Cloud PC provisioned days ago, an account still inside its onboarding window, a
+  shared mailbox on legal hold that must NOT be unlicensed -- and those people were still listed
+  inside the action that says to reclaim or unlicense, with nothing beside their name. A consultant
+  working down that list had no way to tell them apart from the real candidates.
+- A package that recovers money now lists only the people it recovers money from. Packages that
+  recover nothing are unchanged: those are reviews, and everyone in them belongs there. That
+  distinction matters more than it sounds -- on the current reference audit, 163 of 261 package
+  memberships book nothing, and the large majority are whole-package reviews such as the 94-seat
+  Business Premium review and the 29 resource-account rows. Removing people simply for booking
+  nothing would have deleted those findings entirely.
+- No figure moves. Every person removed from a list was contributing nothing, so every package
+  total, every tier subtotal and the headline recovery figure are unchanged. The count of people in
+  scope now excludes anyone the plan no longer asks for any action at all, while still including
+  those who remain in the compliance lane.
+- The clearest improvement is a safety one: hold-bound shared mailboxes are no longer listed under
+  "unlicense disabled shared mailboxes", an action that must never be applied to them.
+- **Test coverage**: 5,528 -> 5,535 Pester tests, mutation-verified in both directions -- removing
+  the rule and making it unconditional each fail their own tests.
 
 ## License
 

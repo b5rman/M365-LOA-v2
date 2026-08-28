@@ -1,10 +1,32 @@
 # Changelog
 
-Current: **v0.9.166**
+Current: **v0.9.168**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.168 -- A reclaim list only names the people it is actually reclaiming from
+
+- The remediation plan groups people into action packages. A finding can be deliberately reduced to
+  no saving -- a Cloud PC provisioned days ago, an account still inside its onboarding window, a
+  shared mailbox on legal hold that must NOT be unlicensed -- and those people were still listed
+  inside the action that says to reclaim or unlicense, with nothing beside their name. A consultant
+  working down that list had no way to tell them apart from the real candidates.
+- A package that recovers money now lists only the people it recovers money from. Packages that
+  recover nothing are unchanged: those are reviews, and everyone in them belongs there. That
+  distinction matters more than it sounds -- on the current reference audit, 163 of 261 package
+  memberships book nothing, and the large majority are whole-package reviews such as the 94-seat
+  Business Premium review and the 29 resource-account rows. Removing people simply for booking
+  nothing would have deleted those findings entirely.
+- No figure moves. Every person removed from a list was contributing nothing, so every package
+  total, every tier subtotal and the headline recovery figure are unchanged. The count of people in
+  scope now excludes anyone the plan no longer asks for any action at all, while still including
+  those who remain in the compliance lane.
+- The clearest improvement is a safety one: hold-bound shared mailboxes are no longer listed under
+  "unlicense disabled shared mailboxes", an action that must never be applied to them.
+- **Test coverage**: 5,528 -> 5,535 Pester tests, mutation-verified in both directions -- removing
+  the rule and making it unconditional each fail their own tests.
 
 ### v0.9.166 -- Cloud PC usage statistics are actually collected
 
