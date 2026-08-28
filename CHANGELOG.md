@@ -10,10 +10,11 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Four paid products carried no price row, so every seat of them was costed at zero: they added
   nothing to the reported annual spend, and any reclaim or downgrade involving them either quoted
-  no figure or quoted one that ignored them. Planner Plan 1 and Microsoft 365 E5 without Audio
-  Conferencing are now priced, along with two alternate partnumber spellings of products already
-  in the catalogue (Microsoft 365 Business Premium no-Teams and the M365 E3 no-Teams bundle) --
-  a tenant holding one of those spellings previously showed that licence as free.
+  no figure or quoted one that ignored them. Planner Plan 1 is newly priced. The other three are
+  alternate partnumber spellings of products the catalogue already prices -- Microsoft 365 E5
+  without Audio Conferencing, Microsoft 365 Business Premium no-Teams, and the Microsoft 365 E3
+  no-Teams bundle -- each now carrying the same price as the spelling it duplicates, so a tenant
+  holding one of them no longer shows that licence as free.
 - Because Planner Plan 1 now has a price, Project Plan 3 and Plan 5 shelfware assessments switch
   from "no price is on file for that plan" to a costed downgrade option: the card books the
   difference between the held plan and Planner Plan 1 rather than the full plan cost. That is the

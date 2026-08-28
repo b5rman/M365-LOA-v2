@@ -257,7 +257,7 @@ Describe 'Get-ResolvedSkuPrice' {
             # The brief's original example ('Office_365_E3_(no_Teams)') is PRICED on master today
             # (19.79, added by PR #111), which would silently turn this into a held-first test.
             # Its replacement ('Microsoft_365_E5_without_Audio_Conferencing') was priced in turn by
-            # the 2026-08-28 catalogue-gap pass (58.00) -- the drift guard below caught it exactly as
+            # the 2026-08-28 catalogue-gap pass (54.60) -- the drift guard below caught it exactly as
             # designed. Substituted again with a spelling that is genuinely unpriced today:
             # the E5 calling-minutes variant, which alias-resolves to a priced SPE_E5.
             # The precondition below is the drift guard -- if a future pricing sweep prices the held
