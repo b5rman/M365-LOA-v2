@@ -1,10 +1,22 @@
 # Changelog
 
-Current: **v0.9.174**
+Current: **v0.9.175**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.175 -- The Copilot tab appears only when the tenant holds Copilot
+
+- On a tenant holding no Copilot licenses at all, the dashboard still showed a Copilot tab
+  full of zeros -- and a leftover adoption-trend file from an earlier run could even re-reveal
+  it. The tab (button and panel both) is now rendered only when at least one account actually
+  holds a Copilot license, decided from license assignments alone: a tenant with Copilot
+  seats but a failed usage report keeps the tab with its hedged wording, and seats with zero
+  usage keep it too -- that reclaim story is what the tab exists for. The Word report's
+  Copilot figures are unaffected in every state.
+- **Test coverage**: gated on 5,658 passing Pester tests (7 added across the three
+  visibility states, including the extraction contract the Word report depends on).
 
 ### v0.9.174 -- A hovered table header follows the light theme
 

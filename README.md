@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,651 tests
+tests/                                   # 29 Pester test files, 5,658 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,18 +443,19 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.174** -- latest change below; the full history (179 entries) is in
+Current: **v0.9.175** -- latest change below; the full history (180 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.174 -- A hovered table header follows the light theme
+### v0.9.175 -- The Copilot tab appears only when the tenant holds Copilot
 
-- In the dashboard's white theme, hovering a sortable table header (for example the Category
-  column in a finding's drill-down) painted the dark theme's deep purple fill under
-  light-theme text -- a 1.7-to-1 contrast patch on an otherwise white table. The hover color
-  now follows the chosen theme through its own design token: a soft lavender in the light
-  theme (5.4-to-1 against the header text), and the exact same fill as before in the dark
-  theme, verified by hovering the reported element in a real browser in both themes.
-- **Test coverage**: gated on 5,651 passing Pester tests (2 added: a both-themes guard
-  over every header-hover fill and a contrast pin computed from the declared values).
+- On a tenant holding no Copilot licenses at all, the dashboard still showed a Copilot tab
+  full of zeros -- and a leftover adoption-trend file from an earlier run could even re-reveal
+  it. The tab (button and panel both) is now rendered only when at least one account actually
+  holds a Copilot license, decided from license assignments alone: a tenant with Copilot
+  seats but a failed usage report keeps the tab with its hedged wording, and seats with zero
+  usage keep it too -- that reclaim story is what the tab exists for. The Word report's
+  Copilot figures are unaffected in every state.
+- **Test coverage**: gated on 5,658 passing Pester tests (7 added across the three
+  visibility states, including the extraction contract the Word report depends on).
 
 See [LICENSE](LICENSE) for details.
