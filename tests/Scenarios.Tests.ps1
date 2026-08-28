@@ -4744,7 +4744,11 @@ Describe 'Scenario evaluation -- 160-RoomEquipment' {
         $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         $results = Invoke-Scenarios -Scenarios @($script:scenario160) -Context $ctx -TenantContext $script:tenant
         $results[0].Text | Should -Match 'Booking-only resource mailboxes require no license'
-        $results[0].Text | Should -Match 'Teams Rooms Basic/Pro license is needed only when a Teams Rooms device signs in'
+        # Owner request 2026-08-28: the static Rooms-device ask this used to pin is now a
+        # measured determination. This fixture is a raw [UserContext]::new(), so
+        # IsAccountEnabled defaults to $false -- it is STATE 1 (sign-in blocked).
+        $results[0].Text | Should -Match 'Sign-in is blocked on this account, so no Teams Rooms device can sign in with it'
+        $results[0].Text | Should -Not -Match 'is needed only when a Teams Rooms device signs in'
     }
 
     Context 'Batch 4b BUG 1 -- calling-plan/Teams Phone SKUs are room-permitted, not removable' {
@@ -4810,7 +4814,12 @@ Describe 'Scenario evaluation -- 160-RoomEquipment' {
             $rec = $results | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'Booking-only resource mailboxes require no license'
-            $rec.Text | Should -Match 'Teams Rooms Basic/Pro license is needed only when a Teams Rooms device signs in'
+            # The Rooms-device rule is still stated -- as a CONSEQUENCE of the measured
+            # sign-in record rather than as an ask. New-BaseUserContext carries a recent
+            # sign-in (2025-03-01 / 10 days), so this fixture is STATE 3.
+            $rec.Text | Should -Match 'A sign-in is on record for this account'
+            $rec.Text | Should -Match 'a Teams Rooms Basic license \(no cost, limited to 25 per tenant\) or Teams Rooms Pro is required'
+            $rec.Text | Should -Not -Match 'is needed only when a Teams Rooms device signs in'
             $rec.Text | Should -Match 'Exchange Online \(Plan 2\)'
         }
 
@@ -4826,6 +4835,322 @@ Describe 'Scenario evaluation -- 160-RoomEquipment' {
             $rec.Text | Should -Match 'remove the license entirely'
             $rec.Text | Should -Match 'Teams Rooms Basic/Pro'
             $rec.Text | Should -Not -Match 'typically only need a Teams Rooms license'
+        }
+    }
+
+    # ====================================================================
+    # Owner request 2026-08-28 -- the Teams-Rooms-device question is ANSWERED from
+    # measured data instead of delegated to the reader. Four states, each pinned with
+    # at least one discriminating control:
+    #   1 sign-in blocked / 2a no record + post-Apr-2020 / 2b no record + older or
+    #   unknown / 3 a record exists / 4 sign-in data not collected.
+    #
+    # FIXTURE TRAP this Context exists to avoid: New-BaseUserContext ships a RECENT
+    # sign-in (LastSignIn '2025-03-01', DaysSinceSignIn 10), so every fixture that does
+    # not blank those fields is STATE 3 -- which is exactly why the two pre-existing
+    # 160 Describes above land there. New-Room160Ctx blanks them by default and makes
+    # each caller opt back in, mirroring how 030's never-signed-in fixtures are built.
+    # ====================================================================
+    Context 'Owner request 2026-08-28 -- Teams-Rooms-device determination from sign-in data' {
+        BeforeAll {
+            function script:New-Room160Ctx {
+                param(
+                    [switch]$Licensed,
+                    [switch]$Disabled,
+                    [switch]$NoSignInData,
+                    [string]$LastSignIn = '',
+                    [object]$SignInDays = '',
+                    [string]$LastNonInteractive = '',
+                    [object]$NonInteractiveDays = '',
+                    [string]$Created = '',
+                    [int]$Devices = 0
+                )
+                $ctx = New-BaseUserContext
+                $ctx.UPN = 'room160@contoso.com'
+                $ctx.IsRoomOrEquipment = $true
+                $ctx.MailboxType = 'RoomMailbox'
+                # Blank by default -- see the trap note on the Context above.
+                $ctx.LastSignIn = $LastSignIn
+                $ctx.DaysSinceSignIn = $SignInDays
+                $ctx.LastNonInteractiveSignIn = $LastNonInteractive
+                $ctx.DaysSinceNonInteractive = $NonInteractiveDays
+                $ctx.AccountCreatedDate = $Created
+                $ctx.ManagedDeviceCount = $Devices
+                $ctx.IsAccountEnabled = -not $Disabled
+                $ctx.SignInDataLoaded = -not $NoSignInData
+                if ($Licensed) {
+                    # The fallback branch: one non-room SKU, no room SKU, well under 50 GB
+                    # so the EXO Plan 2 size justification does not absorb it.
+                    $ctx.IsLicensed = $true
+                    $ctx.SkuList = @('EXCHANGEENTERPRISE')
+                    $ctx.MailboxSizeMB = 5000
+                } else {
+                    $ctx.IsLicensed = $false
+                    $ctx.SkuList = @()
+                }
+                return $ctx
+            }
+
+            function script:Get-Room160Rec {
+                param([UserContext]$Ctx, [object]$DevicesLoaded = $null)
+                $t = New-TestTenantContext
+                # New-TestTenantContext carries NO ManagedDevicesLoaded key, which the
+                # scenario reads as NOT loaded (028/225/226/227/260 convention). A test
+                # that needs the flag either way states it.
+                if ($null -ne $DevicesLoaded) { $t.ManagedDevicesLoaded = [bool]$DevicesLoaded }
+                $res = Invoke-Scenarios -Scenarios @($script:scenario160) -Context $Ctx -TenantContext $t
+                return @($res | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+            }
+
+            # Every state's card, built once. The four the spec names, plus the
+            # sub-states that carry their own wording.
+            $script:r160State1  = Get-Room160Rec (New-Room160Ctx -Disabled)
+            $script:r160State1L = Get-Room160Rec (New-Room160Ctx -Licensed -Disabled)
+            $script:r160State2a = Get-Room160Rec (New-Room160Ctx -Created '2023-06-15')
+            $script:r160State2b = Get-Room160Rec (New-Room160Ctx -Created '2018-11-02')
+            $script:r160State2u = Get-Room160Rec (New-Room160Ctx -Created '')
+            $script:r160State3  = Get-Room160Rec (New-Room160Ctx -LastSignIn '2026-08-20' -SignInDays 8)
+            $script:r160State4  = Get-Room160Rec (New-Room160Ctx -NoSignInData)
+            $script:r160State4L = Get-Room160Rec (New-Room160Ctx -Licensed -NoSignInData)
+            $script:r160All = @(
+                $script:r160State1, $script:r160State1L, $script:r160State2a, $script:r160State2b,
+                $script:r160State2u, $script:r160State3, $script:r160State4, $script:r160State4L
+            )
+        }
+
+        It 'Non-vacuity: every state fixture actually produced a ROOM_EQUIPMENT card' {
+            # Invoke-Scenarios swallows an Evaluate exception, so a null-field crash would
+            # otherwise read as "the assertion below found nothing to disagree with".
+            foreach ($r in $script:r160All) { $r | Should -Not -BeNullOrEmpty }
+            # CodeRabbit (PR #215): an array literal keeps $null slots, so counting slots could
+            # never fail -- count the non-null cards so the assertion measures what it names.
+            @($script:r160All | Where-Object { $null -ne $_ }).Count | Should -Be 8
+        }
+
+        # ---- STATE 1 -- sign-in disabled -------------------------------------
+        It 'State 1: a sign-in-disabled room states booking-only is confirmed by configuration' {
+            $script:r160State1.Text | Should -Match 'Sign-in is blocked on this account, so no Teams Rooms device can sign in with it\.'
+            $script:r160State1.Text | Should -Match 'No Teams Rooms license is needed while sign-in stays blocked\.'
+        }
+
+        It 'State 1: the card does NOT ask the reader whether a device signs in' {
+            $script:r160State1.Text | Should -Not -Match 'is needed only when a Teams Rooms device signs in'
+            $script:r160State1.Text | Should -Not -Match 'A sign-in is on record'
+            $script:r160State1.Text | Should -Not -Match 'could not be determined'
+        }
+
+        It 'State 1: the licensed fallback branch carries the identical determination' {
+            $script:r160State1L.Text | Should -Match 'Sign-in is blocked on this account, so no Teams Rooms device can sign in with it\.'
+            $script:r160State1L.Text | Should -Not -Match 'is needed only when a Teams Rooms device signs in'
+            # The fallback branch's own contract is untouched.
+            $script:r160State1L.Text | Should -Match 'Option 1: remove the license entirely'
+            $script:r160State1L.Text | Should -Match 'Option 2: replace it with Teams Rooms Basic/Pro'
+            $script:r160State1L.Confidence | Should -Be 'Review'
+        }
+
+        It 'State 1 OUTRANKS a sign-in record -- a blocked account cannot be signed into now' {
+            # DISCRIMINATING CONTROL for the priority order: identical fixture to state 3
+            # except IsAccountEnabled. Without the ordering this would read as state 3.
+            $rec = Get-Room160Rec (New-Room160Ctx -Disabled -LastSignIn '2026-08-20' -SignInDays 8)
+            $rec.Text | Should -Match 'Sign-in is blocked on this account'
+            $rec.Text | Should -Not -Match 'A sign-in is on record'
+        }
+
+        It 'State 1 OUTRANKS an uncollected sign-in report -- the enabled flag is measured separately' {
+            # IsAccountEnabled comes from the directory object, not from the sign-in
+            # report, so state 1 survives state 4's cause.
+            $rec = Get-Room160Rec (New-Room160Ctx -Disabled -NoSignInData)
+            $rec.Text | Should -Match 'Sign-in is blocked on this account'
+            $rec.Text | Should -Not -Match 'was not collected on this run'
+        }
+
+        # ---- STATE 2 -- data loaded, no record -------------------------------
+        It 'State 2a: an account created after April 2020 gets the complete-record claim' {
+            $script:r160State2a.Text | Should -Match 'No interactive or non-interactive sign-in is recorded for this account\.'
+            $script:r160State2a.Text | Should -Match 'Entra sign-in records cover its entire lifetime \(created 2023-06-15\), so no Teams Rooms device has ever signed in with it\.'
+            $script:r160State2a.Text | Should -Match 'No Teams Rooms license is needed today\.'
+        }
+
+        It 'State 2b: an account created BEFORE April 2020 never gets the completeness claim' {
+            # The other direction of 030-NeverSignedIn's April-2020 bucket test.
+            $script:r160State2b.Text | Should -Match 'which is consistent with a booking-only resource'
+            $script:r160State2b.Text | Should -Match 'Entra has only recorded interactive sign-ins since April 2020 and non-interactive sign-ins since May 2020, so an earlier device sign-in would not appear here\.'
+            $script:r160State2b.Text | Should -Not -Match 'cover its entire lifetime'
+            $script:r160State2b.Text | Should -Not -Match 'has ever signed in with it'
+            $script:r160State2b.Text | Should -Not -Match 'No Teams Rooms license is needed today'
+        }
+
+        It 'State 2b: an UNKNOWN creation date takes the same qualified wording' {
+            $script:r160State2u.Text | Should -Match 'Entra has only recorded interactive sign-ins since April 2020'
+            $script:r160State2u.Text | Should -Not -Match 'cover its entire lifetime'
+        }
+
+        It 'State 2b: an unparseable creation date fails CLOSED to the qualified wording' {
+            # TryParseExact returning false must not leave $roomCreatedComplete true.
+            $rec = Get-Room160Rec (New-Room160Ctx -Created 'not-a-date')
+            $rec.Text | Should -Not -Match 'cover its entire lifetime'
+            $rec.Text | Should -Match 'Entra has only recorded interactive sign-ins since April 2020'
+        }
+
+        It 'State 2: the boundary is 1 MAY 2020 -- the LATER of the two channels'' coverage dates' {
+            # This card's negative rests on BOTH signInActivity fields being blank, and
+            # Microsoft documents the two coverage starts separately: interactive "going
+            # back to April 2020", non-interactive "going back to May 2020"
+            # (learn.microsoft.com/graph/api/resources/signinactivity). So the completeness
+            # claim may only be made from 1 May 2020. Both directions, one day apart.
+            (Get-Room160Rec (New-Room160Ctx -Created '2020-05-01')).Text |
+                Should -Match 'cover its entire lifetime'
+            (Get-Room160Rec (New-Room160Ctx -Created '2020-04-30')).Text |
+                Should -Not -Match 'cover its entire lifetime'
+        }
+
+        It 'State 2: an account inside the Apr-May 2020 gap gets NO completeness claim' {
+            # THE REGRESSION THIS PINS: using 030's own 1 Apr 2020 boundary here would
+            # extend an interactive-only guarantee to the non-interactive channel, which
+            # Entra did not yet cover. 15 Apr 2020 is inside that gap.
+            $rec = Get-Room160Rec (New-Room160Ctx -Created '2020-04-15')
+            $rec.Text | Should -Not -Match 'cover its entire lifetime'
+            $rec.Text | Should -Not -Match 'has ever signed in with it'
+            $rec.Confidence | Should -Be 'Review'
+        }
+
+        It 'State 2: 2a keeps High and 2b demotes to Review on the unlicensed branch' {
+            # Confidence is EVIDENCE STRENGTH: 2a is a closed determination, 2b is the
+            # bucket 030:775 itself demotes and its own closing sentence asks the reader
+            # to review. Savings stays 0 on both.
+            $script:r160State2a.Confidence | Should -Be 'High'
+            $script:r160State2b.Confidence | Should -Be 'Review'
+            $script:r160State2u.Confidence | Should -Be 'Review'
+            $script:r160State2a.Savings | Should -Be 0
+            $script:r160State2b.Savings | Should -Be 0
+        }
+
+        # ---- STATE 3 -- a record exists --------------------------------------
+        It 'State 3: names the last interactive sign-in, its age, and the licensing consequence' {
+            $script:r160State3.Text | Should -Match 'A sign-in is on record for this account: the last interactive sign-in was 2026-08-20, 8 days ago\.'
+            $script:r160State3.Text | Should -Match 'If a Teams Rooms device uses this account, a Teams Rooms Basic license \(no cost, limited to 25 per tenant\) or Teams Rooms Pro is required\.'
+            $script:r160State3.Text | Should -Match 'Review which device or service uses this account\.'
+        }
+
+        It 'State 3: uses the NON-interactive channel only when the interactive one is blank' {
+            $ni = Get-Room160Rec (New-Room160Ctx -LastNonInteractive '2026-07-01' -NonInteractiveDays 58)
+            $ni.Text | Should -Match 'the last non-interactive sign-in was 2026-07-01, 58 days ago'
+            # DISCRIMINATING CONTROL: with BOTH channels present the interactive one wins,
+            # so the sentence can never name the wrong channel.
+            $both = Get-Room160Rec (New-Room160Ctx -LastSignIn '2026-08-20' -SignInDays 8 `
+                -LastNonInteractive '2026-07-01' -NonInteractiveDays 58)
+            $both.Text | Should -Match 'the last interactive sign-in was 2026-08-20, 8 days ago'
+            $both.Text | Should -Not -Match 'non-interactive sign-in was'
+        }
+
+        It 'State 3: a SAME-DAY sign-in still renders "0 days ago" (the -ne '''' dead-guard trap)' {
+            # DaysSinceSignIn is [object] holding [int] or '', and `0 -ne ''` is $false --
+            # a `-ne ''` guard would silently drop the age clause for a device that
+            # connected today, the single most interesting case on this card.
+            $rec = Get-Room160Rec (New-Room160Ctx -LastSignIn '2026-08-28' -SignInDays 0)
+            $rec.Text | Should -Match 'the last interactive sign-in was 2026-08-28, 0 days ago'
+        }
+
+        It 'State 3: an unmeasured day count drops the age clause rather than inventing one' {
+            $rec = Get-Room160Rec (New-Room160Ctx -LastSignIn '2026-08-20' -SignInDays '')
+            $rec.Text | Should -Match 'the last interactive sign-in was 2026-08-20\.'
+            $rec.Text | Should -Not -Match 'days ago'
+        }
+
+        It 'State 3: Intune corroborates ONLY with the inventory loaded AND a count above zero' {
+            $ctx = New-Room160Ctx -LastSignIn '2026-08-20' -SignInDays 8 -Devices 2
+            (Get-Room160Rec $ctx -DevicesLoaded $true).Text |
+                Should -Match 'Intune shows 2 enrolled devices registered to this account\.'
+        }
+
+        It 'State 3: singular/plural of the device count agrees (Get-LoaCountPhrase)' {
+            $ctx = New-Room160Ctx -LastSignIn '2026-08-20' -SignInDays 8 -Devices 1
+            (Get-Room160Rec $ctx -DevicesLoaded $true).Text |
+                Should -Match 'Intune shows 1 enrolled device registered to this account\.'
+        }
+
+        It 'State 3: a ZERO device count renders no Intune claim even when the inventory loaded' {
+            # A measured zero is not evidence of anything on this card, and rendering
+            # "0 enrolled devices" would read as a corroborated negative.
+            $ctx = New-Room160Ctx -LastSignIn '2026-08-20' -SignInDays 8 -Devices 0
+            (Get-Room160Rec $ctx -DevicesLoaded $true).Text | Should -Not -Match 'Intune shows'
+        }
+
+        It 'State 3: ManagedDevicesLoaded=false withholds the claim even with devices in ctx' {
+            # THE fetch-failed trap: a failed inventory reports 0 for every account, so the
+            # flag -- not the count -- decides whether the sentence may be rendered at all.
+            $ctx = New-Room160Ctx -LastSignIn '2026-08-20' -SignInDays 8 -Devices 3
+            (Get-Room160Rec $ctx -DevicesLoaded $false).Text | Should -Not -Match 'Intune shows'
+        }
+
+        It 'State 3: an ABSENT ManagedDevicesLoaded key withholds the claim too (fail-closed)' {
+            $ctx = New-Room160Ctx -LastSignIn '2026-08-20' -SignInDays 8 -Devices 3
+            (Get-Room160Rec $ctx).Text | Should -Not -Match 'Intune shows'
+        }
+
+        It 'State 3: the unlicensed branch demotes to Review -- the question is genuinely open' {
+            $script:r160State3.Confidence | Should -Be 'Review'
+            $script:r160State3.Savings | Should -Be 0
+            $script:r160State3.Tier | Should -Be 2
+        }
+
+        # ---- STATE 4 -- sign-in data not collected ---------------------------
+        It 'State 4: keeps the ask and NAMES the cause' {
+            $script:r160State4.Text | Should -Match 'Sign-in activity was not collected on this run, so whether a device signs in with this account could not be determined\.'
+            $script:r160State4.Text | Should -Match 'Review whether a Teams Rooms device uses this account before changing its licensing\.'
+        }
+
+        It 'State 4: never claims a determination it could not make' {
+            $script:r160State4.Text | Should -Not -Match 'No interactive or non-interactive sign-in is recorded'
+            $script:r160State4.Text | Should -Not -Match 'A sign-in is on record'
+            $script:r160State4.Text | Should -Not -Match 'No Teams Rooms license is needed'
+        }
+
+        It 'State 4 OUTRANKS a stray record -- an unloaded report is never read as measured' {
+            # DISCRIMINATING CONTROL for the 4-before-3 evaluation order. The combination
+            # cannot occur in production (SignInDataLoaded is derived from the same lookup
+            # that populates LastSignIn), but nothing else pins WHICH way the code breaks
+            # the tie if that coupling ever changes -- and the fail-closed direction is to
+            # report the data as uncollected rather than to quote a record from a report
+            # the run never loaded.
+            $rec = Get-Room160Rec (New-Room160Ctx -NoSignInData -LastSignIn '2026-08-20' -SignInDays 8)
+            $rec.Text | Should -Match 'was not collected on this run'
+            $rec.Text | Should -Not -Match 'A sign-in is on record'
+        }
+
+        It 'State 4: demotes the unlicensed branch to Review, and the fallback branch stays Review' {
+            $script:r160State4.Confidence | Should -Be 'Review'
+            $script:r160State4L.Confidence | Should -Be 'Review'
+            $script:r160State4L.Text | Should -Match 'was not collected on this run'
+        }
+
+        # ---- Cross-cutting contracts ----------------------------------------
+        It 'No state renders the old static ask on either branch' {
+            foreach ($r in $script:r160All) {
+                $r.Text | Should -Not -Match 'is needed only when a Teams Rooms device signs in'
+            }
+        }
+
+        It 'Every state stays money-free -- no euro figure and Savings 0' {
+            $euro = [char]0x20AC
+            foreach ($r in $script:r160All) {
+                $r.Text | Should -Not -Match ([regex]::Escape($euro))
+                $r.Savings | Should -Be 0
+                $r.Tier | Should -Be 2
+            }
+        }
+
+        It 'Every rendered sentence fits the body budget and nothing glues on any state' {
+            # The dashboards' splitter is case-SENSITIVE, so a lowercase follow-on would
+            # glue two sentences into one oversized bullet (the PR #107 class).
+            foreach ($r in $script:r160All) {
+                foreach ($s in (& $script:atxSentences $r.Text)) {
+                    if ($s -match $script:atxCalloutLead) { continue }
+                    (& $script:atxWordCount $s) | Should -BeLessOrEqual 40 `
+                        -Because "160 sentence '$s' must fit the body budget"
+                }
+                $r.Text | Should -Not -CMatch '[.!?]\s+[a-z]'
+            }
         }
     }
 }
@@ -51638,7 +51963,11 @@ Describe 'Task S2 -- Option N: sentence shape on the remaining Options run-ons (
         It 'Keeps the held-SKU name, the Rooms-device rule and the money pins' {
             $rec = Get-S2Rec160
             $rec.Text | Should -Match 'Exchange Online \(Plan 2\)'
-            $rec.Text | Should -Match 'Teams Rooms Basic/Pro license is needed only when a Teams Rooms device signs in'
+            # Owner request 2026-08-28 re-pointed the Rooms-device rule from a static ask
+            # to a measured consequence; Get-S2Rec160's fixture is STATE 3 (a recent
+            # sign-in on record). Savings / Confidence / Tier are UNCHANGED by that work.
+            $rec.Text | Should -Match 'A sign-in is on record for this account'
+            $rec.Text | Should -Match 'or Teams Rooms Pro is required'
             $rec.Savings | Should -Be 0
             $rec.Confidence | Should -Be 'Review'
             $rec.Tier | Should -Be 2
