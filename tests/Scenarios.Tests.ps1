@@ -8538,6 +8538,10 @@ Describe 'Scenario evaluation -- 260-BizPremiumSecurityWaste' {
         $defRec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -match 'User has both Business Premium and Defender Suite' }
         $defRec | Should -Not -BeNullOrEmpty
         $defRec.Savings | Should -Be 0
+        # CodeRabbit (PR #213): pin the tier too -- a Tier-1 record with Savings 0 is the
+        # OutputWriter full-cost override trap (D5), so zero-savings alone cannot prove the
+        # card is safe. 260:405 sets Tier 2 explicitly.
+        $defRec.Tier | Should -Be 2
     }
 
     It 'Fires BIZ_PURVIEW_WASTE when Purview Suite assigned but no Purview config deployed' {
@@ -8747,6 +8751,10 @@ Describe 'Scenario evaluation -- 260-BizPremiumSecurityWaste' {
         $defRec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -match 'User has both Business Premium and Defender Suite' }
         $defRec | Should -Not -BeNullOrEmpty
         $defRec.Savings | Should -Be 0
+        # CodeRabbit (PR #213): pin the tier too -- a Tier-1 record with Savings 0 is the
+        # OutputWriter full-cost override trap (D5), so zero-savings alone cannot prove the
+        # card is safe. 260:405 sets Tier 2 explicitly.
+        $defRec.Tier | Should -Be 2
         $defRec.Confidence | Should -Be 'Review'
     }
 
@@ -57387,6 +57395,10 @@ Describe 'Owner decision 2026-08-28 -- 260 suppresses the netted-to-zero downgra
         $defRec = @($recs | Where-Object { $_.Text -match 'User has both Business Premium and Defender Suite' })[0]
         $defRec | Should -Not -BeNullOrEmpty
         $defRec.Savings | Should -Be 0
+        # CodeRabbit (PR #213): pin the tier too -- a Tier-1 record with Savings 0 is the
+        # OutputWriter full-cost override trap (D5), so zero-savings alone cannot prove the
+        # card is safe. 260:405 sets Tier 2 explicitly.
+        $defRec.Tier | Should -Be 2
     }
 
     It 'UNMEASURED DATA IS NOT SUPPRESSED: an unchecked MDO run whose figure survives still renders the precaution' {
