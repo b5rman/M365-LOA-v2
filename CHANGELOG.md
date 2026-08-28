@@ -17,7 +17,7 @@ Pester test count the change was gated on. The current release is summarised in
   something to say is unchanged: a downgrade that nets a real saving still books it, the
   Purview and Defender-Suite findings on the same seat still report independently, and a seat
   whose coverage could not be measured keeps its hedged card.
-- **Test coverage**: gated on GATE_COUNT passing Pester tests (9 added for the suppression and
+- **Test coverage**: gated on 5,599 passing Pester tests (9 added for the suppression and
   its controls, 7 rewritten keeping their discriminating purpose).
 
 ### v0.9.170 -- A Cloud PC's own age is read in the right calendar again; Defender coverage is never claimed for a mailbox that doesn't exist

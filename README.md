@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,590 tests
+tests/                                   # 29 Pester test files, 5,599 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -457,7 +457,7 @@ Current: **v0.9.171** -- latest change below; the full history (176 entries) is 
   something to say is unchanged: a downgrade that nets a real saving still books it, the
   Purview and Defender-Suite findings on the same seat still report independently, and a seat
   whose coverage could not be measured keeps its hedged card.
-- **Test coverage**: gated on GATE_COUNT passing Pester tests (9 added for the suppression and
+- **Test coverage**: gated on 5,599 passing Pester tests (9 added for the suppression and
   its controls, 7 rewritten keeping their discriminating purpose).
 
 See [LICENSE](LICENSE) for details.
