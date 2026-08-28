@@ -6826,3 +6826,141 @@ Describe 'Get-LoaCountPhrase (PR-A pluralization)' {
     It 'renders zero as plural' { Get-LoaCountPhrase -Count 0 -Singular 'add-on' | Should -BeExactly '0 add-ons' }
     It 'honors an explicit plural' { Get-LoaCountPhrase -Count 2 -Singular 'mailbox' -Plural 'mailboxes' | Should -BeExactly '2 mailboxes' }
 }
+
+# ============================================================================
+# Format-PolicyNameBulletSentences (Task F, owner request 2026-08-28)
+#
+# The whole point of this helper is that its output SPLITS -- one bullet per policy in
+# both dashboards. So the tests below are in two halves: the shape of the string, and
+# the shape of the string AFTER the renderers' splitter has run over it. The second
+# half is the one that can actually fail for a real reason, because the splitter is
+# case-SENSITIVE and a sentence not beginning [A-Z0-9] silently GLUES onto the previous
+# bullet instead of starting a new one (the PR #107 class).
+# ============================================================================
+Describe 'Format-PolicyNameBulletSentences -- one sentence per policy name' {
+    BeforeAll {
+        # The renderers' sentence splitter, mirrored from
+        # tests/AssessmentTextBudget.Tests.ps1's $ToStaticSentences (which in turn mirrors
+        # tools/Measure-AssessmentText.ps1 and M365-Heatmap.ps1's formatRecBody:2845):
+        # cleanBody's separator rewrites first, then a case-SENSITIVE split. -csplit is
+        # load-bearing -- PowerShell's -split is case-insensitive by default and would
+        # break where the dashboards glue, hiding exactly the defect this helper prevents.
+        $script:fpSplit = {
+            param([string]$Text)
+            $t = "$Text".Trim()
+            $t = $t -replace "\s*$([char]0x2014)\s*", ', '
+            $t = $t -replace '\s*--\s*', ', '
+            $t = $t -replace ';\s*', ', '
+            $t = $t -replace ',\s*,', ','
+            $t = $t -replace '^,\s*', ''
+            return @($t -csplit '(?<=[.!?])\s+(?=[A-Z0-9])')
+        }
+        $script:fpNames6 = @(
+            'CA02 [MFA] AllApps:AllUsers:IPv6_or_Country'
+            'CA03 [BLOCK] AllApps:AllUsers:Blocked_non_whitelisted_countries'
+            'CA06 [MFA] FortiClient:All Users:Always enforce MFA when starting VPN'
+            'CA07 [BLOCK] AllApps:AllUsers:Legacy authentication'
+            'CA09 [MFA] Azure Management:Admins:Require MFA for Azure management'
+            'Microsoft-managed: Multifactor authentication for admins accessing Microsoft Admin Portals'
+        )
+    }
+
+    Context 'Shape' {
+        It 'returns an empty string for an empty or null list -- callers splice it unconditionally' {
+            Format-PolicyNameBulletSentences -Names @() -PolicyKind 'CA' | Should -BeExactly ''
+            Format-PolicyNameBulletSentences -Names $null -PolicyKind 'CA' | Should -BeExactly ''
+        }
+
+        It 'renders a single name as one complete sentence' {
+            Format-PolicyNameBulletSentences -Names @('Require MFA') -PolicyKind 'CA' |
+                Should -BeExactly 'CA policy 1 of 1: "Require MFA". '
+        }
+
+        It 'numbers every name against the TOTAL and quotes each one WHOLE' {
+            $out = Format-PolicyNameBulletSentences -Names $script:fpNames6 -PolicyKind 'CA'
+            for ($i = 0; $i -lt 6; $i++) {
+                # [regex]::Escape, not -BeLike: these names carry '[MFA]' / '[BLOCK]', which
+                # a wildcard match reads as a character class and silently mismatches.
+                $expected = "CA policy $($i + 1) of 6: `"$($script:fpNames6[$i])`"."
+                $out | Should -Match ([regex]::Escape($expected)) -Because 'a policy name is an identifier -- it is never truncated'
+            }
+            # The verbose Microsoft-managed name carries its OWN colon; the surrounding
+            # quotes are what keep it from reading as a second clause (PR-A D1).
+            $out | Should -BeLike '*"Microsoft-managed: Multifactor authentication for admins accessing Microsoft Admin Portals".*'
+        }
+
+        It 'ends with a trailing space so a caller can splice it as ". ${sentences}Next sentence."' {
+            $out = Format-PolicyNameBulletSentences -Names @('A', 'B') -PolicyKind 'CA'
+            $out | Should -Match ' $'
+            $out | Should -Not -Match '^\s' -Because 'the caller owns the space after its own headline period; a leading one would double it'
+        }
+
+        It 'caps at $Cap sentences and discloses the remainder as a COUNT, never a silent drop' {
+            $names = 1..12 | ForEach-Object { "Policy $_" }
+            $out = Format-PolicyNameBulletSentences -Names $names -PolicyKind 'CA' -Cap 8
+            $out | Should -BeLike '*CA policy 8 of 12: "Policy 8".*'
+            $out | Should -Not -BeLike '*Policy 9*'
+            $out | Should -BeLike '*And 4 more CA policies apply.*'
+        }
+
+        It 'agrees its verb and noun with the overflow count (the PR-A "1 add-on(s)" class)' {
+            $names = 1..9 | ForEach-Object { "Policy $_" }
+            (Format-PolicyNameBulletSentences -Names $names -PolicyKind 'CA' -Cap 8) |
+                Should -BeLike '*And 1 more CA policy applies.*'
+        }
+
+        It 'upper-cases the kind lead itself so a lowercase caller cannot produce a gluing sentence' {
+            # The defensive half of the splitter contract: 110 passes 'risk-based CA'.
+            $out = Format-PolicyNameBulletSentences -Names @('Sign-in risk high') -PolicyKind 'risk-based CA'
+            $out | Should -BeExactly 'Risk-based CA policy 1 of 1: "Sign-in risk high". '
+        }
+
+        It 'keeps the caller''s own casing in the mid-sentence overflow tail' {
+            $names = 1..9 | ForEach-Object { "Policy $_" }
+            (Format-PolicyNameBulletSentences -Names $names -PolicyKind 'risk-based CA' -Cap 8) |
+                Should -BeLike '*And 1 more risk-based CA policy applies.*'
+        }
+    }
+
+    Context 'Splitter compatibility -- the output really does become one bullet per policy' {
+        It 'a headline plus N names splits into exactly 1 + N rendered sentences' {
+            $headline = 'User is targeted by 6 Conditional Access policies but has no Entra ID P1 entitlement.'
+            $text = "$headline $(Format-PolicyNameBulletSentences -Names $script:fpNames6 -PolicyKind 'CA')"
+            $parts = & $script:fpSplit $text
+            $parts.Count | Should -Be 7 -Because 'one headline bullet plus one bullet per policy'
+            $parts[0] | Should -BeExactly $headline
+            for ($i = 1; $i -le 6; $i++) {
+                $parts[$i] | Should -BeExactly "CA policy $i of 6: `"$($script:fpNames6[$i - 1])`"."
+            }
+        }
+
+        It 'the over-cap tail is its own bullet too' {
+            $names = 1..10 | ForEach-Object { "Policy $_" }
+            $text = "Headline sentence here. $(Format-PolicyNameBulletSentences -Names $names -PolicyKind 'CA' -Cap 8)"
+            $parts = & $script:fpSplit $text
+            $parts.Count | Should -Be 10 -Because '1 headline + 8 capped names + 1 overflow count'
+            $parts[-1] | Should -BeExactly 'And 2 more CA policies apply.'
+        }
+
+        It 'every emitted sentence begins with [A-Z0-9], so none can glue onto its predecessor' {
+            $text = Format-PolicyNameBulletSentences -Names $script:fpNames6 -PolicyKind 'risk-based CA' -Cap 3
+            foreach ($p in (& $script:fpSplit $text)) {
+                $p | Should -Match '^[A-Z0-9]' -Because 'the renderers'' split regex requires [A-Z0-9] after the whitespace -- a quote or a lowercase word GLUES'
+            }
+            # Non-vacuity: the same detector really does fire on a gluing sentence.
+            @(& $script:fpSplit 'One sentence. "quoted lead" follows.').Count | Should -Be 1
+        }
+
+        It 'the trailing-space form leaves the FOLLOWING sentence intact in both states' {
+            # The empty state must not leave a double space, and the populated state must
+            # not swallow the next sentence -- the two failure modes of the splice contract.
+            $tail = 'Conditional Access requires Entra ID P1.'
+            $empty = Format-PolicyNameBulletSentences -Names @() -PolicyKind 'CA'
+            "Headline here. ${empty}$tail" | Should -BeExactly "Headline here. $tail"
+            $one = Format-PolicyNameBulletSentences -Names @('Require MFA') -PolicyKind 'CA'
+            $parts = & $script:fpSplit "Headline here. ${one}$tail"
+            $parts.Count | Should -Be 3
+            $parts[-1] | Should -BeExactly $tail
+        }
+    }
+}

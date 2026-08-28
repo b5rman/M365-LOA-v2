@@ -24676,25 +24676,50 @@ Describe 'Batch 3 -- 110-ComplianceGaps policy/role names (Item 1)' {
         $script:b3t110 = New-TestTenantContext
     }
 
-    It 'CA_COMPLIANCE names 1-3 CA policies inline after the count' {
+    # Task F (owner request 2026-08-28): the CA policy NAMES moved out of the headline
+    # sentence's parenthetical and became one SENTENCE EACH, because both dashboards
+    # bullet a body one bullet per sentence and the old inline list rendered as a single
+    # ~60-word run-on. The COUNT stays in the headline. These two tests kept their
+    # discriminating purposes -- "the names are on the card, in full" and "a list longer
+    # than the cap discloses what it withheld" -- against the new form.
+    It 'CA_COMPLIANCE keeps the count in the headline and names each policy in its own sentence' {
         $ctx = New-BaseUserContext
         $ctx.CaPolicies = 'Require MFA for all users; Block legacy auth'
         $ctx.MatchedScopedCaPolicy = $true
         $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
         $rec = $results | Where-Object { $_.Tag -eq 'CA_COMPLIANCE' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match '2 Conditional Access policies \(Require MFA for all users, Block legacy auth\)'
+        $rec.Text | Should -Match 'targeted by 2 Conditional Access policies but has no Entra ID P1'
+        $rec.Text | Should -Match ([regex]::Escape('CA policy 1 of 2: "Require MFA for all users".'))
+        $rec.Text | Should -Match ([regex]::Escape('CA policy 2 of 2: "Block legacy auth".'))
+        $rec.Text | Should -Not -Match '\(Require MFA for all users, Block legacy auth\)' -Because 'the inline parenthetical list is what rendered as one run-on bullet'
     }
 
-    It 'CA_COMPLIANCE truncates to first 3 names plus ellipsis at 4+ policies' {
+    It 'CA_COMPLIANCE names every policy up to the 8-name cap, then discloses the remainder as a count' {
         $ctx = New-BaseUserContext
-        $ctx.CaPolicies = 'Policy A; Policy B; Policy C; Policy D; Policy E'
+        $ctx.CaPolicies = ((1..10 | ForEach-Object { "Policy $_" }) -join '; ')
         $ctx.MatchedScopedCaPolicy = $true
         $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
         $rec = $results | Where-Object { $_.Tag -eq 'CA_COMPLIANCE' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match '5 Conditional Access policies \(Policy A, Policy B, Policy C, \.\.\.\)'
-        $rec.Text | Should -Not -Match 'Policy D'
+        $rec.Text | Should -Match 'targeted by 10 Conditional Access policies'
+        $rec.Text | Should -Match ([regex]::Escape('CA policy 1 of 10: "Policy 1".'))
+        $rec.Text | Should -Match ([regex]::Escape('CA policy 8 of 10: "Policy 8".'))
+        $rec.Text | Should -Not -Match 'Policy 9' -Because 'the 9th name is past the cap'
+        $rec.Text | Should -Match ([regex]::Escape('And 2 more CA policies apply.')) -Because 'a withheld name is counted, never silently dropped'
+        $rec.Text | Should -Not -Match '\.\.\.' -Because 'a bare ellipsis drops names without saying how many'
+    }
+
+    It 'CA_COMPLIANCE renders 3 names in full where the old form had already started eliding' {
+        # The old formatter showed at most three names and elided the rest with "...".
+        # Three is now simply under the cap, so all three render as their own sentences.
+        $ctx = New-BaseUserContext
+        $ctx.CaPolicies = 'Policy A; Policy B; Policy C'
+        $ctx.MatchedScopedCaPolicy = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
+        $rec = $results | Where-Object { $_.Tag -eq 'CA_COMPLIANCE' }
+        $rec.Text | Should -Match ([regex]::Escape('CA policy 3 of 3: "Policy C".'))
+        $rec.Text | Should -Not -Match 'more CA polic'
     }
 
     It 'MDO_COMPLIANCE renders the customer-friendly policy types from MdoPolicySummary' {
@@ -24721,7 +24746,10 @@ Describe 'Batch 3 -- 110-ComplianceGaps policy/role names (Item 1)' {
         $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
         $rec = $results | Where-Object { $_.Tag -eq 'CA_MDO_COMBINED' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match '1 Conditional Access policy \(Require MFA\)'
+        # Task F: the CA name is its own sentence now; the MDO policy-TYPE parenthetical
+        # deliberately stays inline (a short fixed vocabulary, not the data-driven run-on).
+        $rec.Text | Should -Match '1 Conditional Access policy and 1 Defender for Office 365 policy'
+        $rec.Text | Should -Match ([regex]::Escape('CA policy 1 of 1: "Require MFA".'))
         $rec.Text | Should -Match '1 Defender for Office 365 policy \(policy types: SafeLinks\)'
     }
 
@@ -24769,7 +24797,30 @@ Describe 'Batch 3 -- 110-ComplianceGaps policy/role names (Item 1)' {
         $rec = $results | Where-Object { $_.Tag -eq 'CA_COMPLIANCE' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'Account is unlicensed'
-        $rec.Text | Should -Match '2 Conditional Access policies \(Require MFA for all users, Block legacy auth\)'
+        # Task F: same split as the licensed branches -- count in the scope clause, names
+        # as their own sentences directly after it, ahead of the remediation sentence.
+        $rec.Text | Should -Match 'in scope of 2 Conditional Access policies\.'
+        $rec.Text | Should -Match ([regex]::Escape('CA policy 1 of 2: "Require MFA for all users".'))
+        $rec.Text | Should -Match ([regex]::Escape('CA policy 2 of 2: "Block legacy auth".'))
+        $rec.Text | Should -Match ([regex]::Escape('"Block legacy auth". The policies still apply')) -Because 'the names sit between the scope clause and the remediation sentence, not after it'
+    }
+
+    It 'Unlicensed MDO-ONLY rewrite names no CA policy and leaves no double space at the empty splice' {
+        # The empty-splice state of the shared ${caSentencesForRec} interpolation: an
+        # MDO-only card must read exactly as it did before Task F.
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $ctx.CaPolicies = ''
+        $ctx.MdoPolicyCoverage = 'SafeLinks:Default'
+        $ctx.MdoPolicySummary = 'Safe Links'
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoSharedDomainOk = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
+        $rec = $results | Where-Object { $_.Tag -eq 'MDO_COMPLIANCE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'CA policy \d+ of'
+        $rec.Text | Should -Not -Match '  ' -Because 'the trailing-space splice contract must collapse cleanly when there are no names'
+        $rec.Text | Should -Match ([regex]::Escape('(policy types: Safe Links). The policies still apply'))
     }
 
     It 'MDO_COMPLIANCE excludes both BuiltInProtection spellings from the policy-type list (cubic r1 F6)' {
@@ -24786,13 +24837,15 @@ Describe 'Batch 3 -- 110-ComplianceGaps policy/role names (Item 1)' {
         $rec.Text | Should -Not -Match 'Built-in Protection'
     }
 
-    It 'PR-A (A6 addendum): Format-PolicyNameList -AsColonList caps at 3 names plus an ellipsis at 4+ roles' {
-        # The colon form (used by the three PIM call sites) shares Format-PolicyNameList's
-        # 3-name cap with the parenthesized CA/MDO form (see the "CA_COMPLIANCE truncates to
-        # first 3 names plus ellipsis at 4+ policies" test above) -- but until now nothing
-        # exercised the cap on the -AsColonList branch itself: every pre-existing PIM fixture
-        # in this Describe tops out at 2 roles. The A6 controller addendum noted the cap is
-        # correct by inspection with no automated test; this closes that gap.
+    It 'PR-A (A6 addendum): the PIM role list caps at 3 names plus an ellipsis at 4+ roles' {
+        # Format-PolicyNameList's colon form is now its ONLY form: Task F moved the CA
+        # POLICY call sites -- the only users of the parenthesised branch -- onto
+        # Format-PolicyNameBulletSentences, and the dead branch plus its -AsColonList
+        # switch went with them. PIM ROLES deliberately stay on this compact 3-name-plus-
+        # ellipsis form: they are a short parenthetical inside one sentence, not the
+        # run-on policy list the owner asked to be bulleted. Until the A6 addendum nothing
+        # exercised the cap here at all -- every pre-existing PIM fixture in this Describe
+        # tops out at 2 roles -- so this test stays exactly as discriminating as it was.
         $ctx = New-BaseUserContext
         $ctx.PimEligibleRoles = 'Role A; Role B; Role C; Role D; Role E'
         $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
@@ -24801,6 +24854,74 @@ Describe 'Batch 3 -- 110-ComplianceGaps policy/role names (Item 1)' {
         $rec.Text | Should -Match ([regex]::Escape('eligible for 5 roles: Role A, Role B, Role C, ...'))
         $rec.Text | Should -Not -Match 'Role D' -Because 'the 4th name must be withheld, not just visually truncated'
         $rec.Text | Should -Not -Match 'Role E' -Because 'the 5th name must be withheld too'
+    }
+
+    # ------------------------------------------------------------------
+    # Task F -- the RENDERED half. The assertions above are on rec.Text; these run the
+    # same texts through the canonical renderer mirror ($script:atxSentences, the file-
+    # level definition sourced from tools/Measure-AssessmentText.ps1) and assert what the
+    # dashboards actually put on screen: ONE BULLET PER POLICY. This is the leg-(c)
+    # rendered-text ceiling for these cards, and it is what makes the whole change
+    # falsifiable -- a source string that looks right but does not split would pass every
+    # -Match pin above and still ship the owner's original run-on bullet.
+    # ------------------------------------------------------------------
+    Context 'Task F -- each CA policy renders as its own bullet in every branch that names them' {
+        BeforeAll {
+            $script:tfNames = @(
+                'CA02 [MFA] AllApps:AllUsers:IPv6_or_Country'
+                'CA06 [MFA] FortiClient:All Users:Always enforce MFA when starting VPN'
+                'Microsoft-managed: Multifactor authentication for admins accessing Microsoft Admin Portals'
+            )
+            function script:New-TfCtx {
+                param([switch]$Unlicensed, [switch]$WithMdo)
+                $c = New-BaseUserContext
+                $c.CaPolicies = ($script:tfNames -join '; ')
+                $c.MatchedScopedCaPolicy = $true
+                if ($Unlicensed) { $c.IsLicensed = $false; $c.SkuList = @(); $c.AnnualCost = 0; $c.MonthlyCost = 0 }
+                if ($WithMdo) {
+                    $c.MdoPolicyCoverage = 'BuiltInProtection; SafeLinks:Default; SafeAttach:Default'
+                    $c.MdoPolicySummary = 'Safe Attachments, Safe Links'
+                    $c.MdoCoverageNonBuiltIn = $true
+                    $c.MdoSharedDomainOk = $true
+                }
+                return $c
+            }
+        }
+
+        It 'renders one bullet per policy on <Label>' -ForEach @(
+            @{ Label = 'CA_COMPLIANCE (licensed, CA only)';   Tag = 'CA_COMPLIANCE';   Unlic = $false; Mdo = $false }
+            @{ Label = 'CA_MDO_COMBINED (licensed, CA + MDO)'; Tag = 'CA_MDO_COMBINED'; Unlic = $false; Mdo = $true }
+            @{ Label = 'the unlicensed rewrite';               Tag = 'CA_COMPLIANCE';   Unlic = $true;  Mdo = $false }
+        ) {
+            $ctx = New-TfCtx -Unlicensed:$Unlic -WithMdo:$Mdo
+            $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
+            $rec = @($results | Where-Object { $_.Tag -eq $Tag })[0]
+            $rec | Should -Not -BeNullOrEmpty -Because 'the fixture must land on the branch under test'
+            $sentences = @(& $script:atxSentences $rec.Text)
+            $policyBullets = @($sentences | Where-Object { $_ -cmatch '^CA policy \d+ of 3: ' })
+            $policyBullets.Count | Should -Be 3 -Because "each policy must be its own bullet, got: $($sentences -join ' || ')"
+            for ($i = 0; $i -lt 3; $i++) {
+                $policyBullets[$i] | Should -BeExactly "CA policy $($i + 1) of 3: `"$($script:tfNames[$i])`"."
+            }
+            # No bullet may carry two policies -- that is the run-on the owner flagged.
+            foreach ($s in $sentences) {
+                ([regex]::Matches($s, 'CA policy \d+ of 3: ')).Count | Should -BeLessOrEqual 1 -Because "two policies in one bullet is the defect: $s"
+            }
+            # And the sentence AFTER the policy list is still its own bullet, unswallowed.
+            $sentences[-1] | Should -Match '^(Review whether|The policies still apply)'
+        }
+
+        It 'every rendered bullet starts [A-Z0-9] -- none can glue onto its predecessor' {
+            $ctx = New-TfCtx -WithMdo
+            $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
+            $rec = @($results | Where-Object { $_.Tag -eq 'CA_MDO_COMBINED' })[0]
+            foreach ($s in (& $script:atxSentences $rec.Text)) {
+                $s | Should -Match '^[A-Z0-9]' -Because "the splitter is case-sensitive; a sentence starting with a quote or a lowercase word GLUES: $s"
+            }
+            # Non-vacuity: the same detector fires on a quote-led sentence, which is exactly
+            # what an unnumbered `"Name".` form would have produced.
+            @(& $script:atxSentences 'One sentence. "Quoted lead" follows.').Count | Should -Be 1
+        }
     }
 }
 
@@ -52771,12 +52892,19 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
             $ctx.SkuList = @('STANDARDPACK')
             $ctx.MatchedScopedRiskPolicy = $true
             # Real spellings from the reference run -- Microsoft-managed presets are verbose.
+            # Task F widened the pool to 10 so a fixture can exceed the bullet formatter's
+            # 8-name cap; -Names 1/3/5 still take the same first names they always did.
             $pool = @(
                 'Microsoft-managed: Multifactor authentication and reauthentication for risky sign-ins'
                 'Microsoft-managed: Require multifactor authentication for high risk users'
                 'Corporate: Block sign-in from high risk locations after review'
                 'Corporate: Require password change on confirmed user compromise'
                 'Corporate: Require compliant device for medium risk sign-ins'
+                'Corporate: Require reauthentication for medium risk users'
+                'Corporate: Block legacy authentication for risky sessions'
+                'Corporate: Require terms of use on elevated sign-in risk'
+                'Corporate: Require hybrid joined device on user risk'
+                'Corporate: Block downloads on risky unmanaged sessions'
             )
             $ctx.RiskPolicies = (@($pool[0..([Math]::Min($Names, $pool.Count) - 1)]) -join '; ')
             $results = Invoke-Scenarios -Scenarios @($script:s6s110) -Context $ctx -TenantContext (New-TestTenantContext)
@@ -53140,31 +53268,56 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
     }
 
     Context 'A -- 110 RISK_CA_COMPLIANCE: the policy enumeration is bounded' {
-        It 'BUDGET: every rendered body sentence fits at 1, 3 and 5 scoped risk policies' -ForEach @(
-            @{ N = 1 }, @{ N = 3 }, @{ N = 5 }
+        It 'BUDGET: every rendered body sentence fits at 1, 3, 5 and 9 scoped risk policies' -ForEach @(
+            @{ N = 1 }, @{ N = 3 }, @{ N = 5 }, @{ N = 9 }
         ) {
             $rec = Get-S6Rec110Risk -Names $N
             $rec | Should -Not -BeNullOrEmpty -Because 'the card must fire for the budget to mean anything'
             $m = & $script:s6Measure $rec.Text
             $m.MaxBodyWords | Should -BeLessOrEqual 40 -Because "at $N policies the longest was $($m.MaxBodyWords) words: $($m.Longest)"
-            $m.BodySentences | Should -BeLessOrEqual 7 -Because "body bullets were $($m.BodySentences): $($m.Longest)"
+            # Task F (owner request 2026-08-28): the generic <=7-sentence body budget no
+            # longer applies to THIS card, and deliberately so. The owner asked for one
+            # bullet PER POLICY, so the sentence count is now a function of the tenant's
+            # policy count by design -- the same disclosed trade the series already made
+            # for 155 in PR S2 (4 -> 8-10 sentences). The budget that still matters, and
+            # is asserted above, is WORDS PER RENDERED BULLET. The count is pinned EXACTLY
+            # rather than loosely so an accidental extra sentence still fails here:
+            #   1 headline + min(N, cap 8) policy bullets + (1 overflow count if N > 8)
+            #   + the P2-requirement sentence + the advisory sentence.
+            $expected = 1 + [Math]::Min($N, 8) + $(if ($N -gt 8) { 1 } else { 0 }) + 2
+            $m.BodySentences | Should -Be $expected -Because "at $N policies the card must render exactly $expected bullets, got $($m.BodySentences)"
             $m.Callouts | Should -BeLessOrEqual 2 -Because 'the plan budgets callouts separately, at most two'
         }
 
         It 'FACTS: a capped enumeration counts what it withheld -- no name vanishes silently' {
-            $t = (Get-S6Rec110Risk -Names 5).Text
-            # The named ones are named in full.
+            # Task F raised the cap from 3 to 8, so the withholding case now needs 9 names.
+            $t = (Get-S6Rec110Risk -Names 9).Text
+            # The shown ones are named in full, first and last of the shown set.
             $t | Should -Match ([regex]::Escape('Microsoft-managed: Multifactor authentication and reauthentication for risky sign-ins'))
-            $t | Should -Match ([regex]::Escape('Corporate: Block sign-in from high risk locations after review'))
+            $t | Should -Match ([regex]::Escape('Corporate: Require terms of use on elevated sign-in risk'))
             # The rest are DISCLOSED as a count, never elided into nothing.
-            $t | Should -Match '\b2 more\b' -Because 'a capped enumeration must state how many names it withheld'
+            $t | Should -Not -Match ([regex]::Escape('Corporate: Require hybrid joined device on user risk')) -Because 'the 9th name is past the cap'
+            $t | Should -Match '\b1 more risk-based CA policy applies\b' -Because 'a capped enumeration must state how many names it withheld'
             $t | Should -Not -Match '\.\.\.' -Because 'a bare ellipsis drops names without saying how many'
-            $t | Should -Match '\b5 risk-based Conditional Access policies\b' -Because 'the count itself is evidence and belongs on the card'
+            $t | Should -Match '\b9 risk-based Conditional Access policies\b' -Because 'the count itself is evidence and belongs on the card'
+        }
+
+        It 'FACTS: under the cap, every policy is named -- nothing is withheld at all' {
+            $t = (Get-S6Rec110Risk -Names 5).Text
+            foreach ($n in @(
+                'Microsoft-managed: Multifactor authentication and reauthentication for risky sign-ins'
+                'Microsoft-managed: Require multifactor authentication for high risk users'
+                'Corporate: Block sign-in from high risk locations after review'
+                'Corporate: Require password change on confirmed user compromise'
+                'Corporate: Require compliant device for medium risk sign-ins'
+            )) { $t | Should -Match ([regex]::Escape($n)) }
+            $t | Should -Not -Match '\bmore risk-based CA polic' -Because 'five names sit under the eight-name cap -- nothing was withheld'
+            $t | Should -Match '\b5 risk-based Conditional Access policies\b'
         }
 
         It 'FACTS: the single-policy card names its one policy and keeps every P2 fact' {
             $t = (Get-S6Rec110Risk -Names 1).Text
-            $t | Should -Match ([regex]::Escape('Microsoft-managed: Multifactor authentication and reauthentication for risky sign-ins'))
+            $t | Should -Match ([regex]::Escape('Risk-based CA policy 1 of 1: "Microsoft-managed: Multifactor authentication and reauthentication for risky sign-ins".'))
             $t | Should -Match 'risk-based Conditional Access'
             $t | Should -Match 'no Entra ID P2 entitlement'
             $t | Should -Match 'Identity Protection requires Entra ID P2'
@@ -53807,14 +53960,25 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
             $rec.Text | Should -Not -Match 'no price on record' -Because 'a lowercase spelling of a FreeSkuSet member is still priced-free -- the OrdinalIgnoreCase semantics must survive the assignment'
         }
 
-        It 'The 110 policy-name sentence is TOKEN-bounded: verbose names shrink the shown set, never the budget' {
-            # Cubic finding 5: a cap of three NAMES alone cannot bound the sentence.
-            $rec = Get-S6Rec110Risk -Names 5
+        It 'The 110 policy-name sentences are per-policy and each stays inside the word budget' {
+            # Cubic finding 5 on PR S6 was that a cap of three NAMES alone cannot bound ONE
+            # packed sentence, so S6 made that sentence token-bounded. Task F (owner request
+            # 2026-08-28) removed the packing entirely: each policy is now its own sentence,
+            # so the bound is STRUCTURAL -- a sentence carries exactly one name plus a
+            # six-token prefix and can only blow the budget if a single policy NAME does,
+            # which is the deliberate never-truncate-an-identifier trade. The cubic property
+            # still holds and is asserted here per rendered sentence, at a name count that
+            # exceeds the cap so the overflow disclosure is exercised too.
+            $rec = Get-S6Rec110Risk -Names 9
             $rec | Should -Not -BeNullOrEmpty
-            $nameSentence = @((& $script:atxSentences $rec.Text) | Where-Object { $_ -cmatch '^Policies in scope:' })[0]
-            $nameSentence | Should -Not -BeNullOrEmpty
-            (& $script:atxWordCount $nameSentence) | Should -BeLessOrEqual 40 -Because 'the formatter must trade shown names for the overflow count when they are verbose'
-            $nameSentence | Should -Match 'and \d+ more\.' -Because 'withheld names are always counted, never silently dropped'
+            $nameSentences = @((& $script:atxSentences $rec.Text) | Where-Object { $_ -cmatch '^Risk-based CA policy \d+ of \d+:' })
+            $nameSentences.Count | Should -Be 8 -Because 'nine policies, an eight-name cap: eight get their own sentence'
+            foreach ($s in $nameSentences) {
+                (& $script:atxWordCount $s) | Should -BeLessOrEqual 40 -Because "one name plus its prefix must fit the budget: $s"
+                $s | Should -Match '"[^"]+"\.$' -Because 'the name renders whole, quoted, and the sentence ends on its period so the splitter breaks after it'
+            }
+            $overflow = @((& $script:atxSentences $rec.Text) | Where-Object { $_ -cmatch '^And \d+ more' })
+            $overflow.Count | Should -Be 1 -Because 'withheld names are always counted, never silently dropped'
         }
 
         It 'The 080 F1 body note is a plain bullet, not an accidental callout (the lowercase "(note:" trap)' {

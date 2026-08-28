@@ -5,58 +5,23 @@
     DependsOn = @()
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
-        # Batch 3 Item 1: shared name-list formatter -- 1-3 names inline, 4+ shows the
-        # first three plus an ellipsis (the count itself is already in the sentence).
+        # Batch 3 Item 1: shared name-list formatter -- 1-3 names inline after a colon,
+        # 4+ shows the first three plus an ellipsis (the count itself is already in the
+        # sentence).
+        #
+        # PR-A (G2) introduced this colon form for the three PIM ROLE call sites below,
+        # which were rendering "N role(s) (A, B)" -- an ungrammatical count-1 case wrapped
+        # in a redundant nested paren (the outer PIM sentence already supplies its own
+        # parens). Task F (2026-08-28) then moved the CA POLICY call sites -- the only
+        # users of the old parenthesised form -- onto Helpers' Format-PolicyNameBulletSentences,
+        # so that branch and its -AsColonList switch are gone rather than left as dead code.
+        # PIM roles deliberately stay on this form: they are a short parenthetical inside
+        # one sentence, not the run-on list the owner flagged.
         function Format-PolicyNameList {
-            param([string[]]$Names, [switch]$AsColonList)
+            param([string[]]$Names)
             if (-not $Names -or $Names.Count -eq 0) { return "" }
-            # PR-A (G2): -AsColonList is used ONLY by the three PIM call sites below, which
-            # were rendering "N role(s) (A, B)" -- an ungrammatical count-1 case wrapped in a
-            # redundant nested paren (the outer PIM sentence already supplies its own parens).
-            # The CA/MDO call sites (unchanged, still call this with no switch) parenthesize
-            # and read fine as-is -- do NOT change their output form. Same 3-name cap either way.
-            if ($AsColonList) {
-                if ($Names.Count -le 3) { return ": $($Names -join ', ')" }
-                return ": $($Names[0..2] -join ', '), ..."
-            }
-            if ($Names.Count -le 3) { return " ($($Names -join ', '))" }
-            return " ($($Names[0..2] -join ', '), ...)"
-        }
-        # PR S6 (assessment-text plan, Task 6). Format-PolicyNameList above is fine for the
-        # CA/PIM branches: their sentences already carry the COUNT, so a reader can see that
-        # the "..." stands for a known number of further names. The risk-CA branch below had
-        # NEITHER -- it interpolated the raw semicolon-joined ctx.RiskPolicies inline with no
-        # cap and no count, which makes that sentence's length purely DATA-DRIVEN (one verbose
-        # Microsoft-managed preset already renders 22 words on the reference tenant; four of
-        # them would blow past the 40-word budget). This form bounds it both ways: the names
-        # move into their own sentence, and the overflow is stated as a COUNT rather than an
-        # ellipsis, so no policy name is ever dropped without saying how many were withheld.
-        function Format-PolicyNameSentence {
-            param([string[]]$Names, [string]$Lead)
-            if (-not $Names -or $Names.Count -eq 0) { return "" }
-            # TOKEN-bounded, not just name-capped (cubic on PR S6): three verbose names can
-            # pass 40 rendered words on their own. Include names greedily -- most first --
-            # while the sentence stays within budget; the explicit overflow count absorbs
-            # the rest, so no name is ever dropped silently. A SINGLE name longer than the
-            # budget still renders whole (policy names are identifiers; truncating one
-            # corrupts it -- the same property Format-PolicyNameList has always had).
-            # PR-A (D1): each shown name is wrapped in literal double quotes -- Microsoft-
-            # managed preset names carry their own embedded colon ("Microsoft-managed:
-            # Multifactor authentication...") which, unquoted, reads as a second clause of
-            # the sentence rather than an identifier. Quotes are non-whitespace characters
-            # attached directly to the name's own first/last word, so they add ZERO tokens
-            # to the budget below; the closing quote sits before the sentence's own
-            # separator (the terminal period, or the " and N more" overflow clause), never
-            # inside it.
-            $maxNames = [Math]::Min(3, $Names.Count)
-            for ($take = $maxNames; $take -ge 1; $take--) {
-                $shown = $Names[0..($take - 1)]
-                $quotedShown = $shown | ForEach-Object { "`"$_`"" }
-                $rest = $Names.Count - $take
-                $sentence = if ($rest -eq 0) { " ${Lead}: $($quotedShown -join ', ')." } else { " ${Lead}: $($quotedShown -join ', ') and $rest more." }
-                $tokens = @($sentence -split '\s+' | Where-Object { $_ }).Count
-                if ($tokens -le 38 -or $take -eq 1) { return $sentence }
-            }
+            if ($Names.Count -le 3) { return ": $($Names -join ', ')" }
+            return ": $($Names[0..2] -join ', '), ..."
         }
         if ($ctx.IsRoomOrEquipment) { return $null }
         if ($ctx.IsPhoneResource) { return $null }
@@ -98,15 +63,16 @@
             # both-lists branch keeps the two halves separated by "; " (not ", ") so a reader
             # can tell an eligible count from an active count instead of reading one run-on
             # count list -- each half still caps at 3 names via Format-PolicyNameList's
-            # existing, unchanged cap (shared with the CA branches further down this file).
+            # existing, unchanged cap (which since Task F serves these PIM role lists only;
+            # the CA branches further down bullet their policy names one per sentence).
             $pimDetail = if ($pimEligCount -gt 0 -and $pimActCount -gt 0) {
-                $pimEligPhrase = "eligible for $(Get-LoaCountPhrase -Count $pimEligCount -Singular 'role')$(Format-PolicyNameList -Names $pimEligRoles -AsColonList)"
-                $pimActPhrase  = "$(Get-LoaCountPhrase -Count $pimActCount -Singular 'active role')$(Format-PolicyNameList -Names $pimActRoles -AsColonList)"
+                $pimEligPhrase = "eligible for $(Get-LoaCountPhrase -Count $pimEligCount -Singular 'role')$(Format-PolicyNameList -Names $pimEligRoles)"
+                $pimActPhrase  = "$(Get-LoaCountPhrase -Count $pimActCount -Singular 'active role')$(Format-PolicyNameList -Names $pimActRoles)"
                 "$pimEligPhrase; $pimActPhrase"
             } elseif ($pimEligCount -gt 0) {
-                "eligible for $(Get-LoaCountPhrase -Count $pimEligCount -Singular 'role')$(Format-PolicyNameList -Names $pimEligRoles -AsColonList)"
+                "eligible for $(Get-LoaCountPhrase -Count $pimEligCount -Singular 'role')$(Format-PolicyNameList -Names $pimEligRoles)"
             } else {
-                "$(Get-LoaCountPhrase -Count $pimActCount -Singular 'active role')$(Format-PolicyNameList -Names $pimActRoles -AsColonList)"
+                "$(Get-LoaCountPhrase -Count $pimActCount -Singular 'active role')$(Format-PolicyNameList -Names $pimActRoles)"
             }
             $rec.Text = "PIM role assignments detected ($pimDetail) but the account has no Entra ID P2, Entra ID Governance, or Entra Suite entitlement. PIM requires Entra ID P2 or Entra ID Governance (standalone P2: $([char]0x20AC)$($p2Cost.ToString('N2'))/mo, $([char]0x20AC)$($p2Annual.ToString('N2'))/yr, or included in M365 E5). Review whether assigning Entra ID P2 (or Entra ID Governance) or removing the PIM-eligible assignment is appropriate. P2 also covers Conditional Access (P1) requirements."
             $rec.ComplianceCost = $p2Annual; $rec.Confidence = 'High'; $rec.Tier = 3
@@ -126,13 +92,17 @@
             $rec = [Recommendation]::new()
             $rec.Tag = 'RISK_CA_COMPLIANCE'; $rec.Category = if ($categoryOverride) { $categoryOverride } else { 'Compliance Gap' }
             # PR S6: the headline carries the COUNT (bounded whatever the tenant's policy
-            # names look like) and the names get their own sentence, capped at three with the
-            # remainder disclosed as a count. Every fact the one-sentence form carried is
-            # still here; only the unbounded inline enumeration moved.
+            # names look like) and the names get their own sentence. Task F (2026-08-28)
+            # replaced S6's single packed name sentence with the shared bullet formatter:
+            # this branch names the SAME kind of data as the CA_COMPLIANCE branch below
+            # (Conditional Access policy names off a ';'-joined UserContext field) and had
+            # the same run-on symptom, so rendering the two differently on adjacent cards
+            # would be a visible inconsistency. Both bounds S6 added survive: no name is
+            # ever truncated, and past the cap the remainder is disclosed as a COUNT.
             $riskNames = @($ctx.RiskPolicies -split ';\s*' | Where-Object { $_.Trim() })
             $riskWord  = if ($riskNames.Count -eq 1) { 'policy' } else { 'policies' }
-            $riskNameSentence = Format-PolicyNameSentence -Names $riskNames -Lead 'Policies in scope'
-            $rec.Text = "Targeted by $($riskNames.Count) risk-based Conditional Access $riskWord but has no Entra ID P2 entitlement.$riskNameSentence Identity Protection requires Entra ID P2 ($([char]0x20AC)$($p2Cost.ToString('N2'))/mo standalone, or included in M365 E5); Entra ID Governance alone does not include it. Review whether assigning Entra ID P2 or excluding this user from the risk-based CA policy is the appropriate action."
+            $riskNameSentence = Format-PolicyNameBulletSentences -Names $riskNames -PolicyKind 'risk-based CA'
+            $rec.Text = "Targeted by $($riskNames.Count) risk-based Conditional Access $riskWord but has no Entra ID P2 entitlement. ${riskNameSentence}Identity Protection requires Entra ID P2 ($([char]0x20AC)$($p2Cost.ToString('N2'))/mo standalone, or included in M365 E5); Entra ID Governance alone does not include it. Review whether assigning Entra ID P2 or excluding this user from the risk-based CA policy is the appropriate action."
             $rec.ComplianceCost = $p2Annual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
         }
@@ -172,6 +142,17 @@
         $caNames  = @($ctx.CaPolicies -split ';\s*' | Where-Object { $_ })
         $mdoSummaryItems = @($ctx.MdoPolicySummary -split ',\s*' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' -and $_ -ne 'Built-in Protection' })
         $mdoSummaryNote = if ($mdoSummaryItems.Count -gt 0) { " (policy types: $($mdoSummaryItems -join ', '))" } else { "" }
+        # Task F (owner request 2026-08-28): the CA policy NAMES no longer ride inside the
+        # headline sentence as a parenthesised list. On a tenant with six CA policies that
+        # produced one ~60-word bullet, because both dashboards bullet a body ONE BULLET PER
+        # SENTENCE -- so the only way to get bullets is to make each policy its own sentence.
+        # The COUNT stays in the headline; the names follow it, spliced immediately after
+        # that sentence's terminal period and BEFORE the requirement/cost sentences, so the
+        # rest of each card's sentence order (and its money behaviour) is untouched.
+        # The MDO "(policy types: ...)" parenthetical deliberately STAYS inline: it is a
+        # short fixed vocabulary (Safe Links, Safe Attachments, Anti-Phish), not the
+        # data-driven run-on the owner flagged.
+        $caNameSentences = Format-PolicyNameBulletSentences -Names $caNames -PolicyKind 'CA'
 
         if ($_hasCaGap -and $_hasMdoGap) {
             $p1Cost = Get-SkuMonthlyPrice "AAD_PREMIUM"; $p1Annual = [math]::Round($p1Cost * 12, 2)
@@ -185,7 +166,7 @@
             # inflate the count used to justify buying the add-on (mirrors the exclusion
             # already applied at :134 and in 010/028/030/040/135/271).
             $mdoCount = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
-            $rec.Text = "User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' })$(Format-PolicyNameList $caNames) and $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })$mdoSummaryNote but has no Entra ID P1 or MDO P1 entitlement. Entra ID P1 ($([char]0x20AC)$($p1Cost.ToString('N2'))/mo) and MDO P1 ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo) are required -- combined compliance cost: $([char]0x20AC)$($combinedAnnual.ToString('N2'))/yr. Review whether assigning the required licenses or excluding this user from policy scope is the appropriate action.$($ctx.MdoUpnNote)"
+            $rec.Text = "User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) and $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })$mdoSummaryNote but has no Entra ID P1 or MDO P1 entitlement. ${caNameSentences}Entra ID P1 ($([char]0x20AC)$($p1Cost.ToString('N2'))/mo) and MDO P1 ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo) are required -- combined compliance cost: $([char]0x20AC)$($combinedAnnual.ToString('N2'))/yr. Review whether assigning the required licenses or excluding this user from policy scope is the appropriate action.$($ctx.MdoUpnNote)"
             $rec.ComplianceCost = $combinedAnnual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
         } elseif ($_hasCaGap) {
@@ -193,7 +174,7 @@
             $rec = [Recommendation]::new()
             $rec.Tag = 'CA_COMPLIANCE'; $rec.Category = if ($categoryOverride) { $categoryOverride } else { 'Compliance Gap' }
             $caCount = @($ctx.CaPolicies -split ';\s*' | Where-Object { $_ }).Count
-            $rec.Text = "User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' })$(Format-PolicyNameList $caNames) but has no Entra ID P1 entitlement. Conditional Access requires Entra ID P1 ($([char]0x20AC)$($p1Cost.ToString('N2'))/mo, $([char]0x20AC)$($p1Annual.ToString('N2'))/yr). Review whether assigning Entra ID P1 or excluding this user from the CA policies is the appropriate action."
+            $rec.Text = "User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) but has no Entra ID P1 entitlement. ${caNameSentences}Conditional Access requires Entra ID P1 ($([char]0x20AC)$($p1Cost.ToString('N2'))/mo, $([char]0x20AC)$($p1Annual.ToString('N2'))/yr). Review whether assigning Entra ID P1 or excluding this user from the CA policies is the appropriate action."
             $rec.ComplianceCost = $p1Annual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
         } elseif ($_hasMdoGap) {
@@ -231,7 +212,16 @@
                 # branch upstream), which previously let the scope sentence mention Defender for
                 # Office 365 on a CA-only remediation.
                 $parts = @()
-                if ($r.Tag -in @('CA_COMPLIANCE', 'CA_MDO_COMBINED') -and $caCount -gt 0) { $parts += "$caCount Conditional Access $(if ($caCount  -eq 1) { 'policy' } else { 'policies' })$(Format-PolicyNameList $caNames)" }
+                # Task F: the CA policy NAMES leave the scope clause and become their own
+                # sentences after it (see the $caNameSentences comment above). Gated on
+                # exactly the same condition as the scope clause itself, so a CA-only card
+                # can never name policies it did not claim scope for -- the CodeRabbit RC7
+                # property this block already had for the MDO half.
+                $caSentencesForRec = ''
+                if ($r.Tag -in @('CA_COMPLIANCE', 'CA_MDO_COMBINED') -and $caCount -gt 0) {
+                    $parts += "$caCount Conditional Access $(if ($caCount  -eq 1) { 'policy' } else { 'policies' })"
+                    $caSentencesForRec = $caNameSentences
+                }
                 if ($r.Tag -in @('MDO_COMPLIANCE', 'CA_MDO_COMBINED') -and $mdoCount -gt 0) { $parts += "$mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })$mdoSummaryNote" }
                 $scopeStr = $parts -join ' and '
                 # RC7 ordinal 41: "the account carries no licenses to enforce policies on" is
@@ -249,7 +239,7 @@
                     'MDO_COMPLIANCE'  { 'MDO P1' }
                     'CA_MDO_COMBINED' { 'Entra ID P1 and MDO P1' }
                 }
-                $r.Text = "Account is unlicensed but is in scope of $scopeStr. The policies still apply to the account technically; however, purchasing $licenseNames for a license-less account is rarely realistic -- review whether excluding it from policy scope or licensing it is the appropriate action.$($ctx.MdoUpnNote)"
+                $r.Text = "Account is unlicensed but is in scope of $scopeStr. ${caSentencesForRec}The policies still apply to the account technically; however, purchasing $licenseNames for a license-less account is rarely realistic -- review whether excluding it from policy scope or licensing it is the appropriate action.$($ctx.MdoUpnNote)"
             }
         }
 
