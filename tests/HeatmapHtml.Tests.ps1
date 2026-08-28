@@ -523,7 +523,9 @@ Describe 'M365-Heatmap.ps1 -- Copilot adoption trend chart (auto-discovered M365
     }
 
     It 'Defines dedicated containers for all three Copilot Adoption zones, matrix above trend' {
-        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        # -Licenses carries a Copilot SKU: the tab's markup is emitted only for a tenant that
+        # actually HOLDS Copilot (owner rule 2026-08-28), and holding is read off this column.
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'trend-container')
         $html | Should -BeLike '*id="copilot-hero-section"*'
         $html | Should -BeLike '*id="copilot-trend-section"*'
@@ -551,12 +553,16 @@ Describe 'M365-Heatmap.ps1 -- Copilot adoption trend chart (auto-discovered M365
         $html | Should -BeLike '*Cloud PC analytics use a Microsoft Graph beta endpoint*'
     }
 
-    It 'Unhides the Copilot tab from within renderCopilotTrendChart itself (CodeRabbit: trend data can exist with zero current holders)' {
-        # No 'Copilot Active'/COPILOT_ACTIVE row at all -- COPILOT_ROI.total is 0, so
-        # renderCopilotHero() never unhides #copilot-tab-btn. Historical trend data (e.g. every
-        # Copilot license was removed since the last snapshot) must still be reachable, so
-        # renderCopilotTrendChart() must unhide the tab on its own rather than depending on
-        # renderCopilotHero() having already done it.
+    It 'REBASELINED (owner rule 2026-08-28): trend history alone no longer surfaces the Copilot tab on a zero-holder tenant' {
+        # SUPERSEDES the earlier CodeRabbit position ("trend data can exist with zero current
+        # holders, so renderCopilotTrendChart() must unhide the tab on its own"). That reveal
+        # is TREND-derived -- tenant-wide adoption telemetry that survives every Copilot
+        # license being removed -- and it is exactly what put a Copilot tab full of zeros on
+        # the reference run. The owner's three-state rule makes tab visibility LICENSE-derived:
+        # zero Copilot-bearing SKUs held => no tab, whatever the trend CSV still carries.
+        # The trend renderer's own getElementById('copilot-tab-btn') line is untouched; with
+        # the button omitted from the markup its existing `if (tabBtn)` guard makes it a no-op.
+        # ACCEPTED CONSEQUENCE: a leftover trend history is not rendered on a zero-holder tenant.
         $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT')
         $trend = @(
             (New-CopilotTrendRow -Date '20/07/2026' -Enabled 100 -Active 40)
@@ -567,10 +573,10 @@ Describe 'M365-Heatmap.ps1 -- Copilot adoption trend chart (auto-discovered M365
         $roiMatch = [regex]::Match($html, 'const COPILOT_ROI\s*=\s*(\{.*\});')
         ($roiMatch.Groups[1].Value | ConvertFrom-Json).total | Should -Be 0 -Because 'this fixture has zero current Copilot holders'
         $trendMatch = [regex]::Match($html, 'const COPILOT_TREND\s*=\s*(\[.*?\]);')
-        @($trendMatch.Groups[1].Value | ConvertFrom-Json).Count | Should -Be 2 -Because 'trend history exists despite zero current holders'
+        @($trendMatch.Groups[1].Value | ConvertFrom-Json).Count | Should -Be 2 -Because 'trend history exists despite zero current holders -- the data is embedded, only the UI is gated'
 
-        $fnBody = [regex]::Match($html, 'function renderCopilotTrendChart\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
-        $fnBody | Should -Match "getElementById\('copilot-tab-btn'\)" -Because 'the trend renderer must not rely solely on renderCopilotHero() to unhide the tab'
+        $html | Should -Not -Match 'id="copilot-tab-btn"' -Because 'trend telemetry is not a license: it must not resurface the tab on a tenant that holds no Copilot'
+        $html | Should -Not -Match 'id="panel-7"'
     }
 
     It 'Embeds per-app active series (Teams/Chat/Outlook/etc.) in COPILOT_TREND rows' {
@@ -688,9 +694,179 @@ Describe 'M365-Heatmap.ps1 -- Copilot adoption trend chart (auto-discovered M365
     }
 }
 
+Describe 'M365-Heatmap.ps1 -- Copilot tab is conditional on HELD Copilot licenses (owner rule 2026-08-28)' {
+    # THE RULE (three owner-agreed states):
+    #   1. zero Copilot-bearing SKUs held tenant-wide -> HIDE the tab (nav button + panel);
+    #   2. holders exist but the Copilot usage report failed -> SHOW (hiding masks a data gap);
+    #   3. holders exist with zero usage -> SHOW (that is the reclaim/watchlist story).
+    # The discriminator is LICENSE data ($copilotHolders, filtered off 'Assigned Licenses'),
+    # never usage data -- see the state-2 control below, which proves an unmeasured usage
+    # report leaves the tab up. States 2 and 3 are indistinguishable at this layer BY DESIGN
+    # (both have holders) and both resolve to "show": HOLDERS => tab visible.
+    BeforeAll {
+        # Uses M365-AssessmentDoc.ps1:576's regex VERBATIM -- the docx pipeline re-ingests
+        # COPILOT_ROI from the rendered HTML, so the const must survive in EVERY state.
+        # AssessmentDoc matches it against the whole -Raw file with no (?s), so its greedy
+        # '.*' is already bounded to the const's own line; iterating lines here is equivalent.
+        function script:Get-AssessmentDocCopilotRoi {
+            param([string]$Html)
+            foreach ($line in ($Html -split "`r?`n")) {
+                if ($line -match 'const COPILOT_ROI\s*=\s*(\{.*\});') { return ($Matches[1] | ConvertFrom-Json) }
+            }
+            return $null
+        }
+    }
+
+    It 'STATE 1 -- a tenant holding no Copilot gets no nav button and no panel' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500')
+            (New-HeatmapUserRow -Upn 'b@c.com' -Name 'Bob' -Category 'Dormant' -AllTags 'DORMANT' -Savings '250' -Licenses 'Office 365 E1')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cptab-state1')
+
+        $html | Should -Not -Match 'id="copilot-tab-btn"' -Because 'state 1 hides the nav button'
+        $html | Should -Not -Match 'id="panel-7"'          -Because 'state 1 hides the panel too -- @media print forces every .panel visible, so a nav-only gate would still print it'
+        $html | Should -Not -Match 'id="copilot-hero-section"'
+        $html | Should -Not -Match 'id="copilot-matrix-section"'
+        $html | Should -Not -Match 'id="copilot-trend-section"'
+        $html | Should -Not -Match 'showTab\(7\)'
+    }
+
+    It 'STATE 1 -- COPILOT_ROI is STILL emitted and still extractable by AssessmentDoc''s own regex' {
+        # BINDING CONTRACT: hiding the tab hides UI, never the data constants. If this const
+        # disappears the Word report loses its Copilot figures and reports nothing, not zero.
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500')
+        $summary = @(
+            [PSCustomObject]@{ Tier = 'Copilot'; Category = 'Total Copilot Holders'; Users = '0'; 'Annual Amount (EUR)' = ''; 'Pct of Spend' = '' }
+            [PSCustomObject]@{ Tier = 'Copilot'; Category = 'Active Users (Copilot usage detected)'; Users = '0'; 'Annual Amount (EUR)' = ''; 'Pct of Spend' = '' }
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cptab-state1-const') -SummaryRows $summary
+
+        $html | Should -Not -Match 'id="copilot-tab-btn"' -Because 'this fixture must really be in the hidden state, or the const assertion below proves nothing'
+
+        $roi = Get-AssessmentDocCopilotRoi -Html $html
+        $roi | Should -Not -BeNullOrEmpty -Because 'AssessmentDoc.ps1:576 must still find const COPILOT_ROI on one line in the hidden state'
+        [int]$roi.total | Should -Be 0
+        # The sibling constants AssessmentDoc extracts the same way must survive too.
+        $html | Should -Match 'const TILES\s*=\s*\['
+        $html | Should -Match 'const POOL_SKUS\s*=\s*\['
+        $html | Should -Match 'const SUB_ALERTS\s*=\s*\['
+        $html | Should -Match 'const CP_HOLDERS\s*=\s*\[' -Because 'CP_HOLDERS membership is pinned (PR #134) and is not gated either'
+    }
+
+    It 'STATE 1 -- the remaining tabs and panels stay index-aligned for showTab()' {
+        # showTab() pairs .panel and .tab-btn BY INDEX. Both Copilot elements are the LAST of
+        # their kind, so omitting them must leave a contiguous 0..6 pairing on both sides.
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cptab-state1-idx')
+
+        $panelIds = @([regex]::Matches($html, 'class="panel[^"]*" id="panel-(\d+)"') | ForEach-Object { [int]$_.Groups[1].Value })
+        $tabIdx   = @([regex]::Matches($html, 'onclick="showTab\((\d+)\)"')          | ForEach-Object { [int]$_.Groups[1].Value })
+        ($panelIds -join ',') | Should -Be '0,1,2,3,4,5,6' -Because 'panel-7 is gone and the rest stay contiguous in DOM order'
+        ($tabIdx -join ',')   | Should -Be '0,1,2,3,4,5,6' -Because 'the copilot button is gone and the rest stay contiguous in DOM order'
+    }
+
+    It 'STATE 3 (control) -- a Copilot holder with zero usage keeps the tab' {
+        # The discriminating control: identical shape to state 1 except the holder's
+        # 'Assigned Licenses' carries a Copilot SKU. No Copilot activity anywhere.
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500')
+            (New-HeatmapUserRow -Upn 'cp@c.com' -Name 'Cara' -Category 'Copilot Reclaim' -AllTags 'COPILOT_RECLAIM' -Savings '312' -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cptab-state3')
+
+        $html | Should -Match 'id="copilot-tab-btn"' -Because 'holders exist, so the reclaim story must stay reachable'
+        $html | Should -Match 'id="panel-7"'
+        $html | Should -Match 'showTab\(7\)'
+        $roi = Get-AssessmentDocCopilotRoi -Html $html
+        [int]$roi.total | Should -Be 1 -Because 'the holder is counted off the license column, not off usage'
+    }
+
+    It 'COLUMN DISCRIMINATOR (CodeRabbit PR #217) -- the gate reads Assigned Licenses, not License Friendly Names' {
+        # New-HeatmapUserRow fills BOTH columns from -Licenses, so every other visibility
+        # fixture is blind to which column drives the gate: a mutation rebuilding the
+        # holder list from the friendly-names column would pass them all. Split the two
+        # columns in BOTH directions so exactly one column can satisfy each assertion.
+        $holder = New-HeatmapUserRow -Upn 'cp@c.com' -Name 'Cara' -Category 'Copilot Reclaim' -AllTags 'COPILOT_RECLAIM' -Savings '312' -Licenses 'Microsoft 365 E5'
+        $holder.'Assigned Licenses' = 'SPE_E5; Microsoft_365_Copilot'   # partnumbers only; friendly names carry NO Copilot
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500')
+            $holder
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cptab-colA')
+        $html | Should -Match 'id="copilot-tab-btn"' -Because 'Assigned Licenses carries Copilot, so the tab must show even though the friendly names do not'
+
+        # Mirror: friendly names claim Copilot, the license-assignment column does not.
+        $decoy = New-HeatmapUserRow -Upn 'fn@c.com' -Name 'Finn' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '10' -Licenses 'Microsoft 365 Copilot'
+        $decoy.'Assigned Licenses' = 'SPE_E5'
+        $rows2 = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500')
+            $decoy
+        )
+        $html2 = Invoke-Heatmap -Rows $rows2 -Folder (Join-Path $TestDrive 'cptab-colB')
+        $html2 | Should -Not -Match 'id="copilot-tab-btn"' -Because 'a friendly-name mention without a Copilot license assignment must not surface the tab'
+        $html2 | Should -Match 'const COPILOT_ROI' -Because 'the docx extraction contract holds in the hidden state here too'
+    }
+
+    It 'STATE 2 (control) -- an UNMEASURED Copilot usage report still keeps the tab (the discriminator is license data, not usage data)' {
+        # A failed beta usage report empties per-user USAGE, never the license assignment
+        # column, so it can never turn state 2 into state 1. This fixture carries the exact
+        # tenant-wide fallback wording 100-CopilotAdoption.ps1 emits when the report was
+        # unavailable -- COPILOT_ROI.measured goes false while the tab stays up.
+        $unmeasured = 'Copilot usage report was unavailable this run -- verify before reclaiming.'
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500')
+            (New-HeatmapUserRow -Upn 'cp@c.com' -Name 'Cara' -Category 'Copilot Reclaim' -AllTags 'COPILOT_RECLAIM' -Savings '0' -Recommendation $unmeasured -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cptab-state2')
+
+        $roi = Get-AssessmentDocCopilotRoi -Html $html
+        $roi.measured | Should -Be $false -Because 'this fixture must really be the unmeasured state, or the assertion below proves nothing'
+        [int]$roi.total | Should -Be 1
+        $html | Should -Match 'id="copilot-tab-btn"' -Because 'hiding the tab here would mask a data gap -- state 2 shows with its hedged content'
+        $html | Should -Match 'id="panel-7"'
+    }
+
+    It 'SPLICE-SITE PIN -- the nav button and the panel reach the page ONLY through the holder-gated variables' {
+        # PR #134 lesson: a static-literal assertion passes even when a feature is computed
+        # but never concatenated. Pin the actual splice, and pin that the gate is derived
+        # from the LICENSE-derived holder list rather than from usage/trend data.
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+
+        $src | Should -Match '(?m)^\$copilotHasHolders\s*=\s*@\(\$copilotHolders\)\.Count\s*-gt\s*0\s*$' -Because 'the gate must be license-derived (holder count), the whole point of the rule'
+        $src | Should -Not -Match '\$copilotHasHolders\s*=.*\$copilotUsageMeasured' -Because 'a usage-derived gate would hide the tab on a failed report -- state 2 must stay visible'
+        $src | Should -Not -Match '\$copilotHasHolders\s*=.*copilotTrend'            -Because 'a trend-derived gate is what put a zeros-only tab on the reference run'
+
+        # The markup is spliced from the gated variables, not written literally in the here-string.
+        $src | Should -Match '(?m)^\$copilotTabBtnHtml\s*$' -Because 'the nav-button splice site must be the variable'
+        $src | Should -Match '(?m)^\$copilotPanelHtml\s*$'  -Because 'the panel splice site must be the variable'
+        $navLiterals = [regex]::Matches($src, 'id="copilot-tab-btn"')
+        $navLiterals.Count | Should -Be 1 -Because 'the nav button markup must exist exactly once -- inside the holder-gated $copilotTabBtnHtml assignment'
+        $panelLiterals = [regex]::Matches($src, 'id="panel-7"')
+        $panelLiterals.Count | Should -Be 1 -Because 'the panel markup must exist exactly once -- inside the holder-gated $copilotPanelHtml assignment'
+
+        # And both literals must sit inside the $copilotHasHolders branch, not loose in the here-string.
+        $gateIdx  = $src.IndexOf('$copilotHasHolders = @($copilotHolders).Count -gt 0')
+        $gateIdx  | Should -BeGreaterThan -1
+        $navIdx   = $src.IndexOf('id="copilot-tab-btn"')
+        $panelIdx = $src.IndexOf('id="panel-7"')
+        $navIdx   | Should -BeGreaterThan $gateIdx -Because 'the only nav-button literal lives in the gated assignment that follows the gate'
+        $panelIdx | Should -BeGreaterThan $gateIdx -Because 'the only panel literal lives in the gated assignment that follows the gate'
+    }
+
+    It 'SPLICE-SITE PIN -- the const emission carries the do-not-gate contract for the docx pipeline' {
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $contractIdx = $src.IndexOf('CONTRACT (do not gate these on tenant state)')
+        $contractIdx | Should -BeGreaterThan -1 -Because 'the emission site must state the AssessmentDoc re-ingestion contract'
+        $roiIdx = $src.IndexOf('const COPILOT_ROI = $jsCopilotRoi;')
+        $roiIdx | Should -BeGreaterThan $contractIdx -Because 'the contract comment must sit at the const emission site it governs'
+    }
+}
+
 Describe 'M365-Heatmap.ps1 -- Copilot Adoption Hero Zone (Zone 1)' {
     It 'Defines a dedicated hero container and renderer, called from the bootstrap IIFE' {
-        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        # -Licenses carries a Copilot SKU -- the tab markup is holder-gated (owner rule 2026-08-28).
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'hero-container')
         $html | Should -BeLike '*id="copilot-hero-section"*'
         $html | Should -BeLike '*function renderCopilotHero()*'
@@ -795,7 +971,8 @@ Describe 'M365-Heatmap.ps1 -- Copilot Adoption Hero Zone (Zone 1)' {
 
 Describe 'M365-Heatmap.ps1 -- Copilot App Penetration & Daily Depth matrix (Zone 3)' {
     It 'Keeps all 8 App Penetration bars, with reach bar width matching the /total label (D2/W5 fix)' {
-        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE')
+        # -Licenses carries a Copilot SKU -- the tab markup is holder-gated (owner rule 2026-08-28).
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'matrix-bars')
         $html | Should -BeLike '*id="copilot-matrix-section"*'
         $html | Should -BeLike '*function renderCopilotMatrix()*'
