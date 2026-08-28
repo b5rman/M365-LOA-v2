@@ -4922,7 +4922,9 @@ Describe 'Scenario evaluation -- 160-RoomEquipment' {
             # Invoke-Scenarios swallows an Evaluate exception, so a null-field crash would
             # otherwise read as "the assertion below found nothing to disagree with".
             foreach ($r in $script:r160All) { $r | Should -Not -BeNullOrEmpty }
-            @($script:r160All).Count | Should -Be 8
+            # CodeRabbit (PR #215): an array literal keeps $null slots, so counting slots could
+            # never fail -- count the non-null cards so the assertion measures what it names.
+            @($script:r160All | Where-Object { $null -ne $_ }).Count | Should -Be 8
         }
 
         # ---- STATE 1 -- sign-in disabled -------------------------------------
