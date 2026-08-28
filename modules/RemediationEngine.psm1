@@ -470,6 +470,12 @@ function Build-RemediationPlan {
         # No `-and $acc.SavingsEUR -gt 0` short-circuit here: with a per-tag rule it would be a
         # provable no-op (a zero package total means every tag total is zero, so the loop keeps
         # everyone anyway) and therefore un-mutatable code -- removing it changed no test.
+        # That proof assumes per-row savings are NON-NEGATIVE, which this pure transform does not
+        # enforce itself: OutputWriter.psm1:141 clamps with [math]::Max([decimal]0, ...) before any
+        # figure reaches the CSV. A hand-edited CSV carrying a negative could net a tag total to
+        # zero beside a real earner, and the member would then be KEPT -- the safe direction (a
+        # hedge stays visible; a real finding is never hidden), which is why this is documented
+        # rather than defended against.
         #
         # `-not $isCompliance` is KEPT even though it currently reads as a no-op, and the
         # difference matters: it is a LANE BOUNDARY, not a redundant condition. Compliance
@@ -531,10 +537,11 @@ function Build-RemediationPlan {
     $phases = foreach ($n in 1..3) {
         # NO UserCount -gt 0 guard here, deliberately: the filter above provably cannot empty a
         # package. A tag that earned nothing keeps ALL its members, and a tag that earned something
-        # keeps at least the member who earned it (savings are non-negative, so a positive tag
-        # total needs a positive member). Every member therefore belongs to a tag that kept
-        # someone. A guard for the empty state would be unfalsifiable code, and the test that
-        # claimed to cover it never reached it.
+        # keeps at least the member who earned it (per-row savings are non-negative -- clamped at
+        # OutputWriter.psm1:141, see the note at the filter -- so a positive tag total needs a
+        # positive member). Every member therefore belongs to a tag that kept someone. A guard for
+        # the empty state would be unfalsifiable code, and the test that claimed to cover it never
+        # reached it.
         $pkgs = @($pkgAcc.Values | Where-Object { $_.Phase -eq $n } |
             ForEach-Object { & $newPackage $_ $false })
         if ($n -eq 1 -and $poolPackage) { $pkgs = @($pkgs) + @($poolPackage) }
