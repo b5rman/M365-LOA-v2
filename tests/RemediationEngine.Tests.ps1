@@ -1543,6 +1543,54 @@ Describe 'Savings packages exclude zero-attribution members (2026-08-28)' {
         $plan.Totals.UserCount | Should -Be 1 -Because 'a member of a rendered package must never be subtracted'
     }
 
+    It 'both lanes build under a Set-StrictMode -Version Latest caller (child process)' {
+        # End-to-end smoke test in the REAL invocation shape: both post-processors call the engine
+        # from a script running `Set-StrictMode -Version Latest` (M365-RemediationPlan.ps1:20,
+        # M365-RemediationDoc.ps1:27), and Pester does not, so no in-process test covers it.
+        #
+        # It does NOT pin the `-not $isCompliance` guard, and the reason is worth recording: that
+        # guard looks like StrictMode protection for the UserTags/TagSavings reads, but
+        # Set-StrictMode does not cross into a module's own session state -- measured directly,
+        # a module function reading a missing hashtable key returns $null while its StrictMode
+        # caller throws on the identical read. Removing the guard leaves this test green. It is a
+        # lane boundary, not a crash guard; do not claim otherwise in either direction.
+        $repo = Split-Path -Parent $PSScriptRoot
+        $script = @'
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+Set-Location -LiteralPath '__REPO__'
+Import-Module ./modules/Helpers.psm1 -Force -DisableNameChecking
+Import-Module ./modules/TargetLicense.psm1 -Force -DisableNameChecking
+Import-Module ./modules/RemediationEngine.psm1 -Force -DisableNameChecking
+$null = Initialize-SkuData -ScriptRoot (Get-Location).Path
+$ad = Import-RemediationActions -Path './remediation/RemediationActions.json'
+function New-StrictRow($upn, $tags, $sav, $comp) {
+    [PSCustomObject]@{
+        'User Principal Name' = $upn; 'Display Name' = $upn; 'Department' = 'IT'
+        'All Tags' = $tags; 'Estimated Annual Savings (EUR)' = $sav
+        'Estimated Compliance Cost (EUR)' = $comp
+        'Annual License Cost (EUR)' = '452.40'; 'Assessment' = 'x'
+    }
+}
+$rows = @(
+    (New-StrictRow 'sav@x.com'  'CPC_NEVER_SIGNED_IN' '452.40' '0'),
+    (New-StrictRow 'comp@x.com' 'CA_MDO_COMBINED'     '0'      '97.68'),
+    (New-StrictRow 'both@x.com' 'CPC_NEVER_SIGNED_IN;CA_MDO_COMBINED' '0' '97.68')
+)
+$plan = Build-RemediationPlan -UserRows $rows -SkuRows @() -ActionData $ad
+"COMPLIANCE=$(@($plan.ComplianceLane).Count) USERS=$($plan.Totals.UserCount)"
+'@ -replace '__REPO__', $repo
+        $tmp = Join-Path ([System.IO.Path]::GetTempPath()) "loa_strict_$([guid]::NewGuid().ToString('N')).ps1"
+        try {
+            Set-Content -LiteralPath $tmp -Value $script -Encoding UTF8
+            $out = & pwsh -NoProfile -File $tmp 2>&1
+            $joined = ($out | ForEach-Object { "$_" }) -join "`n"
+            $joined | Should -Match 'COMPLIANCE=1' -Because "the compliance lane must build under StrictMode. Output was:`n$joined"
+            $joined | Should -Match 'USERS=3' -Because 'a user suppressed from savings but present in compliance is still in scope'
+            $joined | Should -Not -Match 'PropertyNotFound'
+        } finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+    }
+
     It 'the pool package''s SKU pseudo-rows cannot rescue a suppressed user from the count' {
         # The pool package reuses the UPN field for a SKU part number, so walking it into the
         # surviving-UPN set makes a part number look like a person. Contrived collision on purpose:

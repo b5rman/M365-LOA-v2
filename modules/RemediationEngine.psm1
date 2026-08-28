@@ -471,13 +471,19 @@ function Build-RemediationPlan {
         # provable no-op (a zero package total means every tag total is zero, so the loop keeps
         # everyone anyway) and therefore un-mutatable code -- removing it changed no test.
         #
-        # `-not $isCompliance` is KEPT even though it currently reads as a no-op too, and the
+        # `-not $isCompliance` is KEPT even though it currently reads as a no-op, and the
         # difference matters: it is a LANE BOUNDARY, not a redundant condition. Compliance
         # accumulators are built without UserTags/TagSavings, so every member there resolves to
-        # tagEarned=0 and is kept regardless -- but that is an accident of the compliance
-        # accumulator's shape, not an intent. Give it those keys one day and this filter would
-        # start deleting compliance members silently. Mutating it to $true kills no test today;
-        # that is expected, and is not a reason to delete it.
+        # tagEarned=0 and is kept regardless -- an accident of that accumulator's shape, not an
+        # intent. Give it those keys one day and this filter would start deleting compliance
+        # members silently. Mutating it to $true kills no test; that is expected, not a reason
+        # to delete it.
+        #
+        # It is NOT a StrictMode guard, though it looks like one. Both post-processors run
+        # `Set-StrictMode -Version Latest`, under which `$acc.UserTags` on a compliance
+        # accumulator WOULD throw PropertyNotFoundException -- but Set-StrictMode does not cross
+        # into a module's own session state, and this module never sets it, so the read returns
+        # $null here. Measured both halves directly; do not re-derive it from the caller's mode.
         $accUsers = @($acc.Users)
         if (-not $isCompliance) {
             $kept = [System.Collections.Generic.List[object]]::new()
