@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,619 tests
+tests/                                   # 29 Pester test files, 5,649 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -460,7 +460,7 @@ Current: **v0.9.173** -- latest change below; the full history (178 entries) is 
   inventory was actually collected, and asks which device uses the account; and when sign-in
   data was not collected on the run, the card keeps the question and names the cause. No
   figure moved -- the card stays informational.
-- **Test coverage**: gated on GATE_COUNT passing Pester tests (30 added across the four states,
+- **Test coverage**: gated on 5,649 passing Pester tests (30 added across the four states,
   including both-directions Intune-gate pins and the April/May 2020 record-boundary).
 
 See [LICENSE](LICENSE) for details.

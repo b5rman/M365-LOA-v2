@@ -20,7 +20,7 @@ Pester test count the change was gated on. The current release is summarised in
   inventory was actually collected, and asks which device uses the account; and when sign-in
   data was not collected on the run, the card keeps the question and names the cause. No
   figure moved -- the card stays informational.
-- **Test coverage**: gated on GATE_COUNT passing Pester tests (30 added across the four states,
+- **Test coverage**: gated on 5,649 passing Pester tests (30 added across the four states,
   including both-directions Intune-gate pins and the April/May 2020 record-boundary).
 
 ### v0.9.172 -- Compliance cards list each Conditional Access policy on its own line
