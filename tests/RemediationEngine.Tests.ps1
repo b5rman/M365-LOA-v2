@@ -1450,8 +1450,8 @@ Describe 'Savings packages exclude zero-attribution members (2026-08-28)' {
         $pkg.SavingsEUR | Should -Be 452.40 -Because 'the removed member contributed nothing, so no subtotal moves'
     }
 
-    It 'a package that books NOTHING keeps every member -- it IS the review' {
-        # The discriminator is the PACKAGE total, not the user's own figure. Measured on the
+    It 'a tag that books NOTHING keeps every member -- it IS the review' {
+        # The discriminator is the ROUTING TAG's total, not the user's own figure. Measured on the
         # reference run: 'Downgrade Business Premium to Standard' (94 users) and 'Right-size
         # resource-account licensing' (29) book EUR 0 for everyone, and both are Hygiene:false --
         # a per-user or Hygiene-based rule would delete them outright.
@@ -1464,7 +1464,7 @@ Describe 'Savings packages exclude zero-attribution members (2026-08-28)' {
         $pkg.UserCount | Should -Be 2
     }
 
-    It 'KILLING MUTANT: the filter is package-scoped, not a blanket zero-savings purge' {
+    It 'KILLING MUTANT: the filter is tag-scoped, not a blanket zero-savings purge' {
         # Same two zero rows as above PLUS a paying row under a different tag. The review package
         # must still keep both of its zero members even though money exists elsewhere in the plan.
         $rows = @(
@@ -1476,12 +1476,104 @@ Describe 'Savings packages exclude zero-attribution members (2026-08-28)' {
         (Get-ZaPkg $rows 'Reclaim never-used Cloud PCs').UserCount | Should -Be 1
     }
 
-    It 'a package emptied entirely by the filter does not render' {
-        # Only reachable when every member was hedged. Its money was already zero, so nothing moves.
-        $rows = @( (New-ZaRow 'hedged@contoso.com' 'CPC_NEVER_SIGNED_IN' '0') )
+    It 'CRITICAL: a Hygiene review tag sharing one Action with a money tag keeps its members' {
+        # The package key is "<phase>|<Action>", so two DIFFERENT tags pointing at the same Action
+        # string merge into one accumulator. Four such pairs exist; two mix a Hygiene review tag
+        # with a money-earning sibling. Under a PACKAGE-total discriminator every review member was
+        # purged the moment the sibling booked money -- landing in no package AND not in Unplanned,
+        # i.e. silently deleted from the deliverable. That is the exact population this filter
+        # exists to protect, so it is pinned on both real merged pairs.
+        $rows = @(
+            (New-ZaRow 'saver@contoso.com'   'BIZ_DOWNGRADE'          '76.44'),
+            (New-ZaRow 'review1@contoso.com' 'BIZ_BASIC_REVIEW'       '0'),
+            (New-ZaRow 'review2@contoso.com' 'BIZ_BASIC_REVIEW'       '0'),
+            (New-ZaRow 'fsaver@contoso.com'  'FRANKENSTEIN'           '50.00'),
+            (New-ZaRow 'ffront@contoso.com'  'FRANKENSTEIN_FRONTLINE' '0')
+        )
+        $biz = Get-ZaPkg $rows 'Downgrade Business Standard to Basic'
+        $biz.UserCount | Should -Be 3 -Because 'BIZ_BASIC_REVIEW earns nothing all run, so it IS the review'
+        @($biz.Users.UPN) | Should -Contain 'review1@contoso.com'
+        @($biz.Users.UPN) | Should -Contain 'review2@contoso.com'
+        $fra = Get-ZaPkg $rows 'Consolidate stacked add-ons to suite'
+        $fra.UserCount | Should -Be 2
+        @($fra.Users.UPN) | Should -Contain 'ffront@contoso.com'
+        # ...and nobody is lost from the headline count either.
+        $plan = Build-RemediationPlan -UserRows $rows -SkuRows @() -ActionData $script:zaActions -Config $script:zaCfg
+        $plan.Totals.UserCount | Should -Be 5
+    }
+
+    It 'CRITICAL: the earning tag inside a merged package still drops its own hedged member' {
+        # The mirror of the test above -- widening to protect the review tag must not stop the
+        # filter working on the tag that DID earn, or the fix has simply disabled itself.
+        $rows = @(
+            (New-ZaRow 'saver@contoso.com'  'BIZ_DOWNGRADE'    '76.44'),
+            (New-ZaRow 'hedged@contoso.com' 'BIZ_DOWNGRADE'    '0'),
+            (New-ZaRow 'review@contoso.com' 'BIZ_BASIC_REVIEW' '0')
+        )
+        $biz = Get-ZaPkg $rows 'Downgrade Business Standard to Basic'
+        @($biz.Users.UPN) | Should -Not -Contain 'hedged@contoso.com' -Because 'its own tag earned, so its zero is the odd one out'
+        @($biz.Users.UPN) | Should -Contain 'review@contoso.com'
+        $biz.UserCount | Should -Be 2
+    }
+
+    It 'the filter can never empty a package -- a paying member always survives it' {
+        # Pins the invariant that makes a UserCount -gt 0 guard unfalsifiable code: the filter only
+        # engages when the total is positive, and that total is the sum of the very member figures
+        # it tests, so at least one member is positive and is kept. Falsifiable -- a filter that
+        # dropped by tag total WITHOUT the per-user escape would empty this package.
+        $rows = @(
+            (New-ZaRow 'real@contoso.com'   'CPC_NEVER_SIGNED_IN' '452.40'),
+            (New-ZaRow 'hedged@contoso.com' 'CPC_NEVER_SIGNED_IN' '0')
+        )
         $plan = Build-RemediationPlan -UserRows $rows -SkuRows @() -ActionData $script:zaActions -Config $script:zaCfg
         $all = @($plan.Phases | ForEach-Object { $_.Packages })
+        $all.Count | Should -BeGreaterThan 0
         @($all | Where-Object { $_.UserCount -le 0 }) | Should -BeNullOrEmpty
+    }
+
+    It 'a whitespace-padded UPN is still counted in Totals.UserCount' {
+        # $distinctUsers stores the TRIMMED UPN while the package member keeps the raw cell, and
+        # OrdinalIgnoreCase does not ignore whitespace -- so without a matching .Trim() on the
+        # surviving-UPN walk this user is visibly IN a rendered package yet subtracted from the
+        # headline. Measured before the fix: package UserCount 1, Totals.UserCount 0.
+        $rows = @( (New-ZaRow '  spaced@contoso.com  ' 'CPC_NEVER_SIGNED_IN' '452.40') )
+        $plan = Build-RemediationPlan -UserRows $rows -SkuRows @() -ActionData $script:zaActions -Config $script:zaCfg
+        $pkg = @($plan.Phases | ForEach-Object { $_.Packages })[0]
+        $pkg.UserCount | Should -Be 1
+        $plan.Totals.UserCount | Should -Be 1 -Because 'a member of a rendered package must never be subtracted'
+    }
+
+    It 'the pool package''s SKU pseudo-rows cannot rescue a suppressed user from the count' {
+        # The pool package reuses the UPN field for a SKU part number, so walking it into the
+        # surviving-UPN set makes a part number look like a person. Contrived collision on purpose:
+        # it is the only observable consequence, and pinning it is what stops the exclusion from
+        # being deleted as "harmless". Without the UNASSIGNED_POOL skip the suppressed user below
+        # is matched by the pool's own pseudo-row and wrongly stays in Totals.UserCount.
+        $rows = @(
+            (New-ZaRow 'real@contoso.com' 'CPC_NEVER_SIGNED_IN' '452.40'),
+            (New-ZaRow 'ENTERPRISEPACK'   'CPC_NEVER_SIGNED_IN' '0')
+        )
+        $skus = @([PSCustomObject]@{
+            'SkuPartNumber' = 'ENTERPRISEPACK'; 'Friendly Name' = 'Office 365 E3'
+            'Available' = '3'; 'Monthly Unit Price (EUR)' = '20.00'
+            'AppliesTo' = 'User'; 'CapabilityStatus' = 'Enabled'
+            'Subscription Status' = 'Enabled'; 'Next Lifecycle Date' = ''
+        })
+        $plan = Build-RemediationPlan -UserRows $rows -SkuRows $skus -ActionData $script:zaActions -Config $script:zaCfg
+        $pool = @($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { @($_.Tags) -contains 'UNASSIGNED_POOL' })
+        $pool.Count | Should -Be 1 -Because 'the fixture must actually build a pool package or this test is vacuous'
+        $plan.Totals.UserCount | Should -Be 1 -Because 'a SKU part number is not a person'
+    }
+
+    It 'a blank-UPN row stays counted even when the filter removes it' {
+        # PR #59's per-row sentinel. Deliberately conservative: a row with no UPN cannot be matched
+        # against the surviving set at all, so it is left counted rather than silently dropped.
+        $rows = @(
+            (New-ZaRow 'real@contoso.com' 'CPC_NEVER_SIGNED_IN' '452.40'),
+            (New-ZaRow ''                 'CPC_NEVER_SIGNED_IN' '0')
+        )
+        $plan = Build-RemediationPlan -UserRows $rows -SkuRows @() -ActionData $script:zaActions -Config $script:zaCfg
+        $plan.Totals.UserCount | Should -Be 2
     }
 
     It 'the compliance lane is untouched -- it never books savings, so the filter must not reach it' {

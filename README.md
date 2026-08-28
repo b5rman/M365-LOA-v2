@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,535 tests
+tests/                                   # 29 Pester test files, 5,540 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -453,20 +453,33 @@ Current: **v0.9.168** -- latest change below; the full history (173 entries) is 
   shared mailbox on legal hold that must NOT be unlicensed -- and those people were still listed
   inside the action that says to reclaim or unlicense, with nothing beside their name. A consultant
   working down that list had no way to tell them apart from the real candidates.
-- A package that recovers money now lists only the people it recovers money from. Packages that
+- An action that recovers money now lists only the people it recovers money from. Actions that
   recover nothing are unchanged: those are reviews, and everyone in them belongs there. That
   distinction matters more than it sounds -- on the current reference audit, 163 of 261 package
   memberships book nothing, and the large majority are whole-package reviews such as the 94-seat
   Business Premium review and the 29 resource-account rows. Removing people simply for booking
   nothing would have deleted those findings entirely.
+- The test is applied per finding type, not per package. Several packages present two different
+  finding types under one action heading, and two of those pair a pure review with a money-earning
+  sibling -- the Business Standard downgrade and the stacked-add-on consolidation both do. Judging
+  those by the package as a whole would have removed every review row the moment its sibling
+  recovered anything for somebody else, deleting exactly the findings this change sets out to
+  protect. Both pairs are now pinned by tests.
+- Known consequence, stated plainly: a person removed from an action list appears in no action
+  list. Their finding is still in the per-user assessment CSV and on the heatmap, where the reason
+  it was reduced to no saving is written out -- but the remediation dashboard reaches people only
+  through action lists, so inside that one deliverable they are no longer reachable. That is the
+  intended trade: the alternative is a list that tells a consultant to reclaim a licence the
+  assessment already decided not to reclaim.
 - No figure moves. Every person removed from a list was contributing nothing, so every package
   total, every tier subtotal and the headline recovery figure are unchanged. The count of people in
   scope now excludes anyone the plan no longer asks for any action at all, while still including
   those who remain in the compliance lane.
 - The clearest improvement is a safety one: hold-bound shared mailboxes are no longer listed under
   "unlicense disabled shared mailboxes", an action that must never be applied to them.
-- **Test coverage**: 5,528 -> 5,535 Pester tests, mutation-verified in both directions -- removing
-  the rule and making it unconditional each fail their own tests.
+- **Test coverage**: 5,528 -> 5,540 Pester tests, mutation-verified in every direction that
+  matters -- removing the rule, making it unconditional, judging by package instead of by finding
+  type, and dropping the per-person exemption each fail their own tests.
 
 ## License
 
