@@ -3322,8 +3322,16 @@ function CL(s){this._s=(s||'').split(/\s+/).filter(Boolean);}
 CL.prototype.contains=function(c){return this._s.indexOf(c)>=0;};
 CL.prototype.add=function(c){if(!this.contains(c))this._s.push(c);};
 CL.prototype.remove=function(c){var i=this._s.indexOf(c);if(i>=0)this._s.splice(i,1);};
-function Cell(text, chkDone){this.textContent=text;this._chk=chkDone;}
-Cell.prototype.querySelector=function(){return this._chk===null?null:{classList:new CL(this._chk?'row-chk done':'row-chk')};};
+function Cell(text, chkDone, sortKey){this.textContent=text;this._chk=chkDone;
+  this._s=(sortKey===undefined?null:sortKey);}
+Cell.prototype.getAttribute=function(n){return n==='data-sort'?this._s:null;};
+// Honours the selector, so a lsortCellText that asked for something the markup does not
+// carry gets null here too rather than a free match.
+Cell.prototype.querySelector=function(sel){
+  if(this._chk===null){return null;}
+  var hit=String(sel||'').split(',').some(function(one){
+    return /^\s*\[data-(rs-)?chk\]\s*$/.test(one);});
+  return hit?{classList:new CL(this._chk?'row-chk done':'row-chk')}:null;};
 function Row(id, cells){this.id=id;this.cells=cells;this.parentNode=null;}
 function Body(rows){var self=this;this.rows=rows;rows.forEach(function(r){r.parentNode=self;});}
 Body.prototype.appendChild=function(n){var self=this;var list=(n&&n.__frag)?n.children:[n];
@@ -3338,12 +3346,13 @@ Table.prototype.setAttribute=function(n,v){this._a[n]=v;};
 var document={createDocumentFragment:function(){return {__frag:true,children:[],appendChild:function(n){this.children.push(n);}};},
               addEventListener:function(){}};
 function mkTable(spec){
-  var rows=spec.map(function(r){return new Row(r.id, r.cells.map(function(c){return new Cell(c.t, c.d===undefined?null:c.d);}));});
+  var rows=spec.map(function(r){return new Row(r.id, r.cells.map(function(c){
+    return new Cell(c.t, c.d===undefined?null:c.d, c.s);}));});
   return new Table([new Body(rows)], spec[0].cells.length);
 }
 function ids(t){return t.tBodies[0].rows.map(function(r){return r.id;});}
 function doneIds(t){return t.tBodies[0].rows.filter(function(r){
-  var c=r.cells[0].querySelector(); return c && c.classList.contains('done');}).map(function(r){return r.id;});}
+  var c=r.cells[0].querySelector('[data-chk]'); return c && c.classList.contains('done');}).map(function(r){return r.id;});}
 '@
 
         function script:Invoke-KNode {
@@ -3411,6 +3420,33 @@ console.log(JSON.stringify([lsortOrder(vals,1), lsortOrder(vals,-1)]));
         $out | Should -Be '[[2,0,1,3,4],[0,2,1,3,4]]'
     }
 
+    It 'Sorts a column whose cells print their unit, without rewording the cell' {
+        # The pool table's seat column renders "N seat(s)" -- a number with its unit beside it,
+        # which no numeric parser can read, so the column fell back to a text compare and put
+        # "12 seat(s)" above "5 seat(s)". Rewording the cell to suit the sorter would change what
+        # the reader sees, so the bare value travels in data-sort and the cell keeps its text.
+        # This is the shared rule, pinned here beside the other no-value cases; the remediation
+        # suite pins it again against really-rendered pool markup.
+        $out = Invoke-KNode -Body @'
+function cell(s, k){return {textContent:s, querySelector:function(){return null;},
+                            getAttribute:function(n){return n==='data-sort'?(k===undefined?null:k):null;}};}
+var withUnit = ['5 seat(s)','12 seat(s)','2 seat(s)'];
+// Without a key the column is unreadable as numbers and falls back to text.
+var bare = withUnit.map(function(s){return lsortCellText(cell(s));});
+// With one, it sorts by value while the cell text is untouched.
+var keyed = withUnit.map(function(s){return lsortCellText(cell(s, s.replace(/[^0-9-]/g,'')));});
+var t = mkTable([{id:'a', cells:[{t:'5 seat(s)', s:'5'}]},
+                 {id:'b', cells:[{t:'12 seat(s)', s:'12'}]},
+                 {id:'c', cells:[{t:'2 seat(s)', s:'2'}]}]);
+lsortHeaderClick(t.tHead.rows[0].cells[0], t);
+console.log(JSON.stringify([lsortNum('5 seat(s)'), bare, lsortOrder(bare,1), keyed, lsortOrder(keyed,1),
+                            ids(t), t.tBodies[0].rows.map(function(r){return r.cells[0].textContent;})]));
+'@
+        $out | Should -Be ('[null,["5 seat(s)","12 seat(s)","2 seat(s)"],[1,2,0],' +
+                           '["5","12","2"],[2,0,1],["c","a","b"],["2 seat(s)","5 seat(s)","12 seat(s)"]]') `
+            -Because 'the unit makes the cell unreadable as a number (12 leads on a text compare); the data-sort key restores the numeric order and the rendered text is unchanged'
+    }
+
     It 'Toggles direction on a second click and leaves equal rows in their rendered order' {
         $out = Invoke-KNode -Body @'
 var t = mkTable([
@@ -3456,10 +3492,15 @@ var t = mkTable([
 var byName = t.tHead.rows[0].cells[1], byChk = t.tHead.rows[0].cells[0];
 lsortHeaderClick(byName, t);
 var nameAsc = ids(t), doneAfterName = doneIds(t).sort();
+// DESCENDING by name first, so the two done rows sit at the BOTTOM. Ascending by name
+// already happens to group them first, which would leave the progress-column click below
+// unable to move anything and unable to fail.
+lsortHeaderClick(byName, t);
+var nameDesc = ids(t);
 lsortHeaderClick(byChk, t);
-console.log(JSON.stringify([nameAsc, doneAfterName, ids(t), doneIds(t).sort()]));
+console.log(JSON.stringify([nameAsc, doneAfterName, nameDesc, ids(t), doneIds(t).sort()]));
 '@
-        $out | Should -Be '[["u1","u3","u2","u0"],["u1","u3"],["u1","u3","u2","u0"],["u1","u3"]]' `
-            -Because 'the same two users stay ticked through both sorts, and the progress column groups the done rows first'
+        $out | Should -Be '[["u1","u3","u2","u0"],["u1","u3"],["u0","u2","u3","u1"],["u3","u1","u0","u2"],["u1","u3"]]' `
+            -Because 'the same two users stay ticked through every sort, and the progress column really moves the done rows up from the bottom'
     }
 }

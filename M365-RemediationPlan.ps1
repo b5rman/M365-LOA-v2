@@ -920,6 +920,14 @@ var LSORT_DMY  = /^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/;
 // this it would drag the whole Members column onto the text compare, where 12 sorts before 9.
 function lsortCellText(td) {
   if (!td) { return ''; }
+  // An explicit key wins. A cell that renders its unit beside the number ("6 seat(s)") is
+  // not readable as a number, and rewording the cell to suit the sorter would change what
+  // the reader sees -- so the bare value travels in data-sort and the cell keeps its text.
+  // Only the pool table's seat column needs this today: a sweep of every sortable column in
+  // both dashboards, driven off really-rendered markup, found no other cell that prints a
+  // unit inline (euro amounts, percentages and "5 / 10" ratios all read as numbers already).
+  var explicit = td.getAttribute ? td.getAttribute('data-sort') : null;
+  if (explicit !== null && explicit !== undefined) { return explicit; }
   // The progress column carries no text at all -- its value IS the checkbox state.
   var chk = td.querySelector ? td.querySelector('[data-chk],[data-rs-chk]') : null;
   if (chk) { return chk.classList.contains('done') ? 'done' : 'open'; }
@@ -2157,7 +2165,11 @@ function renderPackageModal(p, isCompliance) {
       h += '<table class="modal-table lsort"><thead><tr>' + selectAllTh + '<th>Name</th><th>Unassigned seats</th><th class="num">&#8364;/yr</th></tr></thead><tbody>';
       users.forEach(function(u, ui) {
         var rk = rowKey(p, isCompliance, u), done = progIsDone(rk);
-        h += '<tr' + (done ? ' class="done"' : '') + '>' + chkTd(ui, done) + '<td>' + escHtml(u.Name) + '</td><td>' + escHtml(u.Dept) + '</td><td class="num">' + fmtEur(u.SavingsEUR) + '</td></tr>';
+        // The seat cell reads "N seat(s)" -- a number with its unit beside it, which no numeric
+        // parser can take. data-sort carries the bare count so the column sorts by value while the
+        // cell keeps the wording; both come from the same u.Dept, so they cannot disagree.
+        var seatSort = String(u.Dept == null ? '' : u.Dept).replace(/[^0-9-]/g, '');
+        h += '<tr' + (done ? ' class="done"' : '') + '>' + chkTd(ui, done) + '<td>' + escHtml(u.Name) + '</td><td data-sort="' + escHtml(seatSort) + '">' + escHtml(u.Dept) + '</td><td class="num">' + fmtEur(u.SavingsEUR) + '</td></tr>';
       });
     } else {
       // The cross-tile column is always the OPPOSITE lane (a user has at most one

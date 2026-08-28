@@ -19,7 +19,7 @@ Pester test count the change was gated on. The current release is summarised in
   by how much of the entitlement is in use rather than alphabetically; and in the remediation
   plan a row's "addressed" tick stays with its own user through any sort, so the progress you
   have recorded cannot drift onto someone else.
-- **Test coverage**: gated on 5,684 passing Pester tests (25 added: the sorting rules
+- **Test coverage**: gated on 5,685 passing Pester tests (26 added: the sorting rules
   themselves, a pin per table that it is really wired up, and the row-identity guarantee the
   remediation checklist depends on).
 

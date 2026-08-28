@@ -2061,6 +2061,14 @@ var LSORT_DMY  = /^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/;
 // this it would drag the whole Members column onto the text compare, where 12 sorts before 9.
 function lsortCellText(td) {
   if (!td) { return ''; }
+  // An explicit key wins. A cell that renders its unit beside the number ("6 seat(s)") is
+  // not readable as a number, and rewording the cell to suit the sorter would change what
+  // the reader sees -- so the bare value travels in data-sort and the cell keeps its text.
+  // Only the pool table's seat column needs this today: a sweep of every sortable column in
+  // both dashboards, driven off really-rendered markup, found no other cell that prints a
+  // unit inline (euro amounts, percentages and "5 / 10" ratios all read as numbers already).
+  var explicit = td.getAttribute ? td.getAttribute('data-sort') : null;
+  if (explicit !== null && explicit !== undefined) { return explicit; }
   // The progress column carries no text at all -- its value IS the checkbox state.
   var chk = td.querySelector ? td.querySelector('[data-chk],[data-rs-chk]') : null;
   if (chk) { return chk.classList.contains('done') ? 'done' : 'open'; }

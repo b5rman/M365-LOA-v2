@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,659 tests
+tests/                                   # 29 Pester test files, 5,685 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -459,7 +459,7 @@ Current: **v0.9.176** -- latest change below; the full history (181 entries) is 
   by how much of the entitlement is in use rather than alphabetically; and in the remediation
   plan a row's "addressed" tick stays with its own user through any sort, so the progress you
   have recorded cannot drift onto someone else.
-- **Test coverage**: gated on 5,684 passing Pester tests (25 added: the sorting rules
+- **Test coverage**: gated on 5,685 passing Pester tests (26 added: the sorting rules
   themselves, a pin per table that it is really wired up, and the row-identity guarantee the
   remediation checklist depends on).
 

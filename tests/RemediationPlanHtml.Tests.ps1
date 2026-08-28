@@ -3349,7 +3349,10 @@ Describe 'M365-RemediationPlan.ps1 -- universal sortable table headers (task K)'
         # right-sizing candidates delta-descending.
         $script:kSrc | Should -Match "return String\(a\.Name \|\| a\.UPN \|\| ''\)\.localeCompare\(String\(b\.Name \|\| b\.UPN \|\| ''\), undefined, \{ sensitivity: 'base' \}\);"
         $script:kSrc | Should -Match 'return \(Number\(b\.SavingsEUR\) \|\| 0\) - \(Number\(a\.SavingsEUR\) \|\| 0\);'
-        $script:kSrc | Should -Match 'DeltaBaseAnnualEUR.*-.*DeltaBaseAnnualEUR' `
+        # Operand order, not just the two operands: '.*-.*' matches a - b as readily as b - a,
+        # so it passed whether the shortlist ran biggest-first or smallest-first. Pinned the way
+        # the card's own comparator assertion above already does it.
+        $script:kSrc | Should -Match 'DeltaBaseAnnualEUR \|\| 0\) - Number\(a\.DeltaBaseAnnualEUR' `
             -Because 'the right-sizing shortlist stays delta-descending'
         ([regex]::Matches($script:kSrc, 'lsortApply\(')).Count | Should -Be 3 `
             -Because 'the definition plus exactly two callers -- lsortReapply and lsortHeaderClick -- so nothing sorts on its own'
@@ -3398,12 +3401,30 @@ Describe 'M365-RemediationPlan.ps1 -- sorting keeps progress bound to its own ro
             }
         }
         $rows | Export-Csv -Path (Join-Path $folder 'M365_LicenseOptimization_20990101_000000.csv') -NoTypeInformation -Encoding UTF8
-        @([PSCustomObject]@{
-            'SkuPartNumber' = 'SPE_E3'; 'Friendly Name' = 'Microsoft 365 E3'; 'AppliesTo' = 'User'
-            'Total' = 100; 'ConsumedUnits' = 95; 'Available' = 5
-            'Monthly Unit Price (EUR)' = '33.10'
-            'Next Lifecycle Date' = '27/06/2099'; 'Subscription Status' = 'Enabled'; 'Is Trial' = 'False'
-        }) | Export-Csv -Path (Join-Path $folder 'M365_SkuInventory_20990101_000000.csv') -NoTypeInformation -Encoding UTF8
+        # Three unassigned-seat SKUs, deliberately shaped so both pool columns discriminate:
+        # the seat counts straddle a decade boundary (2 / 12 / 5) where a text compare puts 12
+        # first, and the euro amounts straddle a thousands separator (de-DE '1.986' vs '794')
+        # where a text compare puts 1.986 last.
+        @(
+            [PSCustomObject]@{
+                'SkuPartNumber' = 'SPE_E3'; 'Friendly Name' = 'Microsoft 365 E3'; 'AppliesTo' = 'User'
+                'Total' = 100; 'ConsumedUnits' = 95; 'Available' = 5
+                'Monthly Unit Price (EUR)' = '33.10'
+                'Next Lifecycle Date' = '27/06/2099'; 'Subscription Status' = 'Enabled'; 'Is Trial' = 'False'
+            }
+            [PSCustomObject]@{
+                'SkuPartNumber' = 'ENTERPRISEPACK'; 'Friendly Name' = 'Office 365 E3'; 'AppliesTo' = 'User'
+                'Total' = 50; 'ConsumedUnits' = 38; 'Available' = 12
+                'Monthly Unit Price (EUR)' = '13.79'
+                'Next Lifecycle Date' = '27/06/2099'; 'Subscription Status' = 'Enabled'; 'Is Trial' = 'False'
+            }
+            [PSCustomObject]@{
+                'SkuPartNumber' = 'STANDARDPACK'; 'Friendly Name' = 'Office 365 E1'; 'AppliesTo' = 'User'
+                'Total' = 20; 'ConsumedUnits' = 18; 'Available' = 2
+                'Monthly Unit Price (EUR)' = '8.20'
+                'Next Lifecycle Date' = '27/06/2099'; 'Subscription Status' = 'Enabled'; 'Is Trial' = 'False'
+            }
+        ) | Export-Csv -Path (Join-Path $folder 'M365_SkuInventory_20990101_000000.csv') -NoTypeInformation -Encoding UTF8
         $script:kRowsHtml = Invoke-Renderer -Folder $folder
 
         function script:Get-KJs {
@@ -3462,10 +3483,24 @@ var document={
   addEventListener:function(){}
 };
 function txt(h){return h.replace(/<[^>]*>/g,'').replace(/&amp;/g,'&').replace(/&#39;/g,"'").trim();}
-function Cell(inner){this._i=inner;this.textContent=txt(inner);}
-Cell.prototype.querySelector=function(){
-  var m=/<span class="([^"]*)"[^>]*data-chk=/.exec(this._i);
-  return m?{classList:new CL(m[1])}:null;};
+function Cell(inner,attrs){this._i=inner;this._a=attrs||'';this.textContent=txt(inner);}
+Cell.prototype.getAttribute=function(n){
+  var m=new RegExp(n+'="([^"]*)"').exec(this._a);return m?m[1]:null;};
+// Honours the selector it is handed: it answers only when the cell's own span really
+// carries one of the requested attributes. Ignoring the argument made the progress-column
+// assertion unfailable -- a lsortCellText selector that matches nothing in a real browser
+// still got a span back here. Attribute names are read out of the selector rather than
+// listed, so [data-chk] and [data-rs-chk] are both discriminated without an allow-list.
+Cell.prototype.querySelector=function(sel){
+  var m=/<span ([^>]*)>/.exec(this._i);
+  if(!m){return null;}
+  var tag=m[1];
+  var hit=String(sel||'').split(',').some(function(one){
+    var a=/^\s*\[([A-Za-z-]+)\]\s*$/.exec(one);
+    return a ? tag.indexOf(a[1]+'=')>=0 : false;});
+  if(!hit){return null;}
+  var c=/class="([^"]*)"/.exec(tag);
+  return {classList:new CL(c?c[1]:'')};};
 function Row(u,cells){this.u=u;this.cells=cells;this.parentNode=null;}
 function Body(rows){var self=this;this.rows=rows;rows.forEach(function(r){r.parentNode=self;});}
 Body.prototype.appendChild=function(n){var self=this;var list=(n&&n.__frag)?n.children:[n];
@@ -3483,15 +3518,18 @@ function readTable(html){
   var rows=[], rx=/<tr([^>]*)>([\s\S]*?)<\/tr>/g, m;
   while((m=rx.exec(body))){
     var cells=[], crx=/<td([^>]*)>([\s\S]*?)<\/td>/g, c;
-    while((c=crx.exec(m[2]))){cells.push(new Cell(c[2]));}
-    rows.push(new Row(/data-u="(\d+)"/.exec(m[1])[1], cells));
+    while((c=crx.exec(m[2]))){cells.push(new Cell(c[2],c[1]));}
+    // Pool rows carry no data-u on the <tr> (they are SKUs, not users); fall back to the
+    // rendered position so the same reader serves both tables.
+    var du=/data-u="(\d+)"/.exec(m[1]);
+    rows.push(new Row(du?du[1]:String(rows.length), cells));
   }
   return new Table(rows, rows[0].cells.length);
 }
 function names(t){return t.tBodies[0].rows.map(function(r){return r.cells[1].textContent;});}
 function idxs(t){return t.tBodies[0].rows.map(function(r){return r.u;});}
 function doneNames(t){return t.tBodies[0].rows.filter(function(r){
-  var c=r.cells[0].querySelector(); return c&&c.classList.contains('done');})
+  var c=r.cells[0].querySelector('[data-chk]'); return c&&c.classList.contains('done');})
   .map(function(r){return r.cells[1].textContent;}).sort();}
 '@
 
@@ -3508,6 +3546,16 @@ function doneNames(t){return t.tBodies[0].rows.filter(function(r){
         }
 
         $script:kFind = @'
+function findPool(){
+  var phs = asArray(REMPLAN.Phases);
+  for (var i=0;i<phs.length;i++){
+    var pks = asArray(phs[i].Packages);
+    for (var j=0;j<pks.length;j++){
+      if (asArray(pks[j].Tags).indexOf('UNASSIGNED_POOL') >= 0) { return pks[j]; }
+    }
+  }
+  throw new Error('no unassigned-pool package in the fixture plan');
+}
 function findPkg(){
   var phs = asArray(REMPLAN.Phases);
   for (var i=0;i<phs.length;i++){
@@ -3560,15 +3608,69 @@ console.log(JSON.stringify([before, desc, chk]));
         $out | Should -Be $expected -Because 'reversing the table must reverse the index attributes with it, and the two ticked users must stay ticked'
     }
 
-    It 'Sorts the euro column of a pool table by value' {
-        # Pool rows print de-DE amounts ("1.234"), where the dot is a thousands separator --
-        # the opposite of the heatmap's en-GB output. Both are read by the same helper.
-        $out = Invoke-KRemNode -Body @'
-function cell(s){return {textContent:s, querySelector:function(){return null;}};}
-var vals = ['999','1.234','12.345','--'].map(function(s){return lsortCellText(cell(s));});
-console.log(JSON.stringify([lsortOrder(vals,1), lsortOrder(vals,-1), lsortNum('1.234'), lsortNum('12.345')]));
-'@
-        $out | Should -Be '[[0,1,2,3],[2,1,0,3],1234,12345]' `
-            -Because 'a string compare would put 12.345 before 999, and the price-unconfirmed dash must stay last both ways'
+    It 'Sorts a RENDERED pool table by seats and by euros, both by value' {
+        # Driven off the markup renderPackageModal actually emits for the unassigned-seat
+        # package, not off hand-written literals: a change to the euro format, to the seat
+        # wording, or to either column's position has to be able to fail this.
+        #
+        # The seat cell reads "N seat(s)" -- a number with its unit beside it, which no numeric
+        # parser can read, so the column fell back to a text compare and put 12 above 5. The cell
+        # keeps its wording and hands the sorter the bare count in data-sort.
+        #
+        # Both orderings are asserted against the NUMERIC sort of the values actually rendered,
+        # and each carries its own non-vacuity check: the lexical order of those same values has
+        # to differ, or the assertion could not tell the two apart.
+        $out = Invoke-KRemNode -Body ($script:kFind + @'
+var p = findPool();
+renderPackageModal(p, false);
+var html = document.getElementById('modal-content').innerHTML;
+var t = readTable(html);
+function col(i){ return t.tBodies[0].rows.map(function(r){ return r.cells[i].textContent; }); }
+// The reference ordering is computed with the SHIPPED helpers over the REAL rendered cells,
+// so it reads each column exactly the way the sorter does -- the seat column through its
+// data-sort key, the euro column through its text.
+function keyed(i){ return t.tBodies[0].rows.map(function(r){
+  return { text: r.cells[i].textContent, key: lsortCellText(r.cells[i]) }; }); }
+var seatsK = keyed(2), eurosK = keyed(3);
+function byNum(k){ return k.slice().sort(function(x,y){ return lsortNum(x.key)-lsortNum(y.key); })
+  .map(function(o){ return o.text; }); }
+function byText(k){ return k.map(function(o){ return o.text; }).sort(); }
+var seats = col(2), euros = col(3);
+// Every seat cell keeps its unit AND carries its own bare count.
+var seatCells = html.match(/<td data-sort="[^"]*">[^<]*<\/td>/g) || [];
+var stamped = seatCells.map(function(c){
+  var m = /<td data-sort="([^"]*)">([^<]*)<\/td>/.exec(c);
+  return { sort: m[1], text: m[2], agrees: m[1] === m[2].replace(/[^0-9-]/g, '') };
+});
+var th = t.tHead.rows[0].cells;
+lsortHeaderClick(th[2], t); var seatsAsc = col(2);
+lsortHeaderClick(th[3], t); var eurosAsc = col(3);
+lsortHeaderClick(th[3], t); var eurosDesc = col(3);
+console.log(JSON.stringify({
+  rows: seats.length,
+  stamped: stamped,
+  unitKept: seats.every(function(v){ return /seat\(s\)/.test(v); }),
+  seatsAscIsNumeric: JSON.stringify(seatsAsc) === JSON.stringify(byNum(seatsK)),
+  seatsLexicalDiffers: JSON.stringify(byNum(seatsK)) !== JSON.stringify(byText(seatsK)),
+  eurosAscIsNumeric: JSON.stringify(eurosAsc) === JSON.stringify(byNum(eurosK)),
+  eurosLexicalDiffers: JSON.stringify(byNum(eurosK)) !== JSON.stringify(byText(eurosK)),
+  eurosReverses: JSON.stringify(eurosDesc) === JSON.stringify(byNum(eurosK).reverse()),
+  seatsAsc: seatsAsc, eurosAsc: eurosAsc
+}));
+'@)
+        $r = $out | ConvertFrom-Json
+        $r.rows | Should -BeGreaterThan 2 -Because 'a one-row table has no order to get wrong'
+        $r.unitKept | Should -BeTrue -Because 'the fix must not have reworded the cell'
+        @($r.stamped).Count | Should -Be $r.rows -Because 'every seat cell carries a sort key'
+        @($r.stamped | Where-Object { -not $_.agrees }) | Should -BeNullOrEmpty `
+            -Because 'the sort key and the rendered wording both come from the same value'
+        $r.seatsLexicalDiffers | Should -BeTrue `
+            -Because 'if these rendered seat counts sorted the same either way the assertion below would be vacuous'
+        $r.seatsAscIsNumeric | Should -BeTrue -Because 'a text compare would lead with 12 seat(s)'
+        $r.eurosLexicalDiffers | Should -BeTrue `
+            -Because 'if these rendered amounts sorted the same either way the assertion below would be vacuous'
+        $r.eurosAscIsNumeric | Should -BeTrue `
+            -Because 'pool amounts print de-DE, where the dot is a thousands separator and a text compare misreads it'
+        $r.eurosReverses | Should -BeTrue -Because 'the second click reverses the column'
     }
 }
