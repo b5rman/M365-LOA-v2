@@ -158,9 +158,11 @@ if ($skuInvCsv) {
 # Assessment Guide modal consumers share a single derivation (guide-content-refresh
 # Task 4: moved up from just before $jsTopUsers so $disclaimer4 can reuse $usagePeriodDays
 # instead of a third parallel derivation -- KEEP IN SYNC, do not re-derive elsewhere).
-# KEEP-IN-SYNC with OutputWriter.psm1's $cpcPeriodLabel, the established idiom for this
-# exact problem class in this repo, so "Ever used (Nd)" etc. never claims 90d on a
-# non-default run. Falls back to 90d for an unrecognized token, matching that idiom.
+# Uses the repo's period-label idiom (a single day-count -match on the D-token, else
+# fall back to 90) so "Ever used (Nd)" etc. never claims 90d on a non-default run.
+# These labels cover the
+# -ReportPeriod-scoped usage reports ONLY -- Cloud PC hours are deliberately window-less
+# since BF-172 (the Cloud PC report follows no window this tool chooses).
 $reportPeriodDays = if ($ReportPeriod -match '^[Dd](\d+)$') { $Matches[1] } else { "90" }
 $copilotPeriodLabel = "${reportPeriodDays}d"
 # Full prose fragment ("within the reporting window (N days)") for the Workload Usage

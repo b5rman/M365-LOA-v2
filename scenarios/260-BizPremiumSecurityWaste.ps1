@@ -259,13 +259,19 @@
         $netInfo              = Get-ComplianceNettingAddon -AddCaLeg $addCa -AddMdoLeg ($addMdo -or $mdoPrecaution260)
         $compAddonMeasured260 = $netInfoMeasured260.MonthlyAddon
         $compAddon            = $netInfo.MonthlyAddon
-        # The clamp stays exactly as it was: this card has no BLOCKED fork, and a delta the
-        # netting drives non-positive already renders as the zero-clamped form today (a
-        # CA-scoped SPB seat clears it on the live price list, EUR 6.36 delta against Entra ID
-        # P1 at EUR 6.41), so the precaution introduces no new rendering shape.
+        # The clamp stays exactly as it was, but since the owner decision of 2026-08-28 a
+        # delta the netting drives non-positive no longer RENDERS at all -- see the
+        # suppression block below. A CA-scoped SPB seat reaches that state on the live price
+        # list (EUR 6.36 delta against Entra ID P1 at EUR 6.41), and the precaution still
+        # introduces no new rendering shape of its own.
         $netAnnualSave = [math]::Max([decimal]0, [math]::Round(($delta - $compAddon) * 12, 2))
         # Gated on the MEASURED amount only -- "appears to depend on" is a claim about observed
         # policy scope, and a precautionary netting has none behind it.
+        # PRICE NOTE (2026-08-28): the CA half of DepParts is unreachable on the SHIPPED price
+        # list, because a netted CA leg always drives the delta non-positive and the card is
+        # then suppressed -- in practice this sentence renders for the MDO leg alone. Kept
+        # generic over DepParts on purpose: it is a price fact, not a logic one, and a cheaper
+        # Entra ID P1 or a wider SPB->Standard gap re-opens it without a code change.
         $complianceNote = if ($compAddonMeasured260 -gt 0) {
             " This user appears to depend on $($netInfoMeasured260.DepParts -join ' and '), which $stdName260 does not include; the replacement add-on cost ($([char]0x20AC)$($compAddonMeasured260.ToString('N2'))/mo) has been netted out of the savings figure below."
         } else { "" }
@@ -346,47 +352,49 @@
             " No Conditional Access policy scoped to this user was detected."
         }
 
-        # v0.9.159: the money sentence is the LAST sentence of this card, and since the
-        # renderers learned the "Potential annual savings:" label it is lifted out of the
-        # bullet list into the euro badge. That makes the label a BOOKING claim, so it may
-        # only render when something is actually booked: $netAnnualSave is Max(0, delta -
-        # compAddon) and the floor is REACHABLE on the shipped price list (SPB 19.10 ->
-        # Business Standard 12.74 = 6.36/mo against Entra ID P1 6.41 + MDO P1 1.73 of
-        # add-back), which the "Floors savings at 0" test above already exercises. On that
-        # arm the card said "Potential annual savings: EUR 0.00" -- with the badge it would
-        # be a euro chip beside a EUR 0 booking, the misread 080's conditional-money label
-        # exists to prevent (Scenarios.Tests.ps1 Context H).
+        # OWNER DECISION (Bruno, 2026-08-28) -- the netted-to-zero card is SUPPRESSED, not
+        # rendered. $netAnnualSave is Max(0, delta - compAddon) and the delta itself is
+        # positive past the :142 guard, so $netAnnualSave -le 0 says exactly one thing: the
+        # replacement add-ons this downgrade would force cost as much as, or more than, the
+        # downgrade saves. Every sentence the card could then carry reduces to "the downgrade
+        # we considered does not pay" -- which is the NO FINDINGS state, not a finding. The
+        # seat is simply correctly licensed: Business Premium is what its own Conditional
+        # Access / Defender for Office 365 dependencies already require. Roughly 92 seats on
+        # the 20260828 reference run carried precisely that card and nothing else.
         #
-        # Stating WHY beats printing a zero: $netAnnualSave = 0 implies compAddon >= delta > 0
-        # (the $annualSave -le 0 guard at :142 already returned), so the add-back really does
-        # consume the whole difference on every path that reaches this sentence. Text-only --
-        # Savings/Tier/Confidence/Tag are untouched, and the booked wording is byte-identical.
-        # 255-E3ToE1Downgrade carries the identical Max(0,...) shape but deliberately has NO
-        # such branch: its cheapest priced delta is 13.91/mo (Office 365 E3 (no Teams) 19.79
-        # -> Office 365 E1 (no Teams) 5.88) against at most 8.14 of add-back, so the zero is
-        # unreachable and the guard would be unfalsifiable code.
-        # The zero arm is worded as the FIGURE the netting note points at, not as a separate
-        # remark: $complianceNote ends "...has been netted out of the savings figure below"
-        # and the precaution note "...netted out as a precaution", so a card that simply
-        # dropped the sentence would leave that reference dangling. "That netting" always has
-        # an antecedent here -- $mdoPrecautionAmount260 is $compAddon minus the measured part
-        # (:277), so $compAddon -gt 0 (which $netAnnualSave -eq 0 implies, the delta itself
-        # being positive past the :142 guard) means at least one of the two notes rendered.
-        $moneyLine260 = if ($netAnnualSave -gt 0) {
-            " Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
-        } else {
-            " That netting leaves no annual saving to book: the replacement licenses cost as much as or more than the downgrade saves."
+        # BF-133 is the precedent (PR #133, 081-BusinessToFrontline): the owner reversed PR
+        # #111's blocked-cases-stay-visible convention for NON-FINDING branches whose sole
+        # content was "the swap we did not propose would not have worked", and those return
+        # silently. Product-wide these seats are still accounted for -- the TargetLicense
+        # engine counts them in its OffsetByCompliance cohort.
+        #
+        # SCOPE: only the base downgrade card is dropped. The Defender Suite (rec2) and
+        # Purview (rec3) blocks below are independent findings about co-held add-ons and
+        # still emit for the same user, so this skips the $results.Add rather than returning
+        # $null here.
+        #
+        # WHY THERE IS NO SEPARATE UNMEASURED-DATA FORK (the 080/BF-135 question): the
+        # PRECAUTIONARY MDO netting can never be the term that drives this to zero on the
+        # shipped price list. Its entire amount is ATP_ENTERPRISE (1.73/mo) while the
+        # smallest SPB->Standard delta is 5.45/mo (no-Teams 16.28 -> 10.83; with-Teams 19.10
+        # -> 12.74 = 6.36). Only the CA leg (AAD_PREMIUM 6.41/mo) exceeds a delta at all, and
+        # $addCa is MEASURED by construction (it requires $inCaScope). So every card this
+        # suppresses rests on a measured "does not pay", never on an unmeasured hedge -- and
+        # an unmeasured run whose figure survives still renders in full, precaution sentence
+        # included (the BF-140 / BF-162 pins).
+        if ($netAnnualSave -gt 0) {
+            $moneyLine260 = " Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2'))"
+            $rec = [Recommendation]::new()
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found.$caStatusNote If the security and device management features are not planned, $stdName260 may provide sufficient functionality.$complianceNote$mdoPrecautionNote260$survivorNote260$spbBaseNote$moneyLine260"
+            # Batch 2 judgment call (flagged in the PR body): a downgrade that would break a
+            # co-held add-on's licensing prerequisite needs a human decision on the pair.
+            # BF-140: this reads the TOTAL amount on purpose, so a precautionary netting demotes
+            # to Review exactly as a measured one already did. Confidence is EVIDENCE STRENGTH,
+            # and a figure resting on an assumed dependency is weaker evidence than one resting
+            # on an observed one -- never stronger. Pinned by test.
+            $rec.Savings = $netAnnualSave; $rec.Confidence = if ($compAddon -gt 0 -or $spbBaseDependents.Count -gt 0) { 'Review' } else { 'Medium' }; $rec.Tier = 2
+            $results.Add($rec)
         }
-        $rec = [Recommendation]::new()
-        $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2'))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found.$caStatusNote If the security and device management features are not planned, $stdName260 may provide sufficient functionality.$complianceNote$mdoPrecautionNote260$survivorNote260$spbBaseNote$moneyLine260"
-        # Batch 2 judgment call (flagged in the PR body): a downgrade that would break a
-        # co-held add-on's licensing prerequisite needs a human decision on the pair.
-        # BF-140: this reads the TOTAL amount on purpose, so a precautionary netting demotes to
-        # Review exactly as a measured one already did. Confidence is EVIDENCE STRENGTH, and a
-        # figure resting on an assumed dependency is weaker evidence than one resting on an
-        # observed one -- never stronger. Pinned by test.
-        $rec.Savings = $netAnnualSave; $rec.Confidence = if ($compAddon -gt 0 -or $spbBaseDependents.Count -gt 0) { 'Review' } else { 'Medium' }; $rec.Tier = 2
-        $results.Add($rec)
 
         # Defender Suite for Business add-on on top of Business Premium
         if ($hasDefSuite) {

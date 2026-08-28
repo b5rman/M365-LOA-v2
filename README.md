@@ -66,7 +66,7 @@ by UPN and generates per-user assessments.
 | Copilot Usage Detail | Graph Beta | Per-user Copilot activity across M365 apps |
 | PSTN Call Records | Graph v1.0 (`getPstnCalls`) | Per-user domestic vs. international PSTN call volume for calling-plan right-sizing |
 | Cloud PC Provisioning | Graph v1.0 | Provisioned Windows 365 Cloud PCs per user |
-| Cloud PC Usage Reports | Graph Beta | Remote connection hours over 90 days (aggregated) |
+| Cloud PC Usage Reports | Graph Beta | Remote connection hours over the report's own recent window (aggregated; not scoped by -ReportPeriod) |
 | Assigned Licenses | Graph v1.0 | SKU IDs and disabled plans per user |
 | Subscribed SKUs | Graph v1.0 | Tenant license inventory |
 
@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,553 tests
+tests/                                   # 29 Pester test files, 5,649 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,47 +443,24 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.169** -- latest change below; the full history (174 entries) is in
+Current: **v0.9.173** -- latest change below; the full history (178 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.169 -- A Cloud PC nobody has connected to is called dormant, not "low usage"
+### v0.9.173 -- A room's Teams Rooms license question is answered from its own sign-in record
 
-- The Cloud PC findings decided whether a machine counted as dormant by looking at the PERSON, not
-  the machine: if the account had signed into Microsoft 365 recently, the machine could never be
-  reported as dormant no matter what its own usage showed. On the first audit ever to collect real
-  Cloud PC hours, every one of the seven machines with zero recorded hours was filed under "low
-  usage" -- the label meant for machines used a little -- and the executive summary's "Dormant
-  Cloud PC (0 hours)" line reported zero, on the same page as seven machines that had recorded
-  exactly zero. Two of them had never been switched on since being created, which the report said
-  in the card text while still calling them low usage.
-- Dormancy is now decided by the machine's own recorded hours. A Cloud PC with no connection time
-  is reported as dormant, and one that has never been connected to is reported as never used,
-  whatever its owner is doing elsewhere. The person's own inactivity still matters -- it is stated
-  in the card and it raises the confidence, because two independent signals are stronger than one
-  -- it just no longer decides what the finding is called.
-- Nothing about the money changes: the same machines are flagged for the same amounts. What changes
-  is which finding they appear under, and therefore which remediation action they are routed to --
-  a machine never switched on now goes to the low-risk "reclaim never-used Cloud PCs" step instead
-  of a review that asks whether its size suits a usage pattern it does not have.
-- Machines genuinely used a little are unaffected and keep the low-usage finding, which now means
-  what it says.
-- Review of the change surfaced a gap it would otherwise have made worse: nothing checked how
-  recently a Cloud PC was BUILT. A machine created last week for a long-standing employee has no
-  usage for a reason that is not waste, and because the corrected finding routes never-used
-  machines to a lower-risk, no-prerequisite reclaim step, acting on such a false positive had just
-  become easier. The provisioning date was already being collected and read by nothing; it is now
-  the floor. A Cloud PC under 30 days old still appears with its cost, but books no saving and
-  says why.
-- The same correction was applied to the case where the usage report returns no row at all for a
-  machine. There its usage is genuinely unknown, so the owner's activity remains the only signal
-  and still decides -- except where the report has separately confirmed the machine was never
-  connected to, which it can do even with no usage row. That card used to say "never been signed
-  into since provisioning" while being filed as low usage.
-- **Test coverage**: 5,542 -> 5,553 Pester tests. The re-tagging and the provisioning floor are
-  mutation-verified, and eleven existing tests that pinned the old behaviour were re-examined one
-  by one and rewritten to assert what they were each actually protecting -- one of them had been
-  pinning the self-contradiction as correct.
+- The room and equipment mailbox card used to close with "a Teams Rooms Basic/Pro license is
+  needed only when a Teams Rooms device signs in with this account" -- asking the reader to
+  establish a fact the audit had already collected. The card now states the determination
+  from measured signals, strongest first: an account whose sign-in is blocked cannot have a
+  device signing in at all (booking-only confirmed); an account with no interactive or
+  non-interactive sign-in on record is booking-only today, said with full confidence only
+  when Entra's records cover the account's whole lifetime (interactive records begin April
+  2020, non-interactive May 2020 -- the stricter boundary governs); an account WITH a sign-in
+  on record names the evidence, adds the Intune-enrolled device count when the device
+  inventory was actually collected, and asks which device uses the account; and when sign-in
+  data was not collected on the run, the card keeps the question and names the cause. No
+  figure moved -- the card stays informational.
+- **Test coverage**: gated on 5,649 passing Pester tests (30 added across the four states,
+  including both-directions Intune-gate pins and the April/May 2020 record-boundary).
 
-## License
-
-Copyright (c) 2024-2026 B5rman. All rights reserved. See [LICENSE](LICENSE) for details.
+See [LICENSE](LICENSE) for details.

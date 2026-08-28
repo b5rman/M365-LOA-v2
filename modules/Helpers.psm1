@@ -3936,6 +3936,46 @@ function Test-NoCloudMailbox {
     return [bool]($Ctx.MailboxLocation -in @('OnPremises', 'None'))
 }
 
+function Test-MdoCoverageDomainScopeOnly {
+    <#
+    .SYNOPSIS
+        $true when an MDO coverage string is non-empty AND every source in it is a
+        DomainScope:* entry -- i.e. the coverage rests ONLY on the UPN-domain heuristic,
+        with no per-mailbox or tenant-wide source behind it.
+    .DESCRIPTION
+        BF-171 (run analysis 2026-08-28). The orchestrator's domain-based MDO fallback
+        credits `DomainScope:<domain>` coverage by UPN-domain match alone, with no check
+        that the account has a mailbox at all -- an account with NO Exchange Online
+        mailbox anywhere (MailboxLocation 'None': a Power BI + Project-only holder, an
+        adm_* account) then reads as "covered by 1 MDO policy" and every consumer repeats
+        it (110-ComplianceGaps prices MDO P1 for a mailbox that does not exist; the
+        030/040/050 policy-dependency notes render the count). MDO's mail-delivery
+        protections have nothing to act on for such an account (028's issue-#44
+        reasoning, verbatim).
+
+        This predicate isolates the domain-only case so the orchestrator can withhold
+        the assignment for a no-mailbox account without touching a mixed coverage set --
+        a per-mailbox (SafeLinks:/SafeAttach:/AntiPhish:) or tenant-wide source
+        structurally implies a mailbox exists, so a set that mixes those with
+        DomainScope entries must NOT read as domain-only. Fail closed toward KEEPING
+        coverage: an empty string is not "domain-only" either (there is nothing to gate),
+        and a mixed set is not "domain-only" (some other signal disagrees).
+    .PARAMETER Coverage
+        The joined MDO coverage string (Helpers/orchestrator idiom: sources joined with
+        "; ", i.e. semicolon AND a space -- PR #147's canonical split is `-split ';\s*'`
+        plus a Trim on each token; a bare `-split ';'` leaves a leading space on every
+        token after the first and silently breaks the `^DomainScope:` match).
+    .OUTPUTS
+        [bool]
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([string]$Coverage)
+    $srcs = @("$Coverage" -split ';\s*' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    if ($srcs.Count -eq 0) { return $false }
+    return (@($srcs | Where-Object { $_ -notmatch '^DomainScope:' }).Count -eq 0)
+}
+
 function Test-HoldQuestionAnswered {
     <#
     .SYNOPSIS
@@ -4227,6 +4267,101 @@ function Get-LoaCountPhrase {
     return "$Count $Plural"
 }
 
+function Format-PolicyNameBulletSentences {
+    <#
+        .SYNOPSIS
+        Render a list of policy names as ONE SENTENCE EACH, so both dashboards bullet them.
+
+        .DESCRIPTION
+        Owner request 2026-08-28: a Licensing Compliance Gap card rendered its CA policy
+        names as a single parenthesised run-on ("... 6 Conditional Access policies (CA02
+        [MFA] AllApps:AllUsers:IPv6_or_Country, CA03 [BLOCK] ..., CA06 [MFA] ...)"), which
+        both dashboards show as one giant bullet.
+
+        Neither renderer can break that up: formatRecBody() bullets a multi-sentence body
+        ONE BULLET PER SENTENCE, splitting on the case-sensitive regex
+        `(?<=[.!?])\s+(?=[A-Z0-9])`. So the only place the fix can live is the TEXT --
+        each policy has to BE its own sentence. This helper builds exactly that.
+
+        SPLITTER CONTRACT (the PR #107 glue class). Every sentence emitted here must begin
+        with an [A-Z0-9] character or the renderer glues it onto the previous bullet
+        instead of breaking. Two properties guarantee that and neither is decorative:
+          * the numbered "<Kind> policy N of M:" prefix means the sentence never STARTS
+            with the name's own opening double quote (a quote is not [A-Z0-9], so a
+            bare-quoted name would glue);
+          * $PolicyKind's first character is upper-cased here rather than trusted from the
+            caller, so a caller passing 'risk-based CA' still yields a splittable sentence.
+        The overflow tail starts with the literal "And", which is uppercase by construction.
+
+        Names are QUOTED (PR-A convention): a Microsoft-managed preset name carries its own
+        embedded colon ("Microsoft-managed: Multifactor authentication..."), which unquoted
+        reads as a second clause rather than an identifier.
+
+        Names render WHOLE and are never truncated (the S6 rule -- a policy name is an
+        identifier and half of one is corrupt). Bounding is by COUNT: past $Cap, the
+        remainder is disclosed as a count, so a withheld name is always accounted for.
+
+        KNOWN LIMITATION, deliberately not "fixed" here: a customer policy name that itself
+        contains a sentence boundary -- a period, then whitespace, then an upper-case letter
+        or digit -- splits mid-name in both dashboards. That is a pre-existing property of
+        the renderers' splitter and applies to every scenario's text equally. Mangling the
+        name (collapsing the space, inserting an entity) would corrupt the identifier the
+        customer has to search for in their own tenant, which is the worse failure.
+
+        .PARAMETER Names
+        The policy names, already split out of their ';'-joined UserContext field.
+
+        .PARAMETER PolicyKind
+        The SHORT label used in each sentence's prefix and in the overflow tail -- e.g. 'CA'
+        renders "CA policy 1 of 6: ..." / "And 2 more CA policies apply.". The prefix
+        capitalises it; the tail uses the caller's own casing (it is mid-sentence there).
+
+        .PARAMETER Cap
+        Maximum number of names given their own sentence. The rest become the count tail.
+
+        .OUTPUTS
+        One string of appended sentences, each ending with its period and a TRAILING space;
+        empty string for an empty/null list.
+
+        SPLICE CONTRACT -- callers write:  "<headline>. ${sentences}<next sentence>"
+        i.e. the caller owns the space AFTER its own headline period, and the braces are
+        required so the interpolation abuts the next sentence's first word. That form is
+        deliberate and is NOT the repo's usual leading-space note idiom, for two reasons:
+          * spacing is correct in BOTH states -- an empty return collapses to the caller's
+            own ". <next>" with no double space, and a non-empty one needs no separator;
+          * it keeps the splice point a REAL sentence boundary in the static source, which
+            matters because tests/AssessmentTextBudget.Tests.ps1's leg (b) ratchet splits
+            source literals with the renderer's own regex after collapsing every
+            interpolation to one token. With a leading-space return the literal reads
+            "...entitlement.X Next sentence" -- no period before the space -- so the gate
+            GLUES two sentences that always split at runtime and reports a length nobody
+            ever renders. With this form it reads "...entitlement. XNext sentence", which
+            splits exactly where the dashboards split.
+    #>
+    param(
+        [AllowNull()][AllowEmptyCollection()][string[]]$Names,
+        [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$PolicyKind,
+        [ValidateRange(1, [int]::MaxValue)][int]$Cap = 8
+    )
+    if (-not $Names -or $Names.Count -eq 0) { return "" }
+    $total = $Names.Count
+    $shown = [Math]::Min($Cap, $total)
+    # See SPLITTER CONTRACT above: the prefix must start [A-Z0-9], whatever the caller passed.
+    $kindLead = $PolicyKind.Substring(0, 1).ToUpperInvariant() + $PolicyKind.Substring(1)
+    $sb = [System.Text.StringBuilder]::new()
+    for ($i = 0; $i -lt $shown; $i++) {
+        # The closing quote sits INSIDE the sentence, before its terminal period, so the
+        # period stays the last character and the splitter's lookbehind still matches.
+        [void]$sb.Append("$kindLead policy $($i + 1) of ${total}: `"$($Names[$i])`". ")
+    }
+    $rest = $total - $shown
+    if ($rest -gt 0) {
+        $restVerb = if ($rest -eq 1) { 'applies' } else { 'apply' }
+        [void]$sb.Append("And $(Get-LoaCountPhrase -Count $rest -Singular "more $PolicyKind policy" -Plural "more $PolicyKind policies") $restVerb. ")
+    }
+    return $sb.ToString()
+}
+
 #endregion
 
 Export-ModuleMember -Function @(
@@ -4296,11 +4431,13 @@ Export-ModuleMember -Function @(
     'Test-ExoDataVerified',
     'Get-LoaMailboxLocation',
     'Test-NoCloudMailbox',
+    'Test-MdoCoverageDomainScopeOnly',
     'Test-HoldQuestionAnswered',
     'Get-NoCloudMailboxHoldNote',
     'Get-HoldDisclosure',
     'Get-UnlicensedOneDriveRetentionFact',
     'Test-HasMailboxEvidence',
     'Get-DuplicateNameLookup',
-    'Get-LoaCountPhrase'
+    'Get-LoaCountPhrase',
+    'Format-PolicyNameBulletSentences'
 )
