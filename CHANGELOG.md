@@ -1,10 +1,50 @@
 # Changelog
 
-Current: **v0.9.165**
+Current: **v0.9.166**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.166 -- Cloud PC usage statistics are actually collected
+
+- Cloud PC utilization was never assessed on any tenant, and the audit did not say so. The usage
+  report request was written to the wrong convention: Microsoft returns this report as a stream
+  (a JSON body served under a binary content type), and the Graph client refuses to read that
+  unless it is told to take the response as a file, so the request failed every single time. No
+  audit run on record has ever contained a Cloud PC connection hour. The request now takes the
+  report the same way every other usage report in the tool already does, so Cloud PC hours,
+  last-connection dates and per-machine usage are collected and assessed for the first time.
+- The failure was recorded as a success, which is what made it expensive rather than merely
+  invisible. With no hours to read, the audit treated "we have no usage data for this person" as
+  "this person has not used their Cloud PC", and assessed three Cloud PCs as unused at their full
+  annual cost -- while the assessment text on those same cards said, correctly, that no connection
+  data had been returned. A failed or empty collection is now recognised as a failure, so it can
+  no longer produce a saving.
+- A user who had signed in on the day the audit ran was handled differently from one who signed in
+  the day before, because of how an empty value compares against zero. Reviewing that turned up the
+  same mistake in four places, and one of them was costing real money outside Cloud PC entirely: in
+  the zero-usage assessment, an account whose last sign-in was the same day was written up for full
+  licence removal, while the identical account signed in a day earlier was written up for a cheaper
+  replacement licence. The later the sign-in, the harsher the finding -- the opposite of the
+  intended behaviour. All four sites now treat a same-day value as the recent value it is.
+- The report is fetched a page at a time. If a later page failed after earlier pages had succeeded,
+  the run still counted as measured, and every Cloud PC on the pages that were never fetched looked
+  identical to a Cloud PC nobody had connected to -- so they were assessed for removal at full cost
+  with high confidence. A partially-read report is now reported as not collected.
+- The count of affected users was labelled "users with unknown SKUs" on the summary and "unknown
+  SKU, incomplete analysis" on the dashboard. Neither is true of this group: the licence is
+  recognised and priced, it is the usage data that is missing. Both now say so. This mattered
+  because the change above is what lets that count be non-zero for the first time.
+- When the Cloud PC statistics genuinely cannot be collected, the affected users now carry a note
+  saying so, instead of the note being suppressed for anyone who had signed in recently. Suppressing
+  it there meant the people most likely to be using a Cloud PC were the least likely to be told the
+  tool could not measure it.
+- The provisioned-device fallback no longer reports a Cloud PC record's last modification time as a
+  "last connection" date. On the run that surfaced this, that produced dates that were wrong by
+  months, including one machine reported as connected the same day.
+- **Test coverage**: 5,514 -> 5,528 Pester tests. Every fix is mutation-verified: reverting any
+  one of them fails its own guard and nothing else.
 
 ### v0.9.165 -- Seven licence prices the catalogue was missing
 

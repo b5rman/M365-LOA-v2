@@ -86,7 +86,9 @@
         if ($ctx.TeamsPrivateMsg -gt 0)        { [void]$humanTeamsParts135.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsPrivateMsg -Singular 'private Teams chat message')") }
         $signInDataAvailable = ($tenant -and $tenant.ContainsKey('AvailableData') -and $tenant.AvailableData -contains 'SignInData')
         if ($signInDataAvailable -and ($ctx.IsDormant -or ($ctx.LastSignIn -eq "" -and $ctx.EmailTotal -eq 0))) {
-            $daysPart = if ($ctx.DaysSinceSignIn -ne '' -and $null -ne $ctx.DaysSinceSignIn) { "for $($ctx.DaysSinceSignIn) days" } else { 'on record' }
+            # Same coercion class as 050:90 -- a same-day sign-in rendered 'on record' instead
+            # of 'for 0 days'. Text-only.
+            $daysPart = if (-not [string]::IsNullOrWhiteSpace([string]$ctx.DaysSinceSignIn)) { "for $($ctx.DaysSinceSignIn) days" } else { 'on record' }
             # BF-074: this branch had NO activity check of any kind and booked the account's
             # whole licence stack. The comment that used to sit at the low-email branch below
             # justified that as 'dormancy is a whole-account absence signal, consistent with

@@ -496,7 +496,7 @@ $tileDefs = @(
     # Shares 110's tags with 'Licensing Compliance' -- category-only on purpose (the
     # category override is the only thing distinguishing the shared-mailbox variant).
     [PSCustomObject]@{ Label='Shared Mailbox Gap'; Desc='Unlicensed; policy gap';      CatKey='^shared.mailbox.compliance$';       TagKey=@();                         Color='#ff9f80'; Tier=3 }
-    [PSCustomObject]@{ Label='Data Gap';               Desc='Unknown SKU, incomplete analysis'; CatKey='data.gap';                         TagKey=@('DATA_GAP');               Color='#ff9f80'; Tier=3 }
+    [PSCustomObject]@{ Label='Data Gap';               Desc='Cloud PC usage could not be collected'; CatKey='data.gap';                         TagKey=@('DATA_GAP');               Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Mailbox Storage Warning'; Desc='Mailbox near capacity limit';     CatKey='mailbox.storage';                  TagKey=@('MAILBOX_STORAGE');        Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Unlicensed With Data';   Desc='No license but has mailbox data';  CatKey='^unlicensed.data.risk$|^inactive.mailbox$'; TagKey=@('UNLICENSED_DATA','UNLICENSED_OD_DATA','INACTIVE_MAILBOX_FREE'); Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Free License Overlap';    Desc='Self-service trial/free licenses'; CatKey='^viral.cleanup$';                 TagKey=@('VIRAL_CLEANUP');          Color='#ff9f80'; Tier=3 }

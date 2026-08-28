@@ -56912,3 +56912,139 @@ Describe 'FU-R2 -- workload-history note: receive-only counters + no-cloud-mailb
         }
     }
 }
+
+# ============================================================
+# Cloud PC usage collection (2026-08-28). The root cause was in SkuInventory -- the report
+# request used the JSON convention against an endpoint Microsoft documents as returning a
+# Stream, so it ALWAYS threw and no run has ever had connection hours. These pin the two
+# scenario-side defects that turned that failed collection into money and silence.
+# ============================================================
+Describe 'Cloud PC usage collection -- scenario-side consequences (2026-08-28)' {
+    BeforeAll {
+        $script:cpc28 = $script:allScenarios | Where-Object { $_.Tag -eq 'CLOUD_PC' }
+        function script:New-Cpc28Ctx {
+            param([object]$DaysSinceSignIn = 30)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'CPC_E_2C_8GB_128GB')
+            [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
+            [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
+            $ctx.SignInDataLoaded = $true
+            $ctx.DaysSinceSignIn  = $DaysSinceSignIn
+            return $ctx
+        }
+    }
+
+    It 'the recent-sign-in proxy arms for a user who signed in TODAY (DaysSinceSignIn = 0)' {
+        # THE DEAD GUARD. DaysSinceSignIn is [object] holding [int] or "" (Classes.psm1:59), and
+        # PowerShell evaluates `0 -ne ''` as FALSE, so the old `-ne ''` term short-circuited the
+        # whole proxy for anyone who signed in today -- those seats fell through to the money
+        # block. Live money: this is why niek.smid (0 days) booked a full-cost reclaim on the
+        # 20260828 run while brandon.van.gijn (1 day) was correctly silent.
+        $ctx = New-Cpc28Ctx -DaysSinceSignIn 0
+        $tenant = New-TestTenantContext
+        $tenant.CloudPcUsageLoaded = $true          # collection "succeeded"...
+        $tenant.LkpCloudPcUsageHours = @{}          # ...but this user has no usage row
+        $tenant.LkpCloudPcDaysSinceSignIn = @{}     # no CPC-specific date -> Entra proxy path
+        $results = Invoke-Scenarios -Scenarios @($script:cpc28) -Context $ctx -TenantContext $tenant
+        $money = @($results | Where-Object { $_.Tag -in @('CPC_LOW_USAGE','CPC_DORMANT','CPC_NEVER_SIGNED_IN') })
+        $money | Should -BeNullOrEmpty -Because 'a sign-in today must arm the proxy exactly as a sign-in yesterday does'
+    }
+
+    It 'CONTROL: the same fixture one day later was always suppressed -- proving the 0 case was the outlier' {
+        # Non-vacuity. If this also booked money the It above would be pinning the wrong thing.
+        $ctx = New-Cpc28Ctx -DaysSinceSignIn 1
+        $tenant = New-TestTenantContext
+        $tenant.CloudPcUsageLoaded = $true
+        $tenant.LkpCloudPcUsageHours = @{}
+        $tenant.LkpCloudPcDaysSinceSignIn = @{}
+        $results = Invoke-Scenarios -Scenarios @($script:cpc28) -Context $ctx -TenantContext $tenant
+        @($results | Where-Object { $_.Tag -in @('CPC_LOW_USAGE','CPC_DORMANT','CPC_NEVER_SIGNED_IN') }) | Should -BeNullOrEmpty
+    }
+
+    It 'KILLING MUTANT: the proxy still lets the money block run when the sign-in is genuinely old' {
+        # The fix makes the proxy STRICTER about suppressing. This proves it did not become
+        # unconditional -- a 30-day-old sign-in must still reach the money block.
+        $ctx = New-Cpc28Ctx -DaysSinceSignIn 30
+        $tenant = New-TestTenantContext
+        $tenant.CloudPcUsageLoaded = $true
+        $tenant.LkpCloudPcUsageHours = @{}
+        $tenant.LkpCloudPcDaysSinceSignIn = @{}
+        $results = Invoke-Scenarios -Scenarios @($script:cpc28) -Context $ctx -TenantContext $tenant
+        @($results | Where-Object { $_.Tag -in @('CPC_LOW_USAGE','CPC_DORMANT','CPC_NEVER_SIGNED_IN') }) |
+            Should -Not -BeNullOrEmpty -Because 'the proxy must only suppress on a RECENT sign-in'
+    }
+
+    It 'DATA_GAP fires on a failed collection even when the user signed in recently' {
+        # Using "this person signed into Entra yesterday" to suppress the notice that says "we
+        # could not measure Cloud PC usage" is circular -- the proxy is documented as a proxy for
+        # a connection, never proof of one, and when the flag is false we KNOW it is unmeasured
+        # tenant-wide. On the 20260828 run this silenced 15 of 18 seats, including the one whose
+        # card contradicted itself.
+        $ctx = New-Cpc28Ctx -DaysSinceSignIn 1
+        $tenant = New-TestTenantContext
+        $tenant.CloudPcUsageLoaded = $false
+        $results = Invoke-Scenarios -Scenarios @($script:cpc28) -Context $ctx -TenantContext $tenant
+        $gap = @($results | Where-Object { $_.Tag -eq 'DATA_GAP' })
+        $gap.Count | Should -Be 1
+        $gap[0].Savings | Should -Be 0 -Because 'a data gap states a measurement failure, it never books money'
+        $gap[0].Tier | Should -Be 3
+    }
+
+    It 'MONEY: 050-NoActivity treats a same-day sign-in exactly like a one-day-old one' {
+        # The same coercion class, found by review in the tool's most expensive card. 050:90 used
+        # `-ne ''` on DaysSinceSignIn, so a user who signed in TODAY failed the recent-sign-in
+        # test and took the flat FULL-COST removal instead of the right-size card -- worse
+        # treatment than someone who signed in 29 days ago. Asserted as AGREEMENT between day 0
+        # and day 1 rather than against a hardcoded figure, so it tracks the catalogue.
+        $mk = {
+            param($days)
+            $c = New-BaseUserContext
+            $c.SkuList = @('SPE_E3')
+            $c.HasAnyActivity = $false
+            $c.DaysSinceSignIn = $days
+            $c.SignInDataLoaded = $true
+            $c.LastSignIn = '2026-08-28'
+            # ActiveUser is REQUIRED: Invoke-Scenarios swallows an exception from Evaluate, so a
+            # null-field crash presents identically to "the scenario did not fire" (documented
+            # fixture trap). Without it this It fails as Count 0 and proves nothing.
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            return $c
+        }
+        $s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $r0 = @(Invoke-Scenarios -Scenarios @($s050) -Context (& $mk 0) -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        $r1 = @(Invoke-Scenarios -Scenarios @($s050) -Context (& $mk 1) -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        $r0.Count | Should -Be 1
+        $r1.Count | Should -Be 1
+        $r0[0].Savings    | Should -Be $r1[0].Savings    -Because 'a sign-in today is at least as recent as one yesterday -- it must not book MORE'
+        $r0[0].Confidence | Should -Be $r1[0].Confidence
+    }
+
+    It 'CONTROL: a genuinely old sign-in still differs from a same-day one' {
+        # Non-vacuity for the It above -- if every day count produced the same rec, the agreement
+        # assertion would be trivially satisfied and would pin nothing.
+        $mk = {
+            param($days)
+            $c = New-BaseUserContext
+            $c.SkuList = @('SPE_E3'); $c.DaysSinceSignIn = $days
+            $c.HasAnyActivity = $false
+            $c.SignInDataLoaded = $true; $c.LastSignIn = '2026-08-28'
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            return $c
+        }
+        $s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $r0  = @(Invoke-Scenarios -Scenarios @($s050) -Context (& $mk 0)  -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        $r90 = @(Invoke-Scenarios -Scenarios @($s050) -Context (& $mk 90) -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        $r0[0].Text | Should -Not -Be $r90[0].Text -Because 'the 30-day recency window must still mean something'
+    }
+
+    It 'and a failed collection still books NO money, recent sign-in or not' {
+        foreach ($d in @(0, 1, 30)) {
+            $ctx = New-Cpc28Ctx -DaysSinceSignIn $d
+            $tenant = New-TestTenantContext
+            $tenant.CloudPcUsageLoaded = $false
+            $results = Invoke-Scenarios -Scenarios @($script:cpc28) -Context $ctx -TenantContext $tenant
+            @($results | Where-Object { $_.Savings -gt 0 }) |
+                Should -BeNullOrEmpty -Because "an unmeasured collection must never book money (DaysSinceSignIn=$d)"
+        }
+    }
+}

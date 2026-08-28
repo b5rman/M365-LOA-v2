@@ -210,12 +210,19 @@ function Get-TenantSkuInventory {
                 # (e.g. 'skip' not honored) looping forever; 200 pages * 50/page = 10,000 Cloud PCs.
                 $cpcMaxPages  = 200
                 $cpcPageCount = 0
+                # COMPLETENESS is tracked separately from NON-EMPTINESS. Row count alone cannot
+                # tell "we read every page" from "we read page 1 and then something broke" -- and
+                # a partial read is the worst of both, because every Cloud PC on an unfetched page
+                # looks exactly like a Cloud PC with no usage row, which 150 books at full annual
+                # cost. Same defect class this whole change exists to close, one level down.
+                $cpcPagingIncomplete = $false
 
                 do {
                     $cpcPageCount++
                     if ($cpcPageCount -gt $cpcMaxPages) {
                         Write-Log "Cloud PC aggregated report pagination exceeded $cpcMaxPages pages - aborting loop" -Level WARN
                         Write-Host "    Cloud PC usage pagination exceeded $cpcMaxPages pages - stopping early" -ForegroundColor Yellow
+                        $cpcPagingIncomplete = $true
                         break
                     }
 
@@ -225,7 +232,42 @@ function Get-TenantSkuInventory {
                         skip   = $cpcSkip
                     } | ConvertTo-Json -Depth 3
 
-                    $cpcResp = Invoke-GraphWithRetry -Method POST -Uri $cpcUri -Body $cpcBodyJson -ContentType 'application/json'
+                    # ROOT CAUSE (2026-08-28). This endpoint is DOCUMENTED to return a Stream:
+                    # Microsoft's own example response is
+                    #     HTTP/1.1 200 OK
+                    #     Content-Type: application/octet-stream
+                    #     { "TotalRowCount": N, "Schema": [...], "Values": [[...]] }
+                    # -- a JSON body served under a NON-JSON content type. Invoke-MgGraphRequest
+                    # refuses to auto-parse that and throws ValidationMetadataException
+                    # ("Non-Json response of OctetStream ... specify -OutputFilePath"), so the
+                    # previous direct call could NEVER succeed: every run fell into the catch
+                    # below, the provisioned-list fallback supplied no hours, and
+                    # 150-CloudPcUtilization then booked full-cost reclaims on that absence.
+                    # Confirmed never to have worked -- no retained run in output/ has a populated
+                    # "Cloud PC Total Hours (90d)" column, on any tenant.
+                    # The fix is the pattern this repo already uses for every other
+                    # stream-returning report (Helpers.psm1 Download-GraphReport): take the stream
+                    # to a file, then parse it. -AsHashtable is load-bearing -- the Schema/Values
+                    # reads below use the hashtable ContainsKey API.
+                    $cpcTempFile = Join-Path ([System.IO.Path]::GetTempPath()) "loa_cpc_$([guid]::NewGuid().ToString('N')).json"
+                    $cpcResp = $null
+                    try {
+                        Invoke-GraphWithRetry -Method POST -Uri $cpcUri -Body $cpcBodyJson -ContentType 'application/json' -OutputFilePath $cpcTempFile
+                        if (Test-Path -LiteralPath $cpcTempFile) {
+                            $cpcRaw = Get-Content -LiteralPath $cpcTempFile -Raw -Encoding UTF8
+                            if (-not [string]::IsNullOrWhiteSpace($cpcRaw)) {
+                                $cpcResp = $cpcRaw | ConvertFrom-Json -AsHashtable
+                            }
+                        }
+                    } finally {
+                        Remove-Item -LiteralPath $cpcTempFile -Force -ErrorAction SilentlyContinue
+                    }
+                    # An empty body is a failure to MEASURE, not a measured zero. (An UNPARSEABLE
+                    # body takes a different route: ConvertFrom-Json throws past the finally to the
+                    # outer catch, which also leaves the flag false -- correct, but not this path.)
+                    # Mark the read incomplete: pages already collected are real, but the ones
+                    # after this point were never seen, and their users must not be assessed.
+                    if ($null -eq $cpcResp) { $cpcPagingIncomplete = $true; break }
 
                     if (-not $cpcSchema -and $cpcResp.ContainsKey('Schema')) { $cpcSchema = $cpcResp['Schema'] }
                     $cpcVals = if ($cpcResp.ContainsKey('Values')) { $cpcResp['Values'] } else { $null }
@@ -245,21 +287,56 @@ function Get-TenantSkuInventory {
                         $cloudPcUsageData.Add([PSCustomObject]$obj)
                     }
                 }
-                $cloudPcUsageLoaded = $true
-                Write-Host "    Cloud PC usage report: $($cloudPcUsageData.Count) Cloud PC(s)" -ForegroundColor DarkGreen
+                # The flag means "per-user connection hours were MEASURED FOR EVERY Cloud PC" --
+                # not "the call did not throw", and not "we got some rows". Both terms are needed:
+                # the row count catches an empty 200, a changed payload shape and a null first
+                # page; the completeness flag catches a read that started fine and stopped early.
+                # $provisionedCloudPCs.Count -gt 0 is already proven above, so zero rows is a
+                # provable failure to measure Cloud PCs we know exist. Anything short of a
+                # complete read is reported as unmeasured, because a partially-read report is
+                # indistinguishable, per user, from a user who never connected.
+                $cloudPcUsageLoaded = ((-not $cpcPagingIncomplete) -and $cloudPcUsageData.Count -gt 0)
+                if ($cloudPcUsageLoaded) {
+                    Write-Host "    Cloud PC usage report: $($cloudPcUsageData.Count) Cloud PC(s)" -ForegroundColor DarkGreen
+                } elseif ($cpcPagingIncomplete) {
+                    Write-Log "Cloud PC aggregated report stopped early after $($cloudPcUsageData.Count) row(s) - the read is incomplete, so utilization cannot be assessed" -Level WARN
+                    Write-Host "    Cloud PC usage report incomplete - utilization will not be assessed" -ForegroundColor Yellow
+                    if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Cloud PC usage - report read was incomplete") }
+                } else {
+                    Write-Log "Cloud PC usage report returned no rows for $($provisionedCloudPCs.Count) provisioned Cloud PC(s) - utilization cannot be assessed" -Level WARN
+                    Write-Host "    Cloud PC usage report returned no rows - utilization will not be assessed" -ForegroundColor Yellow
+                    if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Cloud PC usage - report returned no rows") }
+                }
             } catch {
                 Write-Log "Cloud PC aggregated report failed - falling back to provisioned list" -Level WARN -ErrorRecord $_
                 Write-Host "    Cloud PC usage report unavailable - using provisioned list: $($_.Exception.Message)" -ForegroundColor Yellow
+                # Only seed devices the report did NOT already return. Before the request was
+                # fixed the call threw on page 1 every time, so real and fallback rows could never
+                # coexist; now a later page can throw on top of pages that succeeded, and the
+                # lookup builder APPENDS type/status/device-name with '+=' -- which would render
+                # "Windows 365 Enterprise; Windows 365 Enterprise" for the same machine.
+                $cpcSeenIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                foreach ($seen in $cloudPcUsageData) {
+                    if ($seen.CloudPcId) { [void]$cpcSeenIds.Add([string]$seen.CloudPcId) }
+                }
                 foreach ($cpcDev in $provisionedCloudPCs) {
+                    if ($cpcDev.Id -and $cpcSeenIds.Contains([string]$cpcDev.Id)) { continue }
                     $cloudPcUsageData.Add([PSCustomObject]@{
                         CloudPcId = $cpcDev.Id; ManagedDeviceName = $cpcDev.ManagedDeviceName
                         UserPrincipalName = $cpcDev.UserPrincipalName; TotalUsageInHour = $null
-                        CreatedDate = $null; LastActiveTime = $cpcDev.LastModifiedDateTime
+                        # LastActiveTime stays NULL on this path. lastModifiedDateTime is when the
+                        # Cloud PC RECORD changed (reprovision, rename, policy edit) -- not a
+                        # connection. :289-301 below derives a "days since last connection" from
+                        # whatever sits here, so putting a modification time in it rendered
+                        # "last Cloud PC connection N days ago" from a fact that is not a connection.
+                        CreatedDate = $null; LastActiveTime = $null
                         PcType = $cpcDev.ServicePlanName; DaysSinceLastSignIn = $null
                         NeverSignedIn = $null; CloudPCStatus = if ($cpcDev.PSObject.Properties['Status']) { $cpcDev.Status } else { $null }
                     })
                 }
-                $cloudPcUsageLoaded = $true
+                # No flag assignment here BY DESIGN -- see the derivation on the success path.
+                # The fallback supplies inventory (type, device name) but measures no hours, and
+                # an unmeasured collection must never present as a measured zero.
             }
         } else {
             Write-Host "    No Cloud PCs provisioned - skipping usage report" -ForegroundColor Yellow
@@ -287,7 +364,11 @@ function Get-TenantSkuInventory {
             else { $lkpCloudPcUsageHours[$cpcUpnKey] = $hrs }
         }
         $dsls = $null
-        if ($null -ne $cpc.DaysSinceLastSignIn -and $cpc.DaysSinceLastSignIn -ne '') {
+        # Same coercion class as 050:90 / 150:127, and it goes LIVE with the request fix above:
+        # a Cloud PC connected TODAY reports DaysSinceLastSignIn = 0, and `0 -ne ''` is FALSE, so
+        # the real measured value was discarded and the code fell through to deriving a date from
+        # LastActiveTime instead. Measured zero is a value, not an absence.
+        if (-not [string]::IsNullOrWhiteSpace([string]$cpc.DaysSinceLastSignIn)) {
             try { $dsls = [int]$cpc.DaysSinceLastSignIn } catch { }
         }
         if ($null -eq $dsls -and $cpc.LastActiveTime) {

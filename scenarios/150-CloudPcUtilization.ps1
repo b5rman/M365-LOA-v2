@@ -116,14 +116,28 @@
             # when the lookup has no entry (UserContext.psm1:637), so an account with no Cloud
             # PC signal at all keeps today's behaviour exactly. Only a measured 'never
             # connected' disarms the proxy.
-            if ($ctx.SignInDataLoaded -and -not $ctx.CpcNeverSignedIn -and $null -ne $ctx.DaysSinceSignIn -and $ctx.DaysSinceSignIn -ne '' -and [int]$ctx.DaysSinceSignIn -lt 14) {
+            # DaysSinceSignIn is [object] holding an [int] or "" (Classes.psm1:59). The former
+            # guard tested `-ne ''`, and PowerShell coerces the empty string to 0 for that
+            # comparison, so `0 -ne ''` is FALSE: the whole proxy was DEAD for anyone who signed in
+            # TODAY, and those seats fell through to the money block. That is live money -- it is
+            # why niek.smid (0 days) booked a full-cost reclaim while brandon.van.gijn (1 day) was
+            # correctly silent. Same measured-zero-vs-unmeasured class this file is fixing, and the
+            # correct idiom already sits at 215-WindowsLicenseWaste.ps1:50. Direction: this makes
+            # the proxy STRICTER about suppressing, so it can only ever remove money, never add it.
+            if ($ctx.SignInDataLoaded -and -not $ctx.CpcNeverSignedIn -and -not [string]::IsNullOrWhiteSpace([string]$ctx.DaysSinceSignIn) -and [int]$ctx.DaysSinceSignIn -lt 14) {
                 $cpcRecentConnection = $true
             }
         }
 
         # -- DATA GAP when Cloud PC usage API failed --
         $cloudPcUsageLoaded = if ($tenant.ContainsKey('CloudPcUsageLoaded')) { $tenant.CloudPcUsageLoaded } else { $false }
-        if (-not $cloudPcUsageLoaded -and -not $cpcRecentConnection) {
+        # Deliberately NOT gated on $cpcRecentConnection. That proxy is documented above as "a
+        # proxy for a Cloud PC connection, never proof of one", acceptable while the connection
+        # question is merely UNMEASURED. When the flag is false we KNOW it is unmeasured
+        # tenant-wide, so using a recent Entra sign-in to suppress the notice that says exactly
+        # that is circular -- and it silenced 15 of 18 seats on the run that surfaced this,
+        # including the one whose card contradicted itself. The money block below keeps the proxy.
+        if (-not $cloudPcUsageLoaded) {
             $cpcFriendlyGap = ($userCpcSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
             $rec = [Recommendation]::new()
             $rec.Tag = 'DATA_GAP'; $rec.Category = 'Data Gap'
@@ -197,7 +211,9 @@
 
             # Activity context
             $cpcActivityParts = @()
-            if ($ctx.CpcDaysSinceSignIn -ne $null -and $ctx.CpcDaysSinceSignIn -ne '') {
+            # Same coercion class as :127 above -- a Cloud PC connected TODAY silently dropped
+            # its "last connection 0 days ago" note. Text-only, but it is the same defect.
+            if (-not [string]::IsNullOrWhiteSpace([string]$ctx.CpcDaysSinceSignIn)) {
                 $cpcD2 = $ctx.CpcDaysSinceSignIn; $cpcActivityParts += "last Cloud PC connection $cpcD2 day$(if ([int]$cpcD2 -ne 1) {'s'}) ago"
             }
             if ($ctx.LastSignIn -ne '') {
