@@ -4087,7 +4087,7 @@
       "evidence": ["cpcSkuFriendly", "cpcTotalHours", "daysSinceSignIn", "annualCostEUR"],
       "recommendation": {
         "action": "Remove",
-        "textTemplate": "DORMANT CLOUD PC — {cpcSkuFriendly} shows 0 connected hours in the last 90 days and user has no recent sign-in activity. Review Cloud PC utilization and consider reclaiming the license. Annual cost: {annualCostEUR}"
+        "textTemplate": "DORMANT CLOUD PC — {cpcSkuFriendly} shows 0 connected hours in the connection report's recent window and user has no recent sign-in activity. Review Cloud PC utilization and consider reclaiming the license. Annual cost: {annualCostEUR}"
       },
       "confidence": { "base": "High", "downgradeIfMissing": ["CloudPC.reports"] },
       "references": ["DOC-CPC-OVERVIEW", "DOC-CPC-REPORTS"],
@@ -4115,7 +4115,7 @@
       "evidence": ["cpcSkuFriendly", "cpcTotalHours", "lastSignIn", "annualCostEUR"],
       "recommendation": {
         "action": "Review",
-        "textTemplate": "CLOUD PC REVIEW — {cpcSkuFriendly} shows 0 connected hours in the last 90 days, but user has recent sign-in activity. Verify whether the Cloud PC is still needed. Annual cost: {annualCostEUR}"
+        "textTemplate": "CLOUD PC REVIEW — {cpcSkuFriendly} shows 0 connected hours in the connection report's recent window, but user has recent sign-in activity. Verify whether the Cloud PC is still needed. Annual cost: {annualCostEUR}"
       },
       "confidence": { "base": "Medium", "downgradeIfMissing": ["CloudPC.reports"] },
       "references": ["DOC-CPC-OVERVIEW", "DOC-CPC-REPORTS"],
@@ -4123,7 +4123,7 @@
     },
     {
       "id": "LOA-0715",
-      "title": "Low utilization Cloud PC — under 10 connected hours in 90 days",
+      "title": "Low utilization Cloud PC — under 10 recorded connection hours",
       "category": "Right-Sizing",
       "tag": "CLOUD PC REVIEW",
       "scope": "User",
@@ -4142,7 +4142,7 @@
       "evidence": ["cpcSkuFriendly", "cpcTotalHours", "cpcDaysSinceSignIn", "annualCostEUR"],
       "recommendation": {
         "action": "Review",
-        "textTemplate": "CLOUD PC REVIEW — {cpcSkuFriendly} shows only {cpcTotalHours} connected hours in the last 90 days. Review Cloud PC utilization and consider downsizing to a lower spec or reclaiming. Annual cost: {annualCostEUR}"
+        "textTemplate": "CLOUD PC REVIEW — {cpcSkuFriendly} shows only {cpcTotalHours} connected hours in the connection report's recent window. Review Cloud PC utilization and consider downsizing to a lower spec or reclaiming. Annual cost: {annualCostEUR}"
       },
       "confidence": { "base": "Medium", "downgradeIfMissing": ["CloudPC.reports"] },
       "references": ["DOC-CPC-OVERVIEW", "DOC-CPC-REPORTS"],

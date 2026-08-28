@@ -4714,6 +4714,9 @@ Describe 'BF-171 -- Test-MdoCoverageDomainScopeOnly' {
     It 'Is false for $null (bound as an empty string by the [string] param cast)' {
         Test-MdoCoverageDomainScopeOnly -Coverage $null | Should -BeFalse
     }
+    It 'Is false for whitespace-only coverage (exercises the Trim + empty-filter path -- distinct from the empty-string binding case above)' {
+        Test-MdoCoverageDomainScopeOnly -Coverage '   ' | Should -BeFalse
+    }
     It 'Is true for a single DomainScope entry' {
         Test-MdoCoverageDomainScopeOnly -Coverage 'DomainScope:contoso.com' | Should -BeTrue
     }

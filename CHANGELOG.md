@@ -40,7 +40,7 @@ Pester test count the change was gated on. The current release is summarised in
   which previously had no row of its own anywhere in the executive summary and sat invisible
   inside the subtotal, now has one -- "Cloud PC Reclaim / Downsize (dormant, never-used, or low-
   usage Cloud PC)", EUR 2,714.40 across 7 users on the same live review run.
-- **Test coverage**: 5,553 -> 5,587 Pester tests, covering the calendar-safe date helper and its
+- **Test coverage**: 5,553 -> 5,589 Pester tests, covering the calendar-safe date helper and its
   three call sites, the mailbox-presence gate on the domain-based Defender coverage fallback, the
   window-less column header, and the three corrected executive-summary rows.
 

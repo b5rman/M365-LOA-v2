@@ -1904,4 +1904,31 @@ Describe 'BF-173 -- Frontline / Teams Unbundling / Cloud PC display rows book on
         $legend | Should -Match 'no recorded Cloud PC connection time'
         $legend | Should -Not -Match 'never connected'
     }
+
+    It 'BF-172 -- no Cloud PC rule in LOA_RulePack_M365.json claims a 90-day window (CodeRabbit PR #212: the templates are currently rendered by nothing, but stale window claims in the catalogue are the drift this scan exists to stop)' {
+        $rpPath = Join-Path $PSScriptRoot '..' 'LOA_RulePack_M365.json'
+        $rpRaw = Get-Content $rpPath -Raw
+        $rpRaw.Length | Should -BeGreaterThan 0
+        # -AsHashtable + foreach, NOT a pipeline over PSObject.Properties.Value: the
+        # pipeline ENUMERATES an array property's elements, so '$_ -is [array]' never
+        # sees the array itself and the scan silently found zero rules (caught by the
+        # non-vacuity assert below on this test's own first run).
+        $rp = $rpRaw | ConvertFrom-Json -AsHashtable
+        $cpcRules = [System.Collections.Generic.List[object]]::new()
+        foreach ($kv in $rp.GetEnumerator()) {
+            if ($kv.Value -is [System.Collections.IList]) {
+                foreach ($rule in $kv.Value) {
+                    if ($rule -is [System.Collections.IDictionary] -and $rule.Contains('id') -and (($rule | ConvertTo-Json -Depth 6) -match 'Cloud PC')) {
+                        [void]$cpcRules.Add($rule)
+                    }
+                }
+            }
+        }
+        $cpcRules.Count | Should -BeGreaterThan 0
+        foreach ($r in $cpcRules) {
+            $flat = $r | ConvertTo-Json -Depth 6
+            $flat | Should -Not -Match '90\s*days'
+            $flat | Should -Not -Match '90d'
+        }
+    }
 }

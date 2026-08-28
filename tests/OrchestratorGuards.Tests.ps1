@@ -513,8 +513,11 @@ Describe 'M365-LOA-v08.ps1 BF-171 -- MDO DomainScope-only coverage withheld for 
         $callIdx = $region.IndexOf('Test-MdoCoverageDomainScopeOnly')
         $callIdx | Should -BeGreaterThan -1
         $window = $region.Substring($callIdx, [Math]::Min(300, $region.Length - $callIdx))
-        $window | Should -Match '-and'
-        $window | Should -Match "MailboxLocation\s*-eq\s*'None'"
+        # CodeRabbit (PR #212): binding the helper's RESULT VARIABLE into the same -and
+        # expression is what makes this pin fail when the call's result is discarded and
+        # the gate is built from something else -- the looser two-mentions form passed that
+        # mutation. Whitespace-flexible, but ONE expression: result -and (MailboxLocation).
+        $window | Should -Match '\$_mdoNoMailboxDomainFallback\s*=\s*\(\s*\$_mdoDomainScopeOnly\s+-and\s+\(\s*\$ctx\.MailboxLocation\s+-eq\s+''None''\s*\)\s*\)'
     }
 
     It 'Gates the ctx.MdoPolicyCoverage/NonBuiltIn/Summary assignment behind an if -- not an unconditional assignment' {
@@ -524,7 +527,22 @@ Describe 'M365-LOA-v08.ps1 BF-171 -- MDO DomainScope-only coverage withheld for 
         $dlpAnchorIdx | Should -BeGreaterThan $mdoAnchorIdx
         $region = $script:orchestratorSource.Substring($mdoAnchorIdx, $dlpAnchorIdx - $mdoAnchorIdx)
         $region | Should -Match 'if\s*\(\s*-not\s+\$_mdoNoMailboxDomainFallback\s*\)\s*\{'
-        $region | Should -Match '\$ctx\.MdoPolicyCoverage\s*='
+        # CodeRabbit (PR #212): the looser form (if exists + assignment exists SOMEWHERE in
+        # the region) passed the mutation that moves the assignments OUTSIDE the if while
+        # keeping an empty gate. Extract the if-block's own body and require all three
+        # assignments INSIDE it.
+        $ifIdx = [regex]::Match($region, 'if\s*\(\s*-not\s+\$_mdoNoMailboxDomainFallback\s*\)\s*\{').Index
+        # the block's own closing brace is the first one at the assignments' outdent level;
+        # find it by scanning brace depth so a future nested brace cannot fool the slice
+        $depth = 0; $endIdx = -1
+        for ($i = $region.IndexOf('{', $ifIdx); $i -lt $region.Length; $i++) {
+            if ($region[$i] -eq '{') { $depth++ } elseif ($region[$i] -eq '}') { $depth--; if ($depth -eq 0) { $endIdx = $i; break } }
+        }
+        $endIdx | Should -BeGreaterThan $ifIdx
+        $ifBody = $region.Substring($ifIdx, $endIdx - $ifIdx)
+        $ifBody | Should -Match '\$ctx\.MdoPolicyCoverage\s*='
+        $ifBody | Should -Match '\$ctx\.MdoCoverageNonBuiltIn\s*='
+        $ifBody | Should -Match '\$ctx\.MdoPolicySummary\s*='
     }
 
     It 'Still assigns from $preMdo[$upn] when $preMdo.ContainsKey($upn) is true (the pre-existing gate is not removed, only tightened)' {
