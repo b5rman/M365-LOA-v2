@@ -15,22 +15,26 @@ Pester test count the change was gated on. The current release is summarised in
   working down that list had no way to tell them apart from the real candidates.
 - An action that recovers money now lists only the people it recovers money from. Actions that
   recover nothing are unchanged: those are reviews, and everyone in them belongs there. That
-  distinction matters more than it sounds -- on the current reference audit, 163 of 261 package
+  distinction matters more than it sounds -- on the current reference audit, 163 of 255 package
   memberships book nothing, and the large majority are whole-package reviews such as the 94-seat
   Business Premium review and the 29 resource-account rows. Removing people simply for booking
-  nothing would have deleted those findings entirely.
+  nothing would have deleted those findings entirely. After the change, 227 memberships remain and
+  135 of them still book nothing, which is the review population correctly left in place.
 - The test is applied per finding type, not per package. Several packages present two different
   finding types under one action heading, and two of those pair a pure review with a money-earning
   sibling -- the Business Standard downgrade and the stacked-add-on consolidation both do. Judging
   those by the package as a whole would have removed every review row the moment its sibling
   recovered anything for somebody else, deleting exactly the findings this change sets out to
   protect. Both pairs are now pinned by tests.
-- Known consequence, stated plainly: a person removed from an action list appears in no action
-  list. Their finding is still in the per-user assessment CSV and on the heatmap, where the reason
-  it was reduced to no saving is written out -- but the remediation dashboard reaches people only
-  through action lists, so inside that one deliverable they are no longer reachable. That is the
-  intended trade: the alternative is a list that tells a consultant to reclaim a licence the
-  assessment already decided not to reclaim.
+- Known consequence, stated plainly: someone dropped from a recovery action disappears from the
+  remediation deliverable ONLY if they have no other action anywhere -- anyone who also has
+  compliance work still appears in the compliance lane, and is still counted. For the rest, the
+  finding remains in the per-user assessment CSV and on the heatmap, where the reason it was
+  reduced to no saving is written out, but the remediation dashboard reaches people only through
+  action lists, so inside that one deliverable they are no longer reachable. On the reference
+  audit that is 23 people (443 -> 420 in scope). That is the intended trade: the alternative is a
+  list that tells a consultant to reclaim a license the assessment already decided not to
+  reclaim.
 - No figure moves. Every person removed from a list was contributing nothing, so every package
   total, every tier subtotal and the headline recovery figure are unchanged. The count of people in
   scope now excludes anyone the plan no longer asks for any action at all, while still including
