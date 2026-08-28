@@ -57081,7 +57081,7 @@ Describe 'Cloud PC dormant-vs-low-usage tagging keys on the MACHINE (2026-08-28)
     BeforeAll {
         $script:cpcTag = $script:allScenarios | Where-Object { $_.Tag -eq 'CLOUD_PC' }
         function script:New-CpcTagCtx {
-            param([decimal]$Hours = 0, [switch]$UserDormant, [switch]$NeverSignedIn)
+            param([switch]$UserDormant, [switch]$NeverSignedIn)
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3', 'CPC_E_2C_8GB_128GB')
             [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
