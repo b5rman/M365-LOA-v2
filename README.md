@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,599 tests
+tests/                                   # 29 Pester test files, 5,619 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -455,7 +455,7 @@ Current: **v0.9.172** -- latest change below; the full history (177 entries) is 
   line when a tenant scopes more than that. Risk-based Conditional Access cards received the
   same treatment so adjacent cards read consistently. Presentation only -- no figure, count,
   or determination changed.
-- **Test coverage**: gated on GATE_COUNT passing Pester tests (20 added: 12 for the new helper
+- **Test coverage**: gated on 5,619 passing Pester tests (20 added: 12 for the new helper
   including splitter-compatibility, 8 rendered-pipeline scenario pins).
 
 See [LICENSE](LICENSE) for details.

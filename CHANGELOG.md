@@ -15,7 +15,7 @@ Pester test count the change was gated on. The current release is summarised in
   line when a tenant scopes more than that. Risk-based Conditional Access cards received the
   same treatment so adjacent cards read consistently. Presentation only -- no figure, count,
   or determination changed.
-- **Test coverage**: gated on GATE_COUNT passing Pester tests (20 added: 12 for the new helper
+- **Test coverage**: gated on 5,619 passing Pester tests (20 added: 12 for the new helper
   including splitter-compatibility, 8 rendered-pipeline scenario pins).
 
 ### v0.9.171 -- A fully netted Business Premium seat is correctly licensed, and now reports nothing
