@@ -158,9 +158,11 @@ if ($skuInvCsv) {
 # Assessment Guide modal consumers share a single derivation (guide-content-refresh
 # Task 4: moved up from just before $jsTopUsers so $disclaimer4 can reuse $usagePeriodDays
 # instead of a third parallel derivation -- KEEP IN SYNC, do not re-derive elsewhere).
-# KEEP-IN-SYNC with OutputWriter.psm1's $cpcPeriodLabel, the established idiom for this
-# exact problem class in this repo, so "Ever used (Nd)" etc. never claims 90d on a
-# non-default run. Falls back to 90d for an unrecognized token, matching that idiom.
+# Uses the repo's period-label idiom (a single day-count -match on the D-token, else
+# fall back to 90) so "Ever used (Nd)" etc. never claims 90d on a non-default run.
+# These labels cover the
+# -ReportPeriod-scoped usage reports ONLY -- Cloud PC hours are deliberately window-less
+# since BF-172 (the Cloud PC report follows no window this tool chooses).
 $reportPeriodDays = if ($ReportPeriod -match '^[Dd](\d+)$') { $Matches[1] } else { "90" }
 $copilotPeriodLabel = "${reportPeriodDays}d"
 # Full prose fragment ("within the reporting window (N days)") for the Workload Usage
@@ -1279,6 +1281,45 @@ $copilotRoiData = [PSCustomObject]@{
     measured  = $copilotUsageMeasured
 }
 
+# -- Copilot Adoption tab visibility (owner rule, 2026-08-28) -----------------
+# THREE STATES, and the discriminator is LICENSE data, never usage data:
+#   1. zero Copilot-bearing SKUs held tenant-wide  -> hide the tab entirely;
+#   2. holders exist, Copilot usage report failed  -> show (hiding would mask a data gap);
+#   3. holders exist with zero usage               -> show (that is the reclaim story).
+# $copilotHasHolders is derived from $copilotHolders, which is filtered off the
+# 'Assigned Licenses' CSV column (see its build above) -- OutputWriter writes that column
+# from the tenant's license ASSIGNMENTS, so a failed Copilot usage report empties per-user
+# USAGE and never the assignment column. State 2 therefore cannot masquerade as state 1.
+# ($copilotUsageMeasured is itself derived by scanning HOLDERS' assessment text, so state 2
+# structurally presupposes holders.) States 2 and 3 are indistinguishable at this layer and
+# both resolve to "show", which is exactly the rule's intent: HOLDERS => tab visible.
+#
+# The nav button and the panel are OMITTED from the markup rather than merely left hidden
+# client-side, for two reasons: (a) the print stylesheet forces EVERY .panel visible
+# (@media print { .panel{display:block!important} }), so a nav-only gate would still print a
+# Copilot page for a tenant that holds none; (b) the client-side reveal in
+# renderCopilotTrendChart() fires off TREND data, which is tenant-wide telemetry that can
+# exist with zero holders -- with the button absent its existing `if (tabBtn)` guard makes
+# that reveal a no-op, so the license-derived rule cannot be overridden by usage data.
+# ACCEPTED CONSEQUENCE (supersedes the earlier CodeRabbit "historical trend must stay
+# reachable" position): on a zero-holder tenant a leftover trend history is not rendered.
+# Both are the LAST entries in the tab bar / panel list, so omitting them keeps showTab()'s
+# index-based .panel <-> .tab-btn pairing aligned.
+$copilotHasHolders = @($copilotHolders).Count -gt 0
+$copilotTabBtnHtml = if ($copilotHasHolders) {
+    '  <button class="tab-btn"        onclick="showTab(7)" id="copilot-tab-btn" style="display:none">&#129302; Copilot Adoption</button>'
+} else { '' }
+$copilotPanelHtml = if ($copilotHasHolders) {
+@'
+<!-- TAB 7: COPILOT ADOPTION & ROI -->
+<div class="panel" id="panel-7">
+  <div id="copilot-hero-section"></div>
+  <div id="copilot-matrix-section"></div>
+  <div id="copilot-trend-section"></div>
+</div>
+'@
+} else { '' }
+
 # ── License Inventory rows (complete estate for the Licenses & Subscriptions tab) ──
 # Unlike SUB_ALERTS (exceptions) and POOL_SKUS (waste>0 only), this carries EVERY
 # SKU row so the dashboard can answer "what do we actually own". Seat parses are
@@ -1770,7 +1811,7 @@ $(if ($kpiCompCost -gt 0) {
   <button class="tab-btn"        onclick="showTab(4)">&#128274; License Groups</button>
   <button class="tab-btn"        onclick="showTab(5)"><span style="color:inherit">&#9776;</span> Workload Usage Matrix</button>
   <button class="tab-btn"        onclick="showTab(6)" id="sub-alerts-tab-btn" style="display:none">&#128179; Licenses &amp; Subscriptions</button>
-  <button class="tab-btn"        onclick="showTab(7)" id="copilot-tab-btn" style="display:none">&#129302; Copilot Adoption</button>
+$copilotTabBtnHtml
 </div>
 
 <!-- TAB 0: DASHBOARD OVERVIEW -->
@@ -1906,12 +1947,7 @@ $(if ($kpiCompCost -gt 0) {
   <div id="sku-inventory-section"></div>
 </div>
 
-<!-- TAB 7: COPILOT ADOPTION & ROI -->
-<div class="panel" id="panel-7">
-  <div id="copilot-hero-section"></div>
-  <div id="copilot-matrix-section"></div>
-  <div id="copilot-trend-section"></div>
-</div>
+$copilotPanelHtml
 
 <script>
 // ── Theme toggle: flip data-theme on <html>, persist, sync button label ──
@@ -1930,6 +1966,13 @@ function updateThemeLabel(){
 }
 document.addEventListener('DOMContentLoaded', updateThemeLabel);
 
+// CONTRACT (do not gate these on tenant state): M365-AssessmentDoc.ps1 re-ingests the
+// single-line const TILES / POOL_SKUS / SUB_ALERTS / COPILOT_ROI JSON straight out of the
+// rendered HTML with a greedy regex, so every one of them MUST keep being emitted in EVERY
+// state, on one line each. In particular COPILOT_ROI is emitted even when the Copilot
+// Adoption tab is hidden for a tenant holding no Copilot licenses -- that hides UI (the nav
+// button and the panel), never the data constants, or the Word report loses its Copilot
+// figures and reports nothing rather than zero.
 const USERS     = $jsTopUsers;
 const SKUS      = $jsSkuData;
 const TILES     = $jsTileData;

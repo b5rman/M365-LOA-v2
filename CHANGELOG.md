@@ -1,10 +1,114 @@
 # Changelog
 
-Current: **v0.9.169**
+Current: **v0.9.175**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.175 -- The Copilot tab appears only when the tenant holds Copilot
+
+- On a tenant holding no Copilot licenses at all, the dashboard still showed a Copilot tab
+  full of zeros -- and a leftover adoption-trend file from an earlier run could even re-reveal
+  it. The tab (button and panel both) is now rendered only when at least one account actually
+  holds a Copilot license, decided from license assignments alone: a tenant with Copilot
+  seats but a failed usage report keeps the tab with its hedged wording, and seats with zero
+  usage keep it too -- that reclaim story is what the tab exists for. The Word report's
+  Copilot figures are unaffected in every state.
+- **Test coverage**: gated on 5,659 passing Pester tests (8 added across the three
+  visibility states, including the extraction contract the Word report depends on).
+
+### v0.9.174 -- A hovered table header follows the light theme
+
+- In the dashboard's white theme, hovering a sortable table header (for example the Category
+  column in a finding's drill-down) painted the dark theme's deep purple fill under
+  light-theme text -- a 1.7-to-1 contrast patch on an otherwise white table. The hover color
+  now follows the chosen theme through its own design token: a soft lavender in the light
+  theme (5.4-to-1 against the header text), and the exact same fill as before in the dark
+  theme, verified by hovering the reported element in a real browser in both themes.
+- **Test coverage**: gated on 5,651 passing Pester tests (2 added: a both-themes guard
+  over every header-hover fill and a contrast pin computed from the declared values).
+
+### v0.9.173 -- A room's Teams Rooms license question is answered from its own sign-in record
+
+- The room and equipment mailbox card used to close with "a Teams Rooms Basic/Pro license is
+  needed only when a Teams Rooms device signs in with this account" -- asking the reader to
+  establish a fact the audit had already collected. The card now states the determination
+  from measured signals, strongest first: an account whose sign-in is blocked cannot have a
+  device signing in at all (booking-only confirmed); an account with no interactive or
+  non-interactive sign-in on record is booking-only today, said with full confidence only
+  when Entra's records cover the account's whole lifetime (interactive records begin April
+  2020, non-interactive May 2020 -- the stricter boundary governs); an account WITH a sign-in
+  on record names the evidence, adds the Intune-enrolled device count when the device
+  inventory was actually collected, and asks which device uses the account; and when sign-in
+  data was not collected on the run, the card keeps the question and names the cause. No
+  figure moved -- the card stays informational.
+- **Test coverage**: gated on 5,649 passing Pester tests (30 added across the four states,
+  including both-directions Intune-gate pins and the April/May 2020 record-boundary).
+
+### v0.9.172 -- Compliance cards list each Conditional Access policy on its own line
+
+- A Licensing Compliance Gap card used to pack the Conditional Access policy names into one
+  long bracketed sentence, which the dashboards render as a single dense bullet -- and past
+  the third name the list was cut off with an ellipsis. Each policy now renders as its own
+  bullet ("CA policy 1 of 6: ..."), every name in full, capped at eight with an "And N more"
+  line when a tenant scopes more than that. Risk-based Conditional Access cards received the
+  same treatment so adjacent cards read consistently. Presentation only -- no figure, count,
+  or determination changed.
+- **Test coverage**: gated on 5,619 passing Pester tests (20 added: 12 for the new helper
+  including splitter-compatibility, 8 rendered-pipeline scenario pins).
+
+### v0.9.171 -- A fully netted Business Premium seat is correctly licensed, and now reports nothing
+
+- The Business Premium review card had one state whose entire content was "the downgrade we
+  considered does not pay": when replacing the Conditional Access and Defender for Office 365
+  coverage a downgrade would strip costs as much as or more than the downgrade saves, the card
+  still rendered, at zero savings, telling the reader nothing actionable. Per an owner decision,
+  that state now reports nothing at all -- the seat is simply correctly licensed. On a live
+  assessment-quality review run this quiets roughly ninety such cards. Every state that has
+  something to say is unchanged: a downgrade that nets a real saving still books it, the
+  Purview and Defender-Suite findings on the same seat still report independently, and a seat
+  whose coverage could not be measured keeps its hedged card.
+- **Test coverage**: gated on 5,599 passing Pester tests (9 added for the suppression and
+  its controls, 7 rewritten keeping their discriminating purpose).
+
+### v0.9.170 -- A Cloud PC's own age is read in the right calendar again; Defender coverage is never claimed for a mailbox that doesn't exist
+
+- A Cloud PC's build date and its last-connection date were being read back in the machine's own
+  regional calendar instead of the calendar they were written in. On a machine set to day-before-
+  month formatting, a genuine 12 August build date silently became a future date and clamped the
+  machine's age to zero, and any date past the 12th of the month failed to parse at all -- so the
+  safeguard that keeps a newly-built Cloud PC from being flagged as waste was, on those machines,
+  running on garbage input for every Cloud PC in the tenant. On a live assessment-quality review
+  run this had silently suppressed a real finding worth EUR 452.40, with the card contradicting
+  itself by stating the machine had been provisioned the same day it also reported a connection 28
+  days earlier. Both dates are now used exactly as the report returns them, so the age and last-
+  connection checks run on the real dates regardless of the machine's regional settings.
+- An account's Defender for Office 365 coverage could be credited purely from a match on its UPN
+  domain, with no check that the account has a mailbox at all. Over a hundred cards on a live
+  assessment-quality review run stated, in the same breath, that an account has no Exchange Online
+  mailbox and that a Defender for Office 365 licence is required to protect it -- mail-flow
+  protection has nothing to protect when there is no mailbox to deliver to. That domain-only
+  signal is now withheld whenever an account has no Exchange Online mailbox anywhere; an on-
+  premises hybrid mailbox is left untouched, since mail routed through it can still pass through
+  cloud-based protection.
+- The Cloud PC connection report has never been scoped to a 90-day window, or to any window this
+  tool chooses -- Microsoft's own documentation describes it as covering roughly the last four
+  weeks. Every place that still claimed "90 days" -- the per-user CSV column header, the executive
+  summary's Cloud PC rows, and the text report -- now says so honestly: the column header reads
+  "Cloud PC Total Hours" with no window claimed, and the wording describes the report's own recent
+  window instead of a figure it never measured.
+- Two executive-summary rows -- Teams Unbundling and the Frontline right-sizing row -- reported a
+  user count for one population but summed the money for a larger one, because the euro figure
+  took a user's whole assessment total even when part of it belonged to an unrelated Cloud PC
+  finding riding along on the same account. Both rows now book only the money their own finding
+  accounts for, matching the user count printed beside it. Cloud PC reclaim and downsizing money,
+  which previously had no row of its own anywhere in the executive summary and sat invisible
+  inside the subtotal, now has one -- "Cloud PC Reclaim / Downsize (dormant, never-used, or low-
+  usage Cloud PC)", EUR 2,714.40 across 7 users on the same live review run.
+- **Test coverage**: 5,553 -> 5,590 Pester tests, covering the calendar-safe date helper and its
+  three call sites, the mailbox-presence gate on the domain-based Defender coverage fallback, the
+  window-less column header, and the three corrected executive-summary rows.
 
 ### v0.9.169 -- A Cloud PC nobody has connected to is called dormant, not "low usage"
 
