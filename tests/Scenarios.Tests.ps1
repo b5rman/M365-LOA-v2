@@ -4744,7 +4744,11 @@ Describe 'Scenario evaluation -- 160-RoomEquipment' {
         $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         $results = Invoke-Scenarios -Scenarios @($script:scenario160) -Context $ctx -TenantContext $script:tenant
         $results[0].Text | Should -Match 'Booking-only resource mailboxes require no license'
-        $results[0].Text | Should -Match 'Teams Rooms Basic/Pro license is needed only when a Teams Rooms device signs in'
+        # Owner request 2026-08-28: the static Rooms-device ask this used to pin is now a
+        # measured determination. This fixture is a raw [UserContext]::new(), so
+        # IsAccountEnabled defaults to $false -- it is STATE 1 (sign-in blocked).
+        $results[0].Text | Should -Match 'Sign-in is blocked on this account, so no Teams Rooms device can sign in with it'
+        $results[0].Text | Should -Not -Match 'is needed only when a Teams Rooms device signs in'
     }
 
     Context 'Batch 4b BUG 1 -- calling-plan/Teams Phone SKUs are room-permitted, not removable' {
@@ -4810,7 +4814,12 @@ Describe 'Scenario evaluation -- 160-RoomEquipment' {
             $rec = $results | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'Booking-only resource mailboxes require no license'
-            $rec.Text | Should -Match 'Teams Rooms Basic/Pro license is needed only when a Teams Rooms device signs in'
+            # The Rooms-device rule is still stated -- as a CONSEQUENCE of the measured
+            # sign-in record rather than as an ask. New-BaseUserContext carries a recent
+            # sign-in (2025-03-01 / 10 days), so this fixture is STATE 3.
+            $rec.Text | Should -Match 'A sign-in is on record for this account'
+            $rec.Text | Should -Match 'a Teams Rooms Basic license \(no cost, limited to 25 per tenant\) or Teams Rooms Pro is required'
+            $rec.Text | Should -Not -Match 'is needed only when a Teams Rooms device signs in'
             $rec.Text | Should -Match 'Exchange Online \(Plan 2\)'
         }
 
@@ -4826,6 +4835,322 @@ Describe 'Scenario evaluation -- 160-RoomEquipment' {
             $rec.Text | Should -Match 'remove the license entirely'
             $rec.Text | Should -Match 'Teams Rooms Basic/Pro'
             $rec.Text | Should -Not -Match 'typically only need a Teams Rooms license'
+        }
+    }
+
+    # ====================================================================
+    # Owner request 2026-08-28 -- the Teams-Rooms-device question is ANSWERED from
+    # measured data instead of delegated to the reader. Four states, each pinned with
+    # at least one discriminating control:
+    #   1 sign-in blocked / 2a no record + post-Apr-2020 / 2b no record + older or
+    #   unknown / 3 a record exists / 4 sign-in data not collected.
+    #
+    # FIXTURE TRAP this Context exists to avoid: New-BaseUserContext ships a RECENT
+    # sign-in (LastSignIn '2025-03-01', DaysSinceSignIn 10), so every fixture that does
+    # not blank those fields is STATE 3 -- which is exactly why the two pre-existing
+    # 160 Describes above land there. New-Room160Ctx blanks them by default and makes
+    # each caller opt back in, mirroring how 030's never-signed-in fixtures are built.
+    # ====================================================================
+    Context 'Owner request 2026-08-28 -- Teams-Rooms-device determination from sign-in data' {
+        BeforeAll {
+            function script:New-Room160Ctx {
+                param(
+                    [switch]$Licensed,
+                    [switch]$Disabled,
+                    [switch]$NoSignInData,
+                    [string]$LastSignIn = '',
+                    [object]$SignInDays = '',
+                    [string]$LastNonInteractive = '',
+                    [object]$NonInteractiveDays = '',
+                    [string]$Created = '',
+                    [int]$Devices = 0
+                )
+                $ctx = New-BaseUserContext
+                $ctx.UPN = 'room160@contoso.com'
+                $ctx.IsRoomOrEquipment = $true
+                $ctx.MailboxType = 'RoomMailbox'
+                # Blank by default -- see the trap note on the Context above.
+                $ctx.LastSignIn = $LastSignIn
+                $ctx.DaysSinceSignIn = $SignInDays
+                $ctx.LastNonInteractiveSignIn = $LastNonInteractive
+                $ctx.DaysSinceNonInteractive = $NonInteractiveDays
+                $ctx.AccountCreatedDate = $Created
+                $ctx.ManagedDeviceCount = $Devices
+                $ctx.IsAccountEnabled = -not $Disabled
+                $ctx.SignInDataLoaded = -not $NoSignInData
+                if ($Licensed) {
+                    # The fallback branch: one non-room SKU, no room SKU, well under 50 GB
+                    # so the EXO Plan 2 size justification does not absorb it.
+                    $ctx.IsLicensed = $true
+                    $ctx.SkuList = @('EXCHANGEENTERPRISE')
+                    $ctx.MailboxSizeMB = 5000
+                } else {
+                    $ctx.IsLicensed = $false
+                    $ctx.SkuList = @()
+                }
+                return $ctx
+            }
+
+            function script:Get-Room160Rec {
+                param([UserContext]$Ctx, [object]$DevicesLoaded = $null)
+                $t = New-TestTenantContext
+                # New-TestTenantContext carries NO ManagedDevicesLoaded key, which the
+                # scenario reads as NOT loaded (028/225/226/227/260 convention). A test
+                # that needs the flag either way states it.
+                if ($null -ne $DevicesLoaded) { $t.ManagedDevicesLoaded = [bool]$DevicesLoaded }
+                $res = Invoke-Scenarios -Scenarios @($script:scenario160) -Context $Ctx -TenantContext $t
+                return @($res | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+            }
+
+            # Every state's card, built once. The four the spec names, plus the
+            # sub-states that carry their own wording.
+            $script:r160State1  = Get-Room160Rec (New-Room160Ctx -Disabled)
+            $script:r160State1L = Get-Room160Rec (New-Room160Ctx -Licensed -Disabled)
+            $script:r160State2a = Get-Room160Rec (New-Room160Ctx -Created '2023-06-15')
+            $script:r160State2b = Get-Room160Rec (New-Room160Ctx -Created '2018-11-02')
+            $script:r160State2u = Get-Room160Rec (New-Room160Ctx -Created '')
+            $script:r160State3  = Get-Room160Rec (New-Room160Ctx -LastSignIn '2026-08-20' -SignInDays 8)
+            $script:r160State4  = Get-Room160Rec (New-Room160Ctx -NoSignInData)
+            $script:r160State4L = Get-Room160Rec (New-Room160Ctx -Licensed -NoSignInData)
+            $script:r160All = @(
+                $script:r160State1, $script:r160State1L, $script:r160State2a, $script:r160State2b,
+                $script:r160State2u, $script:r160State3, $script:r160State4, $script:r160State4L
+            )
+        }
+
+        It 'Non-vacuity: every state fixture actually produced a ROOM_EQUIPMENT card' {
+            # Invoke-Scenarios swallows an Evaluate exception, so a null-field crash would
+            # otherwise read as "the assertion below found nothing to disagree with".
+            foreach ($r in $script:r160All) { $r | Should -Not -BeNullOrEmpty }
+            # CodeRabbit (PR #215): an array literal keeps $null slots, so counting slots could
+            # never fail -- count the non-null cards so the assertion measures what it names.
+            @($script:r160All | Where-Object { $null -ne $_ }).Count | Should -Be 8
+        }
+
+        # ---- STATE 1 -- sign-in disabled -------------------------------------
+        It 'State 1: a sign-in-disabled room states booking-only is confirmed by configuration' {
+            $script:r160State1.Text | Should -Match 'Sign-in is blocked on this account, so no Teams Rooms device can sign in with it\.'
+            $script:r160State1.Text | Should -Match 'No Teams Rooms license is needed while sign-in stays blocked\.'
+        }
+
+        It 'State 1: the card does NOT ask the reader whether a device signs in' {
+            $script:r160State1.Text | Should -Not -Match 'is needed only when a Teams Rooms device signs in'
+            $script:r160State1.Text | Should -Not -Match 'A sign-in is on record'
+            $script:r160State1.Text | Should -Not -Match 'could not be determined'
+        }
+
+        It 'State 1: the licensed fallback branch carries the identical determination' {
+            $script:r160State1L.Text | Should -Match 'Sign-in is blocked on this account, so no Teams Rooms device can sign in with it\.'
+            $script:r160State1L.Text | Should -Not -Match 'is needed only when a Teams Rooms device signs in'
+            # The fallback branch's own contract is untouched.
+            $script:r160State1L.Text | Should -Match 'Option 1: remove the license entirely'
+            $script:r160State1L.Text | Should -Match 'Option 2: replace it with Teams Rooms Basic/Pro'
+            $script:r160State1L.Confidence | Should -Be 'Review'
+        }
+
+        It 'State 1 OUTRANKS a sign-in record -- a blocked account cannot be signed into now' {
+            # DISCRIMINATING CONTROL for the priority order: identical fixture to state 3
+            # except IsAccountEnabled. Without the ordering this would read as state 3.
+            $rec = Get-Room160Rec (New-Room160Ctx -Disabled -LastSignIn '2026-08-20' -SignInDays 8)
+            $rec.Text | Should -Match 'Sign-in is blocked on this account'
+            $rec.Text | Should -Not -Match 'A sign-in is on record'
+        }
+
+        It 'State 1 OUTRANKS an uncollected sign-in report -- the enabled flag is measured separately' {
+            # IsAccountEnabled comes from the directory object, not from the sign-in
+            # report, so state 1 survives state 4's cause.
+            $rec = Get-Room160Rec (New-Room160Ctx -Disabled -NoSignInData)
+            $rec.Text | Should -Match 'Sign-in is blocked on this account'
+            $rec.Text | Should -Not -Match 'was not collected on this run'
+        }
+
+        # ---- STATE 2 -- data loaded, no record -------------------------------
+        It 'State 2a: an account created after April 2020 gets the complete-record claim' {
+            $script:r160State2a.Text | Should -Match 'No interactive or non-interactive sign-in is recorded for this account\.'
+            $script:r160State2a.Text | Should -Match 'Entra sign-in records cover its entire lifetime \(created 2023-06-15\), so no Teams Rooms device has ever signed in with it\.'
+            $script:r160State2a.Text | Should -Match 'No Teams Rooms license is needed today\.'
+        }
+
+        It 'State 2b: an account created BEFORE April 2020 never gets the completeness claim' {
+            # The other direction of 030-NeverSignedIn's April-2020 bucket test.
+            $script:r160State2b.Text | Should -Match 'which is consistent with a booking-only resource'
+            $script:r160State2b.Text | Should -Match 'Entra has only recorded interactive sign-ins since April 2020 and non-interactive sign-ins since May 2020, so an earlier device sign-in would not appear here\.'
+            $script:r160State2b.Text | Should -Not -Match 'cover its entire lifetime'
+            $script:r160State2b.Text | Should -Not -Match 'has ever signed in with it'
+            $script:r160State2b.Text | Should -Not -Match 'No Teams Rooms license is needed today'
+        }
+
+        It 'State 2b: an UNKNOWN creation date takes the same qualified wording' {
+            $script:r160State2u.Text | Should -Match 'Entra has only recorded interactive sign-ins since April 2020'
+            $script:r160State2u.Text | Should -Not -Match 'cover its entire lifetime'
+        }
+
+        It 'State 2b: an unparseable creation date fails CLOSED to the qualified wording' {
+            # TryParseExact returning false must not leave $roomCreatedComplete true.
+            $rec = Get-Room160Rec (New-Room160Ctx -Created 'not-a-date')
+            $rec.Text | Should -Not -Match 'cover its entire lifetime'
+            $rec.Text | Should -Match 'Entra has only recorded interactive sign-ins since April 2020'
+        }
+
+        It 'State 2: the boundary is 1 MAY 2020 -- the LATER of the two channels'' coverage dates' {
+            # This card's negative rests on BOTH signInActivity fields being blank, and
+            # Microsoft documents the two coverage starts separately: interactive "going
+            # back to April 2020", non-interactive "going back to May 2020"
+            # (learn.microsoft.com/graph/api/resources/signinactivity). So the completeness
+            # claim may only be made from 1 May 2020. Both directions, one day apart.
+            (Get-Room160Rec (New-Room160Ctx -Created '2020-05-01')).Text |
+                Should -Match 'cover its entire lifetime'
+            (Get-Room160Rec (New-Room160Ctx -Created '2020-04-30')).Text |
+                Should -Not -Match 'cover its entire lifetime'
+        }
+
+        It 'State 2: an account inside the Apr-May 2020 gap gets NO completeness claim' {
+            # THE REGRESSION THIS PINS: using 030's own 1 Apr 2020 boundary here would
+            # extend an interactive-only guarantee to the non-interactive channel, which
+            # Entra did not yet cover. 15 Apr 2020 is inside that gap.
+            $rec = Get-Room160Rec (New-Room160Ctx -Created '2020-04-15')
+            $rec.Text | Should -Not -Match 'cover its entire lifetime'
+            $rec.Text | Should -Not -Match 'has ever signed in with it'
+            $rec.Confidence | Should -Be 'Review'
+        }
+
+        It 'State 2: 2a keeps High and 2b demotes to Review on the unlicensed branch' {
+            # Confidence is EVIDENCE STRENGTH: 2a is a closed determination, 2b is the
+            # bucket 030:775 itself demotes and its own closing sentence asks the reader
+            # to review. Savings stays 0 on both.
+            $script:r160State2a.Confidence | Should -Be 'High'
+            $script:r160State2b.Confidence | Should -Be 'Review'
+            $script:r160State2u.Confidence | Should -Be 'Review'
+            $script:r160State2a.Savings | Should -Be 0
+            $script:r160State2b.Savings | Should -Be 0
+        }
+
+        # ---- STATE 3 -- a record exists --------------------------------------
+        It 'State 3: names the last interactive sign-in, its age, and the licensing consequence' {
+            $script:r160State3.Text | Should -Match 'A sign-in is on record for this account: the last interactive sign-in was 2026-08-20, 8 days ago\.'
+            $script:r160State3.Text | Should -Match 'If a Teams Rooms device uses this account, a Teams Rooms Basic license \(no cost, limited to 25 per tenant\) or Teams Rooms Pro is required\.'
+            $script:r160State3.Text | Should -Match 'Review which device or service uses this account\.'
+        }
+
+        It 'State 3: uses the NON-interactive channel only when the interactive one is blank' {
+            $ni = Get-Room160Rec (New-Room160Ctx -LastNonInteractive '2026-07-01' -NonInteractiveDays 58)
+            $ni.Text | Should -Match 'the last non-interactive sign-in was 2026-07-01, 58 days ago'
+            # DISCRIMINATING CONTROL: with BOTH channels present the interactive one wins,
+            # so the sentence can never name the wrong channel.
+            $both = Get-Room160Rec (New-Room160Ctx -LastSignIn '2026-08-20' -SignInDays 8 `
+                -LastNonInteractive '2026-07-01' -NonInteractiveDays 58)
+            $both.Text | Should -Match 'the last interactive sign-in was 2026-08-20, 8 days ago'
+            $both.Text | Should -Not -Match 'non-interactive sign-in was'
+        }
+
+        It 'State 3: a SAME-DAY sign-in still renders "0 days ago" (the -ne '''' dead-guard trap)' {
+            # DaysSinceSignIn is [object] holding [int] or '', and `0 -ne ''` is $false --
+            # a `-ne ''` guard would silently drop the age clause for a device that
+            # connected today, the single most interesting case on this card.
+            $rec = Get-Room160Rec (New-Room160Ctx -LastSignIn '2026-08-28' -SignInDays 0)
+            $rec.Text | Should -Match 'the last interactive sign-in was 2026-08-28, 0 days ago'
+        }
+
+        It 'State 3: an unmeasured day count drops the age clause rather than inventing one' {
+            $rec = Get-Room160Rec (New-Room160Ctx -LastSignIn '2026-08-20' -SignInDays '')
+            $rec.Text | Should -Match 'the last interactive sign-in was 2026-08-20\.'
+            $rec.Text | Should -Not -Match 'days ago'
+        }
+
+        It 'State 3: Intune corroborates ONLY with the inventory loaded AND a count above zero' {
+            $ctx = New-Room160Ctx -LastSignIn '2026-08-20' -SignInDays 8 -Devices 2
+            (Get-Room160Rec $ctx -DevicesLoaded $true).Text |
+                Should -Match 'Intune shows 2 enrolled devices registered to this account\.'
+        }
+
+        It 'State 3: singular/plural of the device count agrees (Get-LoaCountPhrase)' {
+            $ctx = New-Room160Ctx -LastSignIn '2026-08-20' -SignInDays 8 -Devices 1
+            (Get-Room160Rec $ctx -DevicesLoaded $true).Text |
+                Should -Match 'Intune shows 1 enrolled device registered to this account\.'
+        }
+
+        It 'State 3: a ZERO device count renders no Intune claim even when the inventory loaded' {
+            # A measured zero is not evidence of anything on this card, and rendering
+            # "0 enrolled devices" would read as a corroborated negative.
+            $ctx = New-Room160Ctx -LastSignIn '2026-08-20' -SignInDays 8 -Devices 0
+            (Get-Room160Rec $ctx -DevicesLoaded $true).Text | Should -Not -Match 'Intune shows'
+        }
+
+        It 'State 3: ManagedDevicesLoaded=false withholds the claim even with devices in ctx' {
+            # THE fetch-failed trap: a failed inventory reports 0 for every account, so the
+            # flag -- not the count -- decides whether the sentence may be rendered at all.
+            $ctx = New-Room160Ctx -LastSignIn '2026-08-20' -SignInDays 8 -Devices 3
+            (Get-Room160Rec $ctx -DevicesLoaded $false).Text | Should -Not -Match 'Intune shows'
+        }
+
+        It 'State 3: an ABSENT ManagedDevicesLoaded key withholds the claim too (fail-closed)' {
+            $ctx = New-Room160Ctx -LastSignIn '2026-08-20' -SignInDays 8 -Devices 3
+            (Get-Room160Rec $ctx).Text | Should -Not -Match 'Intune shows'
+        }
+
+        It 'State 3: the unlicensed branch demotes to Review -- the question is genuinely open' {
+            $script:r160State3.Confidence | Should -Be 'Review'
+            $script:r160State3.Savings | Should -Be 0
+            $script:r160State3.Tier | Should -Be 2
+        }
+
+        # ---- STATE 4 -- sign-in data not collected ---------------------------
+        It 'State 4: keeps the ask and NAMES the cause' {
+            $script:r160State4.Text | Should -Match 'Sign-in activity was not collected on this run, so whether a device signs in with this account could not be determined\.'
+            $script:r160State4.Text | Should -Match 'Review whether a Teams Rooms device uses this account before changing its licensing\.'
+        }
+
+        It 'State 4: never claims a determination it could not make' {
+            $script:r160State4.Text | Should -Not -Match 'No interactive or non-interactive sign-in is recorded'
+            $script:r160State4.Text | Should -Not -Match 'A sign-in is on record'
+            $script:r160State4.Text | Should -Not -Match 'No Teams Rooms license is needed'
+        }
+
+        It 'State 4 OUTRANKS a stray record -- an unloaded report is never read as measured' {
+            # DISCRIMINATING CONTROL for the 4-before-3 evaluation order. The combination
+            # cannot occur in production (SignInDataLoaded is derived from the same lookup
+            # that populates LastSignIn), but nothing else pins WHICH way the code breaks
+            # the tie if that coupling ever changes -- and the fail-closed direction is to
+            # report the data as uncollected rather than to quote a record from a report
+            # the run never loaded.
+            $rec = Get-Room160Rec (New-Room160Ctx -NoSignInData -LastSignIn '2026-08-20' -SignInDays 8)
+            $rec.Text | Should -Match 'was not collected on this run'
+            $rec.Text | Should -Not -Match 'A sign-in is on record'
+        }
+
+        It 'State 4: demotes the unlicensed branch to Review, and the fallback branch stays Review' {
+            $script:r160State4.Confidence | Should -Be 'Review'
+            $script:r160State4L.Confidence | Should -Be 'Review'
+            $script:r160State4L.Text | Should -Match 'was not collected on this run'
+        }
+
+        # ---- Cross-cutting contracts ----------------------------------------
+        It 'No state renders the old static ask on either branch' {
+            foreach ($r in $script:r160All) {
+                $r.Text | Should -Not -Match 'is needed only when a Teams Rooms device signs in'
+            }
+        }
+
+        It 'Every state stays money-free -- no euro figure and Savings 0' {
+            $euro = [char]0x20AC
+            foreach ($r in $script:r160All) {
+                $r.Text | Should -Not -Match ([regex]::Escape($euro))
+                $r.Savings | Should -Be 0
+                $r.Tier | Should -Be 2
+            }
+        }
+
+        It 'Every rendered sentence fits the body budget and nothing glues on any state' {
+            # The dashboards' splitter is case-SENSITIVE, so a lowercase follow-on would
+            # glue two sentences into one oversized bullet (the PR #107 class).
+            foreach ($r in $script:r160All) {
+                foreach ($s in (& $script:atxSentences $r.Text)) {
+                    if ($s -match $script:atxCalloutLead) { continue }
+                    (& $script:atxWordCount $s) | Should -BeLessOrEqual 40 `
+                        -Because "160 sentence '$s' must fit the body budget"
+                }
+                $r.Text | Should -Not -CMatch '[.!?]\s+[a-z]'
+            }
         }
     }
 }
@@ -8434,29 +8759,43 @@ Describe 'Scenario evaluation -- 260-BizPremiumSecurityWaste' {
         $results.Count | Should -Be 0
     }
 
-    It 'Nets Entra ID P1 out of the SPB->Business Standard delta when the user is in Conditional Access scope' {
+    It 'A tenant-wide Conditional Access dependency now SUPPRESSES the SPB->Business Standard card (Entra ID P1 costs more than the delta)' {
+        # WAS 'Nets Entra ID P1 out of the SPB->Business Standard delta ...'. The netting is
+        # unchanged; what changed (owner decision 2026-08-28, BF-133 precedent) is that a
+        # netting which consumes the WHOLE delta no longer renders a Savings-0 Review card.
+        # On the shipped price list the CA leg alone always does consume it -- Entra ID P1
+        # (6.41/mo) exceeds every SPB->Standard delta -- so a CA-scoped Business Premium seat
+        # is simply correctly licensed and reports nothing. The discriminating pair is inside
+        # this It: remove the CA netting and the first half emits a full-delta card.
+        $prem = Get-SkuMonthlyPrice 'SPB'; $std = Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM'; $ca = Get-SkuMonthlyPrice 'AAD_PREMIUM'
+        $ca | Should -BeGreaterThan ($prem - $std) -Because 'non-vacuity: the suppression follows only because Entra ID P1 costs more than the delta it replaces'
+
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPB')
         $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
         $ctx.CaPolicies = 'CA: Require MFA (all users)'   # tenant-wide CA -> Entra P1 dependency
-        # BF-162: the netting now also asks whether the SOURCE grants Entra ID P1 today, so the
+        # BF-162: the netting also asks whether the SOURCE grants Entra ID P1 today, so the
         # fixture must carry the entitlement a real SPB holder has (see Set-CtxEffectiveFromRows).
         $null = Set-CtxEffectiveFromRows -Ctx $ctx
         $tenant = New-TestTenantContext
         $tenant.ManagedDevicesLoaded = $true
         $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
-        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -notmatch 'Defender Suite' }
-        $rec | Should -Not -BeNullOrEmpty
-        $prem = Get-SkuMonthlyPrice 'SPB'; $std = Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM'; $ca = Get-SkuMonthlyPrice 'AAD_PREMIUM'
-        $rec.Savings | Should -Be ([math]::Max([decimal]0, [math]::Round(($prem - $std - $ca) * 12, 2)))
-        $rec.Savings | Should -BeLessThan ([math]::Round(($prem - $std) * 12, 2))
-        $rec.Confidence | Should -Be 'Review'
-        $rec.Text | Should -Match 'netted out'
-        $rec.Text | Should -Match 'Entra ID P1'
-        # Non-contradiction (CodeRabbit): when the CA leg is netted, the static "no CA scoped"
-        # sentence must not also appear -- the tenant-wide-CA wording replaces it.
-        $rec.Text | Should -Not -Match 'No Conditional Access policy scoped to this user was detected'
-        $rec.Text | Should -Match 'tenant-wide Conditional Access policy applies'
+        @($results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }) | Should -BeNullOrEmpty `
+            -Because 'the replacement license costs more than the downgrade saves, so the seat is correctly licensed and has no finding'
+
+        # CONTROL: the SAME seat with no CA dependency still books the gross delta, so the
+        # suppression above is the netting's doing and not a scenario that stopped firing.
+        $noCa = New-BaseUserContext
+        $noCa.SkuList = @('SPB')
+        $noCa.MatchedScopedCaPolicy = $false; $noCa.ManagedDeviceCount = 0
+        $null = Set-CtxEffectiveFromRows -Ctx $noCa
+        $ctrl = @(Invoke-Scenarios -Scenarios @($script:scenario260) -Context $noCa -TenantContext $tenant |
+            Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' })[0]
+        $ctrl | Should -Not -BeNullOrEmpty
+        $ctrl.Savings | Should -Be ([math]::Round(($prem - $std) * 12, 2))
+        $ctrl.Confidence | Should -Be 'Medium'
+        $ctrl.Text | Should -Not -Match 'netted out'
+        $ctrl.Text | Should -Not -Match 'tenant-wide Conditional Access policy applies'
     }
 
     It 'Nets and surfaces MDO P1 when the user is in Defender for Office 365 scope (SPB bundles MDO P1, Business Standard does not)' {
@@ -8478,7 +8817,11 @@ Describe 'Scenario evaluation -- 260-BizPremiumSecurityWaste' {
         $rec.Text | Should -Match 'MDO P1'
     }
 
-    It 'Floors savings at 0 (Review) when both CA and MDO coverage exceed the SPB->Standard delta' {
+    It 'Suppresses the card entirely when CA and MDO netting consume the whole SPB->Standard delta (owner decision 2026-08-28)' {
+        # WAS 'Floors savings at 0 (Review) ...'. The Max(0, ...) floor is still in the code and
+        # still reached arithmetically -- what changed is the RENDERING of that outcome. A card
+        # whose only remaining content is "the downgrade we considered does not pay" is the
+        # No-Findings state, not a finding (BF-133 precedent, PR #133 / 081).
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPB')
         $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
@@ -8488,10 +8831,11 @@ Describe 'Scenario evaluation -- 260-BizPremiumSecurityWaste' {
         $tenant = New-TestTenantContext
         $tenant.ManagedDevicesLoaded = $true
         $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
-        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -notmatch 'Defender Suite' }
-        $rec | Should -Not -BeNullOrEmpty
-        $rec.Savings | Should -BeGreaterOrEqual 0
-        $rec.Confidence | Should -Be 'Review'
+        @($results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }) | Should -BeNullOrEmpty
+        # Non-vacuity through the arithmetic the suppression rests on.
+        $prem = Get-SkuMonthlyPrice 'SPB'; $std = Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM'
+        $ca = Get-SkuMonthlyPrice 'AAD_PREMIUM'; $mdo = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
+        ($ca + $mdo) | Should -BeGreaterThan ($prem - $std) -Because 'non-vacuity: the add-back really must exceed the delta on the shipped price list'
     }
 
     It 'Byte-stability: no CA and no MDO coverage keeps the full delta at Medium (netting no-ops)' {
@@ -8519,6 +8863,10 @@ Describe 'Scenario evaluation -- 260-BizPremiumSecurityWaste' {
         $defRec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -match 'User has both Business Premium and Defender Suite' }
         $defRec | Should -Not -BeNullOrEmpty
         $defRec.Savings | Should -Be 0
+        # CodeRabbit (PR #213): pin the tier too -- a Tier-1 record with Savings 0 is the
+        # OutputWriter full-cost override trap (D5), so zero-savings alone cannot prove the
+        # card is safe. 260:405 sets Tier 2 explicitly.
+        $defRec.Tier | Should -Be 2
     }
 
     It 'Fires BIZ_PURVIEW_WASTE when Purview Suite assigned but no Purview config deployed' {
@@ -8728,6 +9076,10 @@ Describe 'Scenario evaluation -- 260-BizPremiumSecurityWaste' {
         $defRec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -match 'User has both Business Premium and Defender Suite' }
         $defRec | Should -Not -BeNullOrEmpty
         $defRec.Savings | Should -Be 0
+        # CodeRabbit (PR #213): pin the tier too -- a Tier-1 record with Savings 0 is the
+        # OutputWriter full-cost override trap (D5), so zero-savings alone cannot prove the
+        # card is safe. 260:405 sets Tier 2 explicitly.
+        $defRec.Tier | Should -Be 2
         $defRec.Confidence | Should -Be 'Review'
     }
 
@@ -16485,7 +16837,13 @@ Describe 'Batch 2 -- 260-BizPremiumSecurityWaste canonical BusinessPremiumSkus r
         $recNoCa = $resNoCa | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }
         $recNoCa.Text | Should -Not -Match 'tenant-wide \(include-all\) CA policies'
         $recNoCa.Confidence | Should -Be 'Medium'
+        $recNoCa.Savings | Should -BeGreaterThan 0 -Because 'non-vacuity: the CA-free control must still book the gross delta'
 
+        # Owner decision 2026-08-28: Entra ID P1 (6.41/mo) exceeds the SPB->Standard delta
+        # (6.36/mo), so "the CA scope is netted" now shows up as the card being SUPPRESSED
+        # rather than rendered at Savings 0. The RC5 evidence is unchanged in kind -- a
+        # CA-scoped seat still gets a different outcome from a CA-free one, and the difference
+        # is still the netting.
         $inCa = New-BaseUserContext
         $inCa.SkuList = @('SPB')
         $inCa.MatchedScopedCaPolicy = $false; $inCa.ManagedDeviceCount = 0
@@ -16493,9 +16851,8 @@ Describe 'Batch 2 -- 260-BizPremiumSecurityWaste canonical BusinessPremiumSkus r
         # BF-162: netting now also needs the Entra ID P1 entitlement SPB really grants.
         $null = Set-CtxEffectiveFromRows -Ctx $inCa
         $resInCa = Invoke-Scenarios -Scenarios @($script:b2s260) -Context $inCa -TenantContext $script:b2Tenant
-        $recInCa = $resInCa | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }
-        $recInCa.Text | Should -Match 'netted out'
-        $recInCa.Savings | Should -BeLessThan $recNoCa.Savings
+        @($resInCa | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }) | Should -BeNullOrEmpty `
+            -Because 'the netted figure is zero, and a card saying only "this does not pay" is the No-Findings state'
     }
 }
 
@@ -24644,25 +25001,56 @@ Describe 'Batch 3 -- 110-ComplianceGaps policy/role names (Item 1)' {
         $script:b3t110 = New-TestTenantContext
     }
 
-    It 'CA_COMPLIANCE names 1-3 CA policies inline after the count' {
+    # Task F (owner request 2026-08-28): the CA policy NAMES moved out of the headline
+    # sentence's parenthetical and became one SENTENCE EACH, because both dashboards
+    # bullet a body one bullet per sentence and the old inline list rendered as a single
+    # ~60-word run-on. The COUNT stays in the headline. These two tests kept their
+    # discriminating purposes -- "the names are on the card, in full" and "a list longer
+    # than the cap discloses what it withheld" -- against the new form.
+    It 'CA_COMPLIANCE keeps the count in the headline and names each policy in its own sentence' {
         $ctx = New-BaseUserContext
         $ctx.CaPolicies = 'Require MFA for all users; Block legacy auth'
         $ctx.MatchedScopedCaPolicy = $true
         $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
         $rec = $results | Where-Object { $_.Tag -eq 'CA_COMPLIANCE' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match '2 Conditional Access policies \(Require MFA for all users, Block legacy auth\)'
+        $rec.Text | Should -Match 'targeted by 2 Conditional Access policies but has no Entra ID P1'
+        $rec.Text | Should -Match ([regex]::Escape('CA policy 1 of 2: "Require MFA for all users".'))
+        $rec.Text | Should -Match ([regex]::Escape('CA policy 2 of 2: "Block legacy auth".'))
+        $rec.Text | Should -Not -Match '\(Require MFA for all users, Block legacy auth\)' -Because 'the inline parenthetical list is what rendered as one run-on bullet'
     }
 
-    It 'CA_COMPLIANCE truncates to first 3 names plus ellipsis at 4+ policies' {
+    It 'CA_COMPLIANCE names every policy up to the 8-name cap, then discloses the remainder as a count' {
         $ctx = New-BaseUserContext
-        $ctx.CaPolicies = 'Policy A; Policy B; Policy C; Policy D; Policy E'
+        $ctx.CaPolicies = ((1..10 | ForEach-Object { "Policy $_" }) -join '; ')
         $ctx.MatchedScopedCaPolicy = $true
         $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
         $rec = $results | Where-Object { $_.Tag -eq 'CA_COMPLIANCE' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match '5 Conditional Access policies \(Policy A, Policy B, Policy C, \.\.\.\)'
-        $rec.Text | Should -Not -Match 'Policy D'
+        $rec.Text | Should -Match 'targeted by 10 Conditional Access policies'
+        $rec.Text | Should -Match ([regex]::Escape('CA policy 1 of 10: "Policy 1".'))
+        $rec.Text | Should -Match ([regex]::Escape('CA policy 8 of 10: "Policy 8".'))
+        $rec.Text | Should -Not -Match 'Policy 9' -Because 'the 9th name is past the cap'
+            # CodeRabbit (PR #214): excluding only Policy 9 let a mutant render policies
+            # 1-8 plus Policy 10 while the tail still said 'And 2 more'. Pin the exact
+            # rendered-count and the 10th name's absence. Fails when the cap slice is
+            # widened or the skip is not contiguous.
+            $rec.Text | Should -Not -Match 'Policy 10' -Because 'the 10th name is also past the cap'
+            @([regex]::Matches($rec.Text, 'CA policy \d+ of 10: ')).Count | Should -Be 8
+        $rec.Text | Should -Match ([regex]::Escape('And 2 more CA policies apply.')) -Because 'a withheld name is counted, never silently dropped'
+        $rec.Text | Should -Not -Match '\.\.\.' -Because 'a bare ellipsis drops names without saying how many'
+    }
+
+    It 'CA_COMPLIANCE renders 3 names in full where the old form had already started eliding' {
+        # The old formatter showed at most three names and elided the rest with "...".
+        # Three is now simply under the cap, so all three render as their own sentences.
+        $ctx = New-BaseUserContext
+        $ctx.CaPolicies = 'Policy A; Policy B; Policy C'
+        $ctx.MatchedScopedCaPolicy = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
+        $rec = $results | Where-Object { $_.Tag -eq 'CA_COMPLIANCE' }
+        $rec.Text | Should -Match ([regex]::Escape('CA policy 3 of 3: "Policy C".'))
+        $rec.Text | Should -Not -Match 'more CA polic'
     }
 
     It 'MDO_COMPLIANCE renders the customer-friendly policy types from MdoPolicySummary' {
@@ -24689,7 +25077,10 @@ Describe 'Batch 3 -- 110-ComplianceGaps policy/role names (Item 1)' {
         $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
         $rec = $results | Where-Object { $_.Tag -eq 'CA_MDO_COMBINED' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match '1 Conditional Access policy \(Require MFA\)'
+        # Task F: the CA name is its own sentence now; the MDO policy-TYPE parenthetical
+        # deliberately stays inline (a short fixed vocabulary, not the data-driven run-on).
+        $rec.Text | Should -Match '1 Conditional Access policy and 1 Defender for Office 365 policy'
+        $rec.Text | Should -Match ([regex]::Escape('CA policy 1 of 1: "Require MFA".'))
         $rec.Text | Should -Match '1 Defender for Office 365 policy \(policy types: SafeLinks\)'
     }
 
@@ -24737,7 +25128,30 @@ Describe 'Batch 3 -- 110-ComplianceGaps policy/role names (Item 1)' {
         $rec = $results | Where-Object { $_.Tag -eq 'CA_COMPLIANCE' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'Account is unlicensed'
-        $rec.Text | Should -Match '2 Conditional Access policies \(Require MFA for all users, Block legacy auth\)'
+        # Task F: same split as the licensed branches -- count in the scope clause, names
+        # as their own sentences directly after it, ahead of the remediation sentence.
+        $rec.Text | Should -Match 'in scope of 2 Conditional Access policies\.'
+        $rec.Text | Should -Match ([regex]::Escape('CA policy 1 of 2: "Require MFA for all users".'))
+        $rec.Text | Should -Match ([regex]::Escape('CA policy 2 of 2: "Block legacy auth".'))
+        $rec.Text | Should -Match ([regex]::Escape('"Block legacy auth". The policies still apply')) -Because 'the names sit between the scope clause and the remediation sentence, not after it'
+    }
+
+    It 'Unlicensed MDO-ONLY rewrite names no CA policy and leaves no double space at the empty splice' {
+        # The empty-splice state of the shared ${caSentencesForRec} interpolation: an
+        # MDO-only card must read exactly as it did before Task F.
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $ctx.CaPolicies = ''
+        $ctx.MdoPolicyCoverage = 'SafeLinks:Default'
+        $ctx.MdoPolicySummary = 'Safe Links'
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoSharedDomainOk = $true
+        $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
+        $rec = $results | Where-Object { $_.Tag -eq 'MDO_COMPLIANCE' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'CA policy \d+ of'
+        $rec.Text | Should -Not -Match '  ' -Because 'the trailing-space splice contract must collapse cleanly when there are no names'
+        $rec.Text | Should -Match ([regex]::Escape('(policy types: Safe Links). The policies still apply'))
     }
 
     It 'MDO_COMPLIANCE excludes both BuiltInProtection spellings from the policy-type list (cubic r1 F6)' {
@@ -24754,13 +25168,15 @@ Describe 'Batch 3 -- 110-ComplianceGaps policy/role names (Item 1)' {
         $rec.Text | Should -Not -Match 'Built-in Protection'
     }
 
-    It 'PR-A (A6 addendum): Format-PolicyNameList -AsColonList caps at 3 names plus an ellipsis at 4+ roles' {
-        # The colon form (used by the three PIM call sites) shares Format-PolicyNameList's
-        # 3-name cap with the parenthesized CA/MDO form (see the "CA_COMPLIANCE truncates to
-        # first 3 names plus ellipsis at 4+ policies" test above) -- but until now nothing
-        # exercised the cap on the -AsColonList branch itself: every pre-existing PIM fixture
-        # in this Describe tops out at 2 roles. The A6 controller addendum noted the cap is
-        # correct by inspection with no automated test; this closes that gap.
+    It 'PR-A (A6 addendum): the PIM role list caps at 3 names plus an ellipsis at 4+ roles' {
+        # Format-PolicyNameList's colon form is now its ONLY form: Task F moved the CA
+        # POLICY call sites -- the only users of the parenthesised branch -- onto
+        # Format-PolicyNameBulletSentences, and the dead branch plus its -AsColonList
+        # switch went with them. PIM ROLES deliberately stay on this compact 3-name-plus-
+        # ellipsis form: they are a short parenthetical inside one sentence, not the
+        # run-on policy list the owner asked to be bulleted. Until the A6 addendum nothing
+        # exercised the cap here at all -- every pre-existing PIM fixture in this Describe
+        # tops out at 2 roles -- so this test stays exactly as discriminating as it was.
         $ctx = New-BaseUserContext
         $ctx.PimEligibleRoles = 'Role A; Role B; Role C; Role D; Role E'
         $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
@@ -24769,6 +25185,74 @@ Describe 'Batch 3 -- 110-ComplianceGaps policy/role names (Item 1)' {
         $rec.Text | Should -Match ([regex]::Escape('eligible for 5 roles: Role A, Role B, Role C, ...'))
         $rec.Text | Should -Not -Match 'Role D' -Because 'the 4th name must be withheld, not just visually truncated'
         $rec.Text | Should -Not -Match 'Role E' -Because 'the 5th name must be withheld too'
+    }
+
+    # ------------------------------------------------------------------
+    # Task F -- the RENDERED half. The assertions above are on rec.Text; these run the
+    # same texts through the canonical renderer mirror ($script:atxSentences, the file-
+    # level definition sourced from tools/Measure-AssessmentText.ps1) and assert what the
+    # dashboards actually put on screen: ONE BULLET PER POLICY. This is the leg-(c)
+    # rendered-text ceiling for these cards, and it is what makes the whole change
+    # falsifiable -- a source string that looks right but does not split would pass every
+    # -Match pin above and still ship the owner's original run-on bullet.
+    # ------------------------------------------------------------------
+    Context 'Task F -- each CA policy renders as its own bullet in every branch that names them' {
+        BeforeAll {
+            $script:tfNames = @(
+                'CA02 [MFA] AllApps:AllUsers:IPv6_or_Country'
+                'CA06 [MFA] FortiClient:All Users:Always enforce MFA when starting VPN'
+                'Microsoft-managed: Multifactor authentication for admins accessing Microsoft Admin Portals'
+            )
+            function script:New-TfCtx {
+                param([switch]$Unlicensed, [switch]$WithMdo)
+                $c = New-BaseUserContext
+                $c.CaPolicies = ($script:tfNames -join '; ')
+                $c.MatchedScopedCaPolicy = $true
+                if ($Unlicensed) { $c.IsLicensed = $false; $c.SkuList = @(); $c.AnnualCost = 0; $c.MonthlyCost = 0 }
+                if ($WithMdo) {
+                    $c.MdoPolicyCoverage = 'BuiltInProtection; SafeLinks:Default; SafeAttach:Default'
+                    $c.MdoPolicySummary = 'Safe Attachments, Safe Links'
+                    $c.MdoCoverageNonBuiltIn = $true
+                    $c.MdoSharedDomainOk = $true
+                }
+                return $c
+            }
+        }
+
+        It 'renders one bullet per policy on <Label>' -ForEach @(
+            @{ Label = 'CA_COMPLIANCE (licensed, CA only)';   Tag = 'CA_COMPLIANCE';   Unlic = $false; Mdo = $false }
+            @{ Label = 'CA_MDO_COMBINED (licensed, CA + MDO)'; Tag = 'CA_MDO_COMBINED'; Unlic = $false; Mdo = $true }
+            @{ Label = 'the unlicensed rewrite';               Tag = 'CA_COMPLIANCE';   Unlic = $true;  Mdo = $false }
+        ) {
+            $ctx = New-TfCtx -Unlicensed:$Unlic -WithMdo:$Mdo
+            $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
+            $rec = @($results | Where-Object { $_.Tag -eq $Tag })[0]
+            $rec | Should -Not -BeNullOrEmpty -Because 'the fixture must land on the branch under test'
+            $sentences = @(& $script:atxSentences $rec.Text)
+            $policyBullets = @($sentences | Where-Object { $_ -cmatch '^CA policy \d+ of 3: ' })
+            $policyBullets.Count | Should -Be 3 -Because "each policy must be its own bullet, got: $($sentences -join ' || ')"
+            for ($i = 0; $i -lt 3; $i++) {
+                $policyBullets[$i] | Should -BeExactly "CA policy $($i + 1) of 3: `"$($script:tfNames[$i])`"."
+            }
+            # No bullet may carry two policies -- that is the run-on the owner flagged.
+            foreach ($s in $sentences) {
+                ([regex]::Matches($s, 'CA policy \d+ of 3: ')).Count | Should -BeLessOrEqual 1 -Because "two policies in one bullet is the defect: $s"
+            }
+            # And the sentence AFTER the policy list is still its own bullet, unswallowed.
+            $sentences[-1] | Should -Match '^(Review whether|The policies still apply)'
+        }
+
+        It 'every rendered bullet starts [A-Z0-9] -- none can glue onto its predecessor' {
+            $ctx = New-TfCtx -WithMdo
+            $results = Invoke-Scenarios -Scenarios @($script:b3s110) -Context $ctx -TenantContext $script:b3t110
+            $rec = @($results | Where-Object { $_.Tag -eq 'CA_MDO_COMBINED' })[0]
+            foreach ($s in (& $script:atxSentences $rec.Text)) {
+                $s | Should -Match '^[A-Z0-9]' -Because "the splitter is case-sensitive; a sentence starting with a quote or a lowercase word GLUES: $s"
+            }
+            # Non-vacuity: the same detector fires on a quote-led sentence, which is exactly
+            # what an unnumbered `"Name".` form would have produced.
+            @(& $script:atxSentences 'One sentence. "Quoted lead" follows.').Count | Should -Be 1
+        }
     }
 }
 
@@ -48823,21 +49307,28 @@ Describe 'BF-162 -- 260-BizPremiumSecurityWaste nets only what the downgrade act
         $script:b162Full | Should -BeGreaterThan 0
     }
 
-    It 'CONTAINMENT CONTROL: a plain SPB seat in CA and MDO scope with no survivors still nets BOTH legs' {
-        # The population the netting was written for is unchanged -- this is the byte-comparable
-        # control that stops the fix from being a blanket "stop netting".
+    It 'CONTAINMENT CONTROL: a plain SPB seat in CA and MDO scope still nets BOTH legs -- and the full netting now suppresses the card' {
+        # The population the netting was written for is unchanged -- this is the control that
+        # stops the fix from being a blanket "stop netting". What changed on 2026-08-28 is the
+        # RENDERING of the fully-netted outcome: the owner ruled the Savings-0 Review card has
+        # nothing of added value to report (BF-133 precedent), so it is suppressed. The netting
+        # is still proved here by CONTRAST with the dependency-free control below and with the
+        # release cases further down, each of which emits a full-delta card.
         $ctx = New-B162Ctx -SkuList @('SPB')
         $ctx.CaPolicies = 'CA: Require MFA (all users)'
         $ctx.MdoCoverageNonBuiltIn = $true
         $rec = Get-B162Rec -Ctx $ctx -Tenant (New-B162Tenant)
-        $rec | Should -Not -BeNullOrEmpty
+        $rec | Should -BeNullOrEmpty -Because 'both legs net, the add-back exceeds the delta, and a card saying only "this does not pay" is the No-Findings state'
         $prem = Get-SkuMonthlyPrice 'SPB'; $std = Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM'
         $ca = Get-SkuMonthlyPrice 'AAD_PREMIUM'; $mdo = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
-        $rec.Savings | Should -Be ([math]::Max([decimal]0, [math]::Round(($prem - $std - $ca - $mdo) * 12, 2)))
-        $rec.Confidence | Should -Be 'Review'
-        $rec.Text | Should -Match 'netted out'
-        $rec.Text | Should -Match 'Entra ID P1'
-        $rec.Text | Should -Match 'MDO P1'
+        ([math]::Round(($prem - $std - $ca - $mdo) * 12, 2)) | Should -BeLessThan 0 `
+            -Because 'non-vacuity: both legs really must over-consume the delta, or the suppression proves nothing about the netting'
+
+        # DISCRIMINATOR: the same seat with NEITHER dependency books the gross delta, so the
+        # suppression above is not the scenario silently ceasing to fire for Business Premium.
+        $free = Get-B162Rec -Ctx (New-B162Ctx -SkuList @('SPB')) -Tenant (New-B162Tenant)
+        $free | Should -Not -BeNullOrEmpty
+        $free.Savings | Should -Be $script:b162Full
     }
 
     It 'RELEASE (CA): a co-held EMS still supplies Entra ID P1 after the downgrade, so the CA leg is not netted and the EUR 76.32/yr card un-clamps' {
@@ -48861,7 +49352,11 @@ Describe 'BF-162 -- 260-BizPremiumSecurityWaste nets only what the downgrade act
         # release this netting ON TOP of 070's claim -- OutputWriter sums both Tier-2 recs, and
         # following both cards leaves the seat on Business Standard with NO Entra ID P1 while
         # the tenant-wide CA policy still applies. The claimed licence is excluded from the
-        # survivor pool, so the CA leg nets and the delta clamps to zero exactly as pre-PR.
+        # survivor pool, so the CA leg nets and consumes the whole delta.
+        # Owner decision 2026-08-28: "the netting stays" now reads as the card being SUPPRESSED
+        # rather than rendered at Savings 0 -- same money, no card. The CLAIMED SURVIVOR CONTROL
+        # immediately below is the discriminating twin: a Savings=0 prior leaves the standalone
+        # in the pool, the netting releases, and the full-delta card renders.
         $s070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
         $ctx = New-B162Ctx -SkuList @('SPB', 'AAD_PREMIUM')
         $ctx.CaPolicies = 'CA: Require MFA (all users)'
@@ -48871,9 +49366,7 @@ Describe 'BF-162 -- 260-BizPremiumSecurityWaste nets only what the downgrade act
         $dup.Savings | Should -BeGreaterThan 0
         $dup.Metadata.FlaggedSkus | Should -Contain 'AAD_PREMIUM'
         $rec = @($res | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -notmatch 'Defender Suite' })[0]
-        $rec | Should -Not -BeNullOrEmpty
-        $rec.Savings | Should -Be 0 -Because 'the CA netting clamps the delta; releasing it on the strength of a licence 070 removes would double-book the row'
-        $rec.Text | Should -Not -Match 'already provides Microsoft Entra ID P1'
+        $rec | Should -BeNullOrEmpty -Because 'the CA netting clamps the delta; releasing it on the strength of a licence 070 removes would double-book the row'
     }
 
     It 'CLAIMED SURVIVOR CONTROL: a Savings=0 prior claim on the standalone does NOT strip it from the survivor pool' {
@@ -48919,14 +49412,22 @@ Describe 'BF-162 -- 260-BizPremiumSecurityWaste nets only what the downgrade act
 
     It 'ASYMMETRY: the same Office 365 E3 co-hold does NOT release the CA leg (ENTERPRISEPACK carries no Entra ID P1)' {
         # Per-token survivorship is why the helper takes a Token rather than answering
-        # "compliance" as one lump.
+        # "compliance" as one lump. The MDO twin above releases and renders a full-delta card;
+        # the CA leg here does not release, the Entra ID P1 add-back exceeds the delta, and the
+        # card is suppressed (owner decision 2026-08-28). Same asymmetry, read off the two
+        # OUTCOMES rather than off two savings figures.
         $ctx = New-B162Ctx -SkuList @('SPB', 'ENTERPRISEPACK')
         $ctx.CaPolicies = 'CA: Require MFA (all users)'
         $rec = Get-B162Rec -Ctx $ctx -Tenant (New-B162Tenant)
-        $rec | Should -Not -BeNullOrEmpty
-        $rec.Savings | Should -BeLessThan $script:b162Full
-        $rec.Confidence | Should -Be 'Review'
-        $rec.Text | Should -Match 'Entra ID P1'
+        $rec | Should -BeNullOrEmpty -Because 'ENTERPRISEPACK supplies no Entra ID P1, so the CA netting stands and consumes the whole delta'
+
+        # The MDO-token twin on the IDENTICAL co-hold does release -- proving the outcome above
+        # is per-token, not "any co-held suite silences the card".
+        $mdoCtx = New-B162Ctx -SkuList @('SPB', 'ENTERPRISEPACK')
+        $mdoCtx.MdoCoverageNonBuiltIn = $true
+        $mdoRec = Get-B162Rec -Ctx $mdoCtx -Tenant (New-B162Tenant)
+        $mdoRec | Should -Not -BeNullOrEmpty
+        $mdoRec.Savings | Should -Be $script:b162Full
     }
 
     It 'PRECAUTION follows the same three variables: it fires on an unmeasured run with no survivor' {
@@ -51462,7 +51963,11 @@ Describe 'Task S2 -- Option N: sentence shape on the remaining Options run-ons (
         It 'Keeps the held-SKU name, the Rooms-device rule and the money pins' {
             $rec = Get-S2Rec160
             $rec.Text | Should -Match 'Exchange Online \(Plan 2\)'
-            $rec.Text | Should -Match 'Teams Rooms Basic/Pro license is needed only when a Teams Rooms device signs in'
+            # Owner request 2026-08-28 re-pointed the Rooms-device rule from a static ask
+            # to a measured consequence; Get-S2Rec160's fixture is STATE 3 (a recent
+            # sign-in on record). Savings / Confidence / Tier are UNCHANGED by that work.
+            $rec.Text | Should -Match 'A sign-in is on record for this account'
+            $rec.Text | Should -Match 'or Teams Rooms Pro is required'
             $rec.Savings | Should -Be 0
             $rec.Confidence | Should -Be 'Review'
             $rec.Tier | Should -Be 2
@@ -52722,12 +53227,19 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
             $ctx.SkuList = @('STANDARDPACK')
             $ctx.MatchedScopedRiskPolicy = $true
             # Real spellings from the reference run -- Microsoft-managed presets are verbose.
+            # Task F widened the pool to 10 so a fixture can exceed the bullet formatter's
+            # 8-name cap; -Names 1/3/5 still take the same first names they always did.
             $pool = @(
                 'Microsoft-managed: Multifactor authentication and reauthentication for risky sign-ins'
                 'Microsoft-managed: Require multifactor authentication for high risk users'
                 'Corporate: Block sign-in from high risk locations after review'
                 'Corporate: Require password change on confirmed user compromise'
                 'Corporate: Require compliant device for medium risk sign-ins'
+                'Corporate: Require reauthentication for medium risk users'
+                'Corporate: Block legacy authentication for risky sessions'
+                'Corporate: Require terms of use on elevated sign-in risk'
+                'Corporate: Require hybrid joined device on user risk'
+                'Corporate: Block downloads on risky unmanaged sessions'
             )
             $ctx.RiskPolicies = (@($pool[0..([Math]::Min($Names, $pool.Count) - 1)]) -join '; ')
             $results = Invoke-Scenarios -Scenarios @($script:s6s110) -Context $ctx -TenantContext (New-TestTenantContext)
@@ -53091,31 +53603,56 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
     }
 
     Context 'A -- 110 RISK_CA_COMPLIANCE: the policy enumeration is bounded' {
-        It 'BUDGET: every rendered body sentence fits at 1, 3 and 5 scoped risk policies' -ForEach @(
-            @{ N = 1 }, @{ N = 3 }, @{ N = 5 }
+        It 'BUDGET: every rendered body sentence fits at 1, 3, 5 and 9 scoped risk policies' -ForEach @(
+            @{ N = 1 }, @{ N = 3 }, @{ N = 5 }, @{ N = 9 }
         ) {
             $rec = Get-S6Rec110Risk -Names $N
             $rec | Should -Not -BeNullOrEmpty -Because 'the card must fire for the budget to mean anything'
             $m = & $script:s6Measure $rec.Text
             $m.MaxBodyWords | Should -BeLessOrEqual 40 -Because "at $N policies the longest was $($m.MaxBodyWords) words: $($m.Longest)"
-            $m.BodySentences | Should -BeLessOrEqual 7 -Because "body bullets were $($m.BodySentences): $($m.Longest)"
+            # Task F (owner request 2026-08-28): the generic <=7-sentence body budget no
+            # longer applies to THIS card, and deliberately so. The owner asked for one
+            # bullet PER POLICY, so the sentence count is now a function of the tenant's
+            # policy count by design -- the same disclosed trade the series already made
+            # for 155 in PR S2 (4 -> 8-10 sentences). The budget that still matters, and
+            # is asserted above, is WORDS PER RENDERED BULLET. The count is pinned EXACTLY
+            # rather than loosely so an accidental extra sentence still fails here:
+            #   1 headline + min(N, cap 8) policy bullets + (1 overflow count if N > 8)
+            #   + the P2-requirement sentence + the advisory sentence.
+            $expected = 1 + [Math]::Min($N, 8) + $(if ($N -gt 8) { 1 } else { 0 }) + 2
+            $m.BodySentences | Should -Be $expected -Because "at $N policies the card must render exactly $expected bullets, got $($m.BodySentences)"
             $m.Callouts | Should -BeLessOrEqual 2 -Because 'the plan budgets callouts separately, at most two'
         }
 
         It 'FACTS: a capped enumeration counts what it withheld -- no name vanishes silently' {
-            $t = (Get-S6Rec110Risk -Names 5).Text
-            # The named ones are named in full.
+            # Task F raised the cap from 3 to 8, so the withholding case now needs 9 names.
+            $t = (Get-S6Rec110Risk -Names 9).Text
+            # The shown ones are named in full, first and last of the shown set.
             $t | Should -Match ([regex]::Escape('Microsoft-managed: Multifactor authentication and reauthentication for risky sign-ins'))
-            $t | Should -Match ([regex]::Escape('Corporate: Block sign-in from high risk locations after review'))
+            $t | Should -Match ([regex]::Escape('Corporate: Require terms of use on elevated sign-in risk'))
             # The rest are DISCLOSED as a count, never elided into nothing.
-            $t | Should -Match '\b2 more\b' -Because 'a capped enumeration must state how many names it withheld'
+            $t | Should -Not -Match ([regex]::Escape('Corporate: Require hybrid joined device on user risk')) -Because 'the 9th name is past the cap'
+            $t | Should -Match '\b1 more risk-based CA policy applies\b' -Because 'a capped enumeration must state how many names it withheld'
             $t | Should -Not -Match '\.\.\.' -Because 'a bare ellipsis drops names without saying how many'
-            $t | Should -Match '\b5 risk-based Conditional Access policies\b' -Because 'the count itself is evidence and belongs on the card'
+            $t | Should -Match '\b9 risk-based Conditional Access policies\b' -Because 'the count itself is evidence and belongs on the card'
+        }
+
+        It 'FACTS: under the cap, every policy is named -- nothing is withheld at all' {
+            $t = (Get-S6Rec110Risk -Names 5).Text
+            foreach ($n in @(
+                'Microsoft-managed: Multifactor authentication and reauthentication for risky sign-ins'
+                'Microsoft-managed: Require multifactor authentication for high risk users'
+                'Corporate: Block sign-in from high risk locations after review'
+                'Corporate: Require password change on confirmed user compromise'
+                'Corporate: Require compliant device for medium risk sign-ins'
+            )) { $t | Should -Match ([regex]::Escape($n)) }
+            $t | Should -Not -Match '\bmore risk-based CA polic' -Because 'five names sit under the eight-name cap -- nothing was withheld'
+            $t | Should -Match '\b5 risk-based Conditional Access policies\b'
         }
 
         It 'FACTS: the single-policy card names its one policy and keeps every P2 fact' {
             $t = (Get-S6Rec110Risk -Names 1).Text
-            $t | Should -Match ([regex]::Escape('Microsoft-managed: Multifactor authentication and reauthentication for risky sign-ins'))
+            $t | Should -Match ([regex]::Escape('Risk-based CA policy 1 of 1: "Microsoft-managed: Multifactor authentication and reauthentication for risky sign-ins".'))
             $t | Should -Match 'risk-based Conditional Access'
             $t | Should -Match 'no Entra ID P2 entitlement'
             $t | Should -Match 'Identity Protection requires Entra ID P2'
@@ -53758,14 +54295,25 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
             $rec.Text | Should -Not -Match 'no price on record' -Because 'a lowercase spelling of a FreeSkuSet member is still priced-free -- the OrdinalIgnoreCase semantics must survive the assignment'
         }
 
-        It 'The 110 policy-name sentence is TOKEN-bounded: verbose names shrink the shown set, never the budget' {
-            # Cubic finding 5: a cap of three NAMES alone cannot bound the sentence.
-            $rec = Get-S6Rec110Risk -Names 5
+        It 'The 110 policy-name sentences are per-policy and each stays inside the word budget' {
+            # Cubic finding 5 on PR S6 was that a cap of three NAMES alone cannot bound ONE
+            # packed sentence, so S6 made that sentence token-bounded. Task F (owner request
+            # 2026-08-28) removed the packing entirely: each policy is now its own sentence,
+            # so the bound is STRUCTURAL -- a sentence carries exactly one name plus a
+            # six-token prefix and can only blow the budget if a single policy NAME does,
+            # which is the deliberate never-truncate-an-identifier trade. The cubic property
+            # still holds and is asserted here per rendered sentence, at a name count that
+            # exceeds the cap so the overflow disclosure is exercised too.
+            $rec = Get-S6Rec110Risk -Names 9
             $rec | Should -Not -BeNullOrEmpty
-            $nameSentence = @((& $script:atxSentences $rec.Text) | Where-Object { $_ -cmatch '^Policies in scope:' })[0]
-            $nameSentence | Should -Not -BeNullOrEmpty
-            (& $script:atxWordCount $nameSentence) | Should -BeLessOrEqual 40 -Because 'the formatter must trade shown names for the overflow count when they are verbose'
-            $nameSentence | Should -Match 'and \d+ more\.' -Because 'withheld names are always counted, never silently dropped'
+            $nameSentences = @((& $script:atxSentences $rec.Text) | Where-Object { $_ -cmatch '^Risk-based CA policy \d+ of \d+:' })
+            $nameSentences.Count | Should -Be 8 -Because 'nine policies, an eight-name cap: eight get their own sentence'
+            foreach ($s in $nameSentences) {
+                (& $script:atxWordCount $s) | Should -BeLessOrEqual 40 -Because "one name plus its prefix must fit the budget: $s"
+                $s | Should -Match '"[^"]+"\.$' -Because 'the name renders whole, quoted, and the sentence ends on its period so the splitter breaks after it'
+            }
+            $overflow = @((& $script:atxSentences $rec.Text) | Where-Object { $_ -cmatch '^And \d+ more' })
+            $overflow.Count | Should -Be 1 -Because 'withheld names are always counted, never silently dropped'
         }
 
         It 'The 080 F1 body note is a plain bullet, not an accidental callout (the lowercase "(note:" trap)' {
@@ -53942,12 +54490,16 @@ Describe 'Assessment text -- the "Potential annual savings" label renders as a e
     }
 
     Context 'Zeroed arms never render a euro badge' {
-        It '260 BIZ_PREMIUM_WASTE: a netting that consumes the whole delta drops the money sentence' {
+        It '260 BIZ_PREMIUM_WASTE: a netting that consumes the whole delta emits no card at all' {
             # SPB 19.10 -> Business Standard 12.74 = 6.36/mo against Entra ID P1 6.41 + MDO P1
-            # 1.73 of add-back: the floor at 0 is REACHABLE on the shipped price list, which is
-            # why this arm carries the guard. 255's identical Max(0,...) shape cannot reach it
-            # (cheapest priced E3->E1 delta 13.91 vs 8.14 of add-back), so it deliberately has
-            # no guard rather than an unfalsifiable one.
+            # 1.73 of add-back: the floor at 0 is REACHABLE on the shipped price list. Until
+            # 2026-08-28 that arm rendered a Savings-0 Review card whose money SENTENCE had to be
+            # dropped so the euro badge could not appear beside a EUR 0 booking. The owner then
+            # ruled the card itself has nothing of added value to report, so the whole card is
+            # suppressed -- the strongest form of the same invariant: no card, no badge. The
+            # '260 control' It below is the discriminating twin. 255's identical Max(0,...) shape
+            # cannot reach the floor at all (cheapest priced E3->E1 delta 13.91 vs 8.14 of
+            # add-back), so it deliberately carries no such branch.
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPB')
             $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
@@ -53955,16 +54507,10 @@ Describe 'Assessment text -- the "Potential annual savings" label renders as a e
             $null = Set-CtxEffectiveFromRows -Ctx $ctx
             $tenant = New-TestTenantContext
             $tenant.ManagedDevicesLoaded = $true
-            $rec = @(Invoke-Scenarios -Scenarios @($script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }) `
+            $recs = @(Invoke-Scenarios -Scenarios @($script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }) `
                 -Context $ctx -TenantContext $tenant |
-                Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -notmatch 'Defender Suite' })[0]
-            $rec | Should -Not -BeNullOrEmpty
-            $rec.Savings | Should -Be 0 -Because 'non-vacuity: this fixture must reach the floored-at-zero arm'
-            $rec.Text | Should -Not -Match 'Potential annual savings:'
-            (& $script:pasChip (& $script:pasRendered $rec.Text)) | Should -BeNullOrEmpty `
-                -Because 'a EUR 0 booking must never render a euro badge'
-            $rec.Text | Should -Match 'That netting leaves no annual saving to book' -Because 'the reader still learns why the figure is gone'
-            $rec.Text | Should -Match 'netted out' -Because 'the zero sentence answers the netting note that points at the figure -- it must not dangle'
+                Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' })
+            $recs | Should -BeNullOrEmpty -Because 'a EUR 0 booking cannot render a euro badge if the card never renders'
         }
 
         It '256 EXO-unverified arm: the NOTE append is the badge preventer -- pinned (verify-round LOW)' {
@@ -57223,5 +57769,161 @@ Describe 'Cloud PC dormant-vs-low-usage tagging keys on the MACHINE (2026-08-28)
         $active.Savings | Should -Be $dormant.Savings -Because 'both are a zero-usage machine; the tag changed, not the finding'
         $active.Savings | Should -BeGreaterThan 0
         $active.Tier    | Should -Be $dormant.Tier
+    }
+}
+
+# ============================================================
+# Owner decision 2026-08-28 -- 260-BizPremiumSecurityWaste: the netted-to-zero
+# downgrade card is SUPPRESSED, not rendered at Savings 0.
+#
+# Bruno reviewed a live Business Premium Review card (Savings EUR 0, Confidence
+# Review) whose entire content was: holds Business Premium; if the security and
+# device management features are not planned Business Standard may suffice; the
+# seat depends on Conditional Access (Entra ID P1) and Defender for Office 365
+# (MDO P1); the 8.14/mo replacement cost has been netted out; "That netting leaves
+# no annual saving to book". His ruling: nothing of added value to report -- the
+# account is simply correctly licensed. Roughly 92 seats on the 20260828 reference
+# run carried exactly that card. BF-133 (PR #133, 081-BusinessToFrontline) is the
+# precedent: a NON-FINDING branch whose sole content is "the swap we did not
+# propose would not have worked" returns silently.
+#
+# The pair below IS the contract: dependency present -> no base card; dependency
+# absent -> the base card with real money. Without the control half a suppression
+# test passes just as happily against a scenario that stopped firing altogether.
+# ============================================================
+Describe 'Owner decision 2026-08-28 -- 260 suppresses the netted-to-zero downgrade card' {
+    BeforeAll {
+        $script:od260 = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }
+
+        function script:New-Od260Ctx {
+            param([string[]]$SkuList = @('SPB'), [switch]$InCaScope, [switch]$InMdoScope)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $SkuList
+            $ctx.LicenseFriendly = 'Microsoft 365 Business Premium'
+            $ctx.MatchedScopedCaPolicy = $false
+            $ctx.ManagedDeviceCount = 0
+            if ($InCaScope)  { $ctx.CaPolicies = 'CA: Require MFA (all users)' }
+            if ($InMdoScope) { $ctx.MdoCoverageNonBuiltIn = $true }
+            # BF-162 fixture contract: the netting's entitlement conjunct reads the
+            # disabled-aware EffectiveSkuSet, which New-BaseUserContext leaves EMPTY -- a
+            # hand-empty set makes every entitlement gate read false and green-washes both
+            # halves of the pair.
+            return (Set-CtxEffectiveFromRows -Ctx $ctx)
+        }
+
+        function script:New-Od260Tenant {
+            # 260 suppresses wholesale unless ManagedDevicesLoaded is true (260:21-22).
+            $t = New-TestTenantContext
+            $t.ManagedDevicesLoaded = $true
+            return $t
+        }
+
+        function script:Get-Od260Recs {
+            param($Ctx, $Tenant)
+            return @(Invoke-Scenarios -Scenarios @($script:od260) -Context $Ctx -TenantContext $Tenant)
+        }
+
+        $script:od260Full = [math]::Round(((Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM')) * 12, 2)
+    }
+
+    It 'NON-VACUITY: the scenario is loaded and the price facts the suppression rests on hold' {
+        $script:od260 | Should -Not -BeNullOrEmpty
+        $delta = (Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM')
+        $delta | Should -BeGreaterThan 0
+        (Get-SkuMonthlyPrice 'AAD_PREMIUM') | Should -BeGreaterThan $delta `
+            -Because 'the CA leg alone must over-consume the delta, or the live card this decision is about could never have existed'
+        $script:od260Full | Should -BeGreaterThan 0
+    }
+
+    It 'SUPPRESSED: the live card shape (SPB, tenant-wide CA + MDO coverage) reports nothing at all' {
+        $recs = Get-Od260Recs -Ctx (New-Od260Ctx -InCaScope -InMdoScope) -Tenant (New-Od260Tenant)
+        $recs | Should -BeNullOrEmpty
+    }
+
+    It 'SUPPRESSED: the CA dependency on its own is enough, since Entra ID P1 alone exceeds the delta' {
+        $recs = Get-Od260Recs -Ctx (New-Od260Ctx -InCaScope) -Tenant (New-Od260Tenant)
+        @($recs | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }) | Should -BeNullOrEmpty
+    }
+
+    It 'CONTROL: the same seat with no CA and no MDO dependency still books the full delta' {
+        # THE DISCRIMINATING HALF. Without it the two suppression Its above would pass just as
+        # well against a 260 that had stopped firing for every Business Premium seat.
+        $rec = @(Get-Od260Recs -Ctx (New-Od260Ctx) -Tenant (New-Od260Tenant) |
+            Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $script:od260Full
+        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Text | Should -Match 'Potential annual savings:'
+    }
+
+    It 'CONTROL: an MDO-only dependency does NOT suppress -- MDO P1 (1.73/mo) is smaller than the delta' {
+        # The suppression is not "any netting silences the card": a netted figure that SURVIVES
+        # still renders, dependency sentence and money intact.
+        $mdo = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
+        $mdo | Should -BeLessThan ((Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM'))
+        $rec = @(Get-Od260Recs -Ctx (New-Od260Ctx -InMdoScope) -Tenant (New-Od260Tenant) |
+            Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be ([math]::Round($script:od260Full - ($mdo * 12), 2))
+        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Text | Should -Match 'netted out'
+        $rec.Confidence | Should -Be 'Review'
+    }
+
+    It 'PARTIAL: only the BASE downgrade card is dropped -- a co-held Purview Suite still reports' {
+        $ctx = New-Od260Ctx -SkuList @('SPB', 'M365_PURVIEW_SUITE_BUSINESS') -InCaScope -InMdoScope
+        $tenant = New-Od260Tenant
+        $tenant.ComplianceData = @{
+            Loaded = $true; HasAnyPurviewConfig = $false; DlpPolicyCount = 0; DlpHasE5Coverage = $false
+        }
+        $recs = Get-Od260Recs -Ctx $ctx -Tenant $tenant
+        @($recs | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }) | Should -BeNullOrEmpty `
+            -Because 'the base downgrade is the only finding the netting consumed'
+        $purview = @($recs | Where-Object { $_.Tag -eq 'BIZ_PURVIEW_WASTE' })[0]
+        $purview | Should -Not -BeNullOrEmpty -Because 'the Purview add-on finding is independent of the downgrade delta'
+        $purview.Savings | Should -BeGreaterThan 0
+    }
+
+    It 'PARTIAL: a co-held Defender Suite rec also survives the base suppression' {
+        $ctx = New-Od260Ctx -SkuList @('SPB', 'M365_DEFENDER_SUITE_BUSINESS') -InCaScope -InMdoScope
+        $recs = Get-Od260Recs -Ctx $ctx -Tenant (New-Od260Tenant)
+        @($recs | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -notmatch 'Defender Suite' }) |
+            Should -BeNullOrEmpty
+        $defRec = @($recs | Where-Object { $_.Text -match 'User has both Business Premium and Defender Suite' })[0]
+        $defRec | Should -Not -BeNullOrEmpty
+        $defRec.Savings | Should -Be 0
+        # CodeRabbit (PR #213): pin the tier too -- a Tier-1 record with Savings 0 is the
+        # OutputWriter full-cost override trap (D5), so zero-savings alone cannot prove the
+        # card is safe. 260:405 sets Tier 2 explicitly.
+        $defRec.Tier | Should -Be 2
+    }
+
+    It 'UNMEASURED DATA IS NOT SUPPRESSED: an unchecked MDO run whose figure survives still renders the precaution' {
+        # The 080 / BF-135 principle the spec asks about: an unmeasured-data hedge is
+        # information, a measured "does not pay" is not. The PRECAUTIONARY MDO netting can
+        # never drive the figure to zero on the shipped price list (1.73/mo against a delta of
+        # at least 5.45/mo), and the only leg that can -- CA -- is measured by construction, so
+        # no unmeasured hedge is ever lost to this suppression.
+        $t = New-Od260Tenant
+        $t.MdoCoverageChecked = $false
+        $rec = @(Get-Od260Recs -Ctx (New-Od260Ctx) -Tenant $t |
+            Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Text | Should -Match 'as a precaution'
+        $rec.Confidence | Should -Be 'Review'
+    }
+
+    It 'SOURCE PIN: the suppressed wording is gone from the scenario and the booked label remains' {
+        $lines = @(Get-Content "$script:scenarioDir\260-BizPremiumSecurityWaste.ps1")
+        $lines.Count | Should -BeGreaterThan 100 -Because 'the guard must actually have read the file'
+        @($lines | Where-Object { $_ -match 'That netting leaves no annual saving' }).Count |
+            Should -Be 0 -Because 'the suppressed card must not survive as dead prose'
+        @($lines | Where-Object { $_ -match 'Potential annual savings:' -and $_ -notmatch '^\s*#' }).Count |
+            Should -BeGreaterThan 0 -Because 'non-vacuity: the booked money label is still the card''s money sentence'
+        @($lines | Where-Object { $_ -match '^\s*if \(\$netAnnualSave -gt 0\) \{' }).Count |
+            Should -Be 1 -Because 'the netted figure itself is the suppression predicate'
     }
 }

@@ -32,10 +32,13 @@ function Build-UserRow {
     .PARAMETER SkuInventoryData
         Hashtable from Get-TenantSkuInventory (for Cloud PC lookups, trial flags, etc.).
     .PARAMETER ReportPeriod
-        Graph usage report period the orchestrator was run with (D7/D30/D90/D180). Drives the
-        'Cloud PC Total Hours (Nd)' column header so it reflects the actual window instead of
-        an always-90d label. Optional -- defaults to 'D90' (preserves prior hardcoded behavior
-        for callers, including existing tests, that don't pass it).
+        Graph usage report period the orchestrator was run with (D7/D30/D90/D180). Currently
+        UNUSED inside this function and retained only for call-site compatibility (the
+        orchestrator passes it). It used to drive a 'Cloud PC Total Hours (Nd)' column header,
+        which BF-172 removed: the aggregated Cloud PC connection report is requested with
+        select/top/skip only -- no timespan filter -- so its hours follow neither -ReportPeriod
+        nor any window this tool chooses, and a period-derived label asserted otherwise.
+        Optional -- defaults to 'D90'.
     .OUTPUTS
         PSCustomObject with all 99 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope', column 98 is 'Savings Breakdown', column 99 is 'Mailbox Location').
     #>
@@ -209,11 +212,6 @@ function Build-UserRow {
         }
     }
 
-    # -- Report period label for the Cloud PC hours column header (e.g. 'D90' -> '90d') --
-    # Falls back to '90d' for an unrecognized/malformed value rather than emitting a blank
-    # or literal 'D90' header.
-    $cpcPeriodLabel = if ($ReportPeriod -match '^[Dd](\d+)$') { "$($Matches[1])d" } else { "90d" }
-
     # -- Disabled plans string --
     $disabledPlansStr = ""
     if ($SkuInventoryData.UserDisabledPlansMap -and $SkuInventoryData.UserDisabledPlansMap.ContainsKey($upn)) {
@@ -316,7 +314,9 @@ function Build-UserRow {
         'Copilot Active Apps'              = $copilotActiveApps
         'Copilot Last Activity'            = $copilotLastActivity
         'Cloud PC Type'                    = $cpcType
-        "Cloud PC Total Hours ($cpcPeriodLabel)" = if ($null -ne $ctx.CpcUsageHours) { [math]::Round($ctx.CpcUsageHours, 1) } else { "" }
+        # BF-172: static header, deliberately window-less. The aggregated Cloud PC connection
+        # report carries no timespan filter, so no '(Nd)' suffix here could be true.
+        'Cloud PC Total Hours'             = if ($null -ne $ctx.CpcUsageHours) { [math]::Round($ctx.CpcUsageHours, 1) } else { "" }
         'Cloud PC Days Since Sign-In'      = if ($null -ne $ctx.CpcDaysSinceSignIn) { $ctx.CpcDaysSinceSignIn } else { "" }
         'Cloud PC Last Active'             = if ($SkuInventoryData.LkpCloudPcLastActive -and $SkuInventoryData.LkpCloudPcLastActive.ContainsKey($upn)) { $SkuInventoryData.LkpCloudPcLastActive[$upn] } else { "" }
         'Cloud PC Device Name'             = if ($SkuInventoryData.LkpCloudPcDeviceName -and $SkuInventoryData.LkpCloudPcDeviceName.ContainsKey($upn)) { $SkuInventoryData.LkpCloudPcDeviceName[$upn] } else { "" }

@@ -158,9 +158,11 @@ if ($skuInvCsv) {
 # Assessment Guide modal consumers share a single derivation (guide-content-refresh
 # Task 4: moved up from just before $jsTopUsers so $disclaimer4 can reuse $usagePeriodDays
 # instead of a third parallel derivation -- KEEP IN SYNC, do not re-derive elsewhere).
-# KEEP-IN-SYNC with OutputWriter.psm1's $cpcPeriodLabel, the established idiom for this
-# exact problem class in this repo, so "Ever used (Nd)" etc. never claims 90d on a
-# non-default run. Falls back to 90d for an unrecognized token, matching that idiom.
+# Uses the repo's period-label idiom (a single day-count -match on the D-token, else
+# fall back to 90) so "Ever used (Nd)" etc. never claims 90d on a non-default run.
+# These labels cover the
+# -ReportPeriod-scoped usage reports ONLY -- Cloud PC hours are deliberately window-less
+# since BF-172 (the Cloud PC report follows no window this tool chooses).
 $reportPeriodDays = if ($ReportPeriod -match '^[Dd](\d+)$') { $Matches[1] } else { "90" }
 $copilotPeriodLabel = "${reportPeriodDays}d"
 # Full prose fragment ("within the reporting window (N days)") for the Workload Usage
@@ -1449,6 +1451,13 @@ $_fontBlock
   --overlay-med:rgba(255,255,255,.08);--overlay-strong:rgba(255,255,255,.25);
   --shadow-sm:rgba(0,0,0,.2);--shadow-md:rgba(0,0,0,.35);
   --teal-faint:rgba(61,218,215,.28);--logo-filter:brightness(0) invert(1);
+  /* Sortable table headers are position:sticky over an OPAQUE resting fill, so their
+     hover fill has to be opaque too -- a translucent --overlay-* token here would let
+     rows scroll through the header while the pointer rests on it. That rules out the
+     shared overlay tokens, so the hover carries its own value in each theme. Dark keeps
+     the indigo this rule has always painted; light gets a tint of the same hue that
+     --text-secondary clears WCAG AA against (5.4:1). */
+  --th-hover:#362878;
 }
 /* Light theme: viewer toggles data-theme on <html>; overrides the dark tokens above */
 :root[data-theme="light"]{
@@ -1461,6 +1470,7 @@ $_fontBlock
   --overlay-med:rgba(20,22,45,.10);--overlay-strong:rgba(20,22,45,.30);
   --shadow-sm:rgba(30,35,80,.08);--shadow-md:rgba(30,35,80,.14);
   --teal-faint:rgba(14,156,153,.28);--logo-filter:none;
+  --th-hover:#e4e0f4;
 }
 /* color-scheme must FOLLOW the chosen theme, not the OS. It governs everything the
    BROWSER paints rather than this stylesheet: the text-selection highlight, scrollbars,
@@ -1565,7 +1575,7 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 .tbl-wrap{overflow-x:auto;overflow-y:auto;max-height:calc(100vh - 220px)}
 table{width:100%;border-collapse:collapse;font-size:13px}
 th{background:var(--navy-surface);color:var(--text-secondary);font-weight:600;padding:10px 12px;text-align:left;border-bottom:1px solid var(--navy-border);white-space:nowrap;cursor:pointer;user-select:none;position:sticky;top:0;z-index:2}
-th:hover{background:var(--purple-dim)}
+th:hover{background:var(--th-hover)}
 th .sort-icon{font-size:10px;margin-left:4px;opacity:.4}
 th.sorted .sort-icon{opacity:1}
 td{padding:9px 12px;border-bottom:1px solid var(--overlay-row);vertical-align:middle;color:var(--text-primary)}

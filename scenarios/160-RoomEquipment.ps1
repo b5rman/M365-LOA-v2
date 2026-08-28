@@ -8,10 +8,134 @@
         if (-not $ctx.IsRoomOrEquipment) { return $null }
         if ($priorResults.ContainsKey('NON_HUMAN_PREMIUM')) { return $null }
 
+        # ------------------------------------------------------------------------
+        # Owner request 2026-08-28 -- STATE the Teams-Rooms-device question instead of
+        # asking it. Both licensing branches below used to close with the static ask
+        # "a Teams Rooms Basic/Pro license is needed only when a Teams Rooms device
+        # signs in with this account", which delegated to the reader a fact the audit
+        # already collects per account. This is the PR #119 DEPENDENCY-FINDING shape
+        # (Get-MdoDependencyFinding / Get-IntuneDependencyFinding): determined-positive,
+        # determined-negative, or unmeasured-so-keep-the-ask-and-name-the-cause.
+        #
+        # Four states. The if/elseif chain below evaluates them 1 -> 4 -> 3 -> 2,
+        # because 4 is a data-availability gate that must precede the two states which
+        # READ that data, and 2 is the catch-all. In production 3 and 4 are mutually
+        # exclusive anyway (SkuInventory.psm1 derives SignInDataLoaded from the very
+        # lookup UserContext.psm1:443-461 populates LastSignIn from, so an unloaded
+        # report leaves both channels blank) -- 4 is checked first as the FAIL-CLOSED
+        # order, so an unexpected record can never be read as measured evidence.
+        #   1. Sign-in blocked        -- configuration answers it; no device CAN sign in.
+        #      (Rooms are commonly sign-in-disabled by design, which is why 010:21
+        #      early-returns on IsRoomOrEquipment and hands the account here.) Checked
+        #      first because IsAccountEnabled comes from the directory object, not the
+        #      sign-in report, so it survives state 4's cause.
+        #   4. Data not loaded        -- unmeasured; keep the ask and NAME the cause.
+        #   3. Data loaded, record exists -- something signs in; the licensing question is
+        #      genuinely OPEN, and Intune corroborates only under its own gate.
+        #   2. Data loaded, no record -- consistent with booking-only. Confidence in the
+        #      NEGATIVE extends 030-NeverSignedIn's April-2020 reasoning to BOTH channels,
+        #      which needs the LATER of the two coverage dates. Microsoft Graph's
+        #      signInActivity resource type states them separately: Entra maintains
+        #      interactive sign-ins "going back to April 2020" and non-interactive ones
+        #      "going back to May 2020" (learn.microsoft.com/graph/api/resources/
+        #      signinactivity, verified 2026-08-28). This card's negative rests on BOTH
+        #      fields being blank, so the completeness claim may only be made for an
+        #      account created on/after 1 MAY 2020 with a known creation date (2a) --
+        #      030 itself reads only the interactive channel, which is why its own
+        #      boundary is the earlier date and this one may not be. Anything older, or
+        #      with no creation date, states the absence without the claim (2b).
+        #
+        # $roomSignInOpen means "this determination did NOT close the question" -- true for
+        # 2b, 3 and 4, false for 1 and 2a. It demotes an otherwise-High branch to Review,
+        # which is the repo's confidence-is-EVIDENCE-STRENGTH rule: state 3 answers "a
+        # license may be required", state 4 has no answer at all, and state 2b is the
+        # bucket 030-NeverSignedIn itself demotes ($_signInConfidence = 'Review' at
+        # 030:775) because a pre-April-2020 sign-in would never have been recorded. 2b's
+        # own closing sentence asks the reader to review, so High there would contradict
+        # the card's own last line. States 1 and 2a are closed determinations and keep
+        # High. Savings is 0 on every branch this touches, so nothing here moves money.
+        # ------------------------------------------------------------------------
+        $roomHasInteractive    = -not [string]::IsNullOrWhiteSpace([string]$ctx.LastSignIn)
+        $roomHasNonInteractive = -not [string]::IsNullOrWhiteSpace([string]$ctx.LastNonInteractiveSignIn)
+        # `-ne ''` is DEAD for a measured zero on these [object] int-or-empty fields
+        # (`0 -ne ''` is $false -- CLAUDE.md, the 215:50 idiom), and a room device that
+        # connected today reports 0 days. Read them as strings.
+        $roomIntDays = if (-not [string]::IsNullOrWhiteSpace([string]$ctx.DaysSinceSignIn)) { [int]$ctx.DaysSinceSignIn } else { $null }
+        $roomNiDays  = if (-not [string]::IsNullOrWhiteSpace([string]$ctx.DaysSinceNonInteractive)) { [int]$ctx.DaysSinceNonInteractive } else { $null }
+
+        $roomSignInOpen = $false
+        if (-not $ctx.IsAccountEnabled) {
+            # State 1 -- the strongest evidence available: nothing can authenticate.
+            $roomSignInNote = " Sign-in is blocked on this account, so no Teams Rooms device can sign in with it. No Teams Rooms license is needed while sign-in stays blocked."
+        }
+        elseif (-not $ctx.SignInDataLoaded) {
+            # State 4 -- unmeasured. Keep the ask, name the cause (RC2 discipline).
+            $roomSignInOpen = $true
+            $roomSignInNote = " Sign-in activity was not collected on this run, so whether a device signs in with this account could not be determined. Review whether a Teams Rooms device uses this account before changing its licensing."
+        }
+        elseif ($roomHasInteractive -or $roomHasNonInteractive) {
+            # State 3 -- a record exists. Name the evidence, then state the consequence.
+            # Interactive is preferred; the non-interactive channel is named only when the
+            # interactive one is blank, so the sentence never claims the wrong channel.
+            $roomSignInOpen = $true
+            if ($roomHasInteractive) {
+                $roomWhen = $ctx.LastSignIn
+                $roomChan = 'interactive'
+                $roomAge  = $roomIntDays
+            } else {
+                $roomWhen = $ctx.LastNonInteractiveSignIn
+                $roomChan = 'non-interactive'
+                $roomAge  = $roomNiDays
+            }
+            # The day count is dropped rather than guessed when the field is unmeasured.
+            $roomAgeClause = if ($null -ne $roomAge) { ", $(Get-LoaCountPhrase -Count $roomAge -Singular 'day') ago" } else { "" }
+            $roomSignInNote = " A sign-in is on record for this account: the last $roomChan sign-in was $roomWhen$roomAgeClause."
+            # Intune corroboration, gated exactly as Get-IntuneDependencyFinding is: a
+            # FAILED device fetch reports 0 devices for EVERY account, so a 0 may never be
+            # rendered as evidence, and the sentence is withheld entirely when the
+            # inventory did not load. Absent key reads NOT loaded (the 028/225/226/227/260
+            # scenario convention -- the fail-closed direction for a corroboration claim).
+            $roomDevicesLoaded = ($null -ne $tenant) -and $tenant.ContainsKey('ManagedDevicesLoaded') -and $tenant.ManagedDevicesLoaded
+            if ($roomDevicesLoaded -and $ctx.ManagedDeviceCount -gt 0) {
+                $roomSignInNote += " Intune shows $(Get-LoaCountPhrase -Count $ctx.ManagedDeviceCount -Singular 'enrolled device') registered to this account."
+            }
+            $roomSignInNote += " If a Teams Rooms device uses this account, a Teams Rooms Basic license (no cost, limited to 25 per tenant) or Teams Rooms Pro is required. Review which device or service uses this account."
+        }
+        else {
+            # State 2 -- data loaded, neither channel has a record.
+            # 1 MAY 2020, not 030's 1 Apr: this branch's negative rests on the
+            # NON-interactive field being blank as well, and Entra's coverage of that
+            # channel starts a month later (see the block comment above). Using the
+            # earlier date would extend an interactive-only guarantee to a channel it
+            # was never made about. Everything else states the absence plainly.
+            $roomCreatedComplete = $false
+            if (-not [string]::IsNullOrWhiteSpace([string]$ctx.AccountCreatedDate)) {
+                $roomCreatedDt = [datetime]::MinValue
+                if ([datetime]::TryParseExact([string]$ctx.AccountCreatedDate, 'yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$roomCreatedDt)) {
+                    $roomCreatedComplete = ($roomCreatedDt -ge [datetime]::new(2020, 5, 1))
+                }
+            }
+            if ($roomCreatedComplete) {
+                $roomSignInNote = " No interactive or non-interactive sign-in is recorded for this account. Entra sign-in records cover its entire lifetime (created $($ctx.AccountCreatedDate)), so no Teams Rooms device has ever signed in with it. No Teams Rooms license is needed today."
+            } else {
+                # State 2b -- the absence is real but not provably complete. The same
+                # class of bucket 030:775 demotes, and the sentence below ends in an ask,
+                # so the question is not closed: $roomSignInOpen stays consistent with
+                # what the card actually says. The sentence names BOTH coverage dates
+                # because either channel's gap is enough to make the absence ambiguous.
+                $roomSignInOpen = $true
+                $roomSignInNote = " No interactive or non-interactive sign-in is recorded for this account, which is consistent with a booking-only resource. Entra has only recorded interactive sign-ins since April 2020 and non-interactive sign-ins since May 2020, so an earlier device sign-in would not appear here. Review whether a Teams Rooms device uses this account before changing its licensing."
+            }
+        }
+
         if (-not $ctx.IsLicensed) {
             $rec = [Recommendation]::new()
-            $rec.Text = "$($ctx.MailboxType) -- no user license assigned. Booking-only resource mailboxes require no license; a Teams Rooms Basic/Pro license is needed only when a Teams Rooms device signs in with this account."
-            $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
+            $rec.Text = "$($ctx.MailboxType) -- no user license assigned. Booking-only resource mailboxes require no license.$roomSignInNote"
+            # High stays only where the determination CLOSES the question (states 1
+            # and 2a). States 2b, 3 and 4 leave it open, ambiguous or unmeasured, which
+            # is Review by the confidence-is-evidence-strength rule. Savings is 0 either
+            # way, so this moves no money on any path.
+            $rec.Savings = 0; $rec.Confidence = $(if ($roomSignInOpen) { 'Review' } else { 'High' }); $rec.Tier = 2
             return $rec
         }
 
@@ -113,7 +237,18 @@
             # single oversized bullet. Each route is now its own sentence (PR C2's 140/095
             # shape); both options stay visible per the both-options rule above.
             # Text-only -- Savings/Tier/Confidence unchanged.
-            $rec.Text = "$($ctx.MailboxType) -- resource account holds $heldFriendly. Booking-only resource mailboxes require no license at all; a Teams Rooms Basic/Pro license is needed only when a Teams Rooms device signs in with this account. Option 1: remove the license entirely if this is a booking-only resource with no device. Option 2: replace it with Teams Rooms Basic/Pro if a Teams Rooms device is in use."
+            # Owner request 2026-08-28: the static Rooms-device ask that used to sit here
+            # is replaced by $roomSignInNote (the four-state determination built above).
+            # Both Options stay verbatim per the both-options rule -- each is explicitly
+            # CONDITIONAL ("if this is a booking-only resource with no device" / "if a
+            # Teams Rooms device is in use"), and the determination now settles which
+            # antecedent holds instead of leaving the reader to. Considered and rejected:
+            # suppressing Option 2 in the closed states (1 / 2a). It would drop the
+            # licensing-compliance half of a both-options card on the exact population
+            # most likely to acquire a Teams Rooms device later, to remove a conditional
+            # that is not false -- only answered.
+            # Confidence on this branch is already Review, so it is left untouched.
+            $rec.Text = "$($ctx.MailboxType) -- resource account holds $heldFriendly. Booking-only resource mailboxes require no license at all.$roomSignInNote Option 1: remove the license entirely if this is a booking-only resource with no device. Option 2: replace it with Teams Rooms Basic/Pro if a Teams Rooms device is in use."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             return $rec
         }

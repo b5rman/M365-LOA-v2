@@ -449,7 +449,7 @@ $TenantContext = @{
     B2bGuestsCovered = $SkuInventoryData.B2bGuestsCovered
     # Cloud PC data availability
     CloudPcUsageLoaded = $SkuInventoryData.CloudPcUsageLoaded
-    LkpCloudPcUsageHours = $SkuInventoryData.LkpCloudPcUsageHours
+    LkpCloudPcUsageHours = $SkuInventoryData.LkpCloudPcUsageHours
     LkpCloudPcCreatedDate = $SkuInventoryData.LkpCloudPcCreatedDate
     LkpCloudPcDaysSinceSignIn = $SkuInventoryData.LkpCloudPcDaysSinceSignIn
     # Intune device data
@@ -647,10 +647,37 @@ foreach ($upn in $allUPNs) {
         $ctx.MatchedScopedRiskPolicy = $_scopedRisk.ContainsKey($upn)
 
         # -- MDO policy coverage (pre-computed; shared mailbox domain validation stays inline) --
+        # BF-171 (run analysis 2026-08-28): $preMdo's domain-based fallback (see the block
+        # above at ~:581-586) credits `DomainScope:<domain>` coverage by UPN-domain match
+        # alone, with no check that the account has a mailbox at all. Assigning that to an
+        # account whose MailboxLocation is 'None' produced a self-contradicting card --
+        # "This account has no Exchange Online mailbox ... " beside "1 MDO policy ... MDO
+        # P1 is required" -- because MDO's mail-delivery protections have nothing to act on
+        # for a mailbox that does not exist (028's issue-#44 reasoning, verbatim). ctx is
+        # fully built above (Build-UserContext already ran), so ctx.MailboxLocation is
+        # available here. Withholding the assignment leaves ctx at its class defaults
+        # (empty Coverage, NonBuiltIn $false) so 110-ComplianceGaps' MDO legs never fire
+        # for that user, the 030/040/050 policy-dependency notes render no MDO count, and
+        # CSV column 24 is empty -- the intended behavioral change.
+        #
+        # Three deliberate choices, each fail-safe toward keeping today's behavior/coverage:
+        #   - 'OnPremises' is deliberately NOT gated: in hybrid routing, mail to an
+        #     on-premises mailbox (or a MailUser forward) can still transit EOP/MDO, so the
+        #     coverage question stays live there.
+        #   - 'Unknown' (recipient sweep not loaded / -SkipEXO) keeps coverage -- fail
+        #     closed toward today's behavior (RC2 discipline: a failed sweep must never
+        #     delete a finding).
+        #   - A MIXED source set (per-mailbox or tenant-wide entries alongside DomainScope)
+        #     keeps coverage even at 'None' -- per-mailbox sources structurally imply a
+        #     mailbox, so if the signals disagree the safe reading keeps the card.
         if ($preMdo.ContainsKey($upn)) {
-            $ctx.MdoPolicyCoverage = $preMdo[$upn].Coverage
-            $ctx.MdoCoverageNonBuiltIn = $preMdo[$upn].NonBuiltIn
-            $ctx.MdoPolicySummary = $preMdo[$upn].Summary
+            $_mdoDomainScopeOnly = Test-MdoCoverageDomainScopeOnly -Coverage $preMdo[$upn].Coverage
+            $_mdoNoMailboxDomainFallback = ($_mdoDomainScopeOnly -and ($ctx.MailboxLocation -eq 'None'))
+            if (-not $_mdoNoMailboxDomainFallback) {
+                $ctx.MdoPolicyCoverage = $preMdo[$upn].Coverage
+                $ctx.MdoCoverageNonBuiltIn = $preMdo[$upn].NonBuiltIn
+                $ctx.MdoPolicySummary = $preMdo[$upn].Summary
+            }
         }
 
         # -- ComplianceDLP marker (RC2 / contract 4c): a failed/skipped S&C DLP collection leaves the

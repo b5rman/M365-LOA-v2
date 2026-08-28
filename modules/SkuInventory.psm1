@@ -53,6 +53,27 @@ function Add-SubscriptionToLifecycleMap {
     }
 }
 
+# Internal helper -- BF-170. Returns a [datetime] for a Cloud PC report timestamp, or $null
+# when the value is absent or unparseable. Not exported; reached from tests via InModuleScope.
+#
+# The Cloud PC aggregated report is parsed with `ConvertFrom-Json -AsHashtable` (PR #208), and
+# PowerShell 7's JSON reader MATERIALIZES ISO 8601 date strings as [datetime] objects. Calling
+# .ToString() on one of those re-renders it in the MACHINE culture (en-BE: dd/MM/yyyy), and an
+# InvariantCulture TryParse then reads that back as MM/dd: day <= 12 SWAPS day and month (which
+# can land in the FUTURE and clamp a machine age to 0 -- the observed EUR 452.40 casualty on run
+# 20260828_174043) and day > 12 fails the parse outright, leaving no lookup entry at all.
+#
+# So the "InvariantCulture + RoundtripKind" idiom is culture-safe ONLY for STRING input. A value
+# that is ALREADY a [datetime] must be used as-is and never round-tripped through .ToString().
+function ConvertTo-LoaCpcDateTime {
+    param($Value)
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [datetime]) { return $Value }
+    $dt = [datetime]::MinValue
+    if ([datetime]::TryParse($Value.ToString(), [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$dt)) { return $dt }
+    return $null
+}
+
 function Get-TenantSkuInventory {
     <#
     .SYNOPSIS
@@ -379,11 +400,14 @@ function Get-TenantSkuInventory {
             try { $dsls = [int]$cpc.DaysSinceLastSignIn } catch { }
         }
         if ($null -eq $dsls -and $cpc.LastActiveTime) {
-            # InvariantCulture/RoundtripKind + UtcNow (matches UserContext sign-in parsing):
-            # a culture-sensitive Parse against local Get-Date misreads non-ISO sessions and
-            # inflates the day count by the machine UTC offset.
-            $_lastActiveDt = [datetime]::MinValue
-            if ([datetime]::TryParse($cpc.LastActiveTime.ToString(), [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$_lastActiveDt)) {
+            # BF-170: the value may already BE a [datetime] (ConvertFrom-Json materializes ISO
+            # 8601), and .ToString() on one renders in the MACHINE culture, which an invariant
+            # parse then reads as MM/dd. ConvertTo-LoaCpcDateTime uses a [datetime] as-is and
+            # keeps the InvariantCulture/RoundtripKind parse for strings + UtcNow (matches
+            # UserContext sign-in parsing): a culture-sensitive Parse against local Get-Date
+            # misreads non-ISO sessions and inflates the day count by the machine UTC offset.
+            $_lastActiveDt = ConvertTo-LoaCpcDateTime $cpc.LastActiveTime
+            if ($null -ne $_lastActiveDt) {
                 $dsls = [int][math]::Floor(([datetime]::UtcNow - $_lastActiveDt).TotalDays)
             }
         }
@@ -403,12 +427,20 @@ function Get-TenantSkuInventory {
             if ($lkpCloudPcStatus.ContainsKey($cpcUpnKey)) { $lkpCloudPcStatus[$cpcUpnKey] += "; $cpcSt" }
             else { $lkpCloudPcStatus[$cpcUpnKey] = $cpcSt }
         }
-        # Culture-safe: InvariantCulture + RoundtripKind against UtcNow, the same idiom the
-        # LastActiveTime derivation below uses. A locale-sensitive parse here would misread the
-        # ISO-8601 Graph returns on a dd/MM machine -- the exact defect fixed in PR #208.
+        # BF-170: the value is usually already a [datetime] (ConvertFrom-Json materializes ISO
+        # 8601), and the old comment here claimed "Culture-safe: InvariantCulture + RoundtripKind"
+        # -- true for STRING input only. .ToString() on a [datetime] renders in the MACHINE
+        # culture (en-BE: dd/MM/yyyy) and the invariant re-parse then swapped day/month (day <= 12,
+        # which can land in the FUTURE and clamp the age to 0) or failed outright (day > 12), so on
+        # any non-invariant machine NO row ever got a correct age. ConvertTo-LoaCpcDateTime uses a
+        # [datetime] as-is and keeps the InvariantCulture/RoundtripKind parse for strings.
+        # Direction: with a real age the 150-CloudPcUtilization machine-age floor can both give
+        # money back (a genuinely old machine is no longer hedged by a false 0-day age) and
+        # legitimately hedge (a genuinely new machine now measured correctly). Both are correct --
+        # the floor finally runs on real input.
         if ($cpc.CreatedDate) {
-            $_cd = [datetime]::MinValue
-            if ([datetime]::TryParse($cpc.CreatedDate.ToString(), [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$_cd)) {
+            $_cd = ConvertTo-LoaCpcDateTime $cpc.CreatedDate
+            if ($null -ne $_cd) {
                 $_age = [int][math]::Floor(([datetime]::UtcNow - $_cd).TotalDays)
                 if ($_age -lt 0) { $_age = 0 }
                 if (-not $lkpCloudPcCreatedDate.ContainsKey($cpcUpnKey) -or $_age -lt $lkpCloudPcCreatedDate[$cpcUpnKey]) {
@@ -425,15 +457,23 @@ function Get-TenantSkuInventory {
         # Compare as parsed datetimes -- a lexicographic string compare breaks when the
         # API mixes timestamp precisions/offsets; fall back to string compare only when
         # either side fails to parse.
+        # BF-170: parse the new candidate ONCE through the helper, because the value is usually
+        # already a [datetime] and .ToString() on one renders in the machine culture. When it
+        # parses, the STORED value is normalized to a culture-neutral sortable form -- which also
+        # makes the string-compare fallback below a CORRECT lexicographic ordering instead of a
+        # dd/MM one. That stored value's only consumer is OutputWriter.psm1:321, the display-only
+        # CSV cell "Cloud PC Last Active" (verified: no scenario reads it), so the format change
+        # is safe. The raw .ToString() below is reached ONLY when the helper returned $null, i.e.
+        # the value was NOT a [datetime], so it can never culture-render a date.
         if ($cpc.LastActiveTime) {
-            $lat = $cpc.LastActiveTime.ToString().Trim()
+            $_latDt = ConvertTo-LoaCpcDateTime $cpc.LastActiveTime
+            $lat = if ($null -ne $_latDt) { $_latDt.ToString('yyyy-MM-dd HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture) }
+                   else { $cpc.LastActiveTime.ToString().Trim() }
             if ($lat) {
                 $_replaceLat = -not $lkpCloudPcLastActive.ContainsKey($cpcUpnKey)
                 if (-not $_replaceLat) {
-                    $_newLat = [datetime]::MinValue; $_curLat = [datetime]::MinValue
-                    $_newOk = [datetime]::TryParse($lat, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$_newLat)
-                    $_curOk = [datetime]::TryParse($lkpCloudPcLastActive[$cpcUpnKey], [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$_curLat)
-                    $_replaceLat = if ($_newOk -and $_curOk) { $_newLat -gt $_curLat } else { $lat -gt $lkpCloudPcLastActive[$cpcUpnKey] }
+                    $_curLat = ConvertTo-LoaCpcDateTime $lkpCloudPcLastActive[$cpcUpnKey]
+                    $_replaceLat = if ($null -ne $_latDt -and $null -ne $_curLat) { $_latDt -gt $_curLat } else { $lat -gt $lkpCloudPcLastActive[$cpcUpnKey] }
                 }
                 if ($_replaceLat) { $lkpCloudPcLastActive[$cpcUpnKey] = $lat }
             }

@@ -66,7 +66,7 @@ by UPN and generates per-user assessments.
 | Copilot Usage Detail | Graph Beta | Per-user Copilot activity across M365 apps |
 | PSTN Call Records | Graph v1.0 (`getPstnCalls`) | Per-user domestic vs. international PSTN call volume for calling-plan right-sizing |
 | Cloud PC Provisioning | Graph v1.0 | Provisioned Windows 365 Cloud PCs per user |
-| Cloud PC Usage Reports | Graph Beta | Remote connection hours over 90 days (aggregated) |
+| Cloud PC Usage Reports | Graph Beta | Remote connection hours over the report's own recent window (aggregated; not scoped by -ReportPeriod) |
 | Assigned Licenses | Graph v1.0 | SKU IDs and disabled plans per user |
 | Subscribed SKUs | Graph v1.0 | Tenant license inventory |
 
@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,553 tests
+tests/                                   # 29 Pester test files, 5,651 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,47 +443,18 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.169** -- latest change below; the full history (174 entries) is in
+Current: **v0.9.174** -- latest change below; the full history (179 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.169 -- A Cloud PC nobody has connected to is called dormant, not "low usage"
+### v0.9.174 -- A hovered table header follows the light theme
 
-- The Cloud PC findings decided whether a machine counted as dormant by looking at the PERSON, not
-  the machine: if the account had signed into Microsoft 365 recently, the machine could never be
-  reported as dormant no matter what its own usage showed. On the first audit ever to collect real
-  Cloud PC hours, every one of the seven machines with zero recorded hours was filed under "low
-  usage" -- the label meant for machines used a little -- and the executive summary's "Dormant
-  Cloud PC (0 hours)" line reported zero, on the same page as seven machines that had recorded
-  exactly zero. Two of them had never been switched on since being created, which the report said
-  in the card text while still calling them low usage.
-- Dormancy is now decided by the machine's own recorded hours. A Cloud PC with no connection time
-  is reported as dormant, and one that has never been connected to is reported as never used,
-  whatever its owner is doing elsewhere. The person's own inactivity still matters -- it is stated
-  in the card and it raises the confidence, because two independent signals are stronger than one
-  -- it just no longer decides what the finding is called.
-- Nothing about the money changes: the same machines are flagged for the same amounts. What changes
-  is which finding they appear under, and therefore which remediation action they are routed to --
-  a machine never switched on now goes to the low-risk "reclaim never-used Cloud PCs" step instead
-  of a review that asks whether its size suits a usage pattern it does not have.
-- Machines genuinely used a little are unaffected and keep the low-usage finding, which now means
-  what it says.
-- Review of the change surfaced a gap it would otherwise have made worse: nothing checked how
-  recently a Cloud PC was BUILT. A machine created last week for a long-standing employee has no
-  usage for a reason that is not waste, and because the corrected finding routes never-used
-  machines to a lower-risk, no-prerequisite reclaim step, acting on such a false positive had just
-  become easier. The provisioning date was already being collected and read by nothing; it is now
-  the floor. A Cloud PC under 30 days old still appears with its cost, but books no saving and
-  says why.
-- The same correction was applied to the case where the usage report returns no row at all for a
-  machine. There its usage is genuinely unknown, so the owner's activity remains the only signal
-  and still decides -- except where the report has separately confirmed the machine was never
-  connected to, which it can do even with no usage row. That card used to say "never been signed
-  into since provisioning" while being filed as low usage.
-- **Test coverage**: 5,542 -> 5,553 Pester tests. The re-tagging and the provisioning floor are
-  mutation-verified, and eleven existing tests that pinned the old behaviour were re-examined one
-  by one and rewritten to assert what they were each actually protecting -- one of them had been
-  pinning the self-contradiction as correct.
+- In the dashboard's white theme, hovering a sortable table header (for example the Category
+  column in a finding's drill-down) painted the dark theme's deep purple fill under
+  light-theme text -- a 1.7-to-1 contrast patch on an otherwise white table. The hover color
+  now follows the chosen theme through its own design token: a soft lavender in the light
+  theme (5.4-to-1 against the header text), and the exact same fill as before in the dark
+  theme, verified by hovering the reported element in a real browser in both themes.
+- **Test coverage**: gated on 5,651 passing Pester tests (2 added: a both-themes guard
+  over every header-hover fill and a contrast pin computed from the declared values).
 
-## License
-
-Copyright (c) 2024-2026 B5rman. All rights reserved. See [LICENSE](LICENSE) for details.
+See [LICENSE](LICENSE) for details.
