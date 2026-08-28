@@ -198,6 +198,23 @@ function Build-RemediationPlan {
         }
     }
 
+    # Is per-tag savings attribution MEASURED for this run? The 'Savings Breakdown' column (col 98,
+    # PR #114) is what lets the single-claimant pick route an earner to the tag that actually booked
+    # their money; without it the pick falls back to first-mapped-non-hygiene, which can credit the
+    # wrong tag. That was harmless while it only decided which package a figure appeared under --
+    # but the emit-time member filter turns it into a DELETION, and deleting a person on an
+    # inference we know is unreliable is the unmeasured-read-as-measured class this repo treats as
+    # a defect. Reproduced on a legacy shape: an earner mis-routed to tag T makes T look productive,
+    # and a genuine zero-savings review member under T is then dropped. So the filter stands down
+    # for the whole run when the column is absent -- everyone is listed, exactly as before this
+    # change. Keyed on the COLUMN, never its value: a present-but-empty cell is a measured zero
+    # (the BF-152 three-state rule), not missing data. Run-level like $exoVerified above, because
+    # OutputWriter emits the column unconditionally, so within one export it is all-or-nothing.
+    $attributionMeasured = $true
+    foreach ($r in $UserRows) {
+        if (-not $r.PSObject.Properties['Savings Breakdown']) { $attributionMeasured = $false; break }
+    }
+
     # Accumulators keyed by "<Phase>|<Action>" so same-Action tags merge
     $pkgAcc  = @{}   # key -> @{ Def; Phase; Tags(HashSet); Users(List) ; SavingsEUR }
     $compAcc = @{}   # same shape, ComplianceCostEUR instead of SavingsEUR
@@ -497,7 +514,7 @@ function Build-RemediationPlan {
         # into a module's own session state, and this module never sets it, so the read returns
         # $null here. Measured both halves directly; do not re-derive it from the caller's mode.
         $accUsers = @($acc.Users)
-        if (-not $isCompliance) {
+        if (-not $isCompliance -and $attributionMeasured) {
             $kept = [System.Collections.Generic.List[object]]::new()
             for ($ui = 0; $ui -lt $accUsers.Count; $ui++) {
                 $uTag = if ($ui -lt $acc.UserTags.Count) { $acc.UserTags[$ui] } else { '' }

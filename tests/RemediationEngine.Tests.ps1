@@ -1422,6 +1422,12 @@ Describe 'Savings packages exclude zero-attribution members (2026-08-28)' {
         $script:zaCfg     = @{ HourlyRateEUR = [decimal]125 }
         function script:New-ZaRow {
             param([string]$Upn, [string]$Tags, [string]$Savings, [string]$Comp = '0')
+            # 'Savings Breakdown' (col 98) is emitted UNCONDITIONALLY by OutputWriter, so a fixture
+            # standing in for a real export must carry it -- without it the engine reads the run as
+            # a legacy CSV with unmeasured attribution and stands the member filter down entirely.
+            # Auto-derived to the honest value: the earning tag for a paying row, and an EMPTY cell
+            # for a zero row, which is a MEASURED zero rather than missing data.
+            $bd = if ([decimal]$Savings -gt 0) { "$(($Tags -split ';')[0])=$Savings" } else { '' }
             return [PSCustomObject]@{
                 'User Principal Name' = $Upn; 'Display Name' = $Upn; 'Department' = 'IT'
                 'All Tags' = $Tags
@@ -1429,6 +1435,7 @@ Describe 'Savings packages exclude zero-attribution members (2026-08-28)' {
                 'Estimated Compliance Cost (EUR)' = $Comp
                 'Annual License Cost (EUR)' = '452.40'
                 'License Friendly Names' = 'Windows 365 Enterprise 2 vCPU'
+                'Savings Breakdown' = $bd
                 'Assessment' = 'fixture'; 'Assessment Tier' = '2'
             }
         }
@@ -1611,6 +1618,44 @@ $plan = Build-RemediationPlan -UserRows $rows -SkuRows @() -ActionData $ad
         $pool = @($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { @($_.Tags) -contains 'UNASSIGNED_POOL' })
         $pool.Count | Should -Be 1 -Because 'the fixture must actually build a pool package or this test is vacuous'
         $plan.Totals.UserCount | Should -Be 1 -Because 'a SKU part number is not a person'
+    }
+
+    It 'a legacy CSV without Savings Breakdown is not filtered at all' {
+        # Without col 98 the single-claimant pick cannot route an earner to the tag that actually
+        # booked their money, so a mis-routed earner makes the wrong tag look productive and a
+        # genuine review member under that tag would be DELETED on an inference known to be
+        # unreliable. Reproduced before the guard: 'zero@' vanished on the legacy shape while
+        # surviving on the same rows with the column. Attribution unmeasured => filter stands down.
+        $legacy = @(
+            ([PSCustomObject]@{
+                'User Principal Name' = 'earner@contoso.com'; 'Display Name' = 'E'; 'Department' = 'IT'
+                'All Tags' = 'CPC_NEVER_SIGNED_IN;DORMANT'
+                'Estimated Annual Savings (EUR)' = '100.00'
+                'Estimated Compliance Cost (EUR)' = '0'; 'Annual License Cost (EUR)' = '452.40'
+                'Assessment' = 'x' }),
+            ([PSCustomObject]@{
+                'User Principal Name' = 'zero@contoso.com'; 'Display Name' = 'Z'; 'Department' = 'IT'
+                'All Tags' = 'CPC_NEVER_SIGNED_IN'
+                'Estimated Annual Savings (EUR)' = '0.00'
+                'Estimated Compliance Cost (EUR)' = '0'; 'Annual License Cost (EUR)' = '452.40'
+                'Assessment' = 'x' })
+        )
+        $plan = Build-RemediationPlan -UserRows $legacy -SkuRows @() -ActionData $script:zaActions -Config $script:zaCfg
+        $upns = @($plan.Phases | ForEach-Object { $_.Packages } | ForEach-Object { $_.Users } | ForEach-Object { $_.UPN })
+        $upns | Should -Contain 'zero@contoso.com' -Because 'attribution is unmeasured on a legacy export, so nobody is removed'
+        $plan.Totals.UserCount | Should -Be 2
+
+        # Control: the SAME rows carrying the column DO get filtered -- proves the guard keys on the
+        # column and has not simply disabled the feature.
+        $modern = foreach ($r in $legacy) {
+            $h = [ordered]@{}
+            foreach ($p in $r.PSObject.Properties) { $h[$p.Name] = $p.Value }
+            $h['Savings Breakdown'] = if ($r.'User Principal Name' -eq 'earner@contoso.com') { 'CPC_NEVER_SIGNED_IN=100.00' } else { '' }
+            [PSCustomObject]$h
+        }
+        $plan2 = Build-RemediationPlan -UserRows @($modern) -SkuRows @() -ActionData $script:zaActions -Config $script:zaCfg
+        $upns2 = @($plan2.Phases | ForEach-Object { $_.Packages } | ForEach-Object { $_.Users } | ForEach-Object { $_.UPN })
+        $upns2 | Should -Not -Contain 'zero@contoso.com' -Because 'with attribution measured, the hedged member is the odd one out'
     }
 
     It 'a blank-UPN row stays counted even when the filter removes it' {

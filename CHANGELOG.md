@@ -41,7 +41,7 @@ Pester test count the change was gated on. The current release is summarised in
   those who remain in the compliance lane.
 - The clearest improvement is a safety one: hold-bound shared mailboxes are no longer listed under
   "unlicense disabled shared mailboxes", an action that must never be applied to them.
-- **Test coverage**: 5,528 -> 5,541 Pester tests, mutation-verified in every direction that
+- **Test coverage**: 5,528 -> 5,542 Pester tests, mutation-verified in every direction that
   matters -- removing the rule, making it unconditional, judging by package instead of by finding
   type, and dropping the per-person exemption each fail their own tests.
 
