@@ -1,10 +1,24 @@
 # Changelog
 
-Current: **v0.9.170**
+Current: **v0.9.171**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.171 -- A fully netted Business Premium seat is correctly licensed, and now reports nothing
+
+- The Business Premium review card had one state whose entire content was "the downgrade we
+  considered does not pay": when replacing the Conditional Access and Defender for Office 365
+  coverage a downgrade would strip costs as much as or more than the downgrade saves, the card
+  still rendered, at zero savings, telling the reader nothing actionable. Per an owner decision,
+  that state now reports nothing at all -- the seat is simply correctly licensed. On a live
+  assessment-quality review run this quiets roughly ninety such cards. Every state that has
+  something to say is unchanged: a downgrade that nets a real saving still books it, the
+  Purview and Defender-Suite findings on the same seat still report independently, and a seat
+  whose coverage could not be measured keeps its hedged card.
+- **Test coverage**: gated on 5,599 passing Pester tests (9 added for the suppression and
+  its controls, 7 rewritten keeping their discriminating purpose).
 
 ### v0.9.170 -- A Cloud PC's own age is read in the right calendar again; Defender coverage is never claimed for a mailbox that doesn't exist
 

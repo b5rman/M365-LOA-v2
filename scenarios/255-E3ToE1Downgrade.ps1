@@ -813,7 +813,10 @@
             #     delta is 13.91/mo (Office 365 E3 (no Teams) 19.79 -> Office 365 E1 (no
             #     Teams) 5.88) against at most 8.14/mo of add-back (Entra ID P1 6.41 + MDO P1
             #     1.73), so the floor is unreachable and a guard would be unfalsifiable code.
-            #     260's IS reachable (6.36 delta vs the same 8.14) and carries one.
+            #     260's IS reachable (6.36 delta vs the same 8.14) -- and since the
+            #     2026-08-28 owner decision, 260 SUPPRESSES that whole card rather than
+            #     guarding the label: a fully netted seat is correctly licensed and
+            #     reports nothing (see 260's netAnnualSave gate).
             #
             # (2) "Desktop app access and Plan 2 features may not be needed for this user."
             #     DROPPED as a restatement: the headline already says this account uses only

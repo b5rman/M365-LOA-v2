@@ -8434,29 +8434,43 @@ Describe 'Scenario evaluation -- 260-BizPremiumSecurityWaste' {
         $results.Count | Should -Be 0
     }
 
-    It 'Nets Entra ID P1 out of the SPB->Business Standard delta when the user is in Conditional Access scope' {
+    It 'A tenant-wide Conditional Access dependency now SUPPRESSES the SPB->Business Standard card (Entra ID P1 costs more than the delta)' {
+        # WAS 'Nets Entra ID P1 out of the SPB->Business Standard delta ...'. The netting is
+        # unchanged; what changed (owner decision 2026-08-28, BF-133 precedent) is that a
+        # netting which consumes the WHOLE delta no longer renders a Savings-0 Review card.
+        # On the shipped price list the CA leg alone always does consume it -- Entra ID P1
+        # (6.41/mo) exceeds every SPB->Standard delta -- so a CA-scoped Business Premium seat
+        # is simply correctly licensed and reports nothing. The discriminating pair is inside
+        # this It: remove the CA netting and the first half emits a full-delta card.
+        $prem = Get-SkuMonthlyPrice 'SPB'; $std = Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM'; $ca = Get-SkuMonthlyPrice 'AAD_PREMIUM'
+        $ca | Should -BeGreaterThan ($prem - $std) -Because 'non-vacuity: the suppression follows only because Entra ID P1 costs more than the delta it replaces'
+
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPB')
         $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
         $ctx.CaPolicies = 'CA: Require MFA (all users)'   # tenant-wide CA -> Entra P1 dependency
-        # BF-162: the netting now also asks whether the SOURCE grants Entra ID P1 today, so the
+        # BF-162: the netting also asks whether the SOURCE grants Entra ID P1 today, so the
         # fixture must carry the entitlement a real SPB holder has (see Set-CtxEffectiveFromRows).
         $null = Set-CtxEffectiveFromRows -Ctx $ctx
         $tenant = New-TestTenantContext
         $tenant.ManagedDevicesLoaded = $true
         $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
-        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -notmatch 'Defender Suite' }
-        $rec | Should -Not -BeNullOrEmpty
-        $prem = Get-SkuMonthlyPrice 'SPB'; $std = Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM'; $ca = Get-SkuMonthlyPrice 'AAD_PREMIUM'
-        $rec.Savings | Should -Be ([math]::Max([decimal]0, [math]::Round(($prem - $std - $ca) * 12, 2)))
-        $rec.Savings | Should -BeLessThan ([math]::Round(($prem - $std) * 12, 2))
-        $rec.Confidence | Should -Be 'Review'
-        $rec.Text | Should -Match 'netted out'
-        $rec.Text | Should -Match 'Entra ID P1'
-        # Non-contradiction (CodeRabbit): when the CA leg is netted, the static "no CA scoped"
-        # sentence must not also appear -- the tenant-wide-CA wording replaces it.
-        $rec.Text | Should -Not -Match 'No Conditional Access policy scoped to this user was detected'
-        $rec.Text | Should -Match 'tenant-wide Conditional Access policy applies'
+        @($results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }) | Should -BeNullOrEmpty `
+            -Because 'the replacement license costs more than the downgrade saves, so the seat is correctly licensed and has no finding'
+
+        # CONTROL: the SAME seat with no CA dependency still books the gross delta, so the
+        # suppression above is the netting's doing and not a scenario that stopped firing.
+        $noCa = New-BaseUserContext
+        $noCa.SkuList = @('SPB')
+        $noCa.MatchedScopedCaPolicy = $false; $noCa.ManagedDeviceCount = 0
+        $null = Set-CtxEffectiveFromRows -Ctx $noCa
+        $ctrl = @(Invoke-Scenarios -Scenarios @($script:scenario260) -Context $noCa -TenantContext $tenant |
+            Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' })[0]
+        $ctrl | Should -Not -BeNullOrEmpty
+        $ctrl.Savings | Should -Be ([math]::Round(($prem - $std) * 12, 2))
+        $ctrl.Confidence | Should -Be 'Medium'
+        $ctrl.Text | Should -Not -Match 'netted out'
+        $ctrl.Text | Should -Not -Match 'tenant-wide Conditional Access policy applies'
     }
 
     It 'Nets and surfaces MDO P1 when the user is in Defender for Office 365 scope (SPB bundles MDO P1, Business Standard does not)' {
@@ -8478,7 +8492,11 @@ Describe 'Scenario evaluation -- 260-BizPremiumSecurityWaste' {
         $rec.Text | Should -Match 'MDO P1'
     }
 
-    It 'Floors savings at 0 (Review) when both CA and MDO coverage exceed the SPB->Standard delta' {
+    It 'Suppresses the card entirely when CA and MDO netting consume the whole SPB->Standard delta (owner decision 2026-08-28)' {
+        # WAS 'Floors savings at 0 (Review) ...'. The Max(0, ...) floor is still in the code and
+        # still reached arithmetically -- what changed is the RENDERING of that outcome. A card
+        # whose only remaining content is "the downgrade we considered does not pay" is the
+        # No-Findings state, not a finding (BF-133 precedent, PR #133 / 081).
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPB')
         $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
@@ -8488,10 +8506,11 @@ Describe 'Scenario evaluation -- 260-BizPremiumSecurityWaste' {
         $tenant = New-TestTenantContext
         $tenant.ManagedDevicesLoaded = $true
         $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
-        $rec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -notmatch 'Defender Suite' }
-        $rec | Should -Not -BeNullOrEmpty
-        $rec.Savings | Should -BeGreaterOrEqual 0
-        $rec.Confidence | Should -Be 'Review'
+        @($results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }) | Should -BeNullOrEmpty
+        # Non-vacuity through the arithmetic the suppression rests on.
+        $prem = Get-SkuMonthlyPrice 'SPB'; $std = Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM'
+        $ca = Get-SkuMonthlyPrice 'AAD_PREMIUM'; $mdo = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
+        ($ca + $mdo) | Should -BeGreaterThan ($prem - $std) -Because 'non-vacuity: the add-back really must exceed the delta on the shipped price list'
     }
 
     It 'Byte-stability: no CA and no MDO coverage keeps the full delta at Medium (netting no-ops)' {
@@ -8519,6 +8538,10 @@ Describe 'Scenario evaluation -- 260-BizPremiumSecurityWaste' {
         $defRec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -match 'User has both Business Premium and Defender Suite' }
         $defRec | Should -Not -BeNullOrEmpty
         $defRec.Savings | Should -Be 0
+        # CodeRabbit (PR #213): pin the tier too -- a Tier-1 record with Savings 0 is the
+        # OutputWriter full-cost override trap (D5), so zero-savings alone cannot prove the
+        # card is safe. 260:405 sets Tier 2 explicitly.
+        $defRec.Tier | Should -Be 2
     }
 
     It 'Fires BIZ_PURVIEW_WASTE when Purview Suite assigned but no Purview config deployed' {
@@ -8728,6 +8751,10 @@ Describe 'Scenario evaluation -- 260-BizPremiumSecurityWaste' {
         $defRec = $results | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -match 'User has both Business Premium and Defender Suite' }
         $defRec | Should -Not -BeNullOrEmpty
         $defRec.Savings | Should -Be 0
+        # CodeRabbit (PR #213): pin the tier too -- a Tier-1 record with Savings 0 is the
+        # OutputWriter full-cost override trap (D5), so zero-savings alone cannot prove the
+        # card is safe. 260:405 sets Tier 2 explicitly.
+        $defRec.Tier | Should -Be 2
         $defRec.Confidence | Should -Be 'Review'
     }
 
@@ -16485,7 +16512,13 @@ Describe 'Batch 2 -- 260-BizPremiumSecurityWaste canonical BusinessPremiumSkus r
         $recNoCa = $resNoCa | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }
         $recNoCa.Text | Should -Not -Match 'tenant-wide \(include-all\) CA policies'
         $recNoCa.Confidence | Should -Be 'Medium'
+        $recNoCa.Savings | Should -BeGreaterThan 0 -Because 'non-vacuity: the CA-free control must still book the gross delta'
 
+        # Owner decision 2026-08-28: Entra ID P1 (6.41/mo) exceeds the SPB->Standard delta
+        # (6.36/mo), so "the CA scope is netted" now shows up as the card being SUPPRESSED
+        # rather than rendered at Savings 0. The RC5 evidence is unchanged in kind -- a
+        # CA-scoped seat still gets a different outcome from a CA-free one, and the difference
+        # is still the netting.
         $inCa = New-BaseUserContext
         $inCa.SkuList = @('SPB')
         $inCa.MatchedScopedCaPolicy = $false; $inCa.ManagedDeviceCount = 0
@@ -16493,9 +16526,8 @@ Describe 'Batch 2 -- 260-BizPremiumSecurityWaste canonical BusinessPremiumSkus r
         # BF-162: netting now also needs the Entra ID P1 entitlement SPB really grants.
         $null = Set-CtxEffectiveFromRows -Ctx $inCa
         $resInCa = Invoke-Scenarios -Scenarios @($script:b2s260) -Context $inCa -TenantContext $script:b2Tenant
-        $recInCa = $resInCa | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }
-        $recInCa.Text | Should -Match 'netted out'
-        $recInCa.Savings | Should -BeLessThan $recNoCa.Savings
+        @($resInCa | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }) | Should -BeNullOrEmpty `
+            -Because 'the netted figure is zero, and a card saying only "this does not pay" is the No-Findings state'
     }
 }
 
@@ -48823,21 +48855,28 @@ Describe 'BF-162 -- 260-BizPremiumSecurityWaste nets only what the downgrade act
         $script:b162Full | Should -BeGreaterThan 0
     }
 
-    It 'CONTAINMENT CONTROL: a plain SPB seat in CA and MDO scope with no survivors still nets BOTH legs' {
-        # The population the netting was written for is unchanged -- this is the byte-comparable
-        # control that stops the fix from being a blanket "stop netting".
+    It 'CONTAINMENT CONTROL: a plain SPB seat in CA and MDO scope still nets BOTH legs -- and the full netting now suppresses the card' {
+        # The population the netting was written for is unchanged -- this is the control that
+        # stops the fix from being a blanket "stop netting". What changed on 2026-08-28 is the
+        # RENDERING of the fully-netted outcome: the owner ruled the Savings-0 Review card has
+        # nothing of added value to report (BF-133 precedent), so it is suppressed. The netting
+        # is still proved here by CONTRAST with the dependency-free control below and with the
+        # release cases further down, each of which emits a full-delta card.
         $ctx = New-B162Ctx -SkuList @('SPB')
         $ctx.CaPolicies = 'CA: Require MFA (all users)'
         $ctx.MdoCoverageNonBuiltIn = $true
         $rec = Get-B162Rec -Ctx $ctx -Tenant (New-B162Tenant)
-        $rec | Should -Not -BeNullOrEmpty
+        $rec | Should -BeNullOrEmpty -Because 'both legs net, the add-back exceeds the delta, and a card saying only "this does not pay" is the No-Findings state'
         $prem = Get-SkuMonthlyPrice 'SPB'; $std = Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM'
         $ca = Get-SkuMonthlyPrice 'AAD_PREMIUM'; $mdo = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
-        $rec.Savings | Should -Be ([math]::Max([decimal]0, [math]::Round(($prem - $std - $ca - $mdo) * 12, 2)))
-        $rec.Confidence | Should -Be 'Review'
-        $rec.Text | Should -Match 'netted out'
-        $rec.Text | Should -Match 'Entra ID P1'
-        $rec.Text | Should -Match 'MDO P1'
+        ([math]::Round(($prem - $std - $ca - $mdo) * 12, 2)) | Should -BeLessThan 0 `
+            -Because 'non-vacuity: both legs really must over-consume the delta, or the suppression proves nothing about the netting'
+
+        # DISCRIMINATOR: the same seat with NEITHER dependency books the gross delta, so the
+        # suppression above is not the scenario silently ceasing to fire for Business Premium.
+        $free = Get-B162Rec -Ctx (New-B162Ctx -SkuList @('SPB')) -Tenant (New-B162Tenant)
+        $free | Should -Not -BeNullOrEmpty
+        $free.Savings | Should -Be $script:b162Full
     }
 
     It 'RELEASE (CA): a co-held EMS still supplies Entra ID P1 after the downgrade, so the CA leg is not netted and the EUR 76.32/yr card un-clamps' {
@@ -48861,7 +48900,11 @@ Describe 'BF-162 -- 260-BizPremiumSecurityWaste nets only what the downgrade act
         # release this netting ON TOP of 070's claim -- OutputWriter sums both Tier-2 recs, and
         # following both cards leaves the seat on Business Standard with NO Entra ID P1 while
         # the tenant-wide CA policy still applies. The claimed licence is excluded from the
-        # survivor pool, so the CA leg nets and the delta clamps to zero exactly as pre-PR.
+        # survivor pool, so the CA leg nets and consumes the whole delta.
+        # Owner decision 2026-08-28: "the netting stays" now reads as the card being SUPPRESSED
+        # rather than rendered at Savings 0 -- same money, no card. The CLAIMED SURVIVOR CONTROL
+        # immediately below is the discriminating twin: a Savings=0 prior leaves the standalone
+        # in the pool, the netting releases, and the full-delta card renders.
         $s070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
         $ctx = New-B162Ctx -SkuList @('SPB', 'AAD_PREMIUM')
         $ctx.CaPolicies = 'CA: Require MFA (all users)'
@@ -48871,9 +48914,7 @@ Describe 'BF-162 -- 260-BizPremiumSecurityWaste nets only what the downgrade act
         $dup.Savings | Should -BeGreaterThan 0
         $dup.Metadata.FlaggedSkus | Should -Contain 'AAD_PREMIUM'
         $rec = @($res | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -notmatch 'Defender Suite' })[0]
-        $rec | Should -Not -BeNullOrEmpty
-        $rec.Savings | Should -Be 0 -Because 'the CA netting clamps the delta; releasing it on the strength of a licence 070 removes would double-book the row'
-        $rec.Text | Should -Not -Match 'already provides Microsoft Entra ID P1'
+        $rec | Should -BeNullOrEmpty -Because 'the CA netting clamps the delta; releasing it on the strength of a licence 070 removes would double-book the row'
     }
 
     It 'CLAIMED SURVIVOR CONTROL: a Savings=0 prior claim on the standalone does NOT strip it from the survivor pool' {
@@ -48919,14 +48960,22 @@ Describe 'BF-162 -- 260-BizPremiumSecurityWaste nets only what the downgrade act
 
     It 'ASYMMETRY: the same Office 365 E3 co-hold does NOT release the CA leg (ENTERPRISEPACK carries no Entra ID P1)' {
         # Per-token survivorship is why the helper takes a Token rather than answering
-        # "compliance" as one lump.
+        # "compliance" as one lump. The MDO twin above releases and renders a full-delta card;
+        # the CA leg here does not release, the Entra ID P1 add-back exceeds the delta, and the
+        # card is suppressed (owner decision 2026-08-28). Same asymmetry, read off the two
+        # OUTCOMES rather than off two savings figures.
         $ctx = New-B162Ctx -SkuList @('SPB', 'ENTERPRISEPACK')
         $ctx.CaPolicies = 'CA: Require MFA (all users)'
         $rec = Get-B162Rec -Ctx $ctx -Tenant (New-B162Tenant)
-        $rec | Should -Not -BeNullOrEmpty
-        $rec.Savings | Should -BeLessThan $script:b162Full
-        $rec.Confidence | Should -Be 'Review'
-        $rec.Text | Should -Match 'Entra ID P1'
+        $rec | Should -BeNullOrEmpty -Because 'ENTERPRISEPACK supplies no Entra ID P1, so the CA netting stands and consumes the whole delta'
+
+        # The MDO-token twin on the IDENTICAL co-hold does release -- proving the outcome above
+        # is per-token, not "any co-held suite silences the card".
+        $mdoCtx = New-B162Ctx -SkuList @('SPB', 'ENTERPRISEPACK')
+        $mdoCtx.MdoCoverageNonBuiltIn = $true
+        $mdoRec = Get-B162Rec -Ctx $mdoCtx -Tenant (New-B162Tenant)
+        $mdoRec | Should -Not -BeNullOrEmpty
+        $mdoRec.Savings | Should -Be $script:b162Full
     }
 
     It 'PRECAUTION follows the same three variables: it fires on an unmeasured run with no survivor' {
@@ -53942,12 +53991,16 @@ Describe 'Assessment text -- the "Potential annual savings" label renders as a e
     }
 
     Context 'Zeroed arms never render a euro badge' {
-        It '260 BIZ_PREMIUM_WASTE: a netting that consumes the whole delta drops the money sentence' {
+        It '260 BIZ_PREMIUM_WASTE: a netting that consumes the whole delta emits no card at all' {
             # SPB 19.10 -> Business Standard 12.74 = 6.36/mo against Entra ID P1 6.41 + MDO P1
-            # 1.73 of add-back: the floor at 0 is REACHABLE on the shipped price list, which is
-            # why this arm carries the guard. 255's identical Max(0,...) shape cannot reach it
-            # (cheapest priced E3->E1 delta 13.91 vs 8.14 of add-back), so it deliberately has
-            # no guard rather than an unfalsifiable one.
+            # 1.73 of add-back: the floor at 0 is REACHABLE on the shipped price list. Until
+            # 2026-08-28 that arm rendered a Savings-0 Review card whose money SENTENCE had to be
+            # dropped so the euro badge could not appear beside a EUR 0 booking. The owner then
+            # ruled the card itself has nothing of added value to report, so the whole card is
+            # suppressed -- the strongest form of the same invariant: no card, no badge. The
+            # '260 control' It below is the discriminating twin. 255's identical Max(0,...) shape
+            # cannot reach the floor at all (cheapest priced E3->E1 delta 13.91 vs 8.14 of
+            # add-back), so it deliberately carries no such branch.
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPB')
             $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
@@ -53955,16 +54008,10 @@ Describe 'Assessment text -- the "Potential annual savings" label renders as a e
             $null = Set-CtxEffectiveFromRows -Ctx $ctx
             $tenant = New-TestTenantContext
             $tenant.ManagedDevicesLoaded = $true
-            $rec = @(Invoke-Scenarios -Scenarios @($script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }) `
+            $recs = @(Invoke-Scenarios -Scenarios @($script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }) `
                 -Context $ctx -TenantContext $tenant |
-                Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -notmatch 'Defender Suite' })[0]
-            $rec | Should -Not -BeNullOrEmpty
-            $rec.Savings | Should -Be 0 -Because 'non-vacuity: this fixture must reach the floored-at-zero arm'
-            $rec.Text | Should -Not -Match 'Potential annual savings:'
-            (& $script:pasChip (& $script:pasRendered $rec.Text)) | Should -BeNullOrEmpty `
-                -Because 'a EUR 0 booking must never render a euro badge'
-            $rec.Text | Should -Match 'That netting leaves no annual saving to book' -Because 'the reader still learns why the figure is gone'
-            $rec.Text | Should -Match 'netted out' -Because 'the zero sentence answers the netting note that points at the figure -- it must not dangle'
+                Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' })
+            $recs | Should -BeNullOrEmpty -Because 'a EUR 0 booking cannot render a euro badge if the card never renders'
         }
 
         It '256 EXO-unverified arm: the NOTE append is the badge preventer -- pinned (verify-round LOW)' {
@@ -57223,5 +57270,161 @@ Describe 'Cloud PC dormant-vs-low-usage tagging keys on the MACHINE (2026-08-28)
         $active.Savings | Should -Be $dormant.Savings -Because 'both are a zero-usage machine; the tag changed, not the finding'
         $active.Savings | Should -BeGreaterThan 0
         $active.Tier    | Should -Be $dormant.Tier
+    }
+}
+
+# ============================================================
+# Owner decision 2026-08-28 -- 260-BizPremiumSecurityWaste: the netted-to-zero
+# downgrade card is SUPPRESSED, not rendered at Savings 0.
+#
+# Bruno reviewed a live Business Premium Review card (Savings EUR 0, Confidence
+# Review) whose entire content was: holds Business Premium; if the security and
+# device management features are not planned Business Standard may suffice; the
+# seat depends on Conditional Access (Entra ID P1) and Defender for Office 365
+# (MDO P1); the 8.14/mo replacement cost has been netted out; "That netting leaves
+# no annual saving to book". His ruling: nothing of added value to report -- the
+# account is simply correctly licensed. Roughly 92 seats on the 20260828 reference
+# run carried exactly that card. BF-133 (PR #133, 081-BusinessToFrontline) is the
+# precedent: a NON-FINDING branch whose sole content is "the swap we did not
+# propose would not have worked" returns silently.
+#
+# The pair below IS the contract: dependency present -> no base card; dependency
+# absent -> the base card with real money. Without the control half a suppression
+# test passes just as happily against a scenario that stopped firing altogether.
+# ============================================================
+Describe 'Owner decision 2026-08-28 -- 260 suppresses the netted-to-zero downgrade card' {
+    BeforeAll {
+        $script:od260 = $script:allScenarios | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }
+
+        function script:New-Od260Ctx {
+            param([string[]]$SkuList = @('SPB'), [switch]$InCaScope, [switch]$InMdoScope)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $SkuList
+            $ctx.LicenseFriendly = 'Microsoft 365 Business Premium'
+            $ctx.MatchedScopedCaPolicy = $false
+            $ctx.ManagedDeviceCount = 0
+            if ($InCaScope)  { $ctx.CaPolicies = 'CA: Require MFA (all users)' }
+            if ($InMdoScope) { $ctx.MdoCoverageNonBuiltIn = $true }
+            # BF-162 fixture contract: the netting's entitlement conjunct reads the
+            # disabled-aware EffectiveSkuSet, which New-BaseUserContext leaves EMPTY -- a
+            # hand-empty set makes every entitlement gate read false and green-washes both
+            # halves of the pair.
+            return (Set-CtxEffectiveFromRows -Ctx $ctx)
+        }
+
+        function script:New-Od260Tenant {
+            # 260 suppresses wholesale unless ManagedDevicesLoaded is true (260:21-22).
+            $t = New-TestTenantContext
+            $t.ManagedDevicesLoaded = $true
+            return $t
+        }
+
+        function script:Get-Od260Recs {
+            param($Ctx, $Tenant)
+            return @(Invoke-Scenarios -Scenarios @($script:od260) -Context $Ctx -TenantContext $Tenant)
+        }
+
+        $script:od260Full = [math]::Round(((Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM')) * 12, 2)
+    }
+
+    It 'NON-VACUITY: the scenario is loaded and the price facts the suppression rests on hold' {
+        $script:od260 | Should -Not -BeNullOrEmpty
+        $delta = (Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM')
+        $delta | Should -BeGreaterThan 0
+        (Get-SkuMonthlyPrice 'AAD_PREMIUM') | Should -BeGreaterThan $delta `
+            -Because 'the CA leg alone must over-consume the delta, or the live card this decision is about could never have existed'
+        $script:od260Full | Should -BeGreaterThan 0
+    }
+
+    It 'SUPPRESSED: the live card shape (SPB, tenant-wide CA + MDO coverage) reports nothing at all' {
+        $recs = Get-Od260Recs -Ctx (New-Od260Ctx -InCaScope -InMdoScope) -Tenant (New-Od260Tenant)
+        $recs | Should -BeNullOrEmpty
+    }
+
+    It 'SUPPRESSED: the CA dependency on its own is enough, since Entra ID P1 alone exceeds the delta' {
+        $recs = Get-Od260Recs -Ctx (New-Od260Ctx -InCaScope) -Tenant (New-Od260Tenant)
+        @($recs | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }) | Should -BeNullOrEmpty
+    }
+
+    It 'CONTROL: the same seat with no CA and no MDO dependency still books the full delta' {
+        # THE DISCRIMINATING HALF. Without it the two suppression Its above would pass just as
+        # well against a 260 that had stopped firing for every Business Premium seat.
+        $rec = @(Get-Od260Recs -Ctx (New-Od260Ctx) -Tenant (New-Od260Tenant) |
+            Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $script:od260Full
+        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Medium'
+        $rec.Text | Should -Match 'Potential annual savings:'
+    }
+
+    It 'CONTROL: an MDO-only dependency does NOT suppress -- MDO P1 (1.73/mo) is smaller than the delta' {
+        # The suppression is not "any netting silences the card": a netted figure that SURVIVES
+        # still renders, dependency sentence and money intact.
+        $mdo = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
+        $mdo | Should -BeLessThan ((Get-SkuMonthlyPrice 'SPB') - (Get-SkuMonthlyPrice 'O365_BUSINESS_PREMIUM'))
+        $rec = @(Get-Od260Recs -Ctx (New-Od260Ctx -InMdoScope) -Tenant (New-Od260Tenant) |
+            Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be ([math]::Round($script:od260Full - ($mdo * 12), 2))
+        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Text | Should -Match 'netted out'
+        $rec.Confidence | Should -Be 'Review'
+    }
+
+    It 'PARTIAL: only the BASE downgrade card is dropped -- a co-held Purview Suite still reports' {
+        $ctx = New-Od260Ctx -SkuList @('SPB', 'M365_PURVIEW_SUITE_BUSINESS') -InCaScope -InMdoScope
+        $tenant = New-Od260Tenant
+        $tenant.ComplianceData = @{
+            Loaded = $true; HasAnyPurviewConfig = $false; DlpPolicyCount = 0; DlpHasE5Coverage = $false
+        }
+        $recs = Get-Od260Recs -Ctx $ctx -Tenant $tenant
+        @($recs | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' }) | Should -BeNullOrEmpty `
+            -Because 'the base downgrade is the only finding the netting consumed'
+        $purview = @($recs | Where-Object { $_.Tag -eq 'BIZ_PURVIEW_WASTE' })[0]
+        $purview | Should -Not -BeNullOrEmpty -Because 'the Purview add-on finding is independent of the downgrade delta'
+        $purview.Savings | Should -BeGreaterThan 0
+    }
+
+    It 'PARTIAL: a co-held Defender Suite rec also survives the base suppression' {
+        $ctx = New-Od260Ctx -SkuList @('SPB', 'M365_DEFENDER_SUITE_BUSINESS') -InCaScope -InMdoScope
+        $recs = Get-Od260Recs -Ctx $ctx -Tenant (New-Od260Tenant)
+        @($recs | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -notmatch 'Defender Suite' }) |
+            Should -BeNullOrEmpty
+        $defRec = @($recs | Where-Object { $_.Text -match 'User has both Business Premium and Defender Suite' })[0]
+        $defRec | Should -Not -BeNullOrEmpty
+        $defRec.Savings | Should -Be 0
+        # CodeRabbit (PR #213): pin the tier too -- a Tier-1 record with Savings 0 is the
+        # OutputWriter full-cost override trap (D5), so zero-savings alone cannot prove the
+        # card is safe. 260:405 sets Tier 2 explicitly.
+        $defRec.Tier | Should -Be 2
+    }
+
+    It 'UNMEASURED DATA IS NOT SUPPRESSED: an unchecked MDO run whose figure survives still renders the precaution' {
+        # The 080 / BF-135 principle the spec asks about: an unmeasured-data hedge is
+        # information, a measured "does not pay" is not. The PRECAUTIONARY MDO netting can
+        # never drive the figure to zero on the shipped price list (1.73/mo against a delta of
+        # at least 5.45/mo), and the only leg that can -- CA -- is measured by construction, so
+        # no unmeasured hedge is ever lost to this suppression.
+        $t = New-Od260Tenant
+        $t.MdoCoverageChecked = $false
+        $rec = @(Get-Od260Recs -Ctx (New-Od260Ctx) -Tenant $t |
+            Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Text | Should -Match 'as a precaution'
+        $rec.Confidence | Should -Be 'Review'
+    }
+
+    It 'SOURCE PIN: the suppressed wording is gone from the scenario and the booked label remains' {
+        $lines = @(Get-Content "$script:scenarioDir\260-BizPremiumSecurityWaste.ps1")
+        $lines.Count | Should -BeGreaterThan 100 -Because 'the guard must actually have read the file'
+        @($lines | Where-Object { $_ -match 'That netting leaves no annual saving' }).Count |
+            Should -Be 0 -Because 'the suppressed card must not survive as dead prose'
+        @($lines | Where-Object { $_ -match 'Potential annual savings:' -and $_ -notmatch '^\s*#' }).Count |
+            Should -BeGreaterThan 0 -Because 'non-vacuity: the booked money label is still the card''s money sentence'
+        @($lines | Where-Object { $_ -match '^\s*if \(\$netAnnualSave -gt 0\) \{' }).Count |
+            Should -Be 1 -Because 'the netted figure itself is the suppression predicate'
     }
 }
