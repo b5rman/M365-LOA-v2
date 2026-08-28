@@ -399,3 +399,55 @@ Describe 'Get-TenantSkuInventory recipient sweep (hybrid on-premises detection)'
         $script:skuInvSrc | Should -Match '\$recipientSweepLoaded\s*=\s*\$false\s*[\r\n]'
     }
 }
+
+# ============================================================
+# Cloud PC usage request shape (2026-08-28 root-cause fix). Get-TenantSkuInventory orchestrates
+# live Graph cmdlets and this file contains no Mocks, so -- exactly like the recipient-sweep and
+# CPC blocks above -- these pin the SHAPE of the request and of the two contracts that stop a
+# failed collection from presenting as a measured zero.
+# ============================================================
+Describe 'Get-TenantSkuInventory Cloud PC usage request (stream-response contract)' {
+    BeforeAll {
+        $script:cpcSrcAll = Get-Content "$PSScriptRoot\..\modules\SkuInventory.psm1" -Raw
+        $startIdx = $script:cpcSrcAll.IndexOf('Cloud PC SKUs detected')
+        $endIdx   = $script:cpcSrcAll.IndexOf('-- Cloud PC lookups --')
+        $script:cpcBlock = if ($startIdx -ge 0 -and $endIdx -gt $startIdx) {
+            $script:cpcSrcAll.Substring($startIdx, $endIdx - $startIdx)
+        } else { '' }
+    }
+
+    It 'NON-VACUITY: the extracted block is real and BOUNDED' {
+        # The sibling blocks in this file fall back to the WHOLE FILE when either IndexOf misses,
+        # which would satisfy any positive assertion below for the wrong reason. So this asserts a
+        # NEGATIVE boundary as well: a literal that provably lives outside the block must be absent.
+        $script:cpcBlock | Should -Not -BeNullOrEmpty
+        $script:cpcBlock | Should -Match 'getTotalAggregatedRemoteConnectionReports'
+        $script:cpcBlock | Should -Not -Match 'Add-SubscriptionToLifecycleMap' -Because 'that lives outside this block -- if it is here the extraction grabbed the whole file'
+        $script:cpcBlock.Length | Should -BeLessThan $script:cpcSrcAll.Length
+    }
+
+    It 'takes the report as a STREAM to a file -- the endpoint returns JSON under application/octet-stream' {
+        # ROOT CAUSE. Microsoft documents this action as returning a Stream, and the documented
+        # 200 response carries Content-Type: application/octet-stream with a JSON body.
+        # Invoke-MgGraphRequest refuses to auto-parse a non-JSON content type and throws
+        # ValidationMetadataException demanding -OutputFilePath, so the direct-JSON call could
+        # never succeed on any tenant.
+        $script:cpcBlock | Should -Match '-OutputFilePath'
+        $script:cpcBlock | Should -Match 'ConvertFrom-Json\s+-AsHashtable' -Because 'the Schema/Values reads use the hashtable ContainsKey API'
+    }
+
+    It 'never assigns the loaded flag a literal $true -- it is DERIVED from rows actually parsed' {
+        # "The call did not throw" is not "hours were measured". An empty 200, a changed payload
+        # shape and the catch path must all converge on $false, which only a derivation gives.
+        $script:cpcBlock | Should -Match '\$cloudPcUsageLoaded\s*=\s*\(\s*\$cloudPcUsageData\.Count\s+-gt\s+0\s*\)'
+        $script:cpcBlock | Should -Not -Match '\$cloudPcUsageLoaded\s*=\s*\$true' -Because 'a literal assignment cannot distinguish a failed collection from an empty one'
+    }
+
+    It 'the provisioned-list fallback does not put a record-modification time in a connection field' {
+        # lastModifiedDateTime is when the Cloud PC RECORD changed, not when anyone connected.
+        # The lookup builder derives "days since last connection" from LastActiveTime, so seeding
+        # it from lastModifiedDateTime rendered a fabricated "last Cloud PC connection N days ago".
+        $script:cpcBlock | Should -Not -Match 'LastActiveTime\s*=\s*\$cpcDev\.LastModifiedDateTime'
+        $script:cpcBlock | Should -Match 'LastActiveTime\s*=\s*\$null'
+    }
+}

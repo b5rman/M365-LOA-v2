@@ -443,24 +443,37 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.164** -- latest change below; the full history (170 entries) is in
+Current: **v0.9.166** -- latest change below; the full history (172 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.164 -- The workload-history note stops contradicting measured counters and hybrid mailboxes
+### v0.9.166 -- Cloud PC usage statistics are actually collected
 
-- Dormant and disabled-account assessments carry a workload-history note; when no last-activity
-  date exists it read as "no activity" -- flatly contradicted two sentences away when the same card
-  showed a real received-mail count. A receive-only mailbox legitimately has counters and no date
-  (Exchange's last-activity date tracks sends and reads, not passive receipt), so the note now
-  states the measured received count and why no date exists.
-- The same note named Exchange among the workloads the usage reports checked, on accounts whose
-  mailbox is not hosted in Exchange Online -- something those reports structurally cannot see, and
-  on a heavily hybrid tenant that claim rendered on most of the cards carrying the note. For such
-  accounts the note now covers only the cloud-side workloads (Teams, OneDrive, SharePoint) and
-  states that email activity is outside the email usage reports' scope.
-- Assessment verdicts and figures are unchanged -- this is wording accuracy only, pinned by tests
-  on both populations.
-- **Test coverage**: 5,494 -> 5,510 Pester tests.
+- Cloud PC utilization was never assessed on any tenant, and the audit did not say so. The usage
+  report request was written to the wrong convention: Microsoft returns this report as a stream
+  (a JSON body served under a binary content type), and the Graph client refuses to read that
+  unless it is told to take the response as a file, so the request failed every single time. No
+  audit run on record has ever contained a Cloud PC connection hour. The request now takes the
+  report the same way every other usage report in the tool already does, so Cloud PC hours,
+  last-connection dates and per-machine usage are collected and assessed for the first time.
+- The failure was recorded as a success, which is what made it expensive rather than merely
+  invisible. With no hours to read, the audit treated "we have no usage data for this person" as
+  "this person has not used their Cloud PC", and assessed three Cloud PCs as unused at their full
+  annual cost -- while the assessment text on those same cards said, correctly, that no connection
+  data had been returned. A failed or empty collection is now recognised as a failure, so it can
+  no longer produce a saving.
+- A user who had signed in on the day the audit ran was handled differently from one who signed in
+  the day before, because of how an empty value compares against zero. That inconsistency could put
+  a Cloud PC assessment on an actively-used machine. Same-day sign-ins are now treated like any
+  other recent sign-in.
+- When the Cloud PC statistics genuinely cannot be collected, the affected users now carry a note
+  saying so, instead of the note being suppressed for anyone who had signed in recently. Suppressing
+  it there meant the people most likely to be using a Cloud PC were the least likely to be told the
+  tool could not measure it.
+- The provisioned-device fallback no longer reports a Cloud PC record's last modification time as a
+  "last connection" date. On the run that surfaced this, that produced dates that were wrong by
+  months, including one machine reported as connected the same day.
+- **Test coverage**: 5,510 -> 5,519 Pester tests. Every new guard is mutation-verified: reverting
+  any one of the four fixes fails its own test and no other.
 
 ## License
 

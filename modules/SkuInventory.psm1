@@ -225,7 +225,39 @@ function Get-TenantSkuInventory {
                         skip   = $cpcSkip
                     } | ConvertTo-Json -Depth 3
 
-                    $cpcResp = Invoke-GraphWithRetry -Method POST -Uri $cpcUri -Body $cpcBodyJson -ContentType 'application/json'
+                    # ROOT CAUSE (2026-08-28). This endpoint is DOCUMENTED to return a Stream:
+                    # Microsoft's own example response is
+                    #     HTTP/1.1 200 OK
+                    #     Content-Type: application/octet-stream
+                    #     { "TotalRowCount": N, "Schema": [...], "Values": [[...]] }
+                    # -- a JSON body served under a NON-JSON content type. Invoke-MgGraphRequest
+                    # refuses to auto-parse that and throws ValidationMetadataException
+                    # ("Non-Json response of OctetStream ... specify -OutputFilePath"), so the
+                    # previous direct call could NEVER succeed: every run fell into the catch
+                    # below, the provisioned-list fallback supplied no hours, and
+                    # 150-CloudPcUtilization then booked full-cost reclaims on that absence.
+                    # Confirmed never to have worked -- no retained run in output/ has a populated
+                    # "Cloud PC Total Hours (90d)" column, on any tenant.
+                    # The fix is the pattern this repo already uses for every other
+                    # stream-returning report (Helpers.psm1 Download-GraphReport): take the stream
+                    # to a file, then parse it. -AsHashtable is load-bearing -- the Schema/Values
+                    # reads below use the hashtable ContainsKey API.
+                    $cpcTempFile = Join-Path ([System.IO.Path]::GetTempPath()) "loa_cpc_$([guid]::NewGuid().ToString('N')).json"
+                    $cpcResp = $null
+                    try {
+                        Invoke-GraphWithRetry -Method POST -Uri $cpcUri -Body $cpcBodyJson -ContentType 'application/json' -OutputFilePath $cpcTempFile
+                        if (Test-Path -LiteralPath $cpcTempFile) {
+                            $cpcRaw = Get-Content -LiteralPath $cpcTempFile -Raw -Encoding UTF8
+                            if (-not [string]::IsNullOrWhiteSpace($cpcRaw)) {
+                                $cpcResp = $cpcRaw | ConvertFrom-Json -AsHashtable
+                            }
+                        }
+                    } finally {
+                        Remove-Item -LiteralPath $cpcTempFile -Force -ErrorAction SilentlyContinue
+                    }
+                    # An empty or unparseable body is a failure to MEASURE, not a measured zero:
+                    # stop paging and let the row-count derivation below report it as unloaded.
+                    if ($null -eq $cpcResp) { break }
 
                     if (-not $cpcSchema -and $cpcResp.ContainsKey('Schema')) { $cpcSchema = $cpcResp['Schema'] }
                     $cpcVals = if ($cpcResp.ContainsKey('Values')) { $cpcResp['Values'] } else { $null }
@@ -245,8 +277,19 @@ function Get-TenantSkuInventory {
                         $cloudPcUsageData.Add([PSCustomObject]$obj)
                     }
                 }
-                $cloudPcUsageLoaded = $true
-                Write-Host "    Cloud PC usage report: $($cloudPcUsageData.Count) Cloud PC(s)" -ForegroundColor DarkGreen
+                # The flag means "per-user connection hours were MEASURED" -- not "the call did
+                # not throw". Derived from the rows actually materialised so that an empty 200, a
+                # changed payload shape, a null body and the catch path all converge on $false.
+                # $provisionedCloudPCs.Count -gt 0 is already proven above, so zero rows here is a
+                # provable failure to measure Cloud PCs we know exist.
+                $cloudPcUsageLoaded = ($cloudPcUsageData.Count -gt 0)
+                if ($cloudPcUsageLoaded) {
+                    Write-Host "    Cloud PC usage report: $($cloudPcUsageData.Count) Cloud PC(s)" -ForegroundColor DarkGreen
+                } else {
+                    Write-Log "Cloud PC usage report returned no rows for $($provisionedCloudPCs.Count) provisioned Cloud PC(s) - utilization cannot be assessed" -Level WARN
+                    Write-Host "    Cloud PC usage report returned no rows - utilization will not be assessed" -ForegroundColor Yellow
+                    if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Cloud PC usage - report returned no rows") }
+                }
             } catch {
                 Write-Log "Cloud PC aggregated report failed - falling back to provisioned list" -Level WARN -ErrorRecord $_
                 Write-Host "    Cloud PC usage report unavailable - using provisioned list: $($_.Exception.Message)" -ForegroundColor Yellow
@@ -254,12 +297,19 @@ function Get-TenantSkuInventory {
                     $cloudPcUsageData.Add([PSCustomObject]@{
                         CloudPcId = $cpcDev.Id; ManagedDeviceName = $cpcDev.ManagedDeviceName
                         UserPrincipalName = $cpcDev.UserPrincipalName; TotalUsageInHour = $null
-                        CreatedDate = $null; LastActiveTime = $cpcDev.LastModifiedDateTime
+                        # LastActiveTime stays NULL on this path. lastModifiedDateTime is when the
+                        # Cloud PC RECORD changed (reprovision, rename, policy edit) -- not a
+                        # connection. :289-301 below derives a "days since last connection" from
+                        # whatever sits here, so putting a modification time in it rendered
+                        # "last Cloud PC connection N days ago" from a fact that is not a connection.
+                        CreatedDate = $null; LastActiveTime = $null
                         PcType = $cpcDev.ServicePlanName; DaysSinceLastSignIn = $null
                         NeverSignedIn = $null; CloudPCStatus = if ($cpcDev.PSObject.Properties['Status']) { $cpcDev.Status } else { $null }
                     })
                 }
-                $cloudPcUsageLoaded = $true
+                # No flag assignment here BY DESIGN -- see the derivation on the success path.
+                # The fallback supplies inventory (type, device name) but measures no hours, and
+                # an unmeasured collection must never present as a measured zero.
             }
         } else {
             Write-Host "    No Cloud PCs provisioned - skipping usage report" -ForegroundColor Yellow
