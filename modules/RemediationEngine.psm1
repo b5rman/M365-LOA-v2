@@ -465,7 +465,7 @@ function Build-RemediationPlan {
         #
         # The discriminator is the member's OWN ROUTING TAG's total, not the user's own figure,
         # not the Hygiene flag, and NOT the package total. Measured on the reference run: 163 of
-        # 261 memberships book EUR 0, and most legitimately -- 'Downgrade Business Premium to
+        # 255 memberships book EUR 0, and most legitimately -- 'Downgrade Business Premium to
         # Standard' (94 users) and 'Right-size resource-account licensing' (29) are whole reviews
         # that book nothing for ANYONE, and both are Hygiene:false, so suppressing per-user or on
         # Hygiene would delete them outright. A tag that earns nothing all run IS the review; a
