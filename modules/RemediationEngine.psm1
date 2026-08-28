@@ -465,8 +465,14 @@ function Build-RemediationPlan {
         # members vanished under the package-total form. Per-tag can only ever remove a SUBSET of
         # what per-package removed, so it is strictly the safer of the two.
         #
-        # Money is untouched by construction: every user removed here contributes EUR 0, so
-        # SavingsEUR below is unchanged and every subtotal still reconciles.
+        # Money is untouched: SavingsEUR below is the pre-filter accumulator total and is never
+        # recomputed from the kept members, so no package total, tier subtotal or headline moves.
+        # The stronger claim -- that the rendered member figures still SUM to the package total --
+        # holds only because per-row savings are non-negative (see the clamp note below): the keep
+        # condition drops on `-le 0`, so a hypothetical NEGATIVE member would leave the list while
+        # its contribution stayed in the total, and the dashboard renders both figures side by
+        # side. Unreachable from real pipeline output; documented rather than defended against,
+        # because `-ne 0` would instead show a negative euro figure to a customer.
         # No `-and $acc.SavingsEUR -gt 0` short-circuit here: with a per-tag rule it would be a
         # provable no-op (a zero package total means every tag total is zero, so the loop keeps
         # everyone anyway) and therefore un-mutatable code -- removing it changed no test.
