@@ -2787,6 +2787,87 @@ Describe 'Light theme: browser-painted colours and control contrast' {
             }
         }
     }
+
+    It 'A sortable header hover fill resolves through tokens BOTH theme blocks define' {
+        # Reported from a real run: in the light theme the hovered "Category" header of a
+        # tile drill-down modal painted a dark indigo with barely-readable text. The rule
+        # resolved through a token the light block never restates, so the hover kept its
+        # dark value while the rest of the page went light -- th text measured 1.73:1 on it
+        # (WCAG AA wants 4.5:1). This is the class guard: whatever token a header hover
+        # names, both themes have to define it. A dashboard with no such rule contributes
+        # nothing here, so the sweep asserts it found at least one rule overall.
+        $seen = 0
+        foreach ($f in $script:tcFiles) {
+            $src = Get-Content (Join-Path $script:tcRoot $f) -Raw
+            $dark  = [regex]::Match($src, '(?s):root\{(.*?)\}').Groups[1].Value
+            $light = [regex]::Match($src, '(?s):root\[data-theme="light"\]\{(.*?)\}').Groups[1].Value
+
+            foreach ($rule in [regex]::Matches($src, '(?m)^[^\r\n{}]*\bth\b[^\r\n{}]*:hover[^\r\n{}]*\{[^}]*\}')) {
+                if ($rule.Value -notmatch 'background') { continue }
+                $seen++
+                $tokens = @([regex]::Matches($rule.Value, 'var\((--[a-z0-9-]+)\)') | ForEach-Object { $_.Groups[1].Value })
+                $tokens.Count | Should -BeGreaterThan 0 `
+                    -Because "$f paints a header hover with a literal colour instead of a token, so it cannot follow the theme: $($rule.Value)"
+                foreach ($t in $tokens) {
+                    $dark  | Should -Match ([regex]::Escape($t) + '\s*:') -Because "$f dark theme must define $t"
+                    $light | Should -Match ([regex]::Escape($t) + '\s*:') `
+                        -Because "$f light theme must restate $t, or the header hover keeps its dark fill while the page is light"
+                }
+            }
+        }
+        $seen | Should -BeGreaterThan 0 -Because 'a vacuous sweep would hide exactly the rule this guards'
+    }
+
+    It 'The heatmap header hover keeps its dark fill and clears WCAG AA in the light theme' {
+        # The value half of the guard above. Dark is pinned to the fill this rule has always
+        # painted, so the fix provably changed nothing for dark-theme viewers; light is
+        # checked by computing the real contrast of the header text token against it, so a
+        # future edit cannot quietly drop a too-dark (or too-pale) colour in.
+        $src = Get-Content (Join-Path $script:tcRoot 'M365-Heatmap.ps1') -Raw
+        $rule = [regex]::Match($src, '\bth:hover\{[^}]*\}')
+        $rule.Success | Should -BeTrue -Because 'the heatmap must style its sortable header hover'
+        $rule.Value | Should -Not -Match '--purple-dim' `
+            -Because 'that token is declared only in the dark block, so it paints the dark fill in light mode'
+
+        $token = [regex]::Match($rule.Value, 'background:var\((--[a-z0-9-]+)\)').Groups[1].Value
+        $token | Should -Not -BeNullOrEmpty
+
+        $dark  = [regex]::Match($src, '(?s):root\{(.*?)\}').Groups[1].Value
+        $light = [regex]::Match($src, '(?s):root\[data-theme="light"\]\{(.*?)\}').Groups[1].Value
+        $hexOf = { param($css, $name) [regex]::Match($css, [regex]::Escape($name) + '\s*:\s*(#[0-9a-fA-F]{6})').Groups[1].Value }
+
+        $darkHover  = & $hexOf $dark  $token
+        $lightHover = & $hexOf $light $token
+        $lightText  = & $hexOf $light '--text-secondary'
+        foreach ($v in @($darkHover, $lightHover, $lightText)) {
+            $v | Should -Match '^#[0-9a-fA-F]{6}$' -Because 'every value this test reasons about must have been read out of the source'
+        }
+
+        $darkHover.ToLower() | Should -Be '#362878' `
+            -Because 'the dark theme must keep the exact fill it painted before the light-theme fix'
+        $lightHover.ToLower() | Should -Not -Be '#362878' `
+            -Because 'the light theme must not reuse the dark fill -- that is the reported defect'
+
+        # WCAG 2.x relative luminance, flat so no scriptblock calls another one.
+        $contrastOf = {
+            param([string]$hexA, [string]$hexB)
+            $lums = foreach ($hex in @($hexA, $hexB)) {
+                $lin = foreach ($i in 0, 2, 4) {
+                    $c = [Convert]::ToInt32($hex.TrimStart('#').Substring($i, 2), 16) / 255.0
+                    if ($c -le 0.03928) { $c / 12.92 } else { [math]::Pow((($c + 0.055) / 1.055), 2.4) }
+                }
+                0.2126 * $lin[0] + 0.7152 * $lin[1] + 0.0722 * $lin[2]
+            }
+            $hi = [math]::Max($lums[0], $lums[1]); $lo = [math]::Min($lums[0], $lums[1])
+            [math]::Round((($hi + 0.05) / ($lo + 0.05)), 2)
+        }
+        # Self-check: the reported defect must score below the bar, or this maths proves nothing.
+        (& $contrastOf '#54586e' '#362878') | Should -BeLessThan 4.5 `
+            -Because 'the pre-fix light-theme pairing is the case this assertion has to be able to catch'
+
+        (& $contrastOf $lightText $lightHover) | Should -BeGreaterOrEqual 4.5 `
+            -Because "13px header text needs WCAG AA on the hover fill; $lightText on $lightHover does not reach it"
+    }
 }
 
 Describe 'M365-Heatmap.ps1 -- tile membership + category/tile lens split (BF-141, BF-142)' {
