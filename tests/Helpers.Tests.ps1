@@ -4693,6 +4693,44 @@ Describe 'Test-NoCloudMailbox (single consideration point for the mailbox-locati
     }
 }
 
+Describe 'BF-171 -- Test-MdoCoverageDomainScopeOnly' {
+    <#
+    Run analysis 2026-08-28. The orchestrator's domain-based MDO fallback credits
+    `DomainScope:<domain>` coverage by UPN-domain match alone -- no mailbox check. An
+    account with NO Exchange Online mailbox anywhere (MailboxLocation 'None') then read
+    as "covered by 1 MDO policy", producing a self-contradicting card (no-mailbox
+    disclosure beside an MDO P1 pricing line). This predicate isolates the domain-only
+    case: $true only when every source in the coverage string is a DomainScope:* entry,
+    so the orchestrator can withhold the assignment without touching a mixed set (a
+    per-mailbox or tenant-wide source structurally implies a mailbox exists).
+
+    Fail-closed direction: empty coverage is NOT "domain-only" (there is nothing to
+    gate), and a MIXED set is NOT "domain-only" (some other signal disagrees) -- both
+    keep coverage.
+    #>
+    It 'Is false for an empty string (empty coverage is not "domain-only" -- nothing to gate)' {
+        Test-MdoCoverageDomainScopeOnly -Coverage '' | Should -BeFalse
+    }
+    It 'Is false for $null (bound as an empty string by the [string] param cast)' {
+        Test-MdoCoverageDomainScopeOnly -Coverage $null | Should -BeFalse
+    }
+    It 'Is true for a single DomainScope entry' {
+        Test-MdoCoverageDomainScopeOnly -Coverage 'DomainScope:contoso.com' | Should -BeTrue
+    }
+    It 'Is true for two DomainScope entries joined "; " (the real orchestrator join -- catches a bare -split '';'' regression, since an un-trimmed '' DomainScope:b.com'' would fail the ^DomainScope: match)' {
+        Test-MdoCoverageDomainScopeOnly -Coverage 'DomainScope:a.com; DomainScope:b.com' | Should -BeTrue
+    }
+    It 'Is false for a mixed set (a per-mailbox SafeLinks source alongside DomainScope) -- fails closed, keeps coverage' {
+        Test-MdoCoverageDomainScopeOnly -Coverage 'SafeLinks:Policy1; DomainScope:contoso.com' | Should -BeFalse
+    }
+    It 'Is false for a lone per-mailbox SafeLinks source (no DomainScope entry at all)' {
+        Test-MdoCoverageDomainScopeOnly -Coverage 'SafeLinks:Policy1' | Should -BeFalse
+    }
+    It 'Is false for BuiltInProtection alone (tenant-wide free preset, not a domain-scope entry)' {
+        Test-MdoCoverageDomainScopeOnly -Coverage 'BuiltInProtection' | Should -BeFalse
+    }
+}
+
 Describe 'Get-HoldDisclosure suppresses the hold errand when no Exchange Online mailbox exists' {
     <#
     THE POINT OF THE WHOLE FEATURE. PR #123 stopped 010/030/040 asserting "no litigation hold

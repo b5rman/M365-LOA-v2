@@ -376,7 +376,16 @@ function Build-ExecutiveSummary {
     }
 
     # -- Tier 2 --
-    & $addRow "Tier 2" "E3/E5 to Frontline F1/F3 (web/mobile only users)" (& $tagCount @('FRONTLINE','FRONTLINE_RESCUE','FRONTLINE_BLOCKED')) (& $catSavings "Frontline Right-Sizing") ""
+    # BF-173 (2026-08-28): the Amount switches from $catSavings to the per-tag slice sum so
+    # that it describes the SAME population as the Users column beside it. $catSavings books
+    # the WHOLE row of every user whose PRIMARY category is 'Frontline Right-Sizing', which
+    # both smuggles co-fired findings' euros onto this row and drops a Frontline slice earned
+    # by a user whose primary went elsewhere (run 20260828_174043: a FRONTLINE_RESCUE slice of
+    # 27.12 sat on a Stale-Sign-In-primary row and reached no exec row at all, while the row
+    # showed 10 tag carriers against money summed over 9 primary rows). Slices are RAW pre-cap
+    # and DISPLAY-ONLY -- the Tier 2 subtotal below still derives independently (BF-152
+    # contract). Tag list is deliberately identical to the Users column's.
+    & $addRow "Tier 2" "E3/E5 to Frontline F1/F3 (web/mobile only users)" (& $tagCount @('FRONTLINE','FRONTLINE_RESCUE','FRONTLINE_BLOCKED')) (& $tagSliceSavings @('FRONTLINE','FRONTLINE_RESCUE','FRONTLINE_BLOCKED')) ""
     & $addRow "Tier 2" "Business Standard to Basic (no desktop apps used)" (& $tagCount @('BIZ_DOWNGRADE','BIZ_BASIC_REVIEW')) (& $catSavings "Business Downgrade") ""
     & $addRow "Tier 2" "Exchange Plan 2 to Plan 1 (mailbox under 50 GB)" (& $tagCount @('EXO_RIGHTSIZE')) (& $catSavings "EXO Right-Sizing") ""
     & $addRow "Tier 2" "E3 + Add-Ons to E5 Upgrade (cheaper as E5)" (& $tagCount @('SUITE_INVERSION','E5_CONSOLIDATION')) (& $catSavings "Suite Inversion") ""
@@ -407,7 +416,12 @@ function Build-ExecutiveSummary {
     # row showed a count with no euros next to every sibling row that does. Fixed.
     & $addRow "Tier 2" "Windows License Waste (no Windows activation)" (& $tagCount @('WINDOWS_WASTE')) (& $catSavings "Windows License Waste") ""
     & $addRow "Tier 2" "E5 Voice Review (0 PSTN calls)" (& $tagCount @('E5_VOICE')) (& $catSavings "E5 Voice Review") ""
-    & $addRow "Tier 2" "Teams Unbundling (zero Teams activity on bundled suite)" (& $tagCount @('TEAMS_UNBUNDLING')) (& $catSavings "Teams Unbundling") ""
+    # BF-173 (2026-08-28): same conversion as the Frontline row above -- count and money must
+    # cover the same population. The measured case on run 20260828_174043: a TEAMS_UNBUNDLING-
+    # primary row also carrying CPC_NEVER_SIGNED_IN booked its whole 486.24 here, of which
+    # 452.40 was Cloud PC money; the 27 tag carriers' own TEAMS_UNBUNDLING slices sum to
+    # 913.68, not the 1,196.88 $catSavings reported. Display-only, subtotal untouched.
+    & $addRow "Tier 2" "Teams Unbundling (zero Teams activity on bundled suite)" (& $tagCount @('TEAMS_UNBUNDLING')) (& $tagSliceSavings @('TEAMS_UNBUNDLING')) ""
     # 226-IntuneDeviceStale's tags carry their own category, so catCount('Device Account
     # Review') never counted the stale-device half of this row's own title; the tag set
     # finally matches what the label claims. Finding #12 (2026-07-20): the Amount had the
@@ -421,6 +435,15 @@ function Build-ExecutiveSummary {
     # whose $tagCount does not count those users, which is the count-vs-money mismatch
     # finding #12 fixed in the other direction. It is invisible only because 225 books 0.
     & $addRow "Tier 2" "Device Account / Stale Intune device reclaim" (& $tagCount @('DEVICE_ACCOUNT','INTUNE_DEVICE_STALE','INTUNE_DEVICE_NEVER_SYNCED')) ((& $catSavings "Device Account Review") + (& $catSavings "Intune Device Reclaim")) ""
+    # BF-173 / run-analysis observation (2026-08-28): 150-CloudPcUtilization's reclaim and
+    # downsize findings had NO named exec row anywhere -- on run 20260828_174043 EUR 2,714.40
+    # of Cloud PC money sat inside the TIER 2 SUBTOTAL with nothing naming it (2,262.00 under
+    # the 'Dormant Cloud PC' category plus 452.40 hidden inside the Teams Unbundling row). The
+    # 'Cloud PC' section rows further down stay COUNT-ONLY by design; this is the money row.
+    # Slice-based for the same reason as the two rows above (BF-152 arbitrage precedent): a
+    # carrier whose euros booked under another primary still shows its true Cloud PC portion.
+    # DISPLAY ONLY -- it changes no subtotal (both subtotals derive from $UserRows directly).
+    & $addRow "Tier 2" "Cloud PC Reclaim / Downsize (dormant, never-used, or low-usage Cloud PC)" (& $tagCount @('CPC_DORMANT','CPC_NEVER_SIGNED_IN','CPC_LOW_USAGE')) (& $tagSliceSavings @('CPC_DORMANT','CPC_NEVER_SIGNED_IN','CPC_LOW_USAGE')) ""
     & $addRow "Tier 2" "Admin Review (admin account on paid productivity SKU)" (& $tagCount @('ADMIN_REVIEW')) (& $catSavings "Admin Review") ""
     & $addRow "Tier 2" "Forwarding Mailbox (forward-only or low-activity forwarding)" (& $tagCount @('FORWARDING_MAILBOX')) (& $catSavings "Forwarding Mailbox") ""
     & $addRow "Tier 2" "Non-Human Add-On (Copilot/Visio/PBI/Project on shared/room)" (& $tagCount @('NON_HUMAN_ADDON')) (& $catSavings "Non-Human Add-On") ""
@@ -479,7 +502,9 @@ function Build-ExecutiveSummary {
     # -- Tenant-Level --
     & $addRow "Tenant" "Overlapping Assignments (same SKU via direct + group)" (& $tagCount @('OVERLAPPING')) "" ""
     & $addRow "Tenant" "Intune Entitlement Unused (0 enrolled devices)" (& $tagCount @('INTUNE_SHELFWARE')) "" ""
-    & $addRow "Tenant" "Inactive Teams Entitlement (Without Teams SKU)" (& $tagCount @('TEAMS_UNBUNDLING')) (& $catSavings "Teams Unbundling") ""
+    # BF-173: twin of the Tier-2 'Teams Unbundling' row above -- same tag, same slice sum, so
+    # the two rows cannot disagree about the same finding's money.
+    & $addRow "Tenant" "Inactive Teams Entitlement (Without Teams SKU)" (& $tagCount @('TEAMS_UNBUNDLING')) (& $tagSliceSavings @('TEAMS_UNBUNDLING')) ""
 
     # -- Teams Rooms Basic vs Pro optimization --
     $teamsRoomsProSkus   = @('Microsoft_Teams_Rooms_Pro','MEETING_ROOM','MTR_PREM')
@@ -567,8 +592,15 @@ function Build-ExecutiveSummary {
     & $addRow "Copilot" "Reclaim (zero Copilot, zero M365)" (& $tagCount @('COPILOT_RECLAIM')) (& $tagSavings @('COPILOT_RECLAIM')) ""
 
     # -- Cloud PC --
-    & $addRow "Cloud PC" "Dormant Cloud PC (0 hours in 90 days)" (& $tagCount @('CPC_DORMANT','CPC_NEVER_SIGNED_IN')) "" ""
-    & $addRow "Cloud PC" "Cloud PC Review (< 10 hours in 90 days)" (& $tagCount @('CPC_LOW_USAGE')) "" ""
+    # BF-172 (2026-08-28): these labels used to claim '90 days'. The aggregated Cloud PC
+    # connection report is requested with select/top/skip ONLY -- no timespan filter -- so it
+    # follows neither -ReportPeriod nor any window this tool chooses, and Microsoft's own
+    # utilization doc describes the device-list 'Time connected' hours as covering the last
+    # four weeks. A '0 hours in 90 days' label overstated the dormancy evidence roughly 3x.
+    # Wording now matches the RC6 card texts in 150-CloudPcUtilization and the heatmap.
+    # Count-only BY DESIGN -- the money lives on the Tier-2 'Cloud PC Reclaim / Downsize' row.
+    & $addRow "Cloud PC" "Dormant Cloud PC (0 connected hours in the report window)" (& $tagCount @('CPC_DORMANT','CPC_NEVER_SIGNED_IN')) "" ""
+    & $addRow "Cloud PC" "Cloud PC Review (< 10 connected hours in the report window)" (& $tagCount @('CPC_LOW_USAGE')) "" ""
 
     # -- Risk --
     & $addRow "Risk" "Dormant Admin Accounts" (& $catCount "Dormant Admin Review") "" ""
@@ -947,7 +979,9 @@ function Export-OptimizationSummaryText {
     $tier2Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier2Total / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
 
     # ── Tier 2 individual savings ──
-    $frontlineSavings         = & $catSavings "Frontline Right-Sizing"
+    # BF-173: slice sum over the same three tags the line's Users figure counts (see the
+    # note beside $teamsUnbundlingSavings below).
+    $frontlineSavings         = & $tagSliceSavings @('FRONTLINE','FRONTLINE_RESCUE','FRONTLINE_BLOCKED')
     $businessBasicSavings     = & $catSavings "Business Downgrade"
     $exoPlan2Savings          = & $catSavings "EXO Right-Sizing"
     $e5UpgradeSavings         = (& $catSavings "Suite Inversion")
@@ -955,9 +989,13 @@ function Export-OptimizationSummaryText {
     # BF-152: these four are the .txt twins of the exec-CSV arbitrage rows and switch to the
     # per-tag slice sum for the same reason -- a whole-row sum here printed euros that
     # belonged to co-fired findings. The remaining $tagSavings readers below (PBI_OVERLAP /
-    # EXO_KIOSK / BIZ_PREMIUM_INVERSION / FRONTLINE_RESCUE) are deliberately NOT switched:
-    # their exec-CSV siblings use $catSavings, so changing them here would break the .txt <->
-    # CSV agreement this batch is fixing. Tracked as a follow-up question, not changed here.
+    # EXO_KIOSK / BIZ_PREMIUM_INVERSION) are deliberately NOT switched: their exec-CSV
+    # siblings use $catSavings, so changing them here would break the .txt <-> CSV agreement
+    # this batch is fixing. Tracked as a follow-up question, not changed here.
+    # BF-173 (2026-08-28) narrowed that list: FRONTLINE_RESCUE left it because the Frontline
+    # Tier-2 line above is now slice-based over all three FRONTLINE* tags. $frontlineRescueSavings
+    # below feeds the SEPARATE 'F-License blocked -> E1/Basic alternative' narrative line, which
+    # has no exec-CSV twin at all, so it keeps its whole-row shape (FU-09 territory).
     $e1DowngradeSavings       = & $tagSliceSavings @('E1_TO_BASIC')
     $o365E3DowngradeSavings   = & $tagSliceSavings @('E3_TO_E1')
     $e3DowngradeSavings       = & $tagSliceSavings @('E3_TO_BP')
@@ -967,8 +1005,22 @@ function Export-OptimizationSummaryText {
     $exoKioskSavings          = & $tagSavings @('EXO_KIOSK')
     $bizPremInversionSavings  = & $tagSavings @('BIZ_PREMIUM_INVERSION')
     $frontlineRescueSavings   = & $tagSavings @('FRONTLINE_RESCUE')
-    $teamsUnbundlingSavings   = & $catSavings "Teams Unbundling"
-    $teamsUnbundlingCount     = & $catCount   "Teams Unbundling"
+    # BF-173 (2026-08-28): .txt twins of the exec-CSV rows converted in Build-ExecutiveSummary.
+    # Money is the per-tag slice sum and the count is tag-based, so each line's euros and its
+    # user count describe one population -- and the .txt agrees with its CSV row. $catSavings
+    # booked the whole row of every primary carrier (which smuggled a co-fired Cloud PC slice
+    # into the Teams Unbundling figure on run 20260828_174043) and $catCount missed carriers
+    # demoted out of the primary slot. $frontlineRowCount is a SEPARATE counter from
+    # $frontlineCandidate on purpose: that one means 'FRONTLINE tag only' and is what the
+    # RIGHT-SIZING / Frontline-candidates lines below deliberately report.
+    $teamsUnbundlingSavings   = & $tagSliceSavings @('TEAMS_UNBUNDLING')
+    $teamsUnbundlingCount     = & $tagCount   @('TEAMS_UNBUNDLING')
+    $frontlineRowCount        = & $tagCount   @('FRONTLINE','FRONTLINE_RESCUE','FRONTLINE_BLOCKED')
+    # New Tier-2 Cloud PC line (run-analysis observation, 2026-08-28): 150's reclaim/downsize
+    # money had no named line on either surface. Slice-based, display only -- $tier2Total above
+    # is computed independently and is unaffected.
+    $cpcReclaimSav            = & $tagSliceSavings @('CPC_DORMANT','CPC_NEVER_SIGNED_IN','CPC_LOW_USAGE')
+    $cpcReclaimCount          = & $tagCount   @('CPC_DORMANT','CPC_NEVER_SIGNED_IN','CPC_LOW_USAGE')
     # Categories that previously had no displayed line item but DO contribute to the Tier subtotals.
     $neverSignedInSav         = & $catSavings "Never Signed In"
     $sharedMbxCandSav         = & $catSavings "Shared Mailbox Candidate"
@@ -1181,7 +1233,7 @@ function Export-OptimizationSummaryText {
 
     # ── TIER 2 ──
     [void]$sb.AppendLine("  TIER 2 -- Right-Sizing Opportunities:")
-    [void]$sb.AppendLine("    E3/E5 -> Frontline F1/F3 (web/mobile only)       : $E$($frontlineSavings.ToString('N2'))  ($frontlineCandidate users)")
+    [void]$sb.AppendLine("    E3/E5 -> Frontline F1/F3 (web/mobile only)       : $E$($frontlineSavings.ToString('N2'))  ($frontlineRowCount users)")
     [void]$sb.AppendLine("    Biz Standard -> Basic (no desktop apps used)      : $E$($businessBasicSavings.ToString('N2'))  ($businessDowngrade users)")
     [void]$sb.AppendLine("    Exchange Plan 2 -> Plan 1 (mailbox <50 GB)        : $E$($exoPlan2Savings.ToString('N2'))  ($exoPlan2Review users)")
     [void]$sb.AppendLine("    E3 + Add-Ons -> E5 Upgrade (cheaper as E5)        : $E$($e5UpgradeSavings.ToString('N2'))  ($suiteInversion users: $e5Upgrade inversion + $e5Consolidation consolidation)")
@@ -1197,6 +1249,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    F-License blocked -> E1/Basic alternative         : $E$($frontlineRescueSavings.ToString('N2'))  ($frontlineRescue users)")
     [void]$sb.AppendLine("    Teams Unbundling (zero Teams on bundled suite)    : $E$($teamsUnbundlingSavings.ToString('N2'))  ($teamsUnbundlingCount users)")
     [void]$sb.AppendLine("    Device account / Stale Intune device reclaim     : $E$($deviceAcctSav.ToString('N2'))  ($deviceAcctCount users)")
+    [void]$sb.AppendLine("    Cloud PC reclaim / downsize (dormant/low usage)  : $E$($cpcReclaimSav.ToString('N2'))  ($cpcReclaimCount users)")
     [void]$sb.AppendLine("    Admin review (admin on paid productivity SKU)     : $E$($adminReviewSav.ToString('N2'))  ($adminReviewCount users)")
     [void]$sb.AppendLine("    Forwarding mailbox                                : $E$($forwardingSav.ToString('N2'))  ($forwardingCount users)")
     [void]$sb.AppendLine("    Non-human add-on (Copilot/Visio/PBI/Project)      : $E$($nonHumanAddonSav.ToString('N2'))  ($nonHumanAddonCount users)")
@@ -1385,7 +1438,12 @@ function Export-OptimizationSummaryText {
     $cpcReview  = & $tagCount @('CPC_LOW_USAGE')
     if ($cpcDormant -gt 0 -or $cpcReview -gt 0) {
         [void]$sb.AppendLine("CLOUD PC UTILIZATION:")
-        [void]$sb.AppendLine("  Dormant Cloud PC (0 hrs/90d)  : $cpcDormant <- Cloud PC never connected; review whether the assignment is still needed")
+        # BF-172 (2026-08-28): the window claim ('90d') was fabricated -- the aggregated Cloud
+        # PC report carries no timespan filter (see the Cloud PC note in Build-ExecutiveSummary).
+        # The 'never connected' legend was also wrong for the row as a whole: it covers
+        # CPC_DORMANT (connected once, nothing recorded in the window) as well as
+        # CPC_NEVER_SIGNED_IN, and only 2 of 7 on run 20260828_174043 had never connected.
+        [void]$sb.AppendLine("  Dormant Cloud PC (0 hrs)      : $cpcDormant <- no recorded Cloud PC connection time; review whether the assignment is still needed")
         [void]$sb.AppendLine("  Cloud PC Review (< 10 hrs)    : $cpcReview <- very low Cloud PC usage; review whether the assignment is still justified")
         [void]$sb.AppendLine("")
     }
@@ -1550,9 +1608,10 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    surfacing, and capacity queue (waiting member) tracking. Requires CloudLicensing.Read")
     [void]$sb.AppendLine("    permission (CloudLicensing.Read.All). Gracefully skipped if not consented.")
     [void]$sb.AppendLine("  - Cloud PC (Windows 365) usage data: fetched via beta API (CloudPC.Read.All permission).")
-    [void]$sb.AppendLine("    Shows total connected hours in 90 days, last active time, and device type per Cloud PC.")
+    [void]$sb.AppendLine("    Shows total connected hours over the report's own recent window (the Cloud PC report is")
+    [void]$sb.AppendLine("    not scoped by -ReportPeriod), last active time, and device type per Cloud PC.")
     [void]$sb.AppendLine("    Users with CPC/W365 licenses but zero connection time are flagged as DORMANT CLOUD PC.")
-    [void]$sb.AppendLine("    Users with very low usage (< 10 hours/90 days) are flagged as CLOUD PC REVIEW.")
+    [void]$sb.AppendLine("    Users with very low usage (under 10 recorded hours) are flagged as CLOUD PC REVIEW.")
     [void]$sb.AppendLine("    Gracefully skipped if no CPC/W365 SKUs exist in the tenant or permission is not granted.")
     [void]$sb.AppendLine("  - Plan capabilities matrix (sourced from Microsoft Modern Work Plan Comparison docs)")
     [void]$sb.AppendLine("    drives enhanced right-sizing: frontline assessments now show specific cost savings,")

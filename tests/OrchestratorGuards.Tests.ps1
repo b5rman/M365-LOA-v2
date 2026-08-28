@@ -463,6 +463,80 @@ Describe 'ComplianceCollection.psm1 DLP scope-resolution silent catches now log 
     }
 }
 
+Describe 'M365-LOA-v08.ps1 BF-171 -- MDO DomainScope-only coverage withheld for no-mailbox accounts (source-shape assertions)' {
+    <#
+    Run analysis 2026-08-28. The $preMdo domain-based fallback (a few lines above the per-
+    user assignment) credits DomainScope:<domain> coverage by UPN-domain match alone, with
+    no check that the account has a mailbox at all -- an account with MailboxLocation
+    'None' then read as "covered by 1 MDO policy" (self-contradicting beside the "no
+    Exchange Online mailbox" disclosure). The fix withholds the per-user assignment when
+    the coverage is domain-scope-only AND MailboxLocation is 'None'.
+
+    Every assertion below slices the region between the '-- MDO policy coverage' comment
+    anchor and the '-- ComplianceDLP marker' comment anchor (the very next inline comment
+    block after it) and matches ONLY within that slice, so a stray mention of the helper
+    name or 'MailboxLocation' elsewhere in this 1000+-line file cannot satisfy the pin.
+    #>
+    It 'Extracts a non-empty MDO assignment region between its own comment anchor and the ComplianceDLP marker' {
+        $mdoAnchorIdx = $script:orchestratorSource.IndexOf('-- MDO policy coverage')
+        $dlpAnchorIdx = $script:orchestratorSource.IndexOf('-- ComplianceDLP marker')
+        $mdoAnchorIdx | Should -BeGreaterThan -1
+        $dlpAnchorIdx | Should -BeGreaterThan $mdoAnchorIdx
+        $region = $script:orchestratorSource.Substring($mdoAnchorIdx, $dlpAnchorIdx - $mdoAnchorIdx)
+        $region.Length | Should -BeGreaterThan 0
+    }
+
+    It 'Calls Test-MdoCoverageDomainScopeOnly inside the MDO assignment region' {
+        $mdoAnchorIdx = $script:orchestratorSource.IndexOf('-- MDO policy coverage')
+        $dlpAnchorIdx = $script:orchestratorSource.IndexOf('-- ComplianceDLP marker')
+        $mdoAnchorIdx | Should -BeGreaterThan -1
+        $dlpAnchorIdx | Should -BeGreaterThan $mdoAnchorIdx
+        $region = $script:orchestratorSource.Substring($mdoAnchorIdx, $dlpAnchorIdx - $mdoAnchorIdx)
+        $region | Should -Match 'Test-MdoCoverageDomainScopeOnly'
+    }
+
+    It 'References ctx.MailboxLocation compared against the literal ''None'' in the same region' {
+        $mdoAnchorIdx = $script:orchestratorSource.IndexOf('-- MDO policy coverage')
+        $dlpAnchorIdx = $script:orchestratorSource.IndexOf('-- ComplianceDLP marker')
+        $mdoAnchorIdx | Should -BeGreaterThan -1
+        $dlpAnchorIdx | Should -BeGreaterThan $mdoAnchorIdx
+        $region = $script:orchestratorSource.Substring($mdoAnchorIdx, $dlpAnchorIdx - $mdoAnchorIdx)
+        $region | Should -Match "MailboxLocation\s*-eq\s*'None'"
+    }
+
+    It 'Combines the DomainScopeOnly call and the MailboxLocation check with -and, not two unrelated mentions' {
+        $mdoAnchorIdx = $script:orchestratorSource.IndexOf('-- MDO policy coverage')
+        $dlpAnchorIdx = $script:orchestratorSource.IndexOf('-- ComplianceDLP marker')
+        $mdoAnchorIdx | Should -BeGreaterThan -1
+        $dlpAnchorIdx | Should -BeGreaterThan $mdoAnchorIdx
+        $region = $script:orchestratorSource.Substring($mdoAnchorIdx, $dlpAnchorIdx - $mdoAnchorIdx)
+        $callIdx = $region.IndexOf('Test-MdoCoverageDomainScopeOnly')
+        $callIdx | Should -BeGreaterThan -1
+        $window = $region.Substring($callIdx, [Math]::Min(300, $region.Length - $callIdx))
+        $window | Should -Match '-and'
+        $window | Should -Match "MailboxLocation\s*-eq\s*'None'"
+    }
+
+    It 'Gates the ctx.MdoPolicyCoverage/NonBuiltIn/Summary assignment behind an if -- not an unconditional assignment' {
+        $mdoAnchorIdx = $script:orchestratorSource.IndexOf('-- MDO policy coverage')
+        $dlpAnchorIdx = $script:orchestratorSource.IndexOf('-- ComplianceDLP marker')
+        $mdoAnchorIdx | Should -BeGreaterThan -1
+        $dlpAnchorIdx | Should -BeGreaterThan $mdoAnchorIdx
+        $region = $script:orchestratorSource.Substring($mdoAnchorIdx, $dlpAnchorIdx - $mdoAnchorIdx)
+        $region | Should -Match 'if\s*\(\s*-not\s+\$_mdoNoMailboxDomainFallback\s*\)\s*\{'
+        $region | Should -Match '\$ctx\.MdoPolicyCoverage\s*='
+    }
+
+    It 'Still assigns from $preMdo[$upn] when $preMdo.ContainsKey($upn) is true (the pre-existing gate is not removed, only tightened)' {
+        $mdoAnchorIdx = $script:orchestratorSource.IndexOf('-- MDO policy coverage')
+        $dlpAnchorIdx = $script:orchestratorSource.IndexOf('-- ComplianceDLP marker')
+        $mdoAnchorIdx | Should -BeGreaterThan -1
+        $dlpAnchorIdx | Should -BeGreaterThan $mdoAnchorIdx
+        $region = $script:orchestratorSource.Substring($mdoAnchorIdx, $dlpAnchorIdx - $mdoAnchorIdx)
+        $region | Should -Match '\$preMdo\.ContainsKey\(\$upn\)'
+    }
+}
+
 Describe 'M365-LOA-v08.ps1 ComplianceDLP token + DLP-scope wiring (source-shape assertions)' {
     It 'Stamps the ComplianceDLP token gated on (-not Loaded) OR (-not DlpPoliciesLoaded)' {
         $script:orchestratorSource | Should -Match "MissingDataSources\s*\+=\s*'ComplianceDLP'"

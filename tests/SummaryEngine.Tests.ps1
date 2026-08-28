@@ -1731,3 +1731,177 @@ Describe 'BF-152 -- arbitrage display rows book only their own tag slice (column
         [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]400)
     }
 }
+
+# ================================================================
+# BF-173 / BF-172 -- exec + .txt display rows for Frontline, Teams Unbundling
+# and Cloud PC. Fixture idiom follows the BF-152 Describe above: 'Savings Breakdown'
+# is CSV column 98 ('TAG=amount;TAG=amount', invariant-culture, RAW pre-cap) and is
+# added to a fixture row only when -Breakdown is passed, so omitting it exercises the
+# trimmed-CSV fallback exactly as a real trimmed export would.
+# ================================================================
+
+Describe 'BF-173 -- Frontline / Teams Unbundling / Cloud PC display rows book only their own tag slices' {
+
+    BeforeAll {
+        # 'vlada@c.com' is the measured repro from run 20260828_174043: primary category
+        # Teams Unbundling, whole row 486.24, of which only 33.84 is TEAMS_UNBUNDLING money --
+        # the other 452.40 is a co-fired Cloud PC never-signed-in reclaim.
+        # 'iris@c.com' is the mirror-image defect: a FRONTLINE_RESCUE slice on a row whose
+        # PRIMARY is Stale Sign-In, so $catSavings("Frontline Right-Sizing") never saw it.
+        # 'dorm@c.com' is a Tier-1 control so the subtotal invariance test has both tiers.
+        $script:bf173Rows = @(
+            (New-MockUserRow -UPN 'vlada@c.com' -AnnualCost 600 -Savings 486.24 -Category 'Teams Unbundling' `
+                -Tags 'TEAMS_UNBUNDLING; CPC_NEVER_SIGNED_IN' -Breakdown 'TEAMS_UNBUNDLING=33.84;CPC_NEVER_SIGNED_IN=452.40')
+            (New-MockUserRow -UPN 'iris@c.com' -AnnualCost 300 -Savings 27.12 -Category 'Stale Sign-In' `
+                -Tags 'STALE_SIGNIN; FRONTLINE_RESCUE' -Breakdown 'FRONTLINE_RESCUE=27.12')
+            (New-MockUserRow -UPN 'fl@c.com' -AnnualCost 400 -Savings 120 -Category 'Frontline Right-Sizing' `
+                -Tags 'FRONTLINE' -Breakdown 'FRONTLINE=120.00')
+            (New-MockUserRow -UPN 'cpc@c.com' -AnnualCost 500 -Savings 200 -Category 'Cloud PC Review' `
+                -Tags 'CPC_LOW_USAGE' -Breakdown 'CPC_LOW_USAGE=200.00')
+            (New-MockUserRow -UPN 'dorm@c.com' -AnnualCost 400 -Savings 400 -Category 'Dormant' `
+                -Tags 'DORMANT' -Breakdown 'DORMANT=400.00')
+        )
+        $script:bf173Sum = Build-ExecutiveSummary -UserRows $script:bf173Rows -SkuInventoryData @{}
+
+        function script:Get-Bf173Row {
+            param([string]$Tier, [string]$CategoryLike)
+            $script:bf173Sum | Where-Object { $_.Tier -eq $Tier -and $_.Category -like $CategoryLike } | Select-Object -First 1
+        }
+    }
+
+    It 'The Teams Unbundling row books only the TEAMS_UNBUNDLING slice, not the co-fired Cloud PC money' {
+        $row = Get-Bf173Row -Tier 'Tier 2' -CategoryLike 'Teams Unbundling*'
+        $row | Should -Not -BeNullOrEmpty
+        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]33.84) -Because 'the other 452.40 on that row is a CPC_NEVER_SIGNED_IN reclaim, not Teams money'
+        [decimal]$row.'Annual Amount (EUR)' | Should -Not -Be ([decimal]486.24) -Because 'the whole-row catSavings figure is exactly the BF-173 defect'
+        $row.Users | Should -Be 1 -Because 'the Users column stays tag-based and must not move'
+    }
+
+    It 'The Cloud PC Reclaim / Downsize row books the Cloud PC slice that used to hide inside another row' {
+        $row = Get-Bf173Row -Tier 'Tier 2' -CategoryLike 'Cloud PC Reclaim / Downsize*'
+        $row | Should -Not -BeNullOrEmpty -Because 'the new Tier-2 row must exist'
+        # 452.40 (vlada, primary Teams Unbundling) + 200.00 (cpc@c.com, primary Cloud PC Review)
+        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]652.40)
+        [int]$row.Users | Should -BeGreaterOrEqual 1
+        [int]$row.Users | Should -Be 2 -Because 'both a demoted and a primary Cloud PC carrier count'
+    }
+
+    It 'The Frontline row includes a rescue slice carried by a Stale-Sign-In-primary user' {
+        $row = Get-Bf173Row -Tier 'Tier 2' -CategoryLike 'E3/E5 to Frontline*'
+        $row | Should -Not -BeNullOrEmpty
+        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]147.12) -Because '120.00 FRONTLINE + 27.12 FRONTLINE_RESCUE; the rescue slice used to land on no row at all'
+        $row.Users | Should -Be 2 -Because 'the count already covered both tags -- money now covers the same population'
+    }
+
+    It 'The tenant-level Inactive Teams Entitlement twin shows the same figure as its Tier-2 row' {
+        $tier2 = Get-Bf173Row -Tier 'Tier 2' -CategoryLike 'Teams Unbundling*'
+        $tenant = Get-Bf173Row -Tier 'Tenant' -CategoryLike 'Inactive Teams Entitlement*'
+        $tenant | Should -Not -BeNullOrEmpty
+        [decimal]$tenant.'Annual Amount (EUR)' | Should -Be ([decimal]$tier2.'Annual Amount (EUR)') -Because 'two rows describing one finding must not disagree about its money'
+    }
+
+    It 'The Cloud PC section rows stay count-only -- the money lives on the Tier-2 row' {
+        $dormant = Get-Bf173Row -Tier 'Cloud PC' -CategoryLike 'Dormant Cloud PC*'
+        $review  = Get-Bf173Row -Tier 'Cloud PC' -CategoryLike 'Cloud PC Review*'
+        $dormant | Should -Not -BeNullOrEmpty
+        $review  | Should -Not -BeNullOrEmpty
+        $dormant.'Annual Amount (EUR)' | Should -BeNullOrEmpty
+        $review.'Annual Amount (EUR)'  | Should -BeNullOrEmpty
+        $dormant.Users | Should -Be 1
+        $review.Users  | Should -Be 1
+    }
+
+    It 'Neither subtotal moves -- slices are display-only (BF-152 "never read a slice into a subtotal" contract)' {
+        # Expected values are derived HERE from the fixture rows using the documented
+        # residual semantics, not by importing the pre-change code:
+        #   Tier 1 = sum of whole-row savings over rows whose Assessment Category is in the
+        #            Tier-1 inclusion list -> only dorm@c.com ('Dormant') = 400.00
+        #   Tier 2 = sum of whole-row savings over rows with Savings > 0 whose category is
+        #            NOT excluded -> vlada 486.24 + iris 27.12 + fl 120.00 + cpc 200.00
+        # Both are whole-row sums: a slice figure (33.84 / 147.12 / 652.40) must never appear.
+        $t1 = Get-Bf173Row -Tier 'Tier 1' -CategoryLike 'TIER 1 SUBTOTAL'
+        $t2 = Get-Bf173Row -Tier 'Tier 2' -CategoryLike 'TIER 2 SUBTOTAL'
+        [decimal]$t1.'Annual Amount (EUR)' | Should -Be ([decimal]400.00)
+        [decimal]$t2.'Annual Amount (EUR)' | Should -Be ([decimal]833.36)
+    }
+
+    It 'Trimmed CSV rows without column 98 keep the whole-row fallback on all three converted rows' {
+        # A CSV trimmed of 'Savings Breakdown' carries no slices, so the three-state guard in
+        # Get-LoaTagSliceIndex routes those rows through LegacyTagUsers and the display rows
+        # fall back to whole-row money rather than silently reporting 0.
+        $trimmed = @(
+            (New-MockUserRow -UPN 'legacytu@c.com' -AnnualCost 400 -Savings 88 -Category 'Teams Unbundling' -Tags 'TEAMS_UNBUNDLING')
+            (New-MockUserRow -UPN 'legacyfl@c.com' -AnnualCost 400 -Savings 60 -Category 'Frontline Right-Sizing' -Tags 'FRONTLINE')
+            (New-MockUserRow -UPN 'legacycpc@c.com' -AnnualCost 500 -Savings 452.40 -Category 'Dormant Cloud PC' -Tags 'CPC_DORMANT')
+        )
+        $sum = Build-ExecutiveSummary -UserRows $trimmed -SkuInventoryData @{}
+        $tu  = $sum | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Teams Unbundling*' } | Select-Object -First 1
+        $fl  = $sum | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'E3/E5 to Frontline*' } | Select-Object -First 1
+        $cpc = $sum | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Cloud PC Reclaim / Downsize*' } | Select-Object -First 1
+        [decimal]$tu.'Annual Amount (EUR)'  | Should -Be ([decimal]88)
+        [decimal]$fl.'Annual Amount (EUR)'  | Should -Be ([decimal]60)
+        [decimal]$cpc.'Annual Amount (EUR)' | Should -Be ([decimal]452.40)
+    }
+
+    It 'A present-but-empty column 98 contributes 0 to the new Cloud PC row rather than the row total' {
+        # Measured answer: the row exported the column and nothing on it booked savings.
+        $rows = @(
+            (New-MockUserRow -UPN 'emptycpc@c.com' -AnnualCost 500 -Savings 300 -Category 'Compliance Gap' -Tags 'COMPLIANCE_GAP;CPC_DORMANT' -Breakdown '')
+        )
+        $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $cpc = $sum | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Cloud PC Reclaim / Downsize*' } | Select-Object -First 1
+        [decimal]$cpc.'Annual Amount (EUR)' | Should -Be ([decimal]0)
+        $cpc.Users | Should -Be 1 -Because 'the user still carries the tag'
+    }
+
+    It 'The .txt narrative lines agree with their exec CSV rows' {
+        $txtPath = Export-OptimizationSummaryText -UserRows $script:bf173Rows -SummaryRows $script:bf173Sum `
+            -OutputFolder $TestDrive -Timestamp 'BF173TXT'
+        $lines = Get-Content $txtPath
+        $flLine  = @($lines | Where-Object { $_ -match 'E3/E5 -> Frontline F1/F3' })   | Select-Object -First 1
+        $tuLine  = @($lines | Where-Object { $_ -match 'Teams Unbundling \(zero Teams on bundled suite\)' }) | Select-Object -First 1
+        $cpcLine = @($lines | Where-Object { $_ -match 'Cloud PC reclaim / downsize' }) | Select-Object -First 1
+        $flLine  | Should -Not -BeNullOrEmpty
+        $tuLine  | Should -Not -BeNullOrEmpty
+        $cpcLine | Should -Not -BeNullOrEmpty -Because 'the new Tier-2 money line must exist on the .txt surface too'
+        # N2 rendering is culture-dependent ('147.12' or '147,12'), so pin the digits only.
+        $flLine  | Should -Match '147[.,]12'
+        $tuLine  | Should -Match '33[.,]84'
+        $tuLine  | Should -Not -Match '486[.,]24' -Because 'the co-fired Cloud PC money must not print on the Teams line'
+        $cpcLine | Should -Match '652[.,]40'
+        $flLine  | Should -Match '\(2 users\)'
+        $tuLine  | Should -Match '\(1 users\)'
+        $cpcLine | Should -Match '\(2 users\)'
+    }
+
+    It 'BF-172 -- no Cloud PC exec row or .txt Cloud PC line claims a 90-day window' {
+        # Scoped to the Cloud PC surfaces on purpose: other sections legitimately mention
+        # 90-day windows for data sources that DO follow -ReportPeriod (activity reports).
+        # The aggregated Cloud PC connection report is sent select/top/skip only -- no
+        # timespan filter -- so no window claim about its hours can be true.
+        $cpcExecRows = @($script:bf173Sum | Where-Object { $_.Tier -eq 'Cloud PC' -or $_.Category -like '*Cloud PC*' })
+        $cpcExecRows.Count | Should -BeGreaterThan 0
+        foreach ($r in $cpcExecRows) {
+            $r.Category | Should -Not -Match '90\s*days'
+            $r.Category | Should -Not -Match '90d'
+        }
+        ($cpcExecRows | Where-Object { $_.Category -like 'Dormant Cloud PC*' }).Category |
+            Should -Be 'Dormant Cloud PC (0 connected hours in the report window)'
+
+        $txtPath = Export-OptimizationSummaryText -UserRows $script:bf173Rows -SummaryRows $script:bf173Sum `
+            -OutputFolder $TestDrive -Timestamp 'BF172TXT'
+        $lines = Get-Content $txtPath
+        $cpcLines = @($lines | Where-Object { $_ -match 'Cloud PC' })
+        $cpcLines.Count | Should -BeGreaterThan 0
+        foreach ($l in $cpcLines) {
+            $l | Should -Not -Match '90\s*days'
+            $l | Should -Not -Match '90d'
+        }
+        # The legend also stopped claiming every user in the row never connected: the row
+        # covers CPC_DORMANT (connected before, nothing in the window) as well.
+        $legend = @($lines | Where-Object { $_ -match 'Dormant Cloud PC \(0 hrs\)' }) | Select-Object -First 1
+        $legend | Should -Not -BeNullOrEmpty
+        $legend | Should -Match 'no recorded Cloud PC connection time'
+        $legend | Should -Not -Match 'never connected'
+    }
+}

@@ -484,3 +484,176 @@ Describe 'Get-TenantSkuInventory Cloud PC usage request (stream-response contrac
         $script:cpcBlock | Should -Match 'LastActiveTime\s*=\s*\$null'
     }
 }
+
+# ============================================================
+# BF-170 -- Cloud PC datetime culture round-trip (run analysis 2026-08-28)
+# ============================================================
+# ConvertFrom-Json (PS7, the PR #208 parse path) MATERIALIZES ISO 8601 date strings as [datetime].
+# The three Cloud PC date sites then called .ToString() on the value -- which renders in the
+# MACHINE culture -- and re-parsed it with InvariantCulture, so on a dd/MM machine every
+# CreatedDate either swapped day and month (day <= 12, which can land in the FUTURE and clamp the
+# machine age to 0) or failed to parse outright (day > 12). ConvertTo-LoaCpcDateTime is a
+# module-private helper, so it is reached through InModuleScope; the per-It form is the house
+# idiom (a block-level InModuleScope dies at Discovery and contributes ZERO tests while still
+# printing Failed: 0).
+Describe 'BF-170 -- ConvertTo-LoaCpcDateTime culture safety' {
+
+    It 'returns a [datetime] input unchanged under a forced dd/MM culture' {
+        InModuleScope SkuInventory {
+            $saved = [System.Globalization.CultureInfo]::CurrentCulture
+            try {
+                [System.Globalization.CultureInfo]::CurrentCulture = [System.Globalization.CultureInfo]::new('en-BE')
+                $src = [datetime]::new(2026, 8, 12, 10, 22, 20)
+                $out = ConvertTo-LoaCpcDateTime $src
+                $out | Should -BeOfType [datetime]
+                $out | Should -Be $src
+                $out.Month | Should -Be 8 -Because 'the month must survive -- the old .ToString() round trip turned August into December'
+                $out.Day   | Should -Be 12
+            } finally { [System.Globalization.CultureInfo]::CurrentCulture = $saved }
+        }
+    }
+
+    It 'CONTROL -- the OLD .ToString() + invariant TryParse idiom mis-reads a [datetime] under the same culture' {
+        # This control is what makes the test above discriminating. Test 1 alone would pass just as
+        # happily against the BROKEN implementation on an invariant-culture machine; this pins the
+        # defect the helper closes, in the exact shape the live run produced.
+        $saved = [System.Globalization.CultureInfo]::CurrentCulture
+        try {
+            [System.Globalization.CultureInfo]::CurrentCulture = [System.Globalization.CultureInfo]::new('en-BE')
+
+            # day <= 12: day and month SWAP. 12 August reads back as 8 December -- a FUTURE date
+            # relative to the run that surfaced this, which is what clamped the age to 0.
+            $aug12  = [datetime]::new(2026, 8, 12, 10, 22, 20)
+            $parsed = [datetime]::MinValue
+            [datetime]::TryParse($aug12.ToString(), [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$parsed) | Should -BeTrue
+            $parsed       | Should -Not -Be $aug12
+            $parsed.Month | Should -Be 12
+            $parsed.Day   | Should -Be 8
+
+            # day > 12: there is no month 15, so the parse FAILS and no lookup entry is written --
+            # the machine-age floor is then silently absent for that Cloud PC.
+            $may15   = [datetime]::new(2026, 5, 15, 8, 0, 0)
+            $parsed2 = [datetime]::MinValue
+            [datetime]::TryParse($may15.ToString(), [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$parsed2) | Should -BeFalse
+        } finally { [System.Globalization.CultureInfo]::CurrentCulture = $saved }
+    }
+
+    It 'the machine-age derivation gets a REAL age through the helper where the old idiom clamped it to 0' {
+        # Ports the CreatedDate age math from the lookup builder (this suite's existing convention
+        # for logic that lives inside the un-invocable Get-TenantSkuInventory) against a FIXED
+        # reference "now" so the assertion cannot drift with the wall clock.
+        InModuleScope SkuInventory {
+            $saved = [System.Globalization.CultureInfo]::CurrentCulture
+            try {
+                [System.Globalization.CultureInfo]::CurrentCulture = [System.Globalization.CultureInfo]::new('en-BE')
+                $refNow  = [datetime]::new(2026, 8, 28, 17, 40, 0)
+                $created = [datetime]::new(2026, 8, 12, 10, 22, 20)   # what ConvertFrom-Json hands the loop
+
+                $cd = ConvertTo-LoaCpcDateTime $created
+                $newAge = [int][math]::Floor(($refNow - $cd).TotalDays)
+                if ($newAge -lt 0) { $newAge = 0 }
+                $newAge | Should -Be 16
+
+                $old = [datetime]::MinValue
+                [void][datetime]::TryParse($created.ToString(), [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$old)
+                $oldAge = [int][math]::Floor(($refNow - $old).TotalDays)
+                if ($oldAge -lt 0) { $oldAge = 0 }
+                $oldAge | Should -Be 0 -Because 'the swapped date is in the FUTURE and the clamp renders it as "provisioned 0 day(s) ago" -- the EUR 452.40 casualty on run 20260828_174043'
+            } finally { [System.Globalization.CultureInfo]::CurrentCulture = $saved }
+        }
+    }
+
+    It 'parses an ISO 8601 STRING correctly regardless of the machine culture' {
+        InModuleScope SkuInventory {
+            $saved = [System.Globalization.CultureInfo]::CurrentCulture
+            try {
+                [System.Globalization.CultureInfo]::CurrentCulture = [System.Globalization.CultureInfo]::new('en-BE')
+                $out = ConvertTo-LoaCpcDateTime '2026-08-12T10:22:20Z'
+                $out | Should -Not -BeNullOrEmpty
+                $out.Year  | Should -Be 2026
+                $out.Month | Should -Be 8
+                $out.Day   | Should -Be 12
+                $out.Hour  | Should -Be 10
+                $out.Kind  | Should -Be ([System.DateTimeKind]::Utc) -Because 'RoundtripKind must keep the Z, or the UtcNow subtraction shifts by the machine offset'
+            } finally { [System.Globalization.CultureInfo]::CurrentCulture = $saved }
+        }
+    }
+
+    It 'returns $null for an unparseable value, an empty string and $null (never a fabricated date)' {
+        InModuleScope SkuInventory {
+            (ConvertTo-LoaCpcDateTime 'not-a-date') | Should -BeNullOrEmpty
+            (ConvertTo-LoaCpcDateTime '')           | Should -BeNullOrEmpty
+            (ConvertTo-LoaCpcDateTime $null)        | Should -BeNullOrEmpty
+        }
+    }
+
+    It 'normalizes the stored LastActive value to a culture-neutral sortable form' {
+        InModuleScope SkuInventory {
+            $saved = [System.Globalization.CultureInfo]::CurrentCulture
+            try {
+                [System.Globalization.CultureInfo]::CurrentCulture = [System.Globalization.CultureInfo]::new('en-BE')
+                # Exactly the expression the LastActiveTime site stores.
+                $earlier = (ConvertTo-LoaCpcDateTime ([datetime]::new(2026, 8, 12, 10, 22, 20))).ToString('yyyy-MM-dd HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture)
+                $later   = (ConvertTo-LoaCpcDateTime ([datetime]::new(2026, 9, 12, 14, 19, 8))).ToString('yyyy-MM-dd HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture)
+                $earlier | Should -BeExactly '2026-08-12 10:22:20'
+                $later   | Should -BeExactly '2026-09-12 14:19:08'
+                # The point of normalizing: the last-resort STRING compare in the same block becomes
+                # a correct ordering. The dd/MM form the old code stored is not -- 12/09/2026 (12
+                # September) sorts BELOW 28/08/2026 (28 August), so a multi-Cloud-PC user could keep
+                # the older timestamp as "most recent".
+                ($later -gt $earlier) | Should -BeTrue
+                ('12/09/2026 14:19:08' -gt '28/08/2026 10:22:20') | Should -BeFalse -Because 'this is the wrong ordering the raw culture-rendered string produced'
+            } finally { [System.Globalization.CultureInfo]::CurrentCulture = $saved }
+        }
+    }
+}
+
+Describe 'BF-170 -- the three Cloud PC date sites are rewired onto the helper (source-invariant)' {
+    BeforeAll {
+        # $PSScriptRoot does not resolve inside an It -- resolve the path here.
+        $script:bf170Src = Get-Content "$PSScriptRoot\..\modules\SkuInventory.psm1" -Raw
+    }
+
+    It 'NON-VACUITY: the module source was actually read' {
+        $script:bf170Src | Should -Not -BeNullOrEmpty
+        $script:bf170Src.Length | Should -BeGreaterThan 1000
+        $script:bf170Src | Should -Match 'function Get-TenantSkuInventory'
+    }
+
+    It 'defines the helper module-privately and never exports it' {
+        # The Loa infix is load-bearing: this repo already lost a live 3,388-user run to a helper
+        # named Get-MailboxLocation colliding with a real Exchange Online cmdlet.
+        $script:bf170Src | Should -Match 'function ConvertTo-LoaCpcDateTime'
+        $exportLine = [regex]::Match($script:bf170Src, '(?m)^Export-ModuleMember.*$').Value
+        $exportLine | Should -Not -BeNullOrEmpty
+        $exportLine | Should -Not -Match 'ConvertTo-LoaCpcDateTime'
+    }
+
+    It 'routes all three date sites through the helper (definition + call sites)' {
+        ([regex]::Matches($script:bf170Src, 'ConvertTo-LoaCpcDateTime')).Count | Should -BeGreaterOrEqual 4
+        $script:bf170Src | Should -Match '\$_cd\s*=\s*ConvertTo-LoaCpcDateTime\s+\$cpc\.CreatedDate'
+        $script:bf170Src | Should -Match '\$_lastActiveDt\s*=\s*ConvertTo-LoaCpcDateTime\s+\$cpc\.LastActiveTime'
+        $script:bf170Src | Should -Match '\$_latDt\s*=\s*ConvertTo-LoaCpcDateTime\s+\$cpc\.LastActiveTime'
+    }
+
+    It 'BANNED: no .ToString() round trip on CreatedDate anywhere in the file' {
+        ([regex]::Matches($script:bf170Src, 'CreatedDate\.ToString\(\)')).Count | Should -Be 0
+    }
+
+    It 'LastActiveTime.ToString() survives at exactly ONE site -- the non-[datetime] fallback' {
+        # The helper hands back any [datetime] as-is, so that branch is reachable only when the
+        # value was NOT a datetime and therefore cannot culture-render a date. Pinned at exactly
+        # one occurrence so a future re-inline is loud rather than silent.
+        ([regex]::Matches($script:bf170Src, 'LastActiveTime\.ToString\(\)')).Count | Should -Be 1
+    }
+
+    It 'no Cloud PC field is fed to a raw TryParse any more' {
+        ([regex]::Matches($script:bf170Src, [regex]::Escape('TryParse($cpc.'))).Count | Should -Be 0
+    }
+
+    It 'stores the LastActive value in a culture-neutral sortable form' {
+        # The stored value's only consumer is the display-only CSV cell "Cloud PC Last Active"
+        # (OutputWriter.psm1:321) -- verified: no scenario reads it -- so normalizing is safe.
+        $script:bf170Src | Should -Match "ToString\('yyyy-MM-dd HH:mm:ss', \[System\.Globalization\.CultureInfo\]::InvariantCulture\)"
+    }
+}

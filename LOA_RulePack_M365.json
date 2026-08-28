@@ -4220,8 +4220,8 @@
       "references": ["DOC-CPC-OVERVIEW"],
       "manualCheck": [
         "In Intune admin center: Devices > Windows 365 > All Cloud PCs, review the assigned service plan tier for each user.",
-        "Cross-reference with the Cloud PC Total Hours (90d) and Cloud PC Type columns in the LOA output CSV.",
-        "For users with 8vCPU/32GB Cloud PCs showing < 20 hours/90 days, consider downgrading to 4vCPU/16GB or 2vCPU/8GB.",
+        "Cross-reference with the Cloud PC Total Hours and Cloud PC Type columns in the LOA output CSV.",
+        "For users with 8vCPU/32GB Cloud PCs showing under 20 recorded hours, consider downgrading to 4vCPU/16GB or 2vCPU/8GB.",
         "For users consistently using > 80% of allotted hours, consider upgrading to ensure adequate performance.",
         "Review provisioning policies to ensure new Cloud PCs default to the minimum viable tier."
       ]

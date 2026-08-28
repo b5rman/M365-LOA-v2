@@ -66,7 +66,7 @@ by UPN and generates per-user assessments.
 | Copilot Usage Detail | Graph Beta | Per-user Copilot activity across M365 apps |
 | PSTN Call Records | Graph v1.0 (`getPstnCalls`) | Per-user domestic vs. international PSTN call volume for calling-plan right-sizing |
 | Cloud PC Provisioning | Graph v1.0 | Provisioned Windows 365 Cloud PCs per user |
-| Cloud PC Usage Reports | Graph Beta | Remote connection hours over 90 days (aggregated) |
+| Cloud PC Usage Reports | Graph Beta | Remote connection hours over the report's own recent window (aggregated; not scoped by -ReportPeriod) |
 | Assigned Licenses | Graph v1.0 | SKU IDs and disabled plans per user |
 | Subscribed SKUs | Graph v1.0 | Tenant license inventory |
 
@@ -443,46 +443,46 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.169** -- latest change below; the full history (174 entries) is in
+Current: **v0.9.170** -- latest change below; the full history (175 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.169 -- A Cloud PC nobody has connected to is called dormant, not "low usage"
+### v0.9.170 -- A Cloud PC's own age is read in the right calendar again; Defender coverage is never claimed for a mailbox that doesn't exist
 
-- The Cloud PC findings decided whether a machine counted as dormant by looking at the PERSON, not
-  the machine: if the account had signed into Microsoft 365 recently, the machine could never be
-  reported as dormant no matter what its own usage showed. On the first audit ever to collect real
-  Cloud PC hours, every one of the seven machines with zero recorded hours was filed under "low
-  usage" -- the label meant for machines used a little -- and the executive summary's "Dormant
-  Cloud PC (0 hours)" line reported zero, on the same page as seven machines that had recorded
-  exactly zero. Two of them had never been switched on since being created, which the report said
-  in the card text while still calling them low usage.
-- Dormancy is now decided by the machine's own recorded hours. A Cloud PC with no connection time
-  is reported as dormant, and one that has never been connected to is reported as never used,
-  whatever its owner is doing elsewhere. The person's own inactivity still matters -- it is stated
-  in the card and it raises the confidence, because two independent signals are stronger than one
-  -- it just no longer decides what the finding is called.
-- Nothing about the money changes: the same machines are flagged for the same amounts. What changes
-  is which finding they appear under, and therefore which remediation action they are routed to --
-  a machine never switched on now goes to the low-risk "reclaim never-used Cloud PCs" step instead
-  of a review that asks whether its size suits a usage pattern it does not have.
-- Machines genuinely used a little are unaffected and keep the low-usage finding, which now means
-  what it says.
-- Review of the change surfaced a gap it would otherwise have made worse: nothing checked how
-  recently a Cloud PC was BUILT. A machine created last week for a long-standing employee has no
-  usage for a reason that is not waste, and because the corrected finding routes never-used
-  machines to a lower-risk, no-prerequisite reclaim step, acting on such a false positive had just
-  become easier. The provisioning date was already being collected and read by nothing; it is now
-  the floor. A Cloud PC under 30 days old still appears with its cost, but books no saving and
-  says why.
-- The same correction was applied to the case where the usage report returns no row at all for a
-  machine. There its usage is genuinely unknown, so the owner's activity remains the only signal
-  and still decides -- except where the report has separately confirmed the machine was never
-  connected to, which it can do even with no usage row. That card used to say "never been signed
-  into since provisioning" while being filed as low usage.
-- **Test coverage**: 5,542 -> 5,553 Pester tests. The re-tagging and the provisioning floor are
-  mutation-verified, and eleven existing tests that pinned the old behaviour were re-examined one
-  by one and rewritten to assert what they were each actually protecting -- one of them had been
-  pinning the self-contradiction as correct.
+- A Cloud PC's build date and its last-connection date were being read back in the machine's own
+  regional calendar instead of the calendar they were written in. On a machine set to day-before-
+  month formatting, a genuine 12 August build date silently became a future date and clamped the
+  machine's age to zero, and any date past the 12th of the month failed to parse at all -- so the
+  safeguard that keeps a newly-built Cloud PC from being flagged as waste was, on those machines,
+  running on garbage input for every Cloud PC in the tenant. On a live assessment-quality review
+  run this had silently suppressed a real finding worth EUR 452.40, with the card contradicting
+  itself by stating the machine had been provisioned the same day it also reported a connection 28
+  days earlier. Both dates are now used exactly as the report returns them, so the age and last-
+  connection checks run on the real dates regardless of the machine's regional settings.
+- An account's Defender for Office 365 coverage could be credited purely from a match on its UPN
+  domain, with no check that the account has a mailbox at all. Over a hundred cards on a live
+  assessment-quality review run stated, in the same breath, that an account has no Exchange Online
+  mailbox and that a Defender for Office 365 licence is required to protect it -- mail-flow
+  protection has nothing to protect when there is no mailbox to deliver to. That domain-only
+  signal is now withheld whenever an account has no Exchange Online mailbox anywhere; an on-
+  premises hybrid mailbox is left untouched, since mail routed through it can still pass through
+  cloud-based protection.
+- The Cloud PC connection report has never been scoped to a 90-day window, or to any window this
+  tool chooses -- Microsoft's own documentation describes it as covering roughly the last four
+  weeks. Every place that still claimed "90 days" -- the per-user CSV column header, the executive
+  summary's Cloud PC rows, and the text report -- now says so honestly: the column header reads
+  "Cloud PC Total Hours" with no window claimed, and the wording describes the report's own recent
+  window instead of a figure it never measured.
+- Two executive-summary rows -- Teams Unbundling and the Frontline right-sizing row -- reported a
+  user count for one population but summed the money for a larger one, because the euro figure
+  took a user's whole assessment total even when part of it belonged to an unrelated Cloud PC
+  finding riding along on the same account. Both rows now book only the money their own finding
+  accounts for, matching the user count printed beside it. Cloud PC reclaim and downsizing money,
+  which previously had no row of its own anywhere in the executive summary and sat invisible
+  inside the subtotal, now has one -- "Cloud PC Reclaim / Downsize (dormant, never-used, or low-
+  usage Cloud PC)", EUR 2,714.40 across 7 users on the same live review run.
+- **Test coverage**: 5,553 -> 5,587 Pester tests, covering the calendar-safe date helper and its
+  three call sites, the mailbox-presence gate on the domain-based Defender coverage fallback, the
+  window-less column header, and the three corrected executive-summary rows.
 
 ## License
 
