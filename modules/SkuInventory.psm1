@@ -346,6 +346,13 @@ function Get-TenantSkuInventory {
     }
 
     # -- Cloud PC lookups --
+    # CreatedDate has been in the Graph select since this collector was written but was never
+    # read anywhere, so a Cloud PC's PROVISIONING AGE was unavailable to any consumer. It is the
+    # missing floor under every zero-usage finding: a machine built last week has no usage for a
+    # reason that is not waste. Newest (smallest age) across the user's machines, because that is
+    # the conservative direction -- if any of them is new, part of the booked cost is not yet
+    # assessable.
+    $lkpCloudPcCreatedDate     = @{}
     $lkpCloudPcUsageHours      = @{}
     $lkpCloudPcDaysSinceSignIn = @{}
     $lkpCloudPcNeverSignedIn   = @{}
@@ -395,6 +402,19 @@ function Get-TenantSkuInventory {
         if ($cpcSt) {
             if ($lkpCloudPcStatus.ContainsKey($cpcUpnKey)) { $lkpCloudPcStatus[$cpcUpnKey] += "; $cpcSt" }
             else { $lkpCloudPcStatus[$cpcUpnKey] = $cpcSt }
+        }
+        # Culture-safe: InvariantCulture + RoundtripKind against UtcNow, the same idiom the
+        # LastActiveTime derivation below uses. A locale-sensitive parse here would misread the
+        # ISO-8601 Graph returns on a dd/MM machine -- the exact defect fixed in PR #208.
+        if ($cpc.CreatedDate) {
+            $_cd = [datetime]::MinValue
+            if ([datetime]::TryParse($cpc.CreatedDate.ToString(), [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$_cd)) {
+                $_age = [int][math]::Floor(([datetime]::UtcNow - $_cd).TotalDays)
+                if ($_age -lt 0) { $_age = 0 }
+                if (-not $lkpCloudPcCreatedDate.ContainsKey($cpcUpnKey) -or $_age -lt $lkpCloudPcCreatedDate[$cpcUpnKey]) {
+                    $lkpCloudPcCreatedDate[$cpcUpnKey] = $_age
+                }
+            }
         }
         $pt = if ($cpc.PcType) { $cpc.PcType.ToString().Trim() } else { '' }
         if ($pt) {
@@ -958,6 +978,7 @@ function Get-TenantSkuInventory {
         LkpCloudPcNeverSignedIn   = $lkpCloudPcNeverSignedIn
         LkpCloudPcStatus      = $lkpCloudPcStatus
         LkpCloudPcType        = $lkpCloudPcType
+        LkpCloudPcCreatedDate = $lkpCloudPcCreatedDate
         LkpCloudPcLastActive  = $lkpCloudPcLastActive
         LkpCloudPcDeviceName  = $lkpCloudPcDeviceName
         LkpMailboxType        = $lkpMailboxType

@@ -449,7 +449,8 @@ $TenantContext = @{
     B2bGuestsCovered = $SkuInventoryData.B2bGuestsCovered
     # Cloud PC data availability
     CloudPcUsageLoaded = $SkuInventoryData.CloudPcUsageLoaded
-    LkpCloudPcUsageHours = $SkuInventoryData.LkpCloudPcUsageHours
+    LkpCloudPcUsageHours = $SkuInventoryData.LkpCloudPcUsageHours
+    LkpCloudPcCreatedDate = $SkuInventoryData.LkpCloudPcCreatedDate
     LkpCloudPcDaysSinceSignIn = $SkuInventoryData.LkpCloudPcDaysSinceSignIn
     # Intune device data
     ManagedDevicesLoaded = if ($EntraData.ManagedDevicesLoaded) { $true } else { $false }

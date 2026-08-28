@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,542 tests
+tests/                                   # 29 Pester test files, 5,553 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,47 +443,46 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.168** -- latest change below; the full history (173 entries) is in
+Current: **v0.9.169** -- latest change below; the full history (174 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.168 -- A reclaim list only names the people it is actually reclaiming from
+### v0.9.169 -- A Cloud PC nobody has connected to is called dormant, not "low usage"
 
-- The remediation plan groups people into action packages. A finding can be deliberately reduced to
-  no saving -- a Cloud PC provisioned days ago, an account still inside its onboarding window, a
-  shared mailbox on legal hold that must NOT be unlicensed -- and those people were still listed
-  inside the action that says to reclaim or unlicense, with nothing beside their name. A consultant
-  working down that list had no way to tell them apart from the real candidates.
-- An action that recovers money now lists only the people it recovers money from. Actions that
-  recover nothing are unchanged: those are reviews, and everyone in them belongs there. That
-  distinction matters more than it sounds -- on the current reference audit, 163 of 255 package
-  memberships book nothing, and the large majority are whole-package reviews such as the 94-seat
-  Business Premium review and the 29 resource-account rows. Removing people simply for booking
-  nothing would have deleted those findings entirely. After the change, 227 memberships remain and
-  135 of them still book nothing, which is the review population correctly left in place.
-- The test is applied per finding type, not per package. Several packages present two different
-  finding types under one action heading, and two of those pair a pure review with a money-earning
-  sibling -- the Business Standard downgrade and the stacked-add-on consolidation both do. Judging
-  those by the package as a whole would have removed every review row the moment its sibling
-  recovered anything for somebody else, deleting exactly the findings this change sets out to
-  protect. Both pairs are now pinned by tests.
-- Known consequence, stated plainly: someone dropped from a recovery action disappears from the
-  remediation deliverable ONLY if they have no other action anywhere -- anyone who also has
-  compliance work still appears in the compliance lane, and is still counted. For the rest, the
-  finding remains in the per-user assessment CSV and on the heatmap, where the reason it was
-  reduced to no saving is written out, but the remediation dashboard reaches people only through
-  action lists, so inside that one deliverable they are no longer reachable. On the reference
-  audit that is 23 people (443 -> 420 in scope). That is the intended trade: the alternative is a
-  list that tells a consultant to reclaim a license the assessment already decided not to
-  reclaim.
-- No figure moves. Every person removed from a list was contributing nothing, so every package
-  total, every tier subtotal and the headline recovery figure are unchanged. The count of people in
-  scope now excludes anyone the plan no longer asks for any action at all, while still including
-  those who remain in the compliance lane.
-- The clearest improvement is a safety one: hold-bound shared mailboxes are no longer listed under
-  "unlicense disabled shared mailboxes", an action that must never be applied to them.
-- **Test coverage**: 5,528 -> 5,542 Pester tests, mutation-verified in every direction that
-  matters -- removing the rule, making it unconditional, judging by package instead of by finding
-  type, and dropping the per-person exemption each fail their own tests.
+- The Cloud PC findings decided whether a machine counted as dormant by looking at the PERSON, not
+  the machine: if the account had signed into Microsoft 365 recently, the machine could never be
+  reported as dormant no matter what its own usage showed. On the first audit ever to collect real
+  Cloud PC hours, every one of the seven machines with zero recorded hours was filed under "low
+  usage" -- the label meant for machines used a little -- and the executive summary's "Dormant
+  Cloud PC (0 hours)" line reported zero, on the same page as seven machines that had recorded
+  exactly zero. Two of them had never been switched on since being created, which the report said
+  in the card text while still calling them low usage.
+- Dormancy is now decided by the machine's own recorded hours. A Cloud PC with no connection time
+  is reported as dormant, and one that has never been connected to is reported as never used,
+  whatever its owner is doing elsewhere. The person's own inactivity still matters -- it is stated
+  in the card and it raises the confidence, because two independent signals are stronger than one
+  -- it just no longer decides what the finding is called.
+- Nothing about the money changes: the same machines are flagged for the same amounts. What changes
+  is which finding they appear under, and therefore which remediation action they are routed to --
+  a machine never switched on now goes to the low-risk "reclaim never-used Cloud PCs" step instead
+  of a review that asks whether its size suits a usage pattern it does not have.
+- Machines genuinely used a little are unaffected and keep the low-usage finding, which now means
+  what it says.
+- Review of the change surfaced a gap it would otherwise have made worse: nothing checked how
+  recently a Cloud PC was BUILT. A machine created last week for a long-standing employee has no
+  usage for a reason that is not waste, and because the corrected finding routes never-used
+  machines to a lower-risk, no-prerequisite reclaim step, acting on such a false positive had just
+  become easier. The provisioning date was already being collected and read by nothing; it is now
+  the floor. A Cloud PC under 30 days old still appears with its cost, but books no saving and
+  says why.
+- The same correction was applied to the case where the usage report returns no row at all for a
+  machine. There its usage is genuinely unknown, so the owner's activity remains the only signal
+  and still decides -- except where the report has separately confirmed the machine was never
+  connected to, which it can do even with no usage row. That card used to say "never been signed
+  into since provisioning" while being filed as low usage.
+- **Test coverage**: 5,542 -> 5,553 Pester tests. The re-tagging and the provisioning floor are
+  mutation-verified, and eleven existing tests that pinned the old behaviour were re-examined one
+  by one and rewritten to assert what they were each actually protecting -- one of them had been
+  pinning the self-contradiction as correct.
 
 ## License
 
