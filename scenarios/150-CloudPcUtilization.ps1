@@ -365,9 +365,19 @@
                 # User has CPC SKU but does NOT appear in usage report
                 $rec = [Recommendation]::new()
                 $rec.Savings = $cpcAnnualCost
-                if ($ctx.IsDormant -or ($ctx.SignInDataLoaded -and $ctx.LastSignIn -eq '')) {
-                    # BF-142 lockstep twin of the 0-connected-hours arm above -- same tags,
-                    # same dormancy lens, so the same dedicated Category.
+                # 2026-08-28: this arm is NOT the lockstep twin it used to be, and the old
+                # comment here said it was. The 0-hour arm above has a MEASURED zero, so its tag
+                # keys on the machine. Here the machine's usage is genuinely UNKNOWN -- Graph
+                # returned no row for it -- so the user's dormancy remains the only signal
+                # available and correctly still selects the tag.
+                #
+                # The ONE exception is a measured machine fact that survives the missing row:
+                # CpcNeverSignedIn is populated independently of the hours lookup
+                # (SkuInventory.psm1 parses it from its own column), so when it is set we KNOW
+                # the machine was never connected to. Without this the card tagged CPC_LOW_USAGE
+                # while its own text said "This Cloud PC has never been signed into since
+                # provisioning" -- the contradiction the 0-hour arm just stopped producing.
+                if ($ctx.CpcNeverSignedIn -or $ctx.IsDormant -or ($ctx.SignInDataLoaded -and $ctx.LastSignIn -eq '')) {
                     $rec.Tag = if ($ctx.CpcNeverSignedIn) { 'CPC_NEVER_SIGNED_IN' } else { 'CPC_DORMANT' }
                     $rec.Category = 'Dormant Cloud PC'
                     # BF-153: an unpriced Cloud PC cannot carry a High-confidence reclaim.
@@ -407,6 +417,34 @@
                     $results[$i].Savings    = 0
                     $results[$i].Confidence = 'Review'
                     $results[$i].Text      += $onboardingWatchNote
+                }
+            }
+
+            # 2026-08-28 -- THE MACHINE-AGE FLOOR. $onboardingWatch above is an ACCOUNT-age
+            # signal and 030 only raises it for an account with NO sign-in at all, so a Cloud PC
+            # built last week for a long-standing, actively-signing-in employee had no floor
+            # under it whatsoever: zero hours read as waste. That gap predates this file's
+            # machine-vs-human retag, but the retag RAISES ITS COST -- such a seat used to land
+            # on CPC_LOW_USAGE ("Review low-usage Cloud PCs", RiskClass Medium, prerequisite
+            # "Usage pattern review with the user") and now lands on CPC_NEVER_SIGNED_IN
+            # ("Reclaim never-used Cloud PCs", RiskClass Low, Prerequisites: []), the only one
+            # of the three actions with no prerequisite gate. Downgrading the risk of acting on
+            # a false positive is not an acceptable side effect of a classification fix.
+            #
+            # CreatedDate was already in the Graph select and read by nobody; the age is now
+            # derived from it. Same shape as the onboarding hedge: the card and its cost stay
+            # VISIBLE (the spend is real and may well be waste), but nothing is booked and the
+            # reason is stated. Scoped to absence-based findings for the same reason the
+            # onboarding hedge is -- measured hours are evidence the machine works, whatever its
+            # age, so the downsize delta must not be zeroed here.
+            $lkpCpcAge = if ($tenant.ContainsKey('LkpCloudPcCreatedDate')) { $tenant.LkpCloudPcCreatedDate } else { $null }
+            $cpcAgeDays = if ($lkpCpcAge -and $lkpCpcAge.ContainsKey($upn)) { $lkpCpcAge[$upn] } else { $null }
+            if ($null -ne $cpcAgeDays -and $cpcAgeDays -lt 30 -and $cpcUsageIsAbsentOrUnmeasured) {
+                $cpcNewNote = " NOTE: this Cloud PC was provisioned $cpcAgeDays day(s) ago, so the absence of connection time is expected provisioning lag rather than evidence of an unused license -- no saving is claimed here. Re-check once it passes 30 days."
+                for ($i = $cpcRecStartIndex; $i -lt $results.Count; $i++) {
+                    $results[$i].Savings    = 0
+                    $results[$i].Confidence = 'Review'
+                    $results[$i].Text      += $cpcNewNote
                 }
             }
         }

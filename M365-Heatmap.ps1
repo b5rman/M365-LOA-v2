@@ -456,8 +456,8 @@ $tileDefs = @(
     # category the CatKey matched nothing and 'Cloud PC Review' below primary-matched the
     # dormant rows instead, booking a 0-hour full reclaim under "Under 10 connected hours
     # recorded" while this tile listed the same users with no money at all.
-    [PSCustomObject]@{ Label='Dormant Cloud PC';       Desc='0 hours in the connection report window'; CatKey='^dormant.cloud.pc$';        TagKey=@('CPC_DORMANT','CPC_NEVER_SIGNED_IN'); Color='#3ddad7'; Tier=1 }
-    [PSCustomObject]@{ Label='Cloud PC Review';        Desc='Under 10 connected hours recorded';    CatKey='^cloud.pc.review$';           TagKey=@('CPC_LOW_USAGE');          Color='#3ddad7'; Tier=1 }
+    [PSCustomObject]@{ Label='Dormant Cloud PC';       Desc='0 hours in the connection report window'; CatKey='^dormant.cloud.pc$';        TagKey=@('CPC_DORMANT','CPC_NEVER_SIGNED_IN'); Color='#ffd166'; Tier=2 }
+    [PSCustomObject]@{ Label='Cloud PC Review';        Desc='Under 10 connected hours recorded';    CatKey='^cloud.pc.review$';           TagKey=@('CPC_LOW_USAGE');          Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Unused Add-Ons';           Desc='No activation detected';          CatKey='^shelfware$';                     TagKey=@('INACTIVE_ADDON');         Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Copilot Reclaim';        Desc='Zero usage & zero readiness';      CatKey='^copilot.reclaim$';               TagKey=@('COPILOT_RECLAIM');        Color='#3ddad7'; Tier=1 }
     # COLD_STORAGE keeps 050's default category 'No Activity' -- tag-driven, and it lives in
@@ -3703,7 +3703,7 @@ function showTileGuide() {
     'Automation Accounts':'Sign-in log evidence (steady non-interactive traffic, a narrow application set, no device-bound sign-ins) points to an automation or service account rather than a human user -- guarded against real Teams calls, private chats, or organized meetings, which override the automation reading. Review the account purpose and consider converting to a dedicated Workload Identity; when the sign-in log itself was unavailable this run, the finding falls back to a weaker UPN-pattern or activity-based signal instead.',
     'Dormant Admin Accounts':'Admin account has not signed in interactively beyond the inactivity threshold. Represents both unused license spend and a security exposure -- review whether removing the admin role or the license is appropriate.',
     'Dormant Cloud PC':'Zero connected hours in the Cloud PC connection report\'s recent window (the report is not scoped to a fixed day count). Review whether the Cloud PC assignment is still needed, or whether reassigning it to an active user makes more sense.',
-    'Cloud PC Review':'Low or no Cloud PC connection hours detected, though the user may be active in other M365 services. Consider whether downsizing to a smaller configuration in the same Cloud PC family, or reassigning the license, fits the usage pattern.',
+    'Cloud PC Review':'Some Cloud PC connection hours were recorded, but well under ten in the report window. Consider whether downsizing to a smaller configuration in the same Cloud PC family, or reassigning the license, fits the usage pattern. Machines with no recorded hours at all appear under Dormant Cloud PC instead.',
     'Unused Add-Ons':'No activation detected for this add-on. Review whether the license is still required.',
     'Add-On Usage Review':'Web-only activity detected. Verify whether the desktop-tier license is justified.',
     'Right-Sizing Opportunities':'User only uses web and mobile apps. A lighter SKU may provide the same functionality.',

@@ -8103,9 +8103,12 @@ Describe 'Scenario evaluation -- 150-CloudPcUtilization' {
             # is dormant-class because the MACHINE measured zero -- a separate, measured axis.
             # Medium (not High) is the assertion that proves no dormancy was inferred from the
             # missing sign-in data; High is the corroborated reading this fixture must never reach.
-            $low = $results | Where-Object { $_.Tag -in @('CPC_DORMANT','CPC_NEVER_SIGNED_IN') }
-            $low | Should -Not -BeNullOrEmpty
-            $low.Confidence | Should -Be 'Medium' -Because 'a blank LastSignIn with no sign-in data must not be read as user dormancy'
+            $card = $results | Where-Object { $_.Tag -in @('CPC_DORMANT','CPC_NEVER_SIGNED_IN') }
+            $card | Should -Not -BeNullOrEmpty
+            # Pin WHICH of the two: the fixture leaves CpcNeverSignedIn false, so a machine-axis
+            # regression that started emitting the never-connected tag here would be caught.
+            $card.Tag        | Should -Be 'CPC_DORMANT'
+            $card.Confidence | Should -Be 'Medium' -Because 'a blank LastSignIn with no sign-in data must not be read as user dormancy'
         }
 
         It '[lkpCpcHours contains UPN, 0 hours] STILL fires CPC_DORMANT when LastSignIn is genuinely blank AND SignInDataLoaded is true' {
@@ -26249,7 +26252,7 @@ Describe 'Task D2 -- full-cost-removal deference sweep + 245 PSTN evidence gate'
             $tenant.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 60 }
             return @{ Ctx = $ctx; Tenant = $tenant }
         }
-        function script:New-D2Cpc150LowUsageFixture {
+        function script:New-D2Cpc150ZeroHourFixture {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3', 'CPC_E_2C8GB128GB')
             [void]$ctx.EffectiveSkuSet.Add('INTUNE_A')
@@ -26275,19 +26278,19 @@ Describe 'Task D2 -- full-cost-removal deference sweep + 245 PSTN evidence gate'
         }
 
         It 'Fires the 0-hour Cloud PC card with no prior results (control for the right-size-defer test below)' {
-            $f = New-D2Cpc150LowUsageFixture
+            $f = New-D2Cpc150ZeroHourFixture
             $fires = Invoke-Scenarios -Scenarios @($script:d2s150) -Context $f.Ctx -TenantContext $f.Tenant
             ($fires | Where-Object { $_.Tag -in @('CPC_DORMANT','CPC_NEVER_SIGNED_IN') }) | Should -Not -BeNullOrEmpty
         }
 
         It 'Defers to a prior NO_ACTIVITY right-size rec (Metadata.NoActRightsizeSave) -- the documented real money loss (NoActRightsizeSave silently overrides a co-fired 150 rec''s euros)' {
-            $f = New-D2Cpc150LowUsageFixture
+            $f = New-D2Cpc150ZeroHourFixture
             $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'NO_ACTIVITY' -RightSize), $script:d2s150) -Context $f.Ctx -TenantContext $f.Tenant
             ($supp | Where-Object { $_.Tag -ne 'NO_ACTIVITY' }) | Should -BeNullOrEmpty
         }
 
         It 'Also defers to a plain full-removal NO_ACTIVITY (flat idiom, not scoped to the right-size sub-case only)' {
-            $f = New-D2Cpc150LowUsageFixture
+            $f = New-D2Cpc150ZeroHourFixture
             $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'NO_ACTIVITY'), $script:d2s150) -Context $f.Ctx -TenantContext $f.Tenant
             ($supp | Where-Object { $_.Tag -ne 'NO_ACTIVITY' }) | Should -BeNullOrEmpty
         }
@@ -41985,9 +41988,15 @@ Describe 'cubic PR #167 r1 -- evidence admitted at the gate is not discarded dow
             }
         }
 
-        It 'The no-usage-row CPC_LOW_USAGE card states the Cloud PC has never been connected to' {
+        It 'The no-usage-row card states the Cloud PC has never been connected to -- and is tagged for it' {
+            # 2026-08-28: this used to pin the tag as CPC_LOW_USAGE, which made it a positive
+            # pin on a self-contradiction -- a card labelled "low usage" whose own sentence says
+            # the machine was never switched on. CpcNeverSignedIn is parsed from its own column
+            # and so survives the missing usage row, making it a MEASURED machine fact even
+            # here; the arm now uses it. The sentence assertions below are unchanged, which is
+            # what this It has always been for.
             $results = @(Invoke-Scenarios -Scenarios @($script:c1s150) -Context (New-C1CpcNoRowCtx $true) -TenantContext (New-C1CpcNoRowTenant))
-            $rec = @($results | Where-Object { $_.Tag -eq 'CPC_LOW_USAGE' })[0]
+            $rec = @($results | Where-Object { $_.Tag -eq 'CPC_NEVER_SIGNED_IN' })[0]
             $rec | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the fixture must reach the no-usage-row arm'
             $rec.Text | Should -Match 'no connection data was returned for this user' -Because 'this is the arm under test, not the 0-hour one'
             $rec.Text | Should -Match 'never been signed into since provisioning'
@@ -44073,7 +44082,7 @@ Describe 'FU-07 -- a passive-sync Cloud PC seat is handed from 050 to 150, and 1
             # IsDormant stays FALSE and LastSignIn stays non-empty, and both are load-bearing:
             # 050 early-returns on either one (050:21-22), so a fixture carrying them would
             # satisfy the "050 is silent" assertion below for a reason that has nothing to do
-            # with the hand-off. That constraint is also why the receiving card is
+            # with the hand-off.
             # 2026-08-28: this used to force the receiving card to CPC_LOW_USAGE, because 150's
             # dormant arm keyed on exactly the two states 050 refuses to assess, so no seat could
             # reach the hand-off and that arm at once. The tag now keys on the MACHINE's measured
@@ -57136,6 +57145,76 @@ Describe 'Cloud PC dormant-vs-low-usage tagging keys on the MACHINE (2026-08-28)
         $cpc.Count | Should -Be 1
         $cpc[0].Tag | Should -Be 'CPC_LOW_USAGE'
         $cpc[0].Category | Should -Not -Be 'Dormant Cloud PC'
+    }
+
+    It 'MACHINE-AGE FLOOR: a Cloud PC provisioned days ago books nothing, however idle it looks' {
+        # Grok review: the retag moved a false positive from "Review low-usage Cloud PCs"
+        # (Medium, prerequisite "Usage pattern review with the user") to "Reclaim never-used
+        # Cloud PCs" (Low, Prerequisites: []) -- so acting wrongly got CHEAPER. CreatedDate was
+        # already in the Graph select and read by nobody; it is the floor.
+        $ctx = New-CpcTagCtx -NeverSignedIn
+        $t = New-TestTenantContext
+        $t.CloudPcUsageLoaded = $true
+        $t.LkpCloudPcUsageHours = @{ ($ctx.UPN) = [decimal]0 }
+        $t.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 30 }
+        $t.LkpCloudPcCreatedDate = @{ ($ctx.UPN) = 6 }   # provisioned 6 days ago
+        $r = @(Invoke-Scenarios -Scenarios @($script:cpcTag) -Context $ctx -TenantContext $t)
+        $cpc = @($r | Where-Object { $_.Tag -like 'CPC_*' })
+        $cpc.Count | Should -Be 1 -Because 'the card and its cost stay VISIBLE -- the spend is real'
+        $cpc[0].Savings    | Should -Be 0 -Because 'provisioning lag is not evidence of waste'
+        $cpc[0].Confidence | Should -Be 'Review'
+        $cpc[0].Text       | Should -Match 'provisioned 6 day\(s\) ago'
+    }
+
+    It 'CONTROL: past the floor the same fixture books the full reclaim again' {
+        # Non-vacuity for the floor: if it suppressed unconditionally this would fail.
+        $ctx = New-CpcTagCtx -NeverSignedIn
+        $t = New-TestTenantContext
+        $t.CloudPcUsageLoaded = $true
+        $t.LkpCloudPcUsageHours = @{ ($ctx.UPN) = [decimal]0 }
+        $t.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 30 }
+        $t.LkpCloudPcCreatedDate = @{ ($ctx.UPN) = 400 }
+        $cpc = @(@(Invoke-Scenarios -Scenarios @($script:cpcTag) -Context $ctx -TenantContext $t) | Where-Object { $_.Tag -like 'CPC_*' })
+        $cpc[0].Savings | Should -BeGreaterThan 0
+        $cpc[0].Text    | Should -Not -Match 'provisioning lag'
+    }
+
+    It 'an UNKNOWN provisioning age does not suppress -- absent data must not create a saving OR delete one' {
+        # No CreatedDate entry at all (an older collection, or a machine the report omits).
+        # The floor must not fire on absence: that would silently delete a real finding.
+        $ctx = New-CpcTagCtx -NeverSignedIn
+        $t = New-TestTenantContext
+        $t.CloudPcUsageLoaded = $true
+        $t.LkpCloudPcUsageHours = @{ ($ctx.UPN) = [decimal]0 }
+        $t.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 30 }
+        $cpc = @(@(Invoke-Scenarios -Scenarios @($script:cpcTag) -Context $ctx -TenantContext $t) | Where-Object { $_.Tag -like 'CPC_*' })
+        $cpc[0].Savings | Should -BeGreaterThan 0
+    }
+
+    It 'SIBLING ARM: a measured never-connected machine is never called low usage, even with no usage row' {
+        # The no-usage-row arm keeps user-dormancy as its discriminator (usage is UNKNOWN there,
+        # not zero) -- EXCEPT for CpcNeverSignedIn, which is parsed from its own column and so
+        # survives the missing row. Before this, the card said "never been signed into since
+        # provisioning" while tagged CPC_LOW_USAGE.
+        $ctx = New-CpcTagCtx -NeverSignedIn
+        $t = New-TestTenantContext
+        $t.CloudPcUsageLoaded = $true
+        $t.LkpCloudPcUsageHours = @{}          # NO row for this user -> the sibling arm
+        $t.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 30 }
+        $cpc = @(@(Invoke-Scenarios -Scenarios @($script:cpcTag) -Context $ctx -TenantContext $t) | Where-Object { $_.Tag -like 'CPC_*' })
+        $cpc.Count | Should -Be 1
+        $cpc[0].Tag | Should -Be 'CPC_NEVER_SIGNED_IN'
+    }
+
+    It 'SIBLING ARM CONTROL: without the never-connected flag it still keys on the user' {
+        # Proves the sibling arm was NOT converted to the machine axis wholesale.
+        $ctx = New-CpcTagCtx            # Entra-active, not never-signed-in
+        $t = New-TestTenantContext
+        $t.CloudPcUsageLoaded = $true
+        $t.LkpCloudPcUsageHours = @{}
+        $t.LkpCloudPcDaysSinceSignIn = @{ ($ctx.UPN) = 30 }
+        $cpc = @(@(Invoke-Scenarios -Scenarios @($script:cpcTag) -Context $ctx -TenantContext $t) | Where-Object { $_.Tag -like 'CPC_*' })
+        $cpc[0].Tag | Should -Be 'CPC_LOW_USAGE' -Because 'usage is UNKNOWN on this arm, so the user remains the only signal'
     }
 
     It 'MONEY PIN: re-tagging moves no euro on any arm' {

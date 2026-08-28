@@ -27,9 +27,22 @@ Pester test count the change was gated on. The current release is summarised in
   of a review that asks whether its size suits a usage pattern it does not have.
 - Machines genuinely used a little are unaffected and keep the low-usage finding, which now means
   what it says.
-- **Test coverage**: 5,528 -> 5,534 Pester tests. The re-tagging is mutation-verified, and ten
-  existing tests that pinned the old behaviour were re-examined one by one and rewritten to assert
-  what they were each actually protecting.
+- Review of the change surfaced a gap it would otherwise have made worse: nothing checked how
+  recently a Cloud PC was BUILT. A machine created last week for a long-standing employee has no
+  usage for a reason that is not waste, and because the corrected finding routes never-used
+  machines to a lower-risk, no-prerequisite reclaim step, acting on such a false positive had just
+  become easier. The provisioning date was already being collected and read by nothing; it is now
+  the floor. A Cloud PC under 30 days old still appears with its cost, but books no saving and
+  says why.
+- The same correction was applied to the case where the usage report returns no row at all for a
+  machine. There its usage is genuinely unknown, so the owner's activity remains the only signal
+  and still decides -- except where the report has separately confirmed the machine was never
+  connected to, which it can do even with no usage row. That card used to say "never been signed
+  into since provisioning" while being filed as low usage.
+- **Test coverage**: 5,528 -> 5,539 Pester tests. The re-tagging and the provisioning floor are
+  mutation-verified, and eleven existing tests that pinned the old behaviour were re-examined one
+  by one and rewritten to assert what they were each actually protecting -- one of them had been
+  pinning the self-contradiction as correct.
 
 ### v0.9.166 -- Cloud PC usage statistics are actually collected
 
