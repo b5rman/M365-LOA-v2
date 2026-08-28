@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,599 tests
+tests/                                   # 29 Pester test files, 5,619 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,21 +443,19 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.171** -- latest change below; the full history (176 entries) is in
+Current: **v0.9.172** -- latest change below; the full history (177 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.171 -- A fully netted Business Premium seat is correctly licensed, and now reports nothing
+### v0.9.172 -- Compliance cards list each Conditional Access policy on its own line
 
-- The Business Premium review card had one state whose entire content was "the downgrade we
-  considered does not pay": when replacing the Conditional Access and Defender for Office 365
-  coverage a downgrade would strip costs as much as or more than the downgrade saves, the card
-  still rendered, at zero savings, telling the reader nothing actionable. Per an owner decision,
-  that state now reports nothing at all -- the seat is simply correctly licensed. On a live
-  assessment-quality review run this quiets roughly ninety such cards. Every state that has
-  something to say is unchanged: a downgrade that nets a real saving still books it, the
-  Purview and Defender-Suite findings on the same seat still report independently, and a seat
-  whose coverage could not be measured keeps its hedged card.
-- **Test coverage**: gated on 5,599 passing Pester tests (9 added for the suppression and
-  its controls, 7 rewritten keeping their discriminating purpose).
+- A Licensing Compliance Gap card used to pack the Conditional Access policy names into one
+  long bracketed sentence, which the dashboards render as a single dense bullet -- and past
+  the third name the list was cut off with an ellipsis. Each policy now renders as its own
+  bullet ("CA policy 1 of 6: ..."), every name in full, capped at eight with an "And N more"
+  line when a tenant scopes more than that. Risk-based Conditional Access cards received the
+  same treatment so adjacent cards read consistently. Presentation only -- no figure, count,
+  or determination changed.
+- **Test coverage**: gated on 5,619 passing Pester tests (20 added: 12 for the new helper
+  including splitter-compatibility, 8 rendered-pipeline scenario pins).
 
 See [LICENSE](LICENSE) for details.
