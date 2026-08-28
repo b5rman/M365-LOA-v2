@@ -4717,6 +4717,9 @@ Describe 'BF-171 -- Test-MdoCoverageDomainScopeOnly' {
     It 'Is false for whitespace-only coverage (exercises the Trim + empty-filter path -- distinct from the empty-string binding case above)' {
         Test-MdoCoverageDomainScopeOnly -Coverage '   ' | Should -BeFalse
     }
+    It 'Trims surrounding whitespace from a DomainScope entry (CodeRabbit PR #212 round 2: removing .Trim() makes the padded token fail the DomainScope prefix match -- the positive pin the whitespace-only negative could not be)' {
+        Test-MdoCoverageDomainScopeOnly -Coverage '  DomainScope:contoso.com  ' | Should -BeTrue
+    }
     It 'Is true for a single DomainScope entry' {
         Test-MdoCoverageDomainScopeOnly -Coverage 'DomainScope:contoso.com' | Should -BeTrue
     }

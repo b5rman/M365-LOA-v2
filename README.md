@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,589 tests
+tests/                                   # 29 Pester test files, 5,590 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -480,7 +480,7 @@ Current: **v0.9.170** -- latest change below; the full history (175 entries) is 
   which previously had no row of its own anywhere in the executive summary and sat invisible
   inside the subtotal, now has one -- "Cloud PC Reclaim / Downsize (dormant, never-used, or low-
   usage Cloud PC)", EUR 2,714.40 across 7 users on the same live review run.
-- **Test coverage**: 5,553 -> 5,589 Pester tests, covering the calendar-safe date helper and its
+- **Test coverage**: 5,553 -> 5,590 Pester tests, covering the calendar-safe date helper and its
   three call sites, the mailbox-presence gate on the domain-based Defender coverage fallback, the
   window-less column header, and the three corrected executive-summary rows.
 

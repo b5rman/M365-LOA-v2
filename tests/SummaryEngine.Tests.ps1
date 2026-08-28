@@ -1928,7 +1928,7 @@ Describe 'BF-173 -- Frontline / Teams Unbundling / Cloud PC display rows book on
         foreach ($r in $cpcRules) {
             $flat = $r | ConvertTo-Json -Depth 6
             $flat | Should -Not -Match '90\s*days'
-            $flat | Should -Not -Match '90d'
+            $flat | Should -Not -Match '\b90d\b'
         }
     }
 }

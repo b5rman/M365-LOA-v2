@@ -517,6 +517,10 @@ Describe 'M365-LOA-v08.ps1 BF-171 -- MDO DomainScope-only coverage withheld for 
         # expression is what makes this pin fail when the call's result is discarded and
         # the gate is built from something else -- the looser two-mentions form passed that
         # mutation. Whitespace-flexible, but ONE expression: result -and (MailboxLocation).
+        # CodeRabbit (PR #212, round 2): also bind the ASSIGNMENT of the helper's result --
+        # without this, a mutation could assign the gate variable from something else while
+        # calling the helper decoratively nearby.
+        $region | Should -Match '\$_mdoDomainScopeOnly\s*=\s*Test-MdoCoverageDomainScopeOnly\s+-Coverage\s+\$preMdo\[\$upn\]\.Coverage'
         $window | Should -Match '\$_mdoNoMailboxDomainFallback\s*=\s*\(\s*\$_mdoDomainScopeOnly\s+-and\s+\(\s*\$ctx\.MailboxLocation\s+-eq\s+''None''\s*\)\s*\)'
     }
 
