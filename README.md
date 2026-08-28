@@ -443,19 +443,24 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.175** -- latest change below; the full history (180 entries) is in
+Current: **v0.9.176** -- latest change below; the full history (181 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.175 -- The Copilot tab appears only when the tenant holds Copilot
+### v0.9.176 -- Every table column sorts on click
 
-- On a tenant holding no Copilot licenses at all, the dashboard still showed a Copilot tab
-  full of zeros -- and a leftover adoption-trend file from an earlier run could even re-reveal
-  it. The tab (button and panel both) is now rendered only when at least one account actually
-  holds a Copilot license, decided from license assignments alone: a tenant with Copilot
-  seats but a failed usage report keeps the tab with its hedged wording, and seats with zero
-  usage keep it too -- that reclaim story is what the tab exists for. The Word report's
-  Copilot figures are unaffected in every state.
-- **Test coverage**: gated on 5,659 passing Pester tests (8 added across the three
-  visibility states, including the extraction contract the Word report depends on).
+- Only two of the report's tables could be re-ordered. Every column header in both HTML
+  dashboards now sorts on click: the per-category and per-license drill-downs, the license
+  inventory, the licensing-groups list, the workload usage matrix, the unassigned-seat and
+  Copilot lists, and all three tables in the remediation plan. Amounts sort by value rather
+  than as text, dates sort as dates, and a cell holding no value -- an unpriced license, an
+  amount that could not be confirmed, a group whose membership could not be read -- always
+  sorts to the bottom whichever way the arrow points. Every table still opens in the order it
+  always did, because nothing re-orders until a header is clicked; the workload columns sort
+  by how much of the entitlement is in use rather than alphabetically; and in the remediation
+  plan a row's "addressed" tick stays with its own user through any sort, so the progress you
+  have recorded cannot drift onto someone else.
+- **Test coverage**: gated on 5,684 passing Pester tests (25 added: the sorting rules
+  themselves, a pin per table that it is really wired up, and the row-identity guarantee the
+  remediation checklist depends on).
 
 See [LICENSE](LICENSE) for details.
