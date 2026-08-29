@@ -3424,11 +3424,15 @@ Describe 'Get-TenantFamilyInfo (external-review money batch 2026-07-12, finding 
         # warning, which this helper's aggregate count alone can't provide -- exposing the
         # matched-SKU list lets it consume this as the single source of truth instead of
         # re-deriving a second copy of $bizPattern (the exact drift class this PR fixes).
-        $subs = @((New-SubSku 'M365_BUSINESS_STANDARD' 100), (New-SubSku 'SPE_E3' 50), (New-SubSku 'O365_BUSINESS' 0))
+        # The zero-consumed probe is deliberately a TRIO member (O365_BUSINESS_ESSENTIALS =
+        # Business Basic), not O365_BUSINESS: after the EX-06 split, Apps for Business is
+        # excluded from MatchedBusinessSkus at ANY seat count, so probing with it would pass
+        # for a second reason and stop discriminating the zero-consumed skip it names.
+        $subs = @((New-SubSku 'M365_BUSINESS_STANDARD' 100), (New-SubSku 'SPE_E3' 50), (New-SubSku 'O365_BUSINESS_ESSENTIALS' 0))
         $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:tfSkuData
         $info.MatchedBusinessSkus | Should -Contain 'M365_BUSINESS_STANDARD'
         $info.MatchedBusinessSkus | Should -Not -Contain 'SPE_E3'
-        $info.MatchedBusinessSkus | Should -Not -Contain 'O365_BUSINESS' -Because 'zero-consumed subscriptions are skipped entirely'
+        $info.MatchedBusinessSkus | Should -Not -Contain 'O365_BUSINESS_ESSENTIALS' -Because 'zero-consumed subscriptions are skipped entirely -- a trio SKU is kept out by the seat count alone'
     }
 
     It 'Tolerates a malformed (non-numeric) ConsumedUnits value instead of throwing (self-review finding)' {

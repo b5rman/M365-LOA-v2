@@ -558,8 +558,19 @@ function Build-ExecutiveSummary {
     # provisions trials past the aggregate and they lapse at trial expiry. Trial flags come
     # from the subscription lifecycle map (Add-SubscriptionToLifecycleMap's IsTrial),
     # property-guarded for trimmed fixtures that carry no LkpSubscription.
+    #
+    # NO SEAT FIGURE HERE, BY CONTRACT (EX-22, review finding on this branch): the lifecycle
+    # map cannot yield a trial-seat count. IsTrial is STICKY PER SKU -- SkuInventory.psm1:44
+    # merges every subscription of a partnumber into one entry and ORs the flag -- and
+    # subscribedSkus returns one aggregate row per SKU, so a tenant with 200 paid + 60 trial
+    # Business Standard seats has exactly one flag and one ConsumedUnits=260. Adding
+    # ConsumedUnits here therefore claimed 260 trial seats when only 60 lapse, and on a
+    # single-subscription trial SKU it would name every seat of it. The flag answers only
+    # "is at least one active subscription of this SKU a trial", so that is all the clause
+    # states. A real count needs a trial-only seat field on the lifecycle map (EX-22,
+    # filed separately) -- do NOT reintroduce a figure derived from ConsumedUnits.
     $lkpSubForWarn = if ($SkuInventoryData.ContainsKey('LkpSubscription') -and $SkuInventoryData.LkpSubscription -is [hashtable]) { $SkuInventoryData.LkpSubscription } else { @{} }
-    $bizFamilyConsumed = 0; $bizTrialConsumed = 0
+    $bizFamilyConsumed = 0; $bizHasTrialSub = $false
     $bizFamilyDetails = [System.Collections.Generic.List[string]]::new()
     foreach ($sku in $SubscribedSkus) {
         if ($sku.SkuPartNumber -in $businessFamilySkus -and $sku.ConsumedUnits -gt 0) {
@@ -567,7 +578,7 @@ function Build-ExecutiveSummary {
             $bizFamilyDetails.Add("$(Resolve-SkuFriendlyName $sku.SkuPartNumber): $($sku.ConsumedUnits)")
             $subEntry = if ($lkpSubForWarn.ContainsKey([string]$sku.SkuPartNumber)) { $lkpSubForWarn[[string]$sku.SkuPartNumber] } else { $null }
             if ($subEntry -is [hashtable] -and $subEntry.ContainsKey('IsTrial') -and $subEntry.IsTrial -eq $true) {
-                $bizTrialConsumed += $sku.ConsumedUnits
+                $bizHasTrialSub = $true
             }
         }
     }
@@ -577,9 +588,22 @@ function Build-ExecutiveSummary {
         # F6: the aggregate cap has a purchase-time enforcement gap (checkout evaluates
         # per-offer), so this is COMPLIANCE EXPOSURE wording -- never a claim that further
         # purchases will fail. The purchase may well succeed; that is exactly the trap.
-        $bizWarnText = "BUSINESS 300-SEAT WARNING: $bizFamilyConsumed/300 provisioned (${familyPct}%) -- $bizDetailStr. The 300-seat limit is contractual across Business Basic/Standard/Premium combined and Microsoft reserves the right to enforce it -- exceeding it is licensing exposure even where purchases still go through."
-        if ($bizTrialConsumed -gt 0) {
-            $bizWarnText += " Of these, $(Get-LoaCountPhrase -Count $bizTrialConsumed -Singular 'seat is' -Plural 'seats are') trial-covered and will lapse at trial expiry unless converted."
+        #
+        # "assigned", not "provisioned": $bizFamilyConsumed sums ConsumedUnits (seats
+        # ASSIGNED to users), not PrepaidUnits. F6's own phrasing said "provisioned", which
+        # names a quantity this row does not compute and understates it (300 purchased /
+        # 200 assigned reads as no exposure). Moving the BASIS to prepaid seats is an owner
+        # call, not a wording fix -- until then the label must match what is summed.
+        #
+        # KNOWN SET IMPRECISION (review finding, this branch): $bizPattern's
+        # '^MICROSOFT_BUSINESS' alternative in Helpers.psm1 also matches
+        # MICROSOFT_BUSINESS_CENTER (a free portal SKU, not a trio member), so a tenant with
+        # assigned seats on it would have them counted here while this sentence names only
+        # Basic/Standard/Premium. Pre-existing and unchanged by EX-06 -- narrowing the
+        # pattern is a behaviour change outside this lane. See Helpers.psm1's $bizPattern.
+        $bizWarnText = "BUSINESS 300-SEAT WARNING: $bizFamilyConsumed/300 assigned (${familyPct}%) -- $bizDetailStr. The 300-seat limit is contractual across Business Basic/Standard/Premium combined and Microsoft reserves the right to enforce it -- exceeding it is licensing exposure even where purchases still go through."
+        if ($bizHasTrialSub) {
+            $bizWarnText += " At least one of these subscriptions is a trial; its seats lapse when the trial expires unless it is converted to a paid subscription."
         }
         if ($tfWarnInfo.AppsForBusinessConsumed -gt 0) {
             # Optional Apps-for-Business context clause (spec 2.2): a neutral note only --

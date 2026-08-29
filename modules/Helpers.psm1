@@ -1467,7 +1467,10 @@ function Get-TenantFamilyInfo {
         on Apps-holding tenants is an INTENDED release for 278-BundleOpportunity's <250
         gate (F10: Apps seats do not consume trio headroom). TenantFamily classification
         and CombinedArbitrageSeats are numerically byte-identical to the pre-split
-        behavior BY DESIGN (see the inline comments at both sites).
+        behavior BY DESIGN (see the inline comments at both sites). "TRIO-ONLY" is exact
+        for the Apps-for-Business split only -- $bizPattern still admits one non-trio
+        spelling, MICROSOFT_BUSINESS_CENTER; see the KNOWN IMPRECISION note at
+        $appsForBizSkus before relying on this list as a strict Basic/Standard/Premium set.
     #>
     param(
         [AllowEmptyCollection()][AllowNull()]
@@ -1499,6 +1502,19 @@ function Get-TenantFamilyInfo {
     # (SMB_BUSINESS aliases to O365_BUSINESS -- the canonical leg keeps it caught even if
     # the alias map changes). EXACT by contract: a prefix match here would swallow the
     # suffixed trio spellings out of the 300-cap count (the mutation-magnet, pinned).
+    #
+    # KNOWN IMPRECISION, recorded not fixed (review finding, 2026-08-29): $bizPattern's
+    # '^MICROSOFT_BUSINESS' alternative ALSO matches MICROSOFT_BUSINESS_CENTER
+    # (M365SkuData.json:423, "Microsoft Business Center" -- a free portal SKU, carried on
+    # SkuInventory.psm1's and SummaryEngine.psm1's known-free lists, NOT a trio member), so
+    # a tenant with assigned seats on it counts them into BizFamilyConsumed and
+    # MatchedBusinessSkus. That predates EX-06 and is UNCHANGED by this split -- but the
+    # EX-06 note in the docstring above and SummaryEngine's reworded 300-cap sentence now
+    # both name "Business Basic/Standard/Premium", a set this one SKU falsifies. Narrowing
+    # the pattern would MOVE BizFamilyConsumed (and with it 278's <250 gate and the exec
+    # warning) on any tenant holding it -- a behaviour change outside this lane, wanting
+    # its own item. Recorded here so the claim and the code disagree on the record, not
+    # silently; do not "tidy" the pattern as part of an unrelated edit.
     $appsForBizSkus = @('O365_BUSINESS','SMB_BUSINESS')
 
     $hasEnterprise = $false
