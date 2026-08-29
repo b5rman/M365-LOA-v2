@@ -443,27 +443,23 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.177** -- latest change below; the full history (182 entries) is in
+Current: **v0.9.178** -- latest change below; the full history (183 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.177 -- Conversion cards say how recently the mailbox was last worked
+### v0.9.178 -- The Copilot tab and the Copilot figures agree on who holds Copilot
 
-- A card reading "Distribution-shape mailbox -- 0 sent / 102 received in 90d, 102 MB
-  retained, and no interactive sign-in on record" told you mail arrives, but nothing about
-  whether anyone is still dealing with it -- which is the question that decides whether the
-  address should be converted to a free shared mailbox or retired outright. Every one of
-  these cards now states the most recent date on which anyone sent or read mail in the
-  mailbox, and how long ago that was: recently, and the mailbox is in live use; long ago,
-  and it may no longer be read by anyone. Where no such date is available the card says so
-  and names which of three reasons applies -- the usage reports carry no activity row for
-  the account, they carry a date this run could not read, or they record no send or read at
-  all, which is not the same as no mail arriving, because simply receiving a message does
-  not update that date. The date is stated as a fact and nothing more: the card's own
-  options remain the only action it recommends, and a path that would free nothing now says
-  so instead of quoting a saving of zero. Nothing about the savings, the tier or the
-  confidence of any card changes.
-- **Test coverage**: gated on 5,755 passing Pester tests (70 added: the six states of
-  the new sentence, the thresholds that separate them, the seven cards that carry it, and
-  guards that the fact never argues for or against the options the same card offers).
+- The heatmap's Copilot Adoption tab and the figures shown on it now decide "does this
+  tenant hold Copilot" from the same single list of Copilot license spellings. Before,
+  the tab's visibility was derived one way and the investment figure another, so a future
+  Copilot spelling could have shown Copilot spend while the tab stayed hidden -- or the
+  reverse. One deliberate consequence: a tenant whose only Copilot-named licenses are
+  Copilot Studio or Security Copilot no longer gets an adoption tab full of zeros, since
+  those products are not the seat-based productivity Copilot the tab measures; their
+  holders still appear in the report's counts.
+- The Remediation Plan's user-count chip now follows the light theme like its sibling
+  chips instead of keeping its dark colours on a light page.
+- **Test coverage**: gated on 5,759 passing Pester tests (4 added: the tab and the
+  figures reading one spelling list cannot drift apart, a Studio-only tenant keeps its
+  counts while the tab hides, and the chip's colours resolve per theme).
 
 See [LICENSE](LICENSE) for details.
