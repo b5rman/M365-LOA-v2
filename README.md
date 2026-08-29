@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,836 tests
+tests/                                   # 29 Pester test files, 5,841 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,35 +443,26 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.181** -- latest change below; the full history (186 entries) is in
+Current: **v0.9.182** -- latest change below; the full history (187 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.181 -- Blocked shapes stop booking savings the customer cannot take
+### v0.9.182 -- A Business-only Cloud PC releases the standalone Windows reclaim
 
-- Three owner-ruled changes close the escalated questions the previous release recorded:
-  where an account's own state blocks the proposed action, the card now books nothing
-  instead of booking money at the same figure with a caution beside it.
-- A room or equipment mailbox whose Exchange Online Plan 2 is justified by a litigation
-  hold or auto-expanding archive no longer counts that plan as reclaimable: it leaves
-  the removal candidates and the savings figure, the card discloses the exclusion beside
-  the retention caution, and when the Plan 2 was the only non-room license the finding
-  stands down entirely.
-- An F3-to-F1 swap blocked by a confirmed litigation hold books nothing until the hold
-  is released -- the hold requires the mailbox entitlement F1 does not carry -- with the
-  would-be saving shown for comparison only. A provisioned archive, stored mailbox
-  content, or an uncollected mailbox size still books at review, unchanged.
-- A legacy-service-account card whose Exchange-only premise is contradicted by measured
-  activity (Teams, OneDrive, SharePoint, organized meetings, or desktop Office
-  activations) books nothing and says why: the delta stays visible for comparison only,
-  and when a separate Exchange right-sizing assessment already carries the same license
-  move, the card acknowledges that claim instead of restating the deference story the
-  contradiction has already replaced.
-- Savings figures move down on these blocked shapes by design -- each previously booked
-  money an account in that state could not actually release. Every other shape,
-  including every review-and-keep-the-figure case from the previous release, is
-  unchanged.
-- **Test coverage**: gated on 5,836 passing Pester tests (6 added: every zeroed arm
-  and every unblocked twin mutation-verified in both directions, the no-trigger controls
-  pinned byte-stable at their booked figures).
+- One owner-ruled change closes the question v0.9.180 recorded as escalated: a
+  standalone Windows E3/E5 holder whose only Cloud PC is Windows 365 Business is now
+  assessed as a reclaim candidate at the license's catalogue price. Windows 365
+  Business needs no Windows-license prerequisite, so a Business-only Cloud PC cannot
+  be the reason to keep the license -- the card states that catalogue fact, asks only
+  the remaining virtual-desktop question (Azure Virtual Desktop or on-premises VDI),
+  and books the figure at medium confidence. **This release books new savings on that
+  shape by owner decision.**
+- Enterprise, Frontline, unknown, and mixed Cloud PC stacks keep their conservative
+  reviews unchanged, the Windows Enterprise E5 product-terms and VDA-channel reviews
+  still own their licenses whatever the Cloud PC edition, and an unpriced Windows
+  license still never books a figure.
+- **Test coverage**: gated on 5,841 passing Pester tests (5 added: the booked arm at
+  the catalogue figure, both wrong-direction discriminator mutants killed, the
+  review-ladder ordering pinned, the price guard proven non-vacuous, and every
+  non-Business population held byte-stable against the previous release).
 
 See [LICENSE](LICENSE) for details.
