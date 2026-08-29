@@ -4714,6 +4714,13 @@ Describe 'Scenario evaluation -- 160-RoomEquipment' {
         $ctx.IsRoomOrEquipment = $true
         $ctx.MailboxType = 'RoomMailbox'
         $ctx.SkuList = @('MEETING_ROOM', 'SPE_E3')
+        # Lane D fix round (HIGH-2) REBASELINE: New-BaseUserContext leaves MailboxSizeMB
+        # $null, which the entitlement rule now reads as "Plan 2 may still be required" --
+        # MEETING_ROOM supplies no Plan 2, so an unmeasured room's E3 is held back and the
+        # card books 0. A MEASURED size is what this test was always about (it asserts the
+        # money path), so it now states one; the unmeasured twin is asserted on its own in
+        # the Lane-D fix-round Describe.
+        $ctx.MailboxSizeMB = 5000
         $results = Invoke-Scenarios -Scenarios @($script:scenario160) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 1
         $results[0].Tag | Should -Be 'ROOM_EQUIPMENT'
@@ -4822,7 +4829,10 @@ Describe 'Scenario evaluation -- 160-RoomEquipment' {
             # sign-in record rather than as an ask. New-BaseUserContext carries a recent
             # sign-in (2025-03-01 / 10 days), so this fixture is STATE 3.
             $rec.Text | Should -Match 'A sign-in is on record for this account'
-            $rec.Text | Should -Match 'a Teams Rooms Basic license \(no cost, limited to 25 per tenant\) or Teams Rooms Pro is required'
+            # Lane D fix round (MEDIUM-2) REBASELINE: the certified-hardware qualifier moved
+            # ONTO this leading mention (F11 -- Rooms Basic licenses certified systems only),
+            # and the EX-12 ladder sentence dropped its repeat of the parenthetical.
+            $rec.Text | Should -Match 'a Teams Rooms Basic license on certified hardware \(no cost, limited to 25 per tenant\) or Teams Rooms Pro is required'
             $rec.Text | Should -Not -Match 'is needed only when a Teams Rooms device signs in'
             $rec.Text | Should -Match 'Exchange Online \(Plan 2\)'
         }
@@ -5037,7 +5047,10 @@ Describe 'Scenario evaluation -- 160-RoomEquipment' {
         # ---- STATE 3 -- a record exists --------------------------------------
         It 'State 3: names the last interactive sign-in, its age, and the licensing consequence' {
             $script:r160State3.Text | Should -Match 'A sign-in is on record for this account: the last interactive sign-in was 2026-08-20, 8 days ago\.'
-            $script:r160State3.Text | Should -Match 'If a Teams Rooms device uses this account, a Teams Rooms Basic license \(no cost, limited to 25 per tenant\) or Teams Rooms Pro is required\.'
+            # Lane D fix round (MEDIUM-2) REBASELINE: the certified-hardware qualifier is
+            # carried here now, on the card's leading Basic mention, and the EX-12 ladder
+            # sentence no longer repeats the parenthetical.
+            $script:r160State3.Text | Should -Match 'If a Teams Rooms device uses this account, a Teams Rooms Basic license on certified hardware \(no cost, limited to 25 per tenant\) or Teams Rooms Pro is required\.'
             $script:r160State3.Text | Should -Match 'Review which device or service uses this account\.'
         }
 
@@ -43496,7 +43509,12 @@ Describe 'Wave 2 / BF-098 -- 160 respects 070''s claims and stamps its own; 200 
         # repo bans. Pinned at the source so a future "consistency" sweep does not add one.
         $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\160-RoomEquipment.ps1" -Raw
         $src.Length | Should -BeGreaterThan 3000 -Because 'non-vacuity: the scenario source must actually have been read'
-        $src | Should -Match ([regex]::Escape("-Tags @('NON_HUMAN_ADDON', 'DUPLICATE', 'DUPLICATE_REVIEW')"))
+        # Lane D fix round (HIGH-1): the tag list moved to $roomClaimTags -- it is now read
+        # twice (the candidate filter AND the survivor pool) -- and gained INACTIVE_ADDON
+        # and PBI_OVERLAP. The pin follows the literal to its new home; the point it guards
+        # (no savings-aware filter over 070's always-paying claims) is unchanged below.
+        $src | Should -Match ([regex]::Escape("`$roomClaimTags = @('NON_HUMAN_ADDON', 'DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON', 'PBI_OVERLAP')"))
+        $src | Should -Match ([regex]::Escape('-Tags $roomClaimTags -Sku $_'))
         # Comment lines are stripped: the block note above the exclusion EXPLAINS why a
         # savings-aware form was rejected, and a raw substring scan would read that as code.
         $codeOnly = (Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\160-RoomEquipment.ps1" |
@@ -59534,8 +59552,14 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r.Count | Should -Be 1
             $r[0].Text | Should -Match 'Option 1: remove the license entirely'
             $r[0].Text | Should -Match 'CAUTION: this mailbox is on litigation hold'
-            # No Plan 2 held -> nothing was excluded, so no disclosure may render.
-            $r[0].Text | Should -Not -Match 'not counted as a removal candidate'
+            # Lane D fix round (HIGH-2) REBASELINE. The original comment read "No Plan 2 held
+            # -> nothing was excluded, so no disclosure may render" -- that premise was the
+            # bug: the E3 bundles Exchange Online Plan 2 as a SERVICE PLAN, so a Plan 2 IS
+            # held here, and the hold depends on it. It is now excluded and disclosed, and
+            # the card lands on the blocked arm rather than the hold gate. Savings was 0
+            # before and is 0 now; only the disclosure is new.
+            $r[0].Text | Should -Match 'The held Microsoft 365 E3 is not counted as a removal candidate here\.'
+            $r[0].Text | Should -Match 'The litigation hold on this mailbox requires a qualifying Exchange Online license, and nothing else on this account supplies one\.'
             $r[0].Savings | Should -Be 0
             # PR #222 F7: this branch books nothing, so it must never speak in the
             # booking voice.
@@ -60470,7 +60494,12 @@ Describe 'Lane D (EX-11/EX-12/EX-13) -- room population transfer and determinati
         # EX-12, Learn-cited (rooms-licensing): the policy statement plus the F11 ladder --
         # certified-hardware qualifier carried ONCE, on the ladder sentence.
         $rec.Text | Should -Match ([regex]::Escape("Microsoft's Teams Rooms licensing terms state that enterprise per-user Microsoft 365 suite licenses are not authorized for use on shared meeting devices."))
-        $rec.Text | Should -Match ([regex]::Escape('The compliant ladder is Teams Rooms Basic on certified hardware (no cost, limited to 25 per tenant) or Teams Rooms Pro.'))
+        # Lane D fix round (MEDIUM-2) REBASELINE: in state 3 the determination above already
+        # named a Teams Rooms Basic license ON CERTIFIED HARDWARE with the cap, so the ladder
+        # sentence drops the repeat. The full form is still what the MIXED branch renders,
+        # which never carries the determination -- pinned separately below.
+        $rec.Text | Should -Match ([regex]::Escape('The compliant ladder is Teams Rooms Basic or Teams Rooms Pro.'))
+        $rec.Text | Should -Not -Match ([regex]::Escape('The compliant ladder is Teams Rooms Basic on certified hardware'))
         # EX-13 (F11): the DIY-PC note, after the EX-12 sentences.
         $rec.Text | Should -Match ([regex]::Escape('If the sign-in comes from a standard PC running the desktop Teams client as a room console, that setup also requires a Teams Rooms Pro license -- or convert the room to bring-your-own-device by removing the stationary PC.'))
         $rec.Text | Should -Not -Match 'Potential annual savings:'
@@ -60579,6 +60608,273 @@ Describe 'Lane D (EX-11/EX-12/EX-13) -- room population transfer and determinati
                 (& $script:atxWordCount $s) | Should -BeLessOrEqual 40 -Because "Lane-D sentence '$s' must fit the body budget"
             }
             $r.Text | Should -Not -CMatch '[.!?]\s+[a-z]'
+        }
+    }
+}
+
+Describe 'Lane D fix round -- 160 entitlement-aware reclaim, single-claimant and citation scope' {
+    # spec-lane-D-fixes.md. Three HIGH money findings and two MEDIUM wording findings, each
+    # reproduced against the real Evaluate chain before this Describe was written:
+    #   HIGH-1  095/175 claim a SKU, 160 books it again (the claim moved from Priority 25 to
+    #           Priority 160 when 025 withdrew from rooms).
+    #   HIGH-2  the reclaim excluded only a STANDALONE Exchange Plan 2, so a suite bundling
+    #           Plan 2 as a service plan was booked in full against hold / archive / size.
+    #   HIGH-3  the hold gate lived inside the fallback branch, so a co-held room-permitted
+    #           SKU routed the same held room to the mixed branch, which booked.
+    #   MEDIUM-1 an Enterprise-scoped Learn quote rendered on Business SKUs.
+    #   MEDIUM-2 the leading Rooms Basic mention promised Basic unqualified.
+    BeforeAll {
+        $script:ldf160 = $script:allScenarios | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+        $script:ldf095 = $script:allScenarios | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }
+        $script:ldf175 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_REVIEW' }
+
+        # PR #215 fixture idiom: New-BaseUserContext ships a RECENT sign-in, so a
+        # closed-negative fixture must blank BOTH channels and state its creation date.
+        # MailboxSizeMB is stated EXPLICITLY on every fixture -- leaving it $null is the
+        # unmeasured state this Describe treats as a blocker, so silence would be a claim.
+        function script:New-LdfRoomCtx {
+            param(
+                [string[]]$SkuList = @('SPE_E3'),
+                [switch]$Enabled,
+                [string]$LastSignIn = '',
+                [object]$SignInDays = '',
+                [string]$MailboxType = 'RoomMailbox',
+                $SizeMB = 5000,
+                [switch]$Hold,
+                [switch]$AutoArchive
+            )
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'laneDfix-room@contoso.com'
+            $ctx.IsRoomOrEquipment = $true
+            $ctx.MailboxType = $MailboxType
+            $ctx.MailboxSizeMB = $SizeMB
+            $ctx.IsAccountEnabled = [bool]$Enabled
+            $ctx.SkuList = $SkuList
+            $ctx.LastSignIn = $LastSignIn
+            $ctx.DaysSinceSignIn = $SignInDays
+            $ctx.LastNonInteractiveSignIn = ''
+            $ctx.DaysSinceNonInteractive = ''
+            $ctx.AccountCreatedDate = '2023-06-15'
+            $ctx.IsLitigationHold = [bool]$Hold
+            $ctx.AutoExpandingArchive = [bool]$AutoArchive
+            $ctx.MailboxLocation = 'Cloud'
+            [decimal]$m = 0; foreach ($s in $SkuList) { $m += Get-SkuMonthlyPrice $s }
+            $ctx.MonthlyCost = $m; $ctx.AnnualCost = [math]::Round($m * 12, 2)
+            return $ctx
+        }
+        function script:Get-LdfRec {
+            param([UserContext]$Ctx, [object[]]$Chain)
+            if (-not $Chain) { $Chain = @($script:ldf160) }
+            return @(Invoke-Scenarios -Scenarios $Chain -Context $Ctx -TenantContext (New-TestTenantContext))
+        }
+    }
+
+    # ---- HIGH-1 -- the single-claimant partition with 095 and 175 ---------------
+    It 'HIGH-1 shape E: 095 claims the add-on and 160 no longer re-books it (the euros appear ONCE, uncapped)' {
+        # Reproduced before the fix: 095 booked 104.40 and 160 booked the SAME 104.40 on a
+        # 187.20 account -- 208.80 summed, capped to 187.20, i.e. +82.80 over the true
+        # reclaim and OUTSIDE the cap's protection.
+        $ctx = New-LdfRoomCtx -SkuList @('EXCHANGEENTERPRISE', 'Microsoft_Teams_Premium') -SizeMB 60000
+        $res = Get-LdfRec -Ctx $ctx -Chain @($script:ldf095, $script:ldf160)
+        $addon = @($res | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
+        $addon.Count | Should -Be 1 -Because 'non-vacuity: 095 must genuinely claim the add-on'
+        ([string[]]$addon[0].Metadata.FlaggedSkus) | Should -Contain 'Microsoft_Teams_Premium'
+        $tp = [math]::Round((Get-SkuMonthlyPrice 'Microsoft_Teams_Premium') * 12, 2)
+        $addon[0].Savings | Should -Be $tp
+        $total = [decimal]0; foreach ($r in $res) { $total += $r.Savings }
+        $total | Should -Be $tp -Because 'the add-on is the only reclaimable SKU: the oversize Plan 2 is size-justified'
+        $total | Should -Not -Be ([math]::Round($tp * 2, 2)) -Because 'the pre-fix chain booked it twice'
+    }
+
+    It 'HIGH-1 shape A: with a suite alongside, 160 books the suite ONLY and the row reconciles to AnnualCost exactly' {
+        $ctx = New-LdfRoomCtx -SkuList @('SPE_E3', 'Microsoft_Teams_Premium')
+        $res = Get-LdfRec -Ctx $ctx -Chain @($script:ldf095, $script:ldf160)
+        $rec = @($res | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'SPE_E3') * 12, 2))
+        ([string[]]$rec.Metadata.FlaggedSkus) | Should -Be @('SPE_E3')
+        ([string[]]$rec.Metadata.FlaggedSkus) | Should -Not -Contain 'Microsoft_Teams_Premium'
+        $rec.Text | Should -Not -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_Teams_Premium')))
+        $total = [decimal]0; foreach ($r in $res) { $total += $r.Savings }
+        $total | Should -Be $ctx.AnnualCost -Because 'both cards together may claim the stack exactly once'
+    }
+
+    It 'HIGH-1: a PBI_OVERLAP claim from 175 is honoured too (the second producer that stamps on a savings-bearing rec)' {
+        $ctx = New-LdfRoomCtx -SkuList @('PBI_PREMIUM_PER_USER', 'POWER_BI_PRO')
+        $res = Get-LdfRec -Ctx $ctx -Chain @($script:ldf175, $script:ldf160)
+        $ov = @($res | Where-Object { $_.Tag -eq 'PBI_OVERLAP' })
+        $ov.Count | Should -Be 1 -Because 'non-vacuity: 175 must genuinely fire and stamp on a room'
+        $ov[0].Savings | Should -BeGreaterThan 0
+        ([string[]]$ov[0].Metadata.FlaggedSkus) | Should -Contain 'POWER_BI_PRO'
+        $rec = @($res | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'PBI_PREMIUM_PER_USER') * 12, 2))
+        ([string[]]$rec.Metadata.FlaggedSkus) | Should -Not -Contain 'POWER_BI_PRO'
+        # The unchained control proves the exclusion moved money rather than matching nothing.
+        $solo = @(Get-LdfRec -Ctx (New-LdfRoomCtx -SkuList @('PBI_PREMIUM_PER_USER', 'POWER_BI_PRO')) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        $solo.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'PBI_PREMIUM_PER_USER') + (Get-SkuMonthlyPrice 'POWER_BI_PRO')) * 12, 2))
+    }
+
+    It 'HIGH-1: the deliberately ABSENT tags never stamp, so admitting them would be an unfalsifiable guard' {
+        # 220 and 240 contain no Metadata assignment at all; 175's PBI_REVIEW stamp sits on a
+        # Savings=0 arm, and Test-SkuClaimedByPrior is not savings-aware, so it would let a
+        # moneyless claim delete this scenario's real finding.
+        foreach ($f in @('220-VisioSeeded.ps1', '240-PowerBIProWaste.ps1')) {
+            $s = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\$f" -Raw
+            $s.Length | Should -BeGreaterThan 1000 -Because "non-vacuity: $f must actually have been read"
+            $code = (Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\$f" | Where-Object { -not $_.TrimStart().StartsWith('#') }) -join "`n"
+            $code | Should -Not -Match '\$rec\.Metadata'
+        }
+        $tags160 = (Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\160-RoomEquipment.ps1" |
+            Where-Object { $_ -match '\$roomClaimTags\s*=' }) -join ''
+        $tags160 | Should -Match 'INACTIVE_ADDON'
+        $tags160 | Should -Match 'PBI_OVERLAP'
+        $tags160 | Should -Not -Match 'VISIO_SEEDED'
+        $tags160 | Should -Not -Match 'PBI_PRO_WASTE'
+        $tags160 | Should -Not -Match "'PBI_REVIEW'"
+    }
+
+    # ---- HIGH-2 -- entitlement, not partnumber ---------------------------------
+    It 'HIGH-2 shape H: an oversize room whose only Exchange source is a suite books ZERO and stays VISIBLE' {
+        $rec = @(Get-LdfRec -Ctx (New-LdfRoomCtx -SizeMB 60000) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        $rec | Should -Not -BeNullOrEmpty -Because 'blocked shapes stay visible; emptying the sum must never delete the finding'
+        $rec.Savings | Should -Be 0 -Because 'removing the E3 would take the Plan 2 the 60 GB mailbox needs'
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Tier | Should -Be 2
+        $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'never stamp on a Savings=0 arm'
+        $rec.Text | Should -Match ([regex]::Escape("The held $(Resolve-SkuFriendlyName 'SPE_E3') is not counted as a removal candidate here."))
+        $rec.Text | Should -Match 'This mailbox is past the 50 GB a resource mailbox carries unlicensed, and nothing else on this account supplies Exchange Online Plan 2\.'
+        $rec.Text | Should -Not -Match 'Potential annual savings:'
+    }
+
+    It 'HIGH-2 shape R2b: an UNMEASURED mailbox size blocks the same way and says so' {
+        $rec = @(Get-LdfRec -Ctx (New-LdfRoomCtx -SizeMB $null) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0 -Because 'this file treats unknown size as over-limit; that conservatism must survive the entitlement arriving inside a suite'
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match "This mailbox's size was not measured on this run, so Exchange Online Plan 2 may still be required and nothing else on this account supplies it\."
+    }
+
+    It 'HIGH-2 shape R3: an auto-expanding archive no longer books removal of the license its own NOTE says supplies it' {
+        $rec = @(Get-LdfRec -Ctx (New-LdfRoomCtx -AutoArchive) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Text | Should -Match 'The auto-expanding archive on this mailbox requires a qualifying Exchange Online license, and nothing else on this account supplies one\.'
+        # The self-contradiction the review named: the NOTE asks the reader to keep the
+        # entitling license while the figure booked its removal.
+        $rec.Text | Should -Match 'NOTE: an auto-expanding archive is active on this mailbox'
+        $rec.Text | Should -Not -Match 'Potential annual savings:'
+    }
+
+    It 'HIGH-2: the MIXED branch shares the predicate -- a room-permitted SKU that supplies nothing does not rescue the booking' {
+        # MEETING_ROOM's suiteIncludes carries EXCHANGESTANDARD (Plan 1) only, so it is a
+        # Teams Rooms SKU that routes to the mixed branch WITHOUT supplying Plan 2.
+        $rec = @(Get-LdfRec -Ctx (New-LdfRoomCtx -SkuList @('MEETING_ROOM', 'SPE_E3') -Hold) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Text | Should -Match 'The litigation hold on this mailbox requires a qualifying Exchange Online license'
+    }
+
+    It 'HIGH-2 SURVIVOR CONTROL: Teams Rooms Pro supplies Plan 2, so a held room still books its suite' {
+        # This is the distinction the entitlement read buys, and the reason the fix is a
+        # survivor question rather than a flat branch gate. Owner ruling 2 (mixed-branch
+        # Review + CAUTION booking) is deliberately untouched.
+        (@($script:minimalSkuData.SuiteIncludes['Microsoft_Teams_Rooms_Pro']) -contains 'EXCHANGEENTERPRISE') |
+            Should -BeTrue -Because 'non-vacuity: the control rests on the catalogue fact'
+        $rec = @(Get-LdfRec -Ctx (New-LdfRoomCtx -SkuList @('Microsoft_Teams_Rooms_Pro', 'SPE_E3') -Hold) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'SPE_E3') * 12, 2))
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Not -Match 'not counted as a removal candidate here'
+    }
+
+    It 'HIGH-2 CONTROL: a measured under-50-GB room with no hold books its suite exactly as before' {
+        $rec = @(Get-LdfRec -Ctx (New-LdfRoomCtx) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'SPE_E3') * 12, 2))
+        $rec.Confidence | Should -Be 'High'
+        ([string[]]$rec.Metadata.FlaggedSkus) | Should -Be @('SPE_E3')
+        $rec.Text | Should -Not -Match 'not counted as a removal candidate here'
+    }
+
+    It 'HIGH-2 CONTROL: a standalone Plan 2 co-held with the suite IS the survivor -- the suite still books' {
+        # The pre-existing partnumber carve-out and the new entitlement rule compose: the
+        # oversize-justified Plan 2 leaves the sum AND supplies the right the E3 would
+        # otherwise be held back for.
+        $rec = @(Get-LdfRec -Ctx (New-LdfRoomCtx -SkuList @('EXCHANGEENTERPRISE', 'SPE_E3') -SizeMB 60000) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'SPE_E3') * 12, 2))
+        ([string[]]$rec.Metadata.FlaggedSkus) | Should -Be @('SPE_E3')
+    }
+
+    # ---- HIGH-3 -- one hold question, one answer -------------------------------
+    It 'HIGH-3 shape J: a co-held calling plan no longer defeats the hold gate' {
+        # MCOPSTN1 is room-permitted (so it routed the account to the mixed branch, which had
+        # no hold gate) and its suiteIncludes is EMPTY, so it supplies no Exchange rights.
+        # Pre-fix this booked 476.04 at Review while the identical room WITHOUT the calling
+        # plan booked 0.
+        $withPlan = @(Get-LdfRec -Ctx (New-LdfRoomCtx -SkuList @('SPE_E3', 'MCOPSTN1') -Hold) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        $without  = @(Get-LdfRec -Ctx (New-LdfRoomCtx -SkuList @('SPE_E3') -Hold) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        $withPlan | Should -Not -BeNullOrEmpty
+        $without  | Should -Not -BeNullOrEmpty
+        $withPlan.Savings | Should -Be 0
+        $withPlan.Savings | Should -Be $without.Savings -Because 'one scenario must answer the same hold question the same way'
+        $withPlan.Text | Should -Match 'A license removal is not being recommended while the hold is active -- confirm the hold still applies before considering any change\.'
+        $withPlan.Text | Should -Match 'CAUTION: this mailbox is on litigation hold'
+        $withPlan.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+    }
+
+    # ---- MEDIUM-1 -- citation scope --------------------------------------------
+    It 'MEDIUM-1: the Enterprise-scoped Learn quote is not attributed to Microsoft about a Business SKU' {
+        foreach ($biz in @('SPB', 'O365_BUSINESS_PREMIUM')) {
+            $rec = @(Get-LdfRec -Ctx (New-LdfRoomCtx -SkuList @($biz) -Enabled -LastSignIn '2026-08-20' -SignInDays 8) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+            $rec | Should -Not -BeNullOrEmpty -Because "non-vacuity: $biz must reach the policy note"
+            $rec.Text | Should -Match 'not authorized for use on shared meeting devices' -Because 'the underlying rule does cover Business suites'
+            $rec.Text | Should -Not -Match 'enterprise per-user Microsoft 365 suite licenses' -Because "the quote's wording is Enterprise-scoped and $biz is not"
+            $rec.Text | Should -Match 'state that per-user Microsoft 365 suite licenses are not authorized'
+        }
+    }
+
+    It 'MEDIUM-1 CONTROL: an Enterprise suite keeps the Enterprise-scoped wording' {
+        $rec = @(Get-LdfRec -Ctx (New-LdfRoomCtx -Enabled -LastSignIn '2026-08-20' -SignInDays 8) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        $rec.Text | Should -Match 'state that enterprise per-user Microsoft 365 suite licenses are not authorized'
+    }
+
+    # ---- MEDIUM-2 -- the qualifier is carried once ------------------------------
+    It 'MEDIUM-2: the certified-hardware qualifier and the 25-cap parenthetical each render ONCE in state 3' {
+        $rec = @(Get-LdfRec -Ctx (New-LdfRoomCtx -Enabled -LastSignIn '2026-08-20' -SignInDays 8) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        ([regex]::Matches($rec.Text, [regex]::Escape('(no cost, limited to 25 per tenant)'))).Count |
+            Should -Be 1 -Because 'the parenthetical used to repeat two sentences later'
+        ([regex]::Matches($rec.Text, [regex]::Escape('on certified hardware'))).Count |
+            Should -Be 1 -Because 'the qualifier is carried once, on the leading mention'
+        $rec.Text | Should -Match 'a Teams Rooms Basic license on certified hardware \(no cost, limited to 25 per tenant\) or Teams Rooms Pro is required\.'
+        $rec.Text | Should -Match ([regex]::Escape('The compliant ladder is Teams Rooms Basic or Teams Rooms Pro.'))
+    }
+
+    It 'MEDIUM-2: the MIXED branch never renders the determination, so its ladder keeps the full qualifier' {
+        # F11: never promise Basic on uncertified hardware. This branch has no other Basic
+        # mention to carry the qualifier, so the short form must NOT be used here.
+        $rec = @(Get-LdfRec -Ctx (New-LdfRoomCtx -SkuList @('MEETING_ROOM', 'SPE_E3')) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeGreaterThan 0 -Because 'non-vacuity: this is the mixed branch, still booking'
+        $rec.Text | Should -Match ([regex]::Escape('The compliant ladder is Teams Rooms Basic on certified hardware (no cost, limited to 25 per tenant) or Teams Rooms Pro.'))
+    }
+
+    # ---- hygiene ----------------------------------------------------------------
+    It 'Sentence hygiene: the blocked arm and the reworded notes fit the body budget and nothing glues' {
+        $ldfRecs = @(
+            (Get-LdfRec -Ctx (New-LdfRoomCtx -SizeMB 60000)),
+            (Get-LdfRec -Ctx (New-LdfRoomCtx -SizeMB $null)),
+            (Get-LdfRec -Ctx (New-LdfRoomCtx -AutoArchive)),
+            (Get-LdfRec -Ctx (New-LdfRoomCtx -SkuList @('SPE_E3', 'MCOPSTN1') -Hold)),
+            (Get-LdfRec -Ctx (New-LdfRoomCtx -SkuList @('SPB') -Enabled -LastSignIn '2026-08-20' -SignInDays 8)),
+            (Get-LdfRec -Ctx (New-LdfRoomCtx -SizeMB 60000 -Enabled -LastSignIn '2026-08-20' -SignInDays 8))
+        ) | ForEach-Object { $_ } | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+        @($ldfRecs).Count | Should -Be 6 -Because 'non-vacuity: every arm must have produced a card'
+        foreach ($r in $ldfRecs) {
+            foreach ($s in (& $script:atxSentences $r.Text)) {
+                if ($s -match $script:atxCalloutLead) { continue }
+                (& $script:atxWordCount $s) | Should -BeLessOrEqual 40 -Because "sentence '$s' must fit the body budget"
+            }
+            $r.Text | Should -Not -CMatch '[.!?]\s+[a-z]'
+            $r.Text | Should -Not -Match 'Options:'
         }
     }
 }
