@@ -1,10 +1,29 @@
 # Changelog
 
-Current: **v0.9.181**
+Current: **v0.9.182**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.182 -- A Business-only Cloud PC releases the standalone Windows reclaim
+
+- One owner-ruled change closes the question v0.9.180 recorded as escalated: a
+  standalone Windows E3/E5 holder whose Cloud PCs are all Windows 365 Business is now
+  assessed as a reclaim candidate at the license's catalogue price. Windows 365
+  Business needs no Windows-license prerequisite, so a Business-only Cloud PC cannot
+  be the reason to keep the license -- the card states that catalogue fact, asks only
+  the remaining virtual-desktop question (Azure Virtual Desktop or on-premises VDI),
+  and books the figure at medium confidence. **This release books new savings on that
+  shape by owner decision.**
+- Enterprise, Frontline, unknown, and mixed Cloud PC stacks keep their conservative
+  reviews unchanged, the Windows Enterprise E5 product-terms and VDA-channel reviews
+  still own their licenses whatever the Cloud PC edition, and an unpriced Windows
+  license still never books a figure.
+- **Test coverage**: gated on 5,841 passing Pester tests (5 added: the booked arm at
+  the catalogue figure, both wrong-direction discriminator mutants killed, the
+  review-ladder ordering pinned, the price guard proven non-vacuous, and every
+  non-Business population held byte-stable against the previous release).
 
 ### v0.9.181 -- Blocked shapes stop booking savings the customer cannot take
 
