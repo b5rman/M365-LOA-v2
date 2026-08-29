@@ -627,10 +627,21 @@ $userRows = [System.Collections.Generic.List[PSCustomObject]]::new()
 $userCount = 0; $recCount = 0; $userFailCount = 0; $userSkipCount = 0
 # EX-15 / EX-01 tenant-row counters (consumed by Build-ExecutiveSummary, Stage 5e).
 # Token lists mirror the catalogue's service-plan spellings: any SharePoint tier
-# (Standard / Enterprise / Kiosk) counts as SharePoint/OneDrive access; the two MDO
-# tokens are the only Defender for Office 365 service plans (P1 = ATP_ENTERPRISE,
-# P2 adds THREAT_INTELLIGENCE).
-$exSpoTokens = @('SHAREPOINTSTANDARD','SHAREPOINTENTERPRISE','SHAREPOINTDESKLESS')
+# (Standard / Enterprise / Kiosk) counts as SharePoint/OneDrive access, and so do the
+# two standalone OneDrive plans -- WACONEDRIVESTANDARD / WACONEDRIVEENTERPRISE are real
+# priced catalogue entries that appear in ZERO suiteIncludes rows, so a standalone
+# OneDrive holder's EffectiveSkuSet carries nothing but the partnumber; omitting them
+# made a row that calls itself an upper bound quietly undercount.
+# The two MDO tokens are the only Defender for Office 365 service plans reachable on a
+# commercial tenant (P1 = ATP_ENTERPRISE, P2 adds THREAT_INTELLIGENCE). The membership
+# test is EXACT on those two canonical spellings: the catalogue also carries
+# ATP_ENTERPRISE_GOV / _FACULTY / _STUDENT / _USGOV_GCCHIGH and THREAT_INTELLIGENCE_GOV
+# as friendly names, but none has a planCapabilityAliases entry and none appears in any
+# suiteIncludes row, so no commercial-tenant EffectiveSkuSet or subscription can reach
+# them -- recorded here so a future reader does not mistake the omission for an oversight.
+# $exMdoTokens is ALSO the pool-side list at Stage 5e below: ONE variable, never a second
+# literal copy of the same concept in the same file (the drift MEDIUM-6 caught).
+$exSpoTokens = @('SHAREPOINTSTANDARD','SHAREPOINTENTERPRISE','SHAREPOINTDESKLESS','WACONEDRIVESTANDARD','WACONEDRIVEENTERPRISE')
 $exMdoTokens = @('ATP_ENTERPRISE','THREAT_INTELLIGENCE')
 $exSpoNoMdoCount = 0
 $exMdoScopedSharedCount = 0
@@ -731,26 +742,47 @@ foreach ($upn in $allUPNs) {
         }
 
         # -- EX-15 / EX-01 tenant-row counters --
+        # ONE EffectiveSkuSet walk feeds BOTH rows: the SharePoint/OneDrive access half
+        # (EX-15) and the "does this account already hold its own MDO entitlement" half
+        # (EX-01). Computed OUTSIDE the IsLicensed gate so both readings are defined for
+        # every user -- an unlicensed shared mailbox correctly reads "no MDO entitlement".
+        # EffectiveSkuSet is disabled-service-plan-aware. For EX-15 that means a disabled
+        # SharePoint plan correctly does not count as access; the SAME filter means an E3
+        # seat whose ATP_ENTERPRISE plan is switched OFF reads as "no MDO entitlement" on
+        # BOTH counters. That is intended, not a gap: the user is not receiving the
+        # protection the licensing term is about, so the entitlement question is live.
+        $_exHasSpo = $false; $_exHasMdo = $false
+        if ($null -ne $ctx.EffectiveSkuSet) {
+            foreach ($_exT in $exSpoTokens) { if ($ctx.EffectiveSkuSet.Contains($_exT)) { $_exHasSpo = $true; break } }
+            foreach ($_exT in $exMdoTokens) { if ($ctx.EffectiveSkuSet.Contains($_exT)) { $_exHasMdo = $true; break } }
+        }
         # EX-15 design choice (expert follow-up F9): ACCESS entitlement, not activity, is
         # the contractual trigger -- while the tenant-wide Safe Attachments SPO/OneDrive/
         # Teams toggle is on, every user who CAN access SharePoint/OneDrive must hold MDO,
-        # so activity data must never shrink this count. EffectiveSkuSet is disabled-plan-
-        # aware, so a disabled SharePoint service plan correctly does not count.
-        if ($ctx.IsLicensed -and $null -ne $ctx.EffectiveSkuSet) {
-            $_exHasSpo = $false; $_exHasMdo = $false
-            foreach ($_exT in $exSpoTokens) { if ($ctx.EffectiveSkuSet.Contains($_exT)) { $_exHasSpo = $true; break } }
-            foreach ($_exT in $exMdoTokens) { if ($ctx.EffectiveSkuSet.Contains($_exT)) { $_exHasMdo = $true; break } }
-            if ($_exHasSpo -and -not $_exHasMdo) { $exSpoNoMdoCount++ }
-        }
+        # so activity data must never shrink this count.
+        # Guests are excluded per expert follow-up F3 ("B2B guest mailboxes do not require
+        # MDO licensing"), matching 110-ComplianceGaps' own `-not $ctx.IsGuest` term on its
+        # MDO gap -- and licensed guests are a real population (125-GuestReview).
+        if ($ctx.IsLicensed -and -not $ctx.IsGuest -and $_exHasSpo -and -not $_exHasMdo) { $exSpoNoMdoCount++ }
         # EX-01 (expert ruling F2): the MDO licensing scenarios are ADDITIVE, not
         # alternative -- a shared mailbox in MDO scope is an independent beneficiary, and
-        # fully MDO-licensed delegates do NOT cover it. So EVERY MDO-scoped shared mailbox
-        # counts, regardless of any license on the account itself.
+        # fully MDO-licensed DELEGATES do NOT discount it. That ruling is about OTHER
+        # accounts' licences. A mailbox holding its OWN MDO-bearing licence is precisely
+        # the compliant configuration F2 prescribes, so it must NOT be counted as still
+        # needing one -- counting it made the notice tell the customer to fix what they
+        # had already done (11 standalone ATP_ENTERPRISE shared mailboxes on the reference
+        # tenant). Hence the `-not $_exHasMdo` term: delegate licensing never discounts,
+        # the mailbox's own entitlement does.
+        # MdoSharedDomainOk is the codebase's own shared-mailbox scope qualifier, computed
+        # ~20 lines above and required by EVERY other consumer of this same question
+        # (010:335, 010:401, 020:95, 020:149, 110:136). Without it the tenant row could
+        # assert N mailboxes in MDO scope while ZERO per-user cards agree -- e.g. a mailbox
+        # whose primary SMTP domain sits outside ExoData.MdoPolicyDomains.
         # EX-02 (known limitation): external-vs-internal mail flow is unmeasurable from
         # usage reports, so the scoped count is the honest upper bound -- internal-only
         # shared mailboxes are exempt per the expert ruling but indistinguishable here
         # (conservative direction).
-        if ($ctx.IsSharedMailbox -and $ctx.MdoCoverageNonBuiltIn) { $exMdoScopedSharedCount++ }
+        if ($ctx.IsSharedMailbox -and $ctx.MdoCoverageNonBuiltIn -and $ctx.MdoSharedDomainOk -and -not $_exHasMdo) { $exMdoScopedSharedCount++ }
 
         # Evaluate scenarios
         $recommendations = Invoke-Scenarios -Scenarios $LoadedScenarios -Context $ctx -TenantContext $TenantContext
@@ -863,30 +895,48 @@ Export-CopilotTrendCsv -TrendRows @($Reports.copilotTrend) -OutputFolder $Output
 
 # 5e. Executive Summary CSV
 Write-Host "`n[11/12] Generating executive summary ..." -ForegroundColor Cyan
-# EX-01: tenant MDO entitlement pool -- sum of PrepaidUnits.Enabled over every subscription
-# whose partnumber (held OR canonical -- the PR #146 rule: alias-resolve before ANY
-# membership test) is MDO-bearing: its suiteIncludes row carries ATP_ENTERPRISE or
-# THREAT_INTELLIGENCE, or the partnumber IS one of the standalone MDO SKUs. Computed here
-# because SkuData lives in the orchestrator; SummaryEngine stays dumb and receives the
-# [int] only.
-$_exMdoSuiteTokens = @('ATP_ENTERPRISE','THREAT_INTELLIGENCE')
-[int]$exMdoEntitlementUnits = 0
+# EX-01: UNASSIGNED MDO entitlements in the tenant -- the only supply figure comparable to
+# the shortfall count above. Prepaid TOTALS are not: the reference tenant holds 299
+# MDO-bearing seats of which just 8 are free, so quoting the total beside a shortfall count
+# reads "comfortably compliant" on a tenant that is short. Uses this module's own
+# unassigned-seat idiom (SummaryEngine.psm1:280/:378/:522, the DR-007 rule): Enabled +
+# Warning - Consumed, floored at 0 per subscription (a negative must never net away another
+# subscription's genuinely free seats), skipping any subscription whose CapabilityStatus is
+# present and not 'Enabled' -- a suspended/locked-out/expired subscription's seats cannot be
+# assigned. The property guard (`-and` on presence) keeps a trimmed fixture back-compatible.
+# MDO-bearing = the partnumber held OR canonical (the PR #146 rule: alias-resolve before ANY
+# membership test) IS a standalone MDO SKU, or its suiteIncludes row carries an MDO token.
+# Computed here because SkuData lives in the orchestrator; SummaryEngine stays dumb and
+# receives the [int] only. $exMdoTokens is the SAME variable the per-user counter uses --
+# one list, one concept, one file (MEDIUM-6).
+# KNOWN RESIDUAL (recorded, not fixed): the figure counts every free seat that CARRIES
+# Defender, which includes free seats inside user suites (the reference tenant's 8 = 6
+# Business Premium + 1 standalone MDO P1 + 1 MDO P2). Assigning a Business Premium seat to
+# a shared mailbox would satisfy the licensing term but is a poor remedy (025-NonHumanPremium
+# would then flag it), so the practical standalone supply is smaller than the figure. The row
+# says only what this counts -- seats that carry the entitlement -- and never claims they are
+# all a sensible fit; splitting standalone from suite seats is a wording decision for the owner.
+[int]$exMdoUnassignedUnits = 0
 foreach ($_exSku in @($SkuInventoryData.SubscribedSkus)) {
     if (-not $_exSku -or -not $_exSku.SkuPartNumber) { continue }
+    if ($_exSku.CapabilityStatus -and $_exSku.CapabilityStatus -ne 'Enabled') { continue }
     $_exHeld  = $_exSku.SkuPartNumber
     $_exCanon = Resolve-SkuCanonicalBase -Sku $_exHeld -SkuData $SkuData
-    $_exBearing = ($_exHeld -in $_exMdoSuiteTokens -or $_exCanon -in $_exMdoSuiteTokens)
+    $_exBearing = ($_exHeld -in $exMdoTokens -or $_exCanon -in $exMdoTokens)
     if (-not $_exBearing) {
         foreach ($_exRowKey in @($_exHeld, $_exCanon)) {
             if ($SkuData.SuiteIncludes.ContainsKey($_exRowKey)) {
-                foreach ($_exTok in $_exMdoSuiteTokens) {
+                foreach ($_exTok in $exMdoTokens) {
                     if ($SkuData.SuiteIncludes[$_exRowKey] -contains $_exTok) { $_exBearing = $true; break }
                 }
             }
             if ($_exBearing) { break }
         }
     }
-    if ($_exBearing) { $exMdoEntitlementUnits += [int]$_exSku.PrepaidUnits.Enabled }
+    if ($_exBearing) {
+        $_exFree = [int]$_exSku.PrepaidUnits.Enabled + [int]$_exSku.PrepaidUnits.Warning - [int]$_exSku.ConsumedUnits
+        if ($_exFree -gt 0) { $exMdoUnassignedUnits += $_exFree }
+    }
 }
 $summaryRows = Build-ExecutiveSummary -UserRows $userRows -SkuInventoryData $SkuInventoryData `
     -SubscribedSkus @($SkuInventoryData.SubscribedSkus) -TenantDisplayName $tenantDisplayName `
@@ -895,7 +945,7 @@ $summaryRows = Build-ExecutiveSummary -UserRows $userRows -SkuInventoryData $Sku
     -AtpPolicyLoaded ($TenantContext.AtpPolicyLoaded -eq $true) `
     -SpoAccessNoMdoCount $exSpoNoMdoCount `
     -MdoScopedSharedCount $exMdoScopedSharedCount `
-    -MdoEntitlementUnits $exMdoEntitlementUnits
+    -MdoUnassignedUnits $exMdoUnassignedUnits
 Export-ExecutiveSummaryCsv -SummaryRows $summaryRows -OutputFolder $OutputFolder -Timestamp $ts
 
 # 5f. Optimization Summary Text (narrative for Assessment Doc)

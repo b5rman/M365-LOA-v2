@@ -161,7 +161,9 @@ function Build-ExecutiveSummary {
         [Parameter()][bool]$AtpPolicyLoaded = $false,
         [Parameter()][int]$SpoAccessNoMdoCount = 0,
         [Parameter()][int]$MdoScopedSharedCount = 0,
-        [Parameter()][int]$MdoEntitlementUnits = 0
+        # UNASSIGNED MDO-bearing seats, not prepaid totals -- the requirement count and the
+        # supply figure must be comparable or the row reads "compliant" on a short tenant.
+        [Parameter()][int]$MdoUnassignedUnits = 0
     )
 
     $execRows = [System.Collections.Generic.List[PSCustomObject]]::new()
@@ -570,16 +572,25 @@ function Build-ExecutiveSummary {
     # ON -- an unloaded read is silence, never a determination that everything is
     # compliant. The count is the contractual upper bound (ACCESS entitlement, not
     # activity -- the orchestrator's counter comment carries the ruling).
+    # MEDIUM-7: the counted population overlaps this report's own reclaim findings (on the
+    # reference run 2/2 of the counted seats were already booked Dormant / No Activity), so
+    # the row names that overlap as CONTEXT. Ruling F9 forbids activity SHRINKING the count,
+    # not disclosing it -- the count is unchanged and this row books no money, so nothing
+    # double-counts (110's BF-030 class, adapted: no cost to zero here, only a caveat).
     if ($AtpPolicyLoaded -and $AtpSpoTeamsOdbEnabled -and $SpoAccessNoMdoCount -gt 0) {
         $spoUserPhrase = Get-LoaCountPhrase -Count $SpoAccessNoMdoCount -Singular 'licensed user'
-        & $addRow "Tenant" "MDO WORKLOAD-PROTECTION NOTICE: Safe Attachments for SharePoint/OneDrive/Teams is enabled tenant-wide -- $spoUserPhrase with SharePoint/OneDrive access but no Defender for Office 365 entitlement. Microsoft's licensing terms require every user with such access to be MDO-licensed while this protection is on (upper bound: access entitlement, not measured activity). Options: license the population (MDO P1) or disable the workload protection." $SpoAccessNoMdoCount "" ""
+        & $addRow "Tenant" "MDO WORKLOAD-PROTECTION NOTICE: Safe Attachments for SharePoint/OneDrive/Teams is enabled tenant-wide -- $spoUserPhrase with SharePoint/OneDrive access but no Defender for Office 365 entitlement. Microsoft's licensing terms require every user with such access to be MDO-licensed while this protection is on (upper bound: access entitlement, not measured activity). Some of the counted seats may also be recommended for removal or downgrade elsewhere in this report -- settling those first reduces the population to license. Options: license the remaining population (MDO P1) or disable the workload protection." $SpoAccessNoMdoCount "" ""
     }
-    # EX-01 (expert ruling F2): the MDO licensing scenarios are ADDITIVE -- delegate
-    # licensing never discounts the scoped-shared-mailbox count.
+    # EX-01 (expert ruling F2): the MDO licensing scenarios are ADDITIVE -- a fully
+    # MDO-licensed DELEGATE never discounts a scoped shared mailbox. That is about OTHER
+    # accounts' licences: the orchestrator's counter excludes a mailbox holding its OWN
+    # MDO-bearing licence, which is the compliant configuration F2 prescribes. The supply
+    # figure is UNASSIGNED seats, never prepaid totals -- the two must be comparable or a
+    # tenant that is ~47 entitlements short reads as compliant.
     if ($MdoScopedSharedCount -gt 0) {
         $mdoSharedPhrase = Get-LoaCountPhrase -Count $MdoScopedSharedCount -Singular 'shared mailbox' -Plural 'shared mailboxes'
-        $mdoPoolPhrase   = Get-LoaCountPhrase -Count $MdoEntitlementUnits -Singular 'MDO-bearing seat'
-        & $addRow "Tenant" "MDO SHARED-MAILBOX NOTICE: $mdoSharedPhrase in scope of Defender for Office 365 policies -- Microsoft's licensing terms require each to hold an MDO entitlement in addition to user licensing (tenant holds $mdoPoolPhrase in total). Options: maintain sufficient MDO entitlements for these mailboxes or exclude them from the MDO policies." $MdoScopedSharedCount "" ""
+        $mdoPoolPhrase   = Get-LoaCountPhrase -Count $MdoUnassignedUnits -Singular 'unassigned Defender-bearing seat'
+        & $addRow "Tenant" "MDO SHARED-MAILBOX NOTICE: $mdoSharedPhrase in scope of Defender for Office 365 policies and carrying no Defender for Office 365 entitlement -- Microsoft's licensing terms require each to hold one in addition to user licensing ($mdoPoolPhrase currently available in the tenant). Options: assign or purchase enough MDO entitlements to cover these mailboxes, or exclude them from the MDO policies." $MdoScopedSharedCount "" ""
     }
 
     # -- Product-Specific --

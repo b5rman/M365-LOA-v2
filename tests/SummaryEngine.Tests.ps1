@@ -1975,7 +1975,23 @@ Describe 'MDO tenant-level compliance notices (EX-01 / EX-15)' {
             $row[0].Category | Should -BeLike '*3 licensed users*'
             $row[0].Category | Should -BeLike '*licensing terms*'
             $row[0].Category | Should -BeLike '*upper bound*'
-            $row[0].Category | Should -BeLike '*Options: license the population (MDO P1) or disable the workload protection.*'
+            $row[0].Category | Should -BeLike '*Options: license the remaining population (MDO P1) or disable the workload protection.*'
+        }
+
+        It 'MEDIUM-7 -- carries the reclaim-overlap caveat as CONTEXT without changing the count (ruling F9)' {
+            # On the reference run 2/2 of the counted seats were already booked for full
+            # reclaim (Dormant / No Activity), so the row must not read as "buy N licences"
+            # while the same report recommends removing those very seats. F9 forbids
+            # activity SHRINKING the count, not disclosing the overlap.
+            $result = Build-ExecutiveSummary -UserRows (New-ExMdoFixtureRows) -SkuInventoryData @{} `
+                -SubscribedSkus (New-ExMdoFixtureSkus) `
+                -AtpPolicyLoaded $true -AtpSpoTeamsOdbEnabled $true -SpoAccessNoMdoCount 3
+
+            $row = @($result | Where-Object { $_.Category -like 'MDO WORKLOAD-PROTECTION NOTICE:*' })
+            $row[0].Category | Should -BeLike '*may also be recommended for removal or downgrade elsewhere in this report*'
+            # The COUNT is untouched by the caveat -- that is the F9 line.
+            $row[0].Users | Should -Be 3
+            $row[0].Category | Should -BeLike '*3 licensed users*'
         }
 
         It 'Count of 1 renders the singular noun phrase (no "1 users" class)' {
@@ -2010,10 +2026,10 @@ Describe 'MDO tenant-level compliance notices (EX-01 / EX-15)' {
 
     Context 'EX-01 shared-mailbox notice' {
 
-        It 'Renders when the scoped-shared count > 0 -- names the count and the tenant MDO entitlement pool, empty Amount' {
+        It 'Renders when the scoped-shared count > 0 -- names the count, the missing-entitlement qualifier and the AVAILABLE supply, empty Amount' {
             $result = Build-ExecutiveSummary -UserRows (New-ExMdoFixtureRows) -SkuInventoryData @{} `
                 -SubscribedSkus (New-ExMdoFixtureSkus) `
-                -MdoScopedSharedCount 2 -MdoEntitlementUnits 60
+                -MdoScopedSharedCount 2 -MdoUnassignedUnits 8
 
             $row = @($result | Where-Object { $_.Category -like 'MDO SHARED-MAILBOX NOTICE:*' })
             $row.Count | Should -Be 1
@@ -2021,23 +2037,47 @@ Describe 'MDO tenant-level compliance notices (EX-01 / EX-15)' {
             $row[0].Users | Should -Be 2
             $row[0].'Annual Amount (EUR)' | Should -BeExactly ''
             $row[0].Category | Should -BeLike '*2 shared mailboxes in scope of Defender for Office 365 policies*'
+            # HIGH-1: the row must say the counted mailboxes hold NO entitlement of their
+            # own -- otherwise it also indicts the ones already licensed correctly.
+            $row[0].Category | Should -BeLike '*carrying no Defender for Office 365 entitlement*'
             $row[0].Category | Should -BeLike '*in addition to user licensing*'
-            $row[0].Category | Should -BeLike '*tenant holds 60 MDO-bearing seats in total*'
-            $row[0].Category | Should -BeLike '*Options: maintain sufficient MDO entitlements for these mailboxes or exclude them from the MDO policies.*'
+            $row[0].Category | Should -BeLike '*8 unassigned Defender-bearing seats currently available in the tenant*'
+            $row[0].Category | Should -BeLike '*Options: assign or purchase enough MDO entitlements to cover these mailboxes, or exclude them from the MDO policies.*'
         }
 
-        It 'Count of 1 renders the singular noun phrase' {
+        It 'HIGH-1 -- the supply figure is stated as AVAILABLE seats, never as a prepaid total' {
+            # The shipped row read "(tenant holds 299 MDO-bearing seats in total)" on a
+            # tenant with 8 free seats and ~47 short: the two figures were not comparable
+            # and the reader concluded "compliant". A total-framing must not come back.
             $result = Build-ExecutiveSummary -UserRows (New-ExMdoFixtureRows) -SkuInventoryData @{} `
-                -MdoScopedSharedCount 1 -MdoEntitlementUnits 1
+                -MdoScopedSharedCount 55 -MdoUnassignedUnits 8
+            $row = @($result | Where-Object { $_.Category -like 'MDO SHARED-MAILBOX NOTICE:*' })
+            $row[0].Category | Should -BeLike '*8 unassigned Defender-bearing seats*'
+            $row[0].Category | Should -Not -BeLike '*in total*'
+            $row[0].Category | Should -Not -BeLike '*tenant holds*'
+        }
+
+        It 'A fully consumed pool renders 0 available -- the shortfall is legible, not hidden' {
+            $result = Build-ExecutiveSummary -UserRows (New-ExMdoFixtureRows) -SkuInventoryData @{} `
+                -MdoScopedSharedCount 4 -MdoUnassignedUnits 0
+            $row = @($result | Where-Object { $_.Category -like 'MDO SHARED-MAILBOX NOTICE:*' })
+            $row.Count | Should -Be 1
+            $row[0].Category | Should -BeLike '*0 unassigned Defender-bearing seats currently available*'
+        }
+
+        It 'Count of 1 renders the singular noun phrases on both figures' {
+            $result = Build-ExecutiveSummary -UserRows (New-ExMdoFixtureRows) -SkuInventoryData @{} `
+                -MdoScopedSharedCount 1 -MdoUnassignedUnits 1
             $row = @($result | Where-Object { $_.Category -like 'MDO SHARED-MAILBOX NOTICE:*' })
             $row.Count | Should -Be 1
             $row[0].Category | Should -BeLike '*1 shared mailbox in scope*'
-            $row[0].Category | Should -BeLike '*tenant holds 1 MDO-bearing seat in total*'
+            $row[0].Category | Should -BeLike '*1 unassigned Defender-bearing seat currently available*'
+            $row[0].Category | Should -Not -BeLike '*1 unassigned Defender-bearing seats*'
         }
 
         It 'ABSENT when the scoped-shared count is 0' {
             $result = Build-ExecutiveSummary -UserRows (New-ExMdoFixtureRows) -SkuInventoryData @{} `
-                -MdoScopedSharedCount 0 -MdoEntitlementUnits 60
+                -MdoScopedSharedCount 0 -MdoUnassignedUnits 8
             @($result | Where-Object { $_.Category -like 'MDO SHARED-MAILBOX NOTICE:*' }).Count | Should -Be 0
         }
     }
@@ -2055,7 +2095,7 @@ Describe 'MDO tenant-level compliance notices (EX-01 / EX-15)' {
             $skus = New-ExMdoFixtureSkus
             $with = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus $skus `
                 -AtpPolicyLoaded $true -AtpSpoTeamsOdbEnabled $true -SpoAccessNoMdoCount 3 `
-                -MdoScopedSharedCount 2 -MdoEntitlementUnits 60
+                -MdoScopedSharedCount 2 -MdoUnassignedUnits 8
             $without = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus $skus
 
             $serialize = { param($r) @($r | ForEach-Object {

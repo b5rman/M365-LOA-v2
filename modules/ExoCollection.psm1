@@ -101,8 +101,22 @@ function Get-ExoData {
     try {
         $atpPol = @(Get-AtpPolicyForO365 -ErrorAction Stop)
         if ($atpPol.Count -gt 0) {
+            # NOTE: `[bool]` on an ABSENT property yields $false, i.e. a shape change that
+            # dropped EnableATPForSPOTeamsODB would read as a measured OFF (silence, since
+            # the exec row renders only on ON) rather than as "not evaluated". Accepted:
+            # the property is the documented core of this cmdlet's only object, and the
+            # safe direction for an unmeasurable state is no notice, never a false one.
             $atpSpoTeamsOdbEnabled = [bool]$atpPol[0].EnableATPForSPOTeamsODB
             $atpPolicyLoaded       = $true
+        } else {
+            # LOW-9: a read that SUCCEEDS but returns zero objects was the one outcome
+            # leaving NO trace -- both keys $false, identical to the throw path's state but
+            # with no WARN and no SkippedWarnings entry, so an operator could not tell the
+            # toggle had gone unevaluated. Give it the same trace as the throw path below
+            # (the five FU-01 stage flags set the precedent: an under-evaluated stage says
+            # so out loud).
+            Write-Log "ATP policy (Safe Attachments SPO/OneDrive/Teams toggle) returned no policy object - toggle not evaluated" -Level WARN
+            if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("ATP SPO/OneDrive/Teams toggle - no policy object returned") }
         }
     } catch {
         Write-Log "ATP policy (Safe Attachments SPO/OneDrive/Teams toggle) read failed: $($_.Exception.Message)" -Level WARN

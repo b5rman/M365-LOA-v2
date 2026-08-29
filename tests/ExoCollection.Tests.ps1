@@ -157,12 +157,33 @@ Describe 'Get-ExoData MDO coverage fidelity (FU-01)' {
                 $result.MdoCoverageChecked | Should -BeTrue
             }
 
-            It 'Empty result set (no policy object returned): AtpPolicyLoaded stays false' {
+            It 'LOW-9 -- empty result set (read succeeded, zero objects): keys stay false AND the outcome leaves a trace' {
+                # Before the fix this was the ONE outcome with no trace at all: both keys
+                # $false exactly like the throw path, but no WARN and no SkippedWarnings
+                # entry, so an operator could not tell the toggle went unevaluated.
                 Mock Get-AtpPolicyForO365 { @() }
-                $result = Get-ExoData -ExoConnected $true -SkipEXO $false -SkuInventoryData (New-ExoSkuFixture) -WarningAction SilentlyContinue
+                $warns  = [System.Collections.Generic.List[string]]::new()
+                $result = Get-ExoData -ExoConnected $true -SkipEXO $false -SkuInventoryData (New-ExoSkuFixture) -SkippedWarnings $warns -WarningAction SilentlyContinue
 
                 $result.AtpPolicyLoaded       | Should -BeFalse
                 $result.AtpSpoTeamsOdbEnabled | Should -BeFalse
+                @($warns).Count | Should -Be 1 -Because 'a successful-but-empty read must not be silent'
+                @($warns)[0] | Should -BeLike '*ATP SPO/OneDrive/Teams toggle - no policy object returned*'
+            }
+
+            It 'LOW-9 -- the empty-read trace is distinguishable from the throw-path trace' {
+                # Discriminator: both paths leave the same key state, so the entries must
+                # not read identically or the trace answers "unevaluated" without saying why.
+                Mock Get-AtpPolicyForO365 { @() }
+                $emptyWarns = [System.Collections.Generic.List[string]]::new()
+                $null = Get-ExoData -ExoConnected $true -SkipEXO $false -SkuInventoryData (New-ExoSkuFixture) -SkippedWarnings $emptyWarns -WarningAction SilentlyContinue
+
+                Mock Get-AtpPolicyForO365 { throw 'RBAC denied' }
+                $throwWarns = [System.Collections.Generic.List[string]]::new()
+                $null = Get-ExoData -ExoConnected $true -SkipEXO $false -SkuInventoryData (New-ExoSkuFixture) -SkippedWarnings $throwWarns -WarningAction SilentlyContinue
+
+                @($emptyWarns)[0] | Should -Not -BeExactly @($throwWarns)[0]
+                @($throwWarns)[0] | Should -BeLike '*RBAC denied*'
             }
         }
 
