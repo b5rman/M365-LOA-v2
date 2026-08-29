@@ -320,7 +320,17 @@
         # Sentence starts with a capital: both dashboards split prose into bullets on
         # (?<=[.!?])\s+(?=[A-Z0-9]), so a lowercase-initial sentence is silently glued onto
         # the previous bullet (the PR #107 class).
-        if ($lsaExoRightsizeClaimed) {
+        #
+        # `-not $lsaActivityContradicts` (ruling-5 review round): on the contradicted path
+        # the figure is ALREADY 0 with the workload note stating the true cause, so this
+        # block's residual math is trivially Max(0, 0 - claimed) = 0 and its else wording
+        # ("the two describe one change") would assert a FALSE cause -- the zero came from
+        # the contradiction, not from 120 having claimed the same move. Both wordings tell
+        # the deference story, so the whole block stands down and the elseif below keeps
+        # the prior-claim fact visible with a clause that stays true on that path (120's
+        # own card on the same row states its booked Plan 1 move, but cannot state the
+        # overlap with THIS card's comparison figure -- only this side knows both).
+        if ($lsaExoRightsizeClaimed -and -not $lsaActivityContradicts) {
             # RESIDUAL, not a flat zero (cubic PR #165). $lsaSavings compares the account's
             # WHOLE stack against the single Exchange target, while 120 books only the Plan 2
             # -> Plan 1 delta. On a standalone Plan 2 seat the two are the same number and the
@@ -351,6 +361,13 @@
             } else {
                 $rec.Text += " A separate Exchange right-sizing assessment already carries this license's move to Exchange Online Plan 1, so no savings are counted here -- the two describe one change, and this assessment covers the legacy-protocol exposure that the other does not."
             }
+        } elseif ($lsaExoRightsizeClaimed) {
+            # Combined path (claim + contradiction): savings are already 0 and the workload
+            # note explains why; one clause keeps the prior-claim fact visible so a reader
+            # cannot mentally ADD this card's comparison figure to 120's booked delta --
+            # part of it is the same euros. No residual math and no Confidence write: both
+            # are already where ruling 5 put them.
+            $rec.Text += " A separate Exchange right-sizing assessment also carries this license's move to Exchange Online Plan 1, so part of the comparison figure above is already claimed there."
         }
         return $rec
     }

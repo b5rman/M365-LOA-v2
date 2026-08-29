@@ -58842,6 +58842,57 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r[0].Text | Should -Not -Match 'Potential savings:'
         }
 
+        It 'RULING 5 x BF-065: a prior EXO_RIGHTSIZE claim plus contradicting activity -- the deference clause stands down' {
+            # Reviewer repro (E1 round): with ruling 5 zeroing first, BF-065's residual is
+            # trivially Max(0, 0 - claimed) = 0 and its else wording ("the two describe one
+            # change") asserted a FALSE cause beside the workload note's true one -- three
+            # different explanations for EUR 0 on one card, two contradicting. The REAL 120
+            # is chained (not a stub) so the collision is the production shape: a standalone
+            # Plan 2 seat where 120 books the Plan 1 delta and 130's whole-stack figure is
+            # the same move.
+            $s120 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' }
+            $c = New-BaseUserContext
+            $c.SkuList = @('EXCHANGEENTERPRISE')
+            $c.MonthlyCost = 6.90; $c.AnnualCost = 82.80
+            $c.EmailTotal = 50; $c.EmailSend = 20; $c.EmailReceive = 30; $c.EmailIntensity = 'Low'
+            $c.MailboxSizeMB = 500
+            $c.EmailApp = New-Sb2EmailApp
+            $c.Mailbox = [PSCustomObject]@{ x = 1 }; $c.Email = [PSCustomObject]@{ x = 1 }
+            $c.TeamsTotal = 50
+            $results = Invoke-Scenarios -Scenarios @($s120, $script:sb2s130) -Context $c -TenantContext (New-TestTenantContext)
+            $r120 = @($results | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' })
+            $r120.Count | Should -Be 1 -Because 'vacuity guard: the prior claim must exist for the gate to matter'
+            $r120[0].Savings | Should -BeGreaterThan 0
+            $r130 = @($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
+            $r130.Count | Should -Be 1
+            $r130[0].Savings | Should -Be 0
+            $r130[0].Confidence | Should -Be 'Review'
+            # The false deference story is gone in BOTH of the block's wordings ...
+            $r130[0].Text | Should -Not -Match 'the two describe one change'
+            $r130[0].Text | Should -Not -Match 'not counted twice'
+            # ... the zero-fork sentence carries the TRUE cause of the zero ...
+            $r130[0].Text | Should -Match 'shown for comparison only and not booked here: the non-email activity named below contradicts the Exchange-only premise'
+            # ... and the prior-claim fact stays visible as the one-clause acknowledgment,
+            # so the comparison figure cannot be mentally ADDED to 120's booked delta.
+            $r130[0].Text | Should -Match "also carries this license's move to Exchange Online Plan 1, so part of the comparison figure above is already claimed there"
+        }
+
+        It 'CONTROL: prior claim + quiet account -- the BF-065 deference still fires, accurately (residual arm)' {
+            # The other mutation direction: the gate must not over-suppress. With no
+            # contradicting activity the block runs exactly as before; on this multi-SKU
+            # base fixture the residual arm books whole-stack minus the prior's claimed
+            # figure -- both sides price-derived, decimal throughout.
+            $claimVal = [decimal]([math]::Round(((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2))
+            $claim = New-B2wClaim -Tag 'EXO_RIGHTSIZE' -Sku 'EXCHANGEENTERPRISE' -Savings $claimVal
+            $r = @(Invoke-Scenarios -Scenarios @($claim, $script:sb2s130) -Context $script:sb2lsa -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
+            $r.Count | Should -Be 1
+            $expected = [decimal]([math]::Round(($script:sb2lsa.MonthlyCost - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2)) - $claimVal
+            $r[0].Savings | Should -Be $expected
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Text | Should -Match 'is not counted twice'
+            $r[0].Text | Should -Not -Match "also carries this license's move"
+        }
+
         It 'TeamsMeetingsOrganized alone fires the zero-fork (not a TeamsTotal summand -- BF-048 class)' {
             $script:sb2lsa.TeamsMeetingsOrganized = 4
             $r = @(Invoke-Scenarios -Scenarios @($script:sb2s130) -Context $script:sb2lsa -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
