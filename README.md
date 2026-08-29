@@ -449,16 +449,17 @@ Current: **v0.9.185** -- latest change below; the full history (190 entries) is 
 ### v0.9.185 -- Two tenant-wide Defender for Office 365 exposures reach the customer report
 
 - The audit now reports two licensing exposures that only exist at tenant level, so they
-  had no per-user card to appear on and were invisible in the deliverables. The first
-  names the workloads a Defender for Office 365 policy protects without every protected
-  seat holding the entitlement. The second names the shared mailboxes that sit inside a
-  Defender policy's scope without one.
+  had no per-user card to appear on and reached none of the customer-facing deliverables.
+  The first names the workloads a Defender for Office 365 policy protects without every
+  protected seat holding the entitlement. The second names the shared mailboxes that sit
+  inside a Defender policy's scope without one.
 - Both notices appear in the executive summary **and** in the Word report. This is the
-  substantive part of the release: the rows existed in the summary spreadsheet, but no
-  customer-facing deliverable read them -- the Word generator parses only the narrative
-  summary, the customer workbook drops that sheet, and the dashboard filters these rows
-  out by tier. Each row now has a narrative twin in the Licensing Compliance section,
-  which is the one section the Word report renders.
+  substantive part of the release: the rows existed in the summary spreadsheet, but
+  nothing the customer reads picked them up -- the Word generator parses the narrative
+  summary rather than that sheet, the customer workbook drops the sheet entirely, and the
+  dashboard selects rows by tier and never looks at tenant-level ones. Each row now has a
+  narrative twin in the Licensing Compliance section, which the Word report renders
+  alongside its other sections.
 - The shared-mailbox notice compares comparable quantities. It previously counted every
   shared mailbox in policy scope against the tenant's total prepaid entitlements --
   counting mailboxes that already held one, and treating assigned seats as though they
@@ -468,11 +469,12 @@ Current: **v0.9.185** -- latest change below; the full history (190 entries) is 
 - Both notices are count-only and carry no euro figure, so neither can move a savings
   total. The standing note above the section already offers the alternative to buying:
   scope the policies to entitled users, or exclude the unlicensed seats.
-- **Test coverage**: gated on 5,937 passing Pester tests (69 added), including a
-  gate-parity matrix that walks the whole gate-state space and asserts each narrative
-  line appears exactly when its summary row does, so the two surfaces can never drift
-  apart. Verified end to end rather than traced: the shipped parser was run over a real
-  generated summary and a real Word document was built from it, with both notices
-  present and every other parsed field byte-identical.
+- **Test coverage**: gated on 5,937 passing Pester tests (69 added), including a parity
+  matrix that flips each condition governing these two notices in turn and asserts the
+  narrative line appears exactly when its summary row does, so neither surface can be
+  changed alone without the other following. Verified against the shipped code rather
+  than traced: the real parse block from the Word generator's own script was run over a
+  summary fixture, both notices land in the payload field the Word report renders as its
+  Licensing Compliance table, and every other parsed field stays byte-identical.
 
 See [LICENSE](LICENSE) for details.
