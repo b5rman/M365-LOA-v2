@@ -139,6 +139,30 @@
             return $rec
         }
 
+        # SIG-10 (signal sweep 2026-08-28): a room mailbox can be on litigation hold or carry
+        # an auto-expanding archive, and BOTH require a qualifying Exchange license to be
+        # retained on the account (020-SharedMailbox's identical non-human-mailbox branch at
+        # 020:63; 130:106 states the same Plan-2 hold fact) -- yet every removal-advice branch
+        # below was silent about them. POSITIVES-ONLY by construction: IsLitigationHold and
+        # AutoExpandingArchive are set exclusively from real EXO sweep data (a -SkipEXO run
+        # leaves them false, and IsRoomOrEquipment itself derives from the same sweep's
+        # LkpMailboxType, so a firing 160 implies the sweep ran), which means a true here is
+        # measured evidence and a false is today's behavior byte-identical. NO deletion-clock
+        # claim on purpose: Get-HoldDisclosure's canonical CAUTION states the 30-day
+        # grace-then-deletion path, which is a USER-mailbox rule -- an unlicensed RESOURCE
+        # mailbox persists, so the truthful risk here is the hold/archive losing its
+        # entitlement, not the mailbox being deleted. Same-figure rule (Batch 2): the
+        # savings sum still counts every non-room SKU; excluding a hold-justified Plan 2
+        # from the sum (the sweep's full proposal, the 020:63 shape) moves booked euros and
+        # is escalated to the owner instead.
+        $roomRetentionNote = ""
+        if ($ctx.IsLitigationHold) {
+            $roomRetentionNote += " CAUTION: this mailbox is on litigation hold, which requires a qualifying Exchange license to stay on the account -- verify which held license entitles the hold and retain that one before removing any license."
+        }
+        if ($ctx.AutoExpandingArchive) {
+            $roomRetentionNote += " NOTE: an auto-expanding archive is active on this mailbox, which likewise requires a qualifying Exchange license -- verify which held license provides it before removing any license."
+        }
+
         # Check for mixed room + non-room SKUs
         $roomSkuPatterns = @("MEETING_ROOM","MTR_PREM","MCOCAP","Microsoft_Teams_Rooms")
         # Calling-plan / Teams Phone add-ons are explicitly permitted alongside Teams Rooms
@@ -204,8 +228,12 @@
             $nonRoomAnnual = [math]::Round($nonRoomCost * 12, 2)
             $rec = [Recommendation]::new()
             if ($nonRoomAnnual -gt 0) {
-                $rec.Text = "$($ctx.MailboxType) -- resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal. Potential annual savings: $([char]0x20AC)$($nonRoomAnnual.ToString('N2'))"
-                $rec.Savings = $nonRoomAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
+                # SIG-10: the retention callout sits BEFORE the money sentence
+                # (money-sentence-LAST contract) and demotes to Review -- the figure is
+                # unchanged, but a hold/archive-bound room's removal claim is no longer
+                # stated at High with the retention question unmentioned.
+                $rec.Text = "$($ctx.MailboxType) -- resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal.$roomRetentionNote Potential annual savings: $([char]0x20AC)$($nonRoomAnnual.ToString('N2'))"
+                $rec.Savings = $nonRoomAnnual; $rec.Confidence = $(if ($roomRetentionNote) { 'Review' } else { 'High' }); $rec.Tier = 2
                 # BF-098: name every licence whose euros this figure consumes, so a later
                 # scenario proposing its own action on one of them can defer SKU-precisely.
                 # INSIDE the savings-bearing branch only -- 085:266-272's explicit convention:
@@ -216,7 +244,7 @@
                 # would read as claimed to a later SKU-precise defer and lose its own review.
                 $rec.Metadata.FlaggedSkus = [string[]]@($userNonRoomSkus | Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 })
             } else {
-                $rec.Text = "$($ctx.MailboxType) -- resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal (no pricing data available for these SKUs -- verify cost before acting)."
+                $rec.Text = "$($ctx.MailboxType) -- resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal (no pricing data available for these SKUs -- verify cost before acting).$roomRetentionNote"
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             }
             return $rec
@@ -248,7 +276,9 @@
             # most likely to acquire a Teams Rooms device later, to remove a conditional
             # that is not false -- only answered.
             # Confidence on this branch is already Review, so it is left untouched.
-            $rec.Text = "$($ctx.MailboxType) -- resource account holds $heldFriendly. Booking-only resource mailboxes require no license at all.$roomSignInNote Option 1: remove the license entirely if this is a booking-only resource with no device. Option 2: replace it with Teams Rooms Basic/Pro if a Teams Rooms device is in use."
+            # SIG-10: Option 1 proposes outright removal, so the hold/archive retention
+            # callout applies here too (Savings is already 0 -- text-only on this branch).
+            $rec.Text = "$($ctx.MailboxType) -- resource account holds $heldFriendly. Booking-only resource mailboxes require no license at all.$roomSignInNote Option 1: remove the license entirely if this is a booking-only resource with no device. Option 2: replace it with Teams Rooms Basic/Pro if a Teams Rooms device is in use.$roomRetentionNote"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             return $rec
         }

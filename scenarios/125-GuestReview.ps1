@@ -265,9 +265,40 @@
                 $partsStr = if ($activityParts.Count -gt 0) { " ($($activityParts -join ', '))" } else { "" }
                 "This guest holds $($ctx.LicenseFriendly) and shows activity in the period$partsStr -- review what that access is used for before treating the license as removable. "
             } else { "" }
+            # SIG-04 (signal sweep 2026-08-28): all three dependency reads above ($hasCA /
+            # $hasMDO / $hasMailbox) read FALSE for every user when their collection failed
+            # (a failed CA fetch empties ctx.CaPolicies tenant-wide, MDO likewise, and
+            # MailboxType stays blank on a -SkipEXO/failed-sweep run) -- so this branch used
+            # to assert "No ... dependencies detected" as a determined negative on data that
+            # was never collected, the owner principle's exact prohibition. Three-state per
+            # axis: measured-and-clear keeps today's sentence; unmeasured is NAMED and the
+            # card demotes to Review. The BOOKED FIGURE deliberately does not move (Batch-2
+            # same-figure rule): the removal premise (guest + B2B home-tenant access) is
+            # directory-sourced and independent of these collections, so the savings stay
+            # booked at full AnnualCost the way 275's DR-002 hedge keeps its own -- zeroing
+            # the unmeasured arm is an owner decision, escalated with figures.
+            # Gate idioms: CaDataLoaded (200/255/260's), MdoCoverageChecked (020:195's),
+            # Test-ExoDataVerified -Ctx (per-user depth, hybrid-aware) -- absent keys read
+            # measured, so every pre-existing fixture and run keeps today's byte-identical
+            # sentence.
+            $guestCaMeasured  = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
+            $guestMdoMeasured = if ($tenant -and $tenant.ContainsKey('MdoCoverageChecked')) { [bool]$tenant.MdoCoverageChecked } else { $true }
+            $guestExoMeasured = Test-ExoDataVerified -Tenant $tenant -Ctx $ctx
+            $guestClearAxes      = [System.Collections.Generic.List[string]]::new()
+            $guestUnmeasuredAxes = [System.Collections.Generic.List[string]]::new()
+            if ($guestExoMeasured) { [void]$guestClearAxes.Add('mailbox') }                  else { [void]$guestUnmeasuredAxes.Add('mailbox') }
+            if ($guestCaMeasured)  { [void]$guestClearAxes.Add('Conditional Access') }       else { [void]$guestUnmeasuredAxes.Add('Conditional Access') }
+            if ($guestMdoMeasured) { [void]$guestClearAxes.Add('Defender for Office 365') }  else { [void]$guestUnmeasuredAxes.Add('Defender for Office 365') }
+            $guestDepSentence = if ($guestUnmeasuredAxes.Count -eq 0) {
+                "No mailbox, Conditional Access, or Defender for Office 365 dependencies detected."
+            } elseif ($guestClearAxes.Count -gt 0) {
+                "No $($guestClearAxes -join ' or ') dependencies detected; $($guestUnmeasuredAxes -join ' and ') coverage was not measured on this run -- verify that coverage before treating the license as removable."
+            } else {
+                "Mailbox, Conditional Access, and Defender for Office 365 coverage was not measured on this run -- verify all three before treating the license as removable."
+            }
             $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                 "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
-                "No mailbox, Conditional Access, or Defender for Office 365 dependencies detected. The license may be a candidate for removal. $activityClause" +
+                "$guestDepSentence The license may be a candidate for removal. $activityClause" +
                 "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and require a license."
             $rec.Savings = $ctx.AnnualCost
             # BF-048 (scope extension, disclosed in the PR): this renders no false SENTENCE, so
@@ -279,7 +310,9 @@
             # the inactivity evidence is directly contradicted.
             # cubic PR #157: reads the SAME $guestHumanTeams computed above the clause, so the
             # verdict and the rendered evidence cannot diverge again.
-            $rec.Confidence = if ($ctx.HasAnyActivity -or $guestHumanTeams) { 'Review' } else { 'High' }
+            # SIG-04: an unmeasured dependency axis also demotes -- Confidence is evidence
+            # strength, and "no dependencies" is only partially evidenced there.
+            $rec.Confidence = if ($guestUnmeasuredAxes.Count -gt 0 -or $ctx.HasAnyActivity -or $guestHumanTeams) { 'Review' } else { 'High' }
             $rec.Tier = 1
         }
         return $rec

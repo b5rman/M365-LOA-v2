@@ -205,6 +205,36 @@
             $lsaConfidence = if ($sizeQuestionOpen130 -or $archiveQuestionOpen130 -or -not ($exoDataVerified130 -or $holdAnswered130)) { 'Review' } else { 'Medium' }
         }
 
+        # SIG-13 (signal sweep 2026-08-28): the only per-user evidence this file reads is
+        # the emailAppUsage client mix, yet $lsaSavings prices the ENTIRE stack against a
+        # bare Exchange plan -- a real person pulling mail over IMAP (Thunderbird / Apple
+        # Mail via OAuth) while working in Teams/OneDrive/SharePoint was advised down to
+        # Exchange-only at Medium with the whole stack booked. The tag defers above cover
+        # only the dormancy family, none of which can fire for an actively-working user.
+        # POSITIVES-ONLY evidence list (every named signal is a measured non-zero, so no
+        # unmeasured-state hedging is needed): the four workload counters (TeamsTotal
+        # already sums chat + private + calls + meetings; TeamsMeetingsOrganized is NOT a
+        # summand -- the BF-048 class -- so it is listed separately) plus desktop Office
+        # activations, token-gated per Get-DesktopActivationCount's own BF-109 contract.
+        # Same-figure rule (Batch 2): the figure stays booked -- $lsaStackNote below
+        # already states the all-removed premise -- and the card demotes to Review with
+        # the contradicting evidence named. Zeroing on this evidence (135's RC1 ord-48
+        # precedent, the sweep's full proposal) moves booked euros and is escalated.
+        $lsaOtherWork = [System.Collections.Generic.List[string]]::new()
+        if ($ctx.TeamsTotal -gt 0) { [void]$lsaOtherWork.Add((Get-LoaCountPhrase -Count $ctx.TeamsTotal -Singular 'Teams action')) }
+        if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$lsaOtherWork.Add((Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'Teams meeting organized' -Plural 'Teams meetings organized')) }
+        if ($ctx.ODTotal -gt 0) { [void]$lsaOtherWork.Add((Get-LoaCountPhrase -Count $ctx.ODTotal -Singular 'OneDrive action')) }
+        if ($ctx.SPTotal -gt 0) { [void]$lsaOtherWork.Add((Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'SharePoint action')) }
+        if ($tenant -and $tenant.AvailableData -contains 'ActivationsData') {
+            $lsaActCount = Get-DesktopActivationCount -Lookups $tenant.Lookups -Upn $ctx.UPN
+            if ($lsaActCount -gt 0) { [void]$lsaOtherWork.Add((Get-LoaCountPhrase -Count $lsaActCount -Singular 'desktop Office activation')) }
+        }
+        $lsaWorkloadNote = ""
+        if ($lsaOtherWork.Count -gt 0) {
+            $lsaWorkloadNote = " This account also shows non-email workload activity in the period ($($lsaOtherWork -join ', ')) -- a working user, not just a background integration, may be behind the legacy-protocol pattern. The Exchange-only figure above assumes the account needs nothing beyond Exchange -- review that activity before acting on the figure."
+            $lsaConfidence = 'Review'
+        }
+
         # Batch 2 (co-held disclosure): $lsaSavings compares the account's ENTIRE stack
         # (ctx.MonthlyCost, every held SKU) against the single Exchange target, while the
         # wording reads as an Exchange-plan swap -- same whole-account-semantics class as
@@ -258,7 +288,7 @@
         # method, is what's "legacy" here. SMTP AUTH's own Basic-Auth retirement is on a
         # separate, still-in-progress Microsoft timeline, so no retirement date is claimed for
         # it -- OAuth-based SMTP AUTH remains a real, current channel regardless.
-        $rec.Text = "Email activity via legacy protocols only ($legacyProtos) -- no Outlook Desktop, OWA, or Mobile used. $targetNote$lsaStackNote Note: legacy protocols are historically paired with basic authentication; since Basic Auth for POP3/IMAP4 is permanently retired in Exchange Online (and SMTP AUTH's Basic Auth is separately retiring), verify this client authenticates via OAuth -- Microsoft recommends blocking legacy authentication via Conditional Access as a safeguard.$lsaCompNote"
+        $rec.Text = "Email activity via legacy protocols only ($legacyProtos) -- no Outlook Desktop, OWA, or Mobile used. $targetNote$lsaStackNote$lsaWorkloadNote Note: legacy protocols are historically paired with basic authentication; since Basic Auth for POP3/IMAP4 is permanently retired in Exchange Online (and SMTP AUTH's Basic Auth is separately retiring), verify this client authenticates via OAuth -- Microsoft recommends blocking legacy authentication via Conditional Access as a safeguard.$lsaCompNote"
         # NOTE: zero MUST be [decimal] -- a bare int 0 lets the .NET binder pick
         # Math.Max(int, int) and silently truncate the decimal result to a whole euro.
         $rec.Savings = [math]::Max([decimal]0, $lsaSavings); $rec.Confidence = $lsaConfidence; $rec.Tier = 2

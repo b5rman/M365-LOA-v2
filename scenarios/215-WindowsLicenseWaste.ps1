@@ -39,7 +39,22 @@
         # removal call to Review AND books Savings=0 (RC1 ord 72) -- an unconfirmed removal
         # premise must not be booked as money (080/095/100 house pattern); the conditional
         # reclaim figure stays visible in the rec text so no information is lost.
-        $hasCpcSku = @($ctx.SkuList | ForEach-Object { $_ -replace "[$([char]0x200B)$([char]0xFEFF)]", '' } | Where-Object { $_ -match '^(CPC_|Windows_365_)' }).Count -gt 0
+        $cpcSkus215 = @($ctx.SkuList | ForEach-Object { $_ -replace "[$([char]0x200B)$([char]0xFEFF)]", '' } | Where-Object { $_ -match '^(CPC_|Windows_365_)' })
+        $hasCpcSku = $cpcSkus215.Count -gt 0
+        # SIG-12 (signal sweep 2026-08-28): the broad detection pattern above also matches
+        # Windows 365 BUSINESS (CPC_B_* / Windows_365_Business_*), which has NO licensing
+        # prerequisite at all ("There are no licensing prerequisites to set up Windows 365
+        # Business" -- Learn, the same catalogue fact Test-CpcRequiresSuitePrereq encodes by
+        # EXCLUDING Business from its Enterprise/Frontline match). So a Business-only Cloud
+        # PC holder was told this license is "likely the required VDA/Windows 365 Enterprise
+        # prerequisite" for a Cloud PC that requires nothing -- a false catalogue claim. The
+        # two hedge arms below now STATE the Business fact instead. POSITIVE Business
+        # identification on purpose (not `-not Test-CpcRequiresSuitePrereq`): an unknown
+        # future CPC spelling keeps today's conservative hedge rather than gaining a
+        # "requires nothing" claim it never earned. Figures unchanged (both arms stay
+        # Savings=0/Review): routing a Business-only holder to the confident booking arm
+        # would RELEASE the reclaim -- a booked-figure move, escalated to the owner.
+        $cpcAllBusiness215 = $hasCpcSku -and (@($cpcSkus215 | Where-Object { $_ -notmatch '^(CPC_B_|Windows_365_Business)' }).Count -eq 0)
         $cpcActivelyUsed = $false
         $cpcUnverifiedGap = $false
         if ($hasCpcSku -and -not $ctx.CpcNeverSignedIn) {
@@ -145,10 +160,22 @@
         $isE5ProductTermsVirt = $winSku -eq 'WIN_ENT_E5'
 
         if ($cpcActivelyUsed) {
-            $rec.Text = $baseText + " This user's Cloud PC shows recent use, so this license is likely the required VDA/Windows 365 Enterprise prerequisite for it. Verify the Cloud PC/AVD dependency before treating the license as removable -- if the dependency is ruled out, removing it would free approximately $([char]0x20AC)$($winCost.ToString('N2'))/yr." + $costTail215
+            # SIG-12: on an all-Business Cloud PC stack the prerequisite claim is false --
+            # state the catalogue fact; the AVD/VDI residual keeps the verify ask honest.
+            $rec.Text = if ($cpcAllBusiness215) {
+                $baseText + " This user's Cloud PC shows recent use, but it is a Windows 365 Business Cloud PC, which has no licensing prerequisite -- the Cloud PC does not depend on this license. Verify no other virtual desktop dependency (Azure Virtual Desktop or on-premises VDI) exists before treating the license as removable -- if ruled out, removing it would free approximately $([char]0x20AC)$($winCost.ToString('N2'))/yr." + $costTail215
+            } else {
+                $baseText + " This user's Cloud PC shows recent use, so this license is likely the required VDA/Windows 365 Enterprise prerequisite for it. Verify the Cloud PC/AVD dependency before treating the license as removable -- if the dependency is ruled out, removing it would free approximately $([char]0x20AC)$($winCost.ToString('N2'))/yr." + $costTail215
+            }
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         } elseif ($cpcUnverifiedGap) {
-            $rec.Text = $baseText + " This user also holds a Cloud PC SKU but its usage data was unavailable in this run, so the VDA/Windows 365 dependency could not be verified. Confirm the Cloud PC/AVD dependency before treating the license as removable -- if the dependency is ruled out, removing it would free approximately $([char]0x20AC)$($winCost.ToString('N2'))/yr." + $costTail215
+            # SIG-12: for Business the missing usage data changes nothing about the
+            # dependency question -- Business needs no prerequisite regardless of usage.
+            $rec.Text = if ($cpcAllBusiness215) {
+                $baseText + " This user also holds a Windows 365 Business Cloud PC; its usage data was unavailable in this run, but Windows 365 Business has no licensing prerequisite either way -- the Cloud PC does not depend on this license. Verify no other virtual desktop dependency (Azure Virtual Desktop or on-premises VDI) exists before treating the license as removable -- if ruled out, removing it would free approximately $([char]0x20AC)$($winCost.ToString('N2'))/yr." + $costTail215
+            } else {
+                $baseText + " This user also holds a Cloud PC SKU but its usage data was unavailable in this run, so the VDA/Windows 365 dependency could not be verified. Confirm the Cloud PC/AVD dependency before treating the license as removable -- if the dependency is ruled out, removing it would free approximately $([char]0x20AC)$($winCost.ToString('N2'))/yr." + $costTail215
+            }
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         } elseif ($isE5ProductTermsVirt) {
             $rec.Text = $baseText + " $(Resolve-SkuFriendlyName $winSku) carries Windows virtualization use rights under its product terms -- Virtual Desktop Access, Azure Virtual Desktop, and local virtual instances. A zero-Windows-activation profile may therefore reflect a correctly-used virtual desktop seat rather than waste, and on-premises VDI/RDS/Citrix usage is not visible to any report this tool collects. Verify whether the user works through a virtual desktop before treating this license as removable -- if ruled out, removing it would free approximately $([char]0x20AC)$($winCost.ToString('N2'))/yr." + $costTail215
