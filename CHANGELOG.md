@@ -1,11 +1,26 @@
 # Changelog
 
-Current: **v0.9.177**
+Current: **v0.9.178**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### v0.9.178 -- The Copilot tab and the Copilot figures agree on who holds Copilot
+
+- The heatmap's Copilot Adoption tab and the figures shown on it now decide "does this
+  tenant hold Copilot" from the same single list of Copilot license spellings. Before,
+  the tab's visibility was derived one way and the investment figure another, so a future
+  Copilot spelling could have shown Copilot spend while the tab stayed hidden -- or the
+  reverse. One deliberate consequence: a tenant whose only Copilot-named licenses are
+  Copilot Studio or Security Copilot no longer gets an adoption tab full of zeros, since
+  those products are not the seat-based productivity Copilot the tab measures; their
+  holders still appear in the report's counts.
+- The Remediation Plan's user-count chip now follows the light theme like its sibling
+  chips instead of keeping its dark colours on a light page.
+- **Test coverage**: gated on 5,759 passing Pester tests (4 added: the tab and the
+  figures reading one spelling list cannot drift apart, a Studio-only tenant keeps its
+  counts while the tab hides, and the chip's colours resolve per theme).
 ### v0.9.177 -- Conversion cards say how recently the mailbox was last worked
 
 - A card reading "Distribution-shape mailbox -- 0 sent / 102 received in 90d, 102 MB
