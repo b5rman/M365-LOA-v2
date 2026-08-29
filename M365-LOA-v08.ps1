@@ -953,7 +953,12 @@ Export-OptimizationSummaryText -UserRows $userRows -SummaryRows $summaryRows `
     -OutputFolder $OutputFolder -TenantDisplayName $tenantDisplayName `
     -ReportPeriod $ReportPeriod -InactiveSignInDays $InactiveSignInDays -Timestamp $ts `
     -SkuInventoryData $SkuInventoryData -SubscribedSkus @($SkuInventoryData.SubscribedSkus) `
-    -SkippedWarnings $SkippedWarnings
+    -SkippedWarnings $SkippedWarnings `
+    -AtpSpoTeamsOdbEnabled ($TenantContext.AtpSpoTeamsOdbEnabled -eq $true) `
+    -AtpPolicyLoaded ($TenantContext.AtpPolicyLoaded -eq $true) `
+    -SpoAccessNoMdoCount $exSpoNoMdoCount `
+    -MdoScopedSharedCount $exMdoScopedSharedCount `
+    -MdoUnassignedUnits $exMdoUnassignedUnits
 
 # ==============================================================================
 # 5g. Delta Report (if prior report specified)

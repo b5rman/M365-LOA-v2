@@ -566,8 +566,15 @@ function Build-ExecutiveSummary {
     # Informational count-only rows in the BUSINESS 300-SEAT WARNING's "Tenant" shape:
     # count in Users, Amount ALWAYS "" -- these sit OUTSIDE every reconciled subtotal
     # (Tier 1 / Tier 2 / Pool / Optimization Potential are byte-identical with and
-    # without them; pinned by test). Like the 300-seat warning, they live in the exec
-    # CSV only -- no .txt twin (the consistent choice: the warning has none either).
+    # without them; pinned by test).
+    # THE EXEC CSV REACHES NO CUSTOMER DELIVERABLE: M365-AssessmentDoc.ps1 parses only the
+    # .txt narrative, M365-SummaryXLS.ps1 deletes the Executive Summary tab, and the heatmap
+    # filters exec rows by Tier and never reads 'Tenant'. So each row below has a narrative
+    # TWIN in Export-OptimizationSummaryText's LICENSING COMPLIANCE section (same file), and
+    # the twin's gates are the SAME conditions as the row's -- pinned by a behavioural
+    # parity matrix in tests/SummaryEngine.Tests.ps1 so the two can never drift apart.
+    # (The pre-existing BUSINESS 300-SEAT WARNING above still has no twin -- separate gap,
+    # deliberately out of scope here.)
     # EX-15 (expert follow-up F9): renders ONLY when the toggle was actually READ and is
     # ON -- an unloaded read is silence, never a determination that everything is
     # compliant. The count is the contractual upper bound (ACCESS entitlement, not
@@ -743,7 +750,17 @@ function Export-OptimizationSummaryText {
         [Parameter()][string]$Timestamp = (Get-Date -Format 'yyyyMMdd_HHmmss'),
         [Parameter()][hashtable]$SkuInventoryData = @{},
         [Parameter()][PSCustomObject[]]$SubscribedSkus = @(),
-        [Parameter()][System.Collections.Generic.List[string]]$SkippedWarnings
+        [Parameter()][System.Collections.Generic.List[string]]$SkippedWarnings,
+        # EX-15 / EX-01 narrative twins of the two tenant-level MDO notice rows in
+        # Build-ExecutiveSummary. Same parameter names, same types, same back-compat
+        # defaults as there -- every pre-existing caller and fixture renders no twin.
+        # The gates below MUST stay identical to that function's; a behavioural parity
+        # matrix in tests/SummaryEngine.Tests.ps1 fails if either side moves alone.
+        [Parameter()][bool]$AtpSpoTeamsOdbEnabled = $false,
+        [Parameter()][bool]$AtpPolicyLoaded = $false,
+        [Parameter()][int]$SpoAccessNoMdoCount = 0,
+        [Parameter()][int]$MdoScopedSharedCount = 0,
+        [Parameter()][int]$MdoUnassignedUnits = 0
     )
 
     $sb = [System.Text.StringBuilder]::new()
@@ -1497,6 +1514,35 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    PIM (no P2)                : $licensingCheckPIM <- users with PIM roles without Entra ID P2")
     [void]$sb.AppendLine("    Frontline desktop breach   : $licensingCheckFrontline <- F1/F3 users with desktop Office activations (audit risk)")
     [void]$sb.AppendLine("  License assignment errors    : $licenseErrors <- group-based licensing failures (insufficient seats, conflicts)")
+    # -- EX-15 / EX-01 tenant-level MDO notices: the narrative twins of the two exec-CSV
+    # "Tenant" rows in Build-ExecutiveSummary (same file). They live HERE, in LICENSING
+    # COMPLIANCE, because this is the one section that reaches the customer Word document:
+    # M365-AssessmentDoc.ps1 flips $currentSection on '^LICENSING COMPLIANCE\s*\(' and
+    # captures every ':\s*\d+' line below it into $result.compliance, which
+    # generate-report.js renders as the 'Licensing Compliance' key/value table (whose own
+    # standing Note already offers the exclude-from-policy alternative these rows name).
+    # SHAPE IS LOAD-BEARING, three ways:
+    #   1. The label carries NO colon -- the parser splits on the FIRST ':' and everything
+    #      after it becomes the table's value cell.
+    #   2. A digit must follow that colon or the line is not captured at all; the count
+    #      phrase leads the value, so the cell is grammatical at a count of 1 (the parser's
+    #      own '<-' split is a no-op -- it splits on U+2190 while this file writes ASCII --
+    #      so the whole explanation rides into the cell verbatim; probe-verified).
+    #   3. Neither line may start with a section-header token ('Tenant:', 'NOTE:',
+    #      'SUBSCRIPTION WARNINGS', ...) or it would be swallowed as a header/tenant id.
+    # These are TENANT-level facts, so they sit at the section's own 2-space indent, never
+    # under the 4-space "Licensing check flags" group whose members sum into that total.
+    # Deliberately count-only and money-free: no ':\s*EUR' text, so the Tier 1/Tier 2 money
+    # parsers cannot see them.
+    if ($AtpPolicyLoaded -and $AtpSpoTeamsOdbEnabled -and $SpoAccessNoMdoCount -gt 0) {
+        $txtSpoPhrase = Get-LoaCountPhrase -Count $SpoAccessNoMdoCount -Singular 'licensed user'
+        [void]$sb.AppendLine("  MDO workload protection      : $txtSpoPhrase with SharePoint/OneDrive access but no Defender for Office 365 entitlement <- Safe Attachments for SharePoint/OneDrive/Teams is enabled tenant-wide, and Microsoft's licensing terms require every user with such access to be MDO-licensed while that protection is on. The count follows access entitlement, not measured activity, so it is an upper bound -- some of these seats may also be recommended for removal or downgrade elsewhere in this report. Options: license the remaining population (MDO P1), or disable the workload protection.")
+    }
+    if ($MdoScopedSharedCount -gt 0) {
+        $txtSharedPhrase = Get-LoaCountPhrase -Count $MdoScopedSharedCount -Singular 'shared mailbox' -Plural 'shared mailboxes'
+        $txtPoolPhrase   = Get-LoaCountPhrase -Count $MdoUnassignedUnits -Singular 'unassigned Defender-bearing seat'
+        [void]$sb.AppendLine("  MDO shared mailbox scope     : $txtSharedPhrase in scope of Defender for Office 365 policies and carrying no Defender for Office 365 entitlement <- Microsoft's licensing terms require each to hold one in addition to user licensing ($txtPoolPhrase currently available in the tenant). Options: assign or purchase enough MDO entitlements to cover these mailboxes, or exclude them from the MDO policies.")
+    }
     [void]$sb.AppendLine("")
 
     # ── DATA QUALITY ──

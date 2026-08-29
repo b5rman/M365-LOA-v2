@@ -2123,3 +2123,332 @@ Describe 'MDO tenant-level compliance notices (EX-01 / EX-15)' {
     }
 }
 
+# ================================================================
+# EX-01 / EX-15 narrative twins in the .txt (LICENSING COMPLIANCE)
+# ================================================================
+# The exec CSV those two rows live in reaches NO customer deliverable: M365-AssessmentDoc.ps1
+# parses only M365_OptimizationSummary_*.txt, M365-SummaryXLS.ps1 deletes the Executive
+# Summary tab, and the heatmap filters exec rows by Tier and never reads 'Tenant'. So each
+# row has a narrative twin in Export-OptimizationSummaryText's LICENSING COMPLIANCE section
+# -- the one section whose lines the Word report actually renders.
+#
+# Three things are pinned here, in increasing order of what they protect:
+#   1. Presence/absence per gate state, including every unmeasured control.
+#   2. GATE PARITY -- a behavioural matrix comparing the CSV row and the .txt line across
+#      the whole gate-state space, so neither side can move alone (wording-independent:
+#      it compares presence, not text, and would survive any rewording of either surface).
+#   3. THE POINT OF THE FEATURE -- the real, currently-shipped M365-AssessmentDoc.ps1 parse
+#      block, extracted between literal ASCII anchors and executed over the real .txt, lands
+#      both twins in $result.compliance (which generate-report.js renders as the 'Licensing
+#      Compliance' key/value table) while leaving every other parsed field untouched.
+
+Describe 'EX-01 / EX-15 narrative twins in the .txt (LICENSING COMPLIANCE)' {
+
+    BeforeAll {
+        function New-ExTxtFixtureRows {
+            @(
+                New-MockUserRow -UPN 'd1@contoso.com' -Category 'Dormant' -AnnualCost 420 -Savings 420 -Tags 'DORMANT'
+                New-MockUserRow -UPN 'ok@contoso.com' -Category 'No Findings' -AnnualCost 420
+            )
+        }
+
+        # Writes a real .txt through the shipped writer and returns its lines. -Extra
+        # (never $Args -- that name is an automatic variable) carries the notice
+        # parameters under test; omitting it exercises the back-compat defaults.
+        function New-ExTxtLines {
+            param([hashtable]$Extra = @{}, [string]$Stamp = 'EXTXT00')
+            $rows = New-ExTxtFixtureRows
+            $call = @{
+                UserRows          = $rows
+                SummaryRows       = (Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{})
+                OutputFolder      = $TestDrive
+                Timestamp         = $Stamp
+                TenantDisplayName = 'Contoso'
+            }
+            foreach ($k in $Extra.Keys) { $call[$k] = $Extra[$k] }
+            Get-Content -LiteralPath (Export-OptimizationSummaryText @call) -Encoding UTF8
+        }
+
+        # The two twin lines, located by their LABEL only -- deliberately not by their prose,
+        # so a reworded notice still passes and only a moved/renamed row fails.
+        # EVERY call site wraps this in @(): a single-element array is UNWRAPPED on return,
+        # and $hit[0] on a bare string yields its first CHARACTER, which silently turns a
+        # content assertion into a one-space comparison (it fails, but for the wrong reason,
+        # and .Count still reads 1 so a presence check looks fine).
+        function Get-ExTxtLine {
+            param([AllowEmptyCollection()][string[]]$Lines, [ValidateSet('15', '01')][string]$Which)
+            $pattern = if ($Which -eq '15') { '^\s*MDO workload protection\s*:' } else { '^\s*MDO shared mailbox scope\s*:' }
+            @($Lines | Where-Object { $_ -match $pattern })
+        }
+    }
+
+    Context 'EX-15 workload-protection twin' {
+
+        It 'Renders when loaded + enabled + count > 0, inside the LICENSING COMPLIANCE section, carrying the contractual claim, the upper-bound framing and BOTH options' {
+            $lines = New-ExTxtLines -Stamp 'EXTXT01' -Extra @{
+                AtpPolicyLoaded = $true; AtpSpoTeamsOdbEnabled = $true; SpoAccessNoMdoCount = 3
+            }
+            $hit = @(Get-ExTxtLine -Lines $lines -Which '15')
+            $hit.Count | Should -Be 1
+
+            # It must sit UNDER the LICENSING COMPLIANCE header and BEFORE the next section
+            # header -- that placement is what routes it into $result.compliance.
+            $secIdx  = [array]::FindIndex([string[]]$lines, [Predicate[string]] { param($l) $l -match '^LICENSING COMPLIANCE\s*\(' })
+            $nextIdx = [array]::FindIndex([string[]]$lines, $secIdx + 1, [Predicate[string]] { param($l) $l -match '^DATA QUALITY:' })
+            $secIdx  | Should -BeGreaterThan -1
+            $nextIdx | Should -BeGreaterThan $secIdx
+            $lineIdx = [array]::IndexOf([string[]]$lines, $hit[0])
+            $lineIdx | Should -BeGreaterThan $secIdx
+            $lineIdx | Should -BeLessThan $nextIdx
+
+            $hit[0] | Should -BeLike '*3 licensed users with SharePoint/OneDrive access but no Defender for Office 365 entitlement*'
+            $hit[0] | Should -BeLike '*licensing terms require every user with such access to be MDO-licensed*'
+            $hit[0] | Should -BeLike '*upper bound*'
+            $hit[0] | Should -BeLike '*may also be recommended for removal or downgrade elsewhere in this report*'
+            $hit[0] | Should -BeLike '*Options: license the remaining population (MDO P1), or disable the workload protection.*'
+        }
+
+        It 'Count of 1 renders the singular noun phrase (no "1 licensed users" class)' {
+            $lines = New-ExTxtLines -Stamp 'EXTXT02' -Extra @{
+                AtpPolicyLoaded = $true; AtpSpoTeamsOdbEnabled = $true; SpoAccessNoMdoCount = 1
+            }
+            $hit = @(Get-ExTxtLine -Lines $lines -Which '15')
+            $hit.Count | Should -Be 1
+            $hit[0] | Should -BeLike '*1 licensed user with*'
+            $hit[0] | Should -Not -BeLike '*1 licensed users*'
+        }
+
+        It 'ABSENT when the toggle is measured OFF, even with a nonzero count' {
+            $lines = New-ExTxtLines -Stamp 'EXTXT03' -Extra @{
+                AtpPolicyLoaded = $true; AtpSpoTeamsOdbEnabled = $false; SpoAccessNoMdoCount = 3
+            }
+            @(Get-ExTxtLine -Lines $lines -Which '15').Count | Should -Be 0
+        }
+
+        It 'ABSENT when the toggle read is UNLOADED, even with enabled=true and a nonzero count (unmeasured never renders as a determination)' {
+            # Mutation M-A discriminator: dropping the $AtpPolicyLoaded conjunct from the
+            # .txt gate renders the line here and fails this control.
+            $lines = New-ExTxtLines -Stamp 'EXTXT04' -Extra @{
+                AtpPolicyLoaded = $false; AtpSpoTeamsOdbEnabled = $true; SpoAccessNoMdoCount = 3
+            }
+            @(Get-ExTxtLine -Lines $lines -Which '15').Count | Should -Be 0
+        }
+
+        It 'ABSENT when the shortfall count is 0' {
+            $lines = New-ExTxtLines -Stamp 'EXTXT05' -Extra @{
+                AtpPolicyLoaded = $true; AtpSpoTeamsOdbEnabled = $true; SpoAccessNoMdoCount = 0
+            }
+            @(Get-ExTxtLine -Lines $lines -Which '15').Count | Should -Be 0
+        }
+    }
+
+    Context 'EX-01 shared-mailbox twin' {
+
+        It 'Renders when the scoped-shared count > 0 -- names the count, the missing-entitlement qualifier, the AVAILABLE supply and BOTH options' {
+            $lines = New-ExTxtLines -Stamp 'EXTXT06' -Extra @{ MdoScopedSharedCount = 2; MdoUnassignedUnits = 8 }
+            $hit = @(Get-ExTxtLine -Lines $lines -Which '01')
+            $hit.Count | Should -Be 1
+            $hit[0] | Should -BeLike '*2 shared mailboxes in scope of Defender for Office 365 policies*'
+            $hit[0] | Should -BeLike '*carrying no Defender for Office 365 entitlement*'
+            $hit[0] | Should -BeLike '*in addition to user licensing*'
+            $hit[0] | Should -BeLike '*8 unassigned Defender-bearing seats currently available in the tenant*'
+            $hit[0] | Should -BeLike '*Options: assign or purchase enough MDO entitlements to cover these mailboxes, or exclude them from the MDO policies.*'
+            # HIGH-1 twin: the supply figure is AVAILABLE seats, never a prepaid total.
+            $hit[0] | Should -Not -BeLike '*in total*'
+            $hit[0] | Should -Not -BeLike '*tenant holds*'
+        }
+
+        It 'Count of 1 renders the singular noun phrases on both figures' {
+            $lines = New-ExTxtLines -Stamp 'EXTXT07' -Extra @{ MdoScopedSharedCount = 1; MdoUnassignedUnits = 1 }
+            $hit = @(Get-ExTxtLine -Lines $lines -Which '01')
+            $hit.Count | Should -Be 1
+            $hit[0] | Should -BeLike '*1 shared mailbox in scope*'
+            $hit[0] | Should -BeLike '*1 unassigned Defender-bearing seat currently available*'
+            $hit[0] | Should -Not -BeLike '*1 unassigned Defender-bearing seats*'
+        }
+
+        It 'A fully consumed pool renders 0 available -- the shortfall stays legible' {
+            $lines = New-ExTxtLines -Stamp 'EXTXT08' -Extra @{ MdoScopedSharedCount = 4; MdoUnassignedUnits = 0 }
+            $hit = @(Get-ExTxtLine -Lines $lines -Which '01')
+            $hit.Count | Should -Be 1
+            $hit[0] | Should -BeLike '*0 unassigned Defender-bearing seats currently available*'
+        }
+
+        It 'ABSENT when the scoped-shared count is 0' {
+            # Mutation M-B discriminator: relaxing the .txt gate to -ge 0 renders the line
+            # here (with a "0 shared mailboxes" claim) and fails this control.
+            $lines = New-ExTxtLines -Stamp 'EXTXT09' -Extra @{ MdoScopedSharedCount = 0; MdoUnassignedUnits = 8 }
+            @(Get-ExTxtLine -Lines $lines -Which '01').Count | Should -Be 0
+        }
+    }
+
+    Context 'Back-compat' {
+
+        It 'A call without any of the new parameters renders neither twin (defaults), and the section itself is unchanged' {
+            $lines = New-ExTxtLines -Stamp 'EXTXT10'
+            @(Get-ExTxtLine -Lines $lines -Which '15').Count | Should -Be 0
+            @(Get-ExTxtLine -Lines $lines -Which '01').Count | Should -Be 0
+            # Non-vacuity: the section really did render, so "absent" means absent, not
+            # "the whole section vanished".
+            @($lines | Where-Object { $_ -match '^LICENSING COMPLIANCE\s*\(' }).Count | Should -Be 1
+            @($lines | Where-Object { $_ -match '^\s*License assignment errors\s*:' }).Count | Should -Be 1
+        }
+    }
+
+    Context 'GATE PARITY -- the twin and the exec CSV row can never drift apart' {
+
+        It 'Across the whole gate-state space, the .txt line is present exactly when the exec CSV row is' {
+            # Behavioural, not textual: it compares PRESENCE on both surfaces, so rewording
+            # either one leaves it green while any gate change on either side breaks it.
+            # Each state below flips exactly one conjunct away from the all-on case.
+            $states = @(
+                @{ Name = 'all on';        L = $true;  E = $true;  S = 3; M = 2 }
+                @{ Name = 'toggle off';    L = $true;  E = $false; S = 3; M = 2 }
+                @{ Name = 'unloaded';      L = $false; E = $true;  S = 3; M = 2 }
+                @{ Name = 'spo count 0';   L = $true;  E = $true;  S = 0; M = 2 }
+                @{ Name = 'shared count 0';L = $true;  E = $true;  S = 3; M = 0 }
+                @{ Name = 'all off';       L = $false; E = $false; S = 0; M = 0 }
+            )
+            $rows = New-ExTxtFixtureRows
+            $seen15 = @(); $seen01 = @()
+            $i = 0
+            foreach ($st in $states) {
+                $i++
+                $csv = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} `
+                    -AtpPolicyLoaded $st.L -AtpSpoTeamsOdbEnabled $st.E `
+                    -SpoAccessNoMdoCount $st.S -MdoScopedSharedCount $st.M -MdoUnassignedUnits 8
+                $lines = New-ExTxtLines -Stamp ("EXPAR{0:00}" -f $i) -Extra @{
+                    AtpPolicyLoaded = $st.L; AtpSpoTeamsOdbEnabled = $st.E
+                    SpoAccessNoMdoCount = $st.S; MdoScopedSharedCount = $st.M; MdoUnassignedUnits = 8
+                }
+
+                $csv15 = @($csv | Where-Object { $_.Category -like 'MDO WORKLOAD-PROTECTION NOTICE:*' }).Count -gt 0
+                $csv01 = @($csv | Where-Object { $_.Category -like 'MDO SHARED-MAILBOX NOTICE:*' }).Count -gt 0
+                $txt15 = @(Get-ExTxtLine -Lines $lines -Which '15').Count -gt 0
+                $txt01 = @(Get-ExTxtLine -Lines $lines -Which '01').Count -gt 0
+
+                $txt15 | Should -Be $csv15 -Because "EX-15 gates must agree on state '$($st.Name)'"
+                $txt01 | Should -Be $csv01 -Because "EX-01 gates must agree on state '$($st.Name)'"
+                $seen15 += $csv15; $seen01 += $csv01
+            }
+            # Non-vacuity: a matrix in which one surface never fires would pass trivially.
+            ($seen15 | Where-Object { $_ }).Count | Should -BeGreaterThan 0
+            ($seen15 | Where-Object { -not $_ }).Count | Should -BeGreaterThan 0
+            ($seen01 | Where-Object { $_ }).Count | Should -BeGreaterThan 0
+            ($seen01 | Where-Object { -not $_ }).Count | Should -BeGreaterThan 0
+        }
+    }
+
+    Context 'THE POINT -- the twins reach the Word document through the real AssessmentDoc parser' {
+
+        BeforeAll {
+            # Same idiom as tests/AssessmentDoc.Tests.ps1's Invoke-TilesBlockFixture: pull the
+            # REAL, currently-shipped parse code out of M365-AssessmentDoc.ps1 between two
+            # unique ASCII-only literal anchors (IndexOf, not regex) and run it, so this proves
+            # the shipped behaviour rather than a hand-written stand-in. The block DECLARES
+            # $result itself, so it is DOT-sourced (`.`, not `&`) -- under `&` the hashtable
+            # would be created in the child scope and never come back.
+            function script:Invoke-AssessmentDocParse {
+                # [AllowEmptyString()] is load-bearing: a real summary .txt contains blank
+                # separator lines, and a Mandatory [string[]] rejects the whole argument on
+                # the first empty element ("cannot bind ... because it is an empty string").
+                param([Parameter(Mandatory)][AllowEmptyString()][string[]]$TxtLines)
+                $docSrc = Get-Content -LiteralPath "$PSScriptRoot\..\M365-AssessmentDoc.ps1" -Raw
+                $startMarker = 'function Get-LineValue([string]$line) {'
+                $endMarker   = '$heatmapHtml = Resolve-RunFile $OutputFolder'
+                $si = $docSrc.IndexOf($startMarker)
+                $ei = $docSrc.IndexOf($endMarker)
+                if ($si -lt 0 -or $ei -le $si) {
+                    throw 'Could not locate the .txt parse block anchors in M365-AssessmentDoc.ps1 -- source shape changed, update this test harness'
+                }
+                $CustomerName = 'FixtureCo'   # the block seeds $result.customerName from it
+                $lines = $TxtLines
+                . ([scriptblock]::Create("Set-StrictMode -Version Latest`n" + $docSrc.Substring($si, $ei - $si)))
+                return $result
+            }
+        }
+
+        It 'HARNESS NON-VACUITY: the extracted block is the real parser -- it populates the pre-existing compliance rows too' {
+            $parsed = Invoke-AssessmentDocParse -TxtLines (New-ExTxtLines -Stamp 'EXDOC00')
+            @($parsed.compliance | Where-Object { $_[0] -eq 'Conditional Access (no P1)' }).Count | Should -Be 1
+            $parsed.tenantId | Should -BeExactly 'Contoso'
+        }
+
+        It 'BOTH twins land in $result.compliance as key/value rows -- the field generate-report.js renders as the "Licensing Compliance" table' {
+            $lines = New-ExTxtLines -Stamp 'EXDOC01' -Extra @{
+                AtpPolicyLoaded = $true; AtpSpoTeamsOdbEnabled = $true; SpoAccessNoMdoCount = 3
+                MdoScopedSharedCount = 2; MdoUnassignedUnits = 8
+            }
+            $parsed = Invoke-AssessmentDocParse -TxtLines $lines
+
+            $r15 = @($parsed.compliance | Where-Object { $_[0] -eq 'MDO workload protection' })
+            $r01 = @($parsed.compliance | Where-Object { $_[0] -eq 'MDO shared mailbox scope' })
+            $r15.Count | Should -Be 1 -Because 'a label carrying a colon, or a value not starting with a digit, would drop the row entirely'
+            $r01.Count | Should -Be 1
+
+            # kvTable() renders any row whose value is non-empty, so the whole narrative
+            # reaches the document -- the parser's own '<-' split is a no-op (it splits on
+            # U+2190 while SummaryEngine writes ASCII '<-').
+            $r15[0][1] | Should -BeLike '3 licensed users*'
+            $r15[0][1] | Should -BeLike '*licensing terms require every user with such access to be MDO-licensed*'
+            $r15[0][1] | Should -BeLike '*upper bound*'
+            $r15[0][1] | Should -BeLike '*Options: license the remaining population (MDO P1), or disable the workload protection.*'
+            $r01[0][1] | Should -BeLike '2 shared mailboxes*'
+            $r01[0][1] | Should -BeLike '*8 unassigned Defender-bearing seats currently available in the tenant*'
+            $r01[0][1] | Should -BeLike '*Options: assign or purchase enough MDO entitlements to cover these mailboxes, or exclude them from the MDO policies.*'
+        }
+
+        It 'NO COLLISION: every other parsed field is byte-identical with and without the twins' {
+            # The twins carry no ':<euro>' text (so the Tier 1/Tier 2 money parsers cannot see
+            # them) and start with neither a section-header token nor 'Tenant:' (so they cannot
+            # be swallowed as a header or clobber the tenant id).
+            $base = New-ExTxtLines -Stamp 'EXDOC02'
+            $with = New-ExTxtLines -Stamp 'EXDOC03' -Extra @{
+                AtpPolicyLoaded = $true; AtpSpoTeamsOdbEnabled = $true; SpoAccessNoMdoCount = 3
+                MdoScopedSharedCount = 2; MdoUnassignedUnits = 8
+            }
+            $pBase = Invoke-AssessmentDocParse -TxtLines $base
+            $pWith = Invoke-AssessmentDocParse -TxtLines $with
+
+            $fingerprint = {
+                param($p)
+                @(
+                    "tenantId=$($p.tenantId)"
+                    "spend=$($p.totalAnnualSpend)"
+                    "pot=$($p.optimizationPotential)"
+                    "potExact=$($p.optimizationPotentialExact)"
+                    "pct=$($p.optimizationPct)"
+                    "other=$($p.otherSavings)"
+                    "t1sub=$($p.tier1.subtotal)"
+                    "t2sub=$($p.tier2.subtotal)"
+                    "t1=$(@($p.tier1.items | ForEach-Object { "$($_.category)/$($_.amount)/$($_.count)" }) -join ';')"
+                    "t2=$(@($p.tier2.items | ForEach-Object { "$($_.category)/$($_.amount)/$($_.count)" }) -join ';')"
+                    "pool=$($p.poolWaste.total)/$(@($p.poolWaste.items | ForEach-Object { $_.sku }) -join ';')"
+                    "acct=$(@($p.accountFlags | ForEach-Object { "$($_[0])=$($_[1])" }) -join ';')"
+                    "activity=$(@($p.activityFlags | ForEach-Object { "$($_[0])=$($_[1])" }) -join ';')"
+                    "quick=$(@($p.quickWins | ForEach-Object { "$($_[0])=$($_[1])" }) -join ';')"
+                    "rs=$(@($p.rightSizing | ForEach-Object { "$($_[0])=$($_[1])" }) -join ';')"
+                    "subs=$(@($p.subscriptionAlerts | ForEach-Object { "$($_.sku)/$($_.status)/$($_.days)" }) -join ';')"
+                    "recdist=$(@($p.recDistribution | ForEach-Object { "$($_.category)=$($_.count)" }) -join ';')"
+                    "cloudpc=$(@($p.cloudPc | ForEach-Object { "$($_[0])=$($_[1])" }) -join ';')"
+                    "copilot=$($p.copilot.totalHolders)/$($p.copilot.activeCount)/$($p.copilot.watchlistCount)/$($p.copilot.reclaimCount)"
+                    "depts=$(@($p.departments | ForEach-Object { "$($_.name)/$($_.users)/$($_.cost)" }) -join ';')"
+                ) -join "`n"
+            }
+            $fpBase = & $fingerprint $pBase
+            # Non-vacuity: the fixture really populates these fields, so "identical" is a
+            # claim about real content rather than about two empty strings.
+            $fpBase | Should -BeLike '*tenantId=Contoso*'
+            $fpBase | Should -Match 'acct=\w'
+            & $fingerprint $pWith | Should -BeExactly $fpBase
+
+            # ... and the ONLY delta anywhere in the parse is the two new compliance rows.
+            $cBase = @($pBase.compliance | ForEach-Object { "$($_[0])||$($_[1])" })
+            $cWith = @($pWith.compliance | ForEach-Object { "$($_[0])||$($_[1])" })
+            $delta = @($cWith | Where-Object { $_ -notin $cBase })
+            $delta.Count | Should -Be 2
+            @($cBase | Where-Object { $_ -notin $cWith }).Count | Should -Be 0
+        }
+    }
+}
+
