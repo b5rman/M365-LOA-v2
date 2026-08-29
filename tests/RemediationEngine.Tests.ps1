@@ -1756,10 +1756,18 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
 
     It 'GATE: every other Actions entry is byte-identical to master (Prerequisites and Steps)' {
         $touched = @('E1_TO_BASIC', 'E3_TO_BP', 'APPS_ARBITRAGE', 'MDO_COMPLIANCE', 'CA_MDO_COMBINED')
+        # STACK-MATE, not drift. This branch sits on top of fix/ex03-inactive-hold (v0.9.183),
+        # which legitimately rewrites INACTIVE_HOLD's Prerequisites (the licence-reassignment
+        # wording). The baseline above is deliberately the IMMUTABLE 3d8c8a6, which PREDATES that
+        # sibling change, so INACTIVE_HOLD reads as drift here even though this sweep never
+        # touched it -- and it would keep reading as drift after lane A merges, because the pin
+        # does not move. Excluded by name so the gate still covers all ~78 other entries; the
+        # non-vacuity It below proves the exclusion is live rather than silently masking a no-op.
+        $stackMates = @('INACTIVE_HOLD')
         $drift = [System.Collections.Generic.List[string]]::new()
         foreach ($p in $script:sweepMasterRaw.Actions.PSObject.Properties) {
             $tag = $p.Name
-            if ($touched -contains $tag) { continue }
+            if ($touched -contains $tag -or $stackMates -contains $tag) { continue }
             $liveEntry = $script:sweepRaw.Actions.$tag
             if (-not $liveEntry) { $drift.Add("$tag missing from live JSON"); continue }
             if ($liveEntry.Steps -ne $p.Value.Steps) { $drift.Add("$tag Steps drifted") }
@@ -1768,6 +1776,15 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
             if ($livePrereq -ne $masterPrereq) { $drift.Add("$tag Prerequisites drifted") }
         }
         $drift -join '; ' | Should -BeNullOrEmpty
+    }
+
+    It 'GATE NON-VACUITY: the INACTIVE_HOLD stack-mate exclusion is actually load-bearing' {
+        # If lane A's INACTIVE_HOLD change ever stops differing from the 3d8c8a6 baseline, the
+        # exclusion above is dead weight silently narrowing the gate -- fail here so it is removed
+        # rather than left masking a future real drift on that entry.
+        $liveHold = @($script:sweepRaw.Actions.INACTIVE_HOLD.Prerequisites) -join '|'
+        $baseHold = @($script:sweepMasterRaw.Actions.INACTIVE_HOLD.Prerequisites) -join '|'
+        $liveHold | Should -Not -Be $baseHold -Because 'lane A rewrites INACTIVE_HOLD Prerequisites; if it no longer does, delete $stackMates'
     }
 
     It 'the edited JSON keeps single-line array formatting (no whole-file reformat)' {
