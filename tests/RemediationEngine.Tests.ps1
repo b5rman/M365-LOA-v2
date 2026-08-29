@@ -1761,30 +1761,46 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
         # wording). The baseline above is deliberately the IMMUTABLE 3d8c8a6, which PREDATES that
         # sibling change, so INACTIVE_HOLD reads as drift here even though this sweep never
         # touched it -- and it would keep reading as drift after lane A merges, because the pin
-        # does not move. Excluded by name so the gate still covers all ~78 other entries; the
-        # non-vacuity It below proves the exclusion is live rather than silently masking a no-op.
-        $stackMates = @('INACTIVE_HOLD')
+        # does not move.
+        #
+        # SCOPED TO ONE FIELD BY DESIGN. Lane A changes INACTIVE_HOLD's Prerequisites ONLY; its
+        # Steps are byte-identical to the baseline (verified against 3d8c8a6). Excluding the whole
+        # ENTRY would blind this gate to Steps drift on a Phase 3 / RiskClass High action --
+        # "Convert held mailboxes to Inactive", which is about legal and records holds and is the
+        # single worst entry in this file to let drift silently. So the exclusion covers the one
+        # field the stack-mate actually touches, and Steps stay under the gate for every entry.
+        $stackMatePrereqs = @('INACTIVE_HOLD')
         $drift = [System.Collections.Generic.List[string]]::new()
         foreach ($p in $script:sweepMasterRaw.Actions.PSObject.Properties) {
             $tag = $p.Name
-            if ($touched -contains $tag -or $stackMates -contains $tag) { continue }
+            if ($touched -contains $tag) { continue }
             $liveEntry = $script:sweepRaw.Actions.$tag
             if (-not $liveEntry) { $drift.Add("$tag missing from live JSON"); continue }
             if ($liveEntry.Steps -ne $p.Value.Steps) { $drift.Add("$tag Steps drifted") }
-            $masterPrereq = @($p.Value.Prerequisites) -join '|'
-            $livePrereq = @($liveEntry.Prerequisites) -join '|'
-            if ($livePrereq -ne $masterPrereq) { $drift.Add("$tag Prerequisites drifted") }
+            if ($stackMatePrereqs -notcontains $tag) {
+                $masterPrereq = @($p.Value.Prerequisites) -join '|'
+                $livePrereq = @($liveEntry.Prerequisites) -join '|'
+                if ($livePrereq -ne $masterPrereq) { $drift.Add("$tag Prerequisites drifted") }
+            }
         }
         $drift -join '; ' | Should -BeNullOrEmpty
     }
 
-    It 'GATE NON-VACUITY: the INACTIVE_HOLD stack-mate exclusion is actually load-bearing' {
-        # If lane A's INACTIVE_HOLD change ever stops differing from the 3d8c8a6 baseline, the
-        # exclusion above is dead weight silently narrowing the gate -- fail here so it is removed
-        # rather than left masking a future real drift on that entry.
+    It 'GATE NON-VACUITY: the INACTIVE_HOLD Prerequisites exclusion is load-bearing AND correctly scoped' {
+        # Three assertions, because the exclusion is only defensible if all three hold.
+        # (1) the entry still exists -- an excluded key that vanished would otherwise be invisible
+        #     here (the main loop's missing-key check still covers it, this is belt-and-braces);
+        # (2) its Prerequisites DO differ from the 3d8c8a6 baseline -- if lane A's change is ever
+        #     reverted, the exclusion is dead weight narrowing the gate and must be deleted;
+        # (3) its Steps DO NOT differ -- this is what justifies scoping the exclusion to one field.
+        #     If lane A ever starts changing Steps too, this fails and forces a decision rather
+        #     than letting the gate quietly widen.
+        $script:sweepRaw.Actions.INACTIVE_HOLD | Should -Not -BeNullOrEmpty -Because 'the excluded entry must still exist'
         $liveHold = @($script:sweepRaw.Actions.INACTIVE_HOLD.Prerequisites) -join '|'
         $baseHold = @($script:sweepMasterRaw.Actions.INACTIVE_HOLD.Prerequisites) -join '|'
-        $liveHold | Should -Not -Be $baseHold -Because 'lane A rewrites INACTIVE_HOLD Prerequisites; if it no longer does, delete $stackMates'
+        $liveHold | Should -Not -Be $baseHold -Because 'lane A rewrites INACTIVE_HOLD Prerequisites; if it no longer does, delete $stackMatePrereqs'
+        $script:sweepRaw.Actions.INACTIVE_HOLD.Steps | Should -Be $script:sweepMasterRaw.Actions.INACTIVE_HOLD.Steps `
+            -Because 'the exclusion is scoped to Prerequisites ONLY; Steps drift on this Phase 3 / High-risk hold action must still be caught'
     }
 
     It 'the edited JSON keeps single-line array formatting (no whole-file reformat)' {

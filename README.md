@@ -473,7 +473,9 @@ Current: **v0.9.184** -- latest change below; the full history (189 entries) is 
 - **Test coverage**: gated on 5,868 passing Pester tests (15 added: all six reworded
   sites, the within-family negative control that proves the disclosure is targeted
   rather than blanket, the surgical-edit contract on the checklist file, and a gate
-  proving the checklist's other ~78 entries are untouched -- itself now guarded by a
-  test that fails if that gate ever stops discriminating).
+  proving every other checklist entry is untouched -- its steps for all of them, and
+  its prerequisites for all but the one entry the previous release rewrites, which is
+  excluded by name and re-checked by a companion test that fails if that exclusion ever
+  stops being both necessary and correctly scoped).
 
 See [LICENSE](LICENSE) for details.
