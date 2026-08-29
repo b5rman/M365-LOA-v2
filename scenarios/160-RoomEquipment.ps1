@@ -151,10 +151,12 @@
         # claim on purpose: Get-HoldDisclosure's canonical CAUTION states the 30-day
         # grace-then-deletion path, which is a USER-mailbox rule -- an unlicensed RESOURCE
         # mailbox persists, so the truthful risk here is the hold/archive losing its
-        # entitlement, not the mailbox being deleted. Same-figure rule (Batch 2): the
-        # savings sum still counts every non-room SKU; excluding a hold-justified Plan 2
-        # from the sum (the sweep's full proposal, the 020:63 shape) moves booked euros and
-        # is escalated to the owner instead.
+        # entitlement, not the mailbox being deleted. Escalation ruling 2 (owner,
+        # 2026-08-29) SUPERSEDES Batch 2's same-figure rule for exactly one SKU class: a
+        # hold- or auto-expanding-archive-justified Exchange Online Plan 2 is EXCLUDED
+        # from the non-room cost sum and the named candidate list (the 020:63 retain
+        # shape) -- see $roomHoldOrArchive below. The CAUTION/NOTE here still renders
+        # wherever the card fires; every other non-room SKU keeps its full figure.
         $roomRetentionNote = ""
         if ($ctx.IsLitigationHold) {
             $roomRetentionNote += " CAUTION: this mailbox is on litigation hold, which requires a qualifying Exchange license to stay on the account -- verify which held license entitles the hold and retain that one before removing any license."
@@ -187,11 +189,37 @@
         $exoPlan2Skus  = @("EXCHANGEENTERPRISE","EXCHANGE_S_ENTERPRISE")
         $mbSizeMB      = $ctx.MailboxSizeMB
         $mailboxOver50GbOrUnknown = ($null -eq $mbSizeMB) -or ($mbSizeMB -ge 51200)
+        # Escalation ruling 2 (owner, 2026-08-29, supersedes the Batch-2 same-figure rule
+        # recorded in the SIG-10 block above): a litigation hold or auto-expanding archive
+        # requires a qualifying Exchange license to STAY on the account (020:63's retain
+        # shape; 130:106 states the same Plan-2 hold fact), so a held Plan 2 on a
+        # hold/archive-bound room is not reclaimable and counting it books euros the
+        # customer cannot take. Folding the exclusion into this justified-SKU predicate
+        # means the design note below does the rest: $userNonRoomSkus feeds the sum, the
+        # named list AND the FlaggedSkus stamp, so the retained Plan 2 leaves all three,
+        # and a room whose ONLY non-room SKU was the held Plan 2 emits nothing at all.
+        # POSITIVES-ONLY: IsLitigationHold / AutoExpandingArchive are set exclusively from
+        # real EXO sweep data (the SIG-10 block above), so false/absent keeps every branch
+        # byte-identical to the Batch-2 state.
+        $roomHoldOrArchive = [bool]$ctx.IsLitigationHold -or [bool]$ctx.AutoExpandingArchive
         $isRoomOrSizeJustifiedSku = {
             param($sku)
             if (& $isRoomPermittedSku $sku) { return $true }
             if ($mailboxOver50GbOrUnknown -and $exoPlan2Skus -contains $sku) { return $true }
+            if ($roomHoldOrArchive -and $exoPlan2Skus -contains $sku) { return $true }
             return $false
+        }
+        # Ruling 2 disclosure: when the card still fires (other non-room SKUs remain), the
+        # reduced sum and shortened candidate list must be EXPLAINED -- otherwise they sit
+        # beside a CAUTION that asks the reader to identify the entitling license the audit
+        # just identified. Rendered on every firing branch alongside $roomRetentionNote;
+        # empty whenever nothing was excluded, which keeps the negative shape byte-stable.
+        $roomHeldPlan2 = @($ctx.SkuList | Where-Object { $exoPlan2Skus -contains $_ })
+        $roomPlan2ExclusionNote = ""
+        if ($roomHoldOrArchive -and $roomHeldPlan2.Count -gt 0) {
+            $roomPlan2Names = ($roomHeldPlan2 | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
+            $roomPlan2Cause = if ($ctx.IsLitigationHold -and $ctx.AutoExpandingArchive) { "litigation hold and auto-expanding archive" } elseif ($ctx.IsLitigationHold) { "litigation hold" } else { "auto-expanding archive" }
+            $roomPlan2ExclusionNote = " The held $roomPlan2Names is not counted as a removal candidate here -- the $roomPlan2Cause on this mailbox requires a qualifying Exchange license, which that plan supplies, so it must be retained."
         }
         # 026-NonHumanAddon (Priority 26, runs first) already claims interactive add-ons
         # (Copilot/Visio/Power BI/Project) on resource accounts and carries Metadata.FlaggedSkus.
@@ -229,10 +257,11 @@
             $rec = [Recommendation]::new()
             if ($nonRoomAnnual -gt 0) {
                 # SIG-10: the retention callout sits BEFORE the money sentence
-                # (money-sentence-LAST contract) and demotes to Review -- the figure is
-                # unchanged, but a hold/archive-bound room's removal claim is no longer
-                # stated at High with the retention question unmentioned.
-                $rec.Text = "$($ctx.MailboxType) -- resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal.$roomRetentionNote Potential annual savings: $([char]0x20AC)$($nonRoomAnnual.ToString('N2'))"
+                # (money-sentence-LAST contract) and demotes to Review; ruling 2's
+                # exclusion disclosure precedes it, so a reduced sum is explained before
+                # the CAUTION asks its retention question and the euro badge still chips
+                # on the (now truthful) trailing figure.
+                $rec.Text = "$($ctx.MailboxType) -- resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal.$roomPlan2ExclusionNote$roomRetentionNote Potential annual savings: $([char]0x20AC)$($nonRoomAnnual.ToString('N2'))"
                 $rec.Savings = $nonRoomAnnual; $rec.Confidence = $(if ($roomRetentionNote) { 'Review' } else { 'High' }); $rec.Tier = 2
                 # BF-098: name every licence whose euros this figure consumes, so a later
                 # scenario proposing its own action on one of them can defer SKU-precisely.
@@ -244,7 +273,7 @@
                 # would read as claimed to a later SKU-precise defer and lose its own review.
                 $rec.Metadata.FlaggedSkus = [string[]]@($userNonRoomSkus | Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 })
             } else {
-                $rec.Text = "$($ctx.MailboxType) -- resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal (no pricing data available for these SKUs -- verify cost before acting).$roomRetentionNote"
+                $rec.Text = "$($ctx.MailboxType) -- resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal (no pricing data available for these SKUs -- verify cost before acting).$roomPlan2ExclusionNote$roomRetentionNote"
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             }
             return $rec
@@ -278,7 +307,7 @@
             # Confidence on this branch is already Review, so it is left untouched.
             # SIG-10: Option 1 proposes outright removal, so the hold/archive retention
             # callout applies here too (Savings is already 0 -- text-only on this branch).
-            $rec.Text = "$($ctx.MailboxType) -- resource account holds $heldFriendly. Booking-only resource mailboxes require no license at all.$roomSignInNote Option 1: remove the license entirely if this is a booking-only resource with no device. Option 2: replace it with Teams Rooms Basic/Pro if a Teams Rooms device is in use.$roomRetentionNote"
+            $rec.Text = "$($ctx.MailboxType) -- resource account holds $heldFriendly. Booking-only resource mailboxes require no license at all.$roomSignInNote Option 1: remove the license entirely if this is a booking-only resource with no device. Option 2: replace it with Teams Rooms Basic/Pro if a Teams Rooms device is in use.$roomPlan2ExclusionNote$roomRetentionNote"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             return $rec
         }
