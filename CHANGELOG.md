@@ -1,10 +1,40 @@
 # Changelog
 
-Current: **v0.9.183**
+Current: **v0.9.184**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.184 -- Downgrade cards say out loud what they assume about your purchasing agreement
+
+- Every card that proposes moving a seat onto the Business family -- Office 365 E1 to
+  Business Basic, Microsoft 365 E3 to Business Premium, and Apps for enterprise to Apps
+  for business -- now states the assumption it rests on: that the tenant buys through
+  CSP or an MCA. An Enterprise Agreement with an enterprise-wide commitment can bar
+  that move outright, and the card previously presented the saving without ever raising
+  it. The same disclosure now appears on both bundle-consolidation cards. The figures
+  themselves are unchanged; what changed is that the reader is told which purchasing
+  arrangement the figure assumes.
+- The E3-to-Business-Premium card additionally answers two questions consultants were
+  being left to raise themselves: how Defender for Business coexists with Defender for
+  Endpoint P1/P2 on a mixed estate, and that Business Premium carries no on-premises
+  CAL equivalency -- worded conditionally, because the audit does not detect on-premises
+  servers.
+- The remediation checklist matches. The three arbitrage actions each gain a purchasing-
+  vehicle check as a prerequisite, and the two Defender for Office 365 compliance actions
+  gain their compliant-scoping alternatives: scope the policies to entitled users, or
+  exclude the unlicensed seats, instead of buying an entitlement for every seat in scope.
+- The within-family E3-to-E1 card deliberately does **not** carry the disclosure, since
+  it never leaves the Enterprise family and the assumption does not apply to it.
+- **No savings figure, tier, or confidence value moves anywhere in this release** --
+  six fixtures hold the money output byte-identical to the previous release for the
+  same inputs.
+- **Test coverage**: gated on 5,868 passing Pester tests (15 added: all six reworded
+  sites, the within-family negative control that proves the disclosure is targeted
+  rather than blanket, the surgical-edit contract on the checklist file, and a gate
+  proving the checklist's other ~78 entries are untouched -- itself now guarded by a
+  test that fails if that gate ever stops discriminating).
 
 ### v0.9.183 -- A hold-bound account states which subscriptions can actually preserve its mailbox
 

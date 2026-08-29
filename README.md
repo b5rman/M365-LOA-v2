@@ -443,35 +443,37 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.183** -- latest change below; the full history (188 entries) is in
+Current: **v0.9.184** -- latest change below; the full history (189 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.183 -- A hold-bound account states which subscriptions can actually preserve its mailbox
+### v0.9.184 -- Downgrade cards say out loud what they assume about your purchasing agreement
 
-- The inactive-mailbox card no longer sounds equally confident on every license. An
-  account on a subscription that genuinely supports the conversion -- Enterprise
-  E3/E5, Education, Government, **Microsoft 365 Business Premium**, Exchange Online
-  Plan 2, or Exchange Online Plan 1 with the Archiving add-on -- keeps its confident
-  card and now names the entitlement it is relying on. An account whose license
-  cannot support the conversion at all (Business Basic, Business Standard, Office 365
-  E1, standalone Plan 1, F-series) is marked for review rather than presented as a
-  settled reclaim, because the reclaim it describes needs a license change or a hold
-  release first. **No savings figure moves on any path -- only the confidence and the
-  wording.**
-- Business Premium is now stated as qualifying instead of hedged. The card previously
-  said Microsoft's documentation was inconsistent on that point; current Microsoft
-  documentation resolves it in two places, so the hedge is gone and Business Premium
-  appears in the list of subscriptions the conversion works on.
-- An account holding Exchange Online Plan 1 through a suite alongside the standalone
-  Archiving add-on is recognised as qualifying, and is described by the entitlement it
-  actually holds rather than by another product's name.
-- Cards for accounts that need a license change first now explain the licence-
-  reassignment position for a backlog of departures, and say to confirm the terms with
-  the licensing reseller rather than presenting them as measured fact.
-- **Test coverage**: gated on 5,853 passing Pester tests (12 added: Business Premium
-  qualifying through its bundled archiving, the disabled-archive control that proves
-  the check fails closed, the Business Standard and Office 365 E1 review demotions,
-  the suite-plus-add-on shape, the F-series-with-Plan-2 case that previously read the
-  wrong card, and a control proving Exchange Server archiving never qualifies).
+- Every card that proposes moving a seat onto the Business family -- Office 365 E1 to
+  Business Basic, Microsoft 365 E3 to Business Premium, and Apps for enterprise to Apps
+  for business -- now states the assumption it rests on: that the tenant buys through
+  CSP or an MCA. An Enterprise Agreement with an enterprise-wide commitment can bar
+  that move outright, and the card previously presented the saving without ever raising
+  it. The same disclosure now appears on both bundle-consolidation cards. The figures
+  themselves are unchanged; what changed is that the reader is told which purchasing
+  arrangement the figure assumes.
+- The E3-to-Business-Premium card additionally answers two questions consultants were
+  being left to raise themselves: how Defender for Business coexists with Defender for
+  Endpoint P1/P2 on a mixed estate, and that Business Premium carries no on-premises
+  CAL equivalency -- worded conditionally, because the audit does not detect on-premises
+  servers.
+- The remediation checklist matches. The three arbitrage actions each gain a purchasing-
+  vehicle check as a prerequisite, and the two Defender for Office 365 compliance actions
+  gain their compliant-scoping alternatives: scope the policies to entitled users, or
+  exclude the unlicensed seats, instead of buying an entitlement for every seat in scope.
+- The within-family E3-to-E1 card deliberately does **not** carry the disclosure, since
+  it never leaves the Enterprise family and the assumption does not apply to it.
+- **No savings figure, tier, or confidence value moves anywhere in this release** --
+  six fixtures hold the money output byte-identical to the previous release for the
+  same inputs.
+- **Test coverage**: gated on 5,868 passing Pester tests (15 added: all six reworded
+  sites, the within-family negative control that proves the disclosure is targeted
+  rather than blanket, the surgical-edit contract on the checklist file, and a gate
+  proving the checklist's other ~78 entries are untouched -- itself now guarded by a
+  test that fails if that gate ever stops discriminating).
 
 See [LICENSE](LICENSE) for details.
