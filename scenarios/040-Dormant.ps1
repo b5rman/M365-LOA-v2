@@ -619,6 +619,16 @@
         $sharedMbxArchiveBlocked = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active')
         $sharedMbxOversize = [decimal]$ctx.MailboxSizeMB -ge 51200
 
+        # Task L (owner request 2026-08-28) -- KEEP IN LOCKSTEP with 030-NeverSignedIn.ps1's
+        # $mailFlowRecency030. Both files call the SAME helper with the same arguments, so the
+        # rendered sentence is byte-identical between the twins by construction rather than by
+        # two hand-maintained copies (the drift class the S2/FU-R2 twin pins exist to catch).
+        # See Get-MailboxFlowRecencyNote for why the sentence talks about a "send or read" and
+        # never about mail ARRIVING: receives do not set Exchange's last-activity date.
+        # SPLICE FORM: "<headline>. ${mailFlowRecency040}<next sentence>" (the helper's own
+        # SPLICE CONTRACT -- trailing space, no leading space).
+        $mailFlowRecency040 = Get-MailboxFlowRecencyNote -Ctx $ctx -Tenant $tenant
+
         if ($sharedMbxShape -and ($sharedMbxArchiveBlocked -or $sharedMbxOversize)) {
             # Blocked variant: the conversion opportunity exists but the free path does not.
             # Savings=0/Review -- the realistic net depends on whether the archive/content
@@ -713,7 +723,7 @@
             # KEEP BYTE-TWINNED with 030-NeverSignedIn.ps1's blocked SHARED_MBX_CANDIDATE
             # card from the blocker clause onward (a test pins the two substrings equal).
             # Text-only -- Savings/Tier/Confidence unchanged.
-            $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d. Conversion to an unlicensed shared mailbox is blocked: $($blockerParts -join '; and '). Option 1: review whether the retained content is still required ($reclaimOption). Option 2: convert while retaining $retainedLicense.$mdoRetainNote$mixedPriceNoteB"
+            $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d. ${mailFlowRecency040}Conversion to an unlicensed shared mailbox is blocked: $($blockerParts -join '; and '). Option 1: review whether the retained content is still required ($reclaimOption). Option 2: convert while retaining $retainedLicense.$mdoRetainNote$mixedPriceNoteB"
             $rec2.Savings    = 0
             $rec2.Confidence = 'Review'
             $rec2.Tier       = 2
@@ -738,7 +748,25 @@
                 # and truncate the decimal result.
                 $rawNet = [math]::Round($ctx.AnnualCost - $mdoP1Annual, 2)
                 $netSavings = if ($rawNet -lt [decimal]0) { [decimal]0 } else { $rawNet }
-                $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d -- currently in MDO policy scope. Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) so the MDO policy remains enforceable -- potential net savings $([char]0x20AC)$($netSavings.ToString('N2'))/yr. Path B: excluding this mailbox from MDO policy scope and removing the license -- potential savings $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr.$odConversionNote"
+                # v0.9.177 (CodeRabbit, PR #219): a card that books no saving must never
+                # speak in the booking voice -- state the cause instead (the PR #199/#200
+                # zero-fork contract, and the 080 precedent of deciding the money label
+                # AFTER every zeroing path). Both legs are REACHABLE on the real price
+                # list, not defensive: Exchange Online Kiosk is 1.73/mo and ATP_ENTERPRISE
+                # is 1.73/mo, so a Kiosk-only distribution mailbox in MDO scope nets
+                # exactly 0 (reproduced), and an all-unpriced stack books 0 on both legs.
+                # KEEP BYTE-TWINNED with the sibling file.
+                $pathANet = if ($netSavings -gt 0) {
+                    "potential net savings $([char]0x20AC)$($netSavings.ToString('N2'))/yr"
+                } else {
+                    "the add-on costs at least as much as the license, so this path frees nothing"
+                }
+                $pathBNet = if ($ctx.AnnualCost -gt 0) {
+                    "potential savings $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr"
+                } else {
+                    "current pricing data does not show an annual cost to quote"
+                }
+                $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d -- currently in MDO policy scope. ${mailFlowRecency040}Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) so the MDO policy remains enforceable -- $pathANet. Path B: excluding this mailbox from MDO policy scope and removing the license -- $pathBNet.$odConversionNote"
                 $rec2.Savings    = $netSavings
                 $rec2.Confidence = 'High'
                 # Tier 2, NOT 1 (2026-07-16 fix): this branch books a NETTED figure -- at
@@ -759,7 +787,7 @@
                 $moneyLineB = if ($ctx.AnnualCost -gt 0) {
                     " Potential annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))."
                 } else { "" }
-                $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d. May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved).$odConversionNote$moneyLineB"
+                $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d. ${mailFlowRecency040}May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved).$odConversionNote$moneyLineB"
                 $rec2.Savings    = $ctx.AnnualCost
                 $rec2.Confidence = 'High'
                 # Tier 1: Savings == full AnnualCost here, so the override is numerically neutral.

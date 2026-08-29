@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,685 tests
+tests/                                   # 29 Pester test files, 5,755 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,24 +443,27 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.176** -- latest change below; the full history (181 entries) is in
+Current: **v0.9.177** -- latest change below; the full history (182 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.176 -- Every table column sorts on click
+### v0.9.177 -- Conversion cards say how recently the mailbox was last worked
 
-- Only two of the report's tables could be re-ordered. Every column header in both HTML
-  dashboards now sorts on click: the per-category and per-license drill-downs, the license
-  inventory, the licensing-groups list, the workload usage matrix, the unassigned-seat and
-  Copilot lists, and all three tables in the remediation plan. Amounts sort by value rather
-  than as text, dates sort as dates, and a cell holding no value -- an unpriced license, an
-  amount that could not be confirmed, a group whose membership could not be read -- always
-  sorts to the bottom whichever way the arrow points. Every table still opens in the order it
-  always did, because nothing re-orders until a header is clicked; the workload columns sort
-  by how much of the entitlement is in use rather than alphabetically; and in the remediation
-  plan a row's "addressed" tick stays with its own user through any sort, so the progress you
-  have recorded cannot drift onto someone else.
-- **Test coverage**: gated on 5,685 passing Pester tests (26 added: the sorting rules
-  themselves, a pin per table that it is really wired up, and the row-identity guarantee the
-  remediation checklist depends on).
+- A card reading "Distribution-shape mailbox -- 0 sent / 102 received in 90d, 102 MB
+  retained, and no interactive sign-in on record" told you mail arrives, but nothing about
+  whether anyone is still dealing with it -- which is the question that decides whether the
+  address should be converted to a free shared mailbox or retired outright. Every one of
+  these cards now states the most recent date on which anyone sent or read mail in the
+  mailbox, and how long ago that was: recently, and the mailbox is in live use; long ago,
+  and it may no longer be read by anyone. Where no such date is available the card says so
+  and names which of three reasons applies -- the usage reports carry no activity row for
+  the account, they carry a date this run could not read, or they record no send or read at
+  all, which is not the same as no mail arriving, because simply receiving a message does
+  not update that date. The date is stated as a fact and nothing more: the card's own
+  options remain the only action it recommends, and a path that would free nothing now says
+  so instead of quoting a saving of zero. Nothing about the savings, the tier or the
+  confidence of any card changes.
+- **Test coverage**: gated on 5,755 passing Pester tests (70 added: the six states of
+  the new sentence, the thresholds that separate them, the seven cards that carry it, and
+  guards that the fact never argues for or against the options the same card offers).
 
 See [LICENSE](LICENSE) for details.

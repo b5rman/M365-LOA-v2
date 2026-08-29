@@ -4362,6 +4362,221 @@ function Format-PolicyNameBulletSentences {
     return $sb.ToString()
 }
 
+function Get-MailboxFlowRecencyNote {
+    <#
+    .SYNOPSIS
+        The single mail-flow RECENCY sentence carried by every distribution-shape /
+        receive-only shared-mailbox conversion card (030-NeverSignedIn and 040-Dormant).
+
+    .DESCRIPTION
+        Owner question 2026-08-28, on a card reading "Distribution-shape mailbox -- 0 sent /
+        102 received in 90d, 102 MB retained, and no interactive sign-in on record": what if
+        most of those 102 receives landed in the past week? That would be an ACTIVE mailbox,
+        and the card said nothing either way.
+
+        WHAT THE DATA CAN AND CANNOT ANSWER (verified against Microsoft Learn 2026-08-28 --
+        do not re-litigate, and do NOT reword any sentence here toward an ARRIVAL framing):
+          * getEmailActivityUserDetail returns AGGREGATE period counts per user. A
+            within-window temporal distribution of receives is not collected, so the literal
+            ">50% of receives in the past week" is NOT computable. Nothing here may imply it.
+          * office365ActiveUserDetail.exchangeLastActivityDate is documented as "The date when
+            user last read or sent email" (Graph v1.0 resource reference), and the admin-centre
+            Exchange activity report says the same ("The last time the user performed a read
+            or send email activity"). RECEIVE is a separate metric and does NOT set it.
+            This repo already states that fact on the card (FU-R2 / PR #206, the byte-twinned
+            $workloadHistoryNote / $daWorkloadNote receive-only arm in 040 and 010): "passive
+            receipt does not set Exchange's last-activity date, which tracks sends and reads."
+
+        So the honest question this note answers is not "is mail still arriving" -- the
+        header's own receive counter is the only evidence of that -- but "is anyone still
+        WORKING this mailbox", which is the actionable half of the owner's question and an
+        INPUT to the convert-vs-retire decision -- never a verdict on it (see NO PREFERENCE).
+        Every sentence below therefore names the signal
+        as a "send or read", never as arrival.
+
+        SIX STATES, in evaluation order. The three unmeasured ones are deliberately distinct
+        because they are different determinations, and the maximize-usable-signals directive
+        is to state the determination rather than hedge a fact already in hand:
+          1. NO ROW     -- ActiveUserDetail has no row for this user (UserContext.psm1:284
+                           stamps 'ActiveUserDetail' into MissingDataSources on exactly that
+                           condition). Genuinely unmeasured; name the cause.
+          2. UNREADABLE -- row present, a value WAS reported, and it would not parse. Also
+                           unmeasured, and NOT the same determination as state 3: the report
+                           carried a date and this run could not read it, so claiming the
+                           reports "record no send or read" would assert a measured absence
+                           about data that was never measured (the RC2 class). Get-CopilotActiveApps
+                           in this same file holds the identical line -- an unreadable date
+                           leaves DaysAgo $null rather than collapsing into a real value.
+          3. NO DATE    -- row present, the Exchange date genuinely blank. A MEASURED absence,
+                           not a gap -- but it must never read as "no mail arrived", so the
+                           passive-receipt mechanism is stated. Draws NO conclusion, matching
+                           the FU-R2 precedent for this identical state.
+          4. LIVE       -- within $RecentDays: the mailbox is in live use.
+          5. PLAIN      -- between the two bars: the date, with no characterization.
+          6. UNREAD     -- at or beyond the stale bar: it may no longer be read by anyone.
+        States 4-6 all STATE THE FACT AND STOP -- see NO PREFERENCE below.
+
+        THRESHOLDS. $RecentDays = 7 is a real constant with three independent justifications:
+        it is the owner's own framing ("the past week"); D7 is the shortest period Microsoft
+        offers for these very reports, so a week is the finest recency band the data natively
+        supports; and it is already this repo's "recent activity" window in
+        SignInLogCollection.psm1's non-interactive profiling. The STALE bar is NOT a second
+        invented constant -- it is the tenant's own -InactiveSignInDays (040:27's idiom,
+        default 30). A hardcoded 30 would let a card say "may no longer be read" at 31 days on
+        a run where the operator declared 60 days to be the dormancy bar, contradicting the
+        very card it sits on ("no sign-in for 279d (flagged at 60+ days of inactivity)"). If a
+        tenant sets the bar below 8 the middle band simply collapses; LIVE is tested first, so
+        the two characterizations can never both apply.
+
+        WHY THE CARD IS NOT CONTRADICTED. A recent send-or-read beside "no sign-in for 279d"
+        is not a conflict: a DELEGATE's read is attributed to the mailbox owner without the
+        owner ever signing in, which is precisely this population (see 040's BF-073 note --
+        the one reference-run account matching the shape reads 1,972 of its 1,982 received
+        messages). That reading strengthens the conversion advice rather than weakening it,
+        which is why the LIVE state points at conversion and away from retirement.
+
+        NO PREFERENCE (local review, 2026-08-29 -- HIGH). This note supplies the recency FACT
+        and issues no recommendation of its own. It splices in FRONT of arms whose own option
+        structure already presents the paths -- "May be a candidate for conversion..." with a
+        savings badge attached, "Option 1 / Option 2", "Path A / Path B", "Consider whether
+        conversion..." -- so a preference clause here argues with the card's own action
+        guidance one bullet later. The UNREAD state originally closed "-- consider whether the
+        address can be retired rather than converted", which rendered immediately before the
+        card recommended conversion and booked its money. The fact alone carries the signal;
+        the card's existing options remain the sole action guidance. Do NOT reintroduce a
+        recommendation clause in any state, and do not make the arms' conversion sentences
+        conditional instead -- that is long-pinned arm text and money-line structure.
+        The LIVE arm broke the same rule in the other direction and was trimmed for it
+        (CodeRabbit, PR #219): it closed "conversion preserves that, while retiring it would
+        break the senders feeding it", which AGREES with the offer instead of contradicting
+        it -- but a preference is a preference, and on the blocked and MDO arms it fronted an
+        Option 1 / Option 2 structure that deliberately presents both paths. Every dated
+        state now ends at the fact.
+
+        SPLICE CONTRACT -- the Format-PolicyNameBulletSentences form, NOT the repo's usual
+        leading-space note idiom. Callers write:  "<headline>. ${note}<next sentence>"
+        The return is one sentence with a TRAILING space and no leading space, so:
+          * spacing is correct in both states (an empty return, unreachable today, would
+            collapse cleanly to the caller's own ". <next>");
+          * the splice point stays a REAL sentence boundary in the STATIC SOURCE, which
+            tests/AssessmentTextBudget.Tests.ps1 leg (b) requires -- it collapses every
+            interpolation to one token, so a leading-space form would read "record.X Next"
+            (no whitespace after the period), glue two sentences that always split at
+            runtime, and report a length nobody renders. This form reads "record. XNext".
+        Capital initial and terminal period: both dashboards bullet on
+        (?<=[.!?])\s+(?=[A-Z0-9]), so a lowercase start would glue (the PR #107 class). The
+        sentence is a FINDING and must never lead "NOTE:"/"CAUTION:" -- the callout renderer
+        would eject it from the bullet list.
+
+        MONEY: none. Every caller splices this BEFORE its own trailing money line, so the euro
+        badge still chips (the PR #200 money-sentence-LAST contract).
+
+    .PARAMETER Ctx
+        The [UserContext]. DELIBERATELY UNTYPED: Helpers.psm1 has no `using module
+        Classes.psm1`, and standalone importers must parse without the type (the
+        Get-WinningRecommendation precedent). Only .ActiveUser and .MissingDataSources are
+        read, both property-guarded.
+
+    .PARAMETER Tenant
+        TenantContext hashtable; only 'InactiveSignInDays' is read, ContainsKey-guarded.
+
+    .PARAMETER RecentDays
+        The LIVE bar. See THRESHOLDS above before changing it.
+
+    .PARAMETER Now
+        Injectable clock, UTC, mirroring Build-UserContext's own $Now so day counts are
+        computed the same way everywhere.
+
+    .OUTPUTS
+        One sentence, trailing space, never empty.
+    #>
+    param(
+        [AllowNull()]$Ctx,
+        [AllowNull()][hashtable]$Tenant,
+        [ValidateRange(1, [int]::MaxValue)][int]$RecentDays = 7,
+        [datetime]$Now = [datetime]::UtcNow
+    )
+
+    # State 1 -- no row at all. UserContext.psm1:284 adds the marker on exactly `-not $au`, so
+    # the marker and a null ActiveUser are the same condition upstream; BOTH are read because
+    # a hand-built fixture may set one and not the other, and reading only one would let the
+    # other silently take a dated branch with no date to render.
+    $auRow = if ($Ctx) { $Ctx.ActiveUser } else { $null }
+    $missing = if ($Ctx -and $Ctx.MissingDataSources) { @($Ctx.MissingDataSources) } else { @() }
+    if (-not $auRow -or ($missing -contains 'ActiveUserDetail')) {
+        return "The usage reports carry no activity row for this mailbox, so how recently anyone sent or read from it could not be determined. "
+    }
+
+    # PSObject.Properties rather than a bare $auRow.'Exchange Last Activity Date': the row is a
+    # raw Import-Csv object, and a trimmed report (or a fixture built from a narrower shape)
+    # simply has no such column. A bare read throws under Set-StrictMode -Version Latest, which
+    # several sibling modules set -- TargetLicense.psm1:843 records the same trap.
+    $rawDate = $null
+    $prop = $auRow.PSObject.Properties['Exchange Last Activity Date']
+    if ($prop) { $rawDate = [string]$prop.Value }
+
+    # States 2 and 3 are SEPARATE determinations and must never be collapsed (CodeRabbit,
+    # PR #219). A blank cell is a measured absence; a value this run could not read is an
+    # unmeasured one, and saying the reports "record no send or read" about it asserts a
+    # measurement that never happened -- the RC2 class. Get-CopilotActiveApps (this file)
+    # holds the same line for the same reason: an unreadable date leaves DaysAgo $null.
+    $dt = [datetime]::MinValue
+    $hasRawDate = -not [string]::IsNullOrWhiteSpace($rawDate)
+    $parsed = $hasRawDate -and
+              [datetime]::TryParse($rawDate, [System.Globalization.CultureInfo]::InvariantCulture,
+                                   [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$dt)
+
+    # State 2 -- UNREADABLE. Name the parse failure; never a measured-absence claim, and never
+    # the raw value itself (it is report data of unknown shape and would land unescaped in two
+    # HTML dashboards).
+    if ($hasRawDate -and -not $parsed) {
+        return "The usage reports carry a last send or read date for this mailbox that could not be read, so how recently anyone worked it could not be determined. "
+    }
+
+    # State 3 -- NO DATE. A MEASURED absence: state the fact and the mechanism, and draw no
+    # conclusion (the FU-R2 precedent for this exact state). The passive-receipt clause is
+    # load-bearing: without it a blank date reads as "no mail arrived", contradicting the
+    # receive counter in the card's own headline.
+    if (-not $parsed) {
+        return "The usage reports record no send or read for this mailbox, and passive receipt does not set that date -- how recently anyone worked the mailbox cannot be determined. "
+    }
+
+    # Negative clamp: the usage reports lag 24-48h and carry their own refresh date, so a
+    # same-day row can sit marginally ahead of UtcNow, which would otherwise render "-1 days
+    # ago". 0 is the honest floor, and "0 days ago" is already shipped wording here -- 040:404
+    # renders DaysSinceLastWorkloadActivity, computed the same [int]-of-TotalDays way, for a
+    # same-day workload date. The date arithmetic mirrors Build-UserContext exactly: parsed
+    # InvariantCulture/RoundtripKind, subtracted from an injectable UTC $Now.
+    $days = [int]($Now - $dt).TotalDays
+    if ($days -lt 0) { $days = 0 }
+    $dateStr = $dt.ToString('yyyy-MM-dd')
+    $lead = "The most recent send or read recorded on this mailbox is $dateStr, $(Get-LoaCountPhrase -Count $days -Singular 'day') ago"
+
+    # State 4 -- LIVE. Fact only, exactly like state 6: the closing clause used to read
+    # "conversion preserves that, while retiring it would break the senders feeding it",
+    # which is a directional preference and so violated this function's own NO PREFERENCE
+    # contract -- the same defect as the UNREAD arm, pointing the other way (CodeRabbit,
+    # PR #219). "in live use" survives because it is a pure consequence of a send or read
+    # inside the window, with no recommendation attached.
+    if ($days -le $RecentDays) {
+        return "$lead, so the mailbox is in live use. "
+    }
+
+    $staleDays = if ($Tenant -and $Tenant.ContainsKey('InactiveSignInDays')) { [int]$Tenant.InactiveSignInDays } else { 30 }
+
+    # State 6 -- UNREAD. Two constraints, both learned from review. (a) Deliberately about
+    # READING, not arrival: the card's own receive counter is non-zero by construction, so an
+    # "inbound flow is winding down" claim would contradict the sentence it sits beside -- and
+    # the arrival vocabulary is disclaimed above, so no state may say "mail arriving".
+    # (b) FACT ONLY, no recommendation: see the NO PREFERENCE block in the docstring.
+    if ($days -ge $staleDays) {
+        return "$lead, so it may no longer be read by anyone. "
+    }
+
+    # State 5 -- PLAIN. Between the bars, the date carries no characterization.
+    return "$lead. "
+}
+
 #endregion
 
 Export-ModuleMember -Function @(
@@ -4439,5 +4654,6 @@ Export-ModuleMember -Function @(
     'Test-HasMailboxEvidence',
     'Get-DuplicateNameLookup',
     'Get-LoaCountPhrase',
-    'Format-PolicyNameBulletSentences'
+    'Format-PolicyNameBulletSentences',
+    'Get-MailboxFlowRecencyNote'
 )
