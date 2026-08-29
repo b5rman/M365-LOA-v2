@@ -130,12 +130,40 @@
 
         # The "verify another route" sentence is only useful when we don't already have a
         # confirmed route. If web/mobile use is measured, the route is proven; if it isn't,
-        # the consultant still has to verify against out-of-band sources (Cloud PC, Citrix).
+        # the consultant still has to verify against out-of-band sources.
+        #
+        # SIG-05 (signal sweep 2026-08-28): the Cloud PC half of that ask is a fact this
+        # run already holds -- the trade-off list above even STATES the Cloud PC when one
+        # is assigned, so asking the reader to verify whether one exists re-asked an
+        # answered question (reproduced verbatim on the reference run). Three states:
+        # a Cloud PC-class SKU held => state the measured connection picture instead of
+        # asking (licence half needs no gate -- SkuList is always loaded); usage report not
+        # loaded => the licence fact still renders and only the usage half stays an ask,
+        # naming the cause; none held => Cloud PC leaves the ask (Citrix and out-of-window
+        # use stay genuinely unmeasurable). The SKU predicate is the whole family filter
+        # 050/150 share (Enterprise + Frontline + Business + shared-use), not the
+        # Enterprise-only ctx.HasCpcEnterprise -- a Business Cloud PC is a route to Office
+        # too. CpcUsageHours is [object] int-or-empty (PR #208 convention), hence the
+        # IsNullOrWhiteSpace read.
         $hasConfirmedRoute = ($ctx.UsesWeb -or $ctx.UsesMobile)
+        $naCpcHeld = @($ctx.SkuList | Where-Object { $_ -match '^(CPC_|Windows_365_)' }).Count -gt 0
+        $naCpcUsageLoaded = ($tenant.ContainsKey('CloudPcUsageLoaded') -and [bool]$tenant.CloudPcUsageLoaded)
+        $naCpcHours = if (-not [string]::IsNullOrWhiteSpace([string]$ctx.CpcUsageHours)) { [decimal]$ctx.CpcUsageHours } else { $null }
         $verifyClause = if ($hasConfirmedRoute) {
             ""
+        } elseif ($naCpcHeld) {
+            if (-not $naCpcUsageLoaded) {
+                " A Cloud PC license is assigned but its connection data was not collected this run -- verify Cloud PC use (plus Citrix or web/mobile usage outside the report window) before any change."
+            } elseif ($ctx.CpcNeverSignedIn -or ($null -ne $naCpcHours -and $naCpcHours -le 0)) {
+                " The assigned Cloud PC shows no connection in the report's window, so it is not a mitigating route -- verify only Citrix or web/mobile usage outside the report window before any change."
+            } elseif ($null -ne $naCpcHours) {
+                $naCpcHoursDisp = if ($naCpcHours -eq 1) { '1 connected hour' } else { "$naCpcHours connected hours" }
+                " The assigned Cloud PC shows $naCpcHoursDisp in the report's window -- Office use there would not appear as a local activation, so weigh that route before any change."
+            } else {
+                " A Cloud PC license is assigned but the connection report returned no usage row for it -- verify Cloud PC use (plus Citrix or web/mobile usage outside the report window) before any change."
+            }
         } else {
-            " Verify the user has another route to Office (Cloud PC, Citrix, or any web/mobile usage outside the report window) before any change."
+            " Verify the user has another route to Office (Citrix, or any web/mobile usage outside the report window) before any change."
         }
 
         # Batch 3 Item 12 (271 variant): the closing proposes "E1 or Business Basic" --

@@ -89,9 +89,12 @@
                 $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
                 $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
                 $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')
-            $dormancyNote = if ($dormancyCoFired) {
-                " This account also carries an activity-status finding -- before any license reclaim, confirm whether a Teams Phone number is assigned and serves a shared or resource line."
-            } else { "" }
+            # SIG-59 (signal sweep 2026-08-28): $dormancyNote is now built AFTER the route
+            # block below -- on the authoritative arms the route note has just made a call-log
+            # determination, and re-asking "confirm whether a Teams Phone number is assigned"
+            # right after it contradicted that determination on the same card. PR #111's
+            # recorded preamble collapse is scoped to $tpPreamble; this closes the same gap
+            # for the dormancy ask.
 
             # Batch 3 Item 3: the tool holds the answer to "is a PSTN route configured?" --
             # $tenant.PstnCallProfile. Answer it instead of asking the customer. RC2: only
@@ -169,6 +172,23 @@
                 "Teams Phone SKU assigned but no Microsoft Calling Plan detected."
             } else {
                 "Teams Phone SKU assigned but no Microsoft Calling Plan detected. If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid. If no PSTN route is configured, review with the Teams administrator."
+            }
+            # SIG-59 three-arm dormancy note (see the comment above the route block):
+            # authoritative usage => the log already shows a live line on a dormant account
+            # (the resource-line pattern the ask exists to catch) -- state it; authoritative
+            # both-zero => the window recorded no use, but a number can still be assigned
+            # unused, so THAT half stays the ask; not authoritative => today's ask verbatim.
+            # $tpCpCount/$tpDrCount only exist when the route block ran; $tpRouteAuthoritative
+            # can only be true on that path, so the -and short-circuit keeps this safe.
+            $dormancyNote = ""
+            if ($dormancyCoFired) {
+                $dormancyNote = if ($tpRouteAuthoritative -and ($tpCpCount -gt 0 -or $tpDrCount -gt 0)) {
+                    " This account also carries an activity-status finding, yet the call log above shows the line in use -- the shared or resource-line pattern -- so review what the line serves before any license reclaim."
+                } elseif ($tpRouteAuthoritative) {
+                    " This account also carries an activity-status finding -- the call log above recorded no use in its window, though a Teams Phone number could still be assigned; confirm before any license reclaim."
+                } else {
+                    " This account also carries an activity-status finding -- before any license reclaim, confirm whether a Teams Phone number is assigned and serves a shared or resource line."
+                }
             }
             $rec.Text = "$tpPreamble$tpRouteNote$dormancyNote"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2

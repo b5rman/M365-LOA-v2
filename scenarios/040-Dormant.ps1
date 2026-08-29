@@ -42,6 +42,23 @@
         $_reqText = if ($_rParts.Count -gt 0) { " ($($_rParts -join ' / ') required)" } else { '' }
         $policyWarning = if ($_pParts.Count -gt 0) { " In scope of $($_pParts -join ' + ')$_reqText -- review scope before reclaiming." } else { "" }
 
+        # SIG-69 (signal sweep 2026-08-28): the two ADMIN AUTOMATION_ACCOUNT legs ask the
+        # reader to "verify that Conditional Access covers non-interactive flows" while the
+        # run already measured whether ANY CA policy targets this account at all
+        # (ctx.CaPolicies, batch-built). State what was measured: in scope narrows the ask
+        # to the client-app-types axis (which this run does not collect -- SIGC-02 owns the
+        # full closure); a measured zero IS the answer (no policy covers anything for this
+        # account); a failed CA fetch keeps the ask and names the cause. CaDataLoaded
+        # absent-key reads $true (the 200/255 back-compat idiom).
+        $caLoaded040 = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
+        $caNiClause040 = if (-not $caLoaded040) {
+            "verify that Conditional Access covers non-interactive flows (CA policy data was not collected this run)"
+        } elseif ($caCount -gt 0) {
+            "verify that the $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) in scope $(if ($caCount -eq 1) { 'covers' } else { 'cover' }) non-interactive flows"
+        } else {
+            "note that no Conditional Access policy currently targets this account"
+        }
+
         # Service account UPN pattern detection
         $isServiceAccountByPattern = ($ctx.UPN -match '(svc_|_svc@|sync_|_sync@|admin_|_admin@|noreply@|do-?not-?reply@|scanner@|printer@|fax@|room_|conf_)' -or
                                       ($ctx.AdminRoles -match 'Directory Synchronization Accounts'))
@@ -270,7 +287,7 @@
                 $rec.Priority  = 38
                 if ($ctx.IsAdmin) {
                     $adminDisplay = if ($ctx.AdminRolesDisplay) { " ($($ctx.AdminRolesDisplay))" } else { "" }
-                    $rec.Text = "No interactive sign-in for $daysSinceSignIn days on admin account$adminDisplay, yet M365 workload activity continues.$staleNiCite$wlSummary$($ctx.NiEvidence)$autoReading040 Review the account's purpose, verify that Conditional Access covers non-interactive flows, and consider whether converting to a dedicated Workload Identity is appropriate.$($hold.Suffix)"
+                    $rec.Text = "No interactive sign-in for $daysSinceSignIn days on admin account$adminDisplay, yet M365 workload activity continues.$staleNiCite$wlSummary$($ctx.NiEvidence)$autoReading040 Review the account's purpose, $caNiClause040, and consider whether converting to a dedicated Workload Identity is appropriate.$($hold.Suffix)"
                     $rec.Savings    = 0
                     $rec.Confidence = 'Review'
                     $rec.Tier       = 2
@@ -506,7 +523,7 @@
             $rec2.Category  = 'Automation Account'
             $rec2.Priority  = 38
             if ($ctx.IsAdmin) {
-                $rec2.Text = "No interactive sign-in for $daysSinceSignIn days on admin account$adminDisplay$niCiteClause040.$wlSummary $(if ($ctx.NiSignatureVerdict -eq 'Automation') { $ctx.NiEvidence.TrimStart() } else { 'This may indicate a service or automation account.' }) Review the account's purpose, verify that Conditional Access covers non-interactive flows, and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote"
+                $rec2.Text = "No interactive sign-in for $daysSinceSignIn days on admin account$adminDisplay$niCiteClause040.$wlSummary $(if ($ctx.NiSignatureVerdict -eq 'Automation') { $ctx.NiEvidence.TrimStart() } else { 'This may indicate a service or automation account.' }) Review the account's purpose, $caNiClause040, and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote"
                 $rec2.Savings = 0
                 $rec2.Confidence = 'Review'
                 $rec2.Tier       = 2

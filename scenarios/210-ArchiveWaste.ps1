@@ -244,7 +244,17 @@
                     $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and no archive has been provisioned. This mailbox is on litigation/in-place hold -- on a Plan 1-tier mailbox the Archiving add-on is the entitlement required to maintain the hold, so removing it does not lift the hold and may leave the license change in an inconsistent or failed state. Retain the add-on while the hold is active; the hold itself must be explicitly reviewed and lifted first if removal is intended."
                     $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
                 } else {
-                    $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and no archive has been provisioned. Removing the add-on until the mailbox approaches $quotaGB GB is an option -- but confirm the mailbox is not on litigation or in-place hold first, since on a Plan 1-tier mailbox the add-on is what authorizes a hold. Annual savings: $([char]0x20AC)$($eoaCost.ToString('N2'))"
+                    # SIG-85 (signal sweep 2026-08-28): this state is reached only when
+                    # Test-ExoDataVerified answered $true for THIS mailbox (per-user depth:
+                    # a measured size implies a swept cloud mailbox) AND IsLitigationHold is
+                    # $false -- and the lookup behind that field covers BOTH halves of the
+                    # old ask (SkuInventory.psm1:834: LitigationHoldEnabled OR non-empty
+                    # InPlaceHolds). Asking the reader to "confirm the mailbox is not on
+                    # litigation or in-place hold first" asked them to establish a fact the
+                    # audit already measured negative; state the determination instead.
+                    # States 1 and 2 (unverified / confirmed hold) are untouched -- state 1
+                    # is where that ask belongs, and still carries it.
+                    $rec.Text = "Exchange Online Archiving add-on assigned but mailbox is only $($ctx.MailboxSizeMB) MB and no archive has been provisioned. Removing the add-on until the mailbox approaches $quotaGB GB is an option -- this run's Exchange Online data shows no litigation or in-place hold on this mailbox (on a Plan 1-tier mailbox the add-on is what authorizes a hold). Annual savings: $([char]0x20AC)$($eoaCost.ToString('N2'))"
                     $rec.Savings = $eoaCost; $rec.Confidence = 'High'
                 }
                 $rec.Tier = 2
