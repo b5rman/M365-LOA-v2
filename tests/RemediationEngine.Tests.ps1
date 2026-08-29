@@ -1708,7 +1708,14 @@ $plan = Build-RemediationPlan -UserRows $rows -SkuRows @() -ActionData $ad
 Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
     BeforeAll {
         $script:sweepRaw = Get-Content $script:actionsPath -Raw | ConvertFrom-Json
-        $script:sweepMasterRaw = (git -C "$PSScriptRoot\.." show 'master:remediation/RemediationActions.json') -join "`n" | ConvertFrom-Json
+        # Review finding (local review, HIGH): 'master:' is a MUTABLE ref -- the instant this
+        # branch merges, master CONTAINS these very edits, and the "grew by exactly 1" /
+        # Steps-must-have-grown / byte-identity gates below self-invalidate against their own
+        # change (reviewer-simulated: the count reads +0, the Not-Be collapses to equal). Pin
+        # to the IMMUTABLE base commit 3d8c8a6 instead -- the same hardcode-with-source-comment
+        # pattern the sibling money-drift pins in Scenarios.Tests.ps1 already use for the exact
+        # same reason (a fixed value with the commit named, not a ref that moves under it).
+        $script:sweepMasterRaw = (git -C "$PSScriptRoot\.." show '3d8c8a6:remediation/RemediationActions.json') -join "`n" | ConvertFrom-Json
         $script:sweepPrereqFragment = 'Purchasing vehicle is CSP/MCA'
         $script:sweepStepsFragment = 'compliant scoping alternatives'
     }
@@ -1765,8 +1772,10 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
 
     It 'the edited JSON keeps single-line array formatting (no whole-file reformat)' {
         # Surgical line-edit contract: master and live must have the SAME line count.
+        # Pinned to the immutable base commit 3d8c8a6, not the mutable 'master' ref -- same
+        # self-invalidation-on-merge reason as $script:sweepMasterRaw's BeforeAll comment above.
         $liveLines = (Get-Content $script:actionsPath).Count
-        $masterLines = @(git -C "$PSScriptRoot\.." show 'master:remediation/RemediationActions.json').Count
+        $masterLines = @(git -C "$PSScriptRoot\.." show '3d8c8a6:remediation/RemediationActions.json').Count
         $liveLines | Should -Be $masterLines -Because 'the sweep only widens 5 existing lines, it never reflows the file'
     }
 }
