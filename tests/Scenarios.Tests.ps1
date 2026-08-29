@@ -249,13 +249,14 @@ BeforeAll {
 }
 
 Describe 'Scenario contract compliance' {
-    It 'All 66 scenario files load successfully' {
+    It 'All 67 scenario files load successfully' {
         # 116-CloudLicensingHealth retired (RC2): its per-user TRIAL_LICENSE claim was
         # structurally unverifiable (Graph does not attribute individual seat assignments
         # to specific subscriptions, so a mixed trial+paid SKU cannot say WHICH user is on
         # the trial seat). The correct, verifiable trial signal already exists at the
         # subscription level (SkuInventory CSV 'Is Trial' column, heatmap SUB_ALERTS tile).
-        $script:allScenarios.Count | Should -Be 66
+        # 274-UnattendedRpaReview added 2026-08-29 (EX-10): 66 -> 67.
+        $script:allScenarios.Count | Should -Be 67
     }
 
     It 'All scenarios have required keys' {
@@ -61028,5 +61029,151 @@ Describe 'Lane D fix round -- 160 entitlement-aware reclaim, single-claimant and
             $r.Text | Should -Not -CMatch '[.!?]\s+[a-z]'
             $r.Text | Should -Not -Match 'Options:'
         }
+    }
+}
+
+# =====================================================================================
+# EX-10 -- 274-UnattendedRpaReview: unattended/RPA license on a human-style account
+# (expert ruling F7/A4, BUGS/expert-answers-2026-08-29.md; 2026-08-29).
+#
+# Three states: co-hold with a human base (UNATTENDED_COHOLD hygiene), interactive use
+# on an unattended-only stack (UNATTENDED_HUMAN_USE compliance, ComplianceCost 0 BY
+# DESIGN -- pricing the proper USL would be an invented figure), and the disabled
+# holder, which ships NO code here because 010 already books that reclaim (chain test).
+# Both tags are money-free and stamp no FlaggedSkus.
+# =====================================================================================
+Describe 'EX-10 -- 274-UnattendedRpaReview: unattended/RPA license on a human-style account (2026-08-29)' {
+    BeforeAll {
+        $script:exuTenant = New-TestTenantContext
+        $script:r274 = $script:allScenarios | Where-Object { $_.Priority -eq 274 }
+    }
+
+    It 'Loads with the informational-band contract (Priority 274, top-level Tag UNATTENDED_COHOLD)' {
+        @($script:r274).Count | Should -Be 1 -Because 'non-vacuity for every test below'
+        $script:r274.Tag | Should -Be 'UNATTENDED_COHOLD'
+        $script:r274.Category | Should -Be 'Unattended License Review'
+        $script:r274.Tier | Should -Be 2
+        $script:r274.Confidence | Should -Be 'Review'
+    }
+
+    It 'State 1: SPE_E3_RPA1 beside SPE_E3 fires UNATTENDED_COHOLD at Tier 2/Review/Savings 0, naming the friendly unattended name' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3_RPA1', 'SPE_E3')
+        $results = Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant
+        $r = @($results | Where-Object { $_.Tag -eq 'UNATTENDED_COHOLD' })
+        $r.Count | Should -Be 1
+        $r[0].Tier | Should -Be 2
+        $r[0].Confidence | Should -Be 'Review'
+        $r[0].Savings | Should -Be 0
+        $r[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'SPE_E3_RPA1')))
+        $r[0].Text | Should -Match 'alongside a standard user license'
+        $r[0].Text | Should -Match 'moving the unattended license to a dedicated bot identity'
+        # M2 discriminator: a covered human must route to the hygiene tag, never the
+        # compliance one (New-BaseUserContext carries a LastSignIn, so an INVERTED state
+        # split would emit UNATTENDED_HUMAN_USE on exactly this fixture).
+        @($results | Where-Object { $_.Tag -eq 'UNATTENDED_HUMAN_USE' }).Count | Should -Be 0
+    }
+
+    It 'State 1 via catalogue spelling: an *_Unattended_License variant beside Business Standard fires the same tag (the (?i)unattended membership leg)' {
+        # The EEA spelling does not contain the literal SPE_E3_RPA1, so this test dies if
+        # the (?i)unattended regex leg is removed (mutation M4) -- non-vacuous by design.
+        # It ALSO aliases to SPE_E3 via PlanCapabilityAliases, so the scenario's
+        # exclude-unattended-before-the-premium-test ordering is what keeps the unattended
+        # license itself from reading as the human base.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('Microsoft_365_E3_EEA_(no_Teams)_Unattended_License', 'O365_BUSINESS_PREMIUM')
+        $results = Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant
+        $r = @($results | Where-Object { $_.Tag -eq 'UNATTENDED_COHOLD' })
+        $r.Count | Should -Be 1
+        $r[0].Savings | Should -Be 0
+        $r[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_365_E3_EEA_(no_Teams)_Unattended_License')))
+        $r[0].Text | Should -Match 'alongside a standard user license'
+    }
+
+    It 'State 2: unattended-only holder with an interactive sign-in fires UNATTENDED_HUMAN_USE at Tier 3/High, Savings 0 AND ComplianceCost 0' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3_RPA1')
+        $results = Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant
+        $r = @($results | Where-Object { $_.Tag -eq 'UNATTENDED_HUMAN_USE' })
+        $r.Count | Should -Be 1
+        $r[0].Tier | Should -Be 3
+        $r[0].Confidence | Should -Be 'High'
+        $r[0].Savings | Should -Be 0
+        $r[0].ComplianceCost | Should -Be 0 -Because 'pricing the proper USL would be an invented figure (the 110/B1 school) -- the text names what is needed instead'
+        $r[0].Category | Should -Be 'Unattended License Compliance'
+        $r[0].Text | Should -Match "cannot cover a person's interactive use"
+        $r[0].Text | Should -Match ([regex]::Escape("last: $($ctx.LastSignIn)")) -Because 'the evidence clause cites the recorded interactive sign-in'
+        @($results | Where-Object { $_.Tag -eq 'UNATTENDED_COHOLD' }).Count | Should -Be 0
+    }
+
+    It 'Silent-bot state: unattended-only, no sign-in, no activity fires the UNATTENDED_COHOLD hygiene variant, never the state-2 claim' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3_RPA1')
+        $ctx.LastSignIn = ''
+        $ctx.HasAnyActivity = $false
+        $results = Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant
+        $r = @($results | Where-Object { $_.Tag -eq 'UNATTENDED_COHOLD' })
+        $r.Count | Should -Be 1
+        $r[0].Savings | Should -Be 0
+        $r[0].Confidence | Should -Be 'Review'
+        $r[0].Text | Should -Match 'no interactive sign-in or workload activity is on record'
+        $r[0].Text | Should -Match 'consistent with a bot correctly doing unattended work'
+        $r[0].Text | Should -Not -Match "cannot cover a person's interactive use"
+        @($results | Where-Object { $_.Tag -eq 'UNATTENDED_HUMAN_USE' }).Count | Should -Be 0
+    }
+
+    It 'State 3: a DISABLED unattended holder gets 010''s INACTIVE_HOLD card and 274 stays silent (chained Invoke-Scenarios call)' {
+        # Same chaining pattern as 273's INACTIVE_HOLD test: Invoke-Scenarios builds
+        # priorResults internally in priority order, and Test-DisabledForRemoval covers
+        # all four of 010's removal tags. 010 books the reclaim (the SKU is priced);
+        # 274 ships NO state-3 code -- this chain is the proof (mutation M1 target).
+        $scenario010 = $script:allScenarios | Where-Object { $_.Priority -eq 10 }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3_RPA1', 'SPE_E3')
+        $ctx.IsAccountEnabled = $false
+        $ctx.IsLitigationHold = $true
+        $results = Invoke-Scenarios -Scenarios @($scenario010, $script:r274) -Context $ctx -TenantContext $script:exuTenant
+        ($results | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' }).Count | Should -Be 1 -Because 'INACTIVE_HOLD must actually fire for this test to prove anything'
+        @($results | Where-Object { $_.Tag -in @('UNATTENDED_COHOLD', 'UNATTENDED_HUMAN_USE') }).Count | Should -Be 0 -Because '274 must defer to 010 -- state 3 belongs to the disabled-account reclaim'
+    }
+
+    It 'Guest, room/equipment, phone-resource, and shared-mailbox accounts holding an unattended SKU return null' {
+        foreach ($flag in @('IsGuest', 'IsRoomOrEquipment', 'IsPhoneResource', 'IsSharedMailbox')) {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3_RPA1', 'SPE_E3')
+            $ctx.$flag = $true
+            $results = Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant
+            @($results).Count | Should -Be 0 -Because "$flag must suppress the finding"
+        }
+    }
+
+    It 'No unattended SKU held returns null (control)' {
+        $ctx = New-BaseUserContext   # SkuList defaults to @('SPE_E3') -- no unattended member
+        $results = Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant
+        @($results).Count | Should -Be 0
+    }
+
+    It 'Neither tag stamps Metadata.FlaggedSkus -- a moneyless claim must never suppress another scenario''s finding (160:209-216 rule)' {
+        # Mutation M3 target: stamping FlaggedSkus in either state fails here.
+        $ctx1 = New-BaseUserContext
+        $ctx1.SkuList = @('SPE_E3_RPA1', 'SPE_E3')
+        $r1 = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx1 -TenantContext $script:exuTenant)
+        $r1.Count | Should -Be 1
+        $r1[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+
+        $ctx2 = New-BaseUserContext
+        $ctx2.SkuList = @('SPE_E3_RPA1')
+        $r2 = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx2 -TenantContext $script:exuTenant)
+        $r2.Count | Should -Be 1
+        $r2[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+    }
+
+    It 'RemediationActions.json carries the UNATTENDED_HUMAN_USE compliance-lane entry; UNATTENDED_COHOLD deliberately has none (273 precedent)' {
+        $raw = Get-Content "$PSScriptRoot\..\remediation\RemediationActions.json" -Raw | ConvertFrom-Json
+        $entry = $raw.Actions.PSObject.Properties['UNATTENDED_HUMAN_USE']
+        $entry | Should -Not -BeNullOrEmpty
+        $entry.Value.Lane | Should -Be 'Compliance'
+        [int]$entry.Value.Phase | Should -Be 3
+        $raw.Actions.PSObject.Properties['UNATTENDED_COHOLD'] | Should -BeNullOrEmpty -Because 'a savings-0 hygiene review needs no remediation package (DUPLICATE_PERSON precedent)'
     }
 }

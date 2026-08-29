@@ -1042,7 +1042,8 @@ Describe 'BF-135 / BF-144 -- aliased suite spellings expand into a real Effectiv
 # that a real holder's EffectiveSkuSet actually changes, because that expansion
 # (UserContext.psm1:588-596) is the single mechanism every token consumer reads through. A
 # catalogue edit that no context read would be a no-op dressed as a fix.
-# (SPE_E3_RPA1's own row is PARKED as FU-24 -- see the FU-06 Describe in Helpers.Tests.ps1.)
+# (SPE_E3_RPA1's row stays absent PERMANENTLY -- FU-24 settled 2026-08-29, EX-09; see the
+# FU-06 Describe in Helpers.Tests.ps1.)
 # ---------------------------------------------------------------------------------------------
 Describe 'FU-06 -- the completed rows reach a real EffectiveSkuSet' {
     BeforeAll {
@@ -1111,8 +1112,11 @@ Describe 'FU-06 -- the completed rows reach a real EffectiveSkuSet' {
         # The verifier pulled the built row from this PR: it makes the unattended RPA
         # licence a co-held SURVIVOR that releases other seats' compliance nettings
         # (Test-ComplianceTokenSurvives / Get-CpcPrereqSurvivors / Test-SkuGrantsMailbox
-        # all read suiteIncludes generically) -- an owner product decision, parked as
-        # FU-24. This pin makes the parked state deliberate at the CONSUMER level too.
+        # all read suiteIncludes generically). FU-24 CLOSED -- contractually settled
+        # 2026-08-29 (expert ruling F7/A4, EX-09): unattended plans can never license a
+        # human's sign-in, so the row and alias stay absent PERMANENTLY and must never
+        # become survivor/netting credits. This pin makes the settled state deliberate
+        # at the CONSUMER level too.
         $ctx = New-FuCtx 'SPE_E3_RPA1'
         # cubic PR #192 P3: the bare-partnumber COUNT is the pin -- ANY row, whatever
         # tokens it carries, expands the set past 1 and fails here (the AAD_PREMIUM line
