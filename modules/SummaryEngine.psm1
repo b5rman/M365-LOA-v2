@@ -548,18 +548,45 @@ function Build-ExecutiveSummary {
     # precisely so this function can consume it as the single source of truth for "is
     # this SKU Business-family" while still building its own per-SKU friendly-name
     # breakdown text (which the helper's aggregate count alone doesn't provide).
-    $businessFamilySkus = (Get-TenantFamilyInfo -SubscribedSkus $SubscribedSkus).MatchedBusinessSkus
-    $bizFamilyConsumed = 0; $bizFamilyDetails = [System.Collections.Generic.List[string]]::new()
+    # EX-06 (rulings F6/F10, 2026-08-29): MatchedBusinessSkus is TRIO-ONLY (Business
+    # Basic/Standard/Premium) since the Get-TenantFamilyInfo split -- Apps for Business
+    # has its own separate, commerce-blocked 300 cap and no longer inflates this count.
+    $tfWarnInfo = Get-TenantFamilyInfo -SubscribedSkus $SubscribedSkus
+    $businessFamilySkus = $tfWarnInfo.MatchedBusinessSkus
+    # Trial contribution (F10): assigned trial seats are already inside ConsumedUnits, so
+    # the arithmetic needs nothing -- but the warning names them, because commerce happily
+    # provisions trials past the aggregate and they lapse at trial expiry. Trial flags come
+    # from the subscription lifecycle map (Add-SubscriptionToLifecycleMap's IsTrial),
+    # property-guarded for trimmed fixtures that carry no LkpSubscription.
+    $lkpSubForWarn = if ($SkuInventoryData.ContainsKey('LkpSubscription') -and $SkuInventoryData.LkpSubscription -is [hashtable]) { $SkuInventoryData.LkpSubscription } else { @{} }
+    $bizFamilyConsumed = 0; $bizTrialConsumed = 0
+    $bizFamilyDetails = [System.Collections.Generic.List[string]]::new()
     foreach ($sku in $SubscribedSkus) {
         if ($sku.SkuPartNumber -in $businessFamilySkus -and $sku.ConsumedUnits -gt 0) {
             $bizFamilyConsumed += $sku.ConsumedUnits
             $bizFamilyDetails.Add("$(Resolve-SkuFriendlyName $sku.SkuPartNumber): $($sku.ConsumedUnits)")
+            $subEntry = if ($lkpSubForWarn.ContainsKey([string]$sku.SkuPartNumber)) { $lkpSubForWarn[[string]$sku.SkuPartNumber] } else { $null }
+            if ($subEntry -is [hashtable] -and $subEntry.ContainsKey('IsTrial') -and $subEntry.IsTrial -eq $true) {
+                $bizTrialConsumed += $sku.ConsumedUnits
+            }
         }
     }
     if ($bizFamilyConsumed -ge 255) {
         $familyPct = [math]::Round(($bizFamilyConsumed / 300) * 100)
         $bizDetailStr = $bizFamilyDetails -join '; '
-        & $addRow "Tenant" "BUSINESS 300-SEAT WARNING: $bizFamilyConsumed/300 used (${familyPct}%) -- $bizDetailStr. Plan migration to Enterprise before hitting the cap." $bizFamilyConsumed "" ""
+        # F6: the aggregate cap has a purchase-time enforcement gap (checkout evaluates
+        # per-offer), so this is COMPLIANCE EXPOSURE wording -- never a claim that further
+        # purchases will fail. The purchase may well succeed; that is exactly the trap.
+        $bizWarnText = "BUSINESS 300-SEAT WARNING: $bizFamilyConsumed/300 provisioned (${familyPct}%) -- $bizDetailStr. The 300-seat limit is contractual across Business Basic/Standard/Premium combined and Microsoft reserves the right to enforce it -- exceeding it is licensing exposure even where purchases still go through."
+        if ($bizTrialConsumed -gt 0) {
+            $bizWarnText += " Of these, $(Get-LoaCountPhrase -Count $bizTrialConsumed -Singular 'seat is' -Plural 'seats are') trial-covered and will lapse at trial expiry unless converted."
+        }
+        if ($tfWarnInfo.AppsForBusinessConsumed -gt 0) {
+            # Optional Apps-for-Business context clause (spec 2.2): a neutral note only --
+            # its per-SKU 300 cap is commerce-blocked, so no separate warning row exists.
+            $bizWarnText += " $(Get-LoaCountPhrase -Count $tfWarnInfo.AppsForBusinessConsumed -Singular 'Microsoft 365 Apps for Business seat sits' -Plural 'Microsoft 365 Apps for Business seats sit') outside this cap under a separate 300-seat limit."
+        }
+        & $addRow "Tenant" $bizWarnText $bizFamilyConsumed "" ""
     }
 
     # -- MDO tenant-level compliance notices (EX-15 / EX-01) --

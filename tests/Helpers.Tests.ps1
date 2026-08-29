@@ -3513,6 +3513,82 @@ Describe 'Get-TenantFamilyInfo (external-review money batch 2026-07-12, finding 
     }
 }
 
+Describe 'Get-TenantFamilyInfo EX-06 Apps-for-Business split (expert answer A3, rulings F6/F10)' {
+    # EX-06 (BUGS/expert-answers-2026-08-29.md): Microsoft's aggregate 300-seat cap names
+    # ONLY the Business Basic/Standard/Premium trio; Apps for Business has its OWN separate
+    # 300 cap. $bizPattern's bare ^O365_BUSINESS/^SMB_BUSINESS prefixes matched the exact
+    # Apps-for-Business partnumbers into the trio count, inflating the exec 300-cap warning
+    # and closing 278-BundleOpportunity's <250 gate early. The split moves them into
+    # AppsForBusinessConsumed / MatchedAppsForBusinessSkus while keeping TenantFamily and
+    # CombinedArbitrageSeats byte-identical.
+    BeforeAll {
+        $repoRoot = "$PSScriptRoot\.."
+        $script:ex06SkuData = Initialize-SkuData -ScriptRoot $repoRoot -WarningAction SilentlyContinue
+        function script:New-Ex06Sub {
+            param([string]$Part, [int]$Consumed)
+            [PSCustomObject]@{ SkuPartNumber = $Part; ConsumedUnits = $Consumed }
+        }
+    }
+
+    It 'Drift matrix: TenantFamily and CombinedArbitrageSeats byte-identical to master 3d8c8a6 on every fixture (spec-lane-E-bizcap 4.1; kills mutant M3)' {
+        # Expected values measured FIRST-HAND against modules/Helpers.psm1 at master
+        # 3d8c8a6 (drift harness run 2026-08-29), hardcoded per the spec-naming rule --
+        # NOT re-derived from the new code, so a formula regression cannot self-certify.
+        $matrix = @(
+            @{ Name = 'pure-Enterprise';      Subs = @((New-Ex06Sub 'SPE_E3' 100)); Family = 'Enterprise'; Combined = 100 }
+            @{ Name = 'pure-trio-Business';   Subs = @((New-Ex06Sub 'O365_BUSINESS_PREMIUM' 40), (New-Ex06Sub 'SMB_BUSINESS_ESSENTIALS' 10)); Family = 'Business'; Combined = 50 }
+            @{ Name = 'Mixed';                Subs = @((New-Ex06Sub 'SPE_E3' 100), (New-Ex06Sub 'SPB' 20)); Family = 'Mixed'; Combined = 120 }
+            @{ Name = 'AppsForBusiness-only'; Subs = @((New-Ex06Sub 'O365_BUSINESS' 30)); Family = 'Business'; Combined = 30 }
+            @{ Name = 'trio+Apps';            Subs = @((New-Ex06Sub 'M365_BUSINESS_STANDARD' 200), (New-Ex06Sub 'O365_BUSINESS' 60), (New-Ex06Sub 'SMB_BUSINESS' 15)); Family = 'Business'; Combined = 275 }
+            @{ Name = 'EEA-noTeams-Business'; Subs = @((New-Ex06Sub 'M365_BUSINESS_STANDARD' 100), (New-Ex06Sub 'Microsoft_365_Business_Standard_EEA_(no_Teams)' 60)); Family = 'Business'; Combined = 160 }
+        )
+        foreach ($f in $matrix) {
+            $info = Get-TenantFamilyInfo -SubscribedSkus $f.Subs -SkuData $script:ex06SkuData
+            $info.TenantFamily | Should -Be $f.Family -Because "fixture $($f.Name): classification must not move"
+            $info.CombinedArbitrageSeats | Should -Be $f.Combined -Because "fixture $($f.Name): every arbitrage-gate consumer reads this and it must not move"
+        }
+    }
+
+    It 'Splits trio-only BizFamilyConsumed from AppsForBusinessConsumed on a trio+Apps tenant (spec 4.2; kills mutant M1)' {
+        $subs = @((New-Ex06Sub 'M365_BUSINESS_STANDARD' 200), (New-Ex06Sub 'O365_BUSINESS' 60), (New-Ex06Sub 'SMB_BUSINESS' 15))
+        $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:ex06SkuData
+        $info.BizFamilyConsumed | Should -Be 200 -Because 'the trio count must hold only Basic/Standard/Premium seats'
+        $info.AppsForBusinessConsumed | Should -Be 75
+        $info.MatchedBusinessSkus | Should -Contain 'M365_BUSINESS_STANDARD'
+        $info.MatchedBusinessSkus | Should -Not -Contain 'O365_BUSINESS'
+        $info.MatchedBusinessSkus | Should -Not -Contain 'SMB_BUSINESS'
+        $info.MatchedAppsForBusinessSkus | Should -Contain 'O365_BUSINESS'
+        $info.MatchedAppsForBusinessSkus | Should -Contain 'SMB_BUSINESS' -Because 'SMB_BUSINESS is caught by the exact set (and via its O365_BUSINESS canonical)'
+    }
+
+    It 'Suffix protection: the suffixed trio spellings still count into the TRIO (spec 4.3, the mutation-magnet; kills mutant M2)' {
+        # The exact-match Apps set must NOT swallow the trio partnumbers the same bare
+        # prefixes also match -- a prefix rewrite here silently deletes real trio seats
+        # from the 300-cap count.
+        $subs = @((New-Ex06Sub 'O365_BUSINESS_ESSENTIALS' 10), (New-Ex06Sub 'O365_BUSINESS_PREMIUM' 20), (New-Ex06Sub 'SMB_BUSINESS_ESSENTIALS' 5))
+        $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:ex06SkuData
+        $info.BizFamilyConsumed | Should -Be 35
+        $info.AppsForBusinessConsumed | Should -Be 0
+        $info.MatchedBusinessSkus | Should -Contain 'O365_BUSINESS_ESSENTIALS'
+        $info.MatchedBusinessSkus | Should -Contain 'O365_BUSINESS_PREMIUM'
+        $info.MatchedBusinessSkus | Should -Contain 'SMB_BUSINESS_ESSENTIALS'
+        $info.MatchedAppsForBusinessSkus | Should -BeNullOrEmpty
+    }
+
+    It '278 release: trio-only BizFamilyConsumed passes the <250 gate where the old trio+Apps sum blocked it (intended release per F10; spec 4.4)' {
+        # 278-BundleOpportunity gates on TenantContext.BusinessFamilyConsumed -lt 250 (the
+        # orchestrator threads BizFamilyConsumed straight into it). Apps-for-Business seats
+        # do not consume trio headroom (F10), so this tenant's consolidation path opens.
+        # The gate reads the VALUE -- asserting the value crosses the threshold is the test.
+        $subs = @((New-Ex06Sub 'M365_BUSINESS_STANDARD' 240), (New-Ex06Sub 'O365_BUSINESS' 60))
+        $info = Get-TenantFamilyInfo -SubscribedSkus $subs -SkuData $script:ex06SkuData
+        $info.BizFamilyConsumed | Should -Be 240
+        $info.BizFamilyConsumed | Should -BeLessThan 250 -Because 'the trio-only count opens the 278 gate on this tenant'
+        ($info.BizFamilyConsumed + $info.AppsForBusinessConsumed) | Should -BeGreaterOrEqual 250 -Because 'the pre-split sum would have closed it -- this pins the release as real'
+        $info.CombinedArbitrageSeats | Should -Be 300 -Because 'master 3d8c8a6 value: the arbitrage gate input still sees every seat'
+    }
+}
+
 Describe 'Get-PremiumSuiteSet / Test-IsPremiumSuite (deep-review bonus 4, decision D1)' {
     # D1: M365SkuData.json's premiumSuites array must stay Enterprise-only -- it feeds
     # Get-TenantFamilyInfo's Enterprise/Business/Mixed classification, and a Business

@@ -170,6 +170,77 @@ Describe 'Build-ExecutiveSummary' {
         $warnRow.Users | Should -Be 260
     }
 
+    Context 'BUSINESS 300-SEAT WARNING -- EX-06 trio-only count + F6/F10 wording (spec-lane-E-bizcap 4.5)' {
+        # EX-06 (BUGS/expert-answers-2026-08-29.md): the aggregate 300 cap names only the
+        # Business Basic/Standard/Premium trio; Apps for Business sits outside it under its
+        # own commerce-blocked cap. F6: the aggregate has a purchase-time enforcement gap,
+        # so the warning is COMPLIANCE EXPOSURE wording -- never a purchases-will-fail claim.
+
+        It 'Fires at trio >= 255 with the F6 compliance-exposure sentence and never a purchases-will-fail claim' {
+            $rows = @((New-MockUserRow -UPN 'a@c.com' -AnnualCost 400 -Category 'No Findings'))
+            $sku = New-MockSubscribedSku -SkuPartNumber 'M365_BUSINESS_STANDARD' -Enabled 300 -Consumed 260
+            $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus @($sku)
+            $warnRow = $result | Where-Object { $_.Category -match 'BUSINESS 300-SEAT WARNING' }
+            $warnRow | Should -Not -BeNullOrEmpty
+            $warnRow.Users | Should -Be 260
+            $warnRow.Category | Should -Match 'contractual across Business Basic/Standard/Premium combined'
+            $warnRow.Category | Should -Match 'reserves the right to enforce'
+            $warnRow.Category | Should -Match 'licensing exposure even where purchases still go through'
+            # F6 negative pin: the whole exec summary, not just this row.
+            foreach ($r in $result) { $r.Category | Should -Not -Match 'purchases will fail' }
+        }
+
+        It 'Does NOT fire at trio = 250 even when Apps for Business pushes the old combined sum past 255 (the EX-06 test; kills mutant M1)' {
+            # Pre-split behavior: 250 trio + 60 Apps = 310 -> warning fired. Apps seats do
+            # not consume trio headroom (F10), so the trio-only 250 stays under the 255 bar.
+            $rows = @((New-MockUserRow -UPN 'a@c.com' -AnnualCost 400 -Category 'No Findings'))
+            $trio = New-MockSubscribedSku -SkuPartNumber 'M365_BUSINESS_STANDARD' -Enabled 300 -Consumed 250
+            $apps = New-MockSubscribedSku -SkuPartNumber 'O365_BUSINESS' -Enabled 100 -Consumed 60
+            $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus @($trio, $apps)
+            $warnRow = $result | Where-Object { $_.Category -match 'BUSINESS 300-SEAT WARNING' }
+            $warnRow | Should -BeNullOrEmpty
+        }
+
+        It 'Renders the trial clause only when trial seats exist, with the correct count (F10; kills mutant M4)' {
+            $rows = @((New-MockUserRow -UPN 'a@c.com' -AnnualCost 400 -Category 'No Findings'))
+            $trialSku = New-MockSubscribedSku -SkuPartNumber 'M365_BUSINESS_STANDARD' -Enabled 100 -Consumed 60
+            $paidSku  = New-MockSubscribedSku -SkuPartNumber 'O365_BUSINESS_PREMIUM' -Enabled 300 -Consumed 200
+            # Lifecycle-map entry shape = Add-SubscriptionToLifecycleMap's (SkuInventory.psm1).
+            $inv = @{ LkpSubscription = @{ 'M365_BUSINESS_STANDARD' = @{ Status = 'Enabled'; IsTrial = $true; TotalLicenses = 100 } } }
+            $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData $inv -SubscribedSkus @($trialSku, $paidSku)
+            $warnRow = $result | Where-Object { $_.Category -match 'BUSINESS 300-SEAT WARNING' }
+            $warnRow | Should -Not -BeNullOrEmpty
+            $warnRow.Category | Should -Match 'Of these, 60 seats are trial-covered and will lapse at trial expiry unless converted'
+
+            # Absence control: same seats, no trial flag anywhere -> no trial clause.
+            $resultNoTrial = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus @($trialSku, $paidSku)
+            $warnRowNoTrial = $resultNoTrial | Where-Object { $_.Category -match 'BUSINESS 300-SEAT WARNING' }
+            $warnRowNoTrial | Should -Not -BeNullOrEmpty
+            $warnRowNoTrial.Category | Should -Not -Match 'trial-covered'
+        }
+
+        It 'Uses singular verb agreement for a single trial seat (Get-LoaCountPhrase)' {
+            $rows = @((New-MockUserRow -UPN 'a@c.com' -AnnualCost 400 -Category 'No Findings'))
+            $trialSku = New-MockSubscribedSku -SkuPartNumber 'M365_BUSINESS_STANDARD' -Enabled 10 -Consumed 1
+            $paidSku  = New-MockSubscribedSku -SkuPartNumber 'O365_BUSINESS_PREMIUM' -Enabled 300 -Consumed 260
+            $inv = @{ LkpSubscription = @{ 'M365_BUSINESS_STANDARD' = @{ Status = 'Enabled'; IsTrial = $true; TotalLicenses = 10 } } }
+            $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData $inv -SubscribedSkus @($trialSku, $paidSku)
+            $warnRow = $result | Where-Object { $_.Category -match 'BUSINESS 300-SEAT WARNING' }
+            $warnRow.Category | Should -Match 'Of these, 1 seat is trial-covered'
+        }
+
+        It 'Names Apps-for-Business seats as outside the trio cap in one neutral clause, never a separate warning row' {
+            $rows = @((New-MockUserRow -UPN 'a@c.com' -AnnualCost 400 -Category 'No Findings'))
+            $trio = New-MockSubscribedSku -SkuPartNumber 'M365_BUSINESS_STANDARD' -Enabled 300 -Consumed 260
+            $apps = New-MockSubscribedSku -SkuPartNumber 'O365_BUSINESS' -Enabled 100 -Consumed 40
+            $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus @($trio, $apps)
+            $warnRows = @($result | Where-Object { $_.Category -match 'BUSINESS 300-SEAT WARNING' })
+            $warnRows.Count | Should -Be 1 -Because 'the Apps-for-Business per-SKU cap is commerce-blocked -- an unfireable separate check is banned dead code (F10)'
+            $warnRows[0].Users | Should -Be 260 -Because 'Apps seats must not inflate the trio Users figure'
+            $warnRows[0].Category | Should -Match '40 Microsoft 365 Apps for Business seats sit outside this cap under a separate 300-seat limit'
+        }
+    }
+
     It 'Arbitrage rows count distinct tags, not the shared License Arbitrage category (audit #9)' {
         # 190-Arbitrage emits E1_TO_BASIC / E3_TO_E1 / APPS_ARBITRAGE but all inherit
         # Category='License Arbitrage'. The E1->Basic and Apps->Business rows must count

@@ -1455,7 +1455,19 @@ function Get-TenantFamilyInfo {
     .OUTPUTS
         Hashtable: TenantFamily ('Enterprise'|'Business'|'Mixed'), BizFamilyConsumed,
         StdpackConsumed, SpeE3Consumed, AppsEntConsumed, EntFamilyConsumed,
-        CombinedArbitrageSeats, MatchedBusinessSkus.
+        CombinedArbitrageSeats, MatchedBusinessSkus, AppsForBusinessConsumed,
+        MatchedAppsForBusinessSkus.
+
+        EX-06 (2026-08-29, expert answer A3 + rulings F6/F10): BizFamilyConsumed and
+        MatchedBusinessSkus are TRIO-ONLY -- Business Basic/Standard/Premium, the set
+        Microsoft's aggregate 300-seat cap actually names. Apps for Business
+        (O365_BUSINESS/SMB_BUSINESS, which $bizPattern's bare ^O365_BUSINESS/^SMB_BUSINESS
+        prefixes also match) has its OWN separate 300 cap and is split out into
+        AppsForBusinessConsumed / MatchedAppsForBusinessSkus. BizFamilyConsumed shrinking
+        on Apps-holding tenants is an INTENDED release for 278-BundleOpportunity's <250
+        gate (F10: Apps seats do not consume trio headroom). TenantFamily classification
+        and CombinedArbitrageSeats are numerically byte-identical to the pre-split
+        behavior BY DESIGN (see the inline comments at both sites).
     #>
     param(
         [AllowEmptyCollection()][AllowNull()]
@@ -1478,6 +1490,16 @@ function Get-TenantFamilyInfo {
     # '^MICROSOFT_365_ ?BUSINESS' covers the EEA no-Teams variants including the
     # space-bearing 'Microsoft_365_ Business_...' spelling present in M365SkuData.json.
     $bizPattern = '^SPB$|^O365_BUSINESS|^SMB_BUSINESS|^MICROSOFT_BUSINESS|^M365_BUSINESS|^MICROSOFT_365_ ?BUSINESS|^Office_365_w/o_Teams_Bundle_Business'
+    # EX-06 (F10): Apps for Business is NOT a trio member -- Microsoft's aggregate 300-seat
+    # cap names only Business Basic/Standard/Premium; Apps for Business carries its OWN
+    # separate 300 cap. $bizPattern's bare ^O365_BUSINESS/^SMB_BUSINESS prefixes match the
+    # EXACT Apps-for-Business partnumbers as well as the suffixed trio spellings
+    # (O365_BUSINESS_ESSENTIALS/_PREMIUM, SMB_BUSINESS_ESSENTIALS/_PREMIUM), so the split
+    # is an EXACT-match set tested on both the held spelling and its canonical
+    # (SMB_BUSINESS aliases to O365_BUSINESS -- the canonical leg keeps it caught even if
+    # the alias map changes). EXACT by contract: a prefix match here would swallow the
+    # suffixed trio spellings out of the 300-cap count (the mutation-magnet, pinned).
+    $appsForBizSkus = @('O365_BUSINESS','SMB_BUSINESS')
 
     $hasEnterprise = $false
     $hasBusiness = $false
@@ -1501,6 +1523,9 @@ function Get-TenantFamilyInfo {
     # THIS as its single source of truth instead of re-deriving a second copy of
     # $bizPattern -- closing the exact KEEP-IN-SYNC drift risk this PR fixes elsewhere.
     $matchedBizSkus = [System.Collections.Generic.List[string]]::new()
+    # EX-06: Apps-for-Business seats, split out of the trio count (see $appsForBizSkus).
+    [int]$appsForBizConsumed = 0
+    $matchedAppsForBizSkus = [System.Collections.Generic.List[string]]::new()
 
     foreach ($sub in @($SubscribedSkus)) {
         if (-not $sub) { continue }
@@ -1524,9 +1549,18 @@ function Get-TenantFamilyInfo {
             }
         }
         if ($pn -match $bizPattern -or $canonicalPn -match $bizPattern) {
+            # EX-06: family CLASSIFICATION is byte-identical BY DESIGN -- an
+            # Apps-for-Business holding is still real evidence of a Business-family
+            # relationship, so $hasBusiness (and therefore TenantFamily) must not move.
+            # Only the trio-vs-Apps SEAT COUNTS split below.
             $hasBusiness = $true
-            $bizConsumed += $consumed
-            [void]$matchedBizSkus.Add($pn)
+            if (($appsForBizSkus -contains $pn) -or ($appsForBizSkus -contains $canonicalPn)) {
+                $appsForBizConsumed += $consumed
+                [void]$matchedAppsForBizSkus.Add($pn)
+            } else {
+                $bizConsumed += $consumed
+                [void]$matchedBizSkus.Add($pn)
+            }
         }
         if ($pn -eq 'STANDARDPACK' -or $canonicalPn -eq 'STANDARDPACK')             { $stdpackConsumed += $consumed }
         if ($pn -eq 'SPE_E3' -or $canonicalPn -eq 'SPE_E3')                         { $speE3Consumed   += $consumed }
@@ -1544,8 +1578,15 @@ function Get-TenantFamilyInfo {
         SpeE3Consumed          = $speE3Consumed
         AppsEntConsumed        = $appsEntConsumed
         EntFamilyConsumed      = $entFamilyConsumed
-        CombinedArbitrageSeats = ($bizConsumed + $entFamilyConsumed)
+        # EX-06: numerically IDENTICAL to the pre-split ($bizConsumed + $entFamilyConsumed)
+        # formula -- Apps-for-Business seats moved out of $bizConsumed and are added back
+        # here, so every arbitrage-gate consumer (080/195/279 via Get-CombinedArbitrageSeats,
+        # 190's eligibility flags) sees the same number as before. Do NOT drop
+        # $appsForBizConsumed from this sum (drift-matrix pinned).
+        CombinedArbitrageSeats = ($bizConsumed + $appsForBizConsumed + $entFamilyConsumed)
         MatchedBusinessSkus    = $matchedBizSkus.ToArray()
+        AppsForBusinessConsumed    = $appsForBizConsumed
+        MatchedAppsForBusinessSkus = $matchedAppsForBizSkus.ToArray()
     }
 }
 
