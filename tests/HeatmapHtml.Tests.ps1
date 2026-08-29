@@ -523,9 +523,10 @@ Describe 'M365-Heatmap.ps1 -- Copilot adoption trend chart (auto-discovered M365
     }
 
     It 'Defines dedicated containers for all three Copilot Adoption zones, matrix above trend' {
-        # -Licenses carries a Copilot SKU: the tab's markup is emitted only for a tenant that
-        # actually HOLDS Copilot (owner rule 2026-08-28), and holding is read off this column.
-        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
+        # -Licenses carries a canonical Copilot SKU partnumber: the tab's markup is emitted only
+        # for a tenant that actually HOLDS Copilot (owner rule 2026-08-28), and holding is read
+        # off this column with the lockstep exact-token spelling list ($copilotPriceSkus).
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'SPE_E5; Microsoft_365_Copilot')
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'trend-container')
         $html | Should -BeLike '*id="copilot-hero-section"*'
         $html | Should -BeLike '*id="copilot-trend-section"*'
@@ -768,10 +769,11 @@ Describe 'M365-Heatmap.ps1 -- Copilot tab is conditional on HELD Copilot license
 
     It 'STATE 3 (control) -- a Copilot holder with zero usage keeps the tab' {
         # The discriminating control: identical shape to state 1 except the holder's
-        # 'Assigned Licenses' carries a Copilot SKU. No Copilot activity anywhere.
+        # 'Assigned Licenses' carries a canonical Copilot SKU partnumber (the gate is an
+        # exact-token match against the lockstep spelling list). No Copilot activity anywhere.
         $rows = @(
             (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500')
-            (New-HeatmapUserRow -Upn 'cp@c.com' -Name 'Cara' -Category 'Copilot Reclaim' -AllTags 'COPILOT_RECLAIM' -Savings '312' -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
+            (New-HeatmapUserRow -Upn 'cp@c.com' -Name 'Cara' -Category 'Copilot Reclaim' -AllTags 'COPILOT_RECLAIM' -Savings '312' -Licenses 'SPE_E5; Microsoft_365_Copilot')
         )
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cptab-state3')
 
@@ -816,7 +818,7 @@ Describe 'M365-Heatmap.ps1 -- Copilot tab is conditional on HELD Copilot license
         $unmeasured = 'Copilot usage report was unavailable this run -- verify before reclaiming.'
         $rows = @(
             (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500')
-            (New-HeatmapUserRow -Upn 'cp@c.com' -Name 'Cara' -Category 'Copilot Reclaim' -AllTags 'COPILOT_RECLAIM' -Savings '0' -Recommendation $unmeasured -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
+            (New-HeatmapUserRow -Upn 'cp@c.com' -Name 'Cara' -Category 'Copilot Reclaim' -AllTags 'COPILOT_RECLAIM' -Savings '0' -Recommendation $unmeasured -Licenses 'SPE_E5; Microsoft_365_Copilot')
         )
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cptab-state2')
 
@@ -830,10 +832,23 @@ Describe 'M365-Heatmap.ps1 -- Copilot tab is conditional on HELD Copilot license
     It 'SPLICE-SITE PIN -- the nav button and the panel reach the page ONLY through the holder-gated variables' {
         # PR #134 lesson: a static-literal assertion passes even when a feature is computed
         # but never concatenated. Pin the actual splice, and pin that the gate is derived
-        # from the LICENSE-derived holder list rather than from usage/trend data.
+        # from LICENSE data (the lockstep spelling scan) rather than from usage/trend data.
         $src = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
 
-        $src | Should -Match '(?m)^\$copilotHasHolders\s*=\s*@\(\$copilotHolders\)\.Count\s*-gt\s*0\s*$' -Because 'the gate must be license-derived (holder count), the whole point of the rule'
+        # The gate block runs from its $false seed to the first gated consumer. Everything the
+        # gate reads must sit inside it, so extract it once and interrogate the block itself.
+        $gateIdx  = $src.IndexOf('$copilotHasHolders = $false')
+        $gateIdx  | Should -BeGreaterThan -1 -Because 'the lockstep gate must seed $false and scan for canonical spellings'
+        $btnIdx   = $src.IndexOf('$copilotTabBtnHtml = if ($copilotHasHolders)')
+        $btnIdx   | Should -BeGreaterThan $gateIdx
+        $gateBlock = $src.Substring($gateIdx, $btnIdx - $gateIdx)
+
+        $gateBlock | Should -Match '\$copilotPriceSkus'      -Because 'the gate must derive from the LOCKSTEP spelling list -- the same single source of truth that prices the tab (spec N item 1)'
+        $gateBlock | Should -Match "'Assigned Licenses'"     -Because 'the gate reads license ASSIGNMENTS, never friendly names or usage'
+        $gateBlock | Should -Match "-split '; '"             -Because 'exact-token match, same idiom as the price lookup -- a substring gate misattributes prefix spellings'
+        $gateBlock | Should -Not -Match '-match'             -Because 'a re-inlined substring regex is a second spelling source that can drift from the pricing set'
+        $gateBlock | Should -Not -Match 'copilotHolders'     -Because "CP_HOLDERS' pinned substring filter is the tab CONTENT source, not the gate source"
+        $gateBlock | Should -Not -Match 'License Friendly Names' -Because 'the CodeRabbit PR #217 column discriminator: friendly names must not drive the gate'
         $src | Should -Not -Match '\$copilotHasHolders\s*=.*\$copilotUsageMeasured' -Because 'a usage-derived gate would hide the tab on a failed report -- state 2 must stay visible'
         $src | Should -Not -Match '\$copilotHasHolders\s*=.*copilotTrend'            -Because 'a trend-derived gate is what put a zeros-only tab on the reference run'
 
@@ -846,12 +861,64 @@ Describe 'M365-Heatmap.ps1 -- Copilot tab is conditional on HELD Copilot license
         $panelLiterals.Count | Should -Be 1 -Because 'the panel markup must exist exactly once -- inside the holder-gated $copilotPanelHtml assignment'
 
         # And both literals must sit inside the $copilotHasHolders branch, not loose in the here-string.
-        $gateIdx  = $src.IndexOf('$copilotHasHolders = @($copilotHolders).Count -gt 0')
-        $gateIdx  | Should -BeGreaterThan -1
         $navIdx   = $src.IndexOf('id="copilot-tab-btn"')
         $panelIdx = $src.IndexOf('id="panel-7"')
         $navIdx   | Should -BeGreaterThan $gateIdx -Because 'the only nav-button literal lives in the gated assignment that follows the gate'
         $panelIdx | Should -BeGreaterThan $gateIdx -Because 'the only panel literal lives in the gated assignment that follows the gate'
+    }
+
+    It 'LOCKSTEP DRIFT GUARD -- the gate/pricing spelling list equals Helpers'' productivity + business canonical lists' {
+        # The gate and the investment figure both read $copilotPriceSkus, so they cannot
+        # diverge from EACH OTHER by construction (the splice-site pin above proves the gate
+        # reads it). This guard closes the remaining leg: $copilotPriceSkus itself is a
+        # KEEP-IN-SYNC copy of Helpers.psm1's canonical lists (the heatmap is a standalone
+        # CSV post-processor and cannot import Helpers), and a spelling added to one file
+        # but not the other is exactly the silent divergence spec N item 1 exists to stop --
+        # scenario 100 would price/flag the new spelling while the tab gate missed it.
+        $heatSrc = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $helpSrc = Get-Content -LiteralPath "$PSScriptRoot\..\modules\Helpers.psm1" -Raw
+
+        $parseList = {
+            param($src, $varName)
+            $m = [regex]::Match($src, [regex]::Escape($varName) + '\s*=\s*@\(([^)]*)\)')
+            $m.Success | Should -BeTrue -Because "$varName must exist as a literal list"
+            @([regex]::Matches($m.Groups[1].Value, "['`"]([^'`"]+)['`"]") | ForEach-Object { $_.Groups[1].Value })
+        }
+        $heatSet = & $parseList $heatSrc '$copilotPriceSkus'
+        $prodSet = & $parseList $helpSrc '$copilotProductivitySkus'
+        $bizSet  = & $parseList $helpSrc '$copilotBusinessSkus'
+
+        # Non-vacuity: a regex that stops matching must fail loudly, not compare empty sets.
+        $heatSet.Count | Should -BeGreaterThan 1
+        $prodSet.Count | Should -BeGreaterThan 0
+        $bizSet.Count  | Should -BeGreaterThan 0
+
+        $canonical = @($prodSet + $bizSet | Sort-Object -Unique)
+        @($heatSet | Sort-Object -Unique) | Should -Be $canonical -Because 'the heatmap gate/pricing set and Helpers'' canonical Copilot spelling lists must stay in lockstep (PR #171 / spec N item 1)'
+    }
+
+    It 'LOCKSTEP DISCRIMINATOR -- a Copilot-substring holder OUTSIDE the canonical set stays in CP_HOLDERS but does not surface the tab' {
+        # THE mutation target for the gate source: revert the gate to CP_HOLDERS'' pinned
+        # '-match Copilot' substring filter (or any holder-count form) and this fails.
+        # COPILOT_STUDIO is a real String ID that contains the substring but sits on its own
+        # canonical list (CopilotStudioSkus) -- an admin/developer tool the adoption matrix,
+        # hero and investment figure structurally cannot say anything about. ACCEPTED
+        # CONSEQUENCE of the lockstep source (documented at the gate): such a tenant no
+        # longer gets an all-zero adoption tab, while CP_HOLDERS / COPILOT_ROI still count
+        # the holder (PR #134 membership pin + the const emission contract).
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500')
+            (New-HeatmapUserRow -Upn 'st@c.com' -Name 'Stu' -Category 'Copilot Studio' -AllTags 'COPILOT_STUDIO' -Licenses 'SPE_E3; COPILOT_STUDIO')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cptab-lockstep-studio')
+
+        $roi = Get-AssessmentDocCopilotRoi -Html $html
+        [int]$roi.total | Should -Be 1 -Because 'CP_HOLDERS membership is PINNED (PR #134): the substring filter still counts the Studio holder'
+        $html | Should -Match 'const CP_HOLDERS\s*=\s*\[' -Because 'the const emission contract holds in the hidden state'
+        $html | Should -Match 'st@c\.com' -Because 'the Studio holder must still reach CP_HOLDERS -- only the tab is gated'
+
+        $html | Should -Not -Match 'id="copilot-tab-btn"' -Because 'the GATE reads the lockstep canonical set, not the substring filter -- Studio is not on it'
+        $html | Should -Not -Match 'id="panel-7"'
     }
 
     It 'SPLICE-SITE PIN -- the const emission carries the do-not-gate contract for the docx pipeline' {
@@ -865,8 +932,9 @@ Describe 'M365-Heatmap.ps1 -- Copilot tab is conditional on HELD Copilot license
 
 Describe 'M365-Heatmap.ps1 -- Copilot Adoption Hero Zone (Zone 1)' {
     It 'Defines a dedicated hero container and renderer, called from the bootstrap IIFE' {
-        # -Licenses carries a Copilot SKU -- the tab markup is holder-gated (owner rule 2026-08-28).
-        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
+        # -Licenses carries a canonical Copilot partnumber -- the tab markup is holder-gated
+        # (owner rule 2026-08-28) off the lockstep exact-token spelling list.
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'SPE_E5; Microsoft_365_Copilot')
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'hero-container')
         $html | Should -BeLike '*id="copilot-hero-section"*'
         $html | Should -BeLike '*function renderCopilotHero()*'
@@ -971,8 +1039,9 @@ Describe 'M365-Heatmap.ps1 -- Copilot Adoption Hero Zone (Zone 1)' {
 
 Describe 'M365-Heatmap.ps1 -- Copilot App Penetration & Daily Depth matrix (Zone 3)' {
     It 'Keeps all 8 App Penetration bars, with reach bar width matching the /total label (D2/W5 fix)' {
-        # -Licenses carries a Copilot SKU -- the tab markup is holder-gated (owner rule 2026-08-28).
-        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'Microsoft 365 E5; Microsoft 365 Copilot')
+        # -Licenses carries a canonical Copilot partnumber -- the tab markup is holder-gated
+        # (owner rule 2026-08-28) off the lockstep exact-token spelling list.
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Copilot Active' -AllTags 'COPILOT_ACTIVE' -Licenses 'SPE_E5; Microsoft_365_Copilot')
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'matrix-bars')
         $html | Should -BeLike '*id="copilot-matrix-section"*'
         $html | Should -BeLike '*function renderCopilotMatrix()*'

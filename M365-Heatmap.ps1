@@ -1286,13 +1286,25 @@ $copilotRoiData = [PSCustomObject]@{
 #   1. zero Copilot-bearing SKUs held tenant-wide  -> hide the tab entirely;
 #   2. holders exist, Copilot usage report failed  -> show (hiding would mask a data gap);
 #   3. holders exist with zero usage               -> show (that is the reclaim story).
-# $copilotHasHolders is derived from $copilotHolders, which is filtered off the
-# 'Assigned Licenses' CSV column (see its build above) -- OutputWriter writes that column
-# from the tenant's license ASSIGNMENTS, so a failed Copilot usage report empties per-user
-# USAGE and never the assignment column. State 2 therefore cannot masquerade as state 1.
-# ($copilotUsageMeasured is itself derived by scanning HOLDERS' assessment text, so state 2
-# structurally presupposes holders.) States 2 and 3 are indistinguishable at this layer and
-# both resolve to "show", which is exactly the rule's intent: HOLDERS => tab visible.
+# $copilotHasHolders scans the 'Assigned Licenses' CSV column with the LOCKSTEP Copilot
+# spelling list ($copilotPriceSkus above -- the same exact-token set that mirrors Helpers'
+# CopilotProductivitySkus + CopilotBusinessSkus and prices the tab's own investment figure),
+# NOT $copilotHolders' pinned '-match Copilot' substring filter. One source of truth for
+# "does this tenant hold Copilot": a future canonical spelling that the pricing/ROI side
+# recognizes would otherwise show Copilot money with the tab hidden, and the mirror -- a
+# substring-only hit (COPILOT_STUDIO, Security Copilot, Copilot-for-Sales, COPILOT_*_VIRAL)
+# -- would surface an adoption tab whose matrix/hero measure productivity Copilot only.
+# ACCEPTED CONSEQUENCE of the lockstep source: a tenant whose only Copilot-substring holders
+# are Studio/Security/viral SKUs no longer gets the (all-zero) adoption tab, while CP_HOLDERS
+# and COPILOT_ROI still count them (PR #134 membership pin + the const emission contract).
+# OutputWriter writes 'Assigned Licenses' from the tenant's license ASSIGNMENTS, so a failed
+# Copilot usage report empties per-user USAGE and never the assignment column. State 2
+# therefore cannot masquerade as state 1. ($copilotUsageMeasured is itself derived by
+# scanning HOLDERS' assessment text, so state 2 structurally presupposes holders.) States 2
+# and 3 are indistinguishable at this layer and both resolve to "show", which is exactly the
+# rule's intent: HOLDERS => tab visible. Exact-token match against the "; "-split column,
+# same idiom as the price lookup above -- never a substring -match (the gate must not
+# re-derive its own spelling set, drift-guarded in tests/HeatmapHtml.Tests.ps1).
 #
 # The nav button and the panel are OMITTED from the markup rather than merely left hidden
 # client-side, for two reasons: (a) the print stylesheet forces EVERY .panel visible
@@ -1305,7 +1317,14 @@ $copilotRoiData = [PSCustomObject]@{
 # reachable" position): on a zero-holder tenant a leftover trend history is not rendered.
 # Both are the LAST entries in the tab bar / panel list, so omitting them keeps showTab()'s
 # index-based .panel <-> .tab-btn pairing aligned.
-$copilotHasHolders = @($copilotHolders).Count -gt 0
+$copilotHasHolders = $false
+foreach ($gateRow in $rows) {
+    $gateTokens = @("$($gateRow.'Assigned Licenses')" -split '; ')
+    foreach ($gateSku in $copilotPriceSkus) {
+        if ($gateSku -in $gateTokens) { $copilotHasHolders = $true; break }
+    }
+    if ($copilotHasHolders) { break }
+}
 $copilotTabBtnHtml = if ($copilotHasHolders) {
     '  <button class="tab-btn"        onclick="showTab(7)" id="copilot-tab-btn" style="display:none">&#129302; Copilot Adoption</button>'
 } else { '' }
