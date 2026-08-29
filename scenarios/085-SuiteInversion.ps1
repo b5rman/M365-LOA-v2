@@ -230,14 +230,27 @@
         # non-absorbing O365-family case (nothing absorbed) gets a neutral opening that
         # makes no absorption claim at all.
         if ($baseCost -le 0 -or $e5Cost -le 0) {
+            # SIG-74 (signal sweep 2026-08-28): this branch HOLDS both operands, so "the
+            # current suite OR its target" was a disjunction the card could resolve. Three
+            # determined forms, no unmeasured state -- the house convention 100:202 and
+            # 095's "No price is on file for that plan" already follow. The both-arm keeps
+            # good grammar via a second "is not in the price catalogue" clause rather than
+            # a "neither/nor" that would drop the pinned phrase.
+            $unpricedSide085 = if ($baseCost -le 0 -and $e5Cost -le 0) {
+                "The current suite ($(Resolve-SkuFriendlyName $hasE3)) is not in the price catalogue and neither is its $e5Name target"
+            } elseif ($baseCost -le 0) {
+                "The current suite ($(Resolve-SkuFriendlyName $hasE3)) is not in the price catalogue"
+            } else {
+                "The $e5Name target is not in the price catalogue"
+            }
             $rec = [Recommendation]::new()
             $rec.Tag = 'E5_CONSOLIDATION'
             if ($absorbedAddons.Count -gt 0) {
                 $absorbedOnlyFriendly = ($absorbedAddons | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
-                $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus paid add-on(s) that a same-family $e5Name would absorb ($absorbedOnlyFriendly). The current suite or its $e5Name target is not in the price catalogue, so the delta could not be quantified -- review whether consolidating to $e5Name is worthwhile once current pricing is confirmed.$uncoveredNote$supersededNote"
+                $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus paid add-on(s) that a same-family $e5Name would absorb ($absorbedOnlyFriendly). $unpricedSide085, so the delta could not be quantified -- review whether consolidating to $e5Name is worthwhile once current pricing is confirmed.$uncoveredNote$supersededNote"
             } else {
                 $allAddonFriendly = ($paidAddons | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
-                $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus $(Get-LoaCountPhrase -Count $paidAddons.Count -Singular 'paid add-on') ($allAddonFriendly). The current suite or its $e5Name target is not in the price catalogue, so whether a same-family consolidation is worthwhile could not be assessed -- review once current pricing is confirmed.$uncoveredNote$supersededNote"
+                $rec.Text = "Holds $(Resolve-SkuFriendlyName $hasE3) plus $(Get-LoaCountPhrase -Count $paidAddons.Count -Singular 'paid add-on') ($allAddonFriendly). $unpricedSide085, so whether a same-family consolidation is worthwhile could not be assessed -- review once current pricing is confirmed.$uncoveredNote$supersededNote"
             }
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             return $rec

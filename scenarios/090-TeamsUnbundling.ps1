@@ -342,7 +342,28 @@
             $rec.Text = "Holds $(Resolve-SkuFriendlyName $tuSku) ($([char]0x20AC)$($tuCurrentPrice.ToString('N2'))/mo) but shows 0 Teams activity in the last $rpDays days.$contrastNote Switching to $(Resolve-SkuFriendlyName $tuNoTeamsSku) ($([char]0x20AC)$($tuNoTeamsPrice.ToString('N2'))/mo) is an option. Savings: $([char]0x20AC)$($tuDelta.ToString('N2'))/mo ($([char]0x20AC)$($tuAnnualSave.ToString('N2'))/yr).$tuDeviceCaveat$tuPstnCaveat$tuAddonNote$tuAdminNote$copilotNote090"
             $rec.Savings = $tuAnnualSave
         } else {
-            $rec.Text = "Assigned a suite that bundles Teams but shows 0 Teams activity in the last $rpDays days.$contrastNote The equivalent 'Without Teams' SKU may be an option.$tuDeviceCaveat$tuPstnCaveat$tuAddonNote$tuAdminNote"
+            # SIG-75 (signal sweep 2026-08-28): "The equivalent 'Without Teams' SKU may be
+            # an option" contradicted this branch's own routing -- on the deliberate
+            # SPE_E5_CALLINGMINUTES no-map case the recorded decision (:182-184) is that no
+            # such target exists BECAUSE it would drop the calling plan, and the other
+            # arrivals here are price facts the branch already holds ($tuNoTeamsSku /
+            # $tuNoTeamsPrice / $tuCurrentPrice). Four determined forms; the ROUTING and
+            # Savings=0 are unchanged, only the wording stops proposing a swap the branch
+            # decided not to propose.
+            $tuOptionSentence = if (-not $tuNoTeamsSku) {
+                if ($tuSku -eq 'SPE_E5_CALLINGMINUTES') {
+                    "No 'Without Teams' variant with bundled Calling Minutes exists -- a no-Teams swap would drop the calling plan, so no swap target is proposed."
+                } else {
+                    "No equivalent 'Without Teams' SKU is on file for this suite, so no swap target is proposed."
+                }
+            } elseif ($tuNoTeamsPrice -le 0) {
+                "The equivalent 'Without Teams' SKU ($(Resolve-SkuFriendlyName $tuNoTeamsSku)) is not in the price catalogue, so the delta could not be quantified -- review whether the swap is worthwhile once pricing is confirmed."
+            } elseif ($tuCurrentPrice -le 0) {
+                "The current suite is not in the price catalogue, so the delta to $(Resolve-SkuFriendlyName $tuNoTeamsSku) could not be quantified -- review whether the swap is worthwhile once pricing is confirmed."
+            } else {
+                "The equivalent 'Without Teams' SKU ($(Resolve-SkuFriendlyName $tuNoTeamsSku)) is not priced lower than the current suite, so the swap would not reduce cost."
+            }
+            $rec.Text = "Assigned a suite that bundles Teams but shows 0 Teams activity in the last $rpDays days.$contrastNote $tuOptionSentence$tuDeviceCaveat$tuPstnCaveat$tuAddonNote$tuAdminNote"
             $rec.Savings = 0
         }
         # Batch 2 judgment call (flagged in the PR body): a swap that would strip a paid

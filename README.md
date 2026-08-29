@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,755 tests
+tests/                                   # 29 Pester test files, 5,799 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,27 +443,32 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.177** -- latest change below; the full history (182 entries) is in
+Current: **v0.9.179** -- latest change below; the full history (184 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.177 -- Conversion cards say how recently the mailbox was last worked
+### v0.9.179 -- Eleven cards state what the run measured instead of asking the reader
 
-- A card reading "Distribution-shape mailbox -- 0 sent / 102 received in 90d, 102 MB
-  retained, and no interactive sign-in on record" told you mail arrives, but nothing about
-  whether anyone is still dealing with it -- which is the question that decides whether the
-  address should be converted to a free shared mailbox or retired outright. Every one of
-  these cards now states the most recent date on which anyone sent or read mail in the
-  mailbox, and how long ago that was: recently, and the mailbox is in live use; long ago,
-  and it may no longer be read by anyone. Where no such date is available the card says so
-  and names which of three reasons applies -- the usage reports carry no activity row for
-  the account, they carry a date this run could not read, or they record no send or read at
-  all, which is not the same as no mail arriving, because simply receiving a message does
-  not update that date. The date is stated as a fact and nothing more: the card's own
-  options remain the only action it recommends, and a path that would free nothing now says
-  so instead of quoting a saving of zero. Nothing about the savings, the tier or the
-  confidence of any card changes.
-- **Test coverage**: gated on 5,755 passing Pester tests (70 added: the six states of
-  the new sentence, the thresholds that separate them, the seven cards that carry it, and
-  guards that the fact never argues for or against the options the same card offers).
+- Compliance cards on unlicensed accounts now follow the account's sign-in state: on a
+  disabled account they say that Conditional Access is not enforced while sign-in stays
+  blocked, and that Defender for Office 365 keeps filtering the mailbox's inbound mail
+  regardless. The same cards now name the right exclusion lever for the policies they
+  list -- a tenant-wide "All users" policy needs an explicit per-policy exclusion, while
+  a scoped policy is left by removing the account from its targeting group.
+- Cards that asked the reader to verify a fact this run had already measured now state
+  it instead: whether a Cloud PC is assigned and whether it has ever been connected to;
+  whether a mailbox is on litigation or in-place hold; whether a viral/exploratory
+  license is throwing a live assignment error right now (the error code is quoted, and a
+  group-assigned license points the action at the assigning group); whether a dormant
+  account's Teams Phone line shows real calls in the collected call log; whether an
+  admin account sits in any Conditional Access policy's scope at all; and which side of
+  an unpriced license comparison is the one missing from the price catalogue.
+- Where something genuinely could not be measured, the card now names the exact cause
+  instead of listing possibilities -- "the call log was collected but truncated" is a
+  different instruction to the reader than "the permission was never granted", and the
+  card now says which one happened. No savings figure, tier, or confidence changed
+  anywhere in this release.
+- **Test coverage**: gated on 5,799 passing Pester tests (40 added: every new
+  determination pinned in both directions, each of the ten touched files proven to fail
+  its pins with the fix removed, and a 46-fixture drift harness proving no money moved).
 
 See [LICENSE](LICENSE) for details.

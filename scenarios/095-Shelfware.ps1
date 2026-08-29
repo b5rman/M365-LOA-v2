@@ -186,7 +186,18 @@
                     # Proxy fallback or incomplete PSTN data: idle status is unverified, so
                     # book no savings (repo-wide Review => Savings-0 convention). The annual
                     # figure is named in prose only.
-                    $rec.Text = "$acName add-on assigned. Authoritative PSTN dial-in data was not available this run (CallRecords.Read.All not granted, the call-log collection failed, or the log was truncated), so idle status cannot be confirmed -- consider verifying Audio Conferencing dial-in usage before reclaiming. If it is unused, reclaim would free about $([char]0x20AC)$($shelfCost.ToString('N2'))/yr.$swActNote"
+                    # SIG-76 (signal sweep 2026-08-28): the old three-way "not granted, the
+                    # collection failed, or the log was truncated" disjunction was resolvable
+                    # from flags this branch already computed -- $acPstnAvailable separates
+                    # "never collected" from the truncated case ($acCpComplete false). The
+                    # not-collected arm keeps its own two-way disjunction: PstnDataLoaded
+                    # covers both permission and collection failure with no finer signal.
+                    $acUnavailCause = if (-not $acPstnAvailable) {
+                        "the PSTN call log was not collected this run (CallRecords.Read.All not granted, or the collection failed)"
+                    } else {
+                        "the PSTN call log was collected but truncated, so this user's rows may sit in the unread pages"
+                    }
+                    $rec.Text = "$acName add-on assigned. Authoritative PSTN dial-in data was not available -- $acUnavailCause -- so idle status cannot be confirmed; consider verifying Audio Conferencing dial-in usage before reclaiming. If it is unused, reclaim would free about $([char]0x20AC)$($shelfCost.ToString('N2'))/yr.$swActNote"
                     $rec.Savings = 0; $rec.Confidence = 'Review'
                 }
                 # Single-claimant metadata (095 convention): name the claimed SKU.

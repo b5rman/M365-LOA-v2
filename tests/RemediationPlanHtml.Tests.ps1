@@ -3376,6 +3376,56 @@ Describe 'M365-RemediationPlan.ps1 -- universal sortable table headers (task K)'
     }
 }
 
+Describe 'M365-RemediationPlan.ps1 -- .chip-users follows the theme (task K review-round cosmetic)' {
+    # The nit: .chip-users was the ONE chip with a hardcoded text colour (#d0d0e8) and a
+    # background token (--purple-dim) the light block never restates -- the PR #216
+    # header-hover class of half-applied theme. In the light theme the "N user(s)" chip
+    # painted the page's single opaque dark-purple pill, with pale lavender text, inside
+    # white cards while every sibling chip (risk/deadline) followed the theme. Pure CSS fix:
+    # the rule resolves through its own token pair, defined in BOTH theme blocks.
+    BeforeAll {
+        $script:cuSrc = Get-Content (Join-Path (Split-Path $PSCommandPath -Parent | Split-Path -Parent) 'M365-RemediationPlan.ps1') -Raw
+    }
+
+    It 'Resolves both chip colours through tokens BOTH theme blocks define -- no literal colour left in the rule' {
+        $rule = [regex]::Match($script:cuSrc, '\.chip-users\{[^}]*\}').Value
+        $rule | Should -Not -BeNullOrEmpty -Because 'the chip rule must exist'
+        $rule | Should -Be '.chip-users{background:var(--chip-users-bg);color:var(--chip-users-fg)}'
+        $rule | Should -Not -Match '--purple-dim' -Because 'that token is declared only in the dark block, so it paints the dark fill in light mode (the PR #216 lesson)'
+        $rule | Should -Not -Match '#[0-9a-fA-F]{3,6}' -Because 'a literal colour cannot follow the theme'
+
+        $dark  = [regex]::Match($script:cuSrc, '(?s):root\{(.*?)\}').Groups[1].Value
+        $light = [regex]::Match($script:cuSrc, '(?s):root\[data-theme="light"\]\{(.*?)\}').Groups[1].Value
+        $dark  | Should -Not -BeNullOrEmpty
+        $light | Should -Not -BeNullOrEmpty
+        foreach ($t in @('--chip-users-bg', '--chip-users-fg')) {
+            $dark  | Should -Match ([regex]::Escape($t) + '\s*:') -Because "the dark theme must define $t"
+            $light | Should -Match ([regex]::Escape($t) + '\s*:') -Because "the light theme must restate $t, or the chip keeps its dark colours while the page is light"
+        }
+    }
+
+    It 'Dark keeps the shipped look byte-for-byte; light matches the sibling chip idiom' {
+        # PR #216 precedent: dark is pinned to the values this chip has always painted, so the
+        # fix provably changed nothing for dark-theme viewers.
+        $dark = [regex]::Match($script:cuSrc, '(?s):root\{(.*?)\}').Groups[1].Value
+        # CodeRabbit PR #220: a LATER duplicate declaration wins in CSS while Should -Match
+        # still finds the pinned one -- so pin exactly ONE declaration per token per block.
+        foreach ($cuTok in @('--chip-users-bg', '--chip-users-fg')) {
+            ([regex]::Matches($dark, [regex]::Escape($cuTok) + '\s*:')).Count | Should -Be 1 -Because "a second $cuTok declaration in the dark block would silently override the pinned value"
+        }
+        $dark | Should -Match '--chip-users-bg:#362878' -Because 'the dark background is --purple-dim''s dark value, unchanged'
+        $dark | Should -Match '--chip-users-fg:#d0d0e8' -Because 'the dark text is the previously hardcoded lavender, unchanged'
+        # Light: translucent purple dim (the light --purple-glow value) + the report purple as
+        # text -- the same translucent-dim + saturated-tone idiom as chip-risk-* / chip-deadline.
+        $light = [regex]::Match($script:cuSrc, '(?s):root\[data-theme="light"\]\{(.*?)\}').Groups[1].Value
+        foreach ($cuTok in @('--chip-users-bg', '--chip-users-fg')) {
+            ([regex]::Matches($light, [regex]::Escape($cuTok) + '\s*:')).Count | Should -Be 1 -Because "a second $cuTok declaration in the light block would silently override the pinned value"
+        }
+        $light | Should -Match '--chip-users-bg:rgba\(72,52,154,\.12\)' -Because 'light background follows the sibling chips'' translucent-dim idiom'
+        $light | Should -Match '--chip-users-fg:#48349a' -Because 'light text is the report purple (--p-purple''s value): 7.7:1 on the dimmed card fill, vs the lavender''s unreadable pale-on-pale'
+    }
+}
+
 # Runs the SHIPPED renderer and the SHIPPED sort helpers -- both lifted out of a rendered
 # fixture report, never copies kept here -- so the row-identity claim is tested on the exact
 # markup a customer's dashboard emits rather than on a hand-written imitation of it.
