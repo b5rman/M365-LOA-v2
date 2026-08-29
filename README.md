@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,799 tests
+tests/                                   # 29 Pester test files, 5,828 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,32 +443,40 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.179** -- latest change below; the full history (184 entries) is in
+Current: **v0.9.180** -- latest change below; the full history (185 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.179 -- Eleven cards state what the run measured instead of asking the reader
+### v0.9.180 -- Six money-claim guards follow signals the audit already holds
 
-- Compliance cards on unlicensed accounts now follow the account's sign-in state: on a
-  disabled account they say that Conditional Access is not enforced while sign-in stays
-  blocked, and that Defender for Office 365 keeps filtering the mailbox's inbound mail
-  regardless. The same cards now name the right exclusion lever for the policies they
-  list -- a tenant-wide "All users" policy needs an explicit per-policy exclusion, while
-  a scoped policy is left by removing the account from its targeting group.
-- Cards that asked the reader to verify a fact this run had already measured now state
-  it instead: whether a Cloud PC is assigned and whether it has ever been connected to;
-  whether a mailbox is on litigation or in-place hold; whether a viral/exploratory
-  license is throwing a live assignment error right now (the error code is quoted, and a
-  group-assigned license points the action at the assigning group); whether a dormant
-  account's Teams Phone line shows real calls in the collected call log; whether an
-  admin account sits in any Conditional Access policy's scope at all; and which side of
-  an unpriced license comparison is the one missing from the price catalogue.
-- Where something genuinely could not be measured, the card now names the exact cause
-  instead of listing possibilities -- "the call log was collected but truncated" is a
-  different instruction to the reader than "the permission was never granted", and the
-  card now says which one happened. No savings figure, tier, or confidence changed
-  anywhere in this release.
-- **Test coverage**: gated on 5,799 passing Pester tests (40 added: every new
-  determination pinned in both directions, each of the ten touched files proven to fail
-  its pins with the fix removed, and a 46-fixture drift harness proving no money moved).
+- A suite's switched-off service plan no longer reads as active coverage: the Defender
+  add-on and Power BI Pro overlap cards now check the account's disabled service plans,
+  and when the matching plan is switched off somewhere on the account the card becomes a
+  review that says plainly that the report cannot attribute which copy -- the suite's or
+  the standalone's -- is the one switched off, and asks which is active to be verified
+  before the standalone is removed.
+- The guest-license card states which dependency sources this run actually measured: a
+  mailbox, Conditional Access or Defender for Office 365 check that could not be
+  collected is named as unmeasured instead of being read as "no dependencies detected".
+- A room or equipment mailbox on litigation hold, or with an auto-expanding archive, now
+  carries that fact as a caution on every branch that suggests removing licenses -- the
+  hold or archive needs a qualifying Exchange license to stay on the account.
+- The F3-to-F1 card resolves the mailbox-and-hold question for what it actually proposes
+  -- a plan swap whose target carries no Exchange mailbox entitlement -- disclosing a
+  litigation hold, a provisioned archive, stored mailbox content, or an unverified
+  Exchange sweep before the switch, and saying explicitly that the action is a plan
+  downgrade rather than a license removal.
+- The Windows-license card's Cloud PC hedge names the real edition facts: a Windows 365
+  Business Cloud PC has no licensing prerequisite, so the card states that instead of
+  calling the license its likely required prerequisite; Enterprise and Frontline
+  editions keep the dependency hedge.
+- The legacy-service-account card states the measured non-email activity (Teams,
+  OneDrive, SharePoint, organized meetings, desktop Office activations) beside its
+  Exchange-only figure, so a working person behind an IMAP client is no longer read as a
+  background service without comment.
+- No savings figure changed anywhere in this release: every guard fires only where the
+  old claim was wrong, at the same booked figure, and demotes the card to a review.
+- **Test coverage**: gated on 5,828 passing Pester tests (29 added: every guard
+  mutation-verified in both directions, Savings equality pinned on every demote, and
+  untouched populations pinned byte-identical).
 
 See [LICENSE](LICENSE) for details.

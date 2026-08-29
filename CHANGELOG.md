@@ -1,10 +1,43 @@
 # Changelog
 
-Current: **v0.9.179**
+Current: **v0.9.180**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.180 -- Six money-claim guards follow signals the audit already holds
+
+- A suite's switched-off service plan no longer reads as active coverage: the Defender
+  add-on and Power BI Pro overlap cards now check the account's disabled service plans,
+  and when the matching plan is switched off somewhere on the account the card becomes a
+  review that says plainly that the report cannot attribute which copy -- the suite's or
+  the standalone's -- is the one switched off, and asks which is active to be verified
+  before the standalone is removed.
+- The guest-license card states which dependency sources this run actually measured: a
+  mailbox, Conditional Access or Defender for Office 365 check that could not be
+  collected is named as unmeasured instead of being read as "no dependencies detected".
+- A room or equipment mailbox on litigation hold, or with an auto-expanding archive, now
+  carries that fact as a caution on every branch that suggests removing licenses -- the
+  hold or archive needs a qualifying Exchange license to stay on the account.
+- The F3-to-F1 card resolves the mailbox-and-hold question for what it actually proposes
+  -- a plan swap whose target carries no Exchange mailbox entitlement -- disclosing a
+  litigation hold, a provisioned archive, stored mailbox content, or an unverified
+  Exchange sweep before the switch, and saying explicitly that the action is a plan
+  downgrade rather than a license removal.
+- The Windows-license card's Cloud PC hedge names the real edition facts: a Windows 365
+  Business Cloud PC has no licensing prerequisite, so the card states that instead of
+  calling the license its likely required prerequisite; Enterprise and Frontline
+  editions keep the dependency hedge.
+- The legacy-service-account card states the measured non-email activity (Teams,
+  OneDrive, SharePoint, organized meetings, desktop Office activations) beside its
+  Exchange-only figure, so a working person behind an IMAP client is no longer read as a
+  background service without comment.
+- No savings figure changed anywhere in this release: every guard fires only where the
+  old claim was wrong, at the same booked figure, and demotes the card to a review.
+- **Test coverage**: gated on 5,828 passing Pester tests (29 added: every guard
+  mutation-verified in both directions, Savings equality pinned on every demote, and
+  untouched populations pinned byte-identical).
 
 ### v0.9.179 -- Eleven cards state what the run measured instead of asking the reader
 
