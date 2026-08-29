@@ -57,6 +57,13 @@ function Get-ExoData {
     $mdoSafeAttachLoaded  = $false
     $mdoAntiPhishLoaded   = $false
 
+    # EX-15 (expert follow-up F9): the tenant-wide Safe Attachments for SharePoint/OneDrive/
+    # Teams toggle (AtpPolicyForO365.EnableATPForSPOTeamsODB) -- ONE org-wide boolean with no
+    # user/group/site scoping. Both keys start $false so the early not-connected return below
+    # carries the same "not evaluated" contract as the five stage flags above.
+    $atpSpoTeamsOdbEnabled = $false
+    $atpPolicyLoaded       = $false
+
     if (-not $ExoConnected) {
         if ($SkipEXO) {
             Write-Host "  MDO policy coverage skipped (-SkipEXO)." -ForegroundColor DarkGray
@@ -75,11 +82,34 @@ function Get-ExoData {
             MdoSafeLinksLoaded   = $mdoSafeLinksLoaded
             MdoSafeAttachLoaded  = $mdoSafeAttachLoaded
             MdoAntiPhishLoaded   = $mdoAntiPhishLoaded
+            AtpSpoTeamsOdbEnabled = $atpSpoTeamsOdbEnabled
+            AtpPolicyLoaded      = $atpPolicyLoaded
         }
     }
 
     Write-Host "`n[7b/12] Evaluating Defender for Office 365 policy coverage ..." -ForegroundColor Cyan
     Write-Log "[7b/12] Evaluating Defender for Office 365 policy coverage"
+
+    # -- 0) EX-15: tenant-wide Safe Attachments for SPO/OneDrive/Teams toggle --
+    # Get-AtpPolicyForO365 returns the single org-wide ATP policy. While the toggle is on,
+    # Microsoft's licensing terms (Defender service description, scenario 3) require every
+    # user accessing SharePoint/OneDrive/Teams to hold MDO P1/P2 -- the exec-summary row
+    # this feeds renders only when the read SUCCEEDED and the toggle is ON. Soft-fail like
+    # the sibling stages: the cmdlet is absent on non-MDO tenants (the toggle ships with
+    # MDO), so a failed read leaves both keys $false = "not evaluated", never a
+    # determination in either direction.
+    try {
+        $atpPol = @(Get-AtpPolicyForO365 -ErrorAction Stop)
+        if ($atpPol.Count -gt 0) {
+            $atpSpoTeamsOdbEnabled = [bool]$atpPol[0].EnableATPForSPOTeamsODB
+            $atpPolicyLoaded       = $true
+        }
+    } catch {
+        Write-Log "ATP policy (Safe Attachments SPO/OneDrive/Teams toggle) read failed: $($_.Exception.Message)" -Level WARN
+        # `$null -ne` guard, never bare truthiness: an empty [List[string]] coerces to
+        # $false (PR #56, swept by SkippedWarningsGuard.Tests.ps1).
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("ATP SPO/OneDrive/Teams toggle - $($_.Exception.Message)") }
+    }
 
     # Unpack needed lookups from SkuInventory
     $idToUpn              = $SkuInventoryData.IdToUpn
@@ -526,6 +556,8 @@ function Get-ExoData {
         MdoSafeLinksLoaded   = $mdoSafeLinksLoaded
         MdoSafeAttachLoaded  = $mdoSafeAttachLoaded
         MdoAntiPhishLoaded   = $mdoAntiPhishLoaded
+        AtpSpoTeamsOdbEnabled = $atpSpoTeamsOdbEnabled
+        AtpPolicyLoaded      = $atpPolicyLoaded
     }
 }
 

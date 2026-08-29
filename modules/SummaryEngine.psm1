@@ -153,7 +153,15 @@ function Build-ExecutiveSummary {
         [Parameter(Mandatory)][hashtable]$SkuInventoryData,
         [Parameter()][array]$SubscribedSkus = @(),
         [Parameter()][string]$TenantDisplayName = "",
-        [Parameter()][int]$InactiveSignInDays = 30
+        [Parameter()][int]$InactiveSignInDays = 30,
+        # EX-15 / EX-01 tenant-level MDO compliance notices (all OPTIONAL with back-compat
+        # defaults -- every pre-existing call renders no notice rows). The orchestrator
+        # owns every SKU/EffectiveSkuSet read; this function only receives the results.
+        [Parameter()][bool]$AtpSpoTeamsOdbEnabled = $false,
+        [Parameter()][bool]$AtpPolicyLoaded = $false,
+        [Parameter()][int]$SpoAccessNoMdoCount = 0,
+        [Parameter()][int]$MdoScopedSharedCount = 0,
+        [Parameter()][int]$MdoEntitlementUnits = 0
     )
 
     $execRows = [System.Collections.Generic.List[PSCustomObject]]::new()
@@ -550,6 +558,28 @@ function Build-ExecutiveSummary {
         $familyPct = [math]::Round(($bizFamilyConsumed / 300) * 100)
         $bizDetailStr = $bizFamilyDetails -join '; '
         & $addRow "Tenant" "BUSINESS 300-SEAT WARNING: $bizFamilyConsumed/300 used (${familyPct}%) -- $bizDetailStr. Plan migration to Enterprise before hitting the cap." $bizFamilyConsumed "" ""
+    }
+
+    # -- MDO tenant-level compliance notices (EX-15 / EX-01) --
+    # Informational count-only rows in the BUSINESS 300-SEAT WARNING's "Tenant" shape:
+    # count in Users, Amount ALWAYS "" -- these sit OUTSIDE every reconciled subtotal
+    # (Tier 1 / Tier 2 / Pool / Optimization Potential are byte-identical with and
+    # without them; pinned by test). Like the 300-seat warning, they live in the exec
+    # CSV only -- no .txt twin (the consistent choice: the warning has none either).
+    # EX-15 (expert follow-up F9): renders ONLY when the toggle was actually READ and is
+    # ON -- an unloaded read is silence, never a determination that everything is
+    # compliant. The count is the contractual upper bound (ACCESS entitlement, not
+    # activity -- the orchestrator's counter comment carries the ruling).
+    if ($AtpPolicyLoaded -and $AtpSpoTeamsOdbEnabled -and $SpoAccessNoMdoCount -gt 0) {
+        $spoUserPhrase = Get-LoaCountPhrase -Count $SpoAccessNoMdoCount -Singular 'licensed user'
+        & $addRow "Tenant" "MDO WORKLOAD-PROTECTION NOTICE: Safe Attachments for SharePoint/OneDrive/Teams is enabled tenant-wide -- $spoUserPhrase with SharePoint/OneDrive access but no Defender for Office 365 entitlement. Microsoft's licensing terms require every user with such access to be MDO-licensed while this protection is on (upper bound: access entitlement, not measured activity). Options: license the population (MDO P1) or disable the workload protection." $SpoAccessNoMdoCount "" ""
+    }
+    # EX-01 (expert ruling F2): the MDO licensing scenarios are ADDITIVE -- delegate
+    # licensing never discounts the scoped-shared-mailbox count.
+    if ($MdoScopedSharedCount -gt 0) {
+        $mdoSharedPhrase = Get-LoaCountPhrase -Count $MdoScopedSharedCount -Singular 'shared mailbox' -Plural 'shared mailboxes'
+        $mdoPoolPhrase   = Get-LoaCountPhrase -Count $MdoEntitlementUnits -Singular 'MDO-bearing seat'
+        & $addRow "Tenant" "MDO SHARED-MAILBOX NOTICE: $mdoSharedPhrase in scope of Defender for Office 365 policies -- Microsoft's licensing terms require each to hold an MDO entitlement in addition to user licensing (tenant holds $mdoPoolPhrase in total). Options: maintain sufficient MDO entitlements for these mailboxes or exclude them from the MDO policies." $MdoScopedSharedCount "" ""
     }
 
     # -- Product-Specific --

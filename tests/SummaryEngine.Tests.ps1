@@ -1932,3 +1932,154 @@ Describe 'BF-173 -- Frontline / Teams Unbundling / Cloud PC display rows book on
         }
     }
 }
+
+# ================================================================
+# MDO tenant-level compliance notices (EX-01 / EX-15)
+# ================================================================
+# Two informational count-only "Tenant" rows in the BUSINESS 300-SEAT WARNING's shape:
+# count in Users, Amount ALWAYS "" -- OUTSIDE every reconciled subtotal. EX-15 renders
+# only when the Safe Attachments SPO/OneDrive/Teams toggle was READ and is ON (an
+# unloaded read must never render as a determination); EX-01 renders on any MDO-scoped
+# shared-mailbox count > 0 (ruling F2: additive licensing, no delegate discount).
+
+Describe 'MDO tenant-level compliance notices (EX-01 / EX-15)' {
+
+    BeforeAll {
+        # Shared fixture rich enough that the reconciled sections all render (a Tier-1
+        # money row via Dormant + an unassigned-seat pool SKU), so the invariance test
+        # below compares real money rows, not an empty summary.
+        function New-ExMdoFixtureRows {
+            @(
+                New-MockUserRow -UPN 'd1@contoso.com' -Category 'Dormant' -AnnualCost 420 -Savings 420 -Tags 'DORMANT'
+                New-MockUserRow -UPN 'ok@contoso.com' -Category 'No Findings' -AnnualCost 420
+            )
+        }
+        function New-ExMdoFixtureSkus {
+            @( New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 10 -Consumed 8 )
+        }
+    }
+
+    Context 'EX-15 workload-protection notice' {
+
+        It 'Renders with the discriminator fragment when loaded + enabled + count > 0 -- Tenant tier, count in Users, empty Amount' {
+            $result = Build-ExecutiveSummary -UserRows (New-ExMdoFixtureRows) -SkuInventoryData @{} `
+                -SubscribedSkus (New-ExMdoFixtureSkus) `
+                -AtpPolicyLoaded $true -AtpSpoTeamsOdbEnabled $true -SpoAccessNoMdoCount 3
+
+            $row = @($result | Where-Object { $_.Category -like 'MDO WORKLOAD-PROTECTION NOTICE:*' })
+            $row.Count | Should -Be 1
+            $row[0].Tier  | Should -BeExactly 'Tenant'
+            $row[0].Users | Should -Be 3
+            $row[0].'Annual Amount (EUR)' | Should -BeExactly '' -Because 'informational rows are count-only, never money-bearing'
+            # Contractual claim + upper-bound framing + BOTH options, per the F9 ruling.
+            $row[0].Category | Should -BeLike '*3 licensed users*'
+            $row[0].Category | Should -BeLike '*licensing terms*'
+            $row[0].Category | Should -BeLike '*upper bound*'
+            $row[0].Category | Should -BeLike '*Options: license the population (MDO P1) or disable the workload protection.*'
+        }
+
+        It 'Count of 1 renders the singular noun phrase (no "1 users" class)' {
+            $result = Build-ExecutiveSummary -UserRows (New-ExMdoFixtureRows) -SkuInventoryData @{} `
+                -AtpPolicyLoaded $true -AtpSpoTeamsOdbEnabled $true -SpoAccessNoMdoCount 1
+            $row = @($result | Where-Object { $_.Category -like 'MDO WORKLOAD-PROTECTION NOTICE:*' })
+            $row.Count | Should -Be 1
+            $row[0].Category | Should -BeLike '*1 licensed user with*'
+            $row[0].Category | Should -Not -BeLike '*1 licensed users*'
+        }
+
+        It 'ABSENT when the toggle is measured OFF, even with a nonzero count' {
+            $result = Build-ExecutiveSummary -UserRows (New-ExMdoFixtureRows) -SkuInventoryData @{} `
+                -AtpPolicyLoaded $true -AtpSpoTeamsOdbEnabled $false -SpoAccessNoMdoCount 3
+            @($result | Where-Object { $_.Category -like 'MDO WORKLOAD-PROTECTION NOTICE:*' }).Count | Should -Be 0
+        }
+
+        It 'ABSENT when the toggle read is UNLOADED, even with enabled=true and a nonzero count (unmeasured never renders as a determination)' {
+            # M1 discriminator: a mutant that drops the $AtpPolicyLoaded conjunct renders
+            # the row here and fails this control.
+            $result = Build-ExecutiveSummary -UserRows (New-ExMdoFixtureRows) -SkuInventoryData @{} `
+                -AtpPolicyLoaded $false -AtpSpoTeamsOdbEnabled $true -SpoAccessNoMdoCount 3
+            @($result | Where-Object { $_.Category -like 'MDO WORKLOAD-PROTECTION NOTICE:*' }).Count | Should -Be 0
+        }
+
+        It 'ABSENT when the shortfall count is 0' {
+            $result = Build-ExecutiveSummary -UserRows (New-ExMdoFixtureRows) -SkuInventoryData @{} `
+                -AtpPolicyLoaded $true -AtpSpoTeamsOdbEnabled $true -SpoAccessNoMdoCount 0
+            @($result | Where-Object { $_.Category -like 'MDO WORKLOAD-PROTECTION NOTICE:*' }).Count | Should -Be 0
+        }
+    }
+
+    Context 'EX-01 shared-mailbox notice' {
+
+        It 'Renders when the scoped-shared count > 0 -- names the count and the tenant MDO entitlement pool, empty Amount' {
+            $result = Build-ExecutiveSummary -UserRows (New-ExMdoFixtureRows) -SkuInventoryData @{} `
+                -SubscribedSkus (New-ExMdoFixtureSkus) `
+                -MdoScopedSharedCount 2 -MdoEntitlementUnits 60
+
+            $row = @($result | Where-Object { $_.Category -like 'MDO SHARED-MAILBOX NOTICE:*' })
+            $row.Count | Should -Be 1
+            $row[0].Tier  | Should -BeExactly 'Tenant'
+            $row[0].Users | Should -Be 2
+            $row[0].'Annual Amount (EUR)' | Should -BeExactly ''
+            $row[0].Category | Should -BeLike '*2 shared mailboxes in scope of Defender for Office 365 policies*'
+            $row[0].Category | Should -BeLike '*in addition to user licensing*'
+            $row[0].Category | Should -BeLike '*tenant holds 60 MDO-bearing seats in total*'
+            $row[0].Category | Should -BeLike '*Options: maintain sufficient MDO entitlements for these mailboxes or exclude them from the MDO policies.*'
+        }
+
+        It 'Count of 1 renders the singular noun phrase' {
+            $result = Build-ExecutiveSummary -UserRows (New-ExMdoFixtureRows) -SkuInventoryData @{} `
+                -MdoScopedSharedCount 1 -MdoEntitlementUnits 1
+            $row = @($result | Where-Object { $_.Category -like 'MDO SHARED-MAILBOX NOTICE:*' })
+            $row.Count | Should -Be 1
+            $row[0].Category | Should -BeLike '*1 shared mailbox in scope*'
+            $row[0].Category | Should -BeLike '*tenant holds 1 MDO-bearing seat in total*'
+        }
+
+        It 'ABSENT when the scoped-shared count is 0' {
+            $result = Build-ExecutiveSummary -UserRows (New-ExMdoFixtureRows) -SkuInventoryData @{} `
+                -MdoScopedSharedCount 0 -MdoEntitlementUnits 60
+            @($result | Where-Object { $_.Category -like 'MDO SHARED-MAILBOX NOTICE:*' }).Count | Should -Be 0
+        }
+    }
+
+    Context 'Back-compat and reconciliation invariance' {
+
+        It 'A call without any of the new parameters renders neither notice row (back-compat defaults)' {
+            $result = Build-ExecutiveSummary -UserRows (New-ExMdoFixtureRows) -SkuInventoryData @{} `
+                -SubscribedSkus (New-ExMdoFixtureSkus)
+            @($result | Where-Object { $_.Category -like 'MDO *NOTICE:*' }).Count | Should -Be 0
+        }
+
+        It 'RECONCILIATION INVARIANCE: every non-notice row is byte-identical with and without the two notice rows (M2 discriminator)' {
+            $rows = New-ExMdoFixtureRows
+            $skus = New-ExMdoFixtureSkus
+            $with = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus $skus `
+                -AtpPolicyLoaded $true -AtpSpoTeamsOdbEnabled $true -SpoAccessNoMdoCount 3 `
+                -MdoScopedSharedCount 2 -MdoEntitlementUnits 60
+            $without = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus $skus
+
+            $serialize = { param($r) @($r | ForEach-Object {
+                "$($_.Tier)|$($_.Category)|$($_.Users)|$($_.'Annual Amount (EUR)')|$($_.'Pct of Spend')"
+            }) }
+            $withLines    = & $serialize $with
+            $withoutLines = & $serialize $without
+
+            # Non-vacuity: the shared fixture really produces reconciled money rows.
+            ($withoutLines -join "`n") | Should -BeLike '*POOL WASTE TOTAL*'
+            ($withoutLines -join "`n") | Should -Match 'Tier 1'
+
+            $withNonNotice = @($withLines | Where-Object { $_ -notlike 'Tenant|MDO WORKLOAD-PROTECTION NOTICE:*' -and $_ -notlike 'Tenant|MDO SHARED-MAILBOX NOTICE:*' })
+            ($withNonNotice -join "`n") | Should -BeExactly ($withoutLines -join "`n") -Because 'the notices are informational -- no reconciled subtotal may move'
+
+            # The only delta is exactly the two Tenant notice rows -- and a mutant that
+            # writes the count into the Amount column (M2) breaks the Amount pin here.
+            $delta = @($withLines | Where-Object { $_ -notin $withoutLines })
+            $delta.Count | Should -Be 2
+            foreach ($d in $delta) {
+                $d | Should -BeLike 'Tenant|MDO *NOTICE:*'
+                ($d -split '\|')[3] | Should -BeExactly '' -Because 'Amount stays empty on both notice rows'
+            }
+        }
+    }
+}
+

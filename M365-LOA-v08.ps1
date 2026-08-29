@@ -404,6 +404,11 @@ $TenantContext = @{
     AvailableData   = Get-AvailableDataTokens -Lookups $Lookups -SignInDataLoaded ($SkuInventoryData.SignInDataLoaded -eq $true) -ReportLoadStatus $Reports['ReportLoadStatus'] -PstnDataLoaded ($PstnData.PstnDataLoaded -eq $true) -SignInLogLoaded ($SignInLogData.SignInLogLoaded -eq $true)
     InactiveSignInDays = $InactiveSignInDays
     MdoCoverageChecked = ($ExoData.MdoCoverageChecked -eq $true)
+    # EX-15: the tenant-wide Safe Attachments SPO/OneDrive/Teams toggle, read during
+    # ExoCollection. AtpPolicyLoaded distinguishes measured-off from not-evaluated (a
+    # -SkipEXO run flows $false/$false here naturally -> no exec-summary notice row).
+    AtpSpoTeamsOdbEnabled = ($ExoData.AtpSpoTeamsOdbEnabled -eq $true)
+    AtpPolicyLoaded       = ($ExoData.AtpPolicyLoaded -eq $true)
     UserDisabledPlansMap = $SkuInventoryData.UserDisabledPlansMap
     # Per-user PSTN call profile (UPN -> @{Domestic;International;Unknown;Total}) for 106.
     # Empty @{} when PstnData was withheld -- 106 is DependsOn-gated on 'PstnData' so it
@@ -620,6 +625,15 @@ $preDuplicateNames = Get-DuplicateNameLookup -LkpUserObj $SkuInventoryData.LkpUs
 
 $userRows = [System.Collections.Generic.List[PSCustomObject]]::new()
 $userCount = 0; $recCount = 0; $userFailCount = 0; $userSkipCount = 0
+# EX-15 / EX-01 tenant-row counters (consumed by Build-ExecutiveSummary, Stage 5e).
+# Token lists mirror the catalogue's service-plan spellings: any SharePoint tier
+# (Standard / Enterprise / Kiosk) counts as SharePoint/OneDrive access; the two MDO
+# tokens are the only Defender for Office 365 service plans (P1 = ATP_ENTERPRISE,
+# P2 adds THREAT_INTELLIGENCE).
+$exSpoTokens = @('SHAREPOINTSTANDARD','SHAREPOINTENTERPRISE','SHAREPOINTDESKLESS')
+$exMdoTokens = @('ATP_ENTERPRISE','THREAT_INTELLIGENCE')
+$exSpoNoMdoCount = 0
+$exMdoScopedSharedCount = 0
 # BF-046: scope the scenario-error accumulator to THIS run by construction rather than relying
 # on the module having just been imported (see ScenarioEngine.psm1's own note). Rolled up after
 # the loop below, alongside $userFailCount.
@@ -715,6 +729,28 @@ foreach ($upn in $allUPNs) {
                 $ctx.MdoUpnNote = " Note: This mailbox's sign-in name uses the $upnDomain domain, but its primary email address (@$userSmtpDomain) is covered by MDO policies."
             }
         }
+
+        # -- EX-15 / EX-01 tenant-row counters --
+        # EX-15 design choice (expert follow-up F9): ACCESS entitlement, not activity, is
+        # the contractual trigger -- while the tenant-wide Safe Attachments SPO/OneDrive/
+        # Teams toggle is on, every user who CAN access SharePoint/OneDrive must hold MDO,
+        # so activity data must never shrink this count. EffectiveSkuSet is disabled-plan-
+        # aware, so a disabled SharePoint service plan correctly does not count.
+        if ($ctx.IsLicensed -and $null -ne $ctx.EffectiveSkuSet) {
+            $_exHasSpo = $false; $_exHasMdo = $false
+            foreach ($_exT in $exSpoTokens) { if ($ctx.EffectiveSkuSet.Contains($_exT)) { $_exHasSpo = $true; break } }
+            foreach ($_exT in $exMdoTokens) { if ($ctx.EffectiveSkuSet.Contains($_exT)) { $_exHasMdo = $true; break } }
+            if ($_exHasSpo -and -not $_exHasMdo) { $exSpoNoMdoCount++ }
+        }
+        # EX-01 (expert ruling F2): the MDO licensing scenarios are ADDITIVE, not
+        # alternative -- a shared mailbox in MDO scope is an independent beneficiary, and
+        # fully MDO-licensed delegates do NOT cover it. So EVERY MDO-scoped shared mailbox
+        # counts, regardless of any license on the account itself.
+        # EX-02 (known limitation): external-vs-internal mail flow is unmeasurable from
+        # usage reports, so the scoped count is the honest upper bound -- internal-only
+        # shared mailboxes are exempt per the expert ruling but indistinguishable here
+        # (conservative direction).
+        if ($ctx.IsSharedMailbox -and $ctx.MdoCoverageNonBuiltIn) { $exMdoScopedSharedCount++ }
 
         # Evaluate scenarios
         $recommendations = Invoke-Scenarios -Scenarios $LoadedScenarios -Context $ctx -TenantContext $TenantContext
@@ -827,9 +863,39 @@ Export-CopilotTrendCsv -TrendRows @($Reports.copilotTrend) -OutputFolder $Output
 
 # 5e. Executive Summary CSV
 Write-Host "`n[11/12] Generating executive summary ..." -ForegroundColor Cyan
+# EX-01: tenant MDO entitlement pool -- sum of PrepaidUnits.Enabled over every subscription
+# whose partnumber (held OR canonical -- the PR #146 rule: alias-resolve before ANY
+# membership test) is MDO-bearing: its suiteIncludes row carries ATP_ENTERPRISE or
+# THREAT_INTELLIGENCE, or the partnumber IS one of the standalone MDO SKUs. Computed here
+# because SkuData lives in the orchestrator; SummaryEngine stays dumb and receives the
+# [int] only.
+$_exMdoSuiteTokens = @('ATP_ENTERPRISE','THREAT_INTELLIGENCE')
+[int]$exMdoEntitlementUnits = 0
+foreach ($_exSku in @($SkuInventoryData.SubscribedSkus)) {
+    if (-not $_exSku -or -not $_exSku.SkuPartNumber) { continue }
+    $_exHeld  = $_exSku.SkuPartNumber
+    $_exCanon = Resolve-SkuCanonicalBase -Sku $_exHeld -SkuData $SkuData
+    $_exBearing = ($_exHeld -in $_exMdoSuiteTokens -or $_exCanon -in $_exMdoSuiteTokens)
+    if (-not $_exBearing) {
+        foreach ($_exRowKey in @($_exHeld, $_exCanon)) {
+            if ($SkuData.SuiteIncludes.ContainsKey($_exRowKey)) {
+                foreach ($_exTok in $_exMdoSuiteTokens) {
+                    if ($SkuData.SuiteIncludes[$_exRowKey] -contains $_exTok) { $_exBearing = $true; break }
+                }
+            }
+            if ($_exBearing) { break }
+        }
+    }
+    if ($_exBearing) { $exMdoEntitlementUnits += [int]$_exSku.PrepaidUnits.Enabled }
+}
 $summaryRows = Build-ExecutiveSummary -UserRows $userRows -SkuInventoryData $SkuInventoryData `
     -SubscribedSkus @($SkuInventoryData.SubscribedSkus) -TenantDisplayName $tenantDisplayName `
-    -InactiveSignInDays $InactiveSignInDays
+    -InactiveSignInDays $InactiveSignInDays `
+    -AtpSpoTeamsOdbEnabled ($TenantContext.AtpSpoTeamsOdbEnabled -eq $true) `
+    -AtpPolicyLoaded ($TenantContext.AtpPolicyLoaded -eq $true) `
+    -SpoAccessNoMdoCount $exSpoNoMdoCount `
+    -MdoScopedSharedCount $exMdoScopedSharedCount `
+    -MdoEntitlementUnits $exMdoEntitlementUnits
 Export-ExecutiveSummaryCsv -SummaryRows $summaryRows -OutputFolder $OutputFolder -Timestamp $ts
 
 # 5f. Optimization Summary Text (narrative for Assessment Doc)

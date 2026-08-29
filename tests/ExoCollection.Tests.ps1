@@ -29,6 +29,7 @@ Describe 'Get-ExoData MDO coverage fidelity (FU-01)' {
             function Get-SafeLinksRule            { [CmdletBinding()] param() }
             function Get-SafeAttachmentRule       { [CmdletBinding()] param() }
             function Get-AntiPhishRule            { [CmdletBinding()] param() }
+            function Get-AtpPolicyForO365         { [CmdletBinding()] param() }
             # Unreached today (fixtures carry no group scopes) -- belt-and-braces so a future
             # fixture with a group scope cannot escape to the real cmdlet.
             function Get-EXORecipient             { [CmdletBinding()] param([string]$Identity) }
@@ -66,6 +67,9 @@ Describe 'Get-ExoData MDO coverage fidelity (FU-01)' {
             Mock Get-SafeLinksRule            { New-TenantWideRule -Name 'SL1' }
             Mock Get-SafeAttachmentRule       { New-TenantWideRule -Name 'SA1' }
             Mock Get-AntiPhishRule            { New-TenantWideRule -Name 'AP1' }
+            # EX-15 default: the toggle reads successfully as OFF, so the read adds no
+            # SkippedWarnings entry and every pre-existing $warns.Count pin holds.
+            Mock Get-AtpPolicyForO365         { [PSCustomObject]@{ EnableATPForSPOTeamsODB = $false } }
         }
 
         Context 'Control and contract shape' {
@@ -95,7 +99,8 @@ Describe 'Get-ExoData MDO coverage fidelity (FU-01)' {
                 $early   = Get-ExoData -ExoConnected $false -SkipEXO $true -SkuInventoryData (New-ExoSkuFixture) -WarningAction SilentlyContinue
 
                 foreach ($k in @('MdoCoverageByUpn','MdoPolicyDomains','MdoAllTenantSources','MdoCoverageChecked',
-                                 'MdoBuiltInLoaded','MdoPresetLoaded','MdoSafeLinksLoaded','MdoSafeAttachLoaded','MdoAntiPhishLoaded')) {
+                                 'MdoBuiltInLoaded','MdoPresetLoaded','MdoSafeLinksLoaded','MdoSafeAttachLoaded','MdoAntiPhishLoaded',
+                                 'AtpSpoTeamsOdbEnabled','AtpPolicyLoaded')) {
                     $success.ContainsKey($k) | Should -BeTrue -Because "$k must be present on the success return"
                 }
 
@@ -109,6 +114,55 @@ Describe 'Get-ExoData MDO coverage fidelity (FU-01)' {
                 $early.MdoSafeLinksLoaded  | Should -BeFalse
                 $early.MdoSafeAttachLoaded | Should -BeFalse
                 $early.MdoAntiPhishLoaded  | Should -BeFalse
+                # EX-15: the early return reads "not evaluated" on both new keys.
+                $early.AtpSpoTeamsOdbEnabled | Should -BeFalse
+                $early.AtpPolicyLoaded       | Should -BeFalse
+            }
+        }
+
+        Context 'ATP SPO/OneDrive/Teams toggle read (EX-15)' {
+
+            It 'Toggle ON: AtpPolicyLoaded true, AtpSpoTeamsOdbEnabled true, no warning recorded' {
+                Mock Get-AtpPolicyForO365 { [PSCustomObject]@{ EnableATPForSPOTeamsODB = $true } }
+                $warns  = [System.Collections.Generic.List[string]]::new()
+                $result = Get-ExoData -ExoConnected $true -SkipEXO $false -SkuInventoryData (New-ExoSkuFixture) -SkippedWarnings $warns -WarningAction SilentlyContinue
+
+                $result.AtpPolicyLoaded       | Should -BeTrue
+                $result.AtpSpoTeamsOdbEnabled | Should -BeTrue
+                $warns.Count | Should -Be 0
+            }
+
+            It 'Toggle OFF: AtpPolicyLoaded true, AtpSpoTeamsOdbEnabled false -- a measured OFF is not a failure' {
+                # (The BeforeEach default already mocks a successful OFF read; restated
+                # explicitly so this test cannot silently ride the default.)
+                Mock Get-AtpPolicyForO365 { [PSCustomObject]@{ EnableATPForSPOTeamsODB = $false } }
+                $warns  = [System.Collections.Generic.List[string]]::new()
+                $result = Get-ExoData -ExoConnected $true -SkipEXO $false -SkuInventoryData (New-ExoSkuFixture) -SkippedWarnings $warns -WarningAction SilentlyContinue
+
+                $result.AtpPolicyLoaded       | Should -BeTrue
+                $result.AtpSpoTeamsOdbEnabled | Should -BeFalse
+                $warns.Count | Should -Be 0
+            }
+
+            It 'Cmdlet throws (absent on a non-MDO tenant): both keys false, one SkippedWarnings entry, MDO stage flags untouched' {
+                Mock Get-AtpPolicyForO365 { throw "The term 'Get-AtpPolicyForO365' is not recognized" }
+                $warns  = [System.Collections.Generic.List[string]]::new()
+                $result = Get-ExoData -ExoConnected $true -SkipEXO $false -SkuInventoryData (New-ExoSkuFixture) -SkippedWarnings $warns -WarningAction SilentlyContinue
+
+                $result.AtpPolicyLoaded       | Should -BeFalse -Because 'a failed read is "not evaluated", never a determination'
+                $result.AtpSpoTeamsOdbEnabled | Should -BeFalse
+                @($warns).Count | Should -Be 1
+                @($warns)[0] | Should -BeLike '*ATP SPO/OneDrive/Teams toggle*'
+                # The toggle read is independent of the five MDO policy stages.
+                $result.MdoCoverageChecked | Should -BeTrue
+            }
+
+            It 'Empty result set (no policy object returned): AtpPolicyLoaded stays false' {
+                Mock Get-AtpPolicyForO365 { @() }
+                $result = Get-ExoData -ExoConnected $true -SkipEXO $false -SkuInventoryData (New-ExoSkuFixture) -WarningAction SilentlyContinue
+
+                $result.AtpPolicyLoaded       | Should -BeFalse
+                $result.AtpSpoTeamsOdbEnabled | Should -BeFalse
             }
         }
 
