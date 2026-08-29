@@ -1,28 +1,41 @@
 # 274-UnattendedRpaReview.ps1 - Unattended/RPA license on a human-style user account
-# (EX-10, three-state per expert ruling F7/A4 -- BUGS/expert-answers-2026-08-29.md).
+# (EX-10, three-state per expert ruling F7; corrected by EX-31/EX-32/EX-33 --
+# BUGS/expert-answers-2026-08-29.md).
 #
-# Contractually settled (2026-08-29, Product Terms territory -- verify-with-reseller
-# confidence class, so every claim below stays advisory and attributes the rule to
-# Microsoft's terms): an unattended/RPA license is assignable only to bot/non-human
-# identities; assigning it to a named human is an assignment breach regardless of use;
-# the unattended SKU's plans can NEVER satisfy a human's licensing needs.
+# WHAT MICROSOFT ACTUALLY SAYS (EX-31). Ruling A4 -- that assigning an unattended/RPA
+# license to a named human is itself an assignment breach -- is WRONG, and Microsoft Learn
+# contradicts it verbatim on "Overview of the unattended robotic process automation with
+# Microsoft 365 Apps for enterprise": "The account that's running an RPA unattended task
+# must have a license for Microsoft 365 Apps for enterprise (unattended). The account can
+# be a regular user account, a system/service account, or a robot account." The restriction
+# Learn DOES impose is on USE, not on account type: "Each unattended license allows the use
+# of the Microsoft 365 suite in only a single unique physical or virtual OSE for robotic
+# process automation."
+# Consequences, all live in the text below: moving the license to a dedicated bot identity
+# is BEST PRACTICE, never a compliance requirement, and no card may imply otherwise; and
+# the state-2 finding survives in essence -- a license scoped to one OSE for RPA does not
+# cover a person's own use of Microsoft 365 -- but its framing is "this license does not
+# cover your own use", never "this license may not sit on you".
+# UNAFFECTED (EX-09): the unattended SKU still cannot satisfy a human's entitlement, so it
+# is never a survivor in netting logic and its alias/suiteIncludes rows stay pinned absent.
+# Everything here stays advisory and attributes the rule to Microsoft's terms
+# (verify-with-reseller confidence class).
 #
 # Three states (F7):
 #   State 1 -- the account holds OTHER paid licensing besides the unattended SKU: the
-#             person is (or may be) covered by that, and the BOT is the trap (its
-#             license pinned to a human identity). UNATTENDED_COHOLD, Tier 2 / Review /
-#             Savings 0.
-#   State 2 -- the unattended SKU is the account's ONLY paid license AND interactive
-#             evidence exists: direct licensing shortfall (the unattended grant cannot
-#             cover a person's interactive use). UNATTENDED_HUMAN_USE, Tier 3 / High /
-#             Savings 0 / ComplianceCost 0 -- deliberately 0: pricing the "proper USL"
-#             would be an invented figure (110's B1 school); the text names what is
-#             needed instead.
+#             person is (or may be) covered by that, and where the unattended license
+#             sits is a hygiene question. UNATTENDED_COHOLD, Tier 2 / Review / Savings 0.
+#   State 2 -- the unattended SKU is the account's ONLY paid license AND a person's own
+#             use of Microsoft 365 is evidenced: that use is not covered by this license.
+#             UNATTENDED_HUMAN_USE, Tier 3 / Review / Savings 0 / ComplianceCost 0 --
+#             deliberately 0: pricing the "proper USL" would be an invented figure
+#             (110's B1 school); the text names what is needed instead.
 #   State 3 -- disabled holder: 010-DisabledAccount already books that reclaim; this
 #             scenario defers via Test-DisabledForRemoval and ships NO code for it.
-# A fourth shape (enabled, unattended-only, NO interactive evidence) is likely a bot
-# correctly doing bot work under a human-style named account -- still an
-# assignment-hygiene review, emitted under UNATTENDED_COHOLD with its own wording.
+# The enabled, unattended-only, NO-person-evidence shape is a bot correctly doing bot work
+# under a human-style named account -- assignment hygiene, emitted under UNATTENDED_COHOLD
+# in three arms: the audit's own automation verdict, a record that settles nothing either
+# way, and a genuinely silent account.
 #
 # THE STATE-2 GATE IS A POSITIVE FACT, NOT AN ALLOW-LIST (review fix, 2026-08-29).
 # The first draft gated state 2 on "no recognised human base suite", where anything the
@@ -133,14 +146,54 @@
         # SPE_E3, so leaving them in the residual would make the unattended license count
         # as its own cover and kill state 2 outright. (MIRROR of 025:96-97's relationship,
         # inverted: 025 ADDS SPE_E3_RPA1 to its premium set because a NON-HUMAN holder
-        # belongs there; here no unattended SKU may ever read as human cover -- the
-        # settled F7/A4 ruling.)
-        # PAID, not merely held: SkuInventory.psm1:135-138 builds FreeSkuSet from the
-        # explicit 0.00 price rows only, so an UNPRICED partnumber counts as PAID -- the
-        # conservative direction, since an unknown paid SKU then softens the card instead
-        # of licensing an accusation. A viral/free co-hold (FLOW_FREE, TEAMS_EXPLORATORY)
-        # licenses nobody's sign-in and must not defeat the gate, which is what makes the
-        # card's "only substantive license" wording true.
+        # belongs there; here no unattended SKU may ever read as human cover -- EX-09's
+        # never-a-survivor rule.)
+        #
+        # EX-32 (2026-08-29) -- WHY THE RESIDUAL IS NOT DISMISSED THROUGH PRICE.
+        # The first version ignored a residual SKU whenever SkuData.FreeSkuSet contained it,
+        # and SkuInventory.psm1:135-138 / Helpers.psm1:2505 build FreeSkuSet from the
+        # explicit 0.00 rows of M365SkuPricing.csv ALONE. That is a PRICE set, not a
+        # "licenses nobody" set. DEVELOPERPACK -- "Office 365 E3 Developer", a full user
+        # subscription -- carries a 0.00 row, so a developer holding the unattended SKU
+        # beside it was told at High confidence that the unattended license was their only
+        # substantive one, on the very row whose Assigned Licenses column named the
+        # Developer subscription. The original CRITICAL had re-opened through price.
+        # The dismissal is now FAIL-CLOSED and needs BOTH conditions: the partnumber is on
+        # the explicit list below AND it is priced 0.00. Priced, unpriced, unknown, or
+        # free-but-unlisted all count as other licensing and route to the gentler card.
+        # (The price half is the second lock, not the criterion: if Microsoft ever charges
+        # for one of these, the SKU leaves FreeSkuSet and the card softens -- the safe
+        # direction. Neither condition alone may dismiss anything.)
+        #
+        # EVERY ENTRY VERIFIED against the catalogue on 2026-08-29: each has an explicit
+        # 0.00 row in M365SkuPricing.csv, none is in premiumSuites, none has a suiteIncludes
+        # row or a planCapabilityAliases entry, and each friendly name identifies a free
+        # self-service or tenant-service add-on that grants no Exchange mailbox, no Office
+        # application, and no Teams/SharePoint/OneDrive user entitlement:
+        #   FLOW_FREE                      Microsoft Power Automate Free
+        #   FLOW_P2_VIRAL                  Power Automate Trial
+        #   POWERAPPS_VIRAL                Microsoft Power Apps Plan 2 Trial
+        #   POWERAPPS_DEV                  Microsoft Power Apps for Developer
+        #   POWER_BI_STANDARD              Microsoft Fabric (Free)
+        #   CCIBOTS_PRIVPREV_VIRAL         Microsoft Copilot Studio Viral Trial
+        #   Power_Pages_vTrial_for_Makers  Power Pages vTrial for Makers
+        #   RIGHTSMANAGEMENT_ADHOC         Rights Management Adhoc
+        #   WINDOWS_STORE                  Windows Store for Business
+        #   MCOPSTNC                       Communications Credits (a billing vehicle)
+        #   PHONESYSTEM_VIRTUALUSER        Microsoft Teams Phone Resource Account
+        # DELIBERATELY ABSENT, each for a stated reason -- an omission only ever softens a
+        # card, so "unverified" costs a finding while a wrong dismissal costs a person:
+        #   DEVELOPERPACK -- Office 365 E3 Developer IS a user subscription (the EX-32 repro).
+        #   TEAMS_EXPLORATORY, Microsoft_Teams_Exploratory_Dept, TEAMS_FREE, STREAM -- these
+        #     give a person real collaboration workloads, so whether they cover that person
+        #     is exactly the question the gentler card asks instead of assuming an answer.
+        #     (The pre-EX-32 header named TEAMS_EXPLORATORY as a co-hold that "licenses
+        #     nobody's sign-in". That was the same faith-in-the-price-row mistake.)
+        #   Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2 -- its 0.00 row is a
+        #     placeholder (BF-034) and it carries a suiteIncludes row.
+        #   Microsoft_Teams_Rooms_Basic, DYN365_BUSINESS_MARKETING,
+        #     Dynamics_365_Customer_Insights -- out-of-scope products whose 0.00 rows this
+        #     repo has not verified as a real list price.
         # Statement-form assignment, never `$x = if (...) { $set }`: an if-EXPRESSION
         # assignment ENUMERATES the HashSet and silently loses its OrdinalIgnoreCase
         # comparer (PR #199 cubic P1).
@@ -148,8 +201,16 @@
         if ($tenant -and $tenant.SkuData -and $tenant.SkuData.ContainsKey('FreeSkuSet') -and $tenant.SkuData.FreeSkuSet) {
             $freeSkuSet274 = $tenant.SkuData.FreeSkuSet
         }
+        $nonHumanFreeAddOns274 = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase)
+        foreach ($allowedFree274 in @('FLOW_FREE', 'FLOW_P2_VIRAL', 'POWERAPPS_VIRAL', 'POWERAPPS_DEV',
+                                      'POWER_BI_STANDARD', 'CCIBOTS_PRIVPREV_VIRAL', 'Power_Pages_vTrial_for_Makers',
+                                      'RIGHTSMANAGEMENT_ADHOC', 'WINDOWS_STORE', 'MCOPSTNC', 'PHONESYSTEM_VIRTUALUSER')) {
+            [void]$nonHumanFreeAddOns274.Add($allowedFree274)
+        }
         $otherSkus274 = @($ctx.SkuList | Where-Object { $_ -and -not (& $isUnattendedSku274 $_) })
-        $otherPaidSkus274 = @($otherSkus274 | Where-Object { -not $freeSkuSet274.Contains($_) })
+        $otherPaidSkus274 = @($otherSkus274 | Where-Object {
+            -not ($nonHumanFreeAddOns274.Contains($_) -and $freeSkuSet274.Contains($_))
+        })
         $unattendedOnly274 = ($otherPaidSkus274.Count -eq 0)
 
         # WORDING ONLY -- this recognition list decides how confidently state 1 speaks, and
@@ -167,40 +228,110 @@
             if ($sku -in $humanBaseLiterals274 -or $canonical274 -in $humanBaseLiterals274) { $hasHumanBase274 = $true; break }
         }
 
-        # Interactive evidence: a recorded interactive sign-in, or any measured workload
-        # activity. The canonical string-or-empty idiom (215:50) -- LastSignIn is a
-        # [string] and '' means "no sign-in on record".
-        $hasSignInEvidence274 = -not [string]::IsNullOrWhiteSpace([string]$ctx.LastSignIn)
-        $hasInteractiveEvidence274 = $hasSignInEvidence274 -or $ctx.HasAnyActivity
+        # -- PERSONHOOD EVIDENCE (EX-33) -------------------------------------------------
+        # This is the ONE gate that decides whether a named individual is told their own use
+        # of Microsoft 365 is not covered, so every signal it reads has to be one a
+        # correctly-working bot does NOT produce. The first version read "LastSignIn
+        # non-empty OR ctx.HasAnyActivity" and BOTH halves were the bot's own output:
+        # HasAnyActivity (UserContext.psm1:644) is EmailTotal/TeamsTotal/ODTotal/SPTotal
+        # plus the desktop/web/mobile client flags, and an unattended Apps bot driving
+        # Office inside its single OSE produces exactly those -- UsesDesktop most of all,
+        # since that IS the pattern this SKU exists to license. Every active production bot
+        # therefore funnelled into the accusing branch, which is this scenario's MAIN
+        # population, not an edge case. And LastSignIn is "last sign-in ever on record", so
+        # a human who signed in once to set the bot up two years ago kept the card alive
+        # forever.
+        #
+        # (a) RECENCY. DaysSinceSignIn is declared [object] holding [int] or '' (Classes.psm1
+        # :59-70) and `0 -ne ''` is $false in PowerShell -- the empty string coerces to the
+        # LEFT operand's type -- so the `-ne ''` shape silently drops a SAME-DAY sign-in,
+        # which was live money at 050:90. The canonical idiom is IsNullOrWhiteSpace on the
+        # stringified value (215:50). The window is the run's own dormancy threshold, so
+        # this card and 040 can never disagree about what "recent" means (040:27's idiom).
+        $inactiveDays274 = if ($tenant -and $tenant.ContainsKey('InactiveSignInDays')) { $tenant.InactiveSignInDays } else { 30 }
+        $hasSignInRecord274 = -not [string]::IsNullOrWhiteSpace([string]$ctx.LastSignIn)
+        $signInAgeMeasured274 = -not [string]::IsNullOrWhiteSpace([string]$ctx.DaysSinceSignIn)
+        $hasSignInEvidence274 = $hasSignInRecord274 -and $signInAgeMeasured274 -and ([int]$ctx.DaysSinceSignIn -lt $inactiveDays274)
 
-        if ($unattendedOnly274 -and $hasInteractiveEvidence274) {
-            # State 2 -- the person's use is riding a license that cannot legally cover it.
-            # Compliance lane, no invented euro figure.
+        # (b) HUMAN-DISTINCTIVE ACTIVITY. Test-HasHumanTeamsSignal is this repo's own
+        # discriminator (a real call, a private 1:1 chat, an organized meeting -- each needs
+        # a live participant, not merely a process). Mail counts only when the mailbox BOTH
+        # sends and reads: a bot sending through Graph moves EmailSend on its own, and
+        # inbound mail moves EmailReceive without anybody doing anything at all. Inbound-only
+        # mail, ODSynced, and the UsesDesktop/UsesWeb/UsesMobile flags are deliberately NOT
+        # read here -- unattended Apps automation is precisely what produces them.
+        $hasHumanTeamsSignal274 = Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized
+        $hasHumanMailSignal274 = ($ctx.EmailSend -gt 0 -and $ctx.EmailRead -gt 0)
+        $hasHumanActivity274 = $hasHumanTeamsSignal274 -or $hasHumanMailSignal274
+
+        # (c) THE AUDIT'S OWN AUTOMATION VERDICT wins outright (EX-29, subsumed here). When
+        # the non-interactive sign-in log says this account's traffic is unattended
+        # automation, nothing above is strong enough to name a person; the seat routes to
+        # its own wording arm rather than to silence, so the card still states what was
+        # found. DELIBERATELY NOT 030/040's shape, where a human Teams signal OVERRIDES the
+        # Automation verdict: there the human signal protects the user FROM a Tier-1 reclaim,
+        # here it would push them INTO a compliance card. The same evidence must break in
+        # the direction that does not accuse.
+        $niAutomation274 = ($ctx.NiSignatureVerdict -eq 'Automation')
+        $hasPersonEvidence274 = (-not $niAutomation274) -and ($hasSignInEvidence274 -or $hasHumanActivity274)
+
+        # House Oxford join, shared by the two places this card lists things.
+        $joinNames274 = {
+            param([string[]]$Names)
+            if ($Names.Count -eq 0) { return '' }
+            if ($Names.Count -eq 1) { return $Names[0] }
+            if ($Names.Count -eq 2) { return "$($Names[0]) and $($Names[1])" }
+            return ($Names[0..($Names.Count - 2)] -join ', ') + ", and $($Names[-1])"
+        }
+
+        if ($unattendedOnly274 -and $hasPersonEvidence274) {
+            # State 2 -- a person's own use of Microsoft 365 is evidenced on an account whose
+            # only license covers Microsoft 365 in ONE OSE for RPA. Compliance lane, no
+            # invented euro figure, and no claim that the assignment itself is a breach
+            # (EX-31 -- Learn permits a regular user account outright).
             # The conclusion clause must never outrun the evidence clause: on the
             # activity-only path the card previously cited "their sign-ins" right after
-            # declining to claim one (the S1-S6 cross-sentence-coherence class), so
-            # evidence and claim are chosen together in one branch.
+            # declining to claim one (the S1-S6 cross-sentence-coherence class), so evidence
+            # and claim are chosen together in one branch.
             if ($hasSignInEvidence274) {
-                $evidence274 = "an interactive sign-in is on record (last: $($ctx.LastSignIn))"
-                $claim274 = "Under Microsoft's licensing terms an unattended license cannot cover a person's interactive use, so this person is effectively unlicensed for their sign-ins -- verify the assignment terms with your reseller."
+                $signInAge274 = if ([int]$ctx.DaysSinceSignIn -le 0) { 'today' } else { "$(Get-LoaCountPhrase -Count ([int]$ctx.DaysSinceSignIn) -Singular 'day') ago" }
+                $evidence274 = "an interactive sign-in was recorded $signInAge274 (last: $($ctx.LastSignIn))"
+                $claim274 = "It does not cover a person's own use of Microsoft 365, so anyone working from this account would need their own subscription."
             } else {
-                $evidence274 = 'workload activity is on record for this account'
-                $claim274 = "Under Microsoft's licensing terms an unattended license cannot cover a person's own use of Microsoft 365, so that recorded workload use appears to be unlicensed -- verify the assignment terms with your reseller."
+                # Name the signals that actually fired, so the reader can check the claim
+                # against their own knowledge of the account rather than take it on trust.
+                $humanSignals274 = @()
+                if ($ctx.TeamsCalls -gt 0) { $humanSignals274 += (Get-LoaCountPhrase -Count $ctx.TeamsCalls -Singular 'Teams call') }
+                if ($ctx.TeamsPrivateMsg -gt 0) { $humanSignals274 += (Get-LoaCountPhrase -Count $ctx.TeamsPrivateMsg -Singular 'private Teams chat message') }
+                if ($ctx.TeamsMeetingsOrganized -gt 0) { $humanSignals274 += (Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'organized Teams meeting') }
+                if ($hasHumanMailSignal274) { $humanSignals274 += 'mail both sent and read from this mailbox' }
+                $evidence274 = "this account shows $(& $joinNames274 $humanSignals274)"
+                $claim274 = "It does not cover a person's own use of Microsoft 365, so that recorded use would need its own subscription."
             }
             $rec = [Recommendation]::new()
             $rec.Tag = 'UNATTENDED_HUMAN_USE'
             $rec.Category = 'Unattended License Compliance'
-            $rec.Text = "This account's only substantive license is $unattendedName274, an unattended/RPA license, yet $evidence274. $claim274 Review whether a standard user subscription should be assigned and the unattended license moved to a dedicated bot or service identity."
-            $rec.Savings = 0; $rec.ComplianceCost = 0; $rec.Confidence = 'High'; $rec.Tier = 3
+            # The closing pair keeps the two questions apart (EX-31): the SUBSCRIPTION is
+            # the finding, and where the unattended license sits is best practice beside it.
+            # A Tier-3 card that recommends the move without saying which is which reads as
+            # though the assignment were the breach, which is the A4 error this file exists
+            # to correct.
+            $rec.Text = "This account's only substantive license is $unattendedName274, an unattended/RPA license, yet $evidence274. An unattended license covers Microsoft 365 use in a single device or virtual machine, for robotic process automation only. $claim274 Review whether a standard user subscription should be assigned for that use. Moving the unattended license to a dedicated bot or service identity is good practice, though Microsoft's terms allow an unattended license on a regular user account -- verify the assignment terms with your reseller."
+            # Confidence Review, not High (EX-33): the signals above are the best this audit
+            # holds, but none of them PROVES a person rather than a well-behaved bot. A card
+            # that names an individual states its own evidence strength honestly.
+            $rec.Savings = 0; $rec.ComplianceCost = 0; $rec.Confidence = 'Review'; $rec.Tier = 3
             return $rec
         }
 
         $rec = [Recommendation]::new()
         $rec.Tag = 'UNATTENDED_COHOLD'
         if ($hasHumanBase274) {
-            # State 1 -- the human is covered by a standard license; the automation the
-            # unattended license was bought for is the exposed party.
-            $rec.Text = "This account holds $unattendedName274 alongside a standard user license. Microsoft's licensing terms assign unattended licenses to dedicated bot or service identities, not to named user accounts -- verify the assignment terms with your reseller. While the unattended license sits on this account, the automation it was bought for may be running unlicensed. Consider moving the unattended license to a dedicated bot identity and keeping this account on its standard user license alone."
+            # State 1 -- the person is covered by a standard license, so the only live
+            # question is where the unattended license sits. Best practice, NOT a breach
+            # (EX-31): Learn permits a regular user account explicitly, and the real
+            # constraint is the single-OSE scope of the license itself.
+            $rec.Text = "This account holds $unattendedName274 alongside a standard user license. Microsoft's terms allow an unattended license to sit on a regular user account, so this is an assignment-hygiene review rather than a compliance gap. Each unattended license covers Microsoft 365 use in a single device or virtual machine, for robotic process automation only. Consider moving the unattended license to a dedicated bot or service identity, which keeps the automation's single-machine rights separate from the person's own use -- verify the assignment terms with your reseller."
         } elseif (-not $unattendedOnly274) {
             # State 1, unrecognised residual -- other paid licensing IS assigned, but this
             # audit does not classify it as a user base suite. Name it and ask; never
@@ -210,18 +341,41 @@
             if ($otherNames274.Count -gt 3) {
                 $otherNames274 = @($otherNames274[0..2]) + @("$($otherNames274.Count - 3) more")
             }
-            if ($otherNames274.Count -eq 1) {
-                $otherNamesText274 = $otherNames274[0]
-            } elseif ($otherNames274.Count -eq 2) {
-                $otherNamesText274 = "$($otherNames274[0]) and $($otherNames274[1])"
+            $otherNamesText274 = & $joinNames274 $otherNames274
+            $rec.Text = "This account holds $unattendedName274, an unattended/RPA license, alongside $otherNamesText274. Microsoft's terms allow an unattended license to sit on a regular user account, so this is an assignment-hygiene review rather than a compliance gap. Each unattended license covers Microsoft 365 use in a single device or virtual machine, for robotic process automation only. Review whether the rest of this account's licensing covers the person's own use, and consider moving the unattended license to a dedicated bot or service identity -- verify the assignment terms with your reseller."
+        } elseif ($niAutomation274) {
+            # Unattended-only, and the audit's OWN non-interactive sign-in profiling reads
+            # this account as automation (EX-33's route-away arm). The silent-bot text below
+            # would be false here -- there IS a record, it just is not a person's.
+            # NiEvidence is the collector's pre-built sentence (leading space, scenarios
+            # append it verbatim); Get-NiSignatureAssessment always emits it beside an
+            # Automation verdict, and the fallback exists so the following clause can never
+            # dangle on an empty string.
+            $niNote274 = if (-not [string]::IsNullOrWhiteSpace($ctx.NiEvidence)) { $ctx.NiEvidence } else { " This run's non-interactive sign-in profiling read the account's traffic as unattended automation." }
+            $rec.Text = "This account's only substantive license is $unattendedName274, an unattended/RPA license.$niNote274 On that evidence the account is doing the work this license was bought for, so this is assignment hygiene rather than a licensing gap. Microsoft's terms allow an unattended license on a regular user account. Consider moving the workload to a dedicated bot or service identity so the machine it runs on is unambiguous -- verify the assignment terms with your reseller."
+        } elseif ($hasSignInRecord274 -or $ctx.HasAnyActivity) {
+            # Unattended-only, something IS on record, but nothing on it separates a person
+            # from the bot: a sign-in older than the run's own dormancy window, or activity
+            # of exactly the kind unattended Apps automation produces. Saying "no sign-in or
+            # workload activity is on record" here would be false, which is why this arm
+            # exists at all rather than folding into the silent one.
+            $traceParts274 = @()
+            if ($hasSignInRecord274 -and $signInAgeMeasured274) {
+                $traceParts274 += " The most recent interactive sign-in was $(Get-LoaCountPhrase -Count ([int]$ctx.DaysSinceSignIn) -Singular 'day') ago (last: $($ctx.LastSignIn)), outside this run's $inactiveDays274-day activity window."
+            } elseif ($hasSignInRecord274) {
+                $traceParts274 += " An interactive sign-in is on record (last: $($ctx.LastSignIn)), but its age could not be measured on this run."
             } else {
-                $otherNamesText274 = ($otherNames274[0..($otherNames274.Count - 2)] -join ', ') + ", and $($otherNames274[-1])"
+                $traceParts274 += ' No interactive sign-in is on record.'
             }
-            $rec.Text = "This account holds $unattendedName274, an unattended/RPA license, alongside $otherNamesText274. Microsoft's licensing terms assign unattended licenses to dedicated bot or service identities, not to named user accounts -- verify the assignment terms with your reseller. Review whether the rest of this account's licensing covers the person's own use, and consider moving the unattended license to a dedicated bot identity."
+            if ($ctx.HasAnyActivity) {
+                $traceParts274 += ' Workload activity is on record, but it is of the kind unattended automation also produces.'
+            }
+            $traceNote274 = ($traceParts274 -join '')
+            $rec.Text = "This account's only substantive license is $unattendedName274, an unattended/RPA license.$traceNote274 Nothing on record separates a person's own use from the automation this license pays for. Microsoft's terms allow an unattended license on a regular user account, so this is assignment hygiene rather than a licensing gap. Consider moving the workload to a dedicated bot or service identity, and review whether anyone signs in to this account interactively -- verify the assignment terms with your reseller."
         } else {
-            # Enabled, unattended-only, silent: likely a bot correctly doing unattended
+            # Enabled, unattended-only, genuinely silent: a bot correctly doing unattended
             # work under a human-style named account -- assignment hygiene, not a shortfall.
-            $rec.Text = "This account's only substantive license is $unattendedName274, and no interactive sign-in or workload activity is on record -- consistent with a bot correctly doing unattended work under a human-style named account. Microsoft's licensing terms assign unattended licenses to dedicated bot or service identities, so moving this workload to a dedicated bot identity may be worth reviewing as assignment hygiene -- verify the assignment terms with your reseller."
+            $rec.Text = "This account's only substantive license is $unattendedName274, and no interactive sign-in or workload activity is on record -- consistent with a bot correctly doing unattended work under a human-style named account. Microsoft's terms allow an unattended license on a regular user account, so this is assignment hygiene rather than a licensing gap. Consider moving the workload to a dedicated bot or service identity -- verify the assignment terms with your reseller."
         }
         $rec.Savings = 0; $rec.ComplianceCost = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         return $rec

@@ -61067,7 +61067,7 @@ Describe 'EX-10 -- 274-UnattendedRpaReview: unattended/RPA license on a human-st
         $r[0].Savings | Should -Be 0
         $r[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'SPE_E3_RPA1')))
         $r[0].Text | Should -Match 'alongside a standard user license'
-        $r[0].Text | Should -Match 'moving the unattended license to a dedicated bot identity'
+        $r[0].Text | Should -Match 'moving the unattended license to a dedicated bot or service identity'
         # M2 discriminator: a covered human must route to the hygiene tag, never the
         # compliance one (New-BaseUserContext carries a LastSignIn, so an INVERTED state
         # split would emit UNATTENDED_HUMAN_USE on exactly this fixture).
@@ -61090,19 +61090,25 @@ Describe 'EX-10 -- 274-UnattendedRpaReview: unattended/RPA license on a human-st
         $r[0].Text | Should -Match 'alongside a standard user license'
     }
 
-    It 'State 2: unattended-only holder with an interactive sign-in fires UNATTENDED_HUMAN_USE at Tier 3/High, Savings 0 AND ComplianceCost 0' {
+    It 'State 2: unattended-only holder with a RECENT interactive sign-in fires UNATTENDED_HUMAN_USE at Tier 3/Review, Savings 0 AND ComplianceCost 0' {
+        # EX-33 changed the Confidence to Review and EX-31 the framing: the finding is that
+        # the license does not cover the person's own use, never that the assignment itself
+        # is a breach. The fixture's DaysSinceSignIn (10) is inside the tenant's
+        # InactiveSignInDays (30), which is what makes the sign-in count as evidence at all.
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E3_RPA1')
         $results = Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant
         $r = @($results | Where-Object { $_.Tag -eq 'UNATTENDED_HUMAN_USE' })
         $r.Count | Should -Be 1
         $r[0].Tier | Should -Be 3
-        $r[0].Confidence | Should -Be 'High'
+        $r[0].Confidence | Should -Be 'Review' -Because 'EX-33: no signal this audit holds PROVES a person rather than a well-behaved bot'
         $r[0].Savings | Should -Be 0
         $r[0].ComplianceCost | Should -Be 0 -Because 'pricing the proper USL would be an invented figure (the 110/B1 school) -- the text names what is needed instead'
         $r[0].Category | Should -Be 'Unattended License Compliance'
-        $r[0].Text | Should -Match "cannot cover a person's interactive use"
+        $r[0].Text | Should -Match 'single device or virtual machine, for robotic process automation only'
+        $r[0].Text | Should -Match "does not cover a person's own use of Microsoft 365"
         $r[0].Text | Should -Match ([regex]::Escape("last: $($ctx.LastSignIn)")) -Because 'the evidence clause cites the recorded interactive sign-in'
+        $r[0].Text | Should -Match '10 days ago' -Because 'EX-33: the card must state HOW OLD the sign-in is, which is the fact the old version never checked'
         @($results | Where-Object { $_.Tag -eq 'UNATTENDED_COHOLD' }).Count | Should -Be 0
     }
 
@@ -61118,7 +61124,7 @@ Describe 'EX-10 -- 274-UnattendedRpaReview: unattended/RPA license on a human-st
         $r[0].Confidence | Should -Be 'Review'
         $r[0].Text | Should -Match 'no interactive sign-in or workload activity is on record'
         $r[0].Text | Should -Match 'consistent with a bot correctly doing unattended work'
-        $r[0].Text | Should -Not -Match "cannot cover a person's interactive use"
+        $r[0].Text | Should -Not -Match "does not cover a person's own use"
         @($results | Where-Object { $_.Tag -eq 'UNATTENDED_HUMAN_USE' }).Count | Should -Be 0
     }
 
@@ -61215,7 +61221,10 @@ Describe 'EX-10 -- 274-UnattendedRpaReview: unattended/RPA license on a human-st
             $results[0].Tag | Should -Be 'UNATTENDED_COHOLD' -Because "$other is real paid licensing on the account, so the accusation's premise is false"
             $results[0].Tier | Should -Be 2
             $results[0].Confidence | Should -Be 'Review'
-            $results[0].Text | Should -Not -Match 'effectively unlicensed'
+            # Live discriminator (the pre-EX-31 'effectively unlicensed' phrase is gone from
+            # the file, so pinning it would be vacuous): state 2's own claim sentence must
+            # be absent from the gentler card.
+            $results[0].Text | Should -Not -Match "does not cover a person's own use of Microsoft 365"
             # The card must NAME what else is held and ask, rather than assert.
             $friendly = Resolve-SkuFriendlyName $other
             $friendly | Should -Not -Be $other -Because 'a friendly name identical to the partnumber would make the name assertion vacuous'
@@ -61308,22 +61317,28 @@ Describe 'EX-10 -- 274-UnattendedRpaReview: unattended/RPA license on a human-st
     }
 
     It 'EX-10 evidence coherence: on the activity-only path the conclusion follows the evidence -- it must not cite sign-ins it just declined to claim' {
+        # EX-33 rewrote what "activity" means here: a bare HasAnyActivity no longer reaches
+        # state 2 (it is the bot's own output), so the fixture now carries a HUMAN-distinctive
+        # Teams signal. The coherence property under test is unchanged.
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E3_RPA1')
         $ctx.LastSignIn = ''
+        $ctx.DaysSinceSignIn = ''
         $ctx.HasAnyActivity = $true
+        $ctx.TeamsCalls = 3
+        $ctx.TeamsTotal = 3
         $results = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant)
         $results.Count | Should -Be 1
         $results[0].Tag | Should -Be 'UNATTENDED_HUMAN_USE'
-        $results[0].Text | Should -Match 'workload activity is on record'
-        $results[0].Text | Should -Match 'that recorded workload use appears to be unlicensed'
+        $results[0].Text | Should -Match 'this account shows 3 Teams calls'
+        $results[0].Text | Should -Match 'that recorded use would need its own subscription'
         $results[0].Text | Should -Not -Match 'sign-in' -Because 'the evidence clause declined to claim a sign-in, so no later clause may cite one'
         # Control: the sign-in path keeps its own conclusion, so this is a per-path split
         # and not a blanket rewording.
         $ctx2 = New-BaseUserContext
         $ctx2.SkuList = @('SPE_E3_RPA1')
         $r2 = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx2 -TenantContext $script:exuTenant)
-        $r2[0].Text | Should -Match 'effectively unlicensed for their sign-ins'
+        $r2[0].Text | Should -Match 'anyone working from this account would need their own subscription'
     }
 
     It 'EX-10 deference: a dormancy claim suppresses this card -- 040 books the reclaim and 274 stays silent (chained, real 040)' {
@@ -61350,6 +61365,335 @@ Describe 'EX-10 -- 274-UnattendedRpaReview: unattended/RPA license on a human-st
             $res = @(Invoke-Scenarios -Scenarios @($stub, $script:r274) -Context $c -TenantContext $script:exuTenant)
             @($res | Where-Object { $_.Tag -in @('UNATTENDED_COHOLD', 'UNATTENDED_HUMAN_USE') }).Count |
                 Should -Be 0 -Because "$tag must suppress the unattended review"
+        }
+    }
+
+    # =================================================================================
+    # Round 3 (2026-08-29): EX-31 / EX-32 / EX-33. The card is Tier 3 and names a real
+    # employee, so every test below pins a direction in which it must NOT accuse, each
+    # paired with the control that proves the mechanism can still fire.
+    # =================================================================================
+
+    It 'EX-31: no arm claims the ASSIGNMENT is a breach -- Learn permits a regular user account outright' {
+        # Microsoft Learn, "Overview of the unattended robotic process automation with
+        # Microsoft 365 Apps for enterprise": "The account can be a regular user account, a
+        # system/service account, or a robot account." Ruling A4 said the opposite and the
+        # first draft rendered A4 verbatim on every card. The restriction is on USE -- one
+        # OSE, RPA only -- which is what every arm must say instead.
+        $arms = @(
+            @{ Name = 'state 1, recognised base';   Skus = @('SPE_E3_RPA1', 'SPE_E3');              Prep = {} }
+            @{ Name = 'state 1, other licensing';   Skus = @('SPE_E3_RPA1', 'EXCHANGEENTERPRISE');  Prep = {} }
+            @{ Name = 'state 2, person evidenced';  Skus = @('SPE_E3_RPA1');                        Prep = {} }
+            @{ Name = 'automation verdict';         Skus = @('SPE_E3_RPA1');                        Prep = { param($c) $c.NiSignatureVerdict = 'Automation'; $c.NiEvidence = ' Non-interactive sign-in log (last 7 days): 40 events, 1 distinct application (Bot Runner), 0% from a registered device.' } }
+            @{ Name = 'stale record';               Skus = @('SPE_E3_RPA1');                        Prep = { param($c) $c.DaysSinceSignIn = 730 } }
+            @{ Name = 'silent bot';                 Skus = @('SPE_E3_RPA1');                        Prep = { param($c) $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; $c.HasAnyActivity = $false } }
+        )
+        foreach ($arm in $arms) {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $arm.Skus
+            & $arm.Prep $ctx
+            $results = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant)
+            $results.Count | Should -Be 1 -Because "$($arm.Name) must still produce a card"
+            $results[0].Text | Should -Not -Match 'not to named user accounts' -Because "$($arm.Name): Learn says a regular user account is allowed"
+            $results[0].Text | Should -Not -Match 'assign unattended licenses to dedicated bot' -Because "$($arm.Name): the A4 framing is retired"
+            $results[0].Text | Should -Match 'allow an unattended license (to sit on|on) a regular user account' -Because "$($arm.Name): the card must state the permission it corrected"
+            $results[0].Text | Should -Match 'verify the assignment terms with your reseller' -Because "$($arm.Name): Product Terms territory stays verify-with-reseller"
+        }
+    }
+
+    It 'EX-31: the two state-1 arms frame the move as best practice, and the automation arm as hygiene -- never as a requirement' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3_RPA1', 'SPE_E3')
+        $r = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant)
+        $r[0].Text | Should -Match 'assignment-hygiene review rather than a compliance gap'
+        $r[0].Text | Should -Match 'single device or virtual machine, for robotic process automation only' -Because 'the real Learn restriction is the single-OSE use scope'
+        # The old card also claimed the automation "may be running unlicensed" while it sat
+        # on a human account. It is licensed wherever it sits -- that claim is retired.
+        $r[0].Text | Should -Not -Match 'may be running unlicensed'
+    }
+
+    It 'EX-31: state 2 survives in essence -- it claims the license does not cover the USE, not that it may not sit on a person' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3_RPA1')
+        $r = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant)
+        $r[0].Tag | Should -Be 'UNATTENDED_HUMAN_USE'
+        $r[0].Tier | Should -Be 3 -Because 'the compliance lane is unchanged -- only the framing moved'
+        $r[0].Text | Should -Match "It does not cover a person's own use of Microsoft 365"
+        $r[0].Text | Should -Not -Match 'effectively unlicensed'
+        $r[0].Text | Should -Not -Match 'this person is'
+    }
+
+    It 'EX-32 REPRO: a DEVELOPERPACK co-holder gets the gentler card that NAMES Office 365 E3 Developer' {
+        # DEVELOPERPACK ("Office 365 E3 Developer") carries an explicit 0.00 row, so the old
+        # FreeSkuSet dismissal deleted it from the residual and accused a developer holding a
+        # full Office 365 E3 Developer subscription -- on the same row whose Assigned
+        # Licenses column named it. Non-vacuity first: the price row really is 0.00, i.e.
+        # this fixture reproduces the fail-open door rather than merely a missing SKU.
+        $script:minimalSkuData.FreeSkuSet.Contains('DEVELOPERPACK') | Should -BeTrue -Because 'the repro depends on DEVELOPERPACK actually being a zero-priced row'
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3_RPA1', 'DEVELOPERPACK')
+        $results = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant)
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'UNATTENDED_COHOLD' -Because 'a full user subscription is other licensing, whatever its price row says'
+        $results[0].Tier | Should -Be 2
+        $results[0].Confidence | Should -Be 'Review'
+        $results[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'DEVELOPERPACK')))
+        $results[0].Text | Should -Match "Review whether the rest of this account's licensing covers the person's own use"
+    }
+
+    It 'EX-32: the dismissal is an ALLOW-LIST, so a zero-priced SKU that is not on it counts as other licensing' {
+        # Every fixture below has an explicit 0.00 row (so the OLD price-only gate dismissed
+        # all of them) but is deliberately absent from the allow-list: each gives a person
+        # something real, or its 0.00 row is unverified. Fail-closed means they soften the
+        # card rather than licensing an accusation.
+        foreach ($free in @('TEAMS_EXPLORATORY', 'TEAMS_FREE', 'STREAM', 'Microsoft_Teams_Rooms_Basic')) {
+            $script:minimalSkuData.FreeSkuSet.Contains($free) | Should -BeTrue -Because "$free must really be zero-priced or this case proves nothing"
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3_RPA1', $free)
+            $results = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant)
+            $results.Count | Should -Be 1
+            $results[0].Tag | Should -Be 'UNATTENDED_COHOLD' -Because "$free is free-but-unlisted, which the fail-closed gate treats as other licensing"
+        }
+    }
+
+    It 'EX-32 CONTROL: the eleven verified non-human free add-ons still dismiss, so the gate did not simply close' {
+        # The discriminating half -- without it the allow-list would be indistinguishable
+        # from deleting the state-2 path. Each entry is also asserted to be genuinely
+        # zero-priced, which is the second lock the scenario requires.
+        foreach ($allowed in @('FLOW_FREE', 'FLOW_P2_VIRAL', 'POWERAPPS_VIRAL', 'POWERAPPS_DEV', 'POWER_BI_STANDARD',
+                               'CCIBOTS_PRIVPREV_VIRAL', 'Power_Pages_vTrial_for_Makers', 'RIGHTSMANAGEMENT_ADHOC',
+                               'WINDOWS_STORE', 'MCOPSTNC', 'PHONESYSTEM_VIRTUALUSER')) {
+            $script:minimalSkuData.FreeSkuSet.Contains($allowed) | Should -BeTrue -Because "$allowed must carry an explicit 0.00 row -- the allow-list's second lock"
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3_RPA1', $allowed)
+            $results = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant)
+            $results.Count | Should -Be 1
+            $results[0].Tag | Should -Be 'UNATTENDED_HUMAN_USE' -Because "$allowed licenses no person, so the unattended license really is the only substantive one"
+        }
+    }
+
+    It 'EX-32: both locks are required -- an allow-listed SKU that is NOT zero-priced counts as other licensing' {
+        # The price half is the second lock, not the criterion. A cloned SkuData whose
+        # FreeSkuSet has lost FLOW_FREE stands in for "Microsoft started charging for it".
+        $tenant2 = New-TestTenantContext
+        $skuData2 = @{}
+        foreach ($k in $script:minimalSkuData.Keys) { $skuData2[$k] = $script:minimalSkuData[$k] }
+        $trimmedFree = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase)
+        foreach ($s in $script:minimalSkuData.FreeSkuSet) { if ($s -ne 'FLOW_FREE') { [void]$trimmedFree.Add($s) } }
+        $skuData2.FreeSkuSet = $trimmedFree
+        $tenant2.SkuData = $skuData2
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3_RPA1', 'FLOW_FREE')
+        $results = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $tenant2)
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'UNATTENDED_COHOLD' -Because 'list membership alone must never dismiss a residual'
+    }
+
+    It 'EX-33 REPRO: a two-year-old setup sign-in no longer accuses, and the card says so instead of claiming nothing is on record' {
+        # The sharpest concrete repro on the tracker: an ENABLED unattended-only account a
+        # human signed into ONCE, two years ago, to set the automation up. LastSignIn is
+        # non-empty forever, so the old gate drew a Tier-3 card naming that person.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3_RPA1')
+        $ctx.LastSignIn = '2023-08-01'
+        $ctx.DaysSinceSignIn = 730
+        $results = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant)
+        $results.Count | Should -Be 1 -Because 'softening must never mean silence'
+        $results[0].Tag | Should -Be 'UNATTENDED_COHOLD'
+        $results[0].Confidence | Should -Be 'Review'
+        $results[0].Text | Should -Match '730 days ago'
+        $results[0].Text | Should -Match "outside this run's 30-day activity window"
+        $results[0].Text | Should -Match "Nothing on record separates a person's own use"
+        # The silent-bot wording would be a lie here -- there IS a sign-in on record.
+        $results[0].Text | Should -Not -Match 'no interactive sign-in or workload activity is on record'
+    }
+
+    It 'EX-33 recency boundary: inside InactiveSignInDays accuses, at or beyond it does not -- and a SAME-DAY sign-in is not lost to the `0 -ne ""` trap' {
+        # The repo's own live-money trap (050:90): DaysSinceSignIn is [object] holding [int]
+        # or '', and `0 -ne ''` is $false, so a guard written with -ne '' silently drops a
+        # same-day sign-in. Day 0 must be the STRONGEST evidence this card ever sees.
+        foreach ($case in @(
+            @{ Days = 0;  Tag = 'UNATTENDED_HUMAN_USE'; Why = 'a sign-in today is the strongest personhood evidence available' }
+            @{ Days = 29; Tag = 'UNATTENDED_HUMAN_USE'; Why = 'one day inside the window still counts' }
+            @{ Days = 30; Tag = 'UNATTENDED_COHOLD';    Why = 'at the dormancy threshold 040 would call the account dormant -- this card must not call it live' }
+            @{ Days = 31; Tag = 'UNATTENDED_COHOLD';    Why = 'beyond the window the sign-in proves nothing about current use' }
+        )) {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3_RPA1')
+            $ctx.DaysSinceSignIn = $case.Days
+            $results = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant)
+            $results.Count | Should -Be 1
+            $results[0].Tag | Should -Be $case.Tag -Because "DaysSinceSignIn=$($case.Days): $($case.Why)"
+        }
+        # Day 0 also must not render "0 days ago".
+        $ctx0 = New-BaseUserContext
+        $ctx0.SkuList = @('SPE_E3_RPA1')
+        $ctx0.DaysSinceSignIn = 0
+        $r0 = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx0 -TenantContext $script:exuTenant)
+        $r0[0].Text | Should -Match 'recorded today'
+        $r0[0].Text | Should -Not -Match '0 days ago'
+    }
+
+    It 'EX-33: the window follows the run -- a tenant configured at 90 days accuses where the 30-day default does not' {
+        # Proves the threshold is READ, not hardcoded: the same 60-day-old sign-in flips.
+        $tenant90 = New-TestTenantContext
+        $tenant90.InactiveSignInDays = 90
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3_RPA1')
+        $ctx.DaysSinceSignIn = 60
+        @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant)[0].Tag |
+            Should -Be 'UNATTENDED_COHOLD' -Because '60 days is outside the default 30-day window'
+        $ctx2 = New-BaseUserContext
+        $ctx2.SkuList = @('SPE_E3_RPA1')
+        $ctx2.DaysSinceSignIn = 60
+        @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx2 -TenantContext $tenant90)[0].Tag |
+            Should -Be 'UNATTENDED_HUMAN_USE' -Because '60 days is inside a 90-day window, so the same fixture must flip'
+    }
+
+    It 'EX-33: an UNMEASURED sign-in age fails closed, and the card says the age could not be measured' {
+        # SignInData present in the row but no day count: unknown must never be the value
+        # that lets the accusation through.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3_RPA1')
+        $ctx.DaysSinceSignIn = ''
+        $results = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant)
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'UNATTENDED_COHOLD'
+        $results[0].Text | Should -Match 'but its age could not be measured on this run'
+    }
+
+    It 'EX-33 REPRO: an active production bot generating its OWN signals is not accused' {
+        # Gemini stated the mechanism: an unattended bot BY DESIGN signs Office in, touches
+        # Exchange and SharePoint, and correctly holds no human base -- so every active
+        # production bot funnelled into the accusing branch. Each fixture below is a signal
+        # HasAnyActivity reads as true; none of them distinguishes a person.
+        foreach ($shape in @(
+            @{ Name = 'desktop Apps usage (the unattended pattern itself)'; Prep = { param($c) $c.UsesDesktop = $true } }
+            @{ Name = 'OneDrive sync only';                                 Prep = { param($c) $c.ODSynced = 120; $c.ODTotal = 120 } }
+            @{ Name = 'inbound mail only';                                  Prep = { param($c) $c.EmailReceive = 900; $c.EmailTotal = 900 } }
+            @{ Name = 'outbound mail only (a bot sending through Graph)';   Prep = { param($c) $c.EmailSend = 400; $c.EmailTotal = 400 } }
+            @{ Name = 'SharePoint views only';                              Prep = { param($c) $c.SPViewed = 300; $c.SPTotal = 300 } }
+            @{ Name = 'channel chat only (a notification bot)';             Prep = { param($c) $c.TeamsChatMsg = 250; $c.TeamsTotal = 250 } }
+        )) {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3_RPA1')
+            $ctx.LastSignIn = ''
+            $ctx.DaysSinceSignIn = ''
+            $ctx.HasAnyActivity = $true
+            & $shape.Prep $ctx
+            $results = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant)
+            $results.Count | Should -Be 1 -Because "$($shape.Name) must still get a hygiene card"
+            $results[0].Tag | Should -Be 'UNATTENDED_COHOLD' -Because "$($shape.Name) is exactly what a correctly-working unattended bot produces"
+            $results[0].Text | Should -Match 'of the kind unattended automation also produces'
+            $results[0].Text | Should -Match 'No interactive sign-in is on record' -Because 'every fixture here has an empty LastSignIn, and the card must say which of the two traces it found'
+        }
+    }
+
+    It 'EX-33 CONTROL: each human-distinctive signal DOES accuse, and the card names the one that fired' {
+        # The discriminating half of the pair above. Without it the tightened gate would be
+        # indistinguishable from a gate that never fires on activity at all.
+        foreach ($case in @(
+            @{ Prep = { param($c) $c.TeamsCalls = 4; $c.TeamsTotal = 4 };                       Expect = '4 Teams calls' }
+            @{ Prep = { param($c) $c.TeamsPrivateMsg = 1; $c.TeamsTotal = 1 };                  Expect = '1 private Teams chat message' }
+            @{ Prep = { param($c) $c.TeamsMeetingsOrganized = 2 };                              Expect = '2 organized Teams meetings' }
+            @{ Prep = { param($c) $c.EmailSend = 12; $c.EmailRead = 40; $c.EmailTotal = 52 };   Expect = 'mail both sent and read from this mailbox' }
+        )) {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3_RPA1')
+            $ctx.LastSignIn = ''
+            $ctx.DaysSinceSignIn = ''
+            $ctx.HasAnyActivity = $true
+            & $case.Prep $ctx
+            $results = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant)
+            $results.Count | Should -Be 1
+            $results[0].Tag | Should -Be 'UNATTENDED_HUMAN_USE' -Because "$($case.Expect) needs a live participant, not a process"
+            $results[0].Confidence | Should -Be 'Review'
+            $results[0].Text | Should -Match ([regex]::Escape($case.Expect))
+        }
+    }
+
+    It 'EX-33: mail counts only when the mailbox BOTH sends and reads -- either half alone is a bot shape' {
+        foreach ($case in @(
+            @{ Send = 50; Read = 0;  Tag = 'UNATTENDED_COHOLD';    Why = 'a bot sending through Graph moves EmailSend alone' }
+            @{ Send = 0;  Read = 50; Tag = 'UNATTENDED_COHOLD';    Why = 'reads without sends do not establish a person on this account' }
+            @{ Send = 1;  Read = 1;  Tag = 'UNATTENDED_HUMAN_USE'; Why = 'both halves together are the two-way pattern a person produces' }
+        )) {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3_RPA1')
+            $ctx.LastSignIn = ''
+            $ctx.DaysSinceSignIn = ''
+            $ctx.HasAnyActivity = $true
+            $ctx.EmailSend = $case.Send; $ctx.EmailRead = $case.Read; $ctx.EmailTotal = $case.Send + $case.Read
+            @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant)[0].Tag |
+                Should -Be $case.Tag -Because "send=$($case.Send) read=$($case.Read): $($case.Why)"
+        }
+    }
+
+    It 'EX-33 / EX-29: an Automation verdict routes AWAY from the accusation into its own arm, which quotes the audit''s own evidence' {
+        # Deliberately NOT 030/040's shape, where a human Teams signal overrides the
+        # Automation verdict: there it protects the user FROM a reclaim, here it would push
+        # them INTO a compliance card. The second fixture pins that direction.
+        $niEvidence = ' Non-interactive sign-in log (last 7 days): 40 events, 1 distinct application (Bot Runner), 0% from a registered device. This pattern is consistent with unattended automation.'
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3_RPA1')
+        $ctx.NiSignatureVerdict = 'Automation'
+        $ctx.NiEvidence = $niEvidence
+        $results = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant)
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'UNATTENDED_COHOLD'
+        $results[0].Text | Should -Match ([regex]::Escape('Non-interactive sign-in log (last 7 days): 40 events'))
+        $results[0].Text | Should -Match 'the account is doing the work this license was bought for'
+        # Control: the SAME fixture without the verdict is the accusing card, so the verdict
+        # is doing the work rather than some other property of this context.
+        $ctx2 = New-BaseUserContext
+        $ctx2.SkuList = @('SPE_E3_RPA1')
+        @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx2 -TenantContext $script:exuTenant)[0].Tag |
+            Should -Be 'UNATTENDED_HUMAN_USE'
+        # An Automation verdict beside a human Teams signal still routes away here.
+        $ctx3 = New-BaseUserContext
+        $ctx3.SkuList = @('SPE_E3_RPA1')
+        $ctx3.NiSignatureVerdict = 'Automation'
+        $ctx3.NiEvidence = $niEvidence
+        $ctx3.TeamsCalls = 5; $ctx3.TeamsTotal = 5; $ctx3.HasAnyActivity = $true
+        @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx3 -TenantContext $script:exuTenant)[0].Tag |
+            Should -Be 'UNATTENDED_COHOLD' -Because 'the same evidence must break in the direction that does not accuse'
+        # A non-Automation verdict does NOT route away -- only the Automation one does.
+        foreach ($verdict in @('', 'UserDevice', 'Inconclusive')) {
+            $c = New-BaseUserContext
+            $c.SkuList = @('SPE_E3_RPA1')
+            $c.NiSignatureVerdict = $verdict
+            @(Invoke-Scenarios -Scenarios @($script:r274) -Context $c -TenantContext $script:exuTenant)[0].Tag |
+                Should -Be 'UNATTENDED_HUMAN_USE' -Because "verdict '$verdict' is not an automation reading"
+        }
+    }
+
+    It 'EX-33: the Automation arm falls back to its own sentence when the collector left no evidence string' {
+        # Get-NiSignatureAssessment always emits evidence beside an Automation verdict, so
+        # this is the defensive path -- pinned because an empty NiEvidence would otherwise
+        # leave the next clause ("On that evidence...") dangling.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3_RPA1')
+        $ctx.NiSignatureVerdict = 'Automation'
+        $ctx.NiEvidence = ''
+        $r = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant)
+        $r[0].Tag | Should -Be 'UNATTENDED_COHOLD'
+        $r[0].Text | Should -Match "read the account's traffic as unattended automation"
+        $r[0].Text | Should -Match 'On that evidence'
+    }
+
+    It 'EX-33: every state-2 card is Confidence Review, on both evidence legs' {
+        $ctxA = New-BaseUserContext
+        $ctxA.SkuList = @('SPE_E3_RPA1')
+        $ctxB = New-BaseUserContext
+        $ctxB.SkuList = @('SPE_E3_RPA1')
+        $ctxB.LastSignIn = ''; $ctxB.DaysSinceSignIn = ''
+        $ctxB.HasAnyActivity = $true; $ctxB.TeamsPrivateMsg = 9; $ctxB.TeamsTotal = 9
+        foreach ($c in @($ctxA, $ctxB)) {
+            $r = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $c -TenantContext $script:exuTenant)
+            $r[0].Tag | Should -Be 'UNATTENDED_HUMAN_USE'
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Savings | Should -Be 0
+            $r[0].ComplianceCost | Should -Be 0
         }
     }
 }
