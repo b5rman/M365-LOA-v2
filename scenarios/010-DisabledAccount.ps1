@@ -101,10 +101,11 @@
             } else {
                 # Inactive-Mailbox conversion eligibility: qualifying base SKUs include
                 # Enterprise (E3/E5), Education (A3/A5), and Government (G3/G5). Business
-                # Premium bundles Litigation Hold + EXO Archiving, but the EXO service
-                # description's feature table lists Inactive mailboxes as NOT available on
-                # Business Premium (conflicting with Purview's Plan2/Plan1+EOA framing) --
-                # so BP is surfaced with a verify caveat rather than as a confirmed path.
+                # Premium QUALIFIES too (EX-03/F1 ruling, BUGS/expert-answers-2026-08-29.md,
+                # Learn-confirmed on two independent pages: the EXO service description
+                # feature table lists In-Place/Litigation Hold as Yes for Business Premium,
+                # and the EOA service description lists it among plans that already include
+                # archiving) -- detected via the plan-token conjunction below, not this list.
                 # Frontline (F1/F3) does NOT qualify -- 2 GB Kiosk mailbox + no native
                 # Litigation Hold capability. Recommending Inactive Mailbox on F-series would
                 # drive a license-removal action that destroys mailbox content after 30-day grace.
@@ -159,65 +160,13 @@
                     ($_ -in $fSeriesSkus) -or
                     ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $fSeriesSkus)
                 }).Count -gt 0
-                $rec = [Recommendation]::new()
-                $rec.Tag  = 'INACTIVE_HOLD'
-                $rec.Tier = 1
-                if ($hasExpensiveHoldSku) {
-                    # PR S6 (assessment-text plan, Task 7, filed item (e) from PR S3's review):
-                    # the Inactive-Mailbox sentence rendered at 43 words. Split into the
-                    # OPTION and HOW IT WORKS. The phrase "qualifying Enterprise / Education /
-                    # Government subscription" is kept BYTE-IDENTICAL on purpose: eight tests
-                    # use it as the discriminator between this branch and the generic-else
-                    # below, so rewording it would silently weaken all of them.
-                    $rec.Text = "Account is disabled but retains a paid license ($([char]0x20AC)$($userMonthlyCost.ToString('N2'))/mo) due to litigation hold. Removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted. One alternative for organizations on a qualifying Enterprise / Education / Government subscription is to convert the mailbox to an Inactive Mailbox. That is achieved by deleting the user account while the hold is active, and it retains all content for eDiscovery at no per-user cost. Review whether inactive-mailbox conversion is appropriate after confirming hold coverage and obtaining legal/records-owner approval. Annual savings if conversion proceeds: $([char]0x20AC)$($userAnnualCost.ToString('N2'))."
-                } elseif ($hasFSeries) {
-                    # PR S2 (assessment-text plan, Task 2): the two remedies were one
-                    # "Options: (a) ... or (b) ..." sentence, which the dashboards'
-                    # splitter -- ([.!?])\s+(?=[A-Z0-9]) -- cannot break, so the whole
-                    # clause rendered as one oversized bullet ('(' is not [A-Z0-9], so
-                    # the (a)/(b) markers never split either). Each remedy is now its own
-                    # sentence, exactly as PR C2 reshaped 140/095. The money label stays
-                    # CONDITIONAL: it deliberately does not chip (extractAmount needs the
-                    # colon immediately after "savings"), and the old parenthetical that
-                    # restated both options after it is dropped as a restatement. Text-only
-                    # -- Savings/Tier/Confidence are unchanged.
-                    $rec.Text = "Account is disabled and on litigation hold but holds an F-series license. F1/F3 do not include Litigation Hold or the Exchange Online Archiving capability natively, so Inactive Mailbox conversion is not available on the current SKU. Option 1: upgrade the base SKU to an Enterprise plan (E3/E5) or assign Exchange Online Plan 2 to enable Inactive Mailbox conversion. Option 2: remove the hold and reclaim the F-series license. Annual savings once a reclaim path is established: $([char]0x20AC)$($userAnnualCost.ToString('N2'))."
-                } else {
-                    # PR S6 (Task 7, filed item (e)): 41 rendered words, because the
-                    # entitlement list and the Business-Premium caveat shared one sentence.
-                    # Split at that boundary. "Microsoft documentation is inconsistent on
-                    # Business Premium support" stays BYTE-IDENTICAL -- it is this branch's
-                    # test discriminator, the mirror of the one in the branch above.
-                    $rec.Text = "Account is disabled and on litigation hold. Removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted. Inactive-Mailbox conversion is available only on subscriptions that include Litigation Hold + EXO Archiving (Enterprise E3/E5/A3/A5/G3/G5, Exchange Online Plan 2, or Plan 1 + Exchange Online Archiving add-on). Microsoft documentation is inconsistent on Business Premium support -- verify before relying on it. Confirm the entitlement before proceeding. Annual savings if conversion proceeds: $([char]0x20AC)$($userAnnualCost.ToString('N2'))."
-                }
-                # Deleting the account converts the mailbox to a hold-protected Inactive
-                # Mailbox, but OneDrive is not covered by Litigation Hold at all (155-
-                # UnlicensedData.ps1:83) -- appended to all 3 branches above.
-                # PR S3 (Task 3, filed item (a) from S2's Fable review): every one of those
-                # 3 branches must therefore END ITS MONEY LINE WITH A PERIOD. Without one
-                # the " IMPORTANT:" lead has no sentence boundary in front of it, so the
-                # dashboards' splitter -- ([.!?])\s+(?=[A-Z0-9]) -- merges the money line
-                # INTO the styled callout: a ~48-word block with the figure buried in it and
-                # no money bullet at all. S2 guarded only the F-series branch; the other two
-                # were still unperiodded. The period is chip-NEUTRAL (extractAmount needs
-                # the colon immediately after the keyword, and these labels are conditional
-                # by design), so nothing about the euro badge changes either way.
-                $rec.Text += $odHoldBackupNote
-                $rec.Savings    = $userAnnualCost
-                $rec.Confidence = 'High'
-                # RC1 ord 9: on an F-series base the branch's own prose says NO reclaim path
-                # exists on the current SKU (it needs a hold removal or a base upgrade first),
-                # so High confidence is not defensible -- demote to Review AFTER the default
-                # High assignment above (225's set-after pattern; a future fourth branch
-                # cannot silently inherit the demotion). Savings stays full annual cost per
-                # the design note's forward-looking treatment.
-                # CodeRabbit (PR #39): the demotion is gated on the ACTUAL hold-capable
-                # entitlement, not just the suite list -- an F-series user co-holding
-                # Exchange Online Plan 2 (or Plan 1 + Archiving) DOES have an Inactive
-                # Mailbox path, so the "no reclaim path" rationale does not apply to them.
-                # (That co-hold case still ROUTES to the F-series text above -- a
-                # pre-existing elseif-ordering issue tracked alongside parked MEDIUM #97,
-                # deliberately not widened here.)
+                # EX-03 (spec lane A, BUGS/expert-answers-2026-08-29.md A2 + F1/F4 rulings):
+                # the hold-capable entitlement is computed BEFORE the text branches so the
+                # branch chain itself routes on it. The old order (partnumber legs computed
+                # AFTER the text was chosen) is what left an F-series + EXO Plan 2 co-hold
+                # on the F-series "not available on the current SKU" text -- the parked
+                # elseif-ordering defect tracked alongside MEDIUM #97, fixed here by
+                # construction.
                 # cubic PR #184: the GCC/Faculty (P2) and GCC/Students/Alumni (P1) channel
                 # spellings are the SAME plans under sovereign/education partnumbers -- every
                 # one is a real catalogue entry (skuFriendlyNames names each as its plan).
@@ -242,8 +191,108 @@
                     @($ctx.SkuList | Where-Object { $_ -in @('EXCHANGESTANDARD', 'EXCHANGESTANDARD_GOV', 'EXCHANGESTANDARD_STUDENT', 'EXCHANGESTANDARD_ALUMNI') }).Count -gt 0 -and
                     @($ctx.SkuList | Where-Object { $_ -in @('EXCHANGE_ARCHIVE','EXCHANGEARCHIVE_ADDON') }).Count -gt 0
                 )
-                $hasInactiveMailboxEntitlement = $hasExpensiveHoldSku -or $hasExoP2Hold -or $hasExoP1ArchiveHold
-                if ($hasFSeries -and -not $hasInactiveMailboxEntitlement) { $rec.Confidence = 'Review' }
+                # EX-03 / F1 (Learn-confirmed): the entitlement test ALSO runs at plan-token
+                # level over ctx.EffectiveSkuSet (held partnumbers plus each held SKU's
+                # ENABLED suiteIncludes tokens, UserContext.psm1:585-598):
+                #   - EXCHANGEENTERPRISE token = an EXO Plan 2 service plan from any source
+                #     (210-ArchiveWaste reads the same token spelling for its Plan-2 check);
+                #   - EXCHANGESTANDARD + EXCHANGE_ARCHIVE together = the Plan 1 + EOA
+                #     combination Microsoft names for Inactive Mailbox. Measured against the
+                #     live catalogue (2026-08-29): SPB (Business Premium) is the ONLY row
+                #     carrying that pair without the Plan-2 token; the no-Teams BP spellings'
+                #     rows LACK the EXCHANGE_ARCHIVE token (known family-drift class,
+                #     missed-finding direction), so those holders stay on the hedged
+                #     non-qualifying branch below rather than falsely qualifying.
+                # EffectiveSkuSet filters DISABLED service plans, so a user whose archive
+                # plan is disabled correctly FAILS the conjunction (fail-closed by design).
+                # The partnumber legs above stay alongside the tokens: a standalone co-hold
+                # (EXCHANGESTANDARD + EXCHANGEARCHIVE_ADDON) has no suiteIncludes rows and
+                # is invisible to the token test. Null-guarded: hand-built contexts can carry
+                # a null EffectiveSkuSet, and ScenarioEngine swallows Evaluate exceptions --
+                # a null deref would silently delete the whole assessment.
+                $hasExoP2Token  = ($null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGEENTERPRISE'))
+                $hasP1EoaTokens = ($null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGESTANDARD') -and $ctx.EffectiveSkuSet.Contains('EXCHANGE_ARCHIVE'))
+                $hasInactiveMailboxEntitlement = $hasExpensiveHoldSku -or $hasExoP2Hold -or $hasExoP1ArchiveHold -or $hasExoP2Token -or $hasP1EoaTokens
+                $rec = [Recommendation]::new()
+                $rec.Tag  = 'INACTIVE_HOLD'
+                $rec.Tier = 1
+                if ($hasInactiveMailboxEntitlement) {
+                    # PR S6 (assessment-text plan, Task 7, filed item (e) from PR S3's review):
+                    # the Inactive-Mailbox sentence rendered at 43 words. Split into the
+                    # OPTION and HOW IT WORKS. The phrase "qualifying Enterprise / Education /
+                    # Government subscription" is kept BYTE-IDENTICAL on purpose: eight tests
+                    # use it as the discriminator between this branch and the non-qualifying
+                    # branch below, so rewording it would silently weaken all of them.
+                    # EX-03: non-suite qualifiers (SPB tokens / EXO P2 / P1+EOA -- including
+                    # an F-series base CO-HOLDING one of those, the MEDIUM #97 fix) take the
+                    # same confident branch but name their ACTUAL hold-capable source; the
+                    # pinned Enterprise phrase renders for suite holders ONLY (negative tests
+                    # pin its absence on the non-suite legs).
+                    $qualSourceClause = if ($hasExpensiveHoldSku) {
+                        "One alternative for organizations on a qualifying Enterprise / Education / Government subscription is to convert the mailbox to an Inactive Mailbox."
+                    } elseif ($hasExoP2Hold -or $hasExoP2Token) {
+                        "The account holds an Exchange Online Plan 2 entitlement, which supports Litigation Hold and Inactive Mailbox conversion. One alternative is to convert the mailbox to an Inactive Mailbox."
+                    } elseif ($hasExoP1ArchiveHold) {
+                        "The account holds Exchange Online Plan 1 plus the Exchange Online Archiving add-on, which together support Litigation Hold and Inactive Mailbox conversion. One alternative is to convert the mailbox to an Inactive Mailbox."
+                    } else {
+                        # Reached only via the token conjunction without a Plan-2 token --
+                        # measured against the live catalogue, SPB is the only such row, so
+                        # naming Business Premium here is exact (see the measurement note
+                        # above; a future bundling suite would need its own wording).
+                        "Business Premium includes Exchange Online Archiving, which supports Litigation Hold and Inactive Mailbox conversion. One alternative is to convert the mailbox to an Inactive Mailbox."
+                    }
+                    $rec.Text = "Account is disabled but retains a paid license ($([char]0x20AC)$($userMonthlyCost.ToString('N2'))/mo) due to litigation hold. Removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted. $qualSourceClause That is achieved by deleting the user account while the hold is active, and it retains all content for eDiscovery at no per-user cost. Review whether inactive-mailbox conversion is appropriate after confirming hold coverage and obtaining legal/records-owner approval. Annual savings if conversion proceeds: $([char]0x20AC)$($userAnnualCost.ToString('N2'))."
+                } else {
+                    # EX-03: ONE non-qualifying branch for every base without a hold-capable
+                    # entitlement (F-series, Business Basic/Standard, O365 E1, standalone
+                    # EXO Plan 1, unknown bases). The old generic-else asserted the stale
+                    # hedge "Microsoft documentation is inconsistent on Business Premium
+                    # support" at Confidence High -- F1 resolved the inconsistency (Business
+                    # Premium qualifies, so it now sits in Option 1's QUALIFYING list) and
+                    # the whole branch carries the Review demotion below (RC1 ord 9's "no
+                    # reclaim path on the current SKU" rationale applies verbatim).
+                    # PR S2 shape kept: each remedy is its own "Option N:" sentence (the
+                    # dashboards' splitter cannot break an "Options: (a)/(b)" run-on).
+                    # The F-series lead is preserved verbatim inside the branch -- its
+                    # "F1/F3 do not include Litigation Hold" sentence is the routing
+                    # discriminator several BF-147/S2 tests key on.
+                    $nqLead = if ($hasFSeries) {
+                        "Account is disabled and on litigation hold but holds an F-series license. F1/F3 do not include Litigation Hold or the Exchange Online Archiving capability natively, so Inactive Mailbox conversion is not available on the current SKU."
+                    } else {
+                        "Account is disabled and on litigation hold. No held subscription that includes Litigation Hold or Exchange Online Archiving was identified, so Inactive Mailbox conversion is not available on the current license set. Business Basic/Standard, Office 365 E1, and standalone Exchange Online Plan 1 do not include these capabilities natively."
+                    }
+                    # EX-04 (F4 ruling): the reassignment clauses stay verify-with-reseller
+                    # phrased -- the 90-day rule is Product Terms territory, not
+                    # Learn-verifiable, so it is never quoted as measured fact.
+                    $rec.Text = "$nqLead Option 1: upgrade to a qualifying entitlement (Enterprise E3/E5, Business Premium, Exchange Online Plan 2, or Exchange Online Plan 1 plus the Exchange Online Archiving add-on) to enable Inactive Mailbox conversion. Option 2: remove the hold and reclaim the license. Single departures are covered by the license-reassignment termination exception. For a backlog, consider acquiring a pool of qualifying licenses sized to the batch and keeping it in inventory at least 90 days before cancelling, rather than cycling one license across accounts. Where the base already includes Exchange Online Plan 1, the Exchange Online Archiving add-on alone qualifies the mailbox. Confirm reassignment terms with the licensing reseller. Annual savings once a reclaim path is established: $([char]0x20AC)$($userAnnualCost.ToString('N2'))."
+                }
+                # Deleting the account converts the mailbox to a hold-protected Inactive
+                # Mailbox, but OneDrive is not covered by Litigation Hold at all (155-
+                # UnlicensedData.ps1:83) -- appended to BOTH branches above (EX-03 folded
+                # the old generic-else into the non-qualifying branch, 3 branches -> 2).
+                # PR S3 (Task 3, filed item (a) from S2's Fable review): every branch
+                # must therefore END ITS MONEY LINE WITH A PERIOD. Without one
+                # the " IMPORTANT:" lead has no sentence boundary in front of it, so the
+                # dashboards' splitter -- ([.!?])\s+(?=[A-Z0-9]) -- merges the money line
+                # INTO the styled callout: a ~48-word block with the figure buried in it and
+                # no money bullet at all. S2 guarded only the F-series branch; the other two
+                # were still unperiodded. The period is chip-NEUTRAL (extractAmount needs
+                # the colon immediately after the keyword, and these labels are conditional
+                # by design), so nothing about the euro badge changes either way.
+                $rec.Text += $odHoldBackupNote
+                $rec.Savings    = $userAnnualCost
+                $rec.Confidence = 'High'
+                # RC1 ord 9, WIDENED by EX-03: on ANY base without a hold-capable
+                # entitlement the branch's own prose says NO reclaim path exists on the
+                # current SKU (it needs a hold removal or a base upgrade first), so High
+                # confidence is not defensible -- demote to Review AFTER the default High
+                # assignment above (225's set-after pattern; a future third branch cannot
+                # silently inherit the demotion). The old gate was
+                # `$hasFSeries -and -not $hasInactiveMailboxEntitlement`, which let a
+                # hold-bound Business Basic/Standard or O365 E1 account keep High on the
+                # same no-reclaim-path facts. Savings stays full annual cost per the design
+                # note's forward-looking treatment -- EX-03 moves ONLY Confidence and text.
+                if (-not $hasInactiveMailboxEntitlement) { $rec.Confidence = 'Review' }
                 $results.Add($rec)
             }
             return $results.ToArray()

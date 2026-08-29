@@ -830,6 +830,16 @@ function Get-TenantSkuInventory {
                 # requirement as LitigationHoldEnabled -- either hold type marks the mailbox
                 # as hold-bound so downstream scenario guards (-not $ctx.IsLitigationHold)
                 # don't recommend a downgrade/removal that would break the hold.
+                # KNOWN LIMITATION (EX-05, BUGS/expert-answers-2026-08-29.md): org-wide
+                # Purview retention policies applied at the ORGANIZATION level do not stamp
+                # per-mailbox InPlaceHolds, so this sweep does not detect them as holds.
+                # Tenant-level existence IS collected (ComplianceCollection's
+                # RetentionPoliciesLoaded / retention policy list) but is not joined
+                # per-mailbox -- the join is cost-prohibitive at audit scale. Direction of
+                # error is conservative for removal advice: retention policies are a hold
+                # type for deletion purposes (a deletion under one still converts the
+                # mailbox to an Inactive Mailbox rather than destroying content), and every
+                # removal card already tells the reader to verify holds before acting.
                 $hasInPlaceHold = $mbx.InPlaceHolds -and @($mbx.InPlaceHolds).Count -gt 0
                 if ($mbx.LitigationHoldEnabled -eq $true -or $hasInPlaceHold) { $lkpLitigationHold[$mbxUpnLower] = $true }
                 if ($mbx.ArchiveStatus) { $lkpArchiveStatus[$mbxUpnLower] = $mbx.ArchiveStatus.ToString() }
