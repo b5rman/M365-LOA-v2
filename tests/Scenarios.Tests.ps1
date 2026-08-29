@@ -58406,6 +58406,32 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'WIN_DEF_ATP') * 12, 2))
         }
 
+        It 'every remaining capability leg trips on its own plan token (MdoP2/Mdi/Mdca/EntraP2)' {
+            # Batch-2 review coverage note: the four legs the first pass left unexercised,
+            # each verified against the catalogue -- SPE_E5's suiteIncludes carries
+            # THREAT_INTELLIGENCE / ATA / ADALLOM_S_STANDALONE / AAD_PREMIUM_P2, and the
+            # Mdca case is the one whose PLAN spelling (ADALLOM_S_STANDALONE) differs from
+            # its SKU spelling (ADALLOM_STANDALONE), so it discriminates a map that lazily
+            # reused the partnumber. All four demote at the standalone's own unchanged
+            # figure; the loop's own price guard is live for each (all four are priced).
+            $sb2Legs = @(
+                @{ Sku = 'THREAT_INTELLIGENCE'; Token = 'THREAT_INTELLIGENCE' },
+                @{ Sku = 'ATA';                 Token = 'ATA' },
+                @{ Sku = 'ADALLOM_STANDALONE';  Token = 'ADALLOM_S_STANDALONE' },
+                @{ Sku = 'AAD_PREMIUM_P2';      Token = 'AAD_PREMIUM_P2' }
+            )
+            foreach ($leg in $sb2Legs) {
+                $ctx = New-BaseUserContext
+                $ctx.SkuList = @('SPE_E5', $leg.Sku)
+                $t = New-TestTenantContext
+                $t.UserDisabledPlansMap = @{ $ctx.UPN = (New-Sb2DisabledSet @($leg.Token)) }
+                $r = @(Invoke-Scenarios -Scenarios @($script:sb2s230) -Context $ctx -TenantContext $t | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' })
+                $r.Count | Should -Be 1 -Because "the $($leg.Sku) leg must still emit"
+                $r[0].Confidence | Should -Be 'Review' -Because "disabling $($leg.Token) must demote the $($leg.Sku) claim"
+                $r[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice $leg.Sku) * 12, 2)) -Because "the $($leg.Sku) figure must not move"
+            }
+        }
+
         It 'CONTROL: an unrelated disabled plan leaves the High claim byte-identical' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E5', 'ATP_ENTERPRISE')
@@ -58439,6 +58465,17 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2))
             $r[0].Text | Should -Match 'service plan is switched off'
             $r[0].Text | Should -Not -Match 'that already includes Power BI Pro'
+        }
+
+        It 'the suiteIncludes-token spelling (POWER_BI_PRO) trips the guard too' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('MICROSOFT365_E5', 'POWER_BI_PRO')
+            $t = New-TestTenantContext
+            $t.UserDisabledPlansMap = @{ $ctx.UPN = (New-Sb2DisabledSet @('POWER_BI_PRO')) }
+            $r = @(Invoke-Scenarios -Scenarios @($script:sb2s240) -Context $ctx -TenantContext $t | Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' })
+            $r.Count | Should -Be 1
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2))
         }
 
         It 'CONTROL: unrelated disabled plan keeps the High claim and the same figure' {
@@ -58567,6 +58604,11 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r.Count | Should -Be 1
             $r[0].Confidence | Should -Be 'Review'
             $r[0].Text | Should -Match 'CAUTION: this mailbox is on litigation hold'
+            # BF-086 twin (batch-2 review MEDIUM): the shared suffix's removal verbs must be
+            # followed by the corrective naming this card's real action -- and the bare
+            # "before reclaiming." may no longer be the last word of the hold disclosure.
+            $r[0].Text | Should -Match 'before reclaiming\. The action considered here is a plan downgrade rather than a license removal, but Microsoft 365 F1 carries no Exchange mailbox entitlement, so resolve the mailbox and hold question before switching plans\.'
+            $r[0].Text | Should -Not -Match 'before reclaiming\.\s*Potential annual savings:'
             # SAME FIGURE (275 DR-002 posture: the zero-activity premise is Graph-measured
             # and independent of EXO). Zeroing on hold is the escalated owner question.
             $r[0].Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_F1') - (Get-SkuMonthlyPrice 'M365_F1')) * 12, 2))
@@ -58587,6 +58629,10 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r.Count | Should -Be 1
             $r[0].Confidence | Should -Be 'Review'
             $r[0].Text | Should -Match 'NOTE: the mailbox holds 5120 MB of stored content'
+            # The content NOTE is already worded for this card ("before the mailbox
+            # entitlement is removed"), so the BF-086 corrective must NOT render here --
+            # this pins the corrective's gate to the SUFFIX, never to $f1RiskDemote.
+            $r[0].Text | Should -Not -Match 'plan downgrade rather than a license removal'
             $r[0].Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_F1') - (Get-SkuMonthlyPrice 'M365_F1')) * 12, 2))
         }
 
@@ -58600,6 +58646,9 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r.Count | Should -Be 1
             $r[0].Confidence | Should -Be 'Review'
             $r[0].Text | Should -Match 'litigation hold status could not be verified'
+            # BF-086 twin: the unverified NOTE's "before removing the license" is a removal
+            # verb too, so the same corrective must follow it.
+            $r[0].Text | Should -Match 'before removing the license\. The action considered here is a plan downgrade rather than a license removal'
             $r[0].Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_F1') - (Get-SkuMonthlyPrice 'M365_F1')) * 12, 2))
         }
 
@@ -58609,6 +58658,7 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r[0].Confidence | Should -Be 'Medium'
             $r[0].Text | Should -Not -Match 'CAUTION:'
             $r[0].Text | Should -Not -Match 'NOTE: (an archive|the mailbox holds)'
+            $r[0].Text | Should -Not -Match 'The action considered here'
             $r[0].Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_F1') - (Get-SkuMonthlyPrice 'M365_F1')) * 12, 2))
         }
 

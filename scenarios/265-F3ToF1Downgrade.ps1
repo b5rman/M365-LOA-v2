@@ -204,6 +204,30 @@
         $f1HoldInfo = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
         $f1RiskNote = "$($f1HoldInfo.Suffix)"
         $f1RiskDemote = [bool]$f1HoldInfo.Demote
+        # BF-086 twin (205-ExchangeKiosk:158-173's idiom): every Get-HoldDisclosure suffix
+        # speaks in REMOVAL verbs ("before removing the license" / "before reclaiming")
+        # because its callers are removal scenarios -- this card's action is an F3 -> F1
+        # SKU SWAP. Mirror 205's corrective sentence, worded for THIS target: the swap is
+        # a plan downgrade, but the F1 target carries no Exchange mailbox entitlement
+        # (planCapabilities ExchangeTier = 'CalendarOnly' on M365_F1, the spelling both
+        # targets resolve to, and zero EXCHANGE* tokens in either target's suiteIncludes
+        # row -- BF-047b; verified 2026-08-29), so the hold/mailbox question is exactly as
+        # load-bearing as it would be for a removal. Plain capital-initial sentence after
+        # the period-terminated callout (the callout-join rule): the suffix ejects into
+        # its styled block and this sentence renders as its own bullet. Gated on the
+        # suffix actually rendering -- the archive/content NOTEs below are already worded
+        # for this card ("before downgrading" / "before the mailbox entitlement is
+        # removed") and need no verb correction, so the corrective must never render on
+        # their account: it may not follow the FINAL $f1RiskDemote (which those legs set)
+        # and may not render unconditionally -- the content-only and clean-control
+        # -NotMatch tests pin that direction (mutation-verified: an `if ($true)` gate
+        # fails both). At THIS position a pre-leg $f1RiskDemote read would be equivalent
+        # (Demote true iff Suffix non-empty in every Get-HoldDisclosure path); the
+        # suffix-non-empty form is used because it names the actual reason the sentence
+        # exists.
+        if (-not [string]::IsNullOrWhiteSpace($f1HoldInfo.Suffix)) {
+            $f1RiskNote += " The action considered here is a plan downgrade rather than a license removal, but $f1Name carries no Exchange mailbox entitlement, so resolve the mailbox and hold question before switching plans."
+        }
         if ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active') {
             # BF-092 rule: the target's customer-facing name follows the resolved $f1Sku.
             $f1RiskNote += " NOTE: an archive mailbox is provisioned for this account, and $f1Name includes no mailbox or archive entitlement -- confirm the archive is no longer required before downgrading."
