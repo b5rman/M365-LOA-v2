@@ -145,6 +145,41 @@
         #   Defender Experts for Hunting / XDR: managed service, not a software overlap; requires E5/MDE P2 as prerequisite
         #   Standalone MDO held unassigned at tenant level: legitimately purchased to license shared mailboxes (never appears in a user's SkuList)
 
+        # SIG-03 (signal sweep 2026-08-28): the coverage claim below used to be decided from
+        # raw SkuList membership alone, but a suite's covering service plan can be switched
+        # off PER-USER -- tenant.UserDisabledPlansMap (UPN -> flat OrdinalIgnoreCase set of
+        # disabled plan names plus their suiteIncludes aliases, SkuInventory.psm1:725-751).
+        # An absent key is a MEASURED "nothing disabled" (the 070:45 / 225:68 idiom), so
+        # there is no unmeasured state to hedge. The flat set carries no per-SKU attribution
+        # (225's documented limitation: it cannot say WHICH assignment the disable sits on),
+        # so a hit can mean either the suite's copy or the standalone's own copy is off --
+        # either way the High-confidence "already includes this capability [and it is
+        # active]" reading is unsafe. This is a Confidence/wording question, NOT a money
+        # one: the savings stay booked at the SAME figure (enabling the suite's own plan
+        # costs nothing, after which removing the standalone saves exactly this amount) per
+        # the Batch-2 same-figure rule -- zeroing this arm is an owner decision, escalated.
+        $doDisabledPlans = if ($tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap -and $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
+        # Capability -> the disabled-set tokens that mean "this capability's plan is off".
+        # The set stores the Graph plan NAME plus the suiteIncludes alias when the two
+        # spellings differ (SkuInventory.psm1:741-746): MDE P2's plan name is WINDEFATP,
+        # aliased to WIN_DEF_ATP -- both are listed so either spelling counts. The rest
+        # use one spelling for both (verified against M365SkuData.json suiteIncludes and
+        # Microsoft's licensing-service-plan-reference plan names). The key set is CLOSED
+        # over $addOnCapability's six capability values defined above -- a missing key
+        # here would be a code defect introduced in the same edit as its capability, not
+        # a reachable data state, and all six legs are behaviour-tested; the reviewer
+        # concern about a silent no-op on an absent key is DECLINED on that basis
+        # (Grok, batch-2 review 2026-08-29) -- do not re-litigate without a seventh
+        # capability actually joining $addOnCapability.
+        $capDisabledTokens = @{
+            'MdoP1'   = @('ATP_ENTERPRISE')
+            'MdoP2'   = @('THREAT_INTELLIGENCE')
+            'MdeP2'   = @('WIN_DEF_ATP', 'WINDEFATP')
+            'Mdi'     = @('ATA')
+            'Mdca'    = @('ADALLOM_S_STANDALONE')
+            'EntraP2' = @('AAD_PREMIUM_P2')
+        }
+
         $results = [System.Collections.Generic.List[Recommendation]]::new()
         foreach ($sku in $ctx.SkuList) {
             if ($addOnCapability.ContainsKey($sku) -and $coveredCaps.Contains($addOnCapability[$sku])) {
@@ -168,10 +203,33 @@
                 # redundant, since O365 E5 doesn't cover Identity at all).
                 $triggeringNames = ($capSourceSuites[$addOnCapability[$sku]] | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ' + '
 
+                # SIG-03: is this capability's service plan switched off anywhere on the
+                # account? Only fires on inputs where the old claim was WRONG; same figure.
+                $doPlanOff = $false
+                if ($doDisabledPlans) {
+                    foreach ($doTok in $capDisabledTokens[$addOnCapability[$sku]]) {
+                        if ($doDisabledPlans.Contains($doTok)) { $doPlanOff = $true; break }
+                    }
+                }
+
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'DEFENDER_OVERLAP'
-                $rec.Text = "Standalone $addOnName ($([char]0x20AC)$($addOnPrice.ToString('N2'))/mo) assigned alongside $triggeringNames, which already includes this capability. The add-on appears redundant -- the standalone license may be removable. Potential annual savings: $([char]0x20AC)$($addOnAnnual.ToString('N2'))"
-                $rec.Savings = $addOnAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
+                if ($doPlanOff) {
+                    # The conditional money label (words between "savings" and the colon)
+                    # deliberately does not chip -- a Review card whose premise needs a
+                    # verification step first must not render a confident euro badge.
+                    # Grok (batch-2 review): the sentence carries the NON-attribution
+                    # honestly -- the flat set cannot say which assignment the disable
+                    # sits on, so the card never commits to either copy being the live
+                    # one (the earlier "the standalone may be the copy actually
+                    # providing" form was backwards whenever the STANDALONE's own copy
+                    # was the disabled one, and is pinned -NotMatch).
+                    $rec.Text = "Standalone $addOnName ($([char]0x20AC)$($addOnPrice.ToString('N2'))/mo) assigned alongside $triggeringNames, whose bundle includes this capability. The matching service plan is switched off on at least one of this account's license assignments; the report cannot tell whether that is the suite's copy or the standalone's own. Verify which copy is active before removing the standalone -- removing it while the suite's copy is the disabled one would remove the account's only active copy. Potential annual savings once the suite's plan is confirmed active: $([char]0x20AC)$($addOnAnnual.ToString('N2'))"
+                    $rec.Savings = $addOnAnnual; $rec.Confidence = 'Review'; $rec.Tier = 2
+                } else {
+                    $rec.Text = "Standalone $addOnName ($([char]0x20AC)$($addOnPrice.ToString('N2'))/mo) assigned alongside $triggeringNames, which already includes this capability. The add-on appears redundant -- the standalone license may be removable. Potential annual savings: $([char]0x20AC)$($addOnAnnual.ToString('N2'))"
+                    $rec.Savings = $addOnAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
+                }
                 # Single-claimant metadata: name the claimed SKU so later scenarios
                 # (e.g. 232's ENTRA_BUNDLE consolidation path) can defer SKU-precisely.
                 $rec.Metadata = @{ FlaggedSkus = [string[]]@($sku) }

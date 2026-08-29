@@ -63,6 +63,38 @@
         if ($ctx.HasAnyActivity -and ($hasCA -or $hasMDO -or $hasMailbox)) { [void]$notes.Add("shows recent M365 workload activity") }
         $contextStr = if ($notes.Count -gt 0) { " Note: this guest $($notes -join '; '). " } else { " " }
 
+        # SIG-04 axis measurement -- HOISTED above the dependency split (CodeRabbit PR #222
+        # finding 1, verified real: these flags used to be computed inside the
+        # no-dependency branch only, so a guest whose MEASURED axis found a dependency
+        # -- e.g. a mailbox -- while another axis's collection FAILED landed in the
+        # dependency branch below with no caveat at all: the alternative stack priced
+        # only what was measured and the card never said the other axis was unmeasured).
+        # All three dependency reads above ($hasCA / $hasMDO / $hasMailbox) read FALSE for
+        # every user when their collection failed (a failed CA fetch empties
+        # ctx.CaPolicies tenant-wide, MDO likewise, MailboxType stays blank on a
+        # -SkipEXO/failed-sweep run). Three-state per axis: measured axes behave exactly
+        # as before; an unmeasured axis is NAMED on whichever branch renders. The BOOKED
+        # FIGURES deliberately do not move (owner escalation ruling 1, 2026-08-29: book
+        # at Review, the 275 DR-002 posture) -- every dependency sub-branch below is
+        # already Confidence Review, and the no-dependency branch demotes on unmeasured.
+        # Gate idioms: CaDataLoaded (200/255/260's), MdoCoverageChecked (020:195's),
+        # Test-ExoDataVerified -Ctx (per-user depth, hybrid-aware) -- absent keys read
+        # measured, so every pre-existing fixture and run keeps today's behavior.
+        $guestCaMeasured  = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
+        $guestMdoMeasured = if ($tenant -and $tenant.ContainsKey('MdoCoverageChecked')) { [bool]$tenant.MdoCoverageChecked } else { $true }
+        $guestExoMeasured = Test-ExoDataVerified -Tenant $tenant -Ctx $ctx
+        $guestClearAxes      = [System.Collections.Generic.List[string]]::new()
+        $guestUnmeasuredAxes = [System.Collections.Generic.List[string]]::new()
+        if ($guestExoMeasured) { [void]$guestClearAxes.Add('mailbox') }                  else { [void]$guestUnmeasuredAxes.Add('mailbox') }
+        if ($guestCaMeasured)  { [void]$guestClearAxes.Add('Conditional Access') }       else { [void]$guestUnmeasuredAxes.Add('Conditional Access') }
+        if ($guestMdoMeasured) { [void]$guestClearAxes.Add('Defender for Office 365') }  else { [void]$guestUnmeasuredAxes.Add('Defender for Office 365') }
+        # Rendered on the DEPENDENCY branches: names the axis whose absence-of-a-finding
+        # is unmeasured, so the priced replacement stack is never read as complete when a
+        # collection failed. Text-only -- the figures stay booked per ruling 1.
+        $guestDepUnmeasuredNote = if ($guestUnmeasuredAxes.Count -gt 0) {
+            " Note: $($guestUnmeasuredAxes -join ' and ') coverage was not measured on this run -- a dependency there would not appear in this assessment and could require an additional license; verify before acting."
+        } else { "" }
+
         $rec = [Recommendation]::new()
 
         if ($hasCA -or $hasMDO -or $hasMailbox) {
@@ -170,7 +202,7 @@
                 $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                     "A lower-cost alternative stack may provide the required policy coverage, but no pricing data is available for: $($unpricedLegs -join ', ') -- the delta could not be quantified. " +
-                    "Review the replacement option once current pricing is confirmed."
+                    "Review the replacement option once current pricing is confirmed." + $guestDepUnmeasuredNote
                 $rec.Savings = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier = 2
@@ -183,7 +215,7 @@
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                     "To maintain policy compliance at lower cost, review whether replacing with: $altStack = $E$($altMonthly.ToString('N2'))/mo ($E$($altAnnual.ToString('N2'))/yr) is appropriate. " +
                     "Potential savings: $E$($nettedSavings.ToString('N2'))/yr.$guestNettedNote " +
-                    "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license."
+                    "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license." + $guestDepUnmeasuredNote
                 $rec.Savings = $nettedSavings
                 $rec.Confidence = 'Review'
                 $rec.Tier = 2
@@ -203,7 +235,7 @@
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                     "The detected policy dependencies appear to be covered without this license (B2B coverage or existing entitlements) -- review whether the license can be removed. " +
                     "Potential savings: $E$($savings.ToString('N2'))/yr. " +
-                    "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license."
+                    "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and may require the current license." + $guestDepUnmeasuredNote
                 $rec.Savings = $savings
                 $rec.Confidence = 'Review'
                 $rec.Tier = 1
@@ -225,7 +257,7 @@
                         "A lower-cost replacement stack ($($altParts -join ' + ') = $E$($altMonthly.ToString('N2'))/mo) would cover the required policy coverage, but this account's licenses are already covered by separate assessments of their own, so no additional savings are counted here -- review those alongside this one before deciding."
                     } else {
                         "A lower-cost alternative may exist for the required policy coverage."
-                    })
+                    }) + $guestDepUnmeasuredNote
                 $rec.Savings = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier = 2
@@ -265,9 +297,24 @@
                 $partsStr = if ($activityParts.Count -gt 0) { " ($($activityParts -join ', '))" } else { "" }
                 "This guest holds $($ctx.LicenseFriendly) and shows activity in the period$partsStr -- review what that access is used for before treating the license as removable. "
             } else { "" }
+            # SIG-04 (signal sweep 2026-08-28): this branch used to assert "No ...
+            # dependencies detected" as a determined negative on data that was never
+            # collected, the owner principle's exact prohibition. The axis flags are now
+            # HOISTED above the dependency split (CodeRabbit PR #222 finding 1) -- this
+            # branch reads them to scope the sentence and demote; the BOOKED FIGURE
+            # deliberately does not move (owner ruling 1: book at Review, the 275 DR-002
+            # posture -- the removal premise is directory-sourced and independent of
+            # these collections).
+            $guestDepSentence = if ($guestUnmeasuredAxes.Count -eq 0) {
+                "No mailbox, Conditional Access, or Defender for Office 365 dependencies detected."
+            } elseif ($guestClearAxes.Count -gt 0) {
+                "No $($guestClearAxes -join ' or ') dependencies detected; $($guestUnmeasuredAxes -join ' and ') coverage was not measured on this run -- verify that coverage before treating the license as removable."
+            } else {
+                "Mailbox, Conditional Access, and Defender for Office 365 coverage was not measured on this run -- verify all three before treating the license as removable."
+            }
             $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2'))/yr).$contextStr" +
                 "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
-                "No mailbox, Conditional Access, or Defender for Office 365 dependencies detected. The license may be a candidate for removal. $activityClause" +
+                "$guestDepSentence The license may be a candidate for removal. $activityClause" +
                 "Note: verify the guest does not actively use Power Platform services (Power Apps, Power Automate) -- these are not visible in usage reports and require a license."
             $rec.Savings = $ctx.AnnualCost
             # BF-048 (scope extension, disclosed in the PR): this renders no false SENTENCE, so
@@ -279,7 +326,9 @@
             # the inactivity evidence is directly contradicted.
             # cubic PR #157: reads the SAME $guestHumanTeams computed above the clause, so the
             # verdict and the rendered evidence cannot diverge again.
-            $rec.Confidence = if ($ctx.HasAnyActivity -or $guestHumanTeams) { 'Review' } else { 'High' }
+            # SIG-04: an unmeasured dependency axis also demotes -- Confidence is evidence
+            # strength, and "no dependencies" is only partially evidenced there.
+            $rec.Confidence = if ($guestUnmeasuredAxes.Count -gt 0 -or $ctx.HasAnyActivity -or $guestHumanTeams) { 'Review' } else { 'High' }
             $rec.Tier = 1
         }
         return $rec

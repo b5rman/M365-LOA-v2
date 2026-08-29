@@ -50,9 +50,38 @@
         $pbiPrice = Get-SkuMonthlyPrice 'POWER_BI_PRO'
         $pbiAnnual = [math]::Round($pbiPrice * 12, 2)
 
+        # SIG-03 (signal sweep 2026-08-28): the E5's Power BI Pro service plan can be
+        # switched off PER-USER, in which case the standalone is the copy actually working
+        # and "the E5 already includes it" is unsafe at High. tenant.UserDisabledPlansMap is
+        # UPN -> flat OrdinalIgnoreCase set of disabled plan names + suiteIncludes aliases;
+        # an absent key is a MEASURED "nothing disabled" (070:45 / 225:68 idiom), and the
+        # flat set has no per-SKU attribution, so a hit means "off SOMEWHERE on the account"
+        # -- enough to demote the claim, never enough to zero the figure. Same-figure rule
+        # (Batch 2): Savings unchanged, only Confidence and the claim move. The Graph plan
+        # NAME for Power BI Pro is BI_AZURE_P2 (Helpers.psm1:2475) while the suiteIncludes
+        # token is POWER_BI_PRO -- the SkuInventory normalization cannot bridge those two
+        # spellings, so the set holds the raw plan name; both are checked here.
+        $pbiPlanOff = $false
+        if ($tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap -and $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) {
+            $pbiDisabled = $tenant.UserDisabledPlansMap[$ctx.UPN]
+            $pbiPlanOff = $pbiDisabled.Contains('BI_AZURE_P2') -or $pbiDisabled.Contains('POWER_BI_PRO')
+        }
+
         $rec = [Recommendation]::new()
-        $rec.Text = "Standalone Power BI Pro ($([char]0x20AC)$($pbiPrice.ToString('N2'))/mo) assigned alongside an E5 suite that already includes Power BI Pro. The standalone license appears redundant -- removing it may be worth considering. Potential annual savings: $([char]0x20AC)$($pbiAnnual.ToString('N2'))"
-        $rec.Savings = $pbiAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
+        if ($pbiPlanOff) {
+            # Conditional money label (words between "savings" and the colon) deliberately
+            # does not chip -- the premise needs a verification step first.
+            # Grok (batch-2 review, found on 230's twin sentence -- class fix applied
+            # here too): the flat set has no per-SKU attribution, so the card must not
+            # commit to either copy being the live one; the earlier "may be the copy
+            # actually providing" form was backwards whenever the STANDALONE's own copy
+            # was the disabled one, and is pinned -NotMatch.
+            $rec.Text = "Standalone Power BI Pro ($([char]0x20AC)$($pbiPrice.ToString('N2'))/mo) assigned alongside an E5 suite whose bundle includes Power BI Pro. The Power BI Pro service plan is switched off on at least one of this account's license assignments; the report cannot tell whether that is the suite's copy or the standalone's own. Verify which copy is active before removing the standalone -- removing it while the suite's copy is the disabled one would remove the account's only active copy. Potential annual savings once the suite's plan is confirmed active: $([char]0x20AC)$($pbiAnnual.ToString('N2'))"
+            $rec.Savings = $pbiAnnual; $rec.Confidence = 'Review'; $rec.Tier = 2
+        } else {
+            $rec.Text = "Standalone Power BI Pro ($([char]0x20AC)$($pbiPrice.ToString('N2'))/mo) assigned alongside an E5 suite that already includes Power BI Pro. The standalone license appears redundant -- removing it may be worth considering. Potential annual savings: $([char]0x20AC)$($pbiAnnual.ToString('N2'))"
+            $rec.Savings = $pbiAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
+        }
         return $rec
     }
 }

@@ -178,8 +178,81 @@
         # RC1 ord 87: the hedged branch also books Savings=0 -- the money column must not
         # carry a delta the prose itself says is unconfirmed; the figure stays visible in
         # the hedge sentence as advisory context (both-options).
+        # SIG-11 (signal sweep 2026-08-28): this card proposes a swap to a CALENDAR-ONLY
+        # target -- it removes the mailbox entitlement -- yet consulted none of the
+        # hold/archive/content signals its sibling 275 guards the identical action with
+        # (275:11 hold return, 275:142 Test-ExoDataVerified hedge). Three legs, all
+        # figure-preserving per the Batch-2 same-figure rule (zeroing any of them is an
+        # owner decision, escalated with figures):
+        #   1. Hold / EXO-unverified / cross-premises archive -- Get-HoldDisclosure, the
+        #      canonical single source (030/040/050/155/205's): confirmed hold -> CAUTION,
+        #      unverified-with-mailbox-evidence -> cause-neutral NOTE (F3 grants a mailbox,
+        #      so Test-HasMailboxEvidence's entitlement leg fires even at zero counters),
+        #      no-cloud-mailbox -> suppressed (nothing at risk).
+        #   2. Active archive (HasArchiveMailbox is usage-report-sourced, reliable on
+        #      -SkipEXO too) -- F1 has no mailbox or archive entitlement at all.
+        #   3. Measured stored content above the 100 MB content-worth-keeping bar
+        #      (040-Dormant's SHARED_MBX_CANDIDATE bar) -- zero ACTIVITY does not mean an
+        #      empty mailbox, and the entitlement removal puts stored mail on Microsoft's
+        #      unlicensed-mailbox lifecycle. [object] int-or-empty trap: read via the
+        #      IsNullOrWhiteSpace idiom (215:50), never `-ne ''`.
+        # The savings stay booked: the zero-activity premise is Graph-measured and
+        # independent of EXO (275's DR-002 posture; 040 RC3's hold demotes keep full
+        # savings as conditional/future money). Only $hasCollabActivity may zero -- that
+        # is CONTRADICTING evidence about need (RC1 ord 87), a different class from a
+        # retention question that can be settled.
+        $f1HoldInfo = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
+        $f1RiskNote = "$($f1HoldInfo.Suffix)"
+        $f1RiskDemote = [bool]$f1HoldInfo.Demote
+        # BF-086 twin (205-ExchangeKiosk:158-173's idiom): every Get-HoldDisclosure suffix
+        # speaks in REMOVAL verbs ("before removing the license" / "before reclaiming")
+        # because its callers are removal scenarios -- this card's action is an F3 -> F1
+        # SKU SWAP. Mirror 205's corrective sentence, worded for THIS target: the swap is
+        # a plan downgrade, but the F1 target carries no Exchange mailbox entitlement
+        # (planCapabilities ExchangeTier = 'CalendarOnly' on M365_F1, the spelling both
+        # targets resolve to, and zero EXCHANGE* tokens in either target's suiteIncludes
+        # row -- BF-047b; verified 2026-08-29), so the hold/mailbox question is exactly as
+        # load-bearing as it would be for a removal. Plain capital-initial sentence after
+        # the period-terminated callout (the callout-join rule): the suffix ejects into
+        # its styled block and this sentence renders as its own bullet. Gated on the
+        # suffix actually rendering -- the archive/content NOTEs below are already worded
+        # for this card ("before downgrading" / "before the mailbox entitlement is
+        # removed") and need no verb correction, so the corrective must never render on
+        # their account: it may not follow the FINAL $f1RiskDemote (which those legs set)
+        # and may not render unconditionally -- the content-only and clean-control
+        # -NotMatch tests pin that direction (mutation-verified: an `if ($true)` gate
+        # fails both). At THIS position a pre-leg $f1RiskDemote read would be equivalent
+        # (Demote true iff Suffix non-empty in every Get-HoldDisclosure path); the
+        # suffix-non-empty form is used because it names the actual reason the sentence
+        # exists.
+        if (-not [string]::IsNullOrWhiteSpace($f1HoldInfo.Suffix)) {
+            $f1RiskNote += " The action considered here is a plan downgrade rather than a license removal, but $f1Name carries no Exchange mailbox entitlement, so resolve the mailbox and hold question before switching plans."
+        }
+        if ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active') {
+            # BF-092 rule: the target's customer-facing name follows the resolved $f1Sku.
+            $f1RiskNote += " NOTE: an archive mailbox is provisioned for this account, and $f1Name includes no mailbox or archive entitlement -- confirm the archive is no longer required before downgrading."
+            $f1RiskDemote = $true
+        }
+        if (-not [string]::IsNullOrWhiteSpace([string]$ctx.MailboxSizeMB) -and [decimal]$ctx.MailboxSizeMB -gt 100) {
+            $f1RiskNote += " NOTE: the mailbox holds $([int][decimal]$ctx.MailboxSizeMB) MB of stored content despite the inactive window -- confirm it does not need to be retained or migrated before the mailbox entitlement is removed."
+            $f1RiskDemote = $true
+        }
+        elseif ([string]::IsNullOrWhiteSpace([string]$ctx.MailboxSizeMB) -and (@($ctx.MissingDataSources) -contains 'MailboxUsage')) {
+            # CodeRabbit PR #222 finding 5, the verified half: an UNMEASURED size used to
+            # bypass the content check silently. RC2 contract (081:187's exact predicate):
+            # null size WITH the MailboxUsage token = the report failed for this user, so
+            # the content question is open and must be NAMED; null WITHOUT the token =
+            # measured-absent (no mailbox row because there is nothing there) and stays
+            # silent. Text-only + Review -- the zero-activity premise is Graph-measured
+            # and independent of this report, so the figure stays booked (ruling 1).
+            $f1RiskNote += " NOTE: the mailbox's stored content size was not collected on this run -- confirm the mailbox holds nothing that needs retention before the mailbox entitlement is removed."
+            $f1RiskDemote = $true
+        }
+
         $hasCollabActivity = $ctx.SPTotal -gt 0
-        $confidence = if ($hasCollabActivity) { 'Review' } else { 'Medium' }
+        $confidence = if ($hasCollabActivity -or $f1RiskDemote) { 'Review' } else { 'Medium' }
+        # Keyed on $hasCollabActivity ALONE by design -- see the SIG-11 block above: the
+        # retention legs demote and disclose at the SAME booked figure, they never zero.
         $bookedSavings = if ($hasCollabActivity) { [decimal]0 } else { $annualSave }
 
         $downgradeImpactNote = " Note: F1's Office web and mobile apps are view-only (not full edit like F3), and Power Apps/Power Automate for Microsoft 365, Forms, and To Do are not included in F1 -- confirm the user does not rely on these before downgrading."
@@ -191,7 +264,7 @@
         }
 
         $rec = [Recommendation]::new()
-        $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2'))/mo) which includes Exchange Kiosk (2 GB email) and OneDrive Kiosk (2 GB), but shows zero email activity and zero OneDrive usage in the last $rpDays days.$f3ActivityNote $f1Name provides calendar-only Exchange access without email (OneDrive stays at the same 2 GB Kiosk allowance as F3) at a lower cost -- a downgrade may be worth considering if email is not needed.$downgradeImpactNote $closingSentence"
+        $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2'))/mo) which includes Exchange Kiosk (2 GB email) and OneDrive Kiosk (2 GB), but shows zero email activity and zero OneDrive usage in the last $rpDays days.$f3ActivityNote $f1Name provides calendar-only Exchange access without email (OneDrive stays at the same 2 GB Kiosk allowance as F3) at a lower cost -- a downgrade may be worth considering if email is not needed.$downgradeImpactNote$f1RiskNote $closingSentence"
         $rec.Savings = $bookedSavings; $rec.Confidence = $confidence; $rec.Tier = 2
         return $rec
     }
