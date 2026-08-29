@@ -14941,7 +14941,13 @@ Describe 'Scenario evaluation -- 190-Arbitrage (audit-fix regressions)' {
         $results = Invoke-Scenarios -Scenarios @($script:s190fix) -Context $ctx -TenantContext $script:tenant190fix
         $rec = $results | Where-Object { $_.Tag -eq 'APPS_ARBITRAGE' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text.Contains('at a lower price, though Apps for Business lacks Shared Computer Activation and a few advanced Excel/virtualization features -- verify no RDS/VDI/shared-computer deployment depends on this before downgrading. Potential savings:') | Should -BeTrue
+        # Spec Lane B (2026-08-29, EX-07(a)) spliced the EA-vehicle disclosure between the
+        # caveat's closing sentence and "Potential savings:" -- updated to assert the caveat
+        # text is still byte-identical and still immediately precedes the disclosure (the
+        # thing this test actually protects: the Get-AppsForBusinessScaNote extraction did
+        # not drift the caveat wording), rather than the now-superseded direct adjacency to
+        # "Potential savings:".
+        $rec.Text.Contains('at a lower price, though Apps for Business lacks Shared Computer Activation and a few advanced Excel/virtualization features -- verify no RDS/VDI/shared-computer deployment depends on this before downgrading. This cross-family move assumes a CSP or Microsoft Customer Agreement purchasing vehicle.') | Should -BeTrue
     }
 }
 
@@ -19704,6 +19710,191 @@ Describe 'Scenario evaluation -- 278-BundleOpportunity price fallback' {
         } finally {
             $script:minimalSkuData.MonthlyPrices['M365_BUSINESS_STANDARD'] = $originalStd
             $script:minimalSkuData.MonthlyPrices['O365_BUSINESS_PREMIUM'] = $originalLegacy
+        }
+    }
+}
+
+# ============================================================
+# Spec Lane B (2026-08-29) -- EX-07(a) EA-vehicle disclosure sweep on 190's
+# cross-family Business-tier arbitrage cards (E1_TO_BASIC/E3_TO_BP/APPS_ARBITRAGE)
+# and 278's Business Standard consolidations, plus EX-08's E3->BP operational
+# notes (Defender for Business/MDE coexistence, on-prem CAL equivalency).
+# TEXT-ONLY: every fixture below is money-drift-pinned against the values the
+# SAME fixture produces on unmodified master 3d8c8a6 (BUGS/expert-answers-
+# 2026-08-29.md EX-07/EX-08, F5/F6 rulings).
+# ============================================================
+Describe 'Spec Lane B -- EX-07(a)/EX-08 EA-vehicle disclosure sweep (190/278)' {
+    BeforeAll {
+        $script:sweepEur = [char]0x20AC
+        $script:sweepMoneyLast = "\.\s*Potential savings: $($script:sweepEur)[\d.,]+/mo \($($script:sweepEur)[\d.,]+/yr\)\.$"
+        $script:scenario190Sweep = $script:allScenarios | Where-Object { $_.Tag -eq 'ARBITRAGE' }
+        $script:scenario278Sweep = $script:allScenarios | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }
+    }
+
+    Context 'Site A -- 190 E1_TO_BASIC unpriced (Review/Savings=0) branch (190-Arbitrage.ps1:168)' {
+        It 'carries the EA-vehicle disclosure; the branch has no trailing money sentence, so its own closing sentence stays last' {
+            $origBB = $script:minimalSkuData.MonthlyPrices['O365_BUSINESS_ESSENTIALS']
+            try {
+                $script:minimalSkuData.MonthlyPrices['O365_BUSINESS_ESSENTIALS'] = 0
+                $ctx = New-BaseUserContext
+                $ctx.SkuList = @('STANDARDPACK'); $ctx.IsAdmin = $false; $ctx.IsLowPrivAdmin = $false
+                $tenant = New-TestTenantContext
+                $tenant.TenantFamily = 'Business'; $tenant.E1ToBasicEligible = $true
+                $results = Invoke-Scenarios -Scenarios @($script:scenario190Sweep) -Context $ctx -TenantContext $tenant
+                $rec = $results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' }
+                $rec | Should -Not -BeNullOrEmpty
+                $rec.Text | Should -Match 'assumes a CSP or Microsoft Customer Agreement'
+                $rec.Text | Should -Match 'confirm the current rates before treating this as a cost reduction\.$'
+                # Money-drift proof (spec Lane B test 5): identical to master 3d8c8a6 for this fixture.
+                $rec.Savings | Should -Be 0
+                $rec.Tier | Should -Be 2
+                $rec.Confidence | Should -Be 'Review'
+            } finally {
+                $script:minimalSkuData.MonthlyPrices['O365_BUSINESS_ESSENTIALS'] = $origBB
+            }
+        }
+    }
+
+    Context 'Site B -- 190 E1_TO_BASIC priced branch (190-Arbitrage.ps1:176)' {
+        It 'carries the EA-vehicle disclosure before the trailing money sentence, which keeps chipping its euro badge' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK'); $ctx.IsAdmin = $false; $ctx.IsLowPrivAdmin = $false
+            $tenant = New-TestTenantContext
+            $tenant.TenantFamily = 'Business'; $tenant.E1ToBasicEligible = $true
+            $results = Invoke-Scenarios -Scenarios @($script:scenario190Sweep) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'assumes a CSP or Microsoft Customer Agreement'
+            $rec.Text | Should -Match $script:sweepMoneyLast -Because 'Potential savings: must still be the last sentence for the euro badge to chip'
+            # Money-drift proof: master 3d8c8a6 produces EUR 27.96/yr Medium/Tier 2 for this fixture.
+            $rec.Savings | Should -Be 27.96
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'Medium'
+        }
+    }
+
+    Context 'Site C -- 190 E3_TO_BP, EX-07(a) + EX-08 (190-Arbitrage.ps1:572)' {
+        It 'carries the EA-vehicle disclosure AND the two operational notes before the trailing money sentence, which stays last' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.UsesDesktop = $true; $ctx.TeamsUsesDesktop = $false
+            $ctx.IsAdmin = $false; $ctx.IsLowPrivAdmin = $false
+            $ctx.MailboxSizeMB = 10000
+            $tenant = New-TestTenantContext
+            $tenant.TenantFamily = 'Business'; $tenant.E3ToBpEligible = $true
+            $results = Invoke-Scenarios -Scenarios @($script:scenario190Sweep) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_BP' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'assumes a CSP or Microsoft Customer Agreement'
+            $rec.Text | Should -Match 'no on-premises CAL equivalency'
+            $rec.Text | Should -Match 'Defender for Business \(included in Business Premium\) does not natively coexist'
+            $rec.Text | Should -Match $script:sweepMoneyLast -Because 'Potential savings: must still be the last sentence for the euro badge to chip'
+            # Money-drift proof: master 3d8c8a6 produces EUR 246.84/yr Medium/Tier 2 for this fixture.
+            $rec.Savings | Should -Be 246.84
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'Medium'
+        }
+    }
+
+    Context 'Site D -- 190 APPS_ARBITRAGE (190-Arbitrage.ps1:630)' {
+        It 'carries the EA-vehicle disclosure before the trailing money sentence, which keeps chipping its euro badge' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('OFFICESUBSCRIPTION'); $ctx.IsAdmin = $false
+            $tenant = New-TestTenantContext
+            $tenant.AppsEntToBizEligible = $true; $tenant.TenantFamily = 'Business'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario190Sweep) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'APPS_ARBITRAGE' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'assumes a CSP or Microsoft Customer Agreement'
+            $rec.Text | Should -Match $script:sweepMoneyLast -Because 'Potential savings: must still be the last sentence for the euro badge to chip'
+            # Money-drift proof: master 3d8c8a6 produces EUR 55.44/yr Medium/Tier 2 for this fixture.
+            $rec.Savings | Should -Be 55.44
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'Medium'
+        }
+    }
+
+    Context 'Site E -- 278 BUNDLE_OPPORTUNITY Path 1, Exchange Kiosk + Apps (278-BundleOpportunity.ps1:92)' {
+        It 'carries the EA-vehicle disclosure before the closing Note sentence -- this card has no trailing chip-able money sentence to protect' {
+            # The savings figure here ("saves EUR X/mo (EUR Y/yr) and upgrades the mailbox...")
+            # is stated mid-sentence, not in a trailing money sentence extractAmount can chip,
+            # both before and after this change -- so the money-sentence-last concern from spec
+            # 1.1 does not apply to this site; the pre-existing closing "Note:" sentence is kept
+            # last instead. See the Lane B report for this deviation.
+            $tenant = New-TestTenantContext
+            $tenant.TenantFamily = 'Business'; $tenant.BusinessFamilyConsumed = 10
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $true
+            $ctx.SkuList = @('EXCHANGEDESKLESS', 'SMB_BUSINESS')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario278Sweep) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'assumes a CSP or Microsoft Customer Agreement'
+            $rec.Text | Should -Match 'Note: Business SKUs limited to 300-seat tenants\.$'
+            # Money-drift proof: master 3d8c8a6 produces EUR 6.48/yr High/Tier 2 for this fixture.
+            $rec.Savings | Should -Be 6.48
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'High'
+        }
+    }
+
+    Context 'Site F -- 278 BUNDLE_OPPORTUNITY Path 2, Exchange Plan 1 + Apps (278-BundleOpportunity.ps1:155)' {
+        It 'carries the EA-vehicle disclosure before the closing Note sentence -- same shape as Path 1' {
+            $tenant = New-TestTenantContext
+            $tenant.TenantFamily = 'Business'; $tenant.BusinessFamilyConsumed = 10
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $true
+            $ctx.SkuList = @('EXCHANGESTANDARD', 'O365_BUSINESS')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario278Sweep) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'assumes a CSP or Microsoft Customer Agreement'
+            $rec.Text | Should -Match 'Note: Business SKUs limited to 300-seat tenants\.$'
+            # Money-drift proof: master 3d8c8a6 produces EUR 27.72/yr High/Tier 2 for this fixture.
+            $rec.Savings | Should -Be 27.72
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'High'
+        }
+    }
+
+    Context 'Negative controls -- within-family branches must never carry the disclosure' {
+        It 'E3_TO_E1 (190, within-family, excluded per spec 1.1) does not carry the disclosure, and its own known text is unchanged' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('ENTERPRISEPACK')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.MailboxSizeMB = 5000; $ctx.IsAdmin = $false
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $tenant = New-TestTenantContext
+            $results = Invoke-Scenarios -Scenarios @($script:scenario190Sweep) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_E1' }
+            $rec | Should -Not -BeNullOrEmpty
+            # Paired Match for non-vacuity (spec 3, test 2): this branch's own known text still renders.
+            $rec.Text | Should -Match 'may be worth considering'
+            $rec.Text | Should -Not -Match 'assumes a CSP or Microsoft Customer Agreement'
+            # Money-drift proof: master 3d8c8a6 produces EUR 226.56/yr Medium/Tier 2 for this fixture.
+            $rec.Savings | Should -Be 226.56
+            $rec.Tier | Should -Be 2
+            $rec.Confidence | Should -Be 'Medium'
+        }
+
+        It "spec deviation record: 190-Arbitrage.ps1 can never emit a rec carrying the bare 'ARBITRAGE' scenario-level Tag" {
+            # The spec's second negative control ('an ARBITRAGE-tagged fixture Do-Not-Match')
+            # assumes ScenarioEngine's Tag fallback (a returned rec with an unset Tag inherits
+            # the scenario's own Tag -- ScenarioEngine.psm1:198, `if (-not $rec.Tag) { $rec.Tag
+            # = $scenario.Tag }`) can produce an 'ARBITRAGE'-tagged rec from this file. Source-
+            # verified false: every one of 190's four branches (E1_TO_BASIC/E3_TO_E1/E3_TO_BP/
+            # APPS_ARBITRAGE) sets $rec.Tag explicitly before Add()-ing to $results, so that
+            # fallback never triggers here and no rec with Tag -eq 'ARBITRAGE' is producible
+            # from a real Evaluate call, regardless of fixture. This is recorded rather than
+            # silently substituted -- the E3_TO_E1 test above is the real within-family
+            # negative control the spec's intent needs; flagged loudly in the Lane B report.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('OFFICESUBSCRIPTION'); $ctx.IsAdmin = $false
+            $tenant = New-TestTenantContext
+            $tenant.AppsEntToBizEligible = $true; $tenant.TenantFamily = 'Business'
+            $results = Invoke-Scenarios -Scenarios @($script:scenario190Sweep) -Context $ctx -TenantContext $tenant
+            @($results | Where-Object { $_.Tag -eq 'ARBITRAGE' }).Count | Should -Be 0
+            @($results | Where-Object { $_.Tag -eq 'APPS_ARBITRAGE' }).Count | Should -Be 1 -Because 'non-vacuity: the scenario must have actually fired something on this fixture'
         }
     }
 }

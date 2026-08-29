@@ -90,7 +90,13 @@
                 $bizStdQuotaGB = Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @('M365_BUSINESS_STANDARD')
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'BUNDLE_OPPORTUNITY'
-                $rec.Text = "Exchange Kiosk ($([char]0x20AC)$($kioskPrice.ToString('N2'))/mo) + $appName ($([char]0x20AC)$($appCost.ToString('N2'))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2'))/mo. Consolidating into M365 Business Standard ($([char]0x20AC)$($bizStdPrice.ToString('N2'))/mo) saves $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annualSavings.ToString('N2'))/yr) and upgrades the mailbox from 2 GB to $bizStdQuotaGB GB with 1 TB OneDrive included. Note: Business SKUs limited to 300-seat tenants.$appsScaNote"
+                # EX-07(a) (follow-up F5, 2026-08-29): this consolidation is also a cross-family
+                # move onto a Business-tier SKU. Placed before the closing "Note: Business SKUs
+                # limited..." sentence -- this card's savings figure is stated mid-sentence
+                # ("saves .../mo (.../yr) and upgrades...") rather than in a trailing chip-able
+                # money sentence, so there is no badge position at the end of the body to
+                # protect; the pre-existing closing Note/SCA-caveat order is kept unchanged.
+                $rec.Text = "Exchange Kiosk ($([char]0x20AC)$($kioskPrice.ToString('N2'))/mo) + $appName ($([char]0x20AC)$($appCost.ToString('N2'))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2'))/mo. Consolidating into M365 Business Standard ($([char]0x20AC)$($bizStdPrice.ToString('N2'))/mo) saves $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annualSavings.ToString('N2'))/yr) and upgrades the mailbox from 2 GB to $bizStdQuotaGB GB with 1 TB OneDrive included. This cross-family move assumes a CSP or Microsoft Customer Agreement purchasing vehicle. Under an Enterprise Agreement with an Enterprise Commitment, Business-family seats for qualified users can breach the enrollment terms -- confirm the agreement type before proceeding. Note: Business SKUs limited to 300-seat tenants.$appsScaNote"
                 $rec.Savings = $annualSavings; $rec.Confidence = 'High'; $rec.Tier = 2
                 $results.Add($rec)
             }
@@ -153,7 +159,10 @@
                 $appName = Resolve-SkuFriendlyName $appSku
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'BUNDLE_OPPORTUNITY'
-                $rec.Text = "Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo) + $appName ($([char]0x20AC)$($appCost.ToString('N2'))/mo) = $([char]0x20AC)$($combined.ToString('N2'))/mo. Consolidating into M365 Business Standard ($([char]0x20AC)$($bizStdPrice.ToString('N2'))/mo) saves $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr) and includes Teams + 1 TB OneDrive. Note: Business SKUs limited to 300-seat tenants.$appsScaNote"
+                # EX-07(a): same disclosure and same rationale as Path 1 above -- placed before
+                # the closing "Note:" sentence since this card's savings figure is also stated
+                # mid-sentence, not in a trailing chip-able money sentence.
+                $rec.Text = "Exchange Plan 1 ($([char]0x20AC)$($exoP1Price.ToString('N2'))/mo) + $appName ($([char]0x20AC)$($appCost.ToString('N2'))/mo) = $([char]0x20AC)$($combined.ToString('N2'))/mo. Consolidating into M365 Business Standard ($([char]0x20AC)$($bizStdPrice.ToString('N2'))/mo) saves $([char]0x20AC)$($savings.ToString('N2'))/mo ($([char]0x20AC)$($annSavings.ToString('N2'))/yr) and includes Teams + 1 TB OneDrive. This cross-family move assumes a CSP or Microsoft Customer Agreement purchasing vehicle. Under an Enterprise Agreement with an Enterprise Commitment, Business-family seats for qualified users can breach the enrollment terms -- confirm the agreement type before proceeding. Note: Business SKUs limited to 300-seat tenants.$appsScaNote"
                 $rec.Savings = $annSavings; $rec.Confidence = 'High'; $rec.Tier = 2
                 $results.Add($rec)
             }

@@ -1697,3 +1697,76 @@ $plan = Build-RemediationPlan -UserRows $rows -SkuRows @() -ActionData $ad
         $plan.Totals.UserCount | Should -Be 2
     }
 }
+
+# ============================================================
+# Spec Lane B (2026-08-29) -- EX-07(a) purchasing-vehicle prerequisite +
+# EX-14 MDO compliant-scoping Steps text. TEXT-ONLY: surgical single-line JSON
+# edits to exactly 5 keys (E1_TO_BASIC/E3_TO_BP/APPS_ARBITRAGE Prerequisites,
+# MDO_COMPLIANCE/CA_MDO_COMBINED Steps). Every other key's Prerequisites/Steps
+# must stay byte-identical to master 3d8c8a6.
+# ============================================================
+Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
+    BeforeAll {
+        $script:sweepRaw = Get-Content $script:actionsPath -Raw | ConvertFrom-Json
+        $script:sweepMasterRaw = (git -C "$PSScriptRoot\.." show 'master:remediation/RemediationActions.json') -join "`n" | ConvertFrom-Json
+        $script:sweepPrereqFragment = 'Purchasing vehicle is CSP/MCA'
+        $script:sweepStepsFragment = 'compliant scoping alternatives'
+    }
+
+    It 'GATE NON-VACUITY: the master snapshot was actually fetched (git show did not silently return nothing)' {
+        $script:sweepMasterRaw.Actions.PSObject.Properties.Name.Count | Should -BeGreaterThan 20
+        $script:sweepMasterRaw.Actions.E1_TO_BASIC.Prerequisites.Count | Should -Be 2 -Because 'master predates this sweep'
+    }
+
+    It 'E1_TO_BASIC/E3_TO_BP/APPS_ARBITRAGE Prerequisites grew by exactly 1, ending with the CSP/MCA element' {
+        foreach ($tag in @('E1_TO_BASIC', 'E3_TO_BP', 'APPS_ARBITRAGE')) {
+            $masterCount = $script:sweepMasterRaw.Actions.$tag.Prerequisites.Count
+            $liveCount = $script:sweepRaw.Actions.$tag.Prerequisites.Count
+            $liveCount | Should -Be ($masterCount + 1) -Because "$tag must gain exactly one Prerequisites element"
+            $script:sweepRaw.Actions.$tag.Prerequisites[-1] | Should -Match ([regex]::Escape($script:sweepPrereqFragment)) -Because "$tag's new element must be the last one"
+            # Existing elements stay byte-identical, in order.
+            for ($i = 0; $i -lt $masterCount; $i++) {
+                $script:sweepRaw.Actions.$tag.Prerequisites[$i] | Should -Be $script:sweepMasterRaw.Actions.$tag.Prerequisites[$i] `
+                    -Because "$tag Prerequisites[$i] must be byte-identical to master"
+            }
+        }
+    }
+
+    It 'MDO_COMPLIANCE and CA_MDO_COMBINED Steps contain the compliant-scoping alternatives text, appended after the original Steps' {
+        foreach ($tag in @('MDO_COMPLIANCE', 'CA_MDO_COMBINED')) {
+            $masterSteps = $script:sweepMasterRaw.Actions.$tag.Steps
+            $liveSteps = $script:sweepRaw.Actions.$tag.Steps
+            $liveSteps | Should -Match ([regex]::Escape($script:sweepStepsFragment))
+            $liveSteps.StartsWith($masterSteps) | Should -BeTrue -Because "$tag's original Steps text must be a byte-identical prefix"
+            $liveSteps | Should -Not -Be $masterSteps -Because "$tag Steps must actually have grown"
+        }
+    }
+
+    It 'COMPLIANCE_GAP is untouched (spec 1.4: do NOT touch it)' {
+        $script:sweepRaw.Actions.COMPLIANCE_GAP.Steps | Should -Be $script:sweepMasterRaw.Actions.COMPLIANCE_GAP.Steps
+        ($script:sweepRaw.Actions.COMPLIANCE_GAP.Prerequisites -join '|') | Should -Be ($script:sweepMasterRaw.Actions.COMPLIANCE_GAP.Prerequisites -join '|')
+    }
+
+    It 'GATE: every other Actions entry is byte-identical to master (Prerequisites and Steps)' {
+        $touched = @('E1_TO_BASIC', 'E3_TO_BP', 'APPS_ARBITRAGE', 'MDO_COMPLIANCE', 'CA_MDO_COMBINED')
+        $drift = [System.Collections.Generic.List[string]]::new()
+        foreach ($p in $script:sweepMasterRaw.Actions.PSObject.Properties) {
+            $tag = $p.Name
+            if ($touched -contains $tag) { continue }
+            $liveEntry = $script:sweepRaw.Actions.$tag
+            if (-not $liveEntry) { $drift.Add("$tag missing from live JSON"); continue }
+            if ($liveEntry.Steps -ne $p.Value.Steps) { $drift.Add("$tag Steps drifted") }
+            $masterPrereq = @($p.Value.Prerequisites) -join '|'
+            $livePrereq = @($liveEntry.Prerequisites) -join '|'
+            if ($livePrereq -ne $masterPrereq) { $drift.Add("$tag Prerequisites drifted") }
+        }
+        $drift -join '; ' | Should -BeNullOrEmpty
+    }
+
+    It 'the edited JSON keeps single-line array formatting (no whole-file reformat)' {
+        # Surgical line-edit contract: master and live must have the SAME line count.
+        $liveLines = (Get-Content $script:actionsPath).Count
+        $masterLines = @(git -C "$PSScriptRoot\.." show 'master:remediation/RemediationActions.json').Count
+        $liveLines | Should -Be $masterLines -Because 'the sweep only widens 5 existing lines, it never reflows the file'
+    }
+}
