@@ -164,7 +164,13 @@
         # spellings differ (SkuInventory.psm1:741-746): MDE P2's plan name is WINDEFATP,
         # aliased to WIN_DEF_ATP -- both are listed so either spelling counts. The rest
         # use one spelling for both (verified against M365SkuData.json suiteIncludes and
-        # Microsoft's licensing-service-plan-reference plan names).
+        # Microsoft's licensing-service-plan-reference plan names). The key set is CLOSED
+        # over $addOnCapability's six capability values defined above -- a missing key
+        # here would be a code defect introduced in the same edit as its capability, not
+        # a reachable data state, and all six legs are behaviour-tested; the reviewer
+        # concern about a silent no-op on an absent key is DECLINED on that basis
+        # (Grok, batch-2 review 2026-08-29) -- do not re-litigate without a seventh
+        # capability actually joining $addOnCapability.
         $capDisabledTokens = @{
             'MdoP1'   = @('ATP_ENTERPRISE')
             'MdoP2'   = @('THREAT_INTELLIGENCE')
@@ -212,7 +218,13 @@
                     # The conditional money label (words between "savings" and the colon)
                     # deliberately does not chip -- a Review card whose premise needs a
                     # verification step first must not render a confident euro badge.
-                    $rec.Text = "Standalone $addOnName ($([char]0x20AC)$($addOnPrice.ToString('N2'))/mo) assigned alongside $triggeringNames, whose bundle includes this capability. The matching service plan is switched off in at least one of this account's license assignments, so the standalone may be the copy actually providing this capability today. Verify the suite's own plan is enabled before removing the standalone -- removing it while the suite's copy is off would remove the account's only active copy. Potential annual savings once the suite's plan is confirmed active: $([char]0x20AC)$($addOnAnnual.ToString('N2'))"
+                    # Grok (batch-2 review): the sentence carries the NON-attribution
+                    # honestly -- the flat set cannot say which assignment the disable
+                    # sits on, so the card never commits to either copy being the live
+                    # one (the earlier "the standalone may be the copy actually
+                    # providing" form was backwards whenever the STANDALONE's own copy
+                    # was the disabled one, and is pinned -NotMatch).
+                    $rec.Text = "Standalone $addOnName ($([char]0x20AC)$($addOnPrice.ToString('N2'))/mo) assigned alongside $triggeringNames, whose bundle includes this capability. The matching service plan is switched off on at least one of this account's license assignments; the report cannot tell whether that is the suite's copy or the standalone's own. Verify which copy is active before removing the standalone -- removing it while the suite's copy is the disabled one would remove the account's only active copy. Potential annual savings once the suite's plan is confirmed active: $([char]0x20AC)$($addOnAnnual.ToString('N2'))"
                     $rec.Savings = $addOnAnnual; $rec.Confidence = 'Review'; $rec.Tier = 2
                 } else {
                     $rec.Text = "Standalone $addOnName ($([char]0x20AC)$($addOnPrice.ToString('N2'))/mo) assigned alongside $triggeringNames, which already includes this capability. The add-on appears redundant -- the standalone license may be removable. Potential annual savings: $([char]0x20AC)$($addOnAnnual.ToString('N2'))"

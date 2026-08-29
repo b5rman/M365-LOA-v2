@@ -71,7 +71,12 @@
         if ($pbiPlanOff) {
             # Conditional money label (words between "savings" and the colon) deliberately
             # does not chip -- the premise needs a verification step first.
-            $rec.Text = "Standalone Power BI Pro ($([char]0x20AC)$($pbiPrice.ToString('N2'))/mo) assigned alongside an E5 suite whose bundle includes Power BI Pro. The Power BI Pro service plan is switched off in at least one of this account's license assignments, so the standalone may be the copy actually providing it today. Verify the suite's own plan is enabled before removing the standalone. Potential annual savings once the suite's plan is confirmed active: $([char]0x20AC)$($pbiAnnual.ToString('N2'))"
+            # Grok (batch-2 review, found on 230's twin sentence -- class fix applied
+            # here too): the flat set has no per-SKU attribution, so the card must not
+            # commit to either copy being the live one; the earlier "may be the copy
+            # actually providing" form was backwards whenever the STANDALONE's own copy
+            # was the disabled one, and is pinned -NotMatch.
+            $rec.Text = "Standalone Power BI Pro ($([char]0x20AC)$($pbiPrice.ToString('N2'))/mo) assigned alongside an E5 suite whose bundle includes Power BI Pro. The Power BI Pro service plan is switched off on at least one of this account's license assignments; the report cannot tell whether that is the suite's copy or the standalone's own. Verify which copy is active before removing the standalone -- removing it while the suite's copy is the disabled one would remove the account's only active copy. Potential annual savings once the suite's plan is confirmed active: $([char]0x20AC)$($pbiAnnual.ToString('N2'))"
             $rec.Savings = $pbiAnnual; $rec.Confidence = 'Review'; $rec.Tier = 2
         } else {
             $rec.Text = "Standalone Power BI Pro ($([char]0x20AC)$($pbiPrice.ToString('N2'))/mo) assigned alongside an E5 suite that already includes Power BI Pro. The standalone license appears redundant -- removing it may be worth considering. Potential annual savings: $([char]0x20AC)$($pbiAnnual.ToString('N2'))"

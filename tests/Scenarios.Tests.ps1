@@ -58389,7 +58389,14 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r[0].Confidence | Should -Be 'Review'
             # SAME FIGURE: the standalone's own annual cost, unchanged by the demote.
             $r[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'ATP_ENTERPRISE') * 12, 2))
-            $r[0].Text | Should -Match 'switched off in at least one of this account'
+            # Grok (batch-2 review): full-strength pins on the NON-attribution wording --
+            # the flat set cannot say which assignment the disable sits on, so the card
+            # states exactly that and never commits to either copy being the live one.
+            $r[0].Text | Should -Match 'switched off on at least one of this account''s license assignments; the report cannot tell whether that is the suite''s copy or the standalone''s own'
+            $r[0].Text | Should -Match 'Verify which copy is active before removing the standalone'
+            # The one-sided attribution literal is banned outright: it read backwards
+            # whenever the STANDALONE's own copy was the disabled one.
+            $r[0].Text | Should -Not -Match 'may be the copy actually providing'
             $r[0].Text | Should -Not -Match 'which already includes this capability'
             # The claim still stamps (booked figure -> class-(b) producer contract holds).
             $r[0].Metadata.FlaggedSkus | Should -Contain 'ATP_ENTERPRISE'
@@ -58464,6 +58471,10 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r[0].Confidence | Should -Be 'Review'
             $r[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2))
             $r[0].Text | Should -Match 'service plan is switched off'
+            # Grok class fix (found on 230's twin): same non-attribution wording, same
+            # banned one-sided literal.
+            $r[0].Text | Should -Match 'the report cannot tell whether that is the suite''s copy or the standalone''s own'
+            $r[0].Text | Should -Not -Match 'may be the copy actually providing'
             $r[0].Text | Should -Not -Match 'that already includes Power BI Pro'
         }
 
