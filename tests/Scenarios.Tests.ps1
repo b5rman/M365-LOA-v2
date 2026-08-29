@@ -59684,6 +59684,9 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r[0].Text | Should -Match 'Potential savings:'
             $r[0].Savings | Should -Be ([math]::Round(($script:sb2lsa.MonthlyCost - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2))
         }
+    }
+}
+
 # EX-03 / EX-04 -- 010 INACTIVE_HOLD qualifying-entitlement widening
 # (spec lane A; recon record BUGS/expert-answers-2026-08-29.md A2 + F1/F4 rulings).
 # Token-conjunction fixtures build EffectiveSkuSet from the REAL catalogue rows via
@@ -59802,6 +59805,35 @@ Describe 'EX-03 -- 010 INACTIVE_HOLD qualifying-entitlement widening' {
         $nq = Get-Ex03Rec -SkuList @('M365_BUSINESS_STANDARD') -NullEffectiveSet
         $nq | Should -Not -BeNullOrEmpty
         $nq.Confidence | Should -Be 'Review' -Because 'with no token evidence the conjunction fails closed'
+    }
+
+    It 'M-1: a Plan-1-bearing SUITE plus the standalone Archiving add-on partnumber qualifies via the P1+EOA route' {
+        # Local-review finding M-1: this shape slipped BOTH legs -- the partnumber leg
+        # needs the EXCHANGESTANDARD partnumber (the suite holder has M365_BUSINESS_STANDARD),
+        # and EXCHANGEARCHIVE_ADDON has no suiteIncludes row so it never supplies the
+        # EXCHANGE_ARCHIVE token -- and the NQ lead then contradicted the card's own
+        # P1+add-on sentence. The archive half of the conjunction now also accepts the
+        # add-on PARTNUMBER (held partnumbers are added to EffectiveSkuSet themselves).
+        $rec = Get-Ex03Rec -SkuList @('M365_BUSINESS_STANDARD', 'EXCHANGEARCHIVE_ADDON')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
+        $rec.Savings | Should -Be 300
+        $rec.Text | Should -Match 'Exchange Online Plan 1 plus the Exchange Online Archiving add-on, which together support Litigation Hold'
+        $rec.Text | Should -Match '\. That is achieved by deleting the user account while the hold is active'
+        $rec.Text | Should -Not -Match 'No held subscription that includes Litigation Hold' -Because 'the self-contradicting NQ lead is exactly what M-1 fixed'
+        $rec.Text | Should -Not -Match 'Business Premium includes Exchange Online Archiving' -Because 'a Business Standard holder must not get the SPB wording'
+        $rec.Text | Should -Not -Match 'qualifying Enterprise / Education / Government subscription'
+    }
+
+    It 'M-1 negative control: the legacy Exchange SERVER archiving partnumber alone never qualifies, token-side included' {
+        # EXCHANGEARCHIVE ("Exchange Online Archiving for Exchange SERVER", 210:63) is the
+        # on-premises-primary-mailbox add-on -- deliberately excluded from BOTH the
+        # partnumber leg and the widened token disjunct.
+        $rec = Get-Ex03Rec -SkuList @('M365_BUSINESS_STANDARD', 'EXCHANGEARCHIVE')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'No held subscription that includes Litigation Hold'
+        $rec.Text | Should -Not -Match 'Exchange Online Plan 1 plus the Exchange Online Archiving add-on, which together support'
     }
 
     It 'EX-04: the INACTIVE_HOLD remediation entry gained exactly one backlog prerequisite; the original three are byte-identical' {

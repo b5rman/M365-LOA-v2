@@ -205,13 +205,24 @@
                 #     non-qualifying branch below rather than falsely qualifying.
                 # EffectiveSkuSet filters DISABLED service plans, so a user whose archive
                 # plan is disabled correctly FAILS the conjunction (fail-closed by design).
-                # The partnumber legs above stay alongside the tokens: a standalone co-hold
-                # (EXCHANGESTANDARD + EXCHANGEARCHIVE_ADDON) has no suiteIncludes rows and
-                # is invisible to the token test. Null-guarded: hand-built contexts can carry
-                # a null EffectiveSkuSet, and ScenarioEngine swallows Evaluate exceptions --
-                # a null deref would silently delete the whole assessment.
-                $hasExoP2Token  = ($null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGEENTERPRISE'))
-                $hasP1EoaTokens = ($null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGESTANDARD') -and $ctx.EffectiveSkuSet.Contains('EXCHANGE_ARCHIVE'))
+                # M-1 (local review): the archive half also accepts the EXCHANGEARCHIVE_ADDON
+                # PARTNUMBER -- UserContext adds held partnumbers to EffectiveSkuSet
+                # themselves, so a Plan-1-bearing SUITE (e.g. Business Standard, whose row
+                # supplies the EXCHANGESTANDARD token) co-held with the standalone Archiving
+                # add-on qualifies; without this leg that shape slipped BOTH tests (the
+                # partnumber leg needs the EXCHANGESTANDARD partnumber the suite holder
+                # lacks, and the add-on has no suiteIncludes row to supply EXCHANGE_ARCHIVE)
+                # and the card contradicted its own P1+add-on sentence. The legacy
+                # 'EXCHANGEARCHIVE' spelling stays EXCLUDED here too (Exchange SERVER
+                # archiving -- see the partnumber-leg comment above). The partnumber legs
+                # remain load-bearing for the GOV/STUDENT/ALUMNI channel spellings (whose
+                # partnumbers differ from the plain tokens) and for null-set contexts.
+                # Null-guarded: hand-built contexts can carry a null EffectiveSkuSet, and
+                # ScenarioEngine swallows Evaluate exceptions -- a null deref would silently
+                # delete the whole assessment.
+                $hasExoP2Token    = ($null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGEENTERPRISE'))
+                $hasEoaAddonToken = ($null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGEARCHIVE_ADDON'))
+                $hasP1EoaTokens   = ($null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGESTANDARD') -and ($ctx.EffectiveSkuSet.Contains('EXCHANGE_ARCHIVE') -or $hasEoaAddonToken))
                 $hasInactiveMailboxEntitlement = $hasExpensiveHoldSku -or $hasExoP2Hold -or $hasExoP1ArchiveHold -or $hasExoP2Token -or $hasP1EoaTokens
                 $rec = [Recommendation]::new()
                 $rec.Tag  = 'INACTIVE_HOLD'
@@ -232,13 +243,17 @@
                         "One alternative for organizations on a qualifying Enterprise / Education / Government subscription is to convert the mailbox to an Inactive Mailbox."
                     } elseif ($hasExoP2Hold -or $hasExoP2Token) {
                         "The account holds an Exchange Online Plan 2 entitlement, which supports Litigation Hold and Inactive Mailbox conversion. One alternative is to convert the mailbox to an Inactive Mailbox."
-                    } elseif ($hasExoP1ArchiveHold) {
+                    } elseif ($hasExoP1ArchiveHold -or $hasEoaAddonToken) {
+                        # Partnumber co-hold, or the M-1 shape (a Plan-1-bearing suite plus
+                        # the standalone add-on partnumber) -- both are the P1+EOA route,
+                        # never the Business Premium wording below.
                         "The account holds Exchange Online Plan 1 plus the Exchange Online Archiving add-on, which together support Litigation Hold and Inactive Mailbox conversion. One alternative is to convert the mailbox to an Inactive Mailbox."
                     } else {
-                        # Reached only via the token conjunction without a Plan-2 token --
-                        # measured against the live catalogue, SPB is the only such row, so
-                        # naming Business Premium here is exact (see the measurement note
-                        # above; a future bundling suite would need its own wording).
+                        # Reached only via the token conjunction without a Plan-2 token or
+                        # add-on partnumber -- measured against the live catalogue, SPB is
+                        # the only such row, so naming Business Premium here is exact (see
+                        # the measurement note above; a future bundling suite would need its
+                        # own wording).
                         "Business Premium includes Exchange Online Archiving, which supports Litigation Hold and Inactive Mailbox conversion. One alternative is to convert the mailbox to an Inactive Mailbox."
                     }
                     $rec.Text = "Account is disabled but retains a paid license ($([char]0x20AC)$($userMonthlyCost.ToString('N2'))/mo) due to litigation hold. Removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted. $qualSourceClause That is achieved by deleting the user account while the hold is active, and it retains all content for eDiscovery at no per-user cost. Review whether inactive-mailbox conversion is appropriate after confirming hold coverage and obtaining legal/records-owner approval. Annual savings if conversion proceeds: $([char]0x20AC)$($userAnnualCost.ToString('N2'))."
