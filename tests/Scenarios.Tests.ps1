@@ -61153,19 +61153,36 @@ Describe 'EX-10 -- 274-UnattendedRpaReview: unattended/RPA license on a human-st
         @($results).Count | Should -Be 0
     }
 
-    It 'Neither tag stamps Metadata.FlaggedSkus -- a moneyless claim must never suppress another scenario''s finding (160:209-216 rule)' {
+    It 'Neither tag stamps Metadata.FlaggedSkus, and BOTH book ComplianceCost 0 (the file header claims both -- only state 2 set it)' {
         # Mutation M3 target: stamping FlaggedSkus in either state fails here.
+        # The ComplianceCost half is the review LOW: the header comment says "Both tags
+        # book Savings 0 and ComplianceCost 0" but the COHOLD path never assigned it, so
+        # the claim rested on the class default rather than on this file's own code.
         $ctx1 = New-BaseUserContext
         $ctx1.SkuList = @('SPE_E3_RPA1', 'SPE_E3')
         $r1 = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx1 -TenantContext $script:exuTenant)
         $r1.Count | Should -Be 1
+        $r1[0].Tag | Should -Be 'UNATTENDED_COHOLD'
         $r1[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        $r1[0].ComplianceCost | Should -Be 0
 
         $ctx2 = New-BaseUserContext
         $ctx2.SkuList = @('SPE_E3_RPA1')
         $r2 = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx2 -TenantContext $script:exuTenant)
         $r2.Count | Should -Be 1
         $r2[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        $r2[0].ComplianceCost | Should -Be 0
+
+        # The silent-bot arm is a THIRD emission point for the COHOLD tag and needs its
+        # own ComplianceCost assertion (a fix applied to only one arm passes above).
+        $ctx3 = New-BaseUserContext
+        $ctx3.SkuList = @('SPE_E3_RPA1')
+        $ctx3.LastSignIn = ''
+        $ctx3.HasAnyActivity = $false
+        $r3 = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx3 -TenantContext $script:exuTenant)
+        $r3.Count | Should -Be 1
+        $r3[0].Tag | Should -Be 'UNATTENDED_COHOLD'
+        $r3[0].ComplianceCost | Should -Be 0
     }
 
     It 'RemediationActions.json carries the UNATTENDED_HUMAN_USE compliance-lane entry; UNATTENDED_COHOLD deliberately has none (273 precedent)' {
@@ -61175,5 +61192,164 @@ Describe 'EX-10 -- 274-UnattendedRpaReview: unattended/RPA license on a human-st
         $entry.Value.Lane | Should -Be 'Compliance'
         [int]$entry.Value.Phase | Should -Be 3
         $raw.Actions.PSObject.Properties['UNATTENDED_COHOLD'] | Should -BeNullOrEmpty -Because 'a savings-0 hygiene review needs no remediation package (DUPLICATE_PERSON precedent)'
+    }
+
+    # -----------------------------------------------------------------------------
+    # Review round (2026-08-29). The first draft gated the state-2 ACCUSATION on an
+    # allow-list of recognised human base suites, so any spelling the list did not name
+    # read as "no human base" and the account was accused. Five real stacks were
+    # reproduced through the real scenario; each is pinned below.
+    # -----------------------------------------------------------------------------
+    It 'EX-10 CRITICAL: an unattended SKU beside licensing this audit does not classify emits the HYGIENE card, never the compliance accusation' {
+        # The sharpest fixture is Microsoft_365_E3 -- the "(500 seats min)_HUB" channel
+        # spelling of Microsoft 365 E3, which sits in NEITHER premiumSuites NOR
+        # planCapabilityAliases, on a tenant shape (500+ seats) that is precisely this
+        # tool's population. Under the old allow-list gate every row below produced a
+        # Tier 3 / Confidence High "this person is effectively unlicensed" claim that the
+        # same CSV row's own Assigned Licenses column falsified.
+        foreach ($other in @('Microsoft_365_E3', 'M365_G3_GOV', 'M365EDU_A3_STUUSEBNFT', 'EXCHANGEENTERPRISE', 'OFFICESUBSCRIPTION')) {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3_RPA1', $other)
+            $results = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant)
+            $results.Count | Should -Be 1 -Because "$other must still get a card -- softening must never mean silence"
+            $results[0].Tag | Should -Be 'UNATTENDED_COHOLD' -Because "$other is real paid licensing on the account, so the accusation's premise is false"
+            $results[0].Tier | Should -Be 2
+            $results[0].Confidence | Should -Be 'Review'
+            $results[0].Text | Should -Not -Match 'effectively unlicensed'
+            # The card must NAME what else is held and ask, rather than assert.
+            $friendly = Resolve-SkuFriendlyName $other
+            $friendly | Should -Not -Be $other -Because 'a friendly name identical to the partnumber would make the name assertion vacuous'
+            $results[0].Text | Should -Match ([regex]::Escape($friendly))
+            $results[0].Text | Should -Match "Review whether the rest of this account's licensing covers the person's own use"
+        }
+    }
+
+    It 'EX-10 CRITICAL companion: the state-2 gate is the PAID residual, so a free/viral co-hold does not defeat it' {
+        # FLOW_FREE carries an explicit 0.00 pricing row, so it is a FreeSkuSet member and
+        # licenses nobody's sign-in. If the gate were "any other held SKU" instead of "any
+        # other PAID SKU", this account would silently lose its finding and the card's own
+        # "only substantive license" wording would stop being true.
+        $script:minimalSkuData.FreeSkuSet.Contains('FLOW_FREE') | Should -BeTrue -Because 'the fixture depends on FLOW_FREE actually being a zero-priced row'
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3_RPA1', 'FLOW_FREE')
+        $results = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant)
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'UNATTENDED_HUMAN_USE'
+    }
+
+    It 'EX-10 wording: the unrecognised-residual card lists names with the house Oxford join and caps the list at three plus a count' {
+        # All five co-held spellings below are PAID (unpriced counts as paid) and none is
+        # recognised as a human base suite, so every fixture lands on the same arm and the
+        # only thing varying is the join.
+        $cases = @(
+            @{ Skus = @('EXCHANGEENTERPRISE'); Expect = 'alongside Exchange Online \(Plan 2\)\.' }
+            @{ Skus = @('EXCHANGEENTERPRISE', 'OFFICESUBSCRIPTION'); Expect = 'alongside Exchange Online \(Plan 2\) and Microsoft 365 Apps for Enterprise\.' }
+            @{ Skus = @('EXCHANGEENTERPRISE', 'OFFICESUBSCRIPTION', 'M365_G3_GOV'); Expect = ', and Microsoft 365 G3 GCC\.' }
+            @{ Skus = @('EXCHANGEENTERPRISE', 'OFFICESUBSCRIPTION', 'M365_G3_GOV', 'M365EDU_A3_STUUSEBNFT', 'Microsoft_365_E3'); Expect = ', and 2 more\.' }
+        )
+        foreach ($case in $cases) {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3_RPA1') + $case.Skus
+            $results = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant)
+            $results.Count | Should -Be 1
+            $results[0].Tag | Should -Be 'UNATTENDED_COHOLD'
+            $results[0].Text | Should -Match $case.Expect -Because "$($case.Skus.Count) co-held name(s) must join as the house style prescribes"
+        }
+        # The one-name case must NOT gain a stray conjunction, and the capped case must not
+        # print a fourth name.
+        $ctx1 = New-BaseUserContext
+        $ctx1.SkuList = @('SPE_E3_RPA1', 'EXCHANGEENTERPRISE')
+        $r1 = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx1 -TenantContext $script:exuTenant)
+        $r1[0].Text | Should -Not -Match 'alongside Exchange Online \(Plan 2\) and'
+    }
+
+    It 'EX-10 membership: the two catalogue "Unattended License" spellings whose partnumber lacks the word are members -- a lone M365_G3_RPA1_GOV holder gets a card' {
+        # M365_G3_RPA1_GOV ("Microsoft 365 G3 - Unattended License for GCC") and
+        # M365EDU_A3_STUUSEBNFT_RPA1 ("... A3 - Unattended License for students use
+        # benefit") are catalogue entries with NO alias entry, so no canonical hop
+        # recovers them. Under the old `-ieq 'SPE_E3_RPA1'` membership a lone holder of
+        # either got NO card at all.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('M365_G3_RPA1_GOV')
+        $results = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant)
+        $results.Count | Should -Be 1 -Because 'the _RPA1 membership leg must recognise the GCC unattended spelling'
+        $results[0].Tag | Should -Be 'UNATTENDED_HUMAN_USE'
+        $results[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'M365_G3_RPA1_GOV')))
+
+        $ctx2 = New-BaseUserContext
+        $ctx2.SkuList = @('M365EDU_A3_STUUSEBNFT_RPA1', 'SPE_E3')
+        $r2 = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx2 -TenantContext $script:exuTenant)
+        $r2.Count | Should -Be 1
+        $r2[0].Tag | Should -Be 'UNATTENDED_COHOLD'
+        $r2[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'M365EDU_A3_STUUSEBNFT_RPA1')))
+    }
+
+    It 'EX-10 scope: POWERAUTOMATE unattended RPA is OUTSIDE this scenario -- it matches the word but is excluded by product' {
+        # Non-vacuity first: the partnumber DOES satisfy the (?i)unattended membership
+        # expression, so the explicit POWERAUTOMATE exclusion is the only thing keeping it
+        # out. Ruling EX-10 scopes to SPE_E3_RPA1 plus the unattended SUITE spellings, and
+        # both card texts are written for a suite ("only substantive license", "keeping
+        # this account on its standard user license alone"); the per-bot capacity add-on's
+        # Product Terms were never examined here.
+        'POWERAUTOMATE_UNATTENDED_RPA' | Should -Match '(?i)(unattended|_RPA1(_|$))'
+        foreach ($stack in @(@('POWERAUTOMATE_UNATTENDED_RPA', 'SPE_E3'), @('POWERAUTOMATE_UNATTENDED_RPA'), @('POWERAUTOMATE_UNATTENDED_RPA_GCC'))) {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $stack
+            @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant).Count |
+                Should -Be 0 -Because "$($stack -join '+') is the Power Automate add-on, not an unattended user subscription"
+        }
+        # Breadth controls for the membership expression itself: the ATTENDED sibling and
+        # DEVELOPERPACK (whose partnumber contains the substring "RPA") must stay out.
+        foreach ($stack in @(@('POWERAUTOMATE_ATTENDED_RPA', 'SPE_E3'), @('DEVELOPERPACK'))) {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $stack
+            @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant).Count | Should -Be 0
+        }
+    }
+
+    It 'EX-10 evidence coherence: on the activity-only path the conclusion follows the evidence -- it must not cite sign-ins it just declined to claim' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3_RPA1')
+        $ctx.LastSignIn = ''
+        $ctx.HasAnyActivity = $true
+        $results = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant)
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'UNATTENDED_HUMAN_USE'
+        $results[0].Text | Should -Match 'workload activity is on record'
+        $results[0].Text | Should -Match 'that recorded workload use appears to be unlicensed'
+        $results[0].Text | Should -Not -Match 'sign-in' -Because 'the evidence clause declined to claim a sign-in, so no later clause may cite one'
+        # Control: the sign-in path keeps its own conclusion, so this is a per-path split
+        # and not a blanket rewording.
+        $ctx2 = New-BaseUserContext
+        $ctx2.SkuList = @('SPE_E3_RPA1')
+        $r2 = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx2 -TenantContext $script:exuTenant)
+        $r2[0].Text | Should -Match 'effectively unlicensed for their sign-ins'
+    }
+
+    It 'EX-10 deference: a dormancy claim suppresses this card -- 040 books the reclaim and 274 stays silent (chained, real 040)' {
+        # Class-(c) contradictory advice, reproduced: on a 420-days-silent unattended-only
+        # holder 040 books a Tier 1 full reclaim while this card asked the customer to buy
+        # a standard subscription for the same seat, quoting the 420-day-old sign-in as
+        # evidence of live interactive use.
+        $scenario040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3_RPA1')
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 420
+        $ctx.HasAnyActivity = $false
+        $results = @(Invoke-Scenarios -Scenarios @($scenario040, $script:r274) -Context $ctx -TenantContext $script:exuTenant)
+        @($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 1 -Because 'DORMANT must actually fire for this test to prove anything'
+        @($results | Where-Object { $_.Tag -in @('UNATTENDED_COHOLD', 'UNATTENDED_HUMAN_USE') }).Count |
+            Should -Be 0 -Because 'a seat already claimed for removal must not also be told to buy a subscription'
+        # Every tag on 273's list suppresses, not just DORMANT (stub priors, so each term
+        # is exercised independently of whatever 040 would emit for a given fixture).
+        foreach ($tag in @('NEVER_SIGNED_IN', 'ONBOARDING_WATCH', 'DORMANT', 'NO_ACTIVITY', 'BACKGROUND_SYNC', 'STALE_SIGNIN', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT')) {
+            $c = New-BaseUserContext
+            $c.SkuList = @('SPE_E3_RPA1', 'SPE_E3')
+            $stub = New-B3wTagStub -Tag $tag -Savings 0
+            $res = @(Invoke-Scenarios -Scenarios @($stub, $script:r274) -Context $c -TenantContext $script:exuTenant)
+            @($res | Where-Object { $_.Tag -in @('UNATTENDED_COHOLD', 'UNATTENDED_HUMAN_USE') }).Count |
+                Should -Be 0 -Because "$tag must suppress the unattended review"
+        }
     }
 }

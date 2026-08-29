@@ -721,7 +721,13 @@ function Build-ExecutiveSummary {
     # FRONTLINE_COMPLIANCE (082) and CPC_PREREQUISITE (150) carry category 'Licensing
     # Compliance Gap', which the old catCount version counted -- they must stay in the
     # total (self-review catch: the first draft dropped both).
-    & $addRow "Admin" "Licensing Compliance Gap (Total)" (& $tagCount @('COMPLIANCE_GAP','PIM_COMPLIANCE','RISK_CA_COMPLIANCE','CA_COMPLIANCE','MDO_COMPLIANCE','CA_MDO_COMBINED','FRONTLINE_COMPLIANCE','CPC_PREREQUISITE')) "" ""
+    # UNATTENDED_HUMAN_USE (274, EX-10) joins the list for the same reason: it is a
+    # compliance-lane finding (its own category 'Unattended License Compliance'), so
+    # neither the tag list nor a category count would have picked it up and the new
+    # finding was invisible in the exec summary. Count-only like its siblings -- the tag
+    # books ComplianceCost 0 by design (pricing the proper user subscription would be an
+    # invented figure), so it adds users here and no money anywhere.
+    & $addRow "Admin" "Licensing Compliance Gap (Total)" (& $tagCount @('COMPLIANCE_GAP','PIM_COMPLIANCE','RISK_CA_COMPLIANCE','CA_COMPLIANCE','MDO_COMPLIANCE','CA_MDO_COMBINED','FRONTLINE_COMPLIANCE','CPC_PREREQUISITE','UNATTENDED_HUMAN_USE')) "" ""
     & $addRow "Admin" "License Assignment Errors" (& $tagCount @('LICENSE_ERROR')) "" ""
     & $addRow "Admin" "Admin Review (productivity SKU on admin-only)" (& $tagCount @('ADMIN_REVIEW')) "" ""
 

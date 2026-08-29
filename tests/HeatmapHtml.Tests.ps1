@@ -3220,7 +3220,10 @@ Describe 'M365-Heatmap.ps1 -- tile membership + category/tile lens split (BF-141
         $keys = @([regex]::Matches($src, "(?m)^\s*'([a-z0-9 &/.,\-]+)':\s*'(?:#[0-9a-f]{6}|var\(--text-dim\))'") |
             ForEach-Object { $_.Groups[1].Value })
         $keys.Count | Should -BeGreaterThan 20 -Because 'a vacuous key scan would hide exactly the drift this guards'
-        foreach ($cat in @('Dormant Cloud PC', 'Background Sync Only')) {
+        # EX-10 (274-UnattendedRpaReview, 2026-08-29) added two more emitted categories:
+        # 'Unattended License Review' needed its own key, 'Unattended License Compliance'
+        # rides the pre-existing 'compliance' key.
+        foreach ($cat in @('Dormant Cloud PC', 'Background Sync Only', 'Unattended License Review', 'Unattended License Compliance')) {
             $lower = $cat.ToLowerInvariant()
             @($keys | Where-Object { $lower.Contains($_) -and $_ -ne 'default' }).Count |
                 Should -BeGreaterThan 0 -Because "catColor('$cat') must find a key before falling through to 'default'"

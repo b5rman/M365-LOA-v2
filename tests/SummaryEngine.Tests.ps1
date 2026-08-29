@@ -1381,6 +1381,33 @@ Describe 'Exec summary tag-based Users sweep (demoted findings must be counted)'
         $cgRow.Users | Should -Be 2
     }
 
+    It 'Compliance Gap total counts UNATTENDED_HUMAN_USE holders (EX-10, 2026-08-29)' {
+        # 274-UnattendedRpaReview's compliance tag carries its OWN category ('Unattended
+        # License Compliance'), so neither the pre-existing tag list nor a category count
+        # picked it up -- the new finding was invisible in the exec summary. Count-only:
+        # the tag books ComplianceCost 0 by design, so it must add users and no money.
+        $rows = @(
+            (New-MockUserRow -UPN 'ua1@c.com' -AnnualCost 1008 -Category 'Unattended License Compliance' -Tags 'UNATTENDED_HUMAN_USE')
+            (New-MockUserRow -UPN 'ua2@c.com' -AnnualCost 96 -Category 'Dormant' -Tags 'DORMANT; UNATTENDED_HUMAN_USE')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $cgRow = $result | Where-Object { $_.Tier -eq 'Admin' -and $_.Category -like 'Licensing Compliance Gap*' }
+        $cgRow | Should -Not -BeNullOrEmpty
+        $cgRow.Users | Should -Be 2 -Because 'the tag index must see the demoted secondary carrier too'
+    }
+
+    It 'UNATTENDED_COHOLD alone does NOT count as a compliance gap (only the compliance tag joins the row)' {
+        # 274's hygiene tag is a Savings-0 Review observation, not a licensing gap -- the
+        # discriminator that keeps the row from becoming "every unattended holder".
+        $rows = @(
+            (New-MockUserRow -UPN 'uc1@c.com' -AnnualCost 1008 -Category 'Unattended License Review' -Tags 'UNATTENDED_COHOLD')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $cgRow = $result | Where-Object { $_.Tier -eq 'Admin' -and $_.Category -like 'Licensing Compliance Gap*' }
+        $cgRow | Should -Not -BeNullOrEmpty -Because 'Build-ExecutiveSummary emits this row unconditionally, so a zero here is a real measured zero'
+        $cgRow.Users | Should -Be 0
+    }
+
     It 'LICENSE_ERROR-only users count in License Assignment Errors, deliberately NOT in Duplicate Licenses' {
         # 115's LICENSE_ERROR shares the scenario-default 'Overlapping License' category, so
         # the old catCount incidentally counted a failed assignment as a "Duplicate License".
