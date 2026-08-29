@@ -59108,36 +59108,56 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
         }
     }
 
-    Context 'SIG-10 -- 160-RoomEquipment: hold/auto-expanding archive retention callout' {
-        It 'a held room mailbox gets the CAUTION and Review -- the figure does not move' {
+    Context 'SIG-10 -- 160-RoomEquipment: hold/auto-expanding archive retention exclusion (ruling 2)' {
+        # Escalation ruling 2 (owner, 2026-08-29) superseded Batch 2's same-figure CAUTION
+        # for exactly one SKU class: a hold/archive-justified Plan 2 leaves the sum, the
+        # candidate list and the FlaggedSkus stamp; a Plan-2-only card does not fire at
+        # all. Reference-run shape control: the run this batch measured holds ZERO
+        # hold/archive-bound rooms, so the CONTROL below (the live shape) pins that no
+        # live row moves -- the positive fixtures here are the synthetic blocked shapes.
+        It 'RULING 2: a hold-justified Plan 2 as the only non-room SKU emits no card at all' {
             $ctx = New-BaseUserContext
             $ctx.IsRoomOrEquipment = $true; $ctx.MailboxType = 'RoomMailbox'
             $ctx.SkuList = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGEENTERPRISE')
             $ctx.MailboxSizeMB = 10240
             $ctx.IsLitigationHold = $true
             $r = @(Invoke-Scenarios -Scenarios @($script:sb2s160) -Context $ctx -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })
-            $r.Count | Should -Be 1
-            $r[0].Confidence | Should -Be 'Review'
-            $r[0].Text | Should -Match 'CAUTION: this mailbox is on litigation hold'
-            # Callout precedes the money sentence (money-sentence-LAST) so the euro badge
-            # still chips on the renderers.
-            $r[0].Text | Should -Match 'litigation hold[\s\S]*Potential annual savings:'
-            # SAME FIGURE: excluding the hold-justified Plan 2 from the sum (the 020:63
-            # shape) is the escalated owner question -- the sum is unchanged here.
-            $r[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') * 12, 2))
+            $r.Count | Should -Be 0 -Because 'a held resource mailbox''s Plan 2 is not reclaimable, and it was the only non-room SKU'
         }
 
-        It 'an auto-expanding archive gets its own NOTE and Review at the same figure' {
+        It 'RULING 2: an auto-expanding archive likewise retires the Plan-2-only card' {
             $ctx = New-BaseUserContext
             $ctx.IsRoomOrEquipment = $true; $ctx.MailboxType = 'RoomMailbox'
             $ctx.SkuList = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGEENTERPRISE')
             $ctx.MailboxSizeMB = 10240
             $ctx.AutoExpandingArchive = $true
             $r = @(Invoke-Scenarios -Scenarios @($script:sb2s160) -Context $ctx -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })
+            $r.Count | Should -Be 0
+        }
+
+        It 'RULING 2: with another non-room SKU the card fires at the REDUCED sum, discloses, and keeps the CAUTION' {
+            $ctx = New-BaseUserContext
+            $ctx.IsRoomOrEquipment = $true; $ctx.MailboxType = 'RoomMailbox'
+            $ctx.SkuList = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGEENTERPRISE', 'VISIOCLIENT')
+            $ctx.MailboxSizeMB = 10240
+            $ctx.IsLitigationHold = $true
+            $r = @(Invoke-Scenarios -Scenarios @($script:sb2s160) -Context $ctx -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })
             $r.Count | Should -Be 1
             $r[0].Confidence | Should -Be 'Review'
-            $r[0].Text | Should -Match 'NOTE: an auto-expanding archive is active on this mailbox'
-            $r[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') * 12, 2))
+            # The truthful sum: the Visio only -- the retained Plan 2's euros are gone.
+            # Price-derived both ways, so a mutated filter fails in either direction.
+            $r[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'VISIOCLIENT') * 12, 2))
+            $r[0].Savings | Should -Not -Be ([math]::Round(((Get-SkuMonthlyPrice 'VISIOCLIENT') + (Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE')) * 12, 2))
+            # The candidate list names only the Visio; the Plan 2 appears in the
+            # disclosure sentence instead, and never in the claim stamp.
+            $r[0].Text | Should -Match ([regex]::Escape("also carries $(Resolve-SkuFriendlyName 'VISIOCLIENT')."))
+            $r[0].Text | Should -Match 'is not counted as a removal candidate here -- the litigation hold on this mailbox requires a qualifying Exchange license'
+            $r[0].Text | Should -Match 'CAUTION: this mailbox is on litigation hold'
+            # Disclosure and callout precede the money sentence (money-sentence-LAST) so
+            # the euro badge still chips on the (reduced, truthful) trailing figure.
+            $r[0].Text | Should -Match 'must be retained\.[\s\S]*CAUTION:[\s\S]*Potential annual savings:'
+            [string[]]$r[0].Metadata.FlaggedSkus | Should -Not -Contain 'EXCHANGEENTERPRISE'
+            [string[]]$r[0].Metadata.FlaggedSkus | Should -Contain 'VISIOCLIENT'
         }
 
         It 'the non-room-only fallback branch (Option 1 = outright removal) carries the CAUTION too' {
@@ -59150,13 +59170,30 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r.Count | Should -Be 1
             $r[0].Text | Should -Match 'Option 1: remove the license entirely'
             $r[0].Text | Should -Match 'CAUTION: this mailbox is on litigation hold'
+            # No Plan 2 held -> nothing was excluded, so no disclosure may render.
+            $r[0].Text | Should -Not -Match 'not counted as a removal candidate'
             $r[0].Savings | Should -Be 0
             # PR #222 F7: this branch books nothing, so it must never speak in the
             # booking voice.
             $r[0].Text | Should -Not -Match 'Potential annual savings:'
         }
 
-        It 'CONTROL: no hold and no archive is byte-identical High with no callout' {
+        It 'RULING 2: the fallback branch excludes a held Plan 2 from the held list and discloses' {
+            $ctx = New-BaseUserContext
+            $ctx.IsRoomOrEquipment = $true; $ctx.MailboxType = 'RoomMailbox'
+            $ctx.SkuList = @('SPE_E3', 'EXCHANGEENTERPRISE')
+            $ctx.MailboxSizeMB = 10240
+            $ctx.IsLitigationHold = $true
+            $r = @(Invoke-Scenarios -Scenarios @($script:sb2s160) -Context $ctx -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })
+            $r.Count | Should -Be 1
+            # "holds Microsoft 365 E3." -- the held list ends at the E3; the Plan 2 moved
+            # to the disclosure, where Option 1's outright-removal advice cannot reach it.
+            $r[0].Text | Should -Match ([regex]::Escape("resource account holds $(Resolve-SkuFriendlyName 'SPE_E3')."))
+            $r[0].Text | Should -Match 'is not counted as a removal candidate here'
+            $r[0].Savings | Should -Be 0
+        }
+
+        It 'CONTROL: no hold and no archive is byte-identical High with no callout (the live reference-run shape)' {
             $ctx = New-BaseUserContext
             $ctx.IsRoomOrEquipment = $true; $ctx.MailboxType = 'RoomMailbox'
             $ctx.SkuList = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGEENTERPRISE')
@@ -59166,6 +59203,9 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r[0].Confidence | Should -Be 'High'
             $r[0].Text | Should -Not -Match 'CAUTION:'
             $r[0].Text | Should -Not -Match 'auto-expanding archive'
+            $r[0].Text | Should -Not -Match 'not counted as a removal candidate'
+            # The unblocked twin books its exact prior figure -- the sub-50-GB Plan 2
+            # stays in the sum whenever no hold/archive justifies it.
             $r[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') * 12, 2))
         }
     }
@@ -59177,20 +59217,28 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $script:sb2f3.EmailTotal = 0; $script:sb2f3.EmailRead = 0; $script:sb2f3.ODTotal = 0
         }
 
-        It 'a confirmed litigation hold gets the canonical CAUTION and Review -- savings stay booked' {
+        It 'RULING 3: a confirmed litigation hold zeroes -- CAUTION and corrective stay, the figure moves to the zero-fork voice' {
+            # Escalation ruling 3 (owner, 2026-08-29) settled Batch 2's escalated question
+            # for THIS leg: the hold blocks the swap outright until released, so the
+            # booking voice at the old figure would be the PR #175 defect class. (Merge
+            # note: this REPLACES the interim same-figure pin -- PR #222's F7 no-booking-
+            # voice intent is kept and strengthened by the ruled state below.)
             $script:sb2f3.IsLitigationHold = $true
             $r = @(Invoke-Scenarios -Scenarios @($script:sb2s265) -Context $script:sb2f3 -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'F3_TO_F1' })
             $r.Count | Should -Be 1
             $r[0].Confidence | Should -Be 'Review'
+            $r[0].Tier | Should -Be 2 -Because 'a Savings=0 rec at Tier 1 would book FULL AnnualCost via the OutputWriter override'
             $r[0].Text | Should -Match 'CAUTION: this mailbox is on litigation hold'
             # BF-086 twin (batch-2 review MEDIUM): the shared suffix's removal verbs must be
             # followed by the corrective naming this card's real action -- and the bare
             # "before reclaiming." may no longer be the last word of the hold disclosure.
             $r[0].Text | Should -Match 'before reclaiming\. The action considered here is a plan downgrade rather than a license removal, but Microsoft 365 F1 carries no Exchange mailbox entitlement, so resolve the mailbox and hold question before switching plans\.'
-            $r[0].Text | Should -Not -Match 'before reclaiming\.\s*Potential annual savings:'
-            # SAME FIGURE (275 DR-002 posture: the zero-activity premise is Graph-measured
-            # and independent of EXO). Zeroing on hold is the escalated owner question.
-            $r[0].Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_F1') - (Get-SkuMonthlyPrice 'M365_F1')) * 12, 2))
+            # Zero-fork conditional voice, never the booking voice at 0 -- and the figure
+            # in prose is the exact price-derived delta, not a hand-typed number.
+            $delta = [math]::Round(((Get-SkuMonthlyPrice 'SPE_F1') - (Get-SkuMonthlyPrice 'M365_F1')) * 12, 2)
+            $r[0].Text | Should -Match ([regex]::Escape("The downgrade would otherwise save about $([char]0x20AC)$($delta.ToString('N2'))/yr -- shown for comparison only and not booked here: the litigation hold blocks the swap until it is released."))
+            $r[0].Text | Should -Not -Match 'Potential annual savings:'
+            $r[0].Savings | Should -Be 0
         }
 
         It 'an active archive gets a NOTE naming the F1 target gap, at the same figure' {
@@ -59241,20 +59289,35 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r[0].Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_F1') - (Get-SkuMonthlyPrice 'M365_F1')) * 12, 2))
         }
 
-        It 'PIN: only SharePoint collab evidence zeroes -- the retention legs never do' {
-            # Mutating $bookedSavings to key on the combined demote flag must fail HERE:
-            # hold demotes but keeps the figure; SPTotal>0 zeroes as it always has (RC1
-            # ord 87 -- contradicting evidence about need, a different class).
+        It 'PIN: the hold and SP-collab zeroes are the ONLY two -- archive/content never zero (mutation direction)' {
+            # Mutating $bookedSavings to key on the combined $f1RiskDemote flag must fail
+            # at the archive/content tests above (they pin the booked figure); mutating
+            # $holdBlocks265 away must fail at the RULING 3 test above. This fixture pins
+            # the CO-FIRE: hold + SPTotal>0 keeps the SP evidence sentence (the only place
+            # SPTotal is named) while the hold takes the money clause. PR #222 F7 kept:
+            # a zeroed card never speaks in the booking voice.
             $script:sb2f3.IsLitigationHold = $true
             $script:sb2f3.SPTotal = 25
             $r = @(Invoke-Scenarios -Scenarios @($script:sb2s265) -Context $script:sb2f3 -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'F3_TO_F1' })
             $r.Count | Should -Be 1
             $r[0].Savings | Should -Be 0
             $r[0].Confidence | Should -Be 'Review'
-            # PR #222 F7: a zeroed card must not speak in the booking voice -- the hedged
-            # closing keeps the conditional "would reduce spend by" form instead.
+            $r[0].Text | Should -Not -Match 'Potential annual savings:'
+            $r[0].Text | Should -Match 'SharePoint activity in the period \(25 actions\)'
+            $r[0].Text | Should -Match 'shown for comparison only and not booked here: the litigation hold blocks the swap'
+            $r[0].Text | Should -Not -Match 'A confirmed downgrade would reduce spend by'
+        }
+
+        It 'PIN: SP-collab alone (no hold) keeps its own conditional clause -- the hold wording never leaks' {
+            # PR #222 F7's positive half lives here now: the collab-zeroed card keeps the
+            # conditional "would reduce spend by" form and never the booking voice.
+            $script:sb2f3.SPTotal = 25
+            $r = @(Invoke-Scenarios -Scenarios @($script:sb2s265) -Context $script:sb2f3 -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'F3_TO_F1' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
             $r[0].Text | Should -Not -Match 'Potential annual savings:'
             $r[0].Text | Should -Match 'A confirmed downgrade would reduce spend by'
+            $r[0].Text | Should -Not -Match 'shown for comparison only'
         }
 
         It 'an unmeasured mailbox size is NAMED, never silently bypassed (PR #222 F5)' {
@@ -59350,24 +59413,94 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $script:sb2lsa.MailboxSizeMB = 2000
         }
 
-        It 'Teams + OneDrive activity demotes to Review and names the counters -- same figure' {
+        It 'RULING 5: Teams + OneDrive activity zeroes the whole-stack figure and names the counters' {
+            # Escalation ruling 5 (owner, 2026-08-29) settled Batch 2's escalated question:
+            # measured non-email activity directly contradicts the Exchange-only premise
+            # (135's RC1 ord-48 shape), so the figure zeroes and the delta stays visible
+            # as conditional prose -- price-derived, never hand-typed.
             $script:sb2lsa.TeamsChatMsg = 50; $script:sb2lsa.TeamsTotal = 50; $script:sb2lsa.ODTotal = 12
             $r = @(Invoke-Scenarios -Scenarios @($script:sb2s130) -Context $script:sb2lsa -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
             $r.Count | Should -Be 1
             $r[0].Confidence | Should -Be 'Review'
+            $r[0].Tier | Should -Be 2 -Because 'a Savings=0 rec at Tier 1 would book FULL AnnualCost via the OutputWriter override'
             $r[0].Text | Should -Match '50 Teams actions, 12 OneDrive actions'
-            $r[0].Text | Should -Match 'review that activity before acting on the figure'
-            # SAME FIGURE: whole-stack minus Exchange Plan 1, unchanged (zeroing on this
-            # evidence -- 135's RC1 ord-48 shape -- is the escalated owner question).
-            $r[0].Savings | Should -Be ([math]::Round(($script:sb2lsa.MonthlyCost - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2))
+            $r[0].Text | Should -Match 'no savings are booked here -- review what the account actually needs'
+            $delta130 = [math]::Round(($script:sb2lsa.MonthlyCost - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2)
+            $r[0].Text | Should -Match ([regex]::Escape("Moving to Exchange Plan 1 would otherwise save about $([char]0x20AC)$($delta130.ToString('N2'))/yr -- shown for comparison only and not booked here"))
+            $r[0].Text | Should -Not -Match 'Potential savings:'
+            $r[0].Savings | Should -Be 0
         }
 
-        It 'TeamsMeetingsOrganized alone fires the demote (not a TeamsTotal summand -- BF-048 class)' {
+        It 'RULING 5: the Plan-2 (blocked) branch takes the same zero-fork, in its own voice' {
+            $script:sb2lsa.IsLitigationHold = $true
+            $script:sb2lsa.TeamsTotal = 30
+            $r = @(Invoke-Scenarios -Scenarios @($script:sb2s130) -Context $script:sb2lsa -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+            $delta130p2 = [math]::Round(($script:sb2lsa.MonthlyCost - (Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE')) * 12, 2)
+            $r[0].Text | Should -Match ([regex]::Escape("Moving to Exchange Plan 2 would otherwise save about $([char]0x20AC)$($delta130p2.ToString('N2'))/yr -- shown for comparison only and not booked here"))
+            $r[0].Text | Should -Not -Match 'Potential savings:'
+        }
+
+        It 'RULING 5 x BF-065: a prior EXO_RIGHTSIZE claim plus contradicting activity -- the deference clause stands down' {
+            # Reviewer repro (E1 round): with ruling 5 zeroing first, BF-065's residual is
+            # trivially Max(0, 0 - claimed) = 0 and its else wording ("the two describe one
+            # change") asserted a FALSE cause beside the workload note's true one -- three
+            # different explanations for EUR 0 on one card, two contradicting. The REAL 120
+            # is chained (not a stub) so the collision is the production shape: a standalone
+            # Plan 2 seat where 120 books the Plan 1 delta and 130's whole-stack figure is
+            # the same move.
+            $s120 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' }
+            $c = New-BaseUserContext
+            $c.SkuList = @('EXCHANGEENTERPRISE')
+            $c.MonthlyCost = 6.90; $c.AnnualCost = 82.80
+            $c.EmailTotal = 50; $c.EmailSend = 20; $c.EmailReceive = 30; $c.EmailIntensity = 'Low'
+            $c.MailboxSizeMB = 500
+            $c.EmailApp = New-Sb2EmailApp
+            $c.Mailbox = [PSCustomObject]@{ x = 1 }; $c.Email = [PSCustomObject]@{ x = 1 }
+            $c.TeamsTotal = 50
+            $results = Invoke-Scenarios -Scenarios @($s120, $script:sb2s130) -Context $c -TenantContext (New-TestTenantContext)
+            $r120 = @($results | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' })
+            $r120.Count | Should -Be 1 -Because 'vacuity guard: the prior claim must exist for the gate to matter'
+            $r120[0].Savings | Should -BeGreaterThan 0
+            $r130 = @($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
+            $r130.Count | Should -Be 1
+            $r130[0].Savings | Should -Be 0
+            $r130[0].Confidence | Should -Be 'Review'
+            # The false deference story is gone in BOTH of the block's wordings ...
+            $r130[0].Text | Should -Not -Match 'the two describe one change'
+            $r130[0].Text | Should -Not -Match 'not counted twice'
+            # ... the zero-fork sentence carries the TRUE cause of the zero ...
+            $r130[0].Text | Should -Match 'shown for comparison only and not booked here: the non-email activity named below contradicts the Exchange-only premise'
+            # ... and the prior-claim fact stays visible as the one-clause acknowledgment,
+            # so the comparison figure cannot be mentally ADDED to 120's booked delta.
+            $r130[0].Text | Should -Match "also carries this license's move to Exchange Online Plan 1, so part of the comparison figure above is already claimed there"
+        }
+
+        It 'CONTROL: prior claim + quiet account -- the BF-065 deference still fires, accurately (residual arm)' {
+            # The other mutation direction: the gate must not over-suppress. With no
+            # contradicting activity the block runs exactly as before; on this multi-SKU
+            # base fixture the residual arm books whole-stack minus the prior's claimed
+            # figure -- both sides price-derived, decimal throughout.
+            $claimVal = [decimal]([math]::Round(((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2))
+            $claim = New-B2wClaim -Tag 'EXO_RIGHTSIZE' -Sku 'EXCHANGEENTERPRISE' -Savings $claimVal
+            $r = @(Invoke-Scenarios -Scenarios @($claim, $script:sb2s130) -Context $script:sb2lsa -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
+            $r.Count | Should -Be 1
+            $expected = [decimal]([math]::Round(($script:sb2lsa.MonthlyCost - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2)) - $claimVal
+            $r[0].Savings | Should -Be $expected
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Text | Should -Match 'is not counted twice'
+            $r[0].Text | Should -Not -Match "also carries this license's move"
+        }
+
+        It 'TeamsMeetingsOrganized alone fires the zero-fork (not a TeamsTotal summand -- BF-048 class)' {
             $script:sb2lsa.TeamsMeetingsOrganized = 4
             $r = @(Invoke-Scenarios -Scenarios @($script:sb2s130) -Context $script:sb2lsa -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
             $r.Count | Should -Be 1
             $r[0].Confidence | Should -Be 'Review'
             $r[0].Text | Should -Match '4 Teams meetings organized'
+            $r[0].Savings | Should -Be 0
         }
 
         It 'desktop Office activations are evidence ONLY when the ActivationsData token is present' {
@@ -59377,21 +59510,29 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r = @(Invoke-Scenarios -Scenarios @($script:sb2s130) -Context $script:sb2lsa -TenantContext $t | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
             $r[0].Text | Should -Match '2 desktop Office activations'
             $r[0].Confidence | Should -Be 'Review'
+            $r[0].Savings | Should -Be 0
             # BF-109 negative control: same rows, token withheld -> a failed report is
-            # never read as evidence, and with no other signal the card stays Medium.
+            # never read as evidence, and with no other signal the card stays Medium AT
+            # THE BOOKED FIGURE -- the unblocked twin's exact prior money, price-derived.
             $t2 = New-TestTenantContext
             $t2.AvailableData = @('SignInData', 'ActivityData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
             $t2.Lookups = New-Sb2ActLookups -Windows 2 -Mac 0
             $r2 = @(Invoke-Scenarios -Scenarios @($script:sb2s130) -Context $script:sb2lsa -TenantContext $t2 | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
             $r2[0].Text | Should -Not -Match 'desktop Office activation'
             $r2[0].Confidence | Should -Be 'Medium'
+            $r2[0].Savings | Should -Be ([math]::Round(($script:sb2lsa.MonthlyCost - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2))
         }
 
-        It 'CONTROL: a genuinely quiet legacy-protocol account keeps Medium, no note, same figure' {
+        It 'CONTROL: a genuinely quiet legacy-protocol account keeps Medium, booking voice, same figure (the live reference-run shape)' {
+            # Reference-run shape control: the measured run holds zero contradicted
+            # legacy-protocol rows, so the quiet shape IS the live population -- pinned
+            # byte-stable in figure, voice and confidence.
             $r = @(Invoke-Scenarios -Scenarios @($script:sb2s130) -Context $script:sb2lsa -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
             $r.Count | Should -Be 1
             $r[0].Confidence | Should -Be 'Medium'
             $r[0].Text | Should -Not -Match 'non-email workload activity'
+            $r[0].Text | Should -Not -Match 'shown for comparison only'
+            $r[0].Text | Should -Match 'Potential savings:'
             $r[0].Savings | Should -Be ([math]::Round(($script:sb2lsa.MonthlyCost - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2))
         }
     }

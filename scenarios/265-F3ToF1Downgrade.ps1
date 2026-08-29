@@ -181,9 +181,11 @@
         # SIG-11 (signal sweep 2026-08-28): this card proposes a swap to a CALENDAR-ONLY
         # target -- it removes the mailbox entitlement -- yet consulted none of the
         # hold/archive/content signals its sibling 275 guards the identical action with
-        # (275:11 hold return, 275:142 Test-ExoDataVerified hedge). Three legs, all
-        # figure-preserving per the Batch-2 same-figure rule (zeroing any of them is an
-        # owner decision, escalated with figures):
+        # (275:11 hold return, 275:142 Test-ExoDataVerified hedge). Three legs. Escalation
+        # ruling 3 (owner, 2026-08-29) settled the escalated zeroing question ONE leg at a
+        # time: the CONFIRMED-HOLD leg (leg 1's IsLitigationHold-true state) zeroes -- see
+        # $holdBlocks265 below -- while legs 2 and 3 (and leg 3's size-unmeasured RC2
+        # sibling, CodeRabbit PR #222 finding 5) stay figure-preserving, byte-identical:
         #   1. Hold / EXO-unverified / cross-premises archive -- Get-HoldDisclosure, the
         #      canonical single source (030/040/050/155/205's): confirmed hold -> CAUTION,
         #      unverified-with-mailbox-evidence -> cause-neutral NOTE (F3 grants a mailbox,
@@ -196,11 +198,14 @@
         #      empty mailbox, and the entitlement removal puts stored mail on Microsoft's
         #      unlicensed-mailbox lifecycle. [object] int-or-empty trap: read via the
         #      IsNullOrWhiteSpace idiom (215:50), never `-ne ''`.
-        # The savings stay booked: the zero-activity premise is Graph-measured and
-        # independent of EXO (275's DR-002 posture; 040 RC3's hold demotes keep full
-        # savings as conditional/future money). Only $hasCollabActivity may zero -- that
-        # is CONTRADICTING evidence about need (RC1 ord 87), a different class from a
-        # retention question that can be settled.
+        # On legs 2 and 3 the savings stay booked: the zero-activity premise is
+        # Graph-measured and independent of EXO (275's DR-002 posture), and an archive or
+        # stored content is a retention question that can be settled while the swap stays
+        # available. A confirmed hold is not: the hold REQUIRES the mailbox entitlement F1
+        # does not carry, so the swap is blocked outright until the hold is released --
+        # which is why ruling 3 zeroes that leg alongside $hasCollabActivity's
+        # contradicting-evidence zero (RC1 ord 87), each in the zero-fork conditional
+        # voice, never the booking voice at 0 (PR #175 contract).
         $f1HoldInfo = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
         $f1RiskNote = "$($f1HoldInfo.Suffix)"
         $f1RiskDemote = [bool]$f1HoldInfo.Demote
@@ -250,15 +255,32 @@
         }
 
         $hasCollabActivity = $ctx.SPTotal -gt 0
+        # Escalation ruling 3 (owner, 2026-08-29): a CONFIRMED litigation hold zeroes.
+        # Keyed on ctx.IsLitigationHold DIRECTLY, positives-only -- true is only ever set
+        # from real EXO sweep data, so a -SkipEXO/unverified run (where Get-HoldDisclosure
+        # renders the cause-neutral NOTE instead of the CAUTION) keeps its booked figure,
+        # and false keeps every arm byte-identical. Confidence needs no new term: a
+        # confirmed hold already sets $f1RiskDemote through the CAUTION suffix.
+        $holdBlocks265 = [bool]$ctx.IsLitigationHold
         $confidence = if ($hasCollabActivity -or $f1RiskDemote) { 'Review' } else { 'Medium' }
-        # Keyed on $hasCollabActivity ALONE by design -- see the SIG-11 block above: the
-        # retention legs demote and disclose at the SAME booked figure, they never zero.
-        $bookedSavings = if ($hasCollabActivity) { [decimal]0 } else { $annualSave }
+        # $hasCollabActivity zeroes (RC1 ord 87, contradicting evidence) and so does the
+        # confirmed hold (ruling 3); the archive, stored-content and size-unmeasured legs
+        # demote and disclose at the SAME booked figure, they never zero.
+        $bookedSavings = if ($hasCollabActivity -or $holdBlocks265) { [decimal]0 } else { $annualSave }
 
         $downgradeImpactNote = " Note: F1's Office web and mobile apps are view-only (not full edit like F3), and Power Apps/Power Automate for Microsoft 365, Forms, and To Do are not included in F1 -- confirm the user does not rely on these before downgrading."
 
-        $closingSentence = if ($hasCollabActivity) {
-            "SharePoint activity in the period ($(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'action')) suggests the user is working with content -- F1's view-only web apps cannot edit files, so review what that activity is before treating this as a savings candidate. A confirmed downgrade would reduce spend by $([char]0x20AC)$($annualSave.ToString('N2'))/yr."
+        # Zero-fork conditional voice (PR #175 contract): on the hold-zeroed arm the
+        # figure is comparison-only prose, never the booking voice, and never a trailing
+        # money label the renderers would chip into a euro badge on a EUR-0 card. The
+        # SharePoint evidence sentence survives a hold co-fire -- it is the only place
+        # SPTotal is named (the RC1 ord-87 framing) and the hold does not un-measure it.
+        $spEvidence265 = "SharePoint activity in the period ($(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'action')) suggests the user is working with content -- F1's view-only web apps cannot edit files, so review what that activity is before treating this as a savings candidate."
+        $closingSentence = if ($holdBlocks265) {
+            $holdMoney265 = "The downgrade would otherwise save about $([char]0x20AC)$($annualSave.ToString('N2'))/yr -- shown for comparison only and not booked here: the litigation hold blocks the swap until it is released."
+            if ($hasCollabActivity) { "$spEvidence265 $holdMoney265" } else { $holdMoney265 }
+        } elseif ($hasCollabActivity) {
+            "$spEvidence265 A confirmed downgrade would reduce spend by $([char]0x20AC)$($annualSave.ToString('N2'))/yr."
         } else {
             "Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2'))"
         }

@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,830 tests
+tests/                                   # 29 Pester test files, 5,836 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,40 +443,35 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.180** -- latest change below; the full history (185 entries) is in
+Current: **v0.9.181** -- latest change below; the full history (186 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.180 -- Six money-claim guards follow signals the audit already holds
+### v0.9.181 -- Blocked shapes stop booking savings the customer cannot take
 
-- A suite's switched-off service plan no longer reads as active coverage: the Defender
-  add-on and Power BI Pro overlap cards now check the account's disabled service plans,
-  and when the matching plan is switched off somewhere on the account the card becomes a
-  review that says plainly that the report cannot attribute which copy -- the suite's or
-  the standalone's -- is the one switched off, and asks which is active to be verified
-  before the standalone is removed.
-- The guest-license card states which dependency sources this run actually measured: a
-  mailbox, Conditional Access or Defender for Office 365 check that could not be
-  collected is named as unmeasured instead of being read as "no dependencies detected".
-- A room or equipment mailbox on litigation hold, or with an auto-expanding archive, now
-  carries that fact as a caution on every branch that suggests removing licenses -- the
-  hold or archive needs a qualifying Exchange license to stay on the account.
-- The F3-to-F1 card resolves the mailbox-and-hold question for what it actually proposes
-  -- a plan swap whose target carries no Exchange mailbox entitlement -- disclosing a
-  litigation hold, a provisioned archive, stored mailbox content, or an unverified
-  Exchange sweep before the switch, and saying explicitly that the action is a plan
-  downgrade rather than a license removal.
-- The Windows-license card's Cloud PC hedge names the real edition facts: a Windows 365
-  Business Cloud PC has no licensing prerequisite, so the card states that instead of
-  calling the license its likely required prerequisite; Enterprise and Frontline
-  editions keep the dependency hedge.
-- The legacy-service-account card states the measured non-email activity (Teams,
-  OneDrive, SharePoint, organized meetings, desktop Office activations) beside its
-  Exchange-only figure, so a working person behind an IMAP client is no longer read as a
-  background service without comment.
-- No savings figure changed anywhere in this release: every guard fires only where the
-  old claim was wrong, at the same booked figure, and demotes the card to a review.
-- **Test coverage**: gated on 5,830 passing Pester tests (31 added: every guard
-  mutation-verified in both directions, Savings equality pinned on every demote, and
-  untouched populations pinned byte-identical).
+- Three owner-ruled changes close the escalated questions the previous release recorded:
+  where an account's own state blocks the proposed action, the card now books nothing
+  instead of booking money at the same figure with a caution beside it.
+- A room or equipment mailbox whose Exchange Online Plan 2 is justified by a litigation
+  hold or auto-expanding archive no longer counts that plan as reclaimable: it leaves
+  the removal candidates and the savings figure, the card discloses the exclusion beside
+  the retention caution, and when the Plan 2 was the only non-room license the finding
+  stands down entirely.
+- An F3-to-F1 swap blocked by a confirmed litigation hold books nothing until the hold
+  is released -- the hold requires the mailbox entitlement F1 does not carry -- with the
+  would-be saving shown for comparison only. A provisioned archive, stored mailbox
+  content, or an uncollected mailbox size still books at review, unchanged.
+- A legacy-service-account card whose Exchange-only premise is contradicted by measured
+  activity (Teams, OneDrive, SharePoint, organized meetings, or desktop Office
+  activations) books nothing and says why: the delta stays visible for comparison only,
+  and when a separate Exchange right-sizing assessment already carries the same license
+  move, the card acknowledges that claim instead of restating the deference story the
+  contradiction has already replaced.
+- Savings figures move down on these blocked shapes by design -- each previously booked
+  money an account in that state could not actually release. Every other shape,
+  including every review-and-keep-the-figure case from the previous release, is
+  unchanged.
+- **Test coverage**: gated on 5,836 passing Pester tests (6 added: every zeroed arm
+  and every unblocked twin mutation-verified in both directions, the no-trigger controls
+  pinned byte-stable at their booked figures).
 
 See [LICENSE](LICENSE) for details.

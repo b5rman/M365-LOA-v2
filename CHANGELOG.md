@@ -1,10 +1,38 @@
 # Changelog
 
-Current: **v0.9.180**
+Current: **v0.9.181**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.181 -- Blocked shapes stop booking savings the customer cannot take
+
+- Three owner-ruled changes close the escalated questions the previous release recorded:
+  where an account's own state blocks the proposed action, the card now books nothing
+  instead of booking money at the same figure with a caution beside it.
+- A room or equipment mailbox whose Exchange Online Plan 2 is justified by a litigation
+  hold or auto-expanding archive no longer counts that plan as reclaimable: it leaves
+  the removal candidates and the savings figure, the card discloses the exclusion beside
+  the retention caution, and when the Plan 2 was the only non-room license the finding
+  stands down entirely.
+- An F3-to-F1 swap blocked by a confirmed litigation hold books nothing until the hold
+  is released -- the hold requires the mailbox entitlement F1 does not carry -- with the
+  would-be saving shown for comparison only. A provisioned archive, stored mailbox
+  content, or an uncollected mailbox size still books at review, unchanged.
+- A legacy-service-account card whose Exchange-only premise is contradicted by measured
+  activity (Teams, OneDrive, SharePoint, organized meetings, or desktop Office
+  activations) books nothing and says why: the delta stays visible for comparison only,
+  and when a separate Exchange right-sizing assessment already carries the same license
+  move, the card acknowledges that claim instead of restating the deference story the
+  contradiction has already replaced.
+- Savings figures move down on these blocked shapes by design -- each previously booked
+  money an account in that state could not actually release. Every other shape,
+  including every review-and-keep-the-figure case from the previous release, is
+  unchanged.
+- **Test coverage**: gated on 5,836 passing Pester tests (6 added: every zeroed arm
+  and every unblocked twin mutation-verified in both directions, the no-trigger controls
+  pinned byte-stable at their booked figures).
 
 ### v0.9.180 -- Six money-claim guards follow signals the audit already holds
 

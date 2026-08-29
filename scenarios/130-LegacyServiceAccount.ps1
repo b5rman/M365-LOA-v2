@@ -149,6 +149,33 @@
         # branch today is that the genuinely-unmeasured hedge path below stays correct.
         $holdAnswered130 = Test-HoldQuestionAnswered -Ctx $ctx
 
+        # SIG-13 evidence list (signal sweep 2026-08-28), hoisted above the target branches
+        # because escalation ruling 5 (owner, 2026-08-29) makes it MONEY-BEARING: the only
+        # per-user evidence this file's gates read is the emailAppUsage client mix, yet
+        # $lsaSavings prices the ENTIRE stack against a bare Exchange plan -- a real person
+        # pulling mail over IMAP (Thunderbird / Apple Mail via OAuth) while working in
+        # Teams/OneDrive/SharePoint was advised down to Exchange-only with the whole stack
+        # booked. POSITIVES-ONLY evidence list (every named signal is a measured non-zero,
+        # so no unmeasured-state hedging is needed): the four workload counters (TeamsTotal
+        # already sums chat + private + calls + meetings; TeamsMeetingsOrganized is NOT a
+        # summand -- the BF-048 class -- so it is listed separately) plus desktop Office
+        # activations, token-gated per Get-DesktopActivationCount's own BF-109 contract.
+        # Ruling 5 SUPERSEDES the Batch-2 same-figure rule here (135's RC1 ord-48 shape,
+        # the sweep's original full proposal): measured non-email activity directly
+        # contradicts the whole-stack Exchange-only premise, so the figure zeroes, the
+        # delta stays visible as conditional prose in each branch's $savingsNote fork, and
+        # Confidence demotes to Review. No measured activity = byte-identical booked state.
+        $lsaOtherWork = [System.Collections.Generic.List[string]]::new()
+        if ($ctx.TeamsTotal -gt 0) { [void]$lsaOtherWork.Add((Get-LoaCountPhrase -Count $ctx.TeamsTotal -Singular 'Teams action')) }
+        if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$lsaOtherWork.Add((Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'Teams meeting organized' -Plural 'Teams meetings organized')) }
+        if ($ctx.ODTotal -gt 0) { [void]$lsaOtherWork.Add((Get-LoaCountPhrase -Count $ctx.ODTotal -Singular 'OneDrive action')) }
+        if ($ctx.SPTotal -gt 0) { [void]$lsaOtherWork.Add((Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'SharePoint action')) }
+        if ($tenant -and $tenant.AvailableData -contains 'ActivationsData') {
+            $lsaActCount = Get-DesktopActivationCount -Lookups $tenant.Lookups -Upn $ctx.UPN
+            if ($lsaActCount -gt 0) { [void]$lsaOtherWork.Add((Get-LoaCountPhrase -Count $lsaActCount -Singular 'desktop Office activation')) }
+        }
+        $lsaActivityContradicts = ($lsaOtherWork.Count -gt 0)
+
         # Exchange Kiosk supports POP but not IMAP, has NO archive support at all (bounded or
         # unbounded) and no hold support, and a 2 GB cap. A mailbox size that could not be
         # verified means Kiosk fit cannot be confirmed either.
@@ -166,7 +193,11 @@
             }
             $targetPrice = Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE'
             $lsaSavings = [math]::Round(($ctx.MonthlyCost - $targetPrice) * 12, 2)
-            $savingsNote = if ($lsaSavings -gt 0) { " Potential savings: $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." } else { " No savings available at this tier -- Exchange Plan 2 costs at or above the current license." }
+            # Ruling 5 fork: contradicted -> zero-fork conditional voice (PR #175 contract,
+            # never the booking voice at 0); quiet -> the booking voice, byte-identical.
+            $savingsNote = if ($lsaSavings -gt 0) {
+                if ($lsaActivityContradicts) { " Moving to Exchange Plan 2 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr -- shown for comparison only and not booked here: the non-email activity named below contradicts the Exchange-only premise." } else { " Potential savings: $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." }
+            } else { " No savings available at this tier -- Exchange Plan 2 costs at or above the current license." }
             $targetNote = "Exchange Plan 1 is not a fit here because $($blockers -join '; '); Exchange Plan 2 ($([char]0x20AC)$($targetPrice.ToString('N2'))/mo) may be a better fit instead.$savingsNote"
             $lsaConfidence = 'Review'
         } else {
@@ -196,7 +227,13 @@
                 $lsaSavings = 0
             } else {
                 $exoCaveat = if ($holdAnswered130) { Get-NoCloudMailboxHoldNote } else { "" }
-                $savingsNote = if ($lsaSavings -gt 0) { " Potential savings: $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." } else { "" }
+                # Ruling 5 fork, the Plan-1 twin of the blocked branch's above. The
+                # EXO-unverified arm needs no fork: it already books 0 with its own
+                # conditional ("If clear, would free approximately ..."), which stays
+                # truthful beside the contradiction note either way.
+                $savingsNote = if ($lsaSavings -gt 0) {
+                    if ($lsaActivityContradicts) { " Moving to Exchange Plan 1 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr -- shown for comparison only and not booked here: the non-email activity named below contradicts the Exchange-only premise." } else { " Potential savings: $([char]0x20AC)$($lsaSavings.ToString('N2'))/yr." }
+                } else { "" }
             }
             $targetNote = "Exchange Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2'))/mo)$kioskAlt may be a better fit.$savingsNote$archiveCaveat$sizeCaveat$exoCaveat"
             # Task 6 (check 3): an inapplicable question must not demote Confidence either --
@@ -205,33 +242,16 @@
             $lsaConfidence = if ($sizeQuestionOpen130 -or $archiveQuestionOpen130 -or -not ($exoDataVerified130 -or $holdAnswered130)) { 'Review' } else { 'Medium' }
         }
 
-        # SIG-13 (signal sweep 2026-08-28): the only per-user evidence this file reads is
-        # the emailAppUsage client mix, yet $lsaSavings prices the ENTIRE stack against a
-        # bare Exchange plan -- a real person pulling mail over IMAP (Thunderbird / Apple
-        # Mail via OAuth) while working in Teams/OneDrive/SharePoint was advised down to
-        # Exchange-only at Medium with the whole stack booked. The tag defers above cover
-        # only the dormancy family, none of which can fire for an actively-working user.
-        # POSITIVES-ONLY evidence list (every named signal is a measured non-zero, so no
-        # unmeasured-state hedging is needed): the four workload counters (TeamsTotal
-        # already sums chat + private + calls + meetings; TeamsMeetingsOrganized is NOT a
-        # summand -- the BF-048 class -- so it is listed separately) plus desktop Office
-        # activations, token-gated per Get-DesktopActivationCount's own BF-109 contract.
-        # Same-figure rule (Batch 2): the figure stays booked -- $lsaStackNote below
-        # already states the all-removed premise -- and the card demotes to Review with
-        # the contradicting evidence named. Zeroing on this evidence (135's RC1 ord-48
-        # precedent, the sweep's full proposal) moves booked euros and is escalated.
-        $lsaOtherWork = [System.Collections.Generic.List[string]]::new()
-        if ($ctx.TeamsTotal -gt 0) { [void]$lsaOtherWork.Add((Get-LoaCountPhrase -Count $ctx.TeamsTotal -Singular 'Teams action')) }
-        if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$lsaOtherWork.Add((Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'Teams meeting organized' -Plural 'Teams meetings organized')) }
-        if ($ctx.ODTotal -gt 0) { [void]$lsaOtherWork.Add((Get-LoaCountPhrase -Count $ctx.ODTotal -Singular 'OneDrive action')) }
-        if ($ctx.SPTotal -gt 0) { [void]$lsaOtherWork.Add((Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'SharePoint action')) }
-        if ($tenant -and $tenant.AvailableData -contains 'ActivationsData') {
-            $lsaActCount = Get-DesktopActivationCount -Lookups $tenant.Lookups -Upn $ctx.UPN
-            if ($lsaActCount -gt 0) { [void]$lsaOtherWork.Add((Get-LoaCountPhrase -Count $lsaActCount -Singular 'desktop Office activation')) }
-        }
+        # SIG-13 / ruling 5 (see the hoisted evidence-list block above the target branches):
+        # measured non-email activity zeroes the whole-stack figure -- the $savingsNote
+        # forks above already rendered it as comparison-only conditional prose -- and the
+        # note below names the contradicting counters. ONE zeroing site for both target
+        # branches, placed AFTER them so neither branch can rebuild $lsaSavings past it;
+        # the EXO-unverified arm reaches here already at 0, where zeroing is a no-op.
         $lsaWorkloadNote = ""
-        if ($lsaOtherWork.Count -gt 0) {
-            $lsaWorkloadNote = " This account also shows non-email workload activity in the period ($($lsaOtherWork -join ', ')) -- a working user, not just a background integration, may be behind the legacy-protocol pattern. The Exchange-only figure above assumes the account needs nothing beyond Exchange -- review that activity before acting on the figure."
+        if ($lsaActivityContradicts) {
+            $lsaSavings = 0
+            $lsaWorkloadNote = " This account also shows non-email workload activity in the period ($($lsaOtherWork -join ', ')) -- a working user, not just a background integration, may be behind the legacy-protocol pattern. That activity contradicts the Exchange-only premise, so no savings are booked here -- review what the account actually needs before considering an Exchange-only plan."
             $lsaConfidence = 'Review'
         }
 
@@ -300,7 +320,17 @@
         # Sentence starts with a capital: both dashboards split prose into bullets on
         # (?<=[.!?])\s+(?=[A-Z0-9]), so a lowercase-initial sentence is silently glued onto
         # the previous bullet (the PR #107 class).
-        if ($lsaExoRightsizeClaimed) {
+        #
+        # `-not $lsaActivityContradicts` (ruling-5 review round): on the contradicted path
+        # the figure is ALREADY 0 with the workload note stating the true cause, so this
+        # block's residual math is trivially Max(0, 0 - claimed) = 0 and its else wording
+        # ("the two describe one change") would assert a FALSE cause -- the zero came from
+        # the contradiction, not from 120 having claimed the same move. Both wordings tell
+        # the deference story, so the whole block stands down and the elseif below keeps
+        # the prior-claim fact visible with a clause that stays true on that path (120's
+        # own card on the same row states its booked Plan 1 move, but cannot state the
+        # overlap with THIS card's comparison figure -- only this side knows both).
+        if ($lsaExoRightsizeClaimed -and -not $lsaActivityContradicts) {
             # RESIDUAL, not a flat zero (cubic PR #165). $lsaSavings compares the account's
             # WHOLE stack against the single Exchange target, while 120 books only the Plan 2
             # -> Plan 1 delta. On a standalone Plan 2 seat the two are the same number and the
@@ -331,6 +361,13 @@
             } else {
                 $rec.Text += " A separate Exchange right-sizing assessment already carries this license's move to Exchange Online Plan 1, so no savings are counted here -- the two describe one change, and this assessment covers the legacy-protocol exposure that the other does not."
             }
+        } elseif ($lsaExoRightsizeClaimed) {
+            # Combined path (claim + contradiction): savings are already 0 and the workload
+            # note explains why; one clause keeps the prior-claim fact visible so a reader
+            # cannot mentally ADD this card's comparison figure to 120's booked delta --
+            # part of it is the same euros. No residual math and no Confidence write: both
+            # are already where ruling 5 put them.
+            $rec.Text += " A separate Exchange right-sizing assessment also carries this license's move to Exchange Online Plan 1, so part of the comparison figure above is already claimed there."
         }
         return $rec
     }
