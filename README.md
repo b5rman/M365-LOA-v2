@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,759 tests
+tests/                                   # 29 Pester test files, 5,798 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,23 +443,32 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.178** -- latest change below; the full history (183 entries) is in
+Current: **v0.9.179** -- latest change below; the full history (184 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.178 -- The Copilot tab and the Copilot figures agree on who holds Copilot
+### v0.9.179 -- Eleven cards state what the run measured instead of asking the reader
 
-- The heatmap's Copilot Adoption tab and the figures shown on it now decide "does this
-  tenant hold Copilot" from the same single list of Copilot license spellings. Before,
-  the tab's visibility was derived one way and the investment figure another, so a future
-  Copilot spelling could have shown Copilot spend while the tab stayed hidden -- or the
-  reverse. One deliberate consequence: a tenant whose only Copilot-named licenses are
-  Copilot Studio or Security Copilot no longer gets an adoption tab full of zeros, since
-  those products are not the seat-based productivity Copilot the tab measures; their
-  holders still appear in the report's counts.
-- The Remediation Plan's user-count chip now follows the light theme like its sibling
-  chips instead of keeping its dark colours on a light page.
-- **Test coverage**: gated on 5,759 passing Pester tests (4 added: the tab and the
-  figures reading one spelling list cannot drift apart, a Studio-only tenant keeps its
-  counts while the tab hides, and the chip's colours resolve per theme).
+- Compliance cards on unlicensed accounts now follow the account's sign-in state: on a
+  disabled account they say that Conditional Access is not enforced while sign-in stays
+  blocked, and that Defender for Office 365 keeps filtering the mailbox's inbound mail
+  regardless. The same cards now name the right exclusion lever for the policies they
+  list -- a tenant-wide "All users" policy needs an explicit per-policy exclusion, while
+  a scoped policy is left by removing the account from its targeting group.
+- Cards that asked the reader to verify a fact this run had already measured now state
+  it instead: whether a Cloud PC is assigned and whether it has ever been connected to;
+  whether a mailbox is on litigation or in-place hold; whether a viral/exploratory
+  license is throwing a live assignment error right now (the error code is quoted, and a
+  group-assigned license points the action at the assigning group); whether a dormant
+  account's Teams Phone line shows real calls in the collected call log; whether an
+  admin account sits in any Conditional Access policy's scope at all; and which side of
+  an unpriced license comparison is the one missing from the price catalogue.
+- Where something genuinely could not be measured, the card now names the exact cause
+  instead of listing possibilities -- "the call log was collected but truncated" is a
+  different instruction to the reader than "the permission was never granted", and the
+  card now says which one happened. No savings figure, tier, or confidence changed
+  anywhere in this release.
+- **Test coverage**: gated on 5,798 passing Pester tests (39 added: every new
+  determination pinned in both directions, each of the ten touched files proven to fail
+  its pins with the fix removed, and a 46-fixture drift harness proving no money moved).
 
 See [LICENSE](LICENSE) for details.

@@ -1,11 +1,35 @@
 # Changelog
 
-Current: **v0.9.178**
+Current: **v0.9.179**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### v0.9.179 -- Eleven cards state what the run measured instead of asking the reader
+
+- Compliance cards on unlicensed accounts now follow the account's sign-in state: on a
+  disabled account they say that Conditional Access is not enforced while sign-in stays
+  blocked, and that Defender for Office 365 keeps filtering the mailbox's inbound mail
+  regardless. The same cards now name the right exclusion lever for the policies they
+  list -- a tenant-wide "All users" policy needs an explicit per-policy exclusion, while
+  a scoped policy is left by removing the account from its targeting group.
+- Cards that asked the reader to verify a fact this run had already measured now state
+  it instead: whether a Cloud PC is assigned and whether it has ever been connected to;
+  whether a mailbox is on litigation or in-place hold; whether a viral/exploratory
+  license is throwing a live assignment error right now (the error code is quoted, and a
+  group-assigned license points the action at the assigning group); whether a dormant
+  account's Teams Phone line shows real calls in the collected call log; whether an
+  admin account sits in any Conditional Access policy's scope at all; and which side of
+  an unpriced license comparison is the one missing from the price catalogue.
+- Where something genuinely could not be measured, the card now names the exact cause
+  instead of listing possibilities -- "the call log was collected but truncated" is a
+  different instruction to the reader than "the permission was never granted", and the
+  card now says which one happened. No savings figure, tier, or confidence changed
+  anywhere in this release.
+- **Test coverage**: gated on 5,798 passing Pester tests (39 added: every new
+  determination pinned in both directions, each of the ten touched files proven to fail
+  its pins with the fix removed, and a 46-fixture drift harness proving no money moved).
 ### v0.9.178 -- The Copilot tab and the Copilot figures agree on who holds Copilot
 
 - The heatmap's Copilot Adoption tab and the figures shown on it now decide "does this
