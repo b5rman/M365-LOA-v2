@@ -403,6 +403,7 @@ $_fontBlock
   --p-dark-navy:#111125;--p-purple:#48349a;--p-teal:#3ddad7;--p-pink:#ef6ea7;--p-peach:#ff9f80;--p-steel:#5b89b6;
   --navy-surface:#181835;--navy-card:#1e1e42;--navy-border:#2a2a55;
   --purple-dim:#362878;--purple-glow:rgba(72,52,154,.35);
+  --chip-users-bg:#362878;--chip-users-fg:#d0d0e8;
   --teal-dim:rgba(61,218,215,.12);--teal-glow:rgba(61,218,215,.25);
   --pink-dim:rgba(239,110,167,.12);--pink-glow:rgba(239,110,167,.25);
   --peach-dim:rgba(255,159,128,.12);--steel-dim:rgba(91,137,182,.12);
@@ -419,6 +420,7 @@ $_fontBlock
   --p-dark-navy:#eef0f7;--navy-surface:#ffffff;--navy-card:#ffffff;--navy-border:#e1e4ef;
   --text-primary:#1b1d2b;--text-secondary:#54586e;--text-dim:#8a8ea6;
   --p-teal:#0e9c99;--purple-glow:rgba(72,52,154,.12);--teal-dim:rgba(14,156,153,.10);
+  --chip-users-bg:rgba(72,52,154,.12);--chip-users-fg:#48349a;
   --overlay-hover:rgba(20,22,45,.03);--overlay-2:rgba(20,22,45,.05);
   --overlay-soft:rgba(20,22,45,.06);--overlay-med:rgba(20,22,45,.10);
   --overlay-12:rgba(20,22,45,.12);--logo-filter:none;
@@ -589,7 +591,13 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 .pkg-meta{font-size:11px;color:var(--text-secondary);margin-top:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-family:'JetBrains Mono',monospace}
 .pkg-chips{margin-top:10px;display:flex;gap:6px;flex-wrap:wrap}
 .chip{display:inline-block;padding:2px 8px;border-radius:20px;font-size:10px;font-weight:600;letter-spacing:.3px;font-family:'Sora',sans-serif}
-.chip-users{background:var(--purple-dim);color:#d0d0e8}
+/* .chip-users resolves through its own token PAIR because it needs different values per
+   theme: --purple-dim is deliberately dark-only (the light block never restates it -- the
+   PR #216 header-hover lesson), so the old background:var(--purple-dim);color:#d0d0e8 kept
+   painting the one opaque dark-purple pill, with pale lavender text, inside otherwise light
+   cards while every sibling chip (risk/deadline) followed the theme. Dark values are the
+   shipped look, byte-for-byte; light matches the sibling idiom (translucent dim + tone). */
+.chip-users{background:var(--chip-users-bg);color:var(--chip-users-fg)}
 .chip-risk-low{background:var(--teal-dim);color:var(--p-teal)}
 .chip-risk-medium{background:var(--steel-dim);color:var(--p-steel)}
 .chip-risk-high{background:var(--peach-dim);color:var(--p-peach)}

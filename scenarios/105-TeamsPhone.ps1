@@ -89,9 +89,12 @@
                 $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
                 $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
                 $priorResults.ContainsKey('NEVER_SIGNED_IN') -or $priorResults.ContainsKey('ONBOARDING_WATCH')
-            $dormancyNote = if ($dormancyCoFired) {
-                " This account also carries an activity-status finding -- before any license reclaim, confirm whether a Teams Phone number is assigned and serves a shared or resource line."
-            } else { "" }
+            # SIG-59 (signal sweep 2026-08-28): $dormancyNote is now built AFTER the route
+            # block below -- on the authoritative arms the route note has just made a call-log
+            # determination, and re-asking "confirm whether a Teams Phone number is assigned"
+            # right after it contradicted that determination on the same card. PR #111's
+            # recorded preamble collapse is scoped to $tpPreamble; this closes the same gap
+            # for the dormancy ask.
 
             # Batch 3 Item 3: the tool holds the answer to "is a PSTN route configured?" --
             # $tenant.PstnCallProfile. Answer it instead of asking the customer. RC2: only
@@ -112,6 +115,12 @@
                 $tpProfile = if ($tenant.PstnCallProfile.ContainsKey($ctx.UPN)) { $tenant.PstnCallProfile[$ctx.UPN] } else { $null }
                 $tpCpCount = if ($tpProfile) { [int]$tpProfile.Total } else { 0 }
                 $tpDrCount = if ($tpProfile) { [int]$tpProfile.DirectRouting } else { 0 }
+                # PR #221 (CodeRabbit): Total counts conferencing dial-in/out rows too, and
+                # :143's own caveat says those rows alone do not prove a phone route -- the
+                # dormancy note below needs the Conference counter to discriminate real
+                # phone-route usage from conf-only usage (095's ContainsKey idiom; every
+                # profile-creation path carries the key per PstnCollection PR #113).
+                $tpConfCount = if ($tpProfile -and $tpProfile.ContainsKey('Conference')) { [int]$tpProfile.Conference } else { 0 }
                 $tpWindow = if ($tenant.ContainsKey('PstnWindowDays')) { $tenant.PstnWindowDays } else { 90 }
                 $tpDrLoaded = $tenant -and ($tenant.PstnDirectRoutingLoaded -eq $true)
                 # Finding 2 (cubic PR #108): a confident "0 Direct Routing call records" claim
@@ -169,6 +178,30 @@
                 "Teams Phone SKU assigned but no Microsoft Calling Plan detected."
             } else {
                 "Teams Phone SKU assigned but no Microsoft Calling Plan detected. If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid. If no PSTN route is configured, review with the Teams administrator."
+            }
+            # SIG-59 four-arm dormancy note (see the comment above the route block):
+            # NON-CONFERENCE authoritative usage (a Direct Routing call, or CP rows beyond
+            # the Conference count) => the log already shows a live line on a dormant
+            # account (the resource-line pattern the ask exists to catch) -- state it;
+            # authoritative CONF-ONLY rows (PR #221 CodeRabbit: conf rows do not prove a
+            # phone route, :143's own caveat) => state what the rows are and KEEP the
+            # number-assignment ask; authoritative both-zero => the window recorded no use,
+            # but a number can still be assigned unused, so THAT half stays the ask; not
+            # authoritative => today's ask verbatim. $tpCpCount/$tpDrCount/$tpConfCount only
+            # exist when the route block ran; $tpRouteAuthoritative can only be true on that
+            # path, so the -and short-circuit keeps this safe.
+            $dormancyNote = ""
+            if ($dormancyCoFired) {
+                $tpNonConfUsage = ($tpRouteAuthoritative -and (($tpDrCount -gt 0) -or ($tpCpCount -gt $tpConfCount)))
+                $dormancyNote = if ($tpNonConfUsage) {
+                    " This account also carries an activity-status finding, yet the call log above shows the line in use -- the shared or resource-line pattern -- so review what the line serves before any license reclaim."
+                } elseif ($tpRouteAuthoritative -and $tpCpCount -gt 0) {
+                    " This account also carries an activity-status finding, and the call log above holds only conferencing dial-in/out rows -- not proof of a phone route. Confirm whether a Teams Phone number is assigned and serves a shared or resource line before any license reclaim."
+                } elseif ($tpRouteAuthoritative) {
+                    " This account also carries an activity-status finding -- the call log above recorded no use in its window, though a Teams Phone number could still be assigned; confirm before any license reclaim."
+                } else {
+                    " This account also carries an activity-status finding -- before any license reclaim, confirm whether a Teams Phone number is assigned and serves a shared or resource line."
+                }
             }
             $rec.Text = "$tpPreamble$tpRouteNote$dormancyNote"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2

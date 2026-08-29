@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,755 tests
+tests/                                   # 29 Pester test files, 5,836 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,27 +443,35 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.177** -- latest change below; the full history (182 entries) is in
+Current: **v0.9.181** -- latest change below; the full history (186 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.177 -- Conversion cards say how recently the mailbox was last worked
+### v0.9.181 -- Blocked shapes stop booking savings the customer cannot take
 
-- A card reading "Distribution-shape mailbox -- 0 sent / 102 received in 90d, 102 MB
-  retained, and no interactive sign-in on record" told you mail arrives, but nothing about
-  whether anyone is still dealing with it -- which is the question that decides whether the
-  address should be converted to a free shared mailbox or retired outright. Every one of
-  these cards now states the most recent date on which anyone sent or read mail in the
-  mailbox, and how long ago that was: recently, and the mailbox is in live use; long ago,
-  and it may no longer be read by anyone. Where no such date is available the card says so
-  and names which of three reasons applies -- the usage reports carry no activity row for
-  the account, they carry a date this run could not read, or they record no send or read at
-  all, which is not the same as no mail arriving, because simply receiving a message does
-  not update that date. The date is stated as a fact and nothing more: the card's own
-  options remain the only action it recommends, and a path that would free nothing now says
-  so instead of quoting a saving of zero. Nothing about the savings, the tier or the
-  confidence of any card changes.
-- **Test coverage**: gated on 5,755 passing Pester tests (70 added: the six states of
-  the new sentence, the thresholds that separate them, the seven cards that carry it, and
-  guards that the fact never argues for or against the options the same card offers).
+- Three owner-ruled changes close the escalated questions the previous release recorded:
+  where an account's own state blocks the proposed action, the card now books nothing
+  instead of booking money at the same figure with a caution beside it.
+- A room or equipment mailbox whose Exchange Online Plan 2 is justified by a litigation
+  hold or auto-expanding archive no longer counts that plan as reclaimable: it leaves
+  the removal candidates and the savings figure, the card discloses the exclusion beside
+  the retention caution, and when the Plan 2 was the only non-room license the finding
+  stands down entirely.
+- An F3-to-F1 swap blocked by a confirmed litigation hold books nothing until the hold
+  is released -- the hold requires the mailbox entitlement F1 does not carry -- with the
+  would-be saving shown for comparison only. A provisioned archive, stored mailbox
+  content, or an uncollected mailbox size still books at review, unchanged.
+- A legacy-service-account card whose Exchange-only premise is contradicted by measured
+  activity (Teams, OneDrive, SharePoint, organized meetings, or desktop Office
+  activations) books nothing and says why: the delta stays visible for comparison only,
+  and when a separate Exchange right-sizing assessment already carries the same license
+  move, the card acknowledges that claim instead of restating the deference story the
+  contradiction has already replaced.
+- Savings figures move down on these blocked shapes by design -- each previously booked
+  money an account in that state could not actually release. Every other shape,
+  including every review-and-keep-the-figure case from the previous release, is
+  unchanged.
+- **Test coverage**: gated on 5,836 passing Pester tests (6 added: every zeroed arm
+  and every unblocked twin mutation-verified in both directions, the no-trigger controls
+  pinned byte-stable at their booked figures).
 
 See [LICENSE](LICENSE) for details.

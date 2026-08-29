@@ -164,9 +164,34 @@
         # removed, the downgrade is still live but the card must not read as a reclaim -- say
         # plainly that a license stays on the account. Gated on the tag (not on size/archive
         # fields directly) so the sentence can only appear beside a card 020 actually produced.
+        # SIG-66 (signal sweep 2026-08-28): the "(mailbox size, or an active in-place
+        # archive)" disjunction named both candidate causes while the sibling 020 segment
+        # on the SAME row states the exact one. The cause is re-derived from the same ctx
+        # fields 020's own retain branches gate on, in 020's own precedence (over-50 first:
+        # 020 returns on -ge 51200 before it ever reads the archive) -- and the size-unknown
+        # retain shape cannot reach here (the $null carve-out above returns $null for it),
+        # so the else arm IS the archive cause, not a guess.
         $retainNote025 = if ($priorResults.ContainsKey('SHARED_MAILBOX_RETAIN')) {
-            " A separate assessment of this mailbox has already established that its license cannot be removed (mailbox size, or an active in-place archive). Exchange Online Plan 2 is the license that assessment names as sufficient, so this is a switch to Exchange Online Plan 2 rather than a reclaim -- a license stays on the account."
+            $retainCause025 = if ($ctx.MailboxSizeMB -ge 51200) { "it is over 50 GB" } else { "it has an active in-place archive" }
+            " A separate assessment of this mailbox has already established that its license cannot be removed ($retainCause025). Exchange Online Plan 2 is the license that assessment names as sufficient, so this is a switch to Exchange Online Plan 2 rather than a reclaim -- a license stays on the account."
         } else { "" }
+
+        # SIG-66, main-arm half: "If a license is needed (>50 GB or archive)" is a
+        # conditional the run can usually answer -- MailboxSizeMB against 020's own
+        # -ge 51200 gate, and the two-field archive check (130's idiom). When neither
+        # cause is established (measured clear, or size unmeasured), the conditional
+        # stays verbatim: it is then a genuinely open question, not an answered one.
+        $nhSizeCause025    = ($ctx.MailboxSizeMB -ge 51200)
+        $nhArchiveCause025 = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active')
+        $nhLicNeedClause025 = if ($nhSizeCause025 -and $nhArchiveCause025) {
+            "This mailbox is over 50 GB and has an active in-place archive, so a license is needed --"
+        } elseif ($nhSizeCause025) {
+            "This mailbox is over 50 GB, so a license is needed --"
+        } elseif ($nhArchiveCause025) {
+            "This mailbox has an active in-place archive, so a license is needed --"
+        } else {
+            "If a license is needed (>50 GB or archive),"
+        }
 
         # PR S6 (assessment-text plan, Task 7) -- MONEY SENTENCE LAST, the same fix PR S4
         # applied to 145. extractAmount (M365-Heatmap.ps1:2731-2750) only lifts a TRAILING
@@ -184,17 +209,17 @@
             # Get-SkuMonthlyPrice returns 0.00 for a SKU missing from M365SkuPricing.csv --
             # without this guard, the savings calc below would treat the target as free and
             # inflate savings to the full annual cost (matches 160-RoomEquipment's pattern).
-            $rec.Text = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. If a license is needed (>50 GB or archive), consider switching to Exchange Online Plan 2 instead (no pricing data available for EXCHANGEENTERPRISE -- verify cost before acting)."
+            $rec.Text = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. $nhLicNeedClause025 consider switching to Exchange Online Plan 2 instead (no pricing data available for EXCHANGEENTERPRISE -- verify cost before acting)."
             $rec.Savings = 0
             $rec.Confidence = 'Review'
         } else {
             $nhSavingsAnnual = [math]::Round(($ctx.MonthlyCost - $exo2Price) * 12, 2)
             if ($nhSavingsAnnual -gt 0) {
-                $rec.Text = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. If a license is needed (>50 GB or archive), consider switching to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) instead.$otherSkuNote"
+                $rec.Text = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. $nhLicNeedClause025 consider switching to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) instead.$otherSkuNote"
                 $moneyLine025 = " Potential savings: $([char]0x20AC)$($nhSavingsAnnual.ToString('N2'))/yr."
                 $rec.Savings = $nhSavingsAnnual
             } else {
-                $rec.Text = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. If a license is needed (>50 GB or archive), consider switching to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) instead."
+                $rec.Text = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites. $nhLicNeedClause025 consider switching to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2'))/mo) instead."
                 $rec.Savings = 0
             }
             $rec.Confidence = 'High'

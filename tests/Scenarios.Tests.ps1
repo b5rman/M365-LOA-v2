@@ -1605,11 +1605,15 @@ Describe 'Scenario evaluation -- 040-Dormant' {
             # run-review item D: headline harmonized to the shared [1] interactive-silence form
             # ("No interactive sign-in for N days on admin account ..."). staleNiCite is empty
             # (no LastNonInteractiveSignIn on this fixture). Money/Confidence/Tier pins unchanged.
-            # PR S3 rebaseline: same restatement drop as the non-admin twin above. The
-            # admin-only Conditional Access clause is untouched and still pinned here.
+            # PR S3 rebaseline: same restatement drop as the non-admin twin above.
+            # SIG-69 rebaseline: the admin-only CA clause is now a measured determination --
+            # this fixture carries no CA policies (BF-126 contract sets CaPolicies to '') and
+            # the tenant fixture has no CaDataLoaded key (absent-key reads $true, the 200/255
+            # idiom), so the clause states the measured zero instead of asking the reader to
+            # verify coverage the run knows does not exist.
             $expectedText = "No interactive sign-in for $($ctx.DaysSinceSignIn) days on admin account (Global Administrator), yet M365 workload activity continues." +
                 " Workload activity (last 90d): $([int]$ctx.EmailSend) emails sent, $([int]$ctx.EmailReceive) received; Teams $([int]$ctx.TeamsTotal); OneDrive $([int]$ctx.ODTotal); SharePoint $([int]$ctx.SPTotal)." +
-                "$($ctx.NiEvidence) Review the account's purpose, verify that Conditional Access covers non-interactive flows, and consider whether converting to a dedicated Workload Identity is appropriate."
+                "$($ctx.NiEvidence) Review the account's purpose, note that no Conditional Access policy currently targets this account, and consider whether converting to a dedicated Workload Identity is appropriate."
             $rec.Text | Should -Be $expectedText
             $rec.Text | Should -Not -Match 'The activity pattern is consistent with an automation or service account'
         }
@@ -25140,7 +25144,12 @@ Describe 'Batch 3 -- 110-ComplianceGaps policy/role names (Item 1)' {
         $rec.Text | Should -Match 'in scope of 2 Conditional Access policies\.'
         $rec.Text | Should -Match ([regex]::Escape('CA policy 1 of 2: "Require MFA for all users".'))
         $rec.Text | Should -Match ([regex]::Escape('CA policy 2 of 2: "Block legacy auth".'))
-        $rec.Text | Should -Match ([regex]::Escape('"Block legacy auth". The policies still apply')) -Because 'the names sit between the scope clause and the remediation sentence, not after it'
+        # SIG-02 rebaseline: the exclusion-lever sentence now sits between the names and
+        # the remediation sentence (this fixture matched a SCOPED policy, so the targeting-
+        # group form renders). The Task-F property under pin is unchanged: names directly
+        # after the scope clause, remediation sentence still last.
+        $rec.Text | Should -Match ([regex]::Escape('"Block legacy auth". At least one of the listed CA policies targets this account through its user or group assignment')) -Because 'the names sit between the scope clause and the lever/remediation sentences, not after them'
+        $rec.Text | Should -Match ([regex]::Escape('depending on how it is targeted. The policies still apply'))
     }
 
     It 'Unlicensed MDO-ONLY rewrite names no CA policy and leaves no double space at the empty splice' {
@@ -52164,7 +52173,9 @@ Describe 'Task S3 -- dormancy-family compaction (010/030/040/050, text-only)' {
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'on admin account \(Global Administrator\)'
             $rec.Text | Should -Not -Match 'The activity pattern is consistent with an automation or service account'
-            $rec.Text | Should -Match 'Conditional Access covers non-interactive flows'
+            # SIG-69 rebaseline: the CA advice is now a determination -- this fixture has no
+            # CA policies and CA data reads loaded, so the clause states the measured zero.
+            $rec.Text | Should -Match 'no Conditional Access policy currently targets this account'
             (& $script:s3Sentences $rec.Text).Count | Should -BeLessOrEqual 7
         }
 
@@ -58345,6 +58356,534 @@ Describe 'Task L -- distribution-shape cards state mail-flow recency' {
     }
 }
 
+# ============================================================
+# Signal sweep batch 1 (BUGS/signal-sweep-2026-08-28.md) -- determinations replace
+# answered asks: SIG-01/02 (110), SIG-05 (271), SIG-09 (165), SIG-59 (105),
+# SIG-66 (025), SIG-69 (040), SIG-74 (085), SIG-75 (090), SIG-76 (095),
+# SIG-85 (210). TEXT-ONLY by contract -- a mutation-verified drift harness proved
+# Savings/Tier/Confidence/ComplianceCost/Tag/Category byte-identical across 46
+# fixtures; the money assertions here are the in-suite echo of that proof.
+# ============================================================
+Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
+    BeforeAll {
+        $script:sw1s110 = $script:allScenarios | Where-Object { $_.Tag -eq 'COMPLIANCE_GAP' }
+        $script:sw1s040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:sw1s271 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' }
+        $script:sw1s165 = $script:allScenarios | Where-Object { $_.Tag -eq 'VIRAL_CLEANUP' }
+        $script:sw1s105 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
+        $script:sw1s025 = $script:allScenarios | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+        $script:sw1s085 = $script:allScenarios | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
+        $script:sw1s090 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
+        $script:sw1s095 = $script:allScenarios | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }
+        $script:sw1s210 = $script:allScenarios | Where-Object { $_.Tag -eq 'ARCHIVE_WASTE' }
+
+        function script:New-Sw1UnlicCtx {
+            param([switch]$Disabled, [string]$Ca = '', [switch]$Mdo, [switch]$Scoped)
+            $ctx = New-BaseUserContext
+            $ctx.IsLicensed = $false; $ctx.SkuList = @(); $ctx.AnnualCost = 0; $ctx.MonthlyCost = 0
+            if ($Disabled) { $ctx.IsAccountEnabled = $false }
+            $ctx.CaPolicies = $Ca
+            $ctx.MatchedScopedCaPolicy = [bool]$Scoped
+            if ($Mdo) { $ctx.MdoPolicyCoverage = 'SafeLinks:Default'; $ctx.MdoCoverageNonBuiltIn = $true; $ctx.MdoSharedDomainOk = $true }
+            return $ctx
+        }
+        function script:Get-Sw1Rec110 {
+            param([switch]$Disabled, [string]$Ca = '', [switch]$Mdo, [switch]$Scoped, [string]$Tag)
+            $ctx = New-Sw1UnlicCtx -Disabled:$Disabled -Ca $Ca -Mdo:$Mdo -Scoped:$Scoped
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s110) -Context $ctx -TenantContext (New-TestTenantContext)
+            return $results | Where-Object { $_.Tag -eq $Tag } | Select-Object -First 1
+        }
+        function script:New-Sw1PstnTenant {
+            param([int]$Dr = 0, [int]$Cp = 0, [switch]$Incomplete)
+            $t = New-TestTenantContext
+            $t.AvailableData = @($t.AvailableData) + 'PstnData'
+            $t.PstnCallProfile = @{ 'testuser@contoso.com' = @{ Domestic = $Cp; International = 0; Unknown = 0; Total = $Cp; Conference = 0; DirectRouting = $Dr } }
+            $t.PstnDataComplete = -not $Incomplete
+            $t.PstnDirectRoutingLoaded = $true
+            $t.PstnDirectRoutingComplete = $true
+            $t.PstnWindowDays = 90
+            return $t
+        }
+        function script:New-Sw1271Ctx {
+            param([string[]]$Skus)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $Skus
+            $ctx.ActivatedPlatforms = ''
+            $ctx.LastLicenseChange = '2026-01-01'
+            $ctx.M365App = $null
+            $ctx.UsesWeb = $false; $ctx.UsesMobile = $false
+            return $ctx
+        }
+        function script:New-Sw1025Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.IsSharedMailbox = $true; $ctx.MailboxType = 'SharedMailbox'
+            $ctx.SkuList = @('SPE_E3'); $ctx.AnnualCost = 400; $ctx.MonthlyCost = 33.33
+            return $ctx
+        }
+        function script:New-Sw1210Ctx {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON')
+            $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            [void]$ctx.EffectiveSkuSet.Add('EXCHANGESTANDARD'); [void]$ctx.EffectiveSkuSet.Add('EXCHANGEARCHIVE_ADDON')
+            $ctx.HasExchangeEntitlement = $true
+            $ctx.MailboxSizeMB = 500
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.HasArchiveMailbox = $false; $ctx.ArchiveStatus = ''
+            return $ctx
+        }
+    }
+
+    Context 'SIG-01 -- 110 unlicensed rewrite is enabled/disabled-aware' {
+        It 'ENABLED control: the pre-fix sentence survives verbatim' {
+            $r = Get-Sw1Rec110 -Ca 'CA-A; CA-B' -Tag 'CA_COMPLIANCE'
+            $r | Should -Not -BeNullOrEmpty
+            $r.Text | Should -Match 'The policies still apply to the account technically'
+            $r.ComplianceCost | Should -Be 0
+        }
+        It 'DISABLED + CA_MDO_COMBINED: CA half follows 010 (not enforced while blocked), MDO half survives' {
+            $r = Get-Sw1Rec110 -Disabled -Ca 'CA-A' -Mdo -Tag 'CA_MDO_COMBINED'
+            $r | Should -Not -BeNullOrEmpty
+            $r.Text | Should -Match 'not enforced while this account stays disabled'
+            $r.Text | Should -Match 'keeps filtering its inbound mail regardless'
+            $r.Text | Should -Not -Match 'The policies still apply to the account technically'
+            $r.ComplianceCost | Should -Be 0
+            $r.Tier | Should -Be 3
+        }
+        It 'DISABLED + MDO-only: states MDO filters regardless of blocked sign-in, keeps both levers' {
+            $r = Get-Sw1Rec110 -Disabled -Mdo -Tag 'MDO_COMPLIANCE'
+            $r | Should -Not -BeNullOrEmpty
+            $r.Text | Should -Match "keeps filtering this mailbox's inbound mail regardless of the blocked sign-in"
+            $r.Text | Should -Match 'excluding it from policy scope or licensing it'
+            $r.Text | Should -Not -Match 'The policies still apply'
+        }
+        It 'DISABLED + CA-only: drops the licensing lever (enforcement is blocked) and reviews CA scope' {
+            $r = Get-Sw1Rec110 -Disabled -Ca 'CA-A' -Tag 'CA_COMPLIANCE'
+            $r | Should -Not -BeNullOrEmpty
+            $r.Text | Should -Match 'review the CA policy scope\.'
+            $r.Text | Should -Not -Match 'or licensing it is the appropriate action'
+        }
+    }
+
+    Context 'SIG-02 -- 110 exclusion lever names the right mechanism per CA policy shape' {
+        It 'All-users policies (MatchedScopedCaPolicy false): names the explicit per-policy exclusion' {
+            $r = Get-Sw1Rec110 -Ca 'CA-A; CA-B' -Tag 'CA_COMPLIANCE'
+            $r.Text | Should -Match 'target all users, so excluding this account requires an explicit per-policy exclusion'
+            # PR #221 finding 4: the negative pins the SCOPED form's actual lead, so this
+            # test fails if the scoped sentence ever renders on the all-users path.
+            $r.Text | Should -Not -Match 'through its user or group assignment'
+        }
+        It 'Scoped policy matched: the lever names both assignment shapes, never only a group (PR #221 finding 2)' {
+            # MatchedScopedCaPolicy is also true for a DIRECT user include (no targeting
+            # group exists), so the sentence must never prescribe group removal alone.
+            $r = Get-Sw1Rec110 -Ca 'CA-S' -Scoped -Tag 'CA_COMPLIANCE'
+            $r.Text | Should -Match 'targets this account through its user or group assignment'
+            $r.Text | Should -Match 'from the assigning group or from the policy''s include list, depending on how it is targeted'
+            $r.Text | Should -Not -Match 'explicit per-policy exclusion'
+        }
+        It 'MDO-only card carries NO CA lever sentence (gated on the CA half firing)' {
+            $r = Get-Sw1Rec110 -Mdo -Tag 'MDO_COMPLIANCE'
+            $r.Text | Should -Not -Match 'per-policy exclusion'
+            $r.Text | Should -Not -Match 'through its user or group assignment'
+        }
+        It 'The lever sentence precedes the closing action sentence (Task-F tail contract)' {
+            $r = Get-Sw1Rec110 -Ca 'CA-A' -Tag 'CA_COMPLIANCE'
+            $sentences = @(& $script:atxSentences $r.Text)
+            # PR #221 finding 5: a tail-only check passes when the lever is omitted
+            # entirely -- assert it EXISTS and sits before the closing sentence.
+            $leverIdx = -1
+            for ($i = 0; $i -lt $sentences.Count; $i++) {
+                if ($sentences[$i] -match '^All of the listed CA policies target all users') { $leverIdx = $i; break }
+            }
+            $leverIdx | Should -BeGreaterThan (-1) -Because 'the lever sentence must actually render for its position to mean anything'
+            $leverIdx | Should -BeLessThan ($sentences.Count - 1)
+            $sentences[-1] | Should -Match '^(Review whether|The policies still apply)'
+        }
+    }
+
+    Context 'SIG-69 -- 040 admin AUTOMATION_ACCOUNT legs state the measured CA scope' {
+        It 'In CA scope: the ask narrows to the named policy count (verdict-admin leg)' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 1924
+            $ctx.EmailSend = 173; $ctx.EmailReceive = 11; $ctx.HasAnyActivity = $true
+            $ctx.NiSignatureVerdict = 'Automation'; $ctx.NiEvidence = ' NI evidence sentence here.'
+            $ctx.IsAdmin = $true; $ctx.AdminRolesDisplay = 'Global Administrator'
+            $ctx.CaPolicies = 'CA-A; CA-B'
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s040) -Context $ctx -TenantContext (New-TestTenantContext)
+            $r = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $r | Should -Not -BeNullOrEmpty
+            $r.Text | Should -Match 'verify that the 2 Conditional Access policies in scope cover non-interactive flows'
+            $r.Text | Should -Not -Match 'verify that Conditional Access covers non-interactive flows'
+            $r.Savings | Should -Be 0
+            $r.Confidence | Should -Be 'Review'
+            $r.Tier | Should -Be 2 -Because 'a Tier-1 card with Savings 0 is re-inflated to full annual cost by the OutputWriter MAX override'
+        }
+        It 'Measured zero: states no CA policy targets the account (NI-recency admin leg)' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 202
+            $ctx.HasAnyActivity = $false
+            $ctx.HasRecentNonInteractive = $true
+            $ctx.DaysSinceNonInteractive = 0; $ctx.LastNonInteractiveSignIn = '2026-08-23'
+            $ctx.IsAdmin = $true; $ctx.AdminRolesDisplay = 'Global Administrator'
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s040) -Context $ctx -TenantContext (New-TestTenantContext)
+            $r = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $r | Should -Not -BeNullOrEmpty
+            $r.Text | Should -Match 'no Conditional Access policy currently targets this account'
+            $r.Savings | Should -Be 0
+            $r.Tier | Should -Be 2 -Because 'a Tier-1 card with Savings 0 is re-inflated to full annual cost by the OutputWriter MAX override'
+        }
+        It 'CA fetch failed: keeps the ask and names the cause' {
+            $ctx = New-BaseUserContext
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 1924
+            $ctx.EmailSend = 173; $ctx.EmailReceive = 11; $ctx.HasAnyActivity = $true
+            $ctx.NiSignatureVerdict = 'Automation'; $ctx.NiEvidence = ' NI evidence sentence here.'
+            $ctx.IsAdmin = $true; $ctx.AdminRolesDisplay = 'Global Administrator'
+            $t = New-TestTenantContext; $t.CaDataLoaded = $false
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s040) -Context $ctx -TenantContext $t
+            $r = $results | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' } | Select-Object -First 1
+            $r.Text | Should -Match 'verify that Conditional Access covers non-interactive flows \(CA policy data was not collected this run\)'
+        }
+    }
+
+    Context 'SIG-05 -- 271 states the Cloud PC picture instead of asking whether one exists' {
+        It 'CPC held, never connected: states it is not a mitigating route' {
+            $ctx = New-Sw1271Ctx @('SPE_E3', 'CPC_E_2C_8GB_128GB')
+            $ctx.HasCpcEnterprise = $true; $ctx.CpcUsageHours = 0; $ctx.CpcNeverSignedIn = $true
+            $t = New-TestTenantContext; $t.CloudPcUsageLoaded = $true
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s271) -Context $ctx -TenantContext $t
+            $r = $results | Select-Object -First 1
+            $r | Should -Not -BeNullOrEmpty
+            $r.Text | Should -Match 'shows no connection in the report''s window, so it is not a mitigating route'
+            $r.Text | Should -Not -Match 'Cloud PC, Citrix'
+        }
+        It 'CPC held and in use: states the connected hours and weighs the route' {
+            $ctx = New-Sw1271Ctx @('SPE_E3', 'CPC_E_2C_8GB_128GB')
+            $ctx.HasCpcEnterprise = $true; $ctx.CpcUsageHours = 41.5
+            $t = New-TestTenantContext; $t.CloudPcUsageLoaded = $true
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s271) -Context $ctx -TenantContext $t
+            $r = $results | Select-Object -First 1
+            $r.Text | Should -Match '41\.5 connected hours'
+            $r.Text | Should -Not -Match 'Cloud PC, Citrix'
+        }
+        It 'CPC held but usage report not loaded: licence fact renders, usage half stays an ask naming the cause' {
+            $ctx = New-Sw1271Ctx @('SPE_E3', 'CPC_E_2C_8GB_128GB')
+            $ctx.HasCpcEnterprise = $true
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s271) -Context $ctx -TenantContext (New-TestTenantContext)
+            $r = $results | Select-Object -First 1
+            $r.Text | Should -Match 'connection data was not collected this run'
+            $r.Text | Should -Not -Match 'Cloud PC, Citrix'
+        }
+        It 'No CPC held: Cloud PC leaves the ask, Citrix and out-of-window use stay' {
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s271) -Context (New-Sw1271Ctx @('SPE_E3')) -TenantContext (New-TestTenantContext)
+            $r = $results | Select-Object -First 1
+            $r.Text | Should -Match '\(Citrix, or any web/mobile usage outside the report window\)'
+            $r.Text | Should -Not -Match 'Cloud PC, Citrix'
+        }
+    }
+
+    Context 'SIG-09 -- 165 quotes an observed assignment error and keys the action on the path' {
+        It 'Error on a held viral SKU: raised from hypothesis to observed failure, code quoted' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'TEAMS_EXPLORATORY')
+            $ctx.LicenseErrors = 'TEAMS_EXPLORATORY: MutuallyExclusiveViolation'
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s165) -Context $ctx -TenantContext (New-TestTenantContext)
+            $r = $results | Select-Object -First 1
+            $r | Should -Not -BeNullOrEmpty
+            $r.Text | Should -Match 'TEAMS_EXPLORATORY: MutuallyExclusiveViolation'
+            $r.Text | Should -Match 'being observed now'
+            $r.Savings | Should -Be 0
+        }
+        It 'Error on a DIFFERENT SKU: hypothesis wording stays, no observed-failure claim' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'POWERAPPS_VIRAL')
+            $ctx.LicenseErrors = 'POWER_BI_PRO: CountViolation'
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s165) -Context $ctx -TenantContext (New-TestTenantContext)
+            $r = $results | Select-Object -First 1
+            $r.Text | Should -Match 'These can cause provisioning conflicts in Entra ID'
+            $r.Text | Should -Not -Match 'being observed now'
+        }
+        It 'No error: keeps the hypothesis and NEVER claims a measured clean read (empty LicenseErrors is ambiguous)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'TEAMS_FREE')
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s165) -Context $ctx -TenantContext (New-TestTenantContext)
+            $r = $results | Select-Object -First 1
+            $r.Text | Should -Match 'These can cause provisioning conflicts in Entra ID'
+            $r.Text | Should -Not -Match 'no assignment error'
+        }
+        It 'Pure group assignment path: the action moves to the assigning group' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'TEAMS_FREE')
+            $ctx.LicenseAssignmentPath = 'Group'; $ctx.LicenseGroups = 'LIC-Grp-1'
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s165) -Context $ctx -TenantContext (New-TestTenantContext)
+            $r = $results | Select-Object -First 1
+            $r.Text | Should -Match 'on the assigning group, not on this user'
+            # PR #221 finding 3: the group arm must lead with the house advisory
+            # predicate, never presuppose the removal.
+            $r.Text | Should -Match 'removing the viral assignment\(s\) is worth considering'
+            $r.Text | Should -Not -Match 'removing the viral license happens'
+            $r.Text | Should -Match 'LIC-Grp-1'
+        }
+        It 'Direct path keeps the pre-fix action verbatim (Direct is also the no-states default -- the SIG-08 trap)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'TEAMS_FREE')
+            $ctx.LicenseAssignmentPath = 'Direct'
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s165) -Context $ctx -TenantContext (New-TestTenantContext)
+            $r = $results | Select-Object -First 1
+            $r.Text | Should -Match 'Removing the viral assignment\(s\) is worth considering\.$'
+        }
+    }
+
+    Context 'SIG-59 -- 105 dormancy note follows the authoritative route determination' {
+        It 'Authoritative usage: the note states the live line instead of re-asking whether a number is assigned' {
+            $ctx = New-BaseUserContext; $ctx.SkuList = @('MCOEV')
+            $stub = New-B2wClaim -Tag 'NEVER_SIGNED_IN' -Sku 'SPE_E3' -Savings 0
+            $results = Invoke-Scenarios -Scenarios (@($stub) + $script:sw1s105) -Context $ctx -TenantContext (New-Sw1PstnTenant -Dr 4 -Cp 2)
+            $r = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+            $r | Should -Not -BeNullOrEmpty
+            $r.Text | Should -Match 'the call log above shows the line in use'
+            $r.Text | Should -Not -Match 'confirm whether a Teams Phone number is assigned'
+            $r.Savings | Should -Be 0
+            $r.Tier | Should -Be 2 -Because 'a Tier-1 card with Savings 0 is re-inflated to full annual cost by the OutputWriter MAX override'
+        }
+        It 'Authoritative both-zero: no-use determination stated, the number-assignment half stays the ask' {
+            $ctx = New-BaseUserContext; $ctx.SkuList = @('MCOEV')
+            $stub = New-B2wClaim -Tag 'NEVER_SIGNED_IN' -Sku 'SPE_E3' -Savings 0
+            $results = Invoke-Scenarios -Scenarios (@($stub) + $script:sw1s105) -Context $ctx -TenantContext (New-Sw1PstnTenant)
+            $r = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+            $r.Text | Should -Match 'recorded no use in its window'
+            $r.Text | Should -Match 'could still be assigned'
+            $r.Text | Should -Not -Match 'shared or resource line'
+        }
+        It 'Authoritative conf-only rows: no line-in-use claim, the number-assignment ask stays (PR #221)' {
+            # Total counts conferencing dial-in/out rows too, and conf rows alone do not
+            # prove a phone route (105:143's own caveat) -- a conf-only profile must not
+            # render "shows the line in use".
+            $ctx = New-BaseUserContext; $ctx.SkuList = @('MCOEV')
+            $stub = New-B2wClaim -Tag 'NEVER_SIGNED_IN' -Sku 'SPE_E3' -Savings 0
+            $t = New-Sw1PstnTenant -Cp 3
+            $t.PstnCallProfile['testuser@contoso.com'].Conference = 3
+            $results = Invoke-Scenarios -Scenarios (@($stub) + $script:sw1s105) -Context $ctx -TenantContext $t
+            $r = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+            $r | Should -Not -BeNullOrEmpty
+            $r.Text | Should -Match 'holds only conferencing dial-in/out rows'
+            $r.Text | Should -Match 'Confirm whether a Teams Phone number is assigned and serves a shared or resource line'
+            $r.Text | Should -Not -Match 'shows the line in use'
+            $r.Savings | Should -Be 0
+            $r.Tier | Should -Be 2 -Because 'a Tier-1 card with Savings 0 is re-inflated to full annual cost by the OutputWriter MAX override'
+        }
+        It 'Not authoritative: the pre-fix ask survives verbatim' {
+            $ctx = New-BaseUserContext; $ctx.SkuList = @('MCOEV')
+            $stub = New-B2wClaim -Tag 'NEVER_SIGNED_IN' -Sku 'SPE_E3' -Savings 0
+            $results = Invoke-Scenarios -Scenarios (@($stub) + $script:sw1s105) -Context $ctx -TenantContext (New-TestTenantContext)
+            $r = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+            $r.Text | Should -Match 'confirm whether a Teams Phone number is assigned and serves a shared or resource line'
+        }
+    }
+
+    Context 'SIG-66 -- 025 states the measured license-needed cause' {
+        It 'Active archive: the conditional becomes the archive determination' {
+            $ctx = New-Sw1025Ctx; $ctx.MailboxSizeMB = 620.6; $ctx.HasArchiveMailbox = $true
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s025) -Context $ctx -TenantContext (New-TestTenantContext)
+            $r = $results | Select-Object -First 1
+            $r | Should -Not -BeNullOrEmpty
+            $r.Text | Should -Match 'This mailbox has an active in-place archive, so a license is needed'
+            $r.Text | Should -Not -Match 'If a license is needed'
+        }
+        It 'Over 50 GB: the conditional becomes the size determination (mirrors 020''s -ge 51200 gate)' {
+            $ctx = New-Sw1025Ctx; $ctx.MailboxSizeMB = 60000
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s025) -Context $ctx -TenantContext (New-TestTenantContext)
+            $r = $results | Select-Object -First 1
+            $r.Text | Should -Match 'This mailbox is over 50 GB, so a license is needed'
+            $r.Text | Should -Not -Match 'If a license is needed'
+        }
+        It 'Neither cause established: the conditional stays verbatim (a genuinely open question)' {
+            $ctx = New-Sw1025Ctx; $ctx.MailboxSizeMB = 620.6
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s025) -Context $ctx -TenantContext (New-TestTenantContext)
+            $r = $results | Select-Object -First 1
+            $r.Text | Should -Match 'If a license is needed \(>50 GB or archive\),'
+        }
+        It 'Retain note names the exact cause, not the or-disjunction (archive shape)' {
+            $ctx = New-Sw1025Ctx; $ctx.MailboxSizeMB = 620.6; $ctx.ArchiveStatus = 'Active'
+            $stub = New-B2wClaim -Tag 'SHARED_MAILBOX_RETAIN' -Sku 'SPE_E3' -Savings 0
+            $results = Invoke-Scenarios -Scenarios (@($stub) + $script:sw1s025) -Context $ctx -TenantContext (New-TestTenantContext)
+            $r = $results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' } | Select-Object -First 1
+            $r | Should -Not -BeNullOrEmpty
+            $r.Text | Should -Match 'cannot be removed \(it has an active in-place archive\)'
+            $r.Text | Should -Not -Match 'mailbox size, or an active in-place archive'
+        }
+        It 'Retain note names the size cause with 020''s precedence when the mailbox is over 50 GB' {
+            $ctx = New-Sw1025Ctx; $ctx.MailboxSizeMB = 60000; $ctx.ArchiveStatus = 'Active'
+            $stub = New-B2wClaim -Tag 'SHARED_MAILBOX_RETAIN' -Sku 'SPE_E3' -Savings 0
+            $results = Invoke-Scenarios -Scenarios (@($stub) + $script:sw1s025) -Context $ctx -TenantContext (New-TestTenantContext)
+            $r = $results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' } | Select-Object -First 1
+            $r.Text | Should -Match 'cannot be removed \(it is over 50 GB\)'
+        }
+    }
+
+    Context 'SIG-74 -- 085 names which side is unpriced' {
+        It 'Both sides unpriced (live HUB M3 shape): names the suite and the target, keeps the pinned phrase' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('O365_w/o Teams Bundle_M3_(500_seats_min)_HUB', 'POWER_BI_PRO')
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s085) -Context $ctx -TenantContext (New-TestTenantContext)
+            $r = $results | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' } | Select-Object -First 1
+            $r | Should -Not -BeNullOrEmpty
+            $r.Text | Should -Match 'is not in the price catalogue and neither is its'
+            $r.Text | Should -Not -Match 'The current suite or its'
+            $r.Savings | Should -Be 0; $r.Confidence | Should -Be 'Review'
+        }
+        It 'Base unpriced only: names the current suite as the unpriced side' {
+            $had = $script:minimalSkuData.MonthlyPrices.ContainsKey('Office_365_E3_(no_Teams)')
+            $orig = if ($had) { $script:minimalSkuData.MonthlyPrices['Office_365_E3_(no_Teams)'] } else { $null }
+            try {
+                [void]$script:minimalSkuData.MonthlyPrices.Remove('Office_365_E3_(no_Teams)')
+                $ctx = New-BaseUserContext
+                $ctx.SkuList = @('Office_365_E3_(no_Teams)', 'POWER_BI_PRO')
+                $results = Invoke-Scenarios -Scenarios @($script:sw1s085) -Context $ctx -TenantContext (New-TestTenantContext)
+            } finally {
+                if ($had) { $script:minimalSkuData.MonthlyPrices['Office_365_E3_(no_Teams)'] = $orig }
+                else      { [void]$script:minimalSkuData.MonthlyPrices.Remove('Office_365_E3_(no_Teams)') }
+            }
+            $r = $results | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' } | Select-Object -First 1
+            $r | Should -Not -BeNullOrEmpty
+            $r.Text | Should -Match 'The current suite \(.+\) is not in the price catalogue, so'
+            $r.Text | Should -Not -Match 'neither is its'
+        }
+        It 'Target unpriced only: names the E5 target as the unpriced side' {
+            $had = $script:minimalSkuData.MonthlyPrices.ContainsKey('Office_365_w/o_Teams_Bundle_E5')
+            $orig = if ($had) { $script:minimalSkuData.MonthlyPrices['Office_365_w/o_Teams_Bundle_E5'] } else { $null }
+            try {
+                [void]$script:minimalSkuData.MonthlyPrices.Remove('Office_365_w/o_Teams_Bundle_E5')
+                $ctx = New-BaseUserContext
+                $ctx.SkuList = @('Office_365_E3_(no_Teams)', 'POWER_BI_PRO')
+                $results = Invoke-Scenarios -Scenarios @($script:sw1s085) -Context $ctx -TenantContext (New-TestTenantContext)
+            } finally {
+                if ($had) { $script:minimalSkuData.MonthlyPrices['Office_365_w/o_Teams_Bundle_E5'] = $orig }
+                else      { [void]$script:minimalSkuData.MonthlyPrices.Remove('Office_365_w/o_Teams_Bundle_E5') }
+            }
+            $r = $results | Where-Object { $_.Tag -eq 'E5_CONSOLIDATION' } | Select-Object -First 1
+            $r | Should -Not -BeNullOrEmpty
+            $r.Text | Should -Match 'target is not in the price catalogue, so'
+            $r.Text | Should -Not -Match 'The current suite \('
+        }
+    }
+
+    Context 'SIG-75 -- 090 fallback states why no swap is booked' {
+        BeforeAll {
+            function script:Get-Sw1Rec090 {
+                param([string[]]$Skus)
+                $ctx = New-BaseUserContext
+                $ctx.SkuList = $Skus
+                $ctx.HasTeamsEntitlement = $true; $ctx.TeamsTotal = 0
+                $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+                $results = Invoke-Scenarios -Scenarios @($script:sw1s090) -Context $ctx -TenantContext (New-TestTenantContext)
+                return $results | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' } | Select-Object -First 1
+            }
+        }
+        It 'No-map CALLINGMINUTES case: states no no-Teams variant keeps the calling plan, proposes nothing' {
+            $r = Get-Sw1Rec090 -Skus @('SPE_E5_CALLINGMINUTES')
+            $r | Should -Not -BeNullOrEmpty
+            $r.Text | Should -Match 'a no-Teams swap would drop the calling plan, so no swap target is proposed'
+            $r.Text | Should -Not -Match 'SKU may be an option'
+            $r.Savings | Should -Be 0
+            $r.Tier | Should -Be 2 -Because 'a Tier-1 card with Savings 0 is re-inflated to full annual cost by the OutputWriter MAX override'
+        }
+        It 'Mapped but target unpriced: names the target and the catalogue gap' {
+            $had = $script:minimalSkuData.MonthlyPrices.ContainsKey('Office_365_E1_(no_Teams)')
+            $orig = if ($had) { $script:minimalSkuData.MonthlyPrices['Office_365_E1_(no_Teams)'] } else { $null }
+            try {
+                [void]$script:minimalSkuData.MonthlyPrices.Remove('Office_365_E1_(no_Teams)')
+                $r = Get-Sw1Rec090 -Skus @('STANDARDPACK')
+            } finally {
+                if ($had) { $script:minimalSkuData.MonthlyPrices['Office_365_E1_(no_Teams)'] = $orig }
+                else      { [void]$script:minimalSkuData.MonthlyPrices.Remove('Office_365_E1_(no_Teams)') }
+            }
+            $r | Should -Not -BeNullOrEmpty
+            $r.Text | Should -Match 'is not in the price catalogue, so the delta could not be quantified'
+            $r.Text | Should -Not -Match 'SKU may be an option'
+            $r.Savings | Should -Be 0
+            $r.Tier | Should -Be 2 -Because 'a Tier-1 card with Savings 0 is re-inflated to full annual cost by the OutputWriter MAX override'
+        }
+        It 'Mapped, priced, delta zero: states the swap is not cheaper' {
+            # PR #221 finding 7: the unguarded read-then-restore could write a $null price
+            # into the SHARED catalogue if the key were ever absent -- same ContainsKey
+            # save/restore idiom as every other price mutation in this Describe.
+            $hadT = $script:minimalSkuData.MonthlyPrices.ContainsKey('Office_365_E1_(no_Teams)')
+            $origT = if ($hadT) { $script:minimalSkuData.MonthlyPrices['Office_365_E1_(no_Teams)'] } else { $null }
+            try {
+                $script:minimalSkuData.MonthlyPrices['Office_365_E1_(no_Teams)'] = $script:minimalSkuData.MonthlyPrices['STANDARDPACK']
+                $r = Get-Sw1Rec090 -Skus @('STANDARDPACK')
+            } finally {
+                if ($hadT) { $script:minimalSkuData.MonthlyPrices['Office_365_E1_(no_Teams)'] = $origT }
+                else       { [void]$script:minimalSkuData.MonthlyPrices.Remove('Office_365_E1_(no_Teams)') }
+            }
+            $r | Should -Not -BeNullOrEmpty
+            $r.Text | Should -Match 'is not priced lower than the current suite, so the swap would not reduce cost'
+            $r.Savings | Should -Be 0
+            $r.Tier | Should -Be 2 -Because 'a Tier-1 card with Savings 0 is re-inflated to full annual cost by the OutputWriter MAX override'
+        }
+        It 'Current suite unpriced: names the current suite as the gap, not the target' {
+            $had = $script:minimalSkuData.MonthlyPrices.ContainsKey('STANDARDPACK')
+            $orig = if ($had) { $script:minimalSkuData.MonthlyPrices['STANDARDPACK'] } else { $null }
+            try {
+                [void]$script:minimalSkuData.MonthlyPrices.Remove('STANDARDPACK')
+                $r = Get-Sw1Rec090 -Skus @('STANDARDPACK')
+            } finally {
+                if ($had) { $script:minimalSkuData.MonthlyPrices['STANDARDPACK'] = $orig }
+                else      { [void]$script:minimalSkuData.MonthlyPrices.Remove('STANDARDPACK') }
+            }
+            $r | Should -Not -BeNullOrEmpty
+            $r.Text | Should -Match 'The current suite is not in the price catalogue'
+            $r.Savings | Should -Be 0
+            $r.Tier | Should -Be 2 -Because 'a Tier-1 card with Savings 0 is re-inflated to full annual cost by the OutputWriter MAX override'
+        }
+    }
+
+    Context 'SIG-76 -- 095 MCOMEETADV hedged arm resolves its unavailability disjunction' {
+        It 'PstnData never collected: names the not-collected cause, never claims truncation' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK', 'MCOMEETADV'); $ctx.TeamsCalls = 0
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s095) -Context $ctx -TenantContext (New-TestTenantContext)
+            $r = $results | Where-Object { $_.Metadata.FlaggedSkus -contains 'MCOMEETADV' } | Select-Object -First 1
+            $r | Should -Not -BeNullOrEmpty
+            $r.Text | Should -Match 'not collected this run \(CallRecords\.Read\.All not granted, or the collection failed\)'
+            $r.Text | Should -Not -Match 'truncated'
+            $r.Savings | Should -Be 0; $r.Confidence | Should -Be 'Review'
+            $r.Tier | Should -Be 2 -Because 'a Tier-1 card with Savings 0 is re-inflated to full annual cost by the OutputWriter MAX override'
+        }
+        It 'PstnData collected but truncated: names the truncation, never the permission disjunction' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('STANDARDPACK', 'MCOMEETADV'); $ctx.TeamsCalls = 0
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s095) -Context $ctx -TenantContext (New-Sw1PstnTenant -Incomplete)
+            $r = $results | Where-Object { $_.Metadata.FlaggedSkus -contains 'MCOMEETADV' } | Select-Object -First 1
+            $r | Should -Not -BeNullOrEmpty
+            $r.Text | Should -Match 'collected but truncated'
+            $r.Text | Should -Not -Match 'CallRecords\.Read\.All'
+            $r.Savings | Should -Be 0; $r.Confidence | Should -Be 'Review'
+            $r.Tier | Should -Be 2 -Because 'a Tier-1 card with Savings 0 is re-inflated to full annual cost by the OutputWriter MAX override'
+        }
+    }
+
+    Context 'SIG-85 -- 210 state 3 states the measured no-hold instead of asking' {
+        It 'Clean state: the determination replaces the ask, money unchanged' {
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s210) -Context (New-Sw1210Ctx) -TenantContext (New-TestTenantContext)
+            $r = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' } | Select-Object -First 1
+            $r | Should -Not -BeNullOrEmpty
+            $r.Text | Should -Match "this run's Exchange Online data shows no litigation or in-place hold on this mailbox"
+            $r.Text | Should -Not -Match 'confirm the mailbox is not on litigation'
+            $r.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON') * 12, 2))
+            $r.Confidence | Should -Be 'High'
+        }
+        It 'State 1 (EXO unverified) still carries its ask -- the one place it belongs' {
+            $t = New-TestTenantContext; $t.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s210) -Context (New-Sw1210Ctx) -TenantContext $t
+            $r = $results | Where-Object { $_.Tag -eq 'OVER_LICENSED_ARCHIVE' } | Select-Object -First 1
+            $r | Should -Not -BeNullOrEmpty
+            $r.Text | Should -Match 'Confirm hold status before treating this as reclaimable'
+            $r.Savings | Should -Be 0
+            $r.Tier | Should -Be 2 -Because 'a Tier-1 card with Savings 0 is re-inflated to full annual cost by the OutputWriter MAX override'
+        }
+    }
+}
+
 Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/11/12/13)' {
     # Owner rule for this batch (2026-08-29): every guard here fires ONLY on inputs that
     # previously produced a WRONG claim, at the SAME booked figure -- Savings equality is
@@ -58543,38 +59082,84 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r[0].Confidence | Should -Be 'High'
             $r[0].Savings | Should -Be $ctx.AnnualCost
         }
+
+        It 'the DEPENDENCY branch names an unmeasured axis too, at the identical figure (PR #222 F1)' {
+            # CodeRabbit finding 1, verified real: the axis flags used to be computed
+            # inside the no-dependency branch only, so a guest whose MEASURED mailbox
+            # selected the dependency branch got a priced Exchange-only replacement stack
+            # with no mention that the CA collection had failed. The flags are hoisted
+            # above the split now; the note is TEXT-ONLY -- both runs below must book the
+            # IDENTICAL figure (owner ruling 1: book at Review).
+            $sb2MkGuest = {
+                $c = New-BaseUserContext
+                $c.IsGuest = $true
+                $c.MailboxType = 'UserMailbox'
+                $c.MailboxSizeMB = 200
+                $c
+            }
+            $rM = @(Invoke-Scenarios -Scenarios @($script:sb2s125) -Context (& $sb2MkGuest) -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+            $tFailed = New-TestTenantContext
+            $tFailed.CaDataLoaded = $false
+            $rF = @(Invoke-Scenarios -Scenarios @($script:sb2s125) -Context (& $sb2MkGuest) -TenantContext $tFailed | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+            $rF.Count | Should -Be 1
+            $rF[0].Text | Should -Match 'Conditional Access coverage was not measured on this run'
+            $rM[0].Text | Should -Not -Match 'coverage was not measured on this run'
+            $rF[0].Savings | Should -Be $rM[0].Savings
+            $rF[0].Savings | Should -BeGreaterThan 0
+            $rF[0].Confidence | Should -Be 'Review'
+        }
     }
 
-    Context 'SIG-10 -- 160-RoomEquipment: hold/auto-expanding archive retention callout' {
-        It 'a held room mailbox gets the CAUTION and Review -- the figure does not move' {
+    Context 'SIG-10 -- 160-RoomEquipment: hold/auto-expanding archive retention exclusion (ruling 2)' {
+        # Escalation ruling 2 (owner, 2026-08-29) superseded Batch 2's same-figure CAUTION
+        # for exactly one SKU class: a hold/archive-justified Plan 2 leaves the sum, the
+        # candidate list and the FlaggedSkus stamp; a Plan-2-only card does not fire at
+        # all. Reference-run shape control: the run this batch measured holds ZERO
+        # hold/archive-bound rooms, so the CONTROL below (the live shape) pins that no
+        # live row moves -- the positive fixtures here are the synthetic blocked shapes.
+        It 'RULING 2: a hold-justified Plan 2 as the only non-room SKU emits no card at all' {
             $ctx = New-BaseUserContext
             $ctx.IsRoomOrEquipment = $true; $ctx.MailboxType = 'RoomMailbox'
             $ctx.SkuList = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGEENTERPRISE')
             $ctx.MailboxSizeMB = 10240
             $ctx.IsLitigationHold = $true
             $r = @(Invoke-Scenarios -Scenarios @($script:sb2s160) -Context $ctx -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })
-            $r.Count | Should -Be 1
-            $r[0].Confidence | Should -Be 'Review'
-            $r[0].Text | Should -Match 'CAUTION: this mailbox is on litigation hold'
-            # Callout precedes the money sentence (money-sentence-LAST) so the euro badge
-            # still chips on the renderers.
-            $r[0].Text | Should -Match 'litigation hold[\s\S]*Potential annual savings:'
-            # SAME FIGURE: excluding the hold-justified Plan 2 from the sum (the 020:63
-            # shape) is the escalated owner question -- the sum is unchanged here.
-            $r[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') * 12, 2))
+            $r.Count | Should -Be 0 -Because 'a held resource mailbox''s Plan 2 is not reclaimable, and it was the only non-room SKU'
         }
 
-        It 'an auto-expanding archive gets its own NOTE and Review at the same figure' {
+        It 'RULING 2: an auto-expanding archive likewise retires the Plan-2-only card' {
             $ctx = New-BaseUserContext
             $ctx.IsRoomOrEquipment = $true; $ctx.MailboxType = 'RoomMailbox'
             $ctx.SkuList = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGEENTERPRISE')
             $ctx.MailboxSizeMB = 10240
             $ctx.AutoExpandingArchive = $true
             $r = @(Invoke-Scenarios -Scenarios @($script:sb2s160) -Context $ctx -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })
+            $r.Count | Should -Be 0
+        }
+
+        It 'RULING 2: with another non-room SKU the card fires at the REDUCED sum, discloses, and keeps the CAUTION' {
+            $ctx = New-BaseUserContext
+            $ctx.IsRoomOrEquipment = $true; $ctx.MailboxType = 'RoomMailbox'
+            $ctx.SkuList = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGEENTERPRISE', 'VISIOCLIENT')
+            $ctx.MailboxSizeMB = 10240
+            $ctx.IsLitigationHold = $true
+            $r = @(Invoke-Scenarios -Scenarios @($script:sb2s160) -Context $ctx -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })
             $r.Count | Should -Be 1
             $r[0].Confidence | Should -Be 'Review'
-            $r[0].Text | Should -Match 'NOTE: an auto-expanding archive is active on this mailbox'
-            $r[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') * 12, 2))
+            # The truthful sum: the Visio only -- the retained Plan 2's euros are gone.
+            # Price-derived both ways, so a mutated filter fails in either direction.
+            $r[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'VISIOCLIENT') * 12, 2))
+            $r[0].Savings | Should -Not -Be ([math]::Round(((Get-SkuMonthlyPrice 'VISIOCLIENT') + (Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE')) * 12, 2))
+            # The candidate list names only the Visio; the Plan 2 appears in the
+            # disclosure sentence instead, and never in the claim stamp.
+            $r[0].Text | Should -Match ([regex]::Escape("also carries $(Resolve-SkuFriendlyName 'VISIOCLIENT')."))
+            $r[0].Text | Should -Match 'is not counted as a removal candidate here -- the litigation hold on this mailbox requires a qualifying Exchange license'
+            $r[0].Text | Should -Match 'CAUTION: this mailbox is on litigation hold'
+            # Disclosure and callout precede the money sentence (money-sentence-LAST) so
+            # the euro badge still chips on the (reduced, truthful) trailing figure.
+            $r[0].Text | Should -Match 'must be retained\.[\s\S]*CAUTION:[\s\S]*Potential annual savings:'
+            [string[]]$r[0].Metadata.FlaggedSkus | Should -Not -Contain 'EXCHANGEENTERPRISE'
+            [string[]]$r[0].Metadata.FlaggedSkus | Should -Contain 'VISIOCLIENT'
         }
 
         It 'the non-room-only fallback branch (Option 1 = outright removal) carries the CAUTION too' {
@@ -58587,10 +59172,30 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r.Count | Should -Be 1
             $r[0].Text | Should -Match 'Option 1: remove the license entirely'
             $r[0].Text | Should -Match 'CAUTION: this mailbox is on litigation hold'
+            # No Plan 2 held -> nothing was excluded, so no disclosure may render.
+            $r[0].Text | Should -Not -Match 'not counted as a removal candidate'
+            $r[0].Savings | Should -Be 0
+            # PR #222 F7: this branch books nothing, so it must never speak in the
+            # booking voice.
+            $r[0].Text | Should -Not -Match 'Potential annual savings:'
+        }
+
+        It 'RULING 2: the fallback branch excludes a held Plan 2 from the held list and discloses' {
+            $ctx = New-BaseUserContext
+            $ctx.IsRoomOrEquipment = $true; $ctx.MailboxType = 'RoomMailbox'
+            $ctx.SkuList = @('SPE_E3', 'EXCHANGEENTERPRISE')
+            $ctx.MailboxSizeMB = 10240
+            $ctx.IsLitigationHold = $true
+            $r = @(Invoke-Scenarios -Scenarios @($script:sb2s160) -Context $ctx -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })
+            $r.Count | Should -Be 1
+            # "holds Microsoft 365 E3." -- the held list ends at the E3; the Plan 2 moved
+            # to the disclosure, where Option 1's outright-removal advice cannot reach it.
+            $r[0].Text | Should -Match ([regex]::Escape("resource account holds $(Resolve-SkuFriendlyName 'SPE_E3')."))
+            $r[0].Text | Should -Match 'is not counted as a removal candidate here'
             $r[0].Savings | Should -Be 0
         }
 
-        It 'CONTROL: no hold and no archive is byte-identical High with no callout' {
+        It 'CONTROL: no hold and no archive is byte-identical High with no callout (the live reference-run shape)' {
             $ctx = New-BaseUserContext
             $ctx.IsRoomOrEquipment = $true; $ctx.MailboxType = 'RoomMailbox'
             $ctx.SkuList = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGEENTERPRISE')
@@ -58600,6 +59205,9 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r[0].Confidence | Should -Be 'High'
             $r[0].Text | Should -Not -Match 'CAUTION:'
             $r[0].Text | Should -Not -Match 'auto-expanding archive'
+            $r[0].Text | Should -Not -Match 'not counted as a removal candidate'
+            # The unblocked twin books its exact prior figure -- the sub-50-GB Plan 2
+            # stays in the sum whenever no hold/archive justifies it.
             $r[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') * 12, 2))
         }
     }
@@ -58611,20 +59219,28 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $script:sb2f3.EmailTotal = 0; $script:sb2f3.EmailRead = 0; $script:sb2f3.ODTotal = 0
         }
 
-        It 'a confirmed litigation hold gets the canonical CAUTION and Review -- savings stay booked' {
+        It 'RULING 3: a confirmed litigation hold zeroes -- CAUTION and corrective stay, the figure moves to the zero-fork voice' {
+            # Escalation ruling 3 (owner, 2026-08-29) settled Batch 2's escalated question
+            # for THIS leg: the hold blocks the swap outright until released, so the
+            # booking voice at the old figure would be the PR #175 defect class. (Merge
+            # note: this REPLACES the interim same-figure pin -- PR #222's F7 no-booking-
+            # voice intent is kept and strengthened by the ruled state below.)
             $script:sb2f3.IsLitigationHold = $true
             $r = @(Invoke-Scenarios -Scenarios @($script:sb2s265) -Context $script:sb2f3 -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'F3_TO_F1' })
             $r.Count | Should -Be 1
             $r[0].Confidence | Should -Be 'Review'
+            $r[0].Tier | Should -Be 2 -Because 'a Savings=0 rec at Tier 1 would book FULL AnnualCost via the OutputWriter override'
             $r[0].Text | Should -Match 'CAUTION: this mailbox is on litigation hold'
             # BF-086 twin (batch-2 review MEDIUM): the shared suffix's removal verbs must be
             # followed by the corrective naming this card's real action -- and the bare
             # "before reclaiming." may no longer be the last word of the hold disclosure.
             $r[0].Text | Should -Match 'before reclaiming\. The action considered here is a plan downgrade rather than a license removal, but Microsoft 365 F1 carries no Exchange mailbox entitlement, so resolve the mailbox and hold question before switching plans\.'
-            $r[0].Text | Should -Not -Match 'before reclaiming\.\s*Potential annual savings:'
-            # SAME FIGURE (275 DR-002 posture: the zero-activity premise is Graph-measured
-            # and independent of EXO). Zeroing on hold is the escalated owner question.
-            $r[0].Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_F1') - (Get-SkuMonthlyPrice 'M365_F1')) * 12, 2))
+            # Zero-fork conditional voice, never the booking voice at 0 -- and the figure
+            # in prose is the exact price-derived delta, not a hand-typed number.
+            $delta = [math]::Round(((Get-SkuMonthlyPrice 'SPE_F1') - (Get-SkuMonthlyPrice 'M365_F1')) * 12, 2)
+            $r[0].Text | Should -Match ([regex]::Escape("The downgrade would otherwise save about $([char]0x20AC)$($delta.ToString('N2'))/yr -- shown for comparison only and not booked here: the litigation hold blocks the swap until it is released."))
+            $r[0].Text | Should -Not -Match 'Potential annual savings:'
+            $r[0].Savings | Should -Be 0
         }
 
         It 'an active archive gets a NOTE naming the F1 target gap, at the same figure' {
@@ -58675,16 +59291,54 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r[0].Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_F1') - (Get-SkuMonthlyPrice 'M365_F1')) * 12, 2))
         }
 
-        It 'PIN: only SharePoint collab evidence zeroes -- the retention legs never do' {
-            # Mutating $bookedSavings to key on the combined demote flag must fail HERE:
-            # hold demotes but keeps the figure; SPTotal>0 zeroes as it always has (RC1
-            # ord 87 -- contradicting evidence about need, a different class).
+        It 'PIN: the hold and SP-collab zeroes are the ONLY two -- archive/content never zero (mutation direction)' {
+            # Mutating $bookedSavings to key on the combined $f1RiskDemote flag must fail
+            # at the archive/content tests above (they pin the booked figure); mutating
+            # $holdBlocks265 away must fail at the RULING 3 test above. This fixture pins
+            # the CO-FIRE: hold + SPTotal>0 keeps the SP evidence sentence (the only place
+            # SPTotal is named) while the hold takes the money clause. PR #222 F7 kept:
+            # a zeroed card never speaks in the booking voice.
             $script:sb2f3.IsLitigationHold = $true
             $script:sb2f3.SPTotal = 25
             $r = @(Invoke-Scenarios -Scenarios @($script:sb2s265) -Context $script:sb2f3 -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'F3_TO_F1' })
             $r.Count | Should -Be 1
             $r[0].Savings | Should -Be 0
             $r[0].Confidence | Should -Be 'Review'
+            $r[0].Text | Should -Not -Match 'Potential annual savings:'
+            $r[0].Text | Should -Match 'SharePoint activity in the period \(25 actions\)'
+            $r[0].Text | Should -Match 'shown for comparison only and not booked here: the litigation hold blocks the swap'
+            $r[0].Text | Should -Not -Match 'A confirmed downgrade would reduce spend by'
+        }
+
+        It 'PIN: SP-collab alone (no hold) keeps its own conditional clause -- the hold wording never leaks' {
+            # PR #222 F7's positive half lives here now: the collab-zeroed card keeps the
+            # conditional "would reduce spend by" form and never the booking voice.
+            $script:sb2f3.SPTotal = 25
+            $r = @(Invoke-Scenarios -Scenarios @($script:sb2s265) -Context $script:sb2f3 -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'F3_TO_F1' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            $r[0].Text | Should -Not -Match 'Potential annual savings:'
+            $r[0].Text | Should -Match 'A confirmed downgrade would reduce spend by'
+            $r[0].Text | Should -Not -Match 'shown for comparison only'
+        }
+
+        It 'an unmeasured mailbox size is NAMED, never silently bypassed (PR #222 F5)' {
+            # RC2 contract, 081:187's exact predicate: null size WITH the MailboxUsage
+            # missing-data token = the report failed for this user -> the content question
+            # is open, named, and demotes (figure kept per owner ruling 1); null WITHOUT
+            # the token = measured-absent -> silent, today's card.
+            $script:sb2f3.MailboxSizeMB = $null
+            $script:sb2f3.MissingDataSources = [string[]]@('MailboxUsage')
+            $r = @(Invoke-Scenarios -Scenarios @($script:sb2s265) -Context $script:sb2f3 -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'F3_TO_F1' })
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -Match 'stored content size was not collected on this run'
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_F1') - (Get-SkuMonthlyPrice 'M365_F1')) * 12, 2))
+            # Control: same null size, token absent -> measured-absent, no note, Medium.
+            $script:sb2f3.MissingDataSources = [string[]]@()
+            $r2 = @(Invoke-Scenarios -Scenarios @($script:sb2s265) -Context $script:sb2f3 -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'F3_TO_F1' })
+            $r2[0].Text | Should -Not -Match 'stored content size was not collected'
+            $r2[0].Confidence | Should -Be 'Medium'
         }
     }
 
@@ -58720,6 +59374,10 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             (& $script:atxAmount $r[0].Text).Chip | Should -Match 'Annual cost:'
             # Class-(b) producer contract: a booked figure on a specific SKU stamps it.
             ([string[]]$r[0].Metadata['FlaggedSkus']) | Should -Contain 'WIN10_PRO_ENT_SUB'
+            # PR #222 F7 carried forward: 215's money tail is 'Annual cost:' on every arm
+            # (the Task S5 shape) -- the 'Potential annual savings:' label never appears
+            # in this scenario, booked arm included (it quotes the figure it books).
+            $r[0].Text | Should -Not -Match 'Potential annual savings:'
         }
 
         It 'E2 BOOKED ARM: the Windows_365_Business_* spelling with NO usage data books identically -- no prerequisite either way' {
@@ -58738,6 +59396,7 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r[0].Text | Should -Not -Match 'usage data was unavailable'
             $r[0].Text | Should -Not -Match 'could not be verified'
             ([string[]]$r[0].Metadata['FlaggedSkus']) | Should -Contain 'WIN10_PRO_ENT_SUB'
+            $r[0].Text | Should -Not -Match 'Potential annual savings:'
         }
 
         It 'E2 BOOKED ARM: a measured-idle Business Cloud PC states the Business fact at the same booked figure' {
@@ -58827,6 +59486,7 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r[0].Savings | Should -Be 0
             $r[0].Confidence | Should -Be 'Review'
             $r[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $r[0].Text | Should -Not -Match 'Potential annual savings:'
         }
 
         It 'CONTROL: a mixed Business + Enterprise stack keeps the conservative hedge' {
@@ -58843,6 +59503,7 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r[0].Savings | Should -Be 0
             $r[0].Confidence | Should -Be 'Review'
             $r[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $r[0].Text | Should -Not -Match 'Potential annual savings:'
         }
 
         It 'DRIFT PIN: the no-CPC confident arm is unchanged -- generic text, same figure, no stamp' {
@@ -58871,24 +59532,94 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $script:sb2lsa.MailboxSizeMB = 2000
         }
 
-        It 'Teams + OneDrive activity demotes to Review and names the counters -- same figure' {
+        It 'RULING 5: Teams + OneDrive activity zeroes the whole-stack figure and names the counters' {
+            # Escalation ruling 5 (owner, 2026-08-29) settled Batch 2's escalated question:
+            # measured non-email activity directly contradicts the Exchange-only premise
+            # (135's RC1 ord-48 shape), so the figure zeroes and the delta stays visible
+            # as conditional prose -- price-derived, never hand-typed.
             $script:sb2lsa.TeamsChatMsg = 50; $script:sb2lsa.TeamsTotal = 50; $script:sb2lsa.ODTotal = 12
             $r = @(Invoke-Scenarios -Scenarios @($script:sb2s130) -Context $script:sb2lsa -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
             $r.Count | Should -Be 1
             $r[0].Confidence | Should -Be 'Review'
+            $r[0].Tier | Should -Be 2 -Because 'a Savings=0 rec at Tier 1 would book FULL AnnualCost via the OutputWriter override'
             $r[0].Text | Should -Match '50 Teams actions, 12 OneDrive actions'
-            $r[0].Text | Should -Match 'review that activity before acting on the figure'
-            # SAME FIGURE: whole-stack minus Exchange Plan 1, unchanged (zeroing on this
-            # evidence -- 135's RC1 ord-48 shape -- is the escalated owner question).
-            $r[0].Savings | Should -Be ([math]::Round(($script:sb2lsa.MonthlyCost - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2))
+            $r[0].Text | Should -Match 'no savings are booked here -- review what the account actually needs'
+            $delta130 = [math]::Round(($script:sb2lsa.MonthlyCost - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2)
+            $r[0].Text | Should -Match ([regex]::Escape("Moving to Exchange Plan 1 would otherwise save about $([char]0x20AC)$($delta130.ToString('N2'))/yr -- shown for comparison only and not booked here"))
+            $r[0].Text | Should -Not -Match 'Potential savings:'
+            $r[0].Savings | Should -Be 0
         }
 
-        It 'TeamsMeetingsOrganized alone fires the demote (not a TeamsTotal summand -- BF-048 class)' {
+        It 'RULING 5: the Plan-2 (blocked) branch takes the same zero-fork, in its own voice' {
+            $script:sb2lsa.IsLitigationHold = $true
+            $script:sb2lsa.TeamsTotal = 30
+            $r = @(Invoke-Scenarios -Scenarios @($script:sb2s130) -Context $script:sb2lsa -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+            $delta130p2 = [math]::Round(($script:sb2lsa.MonthlyCost - (Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE')) * 12, 2)
+            $r[0].Text | Should -Match ([regex]::Escape("Moving to Exchange Plan 2 would otherwise save about $([char]0x20AC)$($delta130p2.ToString('N2'))/yr -- shown for comparison only and not booked here"))
+            $r[0].Text | Should -Not -Match 'Potential savings:'
+        }
+
+        It 'RULING 5 x BF-065: a prior EXO_RIGHTSIZE claim plus contradicting activity -- the deference clause stands down' {
+            # Reviewer repro (E1 round): with ruling 5 zeroing first, BF-065's residual is
+            # trivially Max(0, 0 - claimed) = 0 and its else wording ("the two describe one
+            # change") asserted a FALSE cause beside the workload note's true one -- three
+            # different explanations for EUR 0 on one card, two contradicting. The REAL 120
+            # is chained (not a stub) so the collision is the production shape: a standalone
+            # Plan 2 seat where 120 books the Plan 1 delta and 130's whole-stack figure is
+            # the same move.
+            $s120 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' }
+            $c = New-BaseUserContext
+            $c.SkuList = @('EXCHANGEENTERPRISE')
+            $c.MonthlyCost = 6.90; $c.AnnualCost = 82.80
+            $c.EmailTotal = 50; $c.EmailSend = 20; $c.EmailReceive = 30; $c.EmailIntensity = 'Low'
+            $c.MailboxSizeMB = 500
+            $c.EmailApp = New-Sb2EmailApp
+            $c.Mailbox = [PSCustomObject]@{ x = 1 }; $c.Email = [PSCustomObject]@{ x = 1 }
+            $c.TeamsTotal = 50
+            $results = Invoke-Scenarios -Scenarios @($s120, $script:sb2s130) -Context $c -TenantContext (New-TestTenantContext)
+            $r120 = @($results | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' })
+            $r120.Count | Should -Be 1 -Because 'vacuity guard: the prior claim must exist for the gate to matter'
+            $r120[0].Savings | Should -BeGreaterThan 0
+            $r130 = @($results | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
+            $r130.Count | Should -Be 1
+            $r130[0].Savings | Should -Be 0
+            $r130[0].Confidence | Should -Be 'Review'
+            # The false deference story is gone in BOTH of the block's wordings ...
+            $r130[0].Text | Should -Not -Match 'the two describe one change'
+            $r130[0].Text | Should -Not -Match 'not counted twice'
+            # ... the zero-fork sentence carries the TRUE cause of the zero ...
+            $r130[0].Text | Should -Match 'shown for comparison only and not booked here: the non-email activity named below contradicts the Exchange-only premise'
+            # ... and the prior-claim fact stays visible as the one-clause acknowledgment,
+            # so the comparison figure cannot be mentally ADDED to 120's booked delta.
+            $r130[0].Text | Should -Match "also carries this license's move to Exchange Online Plan 1, so part of the comparison figure above is already claimed there"
+        }
+
+        It 'CONTROL: prior claim + quiet account -- the BF-065 deference still fires, accurately (residual arm)' {
+            # The other mutation direction: the gate must not over-suppress. With no
+            # contradicting activity the block runs exactly as before; on this multi-SKU
+            # base fixture the residual arm books whole-stack minus the prior's claimed
+            # figure -- both sides price-derived, decimal throughout.
+            $claimVal = [decimal]([math]::Round(((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2))
+            $claim = New-B2wClaim -Tag 'EXO_RIGHTSIZE' -Sku 'EXCHANGEENTERPRISE' -Savings $claimVal
+            $r = @(Invoke-Scenarios -Scenarios @($claim, $script:sb2s130) -Context $script:sb2lsa -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
+            $r.Count | Should -Be 1
+            $expected = [decimal]([math]::Round(($script:sb2lsa.MonthlyCost - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2)) - $claimVal
+            $r[0].Savings | Should -Be $expected
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Text | Should -Match 'is not counted twice'
+            $r[0].Text | Should -Not -Match "also carries this license's move"
+        }
+
+        It 'TeamsMeetingsOrganized alone fires the zero-fork (not a TeamsTotal summand -- BF-048 class)' {
             $script:sb2lsa.TeamsMeetingsOrganized = 4
             $r = @(Invoke-Scenarios -Scenarios @($script:sb2s130) -Context $script:sb2lsa -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
             $r.Count | Should -Be 1
             $r[0].Confidence | Should -Be 'Review'
             $r[0].Text | Should -Match '4 Teams meetings organized'
+            $r[0].Savings | Should -Be 0
         }
 
         It 'desktop Office activations are evidence ONLY when the ActivationsData token is present' {
@@ -58898,21 +59629,29 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r = @(Invoke-Scenarios -Scenarios @($script:sb2s130) -Context $script:sb2lsa -TenantContext $t | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
             $r[0].Text | Should -Match '2 desktop Office activations'
             $r[0].Confidence | Should -Be 'Review'
+            $r[0].Savings | Should -Be 0
             # BF-109 negative control: same rows, token withheld -> a failed report is
-            # never read as evidence, and with no other signal the card stays Medium.
+            # never read as evidence, and with no other signal the card stays Medium AT
+            # THE BOOKED FIGURE -- the unblocked twin's exact prior money, price-derived.
             $t2 = New-TestTenantContext
             $t2.AvailableData = @('SignInData', 'ActivityData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
             $t2.Lookups = New-Sb2ActLookups -Windows 2 -Mac 0
             $r2 = @(Invoke-Scenarios -Scenarios @($script:sb2s130) -Context $script:sb2lsa -TenantContext $t2 | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
             $r2[0].Text | Should -Not -Match 'desktop Office activation'
             $r2[0].Confidence | Should -Be 'Medium'
+            $r2[0].Savings | Should -Be ([math]::Round(($script:sb2lsa.MonthlyCost - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2))
         }
 
-        It 'CONTROL: a genuinely quiet legacy-protocol account keeps Medium, no note, same figure' {
+        It 'CONTROL: a genuinely quiet legacy-protocol account keeps Medium, booking voice, same figure (the live reference-run shape)' {
+            # Reference-run shape control: the measured run holds zero contradicted
+            # legacy-protocol rows, so the quiet shape IS the live population -- pinned
+            # byte-stable in figure, voice and confidence.
             $r = @(Invoke-Scenarios -Scenarios @($script:sb2s130) -Context $script:sb2lsa -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' })
             $r.Count | Should -Be 1
             $r[0].Confidence | Should -Be 'Medium'
             $r[0].Text | Should -Not -Match 'non-email workload activity'
+            $r[0].Text | Should -Not -Match 'shown for comparison only'
+            $r[0].Text | Should -Match 'Potential savings:'
             $r[0].Savings | Should -Be ([math]::Round(($script:sb2lsa.MonthlyCost - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2))
         }
     }

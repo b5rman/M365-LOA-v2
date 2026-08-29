@@ -1,11 +1,111 @@
 # Changelog
 
-Current: **v0.9.177**
+Current: **v0.9.181**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### v0.9.181 -- Blocked shapes stop booking savings the customer cannot take
+
+- Three owner-ruled changes close the escalated questions the previous release recorded:
+  where an account's own state blocks the proposed action, the card now books nothing
+  instead of booking money at the same figure with a caution beside it.
+- A room or equipment mailbox whose Exchange Online Plan 2 is justified by a litigation
+  hold or auto-expanding archive no longer counts that plan as reclaimable: it leaves
+  the removal candidates and the savings figure, the card discloses the exclusion beside
+  the retention caution, and when the Plan 2 was the only non-room license the finding
+  stands down entirely.
+- An F3-to-F1 swap blocked by a confirmed litigation hold books nothing until the hold
+  is released -- the hold requires the mailbox entitlement F1 does not carry -- with the
+  would-be saving shown for comparison only. A provisioned archive, stored mailbox
+  content, or an uncollected mailbox size still books at review, unchanged.
+- A legacy-service-account card whose Exchange-only premise is contradicted by measured
+  activity (Teams, OneDrive, SharePoint, organized meetings, or desktop Office
+  activations) books nothing and says why: the delta stays visible for comparison only,
+  and when a separate Exchange right-sizing assessment already carries the same license
+  move, the card acknowledges that claim instead of restating the deference story the
+  contradiction has already replaced.
+- Savings figures move down on these blocked shapes by design -- each previously booked
+  money an account in that state could not actually release. Every other shape,
+  including every review-and-keep-the-figure case from the previous release, is
+  unchanged.
+- **Test coverage**: gated on 5,836 passing Pester tests (6 added: every zeroed arm
+  and every unblocked twin mutation-verified in both directions, the no-trigger controls
+  pinned byte-stable at their booked figures).
+
+### v0.9.180 -- Six money-claim guards follow signals the audit already holds
+
+- A suite's switched-off service plan no longer reads as active coverage: the Defender
+  add-on and Power BI Pro overlap cards now check the account's disabled service plans,
+  and when the matching plan is switched off somewhere on the account the card becomes a
+  review that says plainly that the report cannot attribute which copy -- the suite's or
+  the standalone's -- is the one switched off, and asks which is active to be verified
+  before the standalone is removed.
+- The guest-license card states which dependency sources this run actually measured: a
+  mailbox, Conditional Access or Defender for Office 365 check that could not be
+  collected is named as unmeasured instead of being read as "no dependencies detected".
+- A room or equipment mailbox on litigation hold, or with an auto-expanding archive, now
+  carries that fact as a caution on every branch that suggests removing licenses -- the
+  hold or archive needs a qualifying Exchange license to stay on the account.
+- The F3-to-F1 card resolves the mailbox-and-hold question for what it actually proposes
+  -- a plan swap whose target carries no Exchange mailbox entitlement -- disclosing a
+  litigation hold, a provisioned archive, stored mailbox content, or an unverified
+  Exchange sweep before the switch, and saying explicitly that the action is a plan
+  downgrade rather than a license removal.
+- The Windows-license card's Cloud PC hedge names the real edition facts: a Windows 365
+  Business Cloud PC has no licensing prerequisite, so the card states that instead of
+  calling the license its likely required prerequisite; Enterprise and Frontline
+  editions keep the dependency hedge.
+- The legacy-service-account card states the measured non-email activity (Teams,
+  OneDrive, SharePoint, organized meetings, desktop Office activations) beside its
+  Exchange-only figure, so a working person behind an IMAP client is no longer read as a
+  background service without comment.
+- No savings figure changed anywhere in this release: every guard fires only where the
+  old claim was wrong, at the same booked figure, and demotes the card to a review.
+- **Test coverage**: gated on 5,830 passing Pester tests (31 added: every guard
+  mutation-verified in both directions, Savings equality pinned on every demote, and
+  untouched populations pinned byte-identical).
+
+### v0.9.179 -- Eleven cards state what the run measured instead of asking the reader
+
+- Compliance cards on unlicensed accounts now follow the account's sign-in state: on a
+  disabled account they say that Conditional Access is not enforced while sign-in stays
+  blocked, and that Defender for Office 365 keeps filtering the mailbox's inbound mail
+  regardless. The same cards now name the right exclusion lever for the policies they
+  list -- a tenant-wide "All users" policy needs an explicit per-policy exclusion, while
+  a scoped policy is left by removing the account from its targeting group.
+- Cards that asked the reader to verify a fact this run had already measured now state
+  it instead: whether a Cloud PC is assigned and whether it has ever been connected to;
+  whether a mailbox is on litigation or in-place hold; whether a viral/exploratory
+  license is throwing a live assignment error right now (the error code is quoted, and a
+  group-assigned license points the action at the assigning group); whether a dormant
+  account's Teams Phone line shows real calls in the collected call log; whether an
+  admin account sits in any Conditional Access policy's scope at all; and which side of
+  an unpriced license comparison is the one missing from the price catalogue.
+- Where something genuinely could not be measured, the card now names the exact cause
+  instead of listing possibilities -- "the call log was collected but truncated" is a
+  different instruction to the reader than "the permission was never granted", and the
+  card now says which one happened. No savings figure, tier, or confidence changed
+  anywhere in this release.
+- **Test coverage**: gated on 5,799 passing Pester tests (40 added: every new
+  determination pinned in both directions, each of the ten touched files proven to fail
+  its pins with the fix removed, and a 46-fixture drift harness proving no money moved).
+### v0.9.178 -- The Copilot tab and the Copilot figures agree on who holds Copilot
+
+- The heatmap's Copilot Adoption tab and the figures shown on it now decide "does this
+  tenant hold Copilot" from the same single list of Copilot license spellings. Before,
+  the tab's visibility was derived one way and the investment figure another, so a future
+  Copilot spelling could have shown Copilot spend while the tab stayed hidden -- or the
+  reverse. One deliberate consequence: a tenant whose only Copilot-named licenses are
+  Copilot Studio or Security Copilot no longer gets an adoption tab full of zeros, since
+  those products are not the seat-based productivity Copilot the tab measures; their
+  holders still appear in the report's counts.
+- The Remediation Plan's user-count chip now follows the light theme like its sibling
+  chips instead of keeping its dark colours on a light page.
+- **Test coverage**: gated on 5,759 passing Pester tests (4 added: the tab and the
+  figures reading one spelling list cannot drift apart, a Studio-only tenant keeps its
+  counts while the tab hides, and the chip's colours resolve per theme).
 ### v0.9.177 -- Conversion cards say how recently the mailbox was last worked
 
 - A card reading "Distribution-shape mailbox -- 0 sent / 102 received in 90d, 102 MB
