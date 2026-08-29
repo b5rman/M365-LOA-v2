@@ -6,6 +6,12 @@
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
         if (-not $ctx.IsRoomOrEquipment) { return $null }
+        # Lane D (EX-11): dead for rooms in production -- 025-NonHumanPremium is
+        # shared-mailbox-only now, so it can never fire on this scenario's population.
+        # KEPT as belt-and-braces, the same philosophy 025's own defer block records for
+        # its SHARED_MAILBOX_HOLD / DISABLED_SHARED_MAILBOX terms: the guard is the
+        # readable statement of intent, and 025 is free to change shape without this
+        # file noticing.
         if ($priorResults.ContainsKey('NON_HUMAN_PREMIUM')) { return $null }
 
         # ------------------------------------------------------------------------
@@ -250,6 +256,24 @@
                     -Tags @('NON_HUMAN_ADDON', 'DUPLICATE', 'DUPLICATE_REVIEW') -Sku $_))
         })
 
+        # Lane D (EX-12, BUGS/expert-answers-2026-08-29.md, Learn-cited): when a human USL
+        # -- an enterprise/business per-user suite -- sits among the non-room SKUs, the
+        # finding is a licensing POLICY question, not just over-spend: "Enterprise per user
+        # Microsoft 365 suite licenses aren't authorized for use on shared meeting devices"
+        # (learn.microsoft.com Teams Rooms licensing). The note renders only when a suite
+        # is actually held (naming the suites-prohibition on a card that names no suite
+        # would be a non-sequitur); the ladder sentence carries the certified-hardware
+        # qualifier ONCE (F11: Rooms Basic licenses certified systems only -- never promise
+        # Basic on an uncertified PC), and the existing "Teams Rooms Basic/Pro" offers
+        # elsewhere on the card deliberately do not repeat it.
+        $roomUslPolicyNote = ""
+        if ($tenant -and $tenant.SkuData) {
+            $premiumSet160 = Get-PremiumSuiteSet -SkuData $tenant.SkuData -IncludeBusinessFamily
+            if (@($userNonRoomSkus | Where-Object { Test-IsPremiumSuite -Sku $_ -Set $premiumSet160 -SkuData $tenant.SkuData }).Count -gt 0) {
+                $roomUslPolicyNote = " Microsoft's Teams Rooms licensing terms state that enterprise per-user Microsoft 365 suite licenses are not authorized for use on shared meeting devices. The compliant ladder is Teams Rooms Basic on certified hardware (no cost, limited to 25 per tenant) or Teams Rooms Pro."
+            }
+        }
+
         if ($userNonRoomSkus.Count -gt 0 -and $userRoomSkus.Count -gt 0) {
             $nonRoomFriendly = ($userNonRoomSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
             [decimal]$nonRoomCost = 0; foreach ($nrs in $userNonRoomSkus) { $nonRoomCost += Get-SkuMonthlyPrice $nrs }
@@ -260,8 +284,9 @@
                 # (money-sentence-LAST contract) and demotes to Review; ruling 2's
                 # exclusion disclosure precedes it, so a reduced sum is explained before
                 # the CAUTION asks its retention question and the euro badge still chips
-                # on the (now truthful) trailing figure.
-                $rec.Text = "$($ctx.MailboxType) -- resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal.$roomPlan2ExclusionNote$roomRetentionNote Potential annual savings: $([char]0x20AC)$($nonRoomAnnual.ToString('N2'))"
+                # on the (now truthful) trailing figure. Lane D (EX-12): the USL policy
+                # note goes first among the notes, still before the money sentence.
+                $rec.Text = "$($ctx.MailboxType) -- resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal.$roomUslPolicyNote$roomPlan2ExclusionNote$roomRetentionNote Potential annual savings: $([char]0x20AC)$($nonRoomAnnual.ToString('N2'))"
                 $rec.Savings = $nonRoomAnnual; $rec.Confidence = $(if ($roomRetentionNote) { 'Review' } else { 'High' }); $rec.Tier = 2
                 # BF-098: name every licence whose euros this figure consumes, so a later
                 # scenario proposing its own action on one of them can defer SKU-precisely.
@@ -273,7 +298,7 @@
                 # would read as claimed to a later SKU-precise defer and lose its own review.
                 $rec.Metadata.FlaggedSkus = [string[]]@($userNonRoomSkus | Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 })
             } else {
-                $rec.Text = "$($ctx.MailboxType) -- resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal (no pricing data available for these SKUs -- verify cost before acting).$roomPlan2ExclusionNote$roomRetentionNote"
+                $rec.Text = "$($ctx.MailboxType) -- resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal (no pricing data available for these SKUs -- verify cost before acting).$roomUslPolicyNote$roomPlan2ExclusionNote$roomRetentionNote"
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             }
             return $rec
@@ -287,13 +312,10 @@
             # swap -- steering a customer toward BUYING a Teams Rooms license for a room with
             # no Teams device at all. Mirrors branch 1's wording and presents both
             # removal-without-replacement and the Rooms-swap as options (both-options rule).
-            $heldFriendly = ($userNonRoomSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
-            $rec = [Recommendation]::new()
             # PR S2 (assessment-text plan, Task 2): the both-options clause was one
             # sentence the dashboards' splitter cannot break, so both routes rendered as a
             # single oversized bullet. Each route is now its own sentence (PR C2's 140/095
             # shape); both options stay visible per the both-options rule above.
-            # Text-only -- Savings/Tier/Confidence unchanged.
             # Owner request 2026-08-28: the static Rooms-device ask that used to sit here
             # is replaced by $roomSignInNote (the four-state determination built above).
             # Both Options stay verbatim per the both-options rule -- each is explicitly
@@ -304,11 +326,117 @@
             # licensing-compliance half of a both-options card on the exact population
             # most likely to acquire a Teams Rooms device later, to remove a conditional
             # that is not false -- only answered.
-            # Confidence on this branch is already Review, so it is left untouched.
             # SIG-10: Option 1 proposes outright removal, so the hold/archive retention
-            # callout applies here too (Savings is already 0 -- text-only on this branch).
-            $rec.Text = "$($ctx.MailboxType) -- resource account holds $heldFriendly. Booking-only resource mailboxes require no license at all.$roomSignInNote Option 1: remove the license entirely if this is a booking-only resource with no device. Option 2: replace it with Teams Rooms Basic/Pro if a Teams Rooms device is in use.$roomPlan2ExclusionNote$roomRetentionNote"
-            $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+            # callout applies on every arm below (ruling 2's Plan-2 exclusion disclosure
+            # travels with it).
+            #
+            # Lane D (EX-11/EX-12/EX-13, BUGS/expert-answers-2026-08-29.md): this branch
+            # received the room population 025-NonHumanPremium withdrew from, and it now
+            # BOOKS the reclaim where the four-state determination CLOSES the device
+            # question negatively -- a room mailbox is a free cloud object up to 50 GB, so
+            # with no device able to sign in (state 1) or provably never having signed in
+            # (state 2a) the held non-room license(s) release their full cost. The arms key
+            # off the EXISTING four-state machinery ($roomSignInOpen plus the two record
+            # flags); no new state is invented:
+            #   - litigation hold (the 025 BF-014 obligation, moved here with the room
+            #     population): never book; the Option card stays (SIG-10's ruled shape)
+            #     with the adapted hold sentence and the CAUTION qualifying the removal
+            #     advice. The blocked case STAYS VISIBLE, never a silent $null.
+            #   - closed-negative ($roomSignInOpen false AND no record on either channel):
+            #     book (sum of priced non-room SKUs) x 12 at High, behind the hold/EXO
+            #     gate; an auto-expanding-archive NOTE demotes to Review (the mixed
+            #     branch's SIG-10 rule), with the entitling Plan 2 already excluded from
+            #     the sum by ruling 2's predicate.
+            #   - sign-in-present (state 3): something uses the account -- conditional money
+            #     is never booked (Rooms Basic is free only under the 25-per-tenant cap and
+            #     on certified hardware, tenant state this card cannot see); EX-12/EX-13
+            #     policy wording instead.
+            #   - everything else (states 2b and 4, plus the production-unreachable
+            #     blocked-account-with-an-old-record shape, which is $roomSignInOpen=false
+            #     WITH a record and must not book on stale evidence): Savings=0/Review,
+            #     byte-preserving the pre-Lane-D card plus the EX-13 BYOD sentence.
+            $heldFriendly = ($userNonRoomSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
+            $roomHasAnyRecord   = ($roomHasInteractive -or $roomHasNonInteractive)
+            $roomSignInPresent  = ($ctx.IsAccountEnabled -and $ctx.SignInDataLoaded -and $roomHasAnyRecord)
+            $roomClosedNegative = ((-not $roomSignInOpen) -and (-not $roomHasAnyRecord))
+            $roomFallbackLead = "$($ctx.MailboxType) -- resource account holds $heldFriendly. Booking-only resource mailboxes require no license at all.$roomSignInNote"
+
+            $rec = [Recommendation]::new()
+            $rec.Tier = 2
+
+            # EX-13 (F8): the compliant free pattern for a no-device room, one sentence.
+            $roomByodNote = " A room can also host meetings license-free in bring-your-own-device form -- attendees join from their own laptops with the room's screen and camera as passive peripherals."
+            $roomOptionsText = " Option 1: remove the license entirely if this is a booking-only resource with no device. Option 2: replace it with Teams Rooms Basic/Pro if a Teams Rooms device is in use."
+
+            # Hold gate FIRST -- a room on hold must never book and never get UNQUALIFIED
+            # removal advice: the Options stay (each is conditional, and SIG-10's CAUTION
+            # plus the adapted 025:141 hold sentence qualify them), but no arm below runs.
+            if ($ctx.IsLitigationHold) {
+                $rec.Text = "$roomFallbackLead$roomOptionsText A license removal is not being recommended while the hold is active -- confirm the hold still applies before considering any change.$roomPlan2ExclusionNote$roomRetentionNote"
+                $rec.Savings = 0; $rec.Confidence = 'Review'
+                return $rec
+            }
+
+            if ($roomSignInPresent) {
+                # EX-13 (F11): a communal PC driving room AV is a shared meeting device even
+                # under serial personal sign-ins -- the manual-verify note names the
+                # compliant pair (formalize with Rooms Pro, or go pure BYOD). Renders after
+                # the EX-12 sentences when a suite is held ($roomUslPolicyNote above).
+                $roomDiyPcNote = " If the sign-in comes from a standard PC running the desktop Teams client as a room console, that setup also requires a Teams Rooms Pro license -- or convert the room to bring-your-own-device by removing the stationary PC."
+                $rec.Text = "$roomFallbackLead$roomUslPolicyNote$roomDiyPcNote$roomOptionsText$roomPlan2ExclusionNote$roomRetentionNote"
+                $rec.Savings = 0; $rec.Confidence = 'Review'
+                return $rec
+            }
+
+            if ($roomClosedNegative) {
+                # The 026/070 claim exclusions, the size-justified EXO Plan 2 filter AND
+                # ruling 2's hold/archive-justified Plan 2 exclusion are inherited from
+                # $userNonRoomSkus untouched: a claimed add-on's euros are never re-booked
+                # here, and a Plan 2 that is size- or archive-justified never entered this
+                # list in the first place.
+                [decimal]$roomReclaimMonthly = 0
+                foreach ($nrs in $userNonRoomSkus) { $roomReclaimMonthly += Get-SkuMonthlyPrice $nrs }
+                $roomReclaimAnnual = [math]::Round($roomReclaimMonthly * 12, 2)
+                if ($roomReclaimAnnual -gt 0) {
+                    $rec.Text = "$roomFallbackLead$roomByodNote$roomOptionsText$roomPlan2ExclusionNote$roomRetentionNote"
+                    # SIG-10's mixed-branch rule carried over: an auto-expanding-archive
+                    # NOTE (the only $roomRetentionNote left after the hold gate above)
+                    # demotes the booking to Review.
+                    $rec.Confidence = $(if ($roomRetentionNote) { 'Review' } else { 'High' })
+                    # EXO-unverified: money-PRESERVING demotion, the reasoning copied from
+                    # 025's BF-014 note: unlike 081/255/190's hedge (which ZEROES Savings
+                    # because an F1/F3/E1 target has no hold rights at all), this card's
+                    # premise -- no device uses the account -- is not what a hold threatens,
+                    # and the room population has no upstream SHARED_MAILBOX_HOLD card to
+                    # defer to (020 never evaluates rooms). So the hold question is
+                    # genuinely unknown here: Confidence demotes to Review, Savings stays.
+                    if (-not ((Test-ExoDataVerified -Tenant $tenant -Ctx $ctx) -or (Test-HoldQuestionAnswered -Ctx $ctx))) {
+                        $rec.Text += " Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading."
+                        $rec.Confidence = 'Review'
+                    }
+                    # LAST -- money-sentence-last so pattern 6 chips it (the :207 label form).
+                    $rec.Text += " Potential annual savings: $([char]0x20AC)$($roomReclaimAnnual.ToString('N2'))"
+                    $rec.Savings = $roomReclaimAnnual
+                    # 160's own convention, verbatim reasoning: stamp INSIDE the
+                    # savings-bearing arm only, and only the priced members the figure
+                    # actually carries -- an unpriced SKU stamped here would read as claimed
+                    # to a later SKU-precise defer and lose its own review.
+                    $rec.Metadata.FlaggedSkus = [string[]]@($userNonRoomSkus | Where-Object { (Get-SkuMonthlyPrice $_) -gt 0 })
+                    return $rec
+                }
+                # Every non-room SKU unpriced: nothing to book -- keep the pre-Lane-D
+                # Savings=0/Review shape (no stamp; a claim with no money behind it would
+                # delete another scenario's real finding).
+                $rec.Text = "$roomFallbackLead$roomByodNote$roomOptionsText$roomPlan2ExclusionNote$roomRetentionNote"
+                $rec.Savings = 0; $rec.Confidence = 'Review'
+                return $rec
+            }
+
+            # Open states (2b / 4) and the blocked-with-record shape: byte-preserve the
+            # pre-Lane-D card, plus the EX-13 BYOD sentence. Confidence on this branch was
+            # already Review and is left untouched.
+            $rec.Text = "$roomFallbackLead$roomByodNote$roomOptionsText$roomPlan2ExclusionNote$roomRetentionNote"
+            $rec.Savings = 0; $rec.Confidence = 'Review'
             return $rec
         }
 
