@@ -468,9 +468,10 @@ Current: **v0.9.183** -- latest change below; the full history (188 entries) is 
 - Cards for accounts that need a license change first now explain the licence-
   reassignment position for a backlog of departures, and say to confirm the terms with
   the licensing reseller rather than presenting them as measured fact.
-- **Test coverage**: gated on 5,841 passing Pester tests (5 added: the booked arm at
-  the catalogue figure, both wrong-direction discriminator mutants killed, the
-  review-ladder ordering pinned, the price guard proven non-vacuous, and every
-  non-Business population held byte-stable against the previous release).
+- **Test coverage**: gated on 5,853 passing Pester tests (12 added: Business Premium
+  qualifying through its bundled archiving, the disabled-archive control that proves
+  the check fails closed, the Business Standard and Office 365 E1 review demotions,
+  the suite-plus-add-on shape, the F-series-with-Plan-2 case that previously read the
+  wrong card, and a control proving Exchange Server archiving never qualifies).
 
 See [LICENSE](LICENSE) for details.
