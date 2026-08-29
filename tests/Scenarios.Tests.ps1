@@ -59367,7 +59367,10 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'WIN10_PRO_ENT_SUB') * 12, 2))
             $r[0].Confidence | Should -Be 'Medium'
             $r[0].Tier | Should -Be 2
-            $r[0].Text | Should -Match 'Windows 365 Business, which has no licensing prerequisite -- the Cloud PC does not depend on this license'
+            $r[0].Text | Should -Match 'Windows 365 Business, which has no licensing prerequisite -- none of them depends on this license'
+            # CodeRabbit #224: advisory closing, never "before removing it" on this arm.
+            $r[0].Text | Should -Match 'before treating this license as removable'
+            $r[0].Text | Should -Not -Match 'before removing it'
             $r[0].Text | Should -Not -Match 'likely the required VDA/Windows 365 Enterprise prerequisite'
             # Money sentence LAST: the trailing "Annual cost:" sentence must chip into the
             # euro badge through the canonical renderer mirror.

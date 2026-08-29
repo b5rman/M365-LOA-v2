@@ -9,7 +9,7 @@ Pester test count the change was gated on. The current release is summarised in
 ### v0.9.182 -- A Business-only Cloud PC releases the standalone Windows reclaim
 
 - One owner-ruled change closes the question v0.9.180 recorded as escalated: a
-  standalone Windows E3/E5 holder whose only Cloud PC is Windows 365 Business is now
+  standalone Windows E3/E5 holder whose Cloud PCs are all Windows 365 Business is now
   assessed as a reclaim candidate at the license's catalogue price. Windows 365
   Business needs no Windows-license prerequisite, so a Business-only Cloud PC cannot
   be the reason to keep the license -- the card states that catalogue fact, asks only

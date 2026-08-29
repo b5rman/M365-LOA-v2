@@ -197,7 +197,7 @@
             # stays as a verify ask in prose. Money sentence LAST so the euro badge chips;
             # FlaggedSkus stamped per the class-(b) producer contract (booked figure on a
             # specific SKU).
-            $rec.Text = $baseText + " This user's Cloud PC is Windows 365 Business, which has no licensing prerequisite -- the Cloud PC does not depend on this license. Verify no other virtual desktop dependency (Azure Virtual Desktop or on-premises VDI) exists before removing it." + $costTail215
+            $rec.Text = $baseText + " Every Cloud PC on this account is Windows 365 Business, which has no licensing prerequisite -- none of them depends on this license. Verify no other virtual desktop dependency (Azure Virtual Desktop or on-premises VDI) exists before treating this license as removable." + $costTail215
             $rec.Savings = $winCost; $rec.Confidence = 'Medium'; $rec.Tier = 2
             $rec.Metadata.FlaggedSkus = [string[]]@($winSku)
         } else {
