@@ -3408,11 +3408,19 @@ Describe 'M365-RemediationPlan.ps1 -- .chip-users follows the theme (task K revi
         # PR #216 precedent: dark is pinned to the values this chip has always painted, so the
         # fix provably changed nothing for dark-theme viewers.
         $dark = [regex]::Match($script:cuSrc, '(?s):root\{(.*?)\}').Groups[1].Value
+        # CodeRabbit PR #220: a LATER duplicate declaration wins in CSS while Should -Match
+        # still finds the pinned one -- so pin exactly ONE declaration per token per block.
+        foreach ($cuTok in @('--chip-users-bg', '--chip-users-fg')) {
+            ([regex]::Matches($dark, [regex]::Escape($cuTok) + '\s*:')).Count | Should -Be 1 -Because "a second $cuTok declaration in the dark block would silently override the pinned value"
+        }
         $dark | Should -Match '--chip-users-bg:#362878' -Because 'the dark background is --purple-dim''s dark value, unchanged'
         $dark | Should -Match '--chip-users-fg:#d0d0e8' -Because 'the dark text is the previously hardcoded lavender, unchanged'
         # Light: translucent purple dim (the light --purple-glow value) + the report purple as
         # text -- the same translucent-dim + saturated-tone idiom as chip-risk-* / chip-deadline.
         $light = [regex]::Match($script:cuSrc, '(?s):root\[data-theme="light"\]\{(.*?)\}').Groups[1].Value
+        foreach ($cuTok in @('--chip-users-bg', '--chip-users-fg')) {
+            ([regex]::Matches($light, [regex]::Escape($cuTok) + '\s*:')).Count | Should -Be 1 -Because "a second $cuTok declaration in the light block would silently override the pinned value"
+        }
         $light | Should -Match '--chip-users-bg:rgba\(72,52,154,\.12\)' -Because 'light background follows the sibling chips'' translucent-dim idiom'
         $light | Should -Match '--chip-users-fg:#48349a' -Because 'light text is the report purple (--p-purple''s value): 7.7:1 on the dimmed card fill, vs the lavender''s unreadable pale-on-pale'
     }
