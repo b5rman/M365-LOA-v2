@@ -45,10 +45,13 @@
         # read as measured -- UserContext defaults the path to 'Direct' when no assignment
         # states came back (the SIG-08 trap), so 'Direct' keeps today's wording and claims
         # nothing about how the assignment was made.
+        # PR #221 (CodeRabbit): both measured-path arms lead with the house advisory
+        # predicate ("is worth considering") -- the group fact is a MECHANICAL note about
+        # where a change is made, never a presupposition that the removal happens.
         $vcActionSentence = if ($ctx.LicenseAssignmentPath -eq 'Group') {
-            "This account's licenses are assigned through group-based licensing ($($ctx.LicenseGroups)) -- removing the viral license happens on the assigning group, not on this user."
+            "This account's licenses are assigned through group-based licensing ($($ctx.LicenseGroups)) -- removing the viral assignment(s) is worth considering, and that change is made on the assigning group, not on this user."
         } elseif ($ctx.LicenseAssignmentPath -eq 'Both') {
-            "Removing the viral assignment(s) is worth considering -- note that some of this account's licenses are group-assigned ($($ctx.LicenseGroups)), and a group-assigned license is removed on the group, not on the user."
+            "Removing the viral assignment(s) is worth considering -- note that some of this account's licenses are group-assigned ($($ctx.LicenseGroups)), and a group-assigned license change is made on the group, not on the user."
         } else {
             "Removing the viral assignment(s) is worth considering."
         }

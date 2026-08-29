@@ -267,7 +267,11 @@
                 }
                 # SIG-02 (signal sweep 2026-08-28): "excluding it from policy scope" is a
                 # different lever for a tenant-wide All-users policy (an explicit per-policy
-                # exclusion) than for a scoped one (removal from the targeting group).
+                # exclusion) than for a scoped one (that policy's own assignment). PR #221
+                # (CodeRabbit): MatchedScopedCaPolicy is ALSO true for a DIRECT user include
+                # (EntraCollection feeds includeUsers into IncludedUpns), where no targeting
+                # group exists -- so the scoped arm names both assignment shapes and never
+                # prescribes a group removal that may not be available.
                 # ctx.MatchedScopedCaPolicy is a measured determination whenever CaPolicies
                 # is non-empty: the orchestrator's batch sets it on every scoped-policy match
                 # (guest-include pass included, M365-LOA-v08.ps1:510/520), so false + a
@@ -278,7 +282,7 @@
                 # rec's closing action sentence stays last (the Task-F tail pin).
                 $caLeverSentence = if ($caSentencesForRec) {
                     if ($ctx.MatchedScopedCaPolicy) {
-                        "At least one of the listed CA policies targets this account through an assigned user or group, so removing it from that targeting group is one available lever. "
+                        "At least one of the listed CA policies targets this account through its user or group assignment -- the lever is removing the account from the assigning group or from the policy's include list, depending on how it is targeted. "
                     } else {
                         "All of the listed CA policies target all users, so excluding this account requires an explicit per-policy exclusion rather than a group change. "
                     }

@@ -25148,8 +25148,8 @@ Describe 'Batch 3 -- 110-ComplianceGaps policy/role names (Item 1)' {
         # the remediation sentence (this fixture matched a SCOPED policy, so the targeting-
         # group form renders). The Task-F property under pin is unchanged: names directly
         # after the scope clause, remediation sentence still last.
-        $rec.Text | Should -Match ([regex]::Escape('"Block legacy auth". At least one of the listed CA policies targets this account through an assigned user or group')) -Because 'the names sit between the scope clause and the lever/remediation sentences, not after them'
-        $rec.Text | Should -Match ([regex]::Escape('one available lever. The policies still apply'))
+        $rec.Text | Should -Match ([regex]::Escape('"Block legacy auth". At least one of the listed CA policies targets this account through its user or group assignment')) -Because 'the names sit between the scope clause and the lever/remediation sentences, not after them'
+        $rec.Text | Should -Match ([regex]::Escape('depending on how it is targeted. The policies still apply'))
     }
 
     It 'Unlicensed MDO-ONLY rewrite names no CA policy and leaves no double space at the empty splice' {
@@ -58468,21 +58468,34 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
         It 'All-users policies (MatchedScopedCaPolicy false): names the explicit per-policy exclusion' {
             $r = Get-Sw1Rec110 -Ca 'CA-A; CA-B' -Tag 'CA_COMPLIANCE'
             $r.Text | Should -Match 'target all users, so excluding this account requires an explicit per-policy exclusion'
-            $r.Text | Should -Not -Match 'targeting group'
+            # PR #221 finding 4: the negative pins the SCOPED form's actual lead, so this
+            # test fails if the scoped sentence ever renders on the all-users path.
+            $r.Text | Should -Not -Match 'through its user or group assignment'
         }
-        It 'Scoped policy matched: names removal from the targeting group as the lever' {
+        It 'Scoped policy matched: the lever names both assignment shapes, never only a group (PR #221 finding 2)' {
+            # MatchedScopedCaPolicy is also true for a DIRECT user include (no targeting
+            # group exists), so the sentence must never prescribe group removal alone.
             $r = Get-Sw1Rec110 -Ca 'CA-S' -Scoped -Tag 'CA_COMPLIANCE'
-            $r.Text | Should -Match 'targets this account through an assigned user or group'
+            $r.Text | Should -Match 'targets this account through its user or group assignment'
+            $r.Text | Should -Match 'from the assigning group or from the policy''s include list, depending on how it is targeted'
             $r.Text | Should -Not -Match 'explicit per-policy exclusion'
         }
         It 'MDO-only card carries NO CA lever sentence (gated on the CA half firing)' {
             $r = Get-Sw1Rec110 -Mdo -Tag 'MDO_COMPLIANCE'
             $r.Text | Should -Not -Match 'per-policy exclusion'
-            $r.Text | Should -Not -Match 'targeting group'
+            $r.Text | Should -Not -Match 'through its user or group assignment'
         }
         It 'The lever sentence precedes the closing action sentence (Task-F tail contract)' {
             $r = Get-Sw1Rec110 -Ca 'CA-A' -Tag 'CA_COMPLIANCE'
             $sentences = @(& $script:atxSentences $r.Text)
+            # PR #221 finding 5: a tail-only check passes when the lever is omitted
+            # entirely -- assert it EXISTS and sits before the closing sentence.
+            $leverIdx = -1
+            for ($i = 0; $i -lt $sentences.Count; $i++) {
+                if ($sentences[$i] -match '^All of the listed CA policies target all users') { $leverIdx = $i; break }
+            }
+            $leverIdx | Should -BeGreaterThan (-1) -Because 'the lever sentence must actually render for its position to mean anything'
+            $leverIdx | Should -BeLessThan ($sentences.Count - 1)
             $sentences[-1] | Should -Match '^(Review whether|The policies still apply)'
         }
     }
@@ -58502,6 +58515,7 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
             $r.Text | Should -Not -Match 'verify that Conditional Access covers non-interactive flows'
             $r.Savings | Should -Be 0
             $r.Confidence | Should -Be 'Review'
+            $r.Tier | Should -Be 2 -Because 'a Tier-1 card with Savings 0 is re-inflated to full annual cost by the OutputWriter MAX override'
         }
         It 'Measured zero: states no CA policy targets the account (NI-recency admin leg)' {
             $ctx = New-BaseUserContext
@@ -58515,6 +58529,7 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
             $r | Should -Not -BeNullOrEmpty
             $r.Text | Should -Match 'no Conditional Access policy currently targets this account'
             $r.Savings | Should -Be 0
+            $r.Tier | Should -Be 2 -Because 'a Tier-1 card with Savings 0 is re-inflated to full annual cost by the OutputWriter MAX override'
         }
         It 'CA fetch failed: keeps the ask and names the cause' {
             $ctx = New-BaseUserContext
@@ -58601,6 +58616,10 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
             $results = Invoke-Scenarios -Scenarios @($script:sw1s165) -Context $ctx -TenantContext (New-TestTenantContext)
             $r = $results | Select-Object -First 1
             $r.Text | Should -Match 'on the assigning group, not on this user'
+            # PR #221 finding 3: the group arm must lead with the house advisory
+            # predicate, never presuppose the removal.
+            $r.Text | Should -Match 'removing the viral assignment\(s\) is worth considering'
+            $r.Text | Should -Not -Match 'removing the viral license happens'
             $r.Text | Should -Match 'LIC-Grp-1'
         }
         It 'Direct path keeps the pre-fix action verbatim (Direct is also the no-states default -- the SIG-08 trap)' {
@@ -58623,6 +58642,7 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
             $r.Text | Should -Match 'the call log above shows the line in use'
             $r.Text | Should -Not -Match 'confirm whether a Teams Phone number is assigned'
             $r.Savings | Should -Be 0
+            $r.Tier | Should -Be 2 -Because 'a Tier-1 card with Savings 0 is re-inflated to full annual cost by the OutputWriter MAX override'
         }
         It 'Authoritative both-zero: no-use determination stated, the number-assignment half stays the ask' {
             $ctx = New-BaseUserContext; $ctx.SkuList = @('MCOEV')
@@ -58632,6 +58652,23 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
             $r.Text | Should -Match 'recorded no use in its window'
             $r.Text | Should -Match 'could still be assigned'
             $r.Text | Should -Not -Match 'shared or resource line'
+        }
+        It 'Authoritative conf-only rows: no line-in-use claim, the number-assignment ask stays (PR #221)' {
+            # Total counts conferencing dial-in/out rows too, and conf rows alone do not
+            # prove a phone route (105:143's own caveat) -- a conf-only profile must not
+            # render "shows the line in use".
+            $ctx = New-BaseUserContext; $ctx.SkuList = @('MCOEV')
+            $stub = New-B2wClaim -Tag 'NEVER_SIGNED_IN' -Sku 'SPE_E3' -Savings 0
+            $t = New-Sw1PstnTenant -Cp 3
+            $t.PstnCallProfile['testuser@contoso.com'].Conference = 3
+            $results = Invoke-Scenarios -Scenarios (@($stub) + $script:sw1s105) -Context $ctx -TenantContext $t
+            $r = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+            $r | Should -Not -BeNullOrEmpty
+            $r.Text | Should -Match 'holds only conferencing dial-in/out rows'
+            $r.Text | Should -Match 'Confirm whether a Teams Phone number is assigned and serves a shared or resource line'
+            $r.Text | Should -Not -Match 'shows the line in use'
+            $r.Savings | Should -Be 0
+            $r.Tier | Should -Be 2 -Because 'a Tier-1 card with Savings 0 is re-inflated to full annual cost by the OutputWriter MAX override'
         }
         It 'Not authoritative: the pre-fix ask survives verbatim' {
             $ctx = New-BaseUserContext; $ctx.SkuList = @('MCOEV')
@@ -58747,6 +58784,7 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
             $r.Text | Should -Match 'a no-Teams swap would drop the calling plan, so no swap target is proposed'
             $r.Text | Should -Not -Match 'SKU may be an option'
             $r.Savings | Should -Be 0
+            $r.Tier | Should -Be 2 -Because 'a Tier-1 card with Savings 0 is re-inflated to full annual cost by the OutputWriter MAX override'
         }
         It 'Mapped but target unpriced: names the target and the catalogue gap' {
             $had = $script:minimalSkuData.MonthlyPrices.ContainsKey('Office_365_E1_(no_Teams)')
@@ -58762,16 +58800,25 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
             $r.Text | Should -Match 'is not in the price catalogue, so the delta could not be quantified'
             $r.Text | Should -Not -Match 'SKU may be an option'
             $r.Savings | Should -Be 0
+            $r.Tier | Should -Be 2 -Because 'a Tier-1 card with Savings 0 is re-inflated to full annual cost by the OutputWriter MAX override'
         }
         It 'Mapped, priced, delta zero: states the swap is not cheaper' {
-            $origT = $script:minimalSkuData.MonthlyPrices['Office_365_E1_(no_Teams)']
+            # PR #221 finding 7: the unguarded read-then-restore could write a $null price
+            # into the SHARED catalogue if the key were ever absent -- same ContainsKey
+            # save/restore idiom as every other price mutation in this Describe.
+            $hadT = $script:minimalSkuData.MonthlyPrices.ContainsKey('Office_365_E1_(no_Teams)')
+            $origT = if ($hadT) { $script:minimalSkuData.MonthlyPrices['Office_365_E1_(no_Teams)'] } else { $null }
             try {
                 $script:minimalSkuData.MonthlyPrices['Office_365_E1_(no_Teams)'] = $script:minimalSkuData.MonthlyPrices['STANDARDPACK']
                 $r = Get-Sw1Rec090 -Skus @('STANDARDPACK')
-            } finally { $script:minimalSkuData.MonthlyPrices['Office_365_E1_(no_Teams)'] = $origT }
+            } finally {
+                if ($hadT) { $script:minimalSkuData.MonthlyPrices['Office_365_E1_(no_Teams)'] = $origT }
+                else       { [void]$script:minimalSkuData.MonthlyPrices.Remove('Office_365_E1_(no_Teams)') }
+            }
             $r | Should -Not -BeNullOrEmpty
             $r.Text | Should -Match 'is not priced lower than the current suite, so the swap would not reduce cost'
             $r.Savings | Should -Be 0
+            $r.Tier | Should -Be 2 -Because 'a Tier-1 card with Savings 0 is re-inflated to full annual cost by the OutputWriter MAX override'
         }
         It 'Current suite unpriced: names the current suite as the gap, not the target' {
             $had = $script:minimalSkuData.MonthlyPrices.ContainsKey('STANDARDPACK')
@@ -58786,6 +58833,7 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
             $r | Should -Not -BeNullOrEmpty
             $r.Text | Should -Match 'The current suite is not in the price catalogue'
             $r.Savings | Should -Be 0
+            $r.Tier | Should -Be 2 -Because 'a Tier-1 card with Savings 0 is re-inflated to full annual cost by the OutputWriter MAX override'
         }
     }
 
@@ -58799,6 +58847,7 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
             $r.Text | Should -Match 'not collected this run \(CallRecords\.Read\.All not granted, or the collection failed\)'
             $r.Text | Should -Not -Match 'truncated'
             $r.Savings | Should -Be 0; $r.Confidence | Should -Be 'Review'
+            $r.Tier | Should -Be 2 -Because 'a Tier-1 card with Savings 0 is re-inflated to full annual cost by the OutputWriter MAX override'
         }
         It 'PstnData collected but truncated: names the truncation, never the permission disjunction' {
             $ctx = New-BaseUserContext
@@ -58809,6 +58858,7 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
             $r.Text | Should -Match 'collected but truncated'
             $r.Text | Should -Not -Match 'CallRecords\.Read\.All'
             $r.Savings | Should -Be 0; $r.Confidence | Should -Be 'Review'
+            $r.Tier | Should -Be 2 -Because 'a Tier-1 card with Savings 0 is re-inflated to full annual cost by the OutputWriter MAX override'
         }
     }
 
@@ -58829,6 +58879,7 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
             $r | Should -Not -BeNullOrEmpty
             $r.Text | Should -Match 'Confirm hold status before treating this as reclaimable'
             $r.Savings | Should -Be 0
+            $r.Tier | Should -Be 2 -Because 'a Tier-1 card with Savings 0 is re-inflated to full annual cost by the OutputWriter MAX override'
         }
     }
 }

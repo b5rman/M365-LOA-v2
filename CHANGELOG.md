@@ -27,7 +27,7 @@ Pester test count the change was gated on. The current release is summarised in
   different instruction to the reader than "the permission was never granted", and the
   card now says which one happened. No savings figure, tier, or confidence changed
   anywhere in this release.
-- **Test coverage**: gated on 5,798 passing Pester tests (39 added: every new
+- **Test coverage**: gated on 5,799 passing Pester tests (40 added: every new
   determination pinned in both directions, each of the ten touched files proven to fail
   its pins with the fix removed, and a 46-fixture drift harness proving no money moved).
 ### v0.9.178 -- The Copilot tab and the Copilot figures agree on who holds Copilot

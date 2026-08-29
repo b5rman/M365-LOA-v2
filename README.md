@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,798 tests
+tests/                                   # 29 Pester test files, 5,799 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -467,7 +467,7 @@ Current: **v0.9.179** -- latest change below; the full history (184 entries) is 
   different instruction to the reader than "the permission was never granted", and the
   card now says which one happened. No savings figure, tier, or confidence changed
   anywhere in this release.
-- **Test coverage**: gated on 5,798 passing Pester tests (39 added: every new
+- **Test coverage**: gated on 5,799 passing Pester tests (40 added: every new
   determination pinned in both directions, each of the ten touched files proven to fail
   its pins with the fix removed, and a 46-fixture drift harness proving no money moved).
 
