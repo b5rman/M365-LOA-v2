@@ -58349,7 +58349,9 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
     # Owner rule for this batch (2026-08-29): every guard here fires ONLY on inputs that
     # previously produced a WRONG claim, at the SAME booked figure -- Savings equality is
     # asserted alongside every demote, so a future zeroing of any of these arms is a
-    # deliberate test change (an owner decision), never a silent drift.
+    # deliberate test change (an owner decision), never a silent drift. ONE owner-ruled
+    # exception: SIG-12/E2's Business-only Cloud PC route now BOOKS (see that context's
+    # own note) -- every other SIG here still holds the same-figure rule.
     BeforeAll {
         $script:sb2s230 = $script:allScenarios | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }
         $script:sb2s240 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' }
@@ -58686,8 +58688,18 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
         }
     }
 
-    Context 'SIG-12 -- 215-WindowsLicenseWaste: Windows 365 Business has no prerequisite' {
-        It 'a Business-only Cloud PC in recent use states the catalogue fact, never the prerequisite claim' {
+    Context 'SIG-12/E2 -- 215-WindowsLicenseWaste: a Business-only Cloud PC books the reclaim' {
+        # E2 (owner-ruled 2026-08-29, completing SIG-12's escalation): Windows 365 Business
+        # has no licensing prerequisite, so a holder whose ONLY Cloud PC SKUs are Business
+        # is epistemically a no-CPC holder for the standalone Windows license -- the seat
+        # routes PAST the two Cloud PC hedge arms and BOOKS the reclaim at the held
+        # license's catalogue price (WIN10_PRO_ENT_SUB, 6.93/mo -> 83.16/yr today) at
+        # Medium. This is the batch's ONE deliberate exception to the same-figure rule in
+        # the Describe header: the owner explicitly authorized the released booking.
+        # Every non-Business population is pinned unchanged by the CONTROL/ORDER/DRIFT
+        # tests below (stuck-true discriminator mutants fail there; a dead-false
+        # discriminator fails the three booked-arm tests).
+        It 'E2 BOOKED ARM: a Business-only Cloud PC in recent use books the reclaim at the catalogue price' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('WIN10_PRO_ENT_SUB', 'CPC_B_2C_4RAM_128GB')
             $ctx.CpcDaysSinceSignIn = 3
@@ -58696,15 +58708,21 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $t.Lookups = New-Sb2ActLookups
             $r = @(Invoke-Scenarios -Scenarios @($script:sb2s215) -Context $ctx -TenantContext $t | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' })
             $r.Count | Should -Be 1
-            $r[0].Text | Should -Match 'Windows 365 Business Cloud PC, which has no licensing prerequisite'
+            # The real catalogue figure (6.93/mo -> 83.16/yr on today's price list), derived
+            # so a CSP price sweep moves the pin with the catalogue instead of breaking it.
+            $r[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'WIN10_PRO_ENT_SUB') * 12, 2))
+            $r[0].Confidence | Should -Be 'Medium'
+            $r[0].Tier | Should -Be 2
+            $r[0].Text | Should -Match 'Windows 365 Business, which has no licensing prerequisite -- the Cloud PC does not depend on this license'
             $r[0].Text | Should -Not -Match 'likely the required VDA/Windows 365 Enterprise prerequisite'
-            # SAME FIGURE: the hedge arm's Savings=0/Review is unchanged -- releasing the
-            # booking for Business-only holders is the escalated owner question.
-            $r[0].Savings | Should -Be 0
-            $r[0].Confidence | Should -Be 'Review'
+            # Money sentence LAST: the trailing "Annual cost:" sentence must chip into the
+            # euro badge through the canonical renderer mirror.
+            (& $script:atxAmount $r[0].Text).Chip | Should -Match 'Annual cost:'
+            # Class-(b) producer contract: a booked figure on a specific SKU stamps it.
+            ([string[]]$r[0].Metadata['FlaggedSkus']) | Should -Contain 'WIN10_PRO_ENT_SUB'
         }
 
-        It 'a Business-only Cloud PC with NO usage data states the fact applies either way' {
+        It 'E2 BOOKED ARM: the Windows_365_Business_* spelling with NO usage data books identically -- no prerequisite either way' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('WIN10_PRO_ENT_SUB', 'Windows_365_Business_2_vCPU_4_GB_64_GB')
             $ctx.ActivatedPlatforms = 'Mac'
@@ -58712,12 +58730,90 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $t.Lookups = New-Sb2ActLookups
             $r = @(Invoke-Scenarios -Scenarios @($script:sb2s215) -Context $ctx -TenantContext $t | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' })
             $r.Count | Should -Be 1
-            $r[0].Text | Should -Match 'no licensing prerequisite either way'
-            $r[0].Text | Should -Not -Match 'dependency could not be verified'
-            $r[0].Savings | Should -Be 0
+            $r[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'WIN10_PRO_ENT_SUB') * 12, 2))
+            $r[0].Confidence | Should -Be 'Medium'
+            $r[0].Text | Should -Match 'Windows 365 Business, which has no licensing prerequisite'
+            # The old data-gap hedge no longer renders for Business: missing usage data
+            # changes nothing about a dependency that cannot exist.
+            $r[0].Text | Should -Not -Match 'usage data was unavailable'
+            $r[0].Text | Should -Not -Match 'could not be verified'
+            ([string[]]$r[0].Metadata['FlaggedSkus']) | Should -Contain 'WIN10_PRO_ENT_SUB'
         }
 
-        It 'CONTROL: an Enterprise Cloud PC keeps the prerequisite hedge verbatim' {
+        It 'E2 BOOKED ARM: a measured-idle Business Cloud PC states the Business fact at the same booked figure' {
+            # Days >= 14 with 0 measured hours: both CPC flags stay false, so on the base
+            # branch this population already booked (generic text) -- the figure must not
+            # move, only the text now names the Business fact.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('WIN10_PRO_ENT_SUB', 'CPC_B_2C_4RAM_128GB')
+            $ctx.CpcDaysSinceSignIn = 60
+            $ctx.CpcUsageHours = 0
+            $ctx.ActivatedPlatforms = 'Mac'
+            $t = New-TestTenantContext
+            $t.Lookups = New-Sb2ActLookups
+            $r = @(Invoke-Scenarios -Scenarios @($script:sb2s215) -Context $ctx -TenantContext $t | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'WIN10_PRO_ENT_SUB') * 12, 2))
+            $r[0].Confidence | Should -Be 'Medium'
+            $r[0].Text | Should -Match 'Windows 365 Business, which has no licensing prerequisite'
+        }
+
+        It 'ORDER PIN: a Business-only Cloud PC beside WIN_ENT_E5 stays in the product-terms hedge (Savings=0)' {
+            # The E5/VDA legs sit ABOVE the E2 booked arm on purpose: their on-premises
+            # VDI premise is independent of the Cloud PC edition. A mutant hoisting the
+            # Business arm over them fails here.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('WIN_ENT_E5', 'CPC_B_2C_4RAM_128GB')
+            $ctx.CpcDaysSinceSignIn = 3
+            $ctx.ActivatedPlatforms = 'Mac'
+            $t = New-TestTenantContext
+            $t.Lookups = New-Sb2ActLookups
+            $r = @(Invoke-Scenarios -Scenarios @($script:sb2s215) -Context $ctx -TenantContext $t | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' })
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -Match 'virtualization use rights under its product terms'
+            $r[0].Savings | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+        }
+
+        It 'ORDER PIN: a Business-only Cloud PC beside a VDA-channel license stays in the VDA hedge (Savings=0)' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('WIN10_VDA_E3', 'CPC_B_2C_4RAM_128GB')
+            $ctx.CpcDaysSinceSignIn = 3
+            $ctx.ActivatedPlatforms = 'Mac'
+            $t = New-TestTenantContext
+            $t.Lookups = New-Sb2ActLookups
+            $r = @(Invoke-Scenarios -Scenarios @($script:sb2s215) -Context $ctx -TenantContext $t | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' })
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -Match 'VDA-channel license'
+            $r[0].Savings | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+        }
+
+        It 'PRICE GUARD: an unpriced Windows pick never books -- the E2 Business route included (mutate-and-restore)' {
+            # WIN10_PRO_ENT_SUB is priced in the live catalogue, so the unpriced state is
+            # synthesized by removing the row for the duration of the call (the 095
+            # PROJECT_P1 idiom). E3_VDA_only -- the sole genuinely unpriced list member --
+            # cannot serve as the fixture: it is VDA-channel, so even priced it would never
+            # reach the booked arm this test protects.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('WIN10_PRO_ENT_SUB', 'CPC_B_2C_4RAM_128GB')
+            $ctx.CpcDaysSinceSignIn = 3
+            $ctx.ActivatedPlatforms = 'Mac'
+            $t = New-TestTenantContext
+            $t.Lookups = New-Sb2ActLookups
+            $hadPrice = $script:minimalSkuData.MonthlyPrices.ContainsKey('WIN10_PRO_ENT_SUB')
+            $originalPrice = if ($hadPrice) { $script:minimalSkuData.MonthlyPrices['WIN10_PRO_ENT_SUB'] } else { $null }
+            try {
+                $script:minimalSkuData.MonthlyPrices.Remove('WIN10_PRO_ENT_SUB')
+                $r = @(Invoke-Scenarios -Scenarios @($script:sb2s215) -Context $ctx -TenantContext $t | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' })
+            } finally {
+                if ($hadPrice) { $script:minimalSkuData.MonthlyPrices['WIN10_PRO_ENT_SUB'] = $originalPrice }
+                else           { [void]$script:minimalSkuData.MonthlyPrices.Remove('WIN10_PRO_ENT_SUB') }
+            }
+            $r.Count | Should -Be 0 -Because 'an unpriced Windows pick must never render a zero-priced booking on any arm, the E2 booked arm included'
+        }
+
+        It 'CONTROL: an Enterprise Cloud PC keeps the prerequisite hedge verbatim (stuck-true mutant fails here)' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('WIN10_PRO_ENT_SUB', 'CPC_E_2C_8GB_128GB')
             $ctx.CpcDaysSinceSignIn = 3
@@ -58727,7 +58823,10 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r = @(Invoke-Scenarios -Scenarios @($script:sb2s215) -Context $ctx -TenantContext $t | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' })
             $r.Count | Should -Be 1
             $r[0].Text | Should -Match 'likely the required VDA/Windows 365 Enterprise prerequisite'
+            $r[0].Text | Should -Not -Match 'has no licensing prerequisite'
             $r[0].Savings | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
         }
 
         It 'CONTROL: a mixed Business + Enterprise stack keeps the conservative hedge' {
@@ -58741,6 +58840,26 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r.Count | Should -Be 1
             $r[0].Text | Should -Match 'likely the required VDA/Windows 365 Enterprise prerequisite'
             $r[0].Text | Should -Not -Match 'has no licensing prerequisite'
+            $r[0].Savings | Should -Be 0
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        }
+
+        It 'DRIFT PIN: the no-CPC confident arm is unchanged -- generic text, same figure, no stamp' {
+            # The FlaggedSkus stamp is scoped to the E2 arm: the pre-existing no-CPC
+            # booking's rec object stays exactly as the base branch built it.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('WIN10_PRO_ENT_SUB')
+            $ctx.ActivatedPlatforms = 'Mac'
+            $t = New-TestTenantContext
+            $t.Lookups = New-Sb2ActLookups
+            $r = @(Invoke-Scenarios -Scenarios @($script:sb2s215) -Context $ctx -TenantContext $t | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' })
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'WIN10_PRO_ENT_SUB') * 12, 2))
+            $r[0].Confidence | Should -Be 'Medium'
+            $r[0].Text | Should -Match 'Verify this license is not the VDA/Windows 365 prerequisite for an active Cloud PC or AVD deployment before removing it\.'
+            $r[0].Text | Should -Not -Match 'Windows 365 Business'
+            $r[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
         }
     }
 
