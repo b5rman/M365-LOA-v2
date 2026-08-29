@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,755 tests
+tests/                                   # 29 Pester test files, 5,830 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,27 +443,40 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.177** -- latest change below; the full history (182 entries) is in
+Current: **v0.9.180** -- latest change below; the full history (185 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.177 -- Conversion cards say how recently the mailbox was last worked
+### v0.9.180 -- Six money-claim guards follow signals the audit already holds
 
-- A card reading "Distribution-shape mailbox -- 0 sent / 102 received in 90d, 102 MB
-  retained, and no interactive sign-in on record" told you mail arrives, but nothing about
-  whether anyone is still dealing with it -- which is the question that decides whether the
-  address should be converted to a free shared mailbox or retired outright. Every one of
-  these cards now states the most recent date on which anyone sent or read mail in the
-  mailbox, and how long ago that was: recently, and the mailbox is in live use; long ago,
-  and it may no longer be read by anyone. Where no such date is available the card says so
-  and names which of three reasons applies -- the usage reports carry no activity row for
-  the account, they carry a date this run could not read, or they record no send or read at
-  all, which is not the same as no mail arriving, because simply receiving a message does
-  not update that date. The date is stated as a fact and nothing more: the card's own
-  options remain the only action it recommends, and a path that would free nothing now says
-  so instead of quoting a saving of zero. Nothing about the savings, the tier or the
-  confidence of any card changes.
-- **Test coverage**: gated on 5,755 passing Pester tests (70 added: the six states of
-  the new sentence, the thresholds that separate them, the seven cards that carry it, and
-  guards that the fact never argues for or against the options the same card offers).
+- A suite's switched-off service plan no longer reads as active coverage: the Defender
+  add-on and Power BI Pro overlap cards now check the account's disabled service plans,
+  and when the matching plan is switched off somewhere on the account the card becomes a
+  review that says plainly that the report cannot attribute which copy -- the suite's or
+  the standalone's -- is the one switched off, and asks which is active to be verified
+  before the standalone is removed.
+- The guest-license card states which dependency sources this run actually measured: a
+  mailbox, Conditional Access or Defender for Office 365 check that could not be
+  collected is named as unmeasured instead of being read as "no dependencies detected".
+- A room or equipment mailbox on litigation hold, or with an auto-expanding archive, now
+  carries that fact as a caution on every branch that suggests removing licenses -- the
+  hold or archive needs a qualifying Exchange license to stay on the account.
+- The F3-to-F1 card resolves the mailbox-and-hold question for what it actually proposes
+  -- a plan swap whose target carries no Exchange mailbox entitlement -- disclosing a
+  litigation hold, a provisioned archive, stored mailbox content, or an unverified
+  Exchange sweep before the switch, and saying explicitly that the action is a plan
+  downgrade rather than a license removal.
+- The Windows-license card's Cloud PC hedge names the real edition facts: a Windows 365
+  Business Cloud PC has no licensing prerequisite, so the card states that instead of
+  calling the license its likely required prerequisite; Enterprise and Frontline
+  editions keep the dependency hedge.
+- The legacy-service-account card states the measured non-email activity (Teams,
+  OneDrive, SharePoint, organized meetings, desktop Office activations) beside its
+  Exchange-only figure, so a working person behind an IMAP client is no longer read as a
+  background service without comment.
+- No savings figure changed anywhere in this release: every guard fires only where the
+  old claim was wrong, at the same booked figure, and demotes the card to a review.
+- **Test coverage**: gated on 5,830 passing Pester tests (31 added: every guard
+  mutation-verified in both directions, Savings equality pinned on every demote, and
+  untouched populations pinned byte-identical).
 
 See [LICENSE](LICENSE) for details.

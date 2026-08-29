@@ -184,7 +184,8 @@
         # (275:11 hold return, 275:142 Test-ExoDataVerified hedge). Three legs. Escalation
         # ruling 3 (owner, 2026-08-29) settled the escalated zeroing question ONE leg at a
         # time: the CONFIRMED-HOLD leg (leg 1's IsLitigationHold-true state) zeroes -- see
-        # $holdBlocks265 below -- while legs 2 and 3 stay figure-preserving, byte-identical:
+        # $holdBlocks265 below -- while legs 2 and 3 (and leg 3's size-unmeasured RC2
+        # sibling, CodeRabbit PR #222 finding 5) stay figure-preserving, byte-identical:
         #   1. Hold / EXO-unverified / cross-premises archive -- Get-HoldDisclosure, the
         #      canonical single source (030/040/050/155/205's): confirmed hold -> CAUTION,
         #      unverified-with-mailbox-evidence -> cause-neutral NOTE (F3 grants a mailbox,
@@ -241,6 +242,17 @@
             $f1RiskNote += " NOTE: the mailbox holds $([int][decimal]$ctx.MailboxSizeMB) MB of stored content despite the inactive window -- confirm it does not need to be retained or migrated before the mailbox entitlement is removed."
             $f1RiskDemote = $true
         }
+        elseif ([string]::IsNullOrWhiteSpace([string]$ctx.MailboxSizeMB) -and (@($ctx.MissingDataSources) -contains 'MailboxUsage')) {
+            # CodeRabbit PR #222 finding 5, the verified half: an UNMEASURED size used to
+            # bypass the content check silently. RC2 contract (081:187's exact predicate):
+            # null size WITH the MailboxUsage token = the report failed for this user, so
+            # the content question is open and must be NAMED; null WITHOUT the token =
+            # measured-absent (no mailbox row because there is nothing there) and stays
+            # silent. Text-only + Review -- the zero-activity premise is Graph-measured
+            # and independent of this report, so the figure stays booked (ruling 1).
+            $f1RiskNote += " NOTE: the mailbox's stored content size was not collected on this run -- confirm the mailbox holds nothing that needs retention before the mailbox entitlement is removed."
+            $f1RiskDemote = $true
+        }
 
         $hasCollabActivity = $ctx.SPTotal -gt 0
         # Escalation ruling 3 (owner, 2026-08-29): a CONFIRMED litigation hold zeroes.
@@ -252,8 +264,8 @@
         $holdBlocks265 = [bool]$ctx.IsLitigationHold
         $confidence = if ($hasCollabActivity -or $f1RiskDemote) { 'Review' } else { 'Medium' }
         # $hasCollabActivity zeroes (RC1 ord 87, contradicting evidence) and so does the
-        # confirmed hold (ruling 3); the archive and stored-content legs demote and
-        # disclose at the SAME booked figure, they never zero.
+        # confirmed hold (ruling 3); the archive, stored-content and size-unmeasured legs
+        # demote and disclose at the SAME booked figure, they never zero.
         $bookedSavings = if ($hasCollabActivity -or $holdBlocks265) { [decimal]0 } else { $annualSave }
 
         $downgradeImpactNote = " Note: F1's Office web and mobile apps are view-only (not full edit like F3), and Power Apps/Power Automate for Microsoft 365, Forms, and To Do are not included in F1 -- confirm the user does not rely on these before downgrading."

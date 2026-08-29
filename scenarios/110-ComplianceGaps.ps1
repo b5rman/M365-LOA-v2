@@ -239,7 +239,55 @@
                     'MDO_COMPLIANCE'  { 'MDO P1' }
                     'CA_MDO_COMBINED' { 'Entra ID P1 and MDO P1' }
                 }
-                $r.Text = "Account is unlicensed but is in scope of $scopeStr. ${caSentencesForRec}The policies still apply to the account technically; however, purchasing $licenseNames for a license-less account is rarely realistic -- review whether excluding it from policy scope or licensing it is the appropriate action.$($ctx.MdoUpnNote)"
+                # SIG-01 (signal sweep 2026-08-28): the :30 gate returns only for disabled
+                # AND licensed accounts, so a disabled + unlicensed account reaches this
+                # rewrite -- and "The policies still apply" is the settled OPPOSITE of what
+                # 010 states for that population (010:475: CA is not enforced while sign-in
+                # is blocked), while MDO keeps filtering the mailbox's inbound mail
+                # regardless of sign-in state (010's own CA/MDO split). Two determined
+                # states off IsAccountEnabled -- the field has no load gate, so there is no
+                # unmeasured arm. The enabled arm keeps today's sentence verbatim.
+                $enforcementClause = if ($ctx.IsAccountEnabled) {
+                    "The policies still apply to the account technically; however, purchasing $licenseNames for a license-less account is rarely realistic -- review whether excluding it from policy scope or licensing it is the appropriate action."
+                } else {
+                    $disabledFact = switch ($r.Tag) {
+                        'CA_COMPLIANCE'   { "Sign-in is blocked, so the Conditional Access policies are not enforced while this account stays disabled." }
+                        'MDO_COMPLIANCE'  { "Defender for Office 365 keeps filtering this mailbox's inbound mail regardless of the blocked sign-in." }
+                        'CA_MDO_COMBINED' { "Sign-in is blocked, so the Conditional Access policies are not enforced while this account stays disabled; Defender for Office 365 keeps filtering its inbound mail regardless." }
+                    }
+                    # CA-only: licensing a sign-in-blocked account buys enforcement of
+                    # nothing, so the scope review is the only lever offered. The MDO-bearing
+                    # tags keep both options -- mail still flows, so licensing stays real.
+                    $disabledTail = if ($r.Tag -eq 'CA_COMPLIANCE') {
+                        "review the CA policy scope."
+                    } else {
+                        "review whether excluding it from policy scope or licensing it is the appropriate action."
+                    }
+                    "$disabledFact Purchasing $licenseNames for a disabled, license-less account is rarely realistic -- $disabledTail"
+                }
+                # SIG-02 (signal sweep 2026-08-28): "excluding it from policy scope" is a
+                # different lever for a tenant-wide All-users policy (an explicit per-policy
+                # exclusion) than for a scoped one (that policy's own assignment). PR #221
+                # (CodeRabbit): MatchedScopedCaPolicy is ALSO true for a DIRECT user include
+                # (EntraCollection feeds includeUsers into IncludedUpns), where no targeting
+                # group exists -- so the scoped arm names both assignment shapes and never
+                # prescribes a group removal that may not be available.
+                # ctx.MatchedScopedCaPolicy is a measured determination whenever CaPolicies
+                # is non-empty: the orchestrator's batch sets it on every scoped-policy match
+                # (guest-include pass included, M365-LOA-v08.ps1:510/520), so false + a
+                # non-empty CaPolicies means every matched policy came from the include-all
+                # pass. No unmeasured arm is needed HERE: a failed CA fetch empties
+                # CaPolicies for everyone (the 200/255 CaDataLoaded idiom), so no CA-half
+                # card exists on such a run. Spliced BEFORE the enforcement clause so the
+                # rec's closing action sentence stays last (the Task-F tail pin).
+                $caLeverSentence = if ($caSentencesForRec) {
+                    if ($ctx.MatchedScopedCaPolicy) {
+                        "At least one of the listed CA policies targets this account through its user or group assignment -- the lever is removing the account from the assigning group or from the policy's include list, depending on how it is targeted. "
+                    } else {
+                        "All of the listed CA policies target all users, so excluding this account requires an explicit per-policy exclusion rather than a group change. "
+                    }
+                } else { "" }
+                $r.Text = "Account is unlicensed but is in scope of $scopeStr. ${caSentencesForRec}${caLeverSentence}$enforcementClause$($ctx.MdoUpnNote)"
             }
         }
 
