@@ -59080,6 +59080,32 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r[0].Confidence | Should -Be 'High'
             $r[0].Savings | Should -Be $ctx.AnnualCost
         }
+
+        It 'the DEPENDENCY branch names an unmeasured axis too, at the identical figure (PR #222 F1)' {
+            # CodeRabbit finding 1, verified real: the axis flags used to be computed
+            # inside the no-dependency branch only, so a guest whose MEASURED mailbox
+            # selected the dependency branch got a priced Exchange-only replacement stack
+            # with no mention that the CA collection had failed. The flags are hoisted
+            # above the split now; the note is TEXT-ONLY -- both runs below must book the
+            # IDENTICAL figure (owner ruling 1: book at Review).
+            $sb2MkGuest = {
+                $c = New-BaseUserContext
+                $c.IsGuest = $true
+                $c.MailboxType = 'UserMailbox'
+                $c.MailboxSizeMB = 200
+                $c
+            }
+            $rM = @(Invoke-Scenarios -Scenarios @($script:sb2s125) -Context (& $sb2MkGuest) -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+            $tFailed = New-TestTenantContext
+            $tFailed.CaDataLoaded = $false
+            $rF = @(Invoke-Scenarios -Scenarios @($script:sb2s125) -Context (& $sb2MkGuest) -TenantContext $tFailed | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
+            $rF.Count | Should -Be 1
+            $rF[0].Text | Should -Match 'Conditional Access coverage was not measured on this run'
+            $rM[0].Text | Should -Not -Match 'coverage was not measured on this run'
+            $rF[0].Savings | Should -Be $rM[0].Savings
+            $rF[0].Savings | Should -BeGreaterThan 0
+            $rF[0].Confidence | Should -Be 'Review'
+        }
     }
 
     Context 'SIG-10 -- 160-RoomEquipment: hold/auto-expanding archive retention callout' {
@@ -59125,6 +59151,9 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r[0].Text | Should -Match 'Option 1: remove the license entirely'
             $r[0].Text | Should -Match 'CAUTION: this mailbox is on litigation hold'
             $r[0].Savings | Should -Be 0
+            # PR #222 F7: this branch books nothing, so it must never speak in the
+            # booking voice.
+            $r[0].Text | Should -Not -Match 'Potential annual savings:'
         }
 
         It 'CONTROL: no hold and no archive is byte-identical High with no callout' {
@@ -59222,6 +59251,29 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r.Count | Should -Be 1
             $r[0].Savings | Should -Be 0
             $r[0].Confidence | Should -Be 'Review'
+            # PR #222 F7: a zeroed card must not speak in the booking voice -- the hedged
+            # closing keeps the conditional "would reduce spend by" form instead.
+            $r[0].Text | Should -Not -Match 'Potential annual savings:'
+            $r[0].Text | Should -Match 'A confirmed downgrade would reduce spend by'
+        }
+
+        It 'an unmeasured mailbox size is NAMED, never silently bypassed (PR #222 F5)' {
+            # RC2 contract, 081:187's exact predicate: null size WITH the MailboxUsage
+            # missing-data token = the report failed for this user -> the content question
+            # is open, named, and demotes (figure kept per owner ruling 1); null WITHOUT
+            # the token = measured-absent -> silent, today's card.
+            $script:sb2f3.MailboxSizeMB = $null
+            $script:sb2f3.MissingDataSources = [string[]]@('MailboxUsage')
+            $r = @(Invoke-Scenarios -Scenarios @($script:sb2s265) -Context $script:sb2f3 -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'F3_TO_F1' })
+            $r.Count | Should -Be 1
+            $r[0].Text | Should -Match 'stored content size was not collected on this run'
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_F1') - (Get-SkuMonthlyPrice 'M365_F1')) * 12, 2))
+            # Control: same null size, token absent -> measured-absent, no note, Medium.
+            $script:sb2f3.MissingDataSources = [string[]]@()
+            $r2 = @(Invoke-Scenarios -Scenarios @($script:sb2s265) -Context $script:sb2f3 -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'F3_TO_F1' })
+            $r2[0].Text | Should -Not -Match 'stored content size was not collected'
+            $r2[0].Confidence | Should -Be 'Medium'
         }
     }
 
@@ -59241,6 +59293,11 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             # booking for Business-only holders is the escalated owner question.
             $r[0].Savings | Should -Be 0
             $r[0].Confidence | Should -Be 'Review'
+            # PR #222 F7: no booking voice on a zeroed hedge arm; the trailing
+            # "Annual cost:" tail is the deliberate informational chip (Task S5 shape),
+            # pinned positively so it is never mistaken for booking voice and removed.
+            $r[0].Text | Should -Not -Match 'Potential annual savings:'
+            $r[0].Text | Should -Match 'Annual cost:'
         }
 
         It 'a Business-only Cloud PC with NO usage data states the fact applies either way' {
@@ -59254,6 +59311,7 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r[0].Text | Should -Match 'no licensing prerequisite either way'
             $r[0].Text | Should -Not -Match 'dependency could not be verified'
             $r[0].Savings | Should -Be 0
+            $r[0].Text | Should -Not -Match 'Potential annual savings:'
         }
 
         It 'CONTROL: an Enterprise Cloud PC keeps the prerequisite hedge verbatim' {
@@ -59267,6 +59325,7 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r.Count | Should -Be 1
             $r[0].Text | Should -Match 'likely the required VDA/Windows 365 Enterprise prerequisite'
             $r[0].Savings | Should -Be 0
+            $r[0].Text | Should -Not -Match 'Potential annual savings:'
         }
 
         It 'CONTROL: a mixed Business + Enterprise stack keeps the conservative hedge' {

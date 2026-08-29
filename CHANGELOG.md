@@ -35,7 +35,7 @@ Pester test count the change was gated on. The current release is summarised in
   background service without comment.
 - No savings figure changed anywhere in this release: every guard fires only where the
   old claim was wrong, at the same booked figure, and demotes the card to a review.
-- **Test coverage**: gated on 5,828 passing Pester tests (29 added: every guard
+- **Test coverage**: gated on 5,830 passing Pester tests (31 added: every guard
   mutation-verified in both directions, Savings equality pinned on every demote, and
   untouched populations pinned byte-identical).
 

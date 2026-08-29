@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,828 tests
+tests/                                   # 29 Pester test files, 5,830 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -475,7 +475,7 @@ Current: **v0.9.180** -- latest change below; the full history (185 entries) is 
   background service without comment.
 - No savings figure changed anywhere in this release: every guard fires only where the
   old claim was wrong, at the same booked figure, and demotes the card to a review.
-- **Test coverage**: gated on 5,828 passing Pester tests (29 added: every guard
+- **Test coverage**: gated on 5,830 passing Pester tests (31 added: every guard
   mutation-verified in both directions, Savings equality pinned on every demote, and
   untouched populations pinned byte-identical).
 

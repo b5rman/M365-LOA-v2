@@ -237,6 +237,17 @@
             $f1RiskNote += " NOTE: the mailbox holds $([int][decimal]$ctx.MailboxSizeMB) MB of stored content despite the inactive window -- confirm it does not need to be retained or migrated before the mailbox entitlement is removed."
             $f1RiskDemote = $true
         }
+        elseif ([string]::IsNullOrWhiteSpace([string]$ctx.MailboxSizeMB) -and (@($ctx.MissingDataSources) -contains 'MailboxUsage')) {
+            # CodeRabbit PR #222 finding 5, the verified half: an UNMEASURED size used to
+            # bypass the content check silently. RC2 contract (081:187's exact predicate):
+            # null size WITH the MailboxUsage token = the report failed for this user, so
+            # the content question is open and must be NAMED; null WITHOUT the token =
+            # measured-absent (no mailbox row because there is nothing there) and stays
+            # silent. Text-only + Review -- the zero-activity premise is Graph-measured
+            # and independent of this report, so the figure stays booked (ruling 1).
+            $f1RiskNote += " NOTE: the mailbox's stored content size was not collected on this run -- confirm the mailbox holds nothing that needs retention before the mailbox entitlement is removed."
+            $f1RiskDemote = $true
+        }
 
         $hasCollabActivity = $ctx.SPTotal -gt 0
         $confidence = if ($hasCollabActivity -or $f1RiskDemote) { 'Review' } else { 'Medium' }
