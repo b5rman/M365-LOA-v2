@@ -133,9 +133,10 @@
         # the consultant still has to verify against out-of-band sources.
         #
         # SIG-05 (signal sweep 2026-08-28): the Cloud PC half of that ask is a fact this
-        # run already holds -- the trade-off list above even STATES the Cloud PC when one
-        # is assigned, so asking the reader to verify whether one exists re-asked an
-        # answered question (reproduced verbatim on the reference run). Three states:
+        # run already holds -- for the HasCpcEnterprise population the trade-off list
+        # above even STATES the Cloud PC on the same card (the reproduced reference-run
+        # shape); the wider family filter below (Business/Frontline Cloud PC) is not
+        # named there, but its SkuList evidence is just as measured. Three states:
         # a Cloud PC-class SKU held => state the measured connection picture instead of
         # asking (licence half needs no gate -- SkuList is always loaded); usage report not
         # loaded => the licence fact still renders and only the usage half stays an ask,

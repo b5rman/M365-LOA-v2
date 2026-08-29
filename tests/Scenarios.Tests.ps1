@@ -58361,7 +58361,7 @@ Describe 'Task L -- distribution-shape cards state mail-flow recency' {
 # answered asks: SIG-01/02 (110), SIG-05 (271), SIG-09 (165), SIG-59 (105),
 # SIG-66 (025), SIG-69 (040), SIG-74 (085), SIG-75 (090), SIG-76 (095),
 # SIG-85 (210). TEXT-ONLY by contract -- a mutation-verified drift harness proved
-# Savings/Tier/Confidence/ComplianceCost/Tag/Category byte-identical across 45
+# Savings/Tier/Confidence/ComplianceCost/Tag/Category byte-identical across 46
 # fixtures; the money assertions here are the in-suite echo of that proof.
 # ============================================================
 Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
