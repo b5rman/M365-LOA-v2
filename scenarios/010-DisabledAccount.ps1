@@ -131,6 +131,27 @@
                 # keeps its E3 twin (Microsoft_365_E3_Extra_Features) out of six other sites
                 # in this repo -- and excluding it here is behaviour-preserving, since the
                 # old literal list never matched it either.
+                # DISABLED-PLAN EVIDENCE, read once for every entitlement leg below. The map is
+                # in the same token vocabulary as suiteIncludes -- UserContext compares the two
+                # directly (:591) -- so a plan name here is the same string a suite row carries.
+                $dpMapAvailable010 = ($null -ne $tenant -and $tenant.ContainsKey('UserDisabledPlansMap') -and $null -ne $tenant.UserDisabledPlansMap)
+                $dpArchive010 = if ($dpMapAvailable010 -and $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
+                $archivePlanDisabled010 = ($null -ne $dpArchive010 -and @($dpArchive010 | Where-Object { $_ -eq 'EXCHANGE_ARCHIVE' }).Count -gt 0)
+                # THE SUITE LEGS TURN ON A DIFFERENT PLAN THAN THE ADD-ON LEG DOES. Inactive
+                # Mailbox needs the mailbox to be on hold, and Litigation Hold is an Exchange
+                # Online PLAN 2 feature -- EXCHANGEENTERPRISE. EXCHANGE_ARCHIVE is Exchange
+                # Online Archiving, which is what the Plan 1 + add-on route buys. So disabling
+                # EXCHANGE_ARCHIVE on an E3 removes the archive and leaves Litigation Hold
+                # intact; it is EXCHANGEENTERPRISE going dark that costs a suite holder the
+                # entitlement. (CodeRabbit #225 raised this leg naming EXCHANGE_ARCHIVE; the
+                # direction was right and the plan was not -- both sit in E3's row, so the
+                # catalogue does not disambiguate them and the capability has to.)
+                $exoP2PlanDisabled010 = ($null -ne $dpArchive010 -and @($dpArchive010 | Where-Object { $_ -eq 'EXCHANGEENTERPRISE' }).Count -gt 0)
+                # SUPPRESS ONLY ON A POSITIVE RECORD here, deliberately unlike the add-on leg.
+                # These raw-SkuList legs are a documented FALLBACK for channel spellings whose
+                # suiteIncludes rows may be absent and for null-set contexts; the measured-enabled
+                # case is already carried by $hasExoP2Token, which IS disabled-filtered. Demanding
+                # an available map would therefore disable the fallback exactly when it is needed.
                 $expensiveHoldSkus = @(
                     "SPE_E5","SPE_E3","MICROSOFT365_E3","MICROSOFT365_E5","ENTERPRISEPACK","ENTERPRISEPREMIUM",
                     "M365EDU_A3_FACULTY","M365EDU_A3_STUDENT","M365EDU_A5_FACULTY","M365EDU_A5_STUDENT",
@@ -142,7 +163,7 @@
                         ($_ -in $expensiveHoldSkus) -or
                         ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $expensiveHoldSkus)
                     )
-                }).Count -gt 0
+                }).Count -gt 0 -and -not $exoP2PlanDisabled010
                 # Detect F-series-only base for the "Inactive Mailbox not available" path.
                 # BF-147: "SPE_F3" and "M365_F3" are NOT Microsoft partnumbers -- Microsoft 365
                 # F3 is SPE_F1 and Office 365 F3 is DESKLESSPACK (Learn's
@@ -173,7 +194,7 @@
                 # Catalogue-derived LITERALS, deliberately not new alias-map entries:
                 # EXCHANGEENTERPRISE is a suiteIncludes KEY, so aliasing its variants would
                 # trip the BF-135 rowless-alias drift guard for no behavioural gain here.
-                $hasExoP2Hold = @($ctx.SkuList | Where-Object { $_ -in @('EXCHANGEENTERPRISE', 'EXCHANGEENTERPRISE_GOV', 'EXCHANGEENTERPRISE_FACULTY') }).Count -gt 0
+                $hasExoP2Hold = @($ctx.SkuList | Where-Object { $_ -in @('EXCHANGEENTERPRISE', 'EXCHANGEENTERPRISE_GOV', 'EXCHANGEENTERPRISE_FACULTY') }).Count -gt 0 -and -not $exoP2PlanDisabled010
                 # BF-147: the archive half accepted only the token 'EXCHANGE_ARCHIVE', which
                 # 210-ArchiveWaste:61-67 documents as the SERVICE-PLAN id bundled inside
                 # suites -- not a partnumber, so it can never appear in SkuList and this leg
@@ -196,10 +217,6 @@
                 # EXCHANGE_ARCHIVE plan is disabled read as entitled, and this card then kept
                 # Confidence High while promising a reclaim path that does not exist (CodeRabbit
                 # #225, Major -- introduced by this PR's own entitlement widening).
-                # ONLY A POSITIVELY RECORDED DISABLED PLAN SUPPRESSES. The map is a per-user list
-                # of DISABLED plans built for every licensed user, so an absent entry is a
-                # measured "nothing disabled", not missing data -- failing closed on absence
-                # would demote every ordinary holder instead. Defensive read mirrors 080:472.
                 # THREE STATES, not two. An absent UPN inside a PRESENT map is a measured "this
                 # user has nothing disabled" -- the map is built for every licensed user, so
                 # suppressing on that would demote every ordinary holder. A MISSING map is
@@ -208,9 +225,8 @@
                 # entitlement on evidence that was never collected (CodeRabbit #225) -- the
                 # repo's own "unmeasured is not zero" rule, in the direction that matters, since
                 # the output is a High-confidence claim that a reclaim path exists.
-                $dpMapAvailable010 = ($null -ne $tenant -and $tenant.ContainsKey('UserDisabledPlansMap') -and $null -ne $tenant.UserDisabledPlansMap)
-                $dpArchive010 = if ($dpMapAvailable010 -and $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
-                $archivePlanDisabled010 = ($null -ne $dpArchive010 -and @($dpArchive010 | Where-Object { $_ -eq 'EXCHANGE_ARCHIVE' }).Count -gt 0)
+                # ($dpMapAvailable010 / $dpArchive010 / $archivePlanDisabled010 are read once,
+                # above the suite legs, because those need the same evidence.)
                 # The ADD-ON route needs positive evidence the plan is on, so it additionally
                 # requires the map to exist. The suite route does not: its EXCHANGE_ARCHIVE token
                 # is already disabled-filtered by UserContext, so its presence IS the evidence.

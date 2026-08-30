@@ -59777,6 +59777,46 @@ Describe 'EX-03 -- 010 INACTIVE_HOLD qualifying-entitlement widening' {
         $rec.Text | Should -Match 'No held subscription that includes Litigation Hold'
     }
 
+    It 'suite leg: an E3 with EVERY Exchange plan disabled demotes to Review -- the raw leg no longer carries it alone (CodeRabbit #225)' {
+        # THE DISCRIMINATING CASE for the guard on $hasExpensiveHoldSku. With all three Exchange
+        # tokens off, every disabled-FILTERED leg is correctly false, so the only thing that
+        # could still assert entitlement is the raw held partnumber SPE_E3 -- which is exactly
+        # the leg that never saw a disabled plan. Unguarded, this account is told at High
+        # confidence that deleting it establishes an Inactive Mailbox, with no Exchange plan
+        # enabled at all.
+        $rec = Get-Ex03Rec -SkuList @('SPE_E3') -DisabledPlans @('EXCHANGEENTERPRISE','EXCHANGESTANDARD','EXCHANGE_ARCHIVE')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'No held subscription that includes Litigation Hold'
+    }
+
+    It 'suite leg: an E3 with ONLY Plan 2 disabled KEEPS the entitlement via the Plan 1 + Archiving conjunction' {
+        # MEASURED, and it corrects the premise the review was raised on. That review said an E3
+        # with a disabled archive plan "still satisfies $hasExpensiveHoldSku" and should demote.
+        # It does still satisfy it -- but demoting would be WRONG here, because SPE_E3's
+        # catalogue row carries EXCHANGESTANDARD and EXCHANGE_ARCHIVE alongside
+        # EXCHANGEENTERPRISE. With Plan 2 off and those two still enabled, the Plan 1 + Archiving
+        # conjunction is independently satisfied, and that combination genuinely carries
+        # Litigation Hold. So the entitlement survives on its own evidence, not on the raw leg.
+        # This is why the guard above is scoped to a positively-recorded disabled plan rather
+        # than made to demote on any disabled Exchange plan.
+        $rec = Get-Ex03Rec -SkuList @('SPE_E3') -DisabledPlans @('EXCHANGEENTERPRISE')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Not -Match 'No held subscription that includes Litigation Hold'
+    }
+
+    It 'suite leg: an E3 with only EXCHANGE_ARCHIVE disabled KEEPS the entitlement (Plan 2 is what holds)' {
+        # The other half of the plan-choice pin: EXCHANGE_ARCHIVE is Exchange Online ARCHIVING,
+        # so losing it costs the archive, not the hold. Guarding the suite legs on THAT token --
+        # which is what the review proposed -- would demote a population whose Litigation Hold,
+        # and therefore whose Inactive Mailbox path, is entirely intact.
+        $rec = Get-Ex03Rec -SkuList @('SPE_E3') -DisabledPlans @('EXCHANGE_ARCHIVE')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Not -Match 'No held subscription that includes Litigation Hold'
+    }
+
     It 'unmeasured control: with NO disabled-plans map at all, the raw add-on cannot establish entitlement (CodeRabbit #225)' {
         # THE THIRD STATE. An absent UPN inside a present map is a measured "nothing disabled";
         # an absent MAP is a question never asked. The first version of the gate collapsed them
