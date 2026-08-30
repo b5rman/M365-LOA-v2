@@ -200,13 +200,25 @@
                 # of DISABLED plans built for every licensed user, so an absent entry is a
                 # measured "nothing disabled", not missing data -- failing closed on absence
                 # would demote every ordinary holder instead. Defensive read mirrors 080:472.
-                $dpArchive010 = if ($tenant -and $tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap -and
-                                    $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
+                # THREE STATES, not two. An absent UPN inside a PRESENT map is a measured "this
+                # user has nothing disabled" -- the map is built for every licensed user, so
+                # suppressing on that would demote every ordinary holder. A MISSING map is
+                # something else entirely: the question was never asked. The first version of
+                # this gate collapsed the two and let a raw add-on partnumber establish
+                # entitlement on evidence that was never collected (CodeRabbit #225) -- the
+                # repo's own "unmeasured is not zero" rule, in the direction that matters, since
+                # the output is a High-confidence claim that a reclaim path exists.
+                $dpMapAvailable010 = ($null -ne $tenant -and $tenant.ContainsKey('UserDisabledPlansMap') -and $null -ne $tenant.UserDisabledPlansMap)
+                $dpArchive010 = if ($dpMapAvailable010 -and $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
                 $archivePlanDisabled010 = ($null -ne $dpArchive010 -and @($dpArchive010 | Where-Object { $_ -eq 'EXCHANGE_ARCHIVE' }).Count -gt 0)
+                # The ADD-ON route needs positive evidence the plan is on, so it additionally
+                # requires the map to exist. The suite route does not: its EXCHANGE_ARCHIVE token
+                # is already disabled-filtered by UserContext, so its presence IS the evidence.
+                $archiveAddonUsable010 = ($dpMapAvailable010 -and -not $archivePlanDisabled010)
                 $hasExoP1ArchiveHold = (
                     @($ctx.SkuList | Where-Object { $_ -in @('EXCHANGESTANDARD', 'EXCHANGESTANDARD_GOV', 'EXCHANGESTANDARD_STUDENT', 'EXCHANGESTANDARD_ALUMNI') }).Count -gt 0 -and
                     @($ctx.SkuList | Where-Object { $_ -in @('EXCHANGE_ARCHIVE','EXCHANGEARCHIVE_ADDON') }).Count -gt 0 -and
-                    -not $archivePlanDisabled010
+                    $archiveAddonUsable010
                 )
                 # EX-03 / F1 (Learn-confirmed): the entitlement test ALSO runs at plan-token
                 # level over ctx.EffectiveSkuSet (held partnumbers plus each held SKU's
@@ -243,7 +255,7 @@
                 # behind it is switched on. (The EXCHANGE_ARCHIVE token in the next line needs no
                 # such gate -- it can only arrive as a suite-included plan, which UserContext
                 # already filters against the same map.)
-                $hasEoaAddonToken = ($null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGEARCHIVE_ADDON') -and -not $archivePlanDisabled010)
+                $hasEoaAddonToken = ($null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGEARCHIVE_ADDON') -and $archiveAddonUsable010)
                 $hasP1EoaTokens   = ($null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGESTANDARD') -and ($ctx.EffectiveSkuSet.Contains('EXCHANGE_ARCHIVE') -or $hasEoaAddonToken))
                 $hasInactiveMailboxEntitlement = $hasExpensiveHoldSku -or $hasExoP2Hold -or $hasExoP1ArchiveHold -or $hasExoP2Token -or $hasP1EoaTokens
                 $rec = [Recommendation]::new()
@@ -318,7 +330,7 @@
                     # same practical guidance without claiming the agreement has been read --
                     # and the closing "Confirm reassignment terms with the licensing reseller"
                     # is where the reader is sent, so no second verify instruction is added.
-                    $rec.Text = "$nqLead Option 1: upgrade to a qualifying entitlement (Enterprise E3/E5, Business Premium, Exchange Online Plan 2, or Exchange Online Plan 1 plus the Exchange Online Archiving add-on) to enable Inactive Mailbox conversion. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. A single departure would normally fall under the license-reassignment termination exception rather than needing a pool. For a backlog, consider acquiring a pool of qualifying licenses sized to the batch and keeping it in inventory at least 90 days before cancelling, rather than cycling one license across accounts. Where the base already includes Exchange Online Plan 1, the Exchange Online Archiving add-on alone qualifies the mailbox. Confirm reassignment terms with the licensing reseller. Annual savings once a reclaim path is established: $([char]0x20AC)$($userAnnualCost.ToString('N2'))."
+                    $rec.Text = "$nqLead Option 1: consider whether upgrading to a qualifying entitlement (Enterprise E3/E5, Business Premium, Exchange Online Plan 2, or Exchange Online Plan 1 plus the Exchange Online Archiving add-on) would enable Inactive Mailbox conversion. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. A single departure would normally fall under the license-reassignment termination exception rather than needing a pool. For a backlog, consider acquiring a pool of qualifying licenses sized to the batch and keeping it in inventory at least 90 days before cancelling, rather than cycling one license across accounts. Where the base already includes Exchange Online Plan 1, the Exchange Online Archiving add-on alone qualifies the mailbox. Confirm reassignment terms with the licensing reseller. Annual savings once a reclaim path is established: $([char]0x20AC)$($userAnnualCost.ToString('N2'))."
                 }
                 # Deleting the account converts the mailbox to a hold-protected Inactive
                 # Mailbox, but OneDrive is not covered by Litigation Hold at all (155-

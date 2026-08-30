@@ -54243,7 +54243,7 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
             } else {
                 # Same splitter property the old pins exercised (period + capitalized
                 # follow-on, so each Option renders as its own bullet).
-                $rec.Text | Should -Match '\. Option 1: upgrade to a qualifying entitlement'
+                $rec.Text | Should -Match '\. Option 1: consider whether upgrading to a qualifying entitlement'
                 $rec.Text | Should -Match '\. A single departure would normally fall under'
                 # MIRRORED from the EX-03 Describe. Both tests exercise the same rendered
                 # string, and local review measured that only one of them objected when the
@@ -59711,7 +59711,7 @@ Describe 'EX-03 -- 010 INACTIVE_HOLD qualifying-entitlement widening' {
         $script:ex03Tenant = New-TestTenantContext
 
         function script:Get-Ex03Rec {
-            param([string[]]$SkuList, [string[]]$DisabledPlans = @(), [switch]$NullEffectiveSet, [decimal]$AnnualCost = 300)
+            param([string[]]$SkuList, [string[]]$DisabledPlans = @(), [switch]$NullEffectiveSet, [switch]$NoDisabledPlansMap, [decimal]$AnnualCost = 300)
             $ctx = New-BaseUserContext
             $ctx.IsAccountEnabled = $false
             $ctx.IsLitigationHold = $true
@@ -59727,7 +59727,8 @@ Describe 'EX-03 -- 010 INACTIVE_HOLD qualifying-entitlement widening' {
             # (EXCHANGEARCHIVE_ADDON has no suiteIncludes row, so it is only ever raw). Assigned
             # unconditionally so it RESETS between calls -- the tenant object is shared across
             # this Describe, and a leftover map would silently condition later fixtures.
-            $script:ex03Tenant.UserDisabledPlansMap = @{ $ctx.UPN = @($DisabledPlans) }
+            if ($NoDisabledPlansMap) { $script:ex03Tenant.Remove('UserDisabledPlansMap') }
+            else { $script:ex03Tenant.UserDisabledPlansMap = @{ $ctx.UPN = @($DisabledPlans) } }
             $results = Invoke-Scenarios -Scenarios @($script:ex03s010) -Context $ctx -TenantContext $script:ex03Tenant
             return ($results | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' } | Select-Object -First 1)
         }
@@ -59776,6 +59777,19 @@ Describe 'EX-03 -- 010 INACTIVE_HOLD qualifying-entitlement widening' {
         $rec.Text | Should -Match 'No held subscription that includes Litigation Hold'
     }
 
+    It 'unmeasured control: with NO disabled-plans map at all, the raw add-on cannot establish entitlement (CodeRabbit #225)' {
+        # THE THIRD STATE. An absent UPN inside a present map is a measured "nothing disabled";
+        # an absent MAP is a question never asked. The first version of the gate collapsed them
+        # and let the raw add-on partnumber -- which no filter ever touches -- carry a
+        # High-confidence claim that a reclaim path exists, on evidence never collected.
+        # The suite route is deliberately unaffected: its EXCHANGE_ARCHIVE token is already
+        # disabled-filtered upstream, so its presence IS the measurement.
+        $rec = Get-Ex03Rec -SkuList @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -NoDisabledPlansMap
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'No held subscription that includes Litigation Hold'
+    }
+
     It 'positive control: the SAME stack with the archive plan ENABLED still qualifies (the gate suppresses only a disabled plan)' {
         # Non-vacuity for the control above. Without it, deleting the P1+EOA route outright --
         # or failing closed whenever the disabled-plans map is absent, which is the normal case
@@ -59783,6 +59797,11 @@ Describe 'EX-03 -- 010 INACTIVE_HOLD qualifying-entitlement widening' {
         # legitimately-entitled holder to Review.
         $rec = Get-Ex03Rec -SkuList @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
         $rec | Should -Not -BeNullOrEmpty
+        # CONFIDENCE, not just the absence of the no-entitlement text. Without this the control
+        # passes on a result that does NOT qualify -- Review plus some other wording would
+        # satisfy the text assertion alone, and the whole point of the route is that it reaches
+        # the confident branch (CodeRabbit #225).
+        $rec.Confidence | Should -Be 'High' -Because 'a measured-enabled Plan 1 + Archiving stack is a qualifying entitlement, not a hedge'
         $rec.Text | Should -Not -Match 'No held subscription that includes Litigation Hold' -Because 'the Plan 1 + Archiving combination is a qualifying entitlement when the plan is on'
     }
 
@@ -59793,7 +59812,7 @@ Describe 'EX-03 -- 010 INACTIVE_HOLD qualifying-entitlement widening' {
         $rec.Savings | Should -Be 300 -Because 'EX-03 moves only Confidence and text; the forward-looking full-cost booking stays'
         $rec.Tier | Should -Be 1
         $rec.Text | Should -Match 'No held subscription that includes Litigation Hold'
-        $rec.Text | Should -Match '\. Option 1: upgrade to a qualifying entitlement'
+        $rec.Text | Should -Match '\. Option 1: consider whether upgrading to a qualifying entitlement'
         $rec.Text | Should -Match 'Business Premium' -Because 'F1: Business Premium now sits in the QUALIFYING list'
         $rec.Text | Should -Match '\. Option 2: review with the records owner whether the hold is still required'
         # The imperative form is banned outright on THIS option: it names removing a legal
@@ -59843,7 +59862,7 @@ Describe 'EX-03 -- 010 INACTIVE_HOLD qualifying-entitlement widening' {
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Review'
         $rec.Text | Should -Match 'F1/F3 do not include Litigation Hold'
-        $rec.Text | Should -Match '\. Option 1: upgrade to a qualifying entitlement'
+        $rec.Text | Should -Match '\. Option 1: consider whether upgrading to a qualifying entitlement'
     }
 
     It 'control: an E3 suite holder with the REAL row expansion keeps the pinned Enterprise phrase at High (suite wording outranks the token legs)' {
