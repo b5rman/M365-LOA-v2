@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,984 tests
+tests/                                   # 29 Pester test files, 5,993 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,33 +443,30 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.186** -- latest change below; the full history (191 entries) is in
+Current: **v0.9.187** -- latest change below; the full history (192 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.186 -- Room and equipment mailboxes are assessed by what their license entitles
+### v0.9.187 -- The Business 300-seat warning counts the right seats and states the right facts
 
-- Meeting rooms and equipment mailboxes are now assessed in one place, by the scenario
-  that understands them, instead of being handed a downgrade written for shared
-  mailboxes. A room carrying a premium suite previously drew a card proposing Exchange
-  Online Plan 2, priced across the whole account; that card is withdrawn, and the room's
-  own assessment states what is reclaimable and what has to stay.
-- The reclaim now asks whether anything **still on the account** supplies the right,
-  rather than matching product names. A room on Microsoft 365 E3 or E5 holds Exchange
-  Online Plan 2 as part of the suite, which the previous name-matching missed entirely
-  -- so an oversized mailbox, a mailbox whose size could not be measured, and a mailbox
-  with an auto-expanding archive were each having their only qualifying license booked
-  for removal. One of those cards was recommending removal of the very license its own
-  note told the reader to keep. **Those shapes now book nothing.**
-- The hold question is asked once and answered once. A room holding an unrelated
-  co-licensed product used to take a different path and reach a different answer about
-  the same mailbox.
-- When every removal candidate turns out to be blocked, the card stays visible at zero
-  savings and names the blocker, instead of disappearing. A finding that cannot be acted
-  on is still worth seeing; silence reads as nothing found.
-- Rooms holding an add-on already claimed elsewhere in the report no longer have it
-  counted twice.
-- **Test coverage**: gated on 5,984 passing Pester tests (33 added), with each money
-  change reproduced against the real evaluation chain and its euro figure recorded
-  before and after.
+- The warning that a tenant is approaching Microsoft's 300-seat cap on the Business
+  family no longer counts Apps for business toward the total. That subscription sits
+  outside the Business Basic/Standard/Premium cap under a separate 300-seat limit of its
+  own, so including it inflated the figure and could raise the warning on a tenant that
+  was not near the limit. Business Basic, Business Standard and Business Premium continue
+  to count.
+- The headline says "assigned", not "provisioned". The number is a count of seats
+  assigned to users, and calling it provisioned named a different quantity the row never
+  computes -- a tenant showing 260 assigned against 300 purchased has far less headroom
+  than the word "provisioned" implies.
+- The trial sentence no longer quotes a seat count. It previously reported the whole
+  subscription's seats as trial-covered whenever any part of it was a trial, so a tenant
+  with 200 paid and 60 trial Business Standard seats read as "260 seats are trial-
+  covered". The audit's data cannot separate those two figures, so the count is dropped
+  rather than corrected: the sentence now states only what is actually known -- that at
+  least one subscription is a trial, and that its seats lapse on expiry unless it is
+  converted. Reporting an exact trial-seat count is filed as separate future work.
+- **Test coverage**: gated on 5,993 passing Pester tests (9 added), including a control
+  re-pointed onto a subscription where it still discriminates -- after the split, the
+  one it previously used passed for a second reason and no longer proved what it claimed.
 
 See [LICENSE](LICENSE) for details.
