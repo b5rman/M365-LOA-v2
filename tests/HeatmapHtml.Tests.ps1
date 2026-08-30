@@ -3228,6 +3228,14 @@ Describe 'M365-Heatmap.ps1 -- tile membership + category/tile lens split (BF-141
             @($keys | Where-Object { $lower.Contains($_) -and $_ -ne 'default' }).Count |
                 Should -BeGreaterThan 0 -Because "catColor('$cat') must find a key before falling through to 'default'"
         }
+        # THE LOOP ABOVE IS SUBSTRING-BASED, exactly as catColor() is, which makes it blind to
+        # the one thing it most needs to catch here: delete the dedicated
+        # 'unattended license review' key and add any generic key that happens to be a substring
+        # of the category name -- 'review' would do it -- and the loop still passes while the
+        # tile silently takes a different colour. 'Unattended License Compliance' is DIFFERENT
+        # and deliberately not pinned this way: it is designed to ride the shared 'compliance'
+        # key, so requiring a dedicated one would pin a key that should not exist.
+        $keys | Should -Contain 'unattended license review' -Because 'this category has its own colour and must not fall back to a generic key that merely shares a word with it'
     }
 }
 
