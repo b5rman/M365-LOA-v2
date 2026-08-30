@@ -154,6 +154,12 @@
                 # reading a suite-derived token needs only the not-disabled half, since its
                 # presence already survived the filter.
                 $rawPartnumberPlanOk010 = ($dpMapAvailable010 -and -not $exoP2PlanDisabled010)
+                # AND THE PLAN 1 SIDE OF THE CONJUNCTION. The archive half was gated but its
+                # partner never was: a held EXCHANGESTANDARD stays in EffectiveSkuSet as a raw
+                # partnumber even with Plan 1 switched off, so "Plan 1 + Archiving" could be
+                # asserted with the Plan 1 disabled and only the archive enabled. Both halves of
+                # a conjunction have to be measured, or the conjunction proves nothing.
+                $exoP1PlanDisabled010 = ($null -ne $dpArchive010 -and @($dpArchive010 | Where-Object { $_ -eq 'EXCHANGESTANDARD' }).Count -gt 0)
                 # WORDING ONLY -- this decides which product the qualifying-source sentence names,
                 # and NEVER whether the card qualifies. (The separate question of giving SPB its
                 # own entitlement leg is an owner decision, tracked with the catalogue-row fix.)
@@ -251,7 +257,7 @@
                 $hasExoP1ArchiveHold = (
                     @($ctx.SkuList | Where-Object { $_ -in @('EXCHANGESTANDARD', 'EXCHANGESTANDARD_GOV', 'EXCHANGESTANDARD_STUDENT', 'EXCHANGESTANDARD_ALUMNI') }).Count -gt 0 -and
                     @($ctx.SkuList | Where-Object { $_ -in @('EXCHANGE_ARCHIVE','EXCHANGEARCHIVE_ADDON') }).Count -gt 0 -and
-                    $archiveAddonUsable010
+                    $archiveAddonUsable010 -and -not $exoP1PlanDisabled010
                 )
                 # EX-03 / F1 (Learn-confirmed): the entitlement test ALSO runs at plan-token
                 # level over ctx.EffectiveSkuSet (held partnumbers plus each held SKU's
@@ -319,7 +325,7 @@
                 # means "never checked". The add-on half ($hasEoaAddonToken) already carries its
                 # own map requirement, so the OR stays honest on both sides.
                 $eoaTokenUsable010 = ($dpMapAvailable010 -and -not $archivePlanDisabled010)
-                $hasP1EoaTokens   = ($null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGESTANDARD') -and (($eoaTokenUsable010 -and $ctx.EffectiveSkuSet.Contains('EXCHANGE_ARCHIVE')) -or $hasEoaAddonToken))
+                $hasP1EoaTokens   = ($null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGESTANDARD') -and -not $exoP1PlanDisabled010 -and (($eoaTokenUsable010 -and $ctx.EffectiveSkuSet.Contains('EXCHANGE_ARCHIVE')) -or $hasEoaAddonToken))
                 $hasInactiveMailboxEntitlement = $hasExpensiveHoldSku -or $hasExoP2Hold -or $hasExoP1ArchiveHold -or $hasExoP2Token -or $hasP1EoaTokens
                 $rec = [Recommendation]::new()
                 $rec.Tag  = 'INACTIVE_HOLD'

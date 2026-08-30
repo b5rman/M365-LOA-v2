@@ -59858,6 +59858,17 @@ Describe 'EX-03 -- 010 INACTIVE_HOLD qualifying-entitlement widening' {
         $rec.Text | Should -Match 'No held subscription that includes Litigation Hold'
     }
 
+    It 'BOTH halves of the Plan 1 + Archiving conjunction must be enabled (CodeRabbit #225)' {
+        # The archive half was gated and its partner was not: a held EXCHANGESTANDARD stays in
+        # EffectiveSkuSet as a raw partnumber with Plan 1 switched off, so "Plan 1 + Archiving"
+        # could be asserted on an enabled archive over a dead mailbox plan. A conjunction whose
+        # halves are not both measured proves nothing.
+        $rec = Get-Ex03Rec -SkuList @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -DisabledPlans @('EXCHANGESTANDARD')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'No held subscription that includes Litigation Hold'
+    }
+
     It 'CONTROL: an EMPTY map is available and still qualifies -- absent is not the same as empty' {
         # The discriminator that keeps the fix above from over-demoting. An empty map is the
         # normal shape for a user with nothing disabled, and it must stay a measured negative;
