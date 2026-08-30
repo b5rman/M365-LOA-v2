@@ -330,10 +330,14 @@
                 # disclosure exists because a robot logon is indistinguishable from a person's; a
                 # human Teams signal is the thing that distinguishes them, so where one exists the
                 # limit does not apply and stating it would gut a sound finding.
-                # No ' -- ' inside the sentence: cleanBody rewrites it to a comma before the
-                # dashboards split on sentence boundaries, which would leave a comma splice.
+                # TWO SENTENCES, not one joined by ' -- ': cleanBody rewrites that separator to a
+                # comma before the dashboards split on (?<=[.!?])\s+(?=[A-Z0-9]), so the joined
+                # form rendered as a comma splice inside one bullet. As two sentences each half
+                # lands as its own bullet and the boundary is real. The "rests on the sign-in
+                # record alone" half is only TRUE because of the gate above -- with a Teams
+                # signal present it would be a false statement about the audit's own evidence.
                 $limitNote274 = if ($hasHumanActivity274) { '' } else {
-                    " An unattended robot can sign in with this account's own credentials, so a recorded sign-in on its own cannot be told apart from the automation's own logon."
+                    " An unattended robot can sign in with this account's own credentials, so a recorded sign-in cannot be told apart from the automation's own logon. This finding rests on the sign-in record alone."
                 }
             } else {
                 # Name the signals that actually fired, so the reader can check the claim

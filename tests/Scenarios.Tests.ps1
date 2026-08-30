@@ -61756,6 +61756,29 @@ Describe 'EX-10 -- 274-UnattendedRpaReview: unattended/RPA license on a human-st
         $r[0].ComplianceCost | Should -Be 0
     }
 
+    It 'EX-36 BOTH LEGS: a recent sign-in ALONGSIDE a human Teams signal drops the disclosure' {
+        # THE SHAPE THAT SLIPPED THROUGH. Personhood is (sign-in OR Teams) and the text tests
+        # the sign-in leg FIRST, so before the gate an account with BOTH was told the finding
+        # "rests on the sign-in record alone" -- false, and false on precisely the population
+        # where the finding is STRONGEST. Neither the DISCLOSES test nor the CONTROL above could
+        # see it: the first clears TeamsCalls, the second clears LastSignIn, so each exercises
+        # exactly one leg. Cross-vendor review (grok) found it by reading the branch ORDER
+        # against those fixtures rather than the arms in isolation.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3_RPA1')
+        $ctx.DaysSinceSignIn = 10
+        $ctx.LastSignIn = (Get-Date).AddDays(-10).ToString('yyyy-MM-dd')
+        $ctx.HasAnyActivity = $true
+        $ctx.TeamsCalls = 4
+        $ctx.TeamsTotal = 4
+        $r = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant)
+        $r.Count | Should -Be 1
+        $r[0].Tag | Should -Be 'UNATTENDED_HUMAN_USE' -Because 'both legs firing is still a finding -- the strongest one'
+        $r[0].Text | Should -Not -Match 'rests on the sign-in record alone' -Because 'a human Teams signal IS the thing a robot logon cannot fake, so the limit does not apply'
+        $r[0].Text | Should -Not -Match "cannot be told apart from the automation's own logon"
+        $r[0].Confidence | Should -Be 'Review' -Because 'dropping the disclosure must not silently promote confidence'
+    }
+
     It 'EX-36 CONTROL: the activity leg and every hygiene arm stay clear of the sign-in disclosure' {
         # The discriminating half, in both directions. The activity leg rests on Teams
         # signals that need a live participant, so the sentence would be false there; the
