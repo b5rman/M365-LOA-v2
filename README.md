@@ -472,7 +472,9 @@ Current: **v0.9.185** -- latest change below; the full history (190 entries) is 
 - The first notice reads the tenant-wide protection setting in a way that cannot mistake
   "off" for "on". Exchange Online can return that setting as text rather than as a true or
   false value, and the original reading treated any text at all as "on" -- so a tenant with
-  the protection switched off could have been told it was exposed.
+  the protection switched off could have been told it was exposed. Where the setting cannot
+  be read at all, no notice appears: that is an unmeasured result, not a confirmation that
+  the tenant is clean.
 - **Test coverage**: gated on 5,951 passing Pester tests (71 added), including a parity
   matrix that flips each condition governing these two notices in turn and asserts the
   narrative line appears exactly when its summary row does, so neither surface can be
