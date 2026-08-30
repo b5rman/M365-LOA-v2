@@ -19830,7 +19830,10 @@ Describe 'Spec Lane B -- EX-07(a)/EX-08 EA-vehicle disclosure sweep (190/278)' {
             # 'Confirmed clear,' matched the REPLACEMENT text too ("...state is confirmed
             # clear, this move...") because PowerShell's -Match is case-insensitive and
             # unanchored -- the pin failed the fix it was written to protect.
-            $rec.Text | Should -Not -CMatch '\.\s+Confirmed clear,' -Because 'the conditional must not open as a completed determination'
+            # `(^|\.\s+)` -- sentence start OR string start. Anchoring on the period alone left
+            # the banned form reachable as the FIRST text in the card, where there is no
+            # preceding sentence to anchor against (CodeRabbit #226).
+            $rec.Text | Should -Not -CMatch '(^|\.\s+)Confirmed clear,' -Because 'the conditional must not open as a completed determination, at any position'
             $rec.Text | Should -Match '246[.,]84' -Because 'the figure stays visible for comparison (decimal separator is culture-dependent)'
         }
     }
