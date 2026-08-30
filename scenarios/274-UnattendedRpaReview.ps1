@@ -323,7 +323,18 @@
                 # AUDIT'S EVIDENCE, never a hedge about the customer's estate, and it stays
                 # on this leg alone -- the activity leg rests on Teams signals, which are
                 # stronger.
-                $limitNote274 = " An unattended robot can sign in with this account's own credentials, so a recorded sign-in cannot be told apart from the automation's own logon -- this finding rests on the sign-in record alone."
+                # GATED ON THE ABSENCE OF THE OTHER LEG. Personhood is (sign-in OR Teams) and this
+                # arm is tested first, so an account with BOTH a recent sign-in and a live Teams
+                # signal would otherwise be told the finding "rests on the sign-in record alone" --
+                # false, and false on precisely the population where the finding is STRONGEST. The
+                # disclosure exists because a robot logon is indistinguishable from a person's; a
+                # human Teams signal is the thing that distinguishes them, so where one exists the
+                # limit does not apply and stating it would gut a sound finding.
+                # No ' -- ' inside the sentence: cleanBody rewrites it to a comma before the
+                # dashboards split on sentence boundaries, which would leave a comma splice.
+                $limitNote274 = if ($hasHumanActivity274) { '' } else {
+                    " An unattended robot can sign in with this account's own credentials, so a recorded sign-in on its own cannot be told apart from the automation's own logon."
+                }
             } else {
                 # Name the signals that actually fired, so the reader can check the claim
                 # against their own knowledge of the account rather than take it on trust.
