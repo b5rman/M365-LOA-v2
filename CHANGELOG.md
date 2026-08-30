@@ -28,7 +28,7 @@ Pester test count the change was gated on. The current release is summarised in
   on is still worth seeing; silence reads as nothing found.
 - Rooms holding an add-on already claimed elsewhere in the report no longer have it
   counted twice.
-- **Test coverage**: gated on 5,981 passing Pester tests (30 added), with each money
+- **Test coverage**: gated on 5,983 passing Pester tests (32 added), with each money
   change reproduced against the real evaluation chain and its euro figure recorded
   before and after.
 

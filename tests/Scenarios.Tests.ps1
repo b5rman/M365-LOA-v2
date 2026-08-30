@@ -5161,7 +5161,13 @@ Describe 'Scenario evaluation -- 160-RoomEquipment' {
             # unlicensed branch in every state, and the open/unmeasured licensed arm --
             # must stay money-free.
             $euro = [char]0x20AC
-            foreach ($r in @($script:r160All | Where-Object { $_ -ne $script:r160State1L })) {
+            # Non-vacuity (CodeRabbit on #228): if $r160All ever resolved empty the loop body
+            # would never run and every euro/Savings/Tier pin below would silently skip, while
+            # the assertion after the loop still passed because it reads $r160State1L directly.
+            $r160MoneyFree = @($script:r160All | Where-Object { $_ -ne $script:r160State1L })
+            $r160MoneyFree.Count | Should -Be (@($script:r160All).Count - 1) -Because 'the carve-out must remove exactly one card and leave the rest to assert'
+            $r160MoneyFree.Count | Should -BeGreaterThan 0 -Because 'the loop below must actually iterate'
+            foreach ($r in $r160MoneyFree) {
                 $r.Text | Should -Not -Match ([regex]::Escape($euro))
                 $r.Savings | Should -Be 0
                 $r.Tier | Should -Be 2
@@ -60813,10 +60819,17 @@ Describe 'Lane D fix round -- 160 entitlement-aware reclaim, single-claimant and
         $addon.Count | Should -BeGreaterThan 0 -Because 'non-vacuity: 026 must genuinely fire on a room'
         ([string[]]$addon[0].Metadata.FlaggedSkus) | Should -Contain 'POWER_BI_PRO'
 
-        $rec = @($res | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })
-        if ($rec.Count -gt 0) {
-            ([string[]]$rec[0].Metadata.FlaggedSkus) | Should -Not -Contain 'POWER_BI_PRO' -Because '026 claimed it first'
-        }
+        # ASSERTED, not guarded (CodeRabbit on #228). The original `if ($rec.Count -gt 0)`
+        # wrapper hid the actual outcome, and the outcome is stronger than the exclusion it
+        # was written to check: 026 claims BOTH Power BI SKUs, so $userNonRoomSkus empties
+        # completely, no SKU is retained for size or hold, and 160 falls through to its
+        # `return $null` at the end of the chain. 160 does not merely omit POWER_BI_PRO from
+        # its claim -- it has nothing left to say about this room at all.
+        # Measured, not assumed: a first attempt at this pin asserted Count -eq 1 (the shape
+        # the guard had implied) and failed against the real chain.
+        $rec.Count | Should -Be 0 -Because '026 claimed every non-room SKU, so 160 has no unclaimed cost left to book'
+        @($res | Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus') -and ([string[]]$_.Metadata.FlaggedSkus) -contains 'POWER_BI_PRO' }).Count |
+            Should -Be 1 -Because 'exactly ONE card may claim that SKU, and it must be 026'
         @($res | Where-Object { $_.Tag -eq 'PBI_OVERLAP' }).Count | Should -Be 0 -Because '175:34 defers to the same 026 stamp'
 
         # Control: unchained, 160 books BOTH Power BI SKUs -- so the exclusion above is
@@ -60833,7 +60846,11 @@ Describe 'Lane D fix round -- 160 entitlement-aware reclaim, single-claimant and
             $s = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\$f" -Raw
             $s.Length | Should -BeGreaterThan 1000 -Because "non-vacuity: $f must actually have been read"
             $code = (Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\$f" | Where-Object { -not $_.TrimStart().StartsWith('#') }) -join "`n"
-            $code | Should -Not -Match '\$rec\.Metadata'
+            # ANY .Metadata access, not just `$rec.Metadata` (CodeRabbit on #228): keying the
+            # guard to one variable name let a scenario rename its rec -- `$r.Metadata[...]`
+            # -- and start stamping while this test stayed green, which is exactly the
+            # mutation this pin exists to catch.
+            $code | Should -Not -Match '\.Metadata' -Because "$f must stamp nothing, under any variable name"
         }
         $tags160 = (Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\160-RoomEquipment.ps1" |
             Where-Object { $_ -match '\$roomClaimTags\s*=' }) -join ''
