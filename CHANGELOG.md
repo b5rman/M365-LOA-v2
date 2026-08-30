@@ -30,7 +30,7 @@ Pester test count the change was gated on. The current release is summarised in
 - **No savings figure, tier, or confidence value moves anywhere in this release** --
   six fixtures hold the money output byte-identical to the previous release for the
   same inputs.
-- **Test coverage**: gated on 5,868 passing Pester tests (15 added: all six reworded
+- **Test coverage**: gated on 5,880 passing Pester tests (16 added: all six reworded
   sites, the within-family negative control that proves the disclosure is targeted
   rather than blanket, the surgical-edit contract on the checklist file, and a gate
   proving every other checklist entry is untouched -- its steps for all of them, and
@@ -63,11 +63,13 @@ Pester test count the change was gated on. The current release is summarised in
   long enough -- and say to confirm the terms with the licensing reseller rather than
   presenting them as measured fact. The same guidance reaches the remediation
   checklist.
-- **Test coverage**: gated on 5,853 passing Pester tests (12 added: Business Premium
+- **Test coverage**: gated on 5,864 passing Pester tests (23 added: Business Premium
   qualifying through its bundled archiving, the disabled-archive control that proves
   the check fails closed, the Business Standard and Office 365 E1 review demotions,
   the suite-plus-add-on shape, the F-series-with-Plan-2 case that previously read the
-  wrong card, and a control proving Exchange Server archiving never qualifies).
+  wrong card, a control proving Exchange Server archiving never qualifies, and one test
+  per route that could previously claim a hold-capable subscription without checking
+  whether its Exchange plan was switched on).
 
 ### v0.9.182 -- A Business-only Cloud PC releases the standalone Windows reclaim
 

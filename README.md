@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,868 tests
+tests/                                   # 29 Pester test files, 5,880 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -470,7 +470,7 @@ Current: **v0.9.184** -- latest change below; the full history (189 entries) is 
 - **No savings figure, tier, or confidence value moves anywhere in this release** --
   six fixtures hold the money output byte-identical to the previous release for the
   same inputs.
-- **Test coverage**: gated on 5,868 passing Pester tests (15 added: all six reworded
+- **Test coverage**: gated on 5,880 passing Pester tests (16 added: all six reworded
   sites, the within-family negative control that proves the disclosure is targeted
   rather than blanket, the surgical-edit contract on the checklist file, and a gate
   proving every other checklist entry is untouched -- its steps for all of them, and
