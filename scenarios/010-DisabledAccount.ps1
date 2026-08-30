@@ -154,11 +154,21 @@
                 # reading a suite-derived token needs only the not-disabled half, since its
                 # presence already survived the filter.
                 $rawPartnumberPlanOk010 = ($dpMapAvailable010 -and -not $exoP2PlanDisabled010)
-                # SUPPRESS ONLY ON A POSITIVE RECORD here, deliberately unlike the add-on leg.
-                # These raw-SkuList legs are a documented FALLBACK for channel spellings whose
-                # suiteIncludes rows may be absent and for null-set contexts; the measured-enabled
-                # case is already carried by $hasExoP2Token, which IS disabled-filtered. Demanding
-                # an available map would therefore disable the fallback exactly when it is needed.
+                # WORDING ONLY -- this decides which product the qualifying-source sentence names,
+                # and NEVER whether the card qualifies. (The separate question of giving SPB its
+                # own entitlement leg is an owner decision, tracked with the catalogue-row fix.)
+                $holdsBusinessPremium010 = @($ctx.SkuList | Where-Object {
+                    $_ -eq 'SPB' -or (Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -eq 'SPB'
+                }).Count -gt 0
+                # THE FALLBACK ROLE AND THE MAP ARE ORTHOGONAL -- an earlier version of this note
+                # conflated them to argue these legs should suppress only on a positive record.
+                # They are the fallback for channel spellings whose suiteIncludes rows may be
+                # absent, which is a CATALOGUE gap; the map is built in SkuInventory's same
+                # per-user loop as SkuList itself, from the same source, with no separate stage
+                # that can fail (SkuInventory.psm1:724-761). So on a live run the map is
+                # effectively always present and requiring it costs the fallback nothing; the
+                # absent-map case is reachable from hand-built contexts, where failing closed on
+                # a High-confidence money claim is the direction to fail.
                 $expensiveHoldSkus = @(
                     "SPE_E5","SPE_E3","MICROSOFT365_E3","MICROSOFT365_E5","ENTERPRISEPACK","ENTERPRISEPREMIUM",
                     "M365EDU_A3_FACULTY","M365EDU_A3_STUDENT","M365EDU_A5_FACULTY","M365EDU_A5_STUDENT",
@@ -319,13 +329,23 @@
                         # the standalone add-on partnumber) -- both are the P1+EOA route,
                         # never the Business Premium wording below.
                         "The account holds Exchange Online Plan 1 plus the Exchange Online Archiving add-on, which together support Litigation Hold and Inactive Mailbox conversion. One alternative is to convert the mailbox to an Inactive Mailbox."
-                    } else {
-                        # Reached only via the token conjunction without a Plan-2 token or
-                        # add-on partnumber -- measured against the live catalogue, SPB is
-                        # the only such row, so naming Business Premium here is exact (see
-                        # the measurement note above; a future bundling suite would need its
-                        # own wording).
+                    } elseif ($holdsBusinessPremium010) {
+                        # NAMED ONLY WHEN ACTUALLY HELD. This branch used to say Business
+                        # Premium unconditionally, on a measurement that SPB was the only
+                        # catalogue row reaching it -- true until the disabled-plan guard on
+                        # $hasExpensiveHoldSku above gave Enterprise suites a way to fall past
+                        # it. An E3 whose Plan 2 is switched off still satisfies the Plan 1 +
+                        # Archiving conjunction, lands here, and was told "Business Premium
+                        # includes ..." about a product it does not hold. A guard that changes
+                        # which branch a population reaches has to be checked against what that
+                        # branch SAYS, not only against its Savings and Confidence -- the three
+                        # tests added with the guard all passed while this rendered.
                         "Business Premium includes Exchange Online Archiving, which supports Litigation Hold and Inactive Mailbox conversion. One alternative is to convert the mailbox to an Inactive Mailbox."
+                    } else {
+                        # Capability, not product: the conjunction is all this branch measured,
+                        # and any suite can now reach it. Naming the plans is exact for every
+                        # holder; naming a product would be a guess about which one bundled them.
+                        "This account's licensing includes Exchange Online Plan 1 with Exchange Online Archiving, which together support Litigation Hold and Inactive Mailbox conversion. One alternative is to convert the mailbox to an Inactive Mailbox."
                     }
                     $rec.Text = "Account is disabled but retains a paid license ($([char]0x20AC)$($userMonthlyCost.ToString('N2'))/mo) due to litigation hold. Removing the license alone is not safe -- it triggers a 30-day grace period after which mailbox content is permanently deleted. $qualSourceClause That is achieved by deleting the user account while the hold is active, and it retains all content for eDiscovery at no per-user cost. Review whether inactive-mailbox conversion is appropriate after confirming hold coverage and obtaining legal/records-owner approval. Annual savings if conversion proceeds: $([char]0x20AC)$($userAnnualCost.ToString('N2'))."
                 } else {

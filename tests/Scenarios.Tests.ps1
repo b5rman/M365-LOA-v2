@@ -59804,6 +59804,14 @@ Describe 'EX-03 -- 010 INACTIVE_HOLD qualifying-entitlement widening' {
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'High'
         $rec.Text | Should -Not -Match 'No held subscription that includes Litigation Hold'
+        # AND IT MUST NOT NAME THE WRONG PRODUCT. This exact fixture is what made the
+        # Business-Premium branch newly reachable for an Enterprise suite: the guard above sends
+        # it past $hasExpensiveHoldSku into the Plan 1 + Archiving conjunction, which used to
+        # close with "Business Premium includes ..." to a customer holding E3. The Confidence
+        # and Savings assertions above passed the whole time -- a guard that moves a population
+        # between branches has to be checked against what the branch SAYS.
+        $rec.Text | Should -Not -Match 'Business Premium' -Because 'this account holds E3, not Business Premium'
+        $rec.Text | Should -Match 'Exchange Online Plan 1 with Exchange Online Archiving' -Because 'the capability is exact for every holder that reaches this branch'
     }
 
     It 'suite leg: an E3 with only EXCHANGE_ARCHIVE disabled KEEPS the entitlement (Plan 2 is what holds)' {
