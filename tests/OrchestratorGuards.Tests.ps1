@@ -755,3 +755,422 @@ Describe 'cubic PR #167 r1 -- CaDataLoaded really is a TenantContext key (the de
         }
     }
 }
+
+# ================================================================
+# EX-15 / EX-01 tenant-row counters + unassigned MDO entitlements
+# ================================================================
+# The counters live as inline top-level code in the orchestrator's per-user loop (the
+# spec places every EffectiveSkuSet read in the orchestrator -- SummaryEngine never
+# re-derives SKU logic), so per this suite's convention they are covered by (a) exact
+# source-shape pins and (b) inline-replicated predicate logic exercised against the
+# REAL catalogue (M365SkuData.json), with the load-bearing data facts pinned so a
+# catalogue change that invalidates a control is loud, not silent.
+#
+# MEDIUM-6 lockstep: the replicas below do NOT restate the token literals. They EXTRACT
+# them from the orchestrator source at runtime, so source and replica cannot diverge
+# silently. The old failure mode was structural: the pins tied source <-> pin string but
+# nothing tied pin string <-> replica, so an author editing the source AND its pin
+# together (the natural response to a failing pin) left the replica exercising the old
+# list, all green.
+
+Describe 'EX-15 / EX-01 counters -- source-shape assertions (M365-LOA-v08.ps1)' {
+
+    It 'Declares both counters and both token lists BEFORE the per-user loop' {
+        $loopIdx = $script:orchestratorSource.IndexOf('foreach ($upn in $allUPNs)')
+        $loopIdx | Should -BeGreaterThan -1
+        foreach ($frag in @(
+            "`$exSpoTokens = @('SHAREPOINTSTANDARD','SHAREPOINTENTERPRISE','SHAREPOINTDESKLESS','WACONEDRIVESTANDARD','WACONEDRIVEENTERPRISE')",
+            "`$exMdoTokens = @('ATP_ENTERPRISE','THREAT_INTELLIGENCE')",
+            '$exSpoNoMdoCount = 0',
+            '$exMdoScopedSharedCount = 0'
+        )) {
+            $idx = $script:orchestratorSource.IndexOf($frag)
+            $idx | Should -BeGreaterThan -1 -Because "counter/token declaration '$frag' must exist"
+            $idx | Should -BeLessThan $loopIdx -Because "'$frag' must be initialized before the loop"
+        }
+    }
+
+    It 'EX-15 predicate is the exact licensed-non-guest SPO-without-MDO conjunction (M3 + MEDIUM-5 discriminators)' {
+        $script:orchestratorSource.IndexOf('if ($ctx.IsLicensed -and -not $ctx.IsGuest -and $_exHasSpo -and -not $_exHasMdo) { $exSpoNoMdoCount++ }') |
+            Should -BeGreaterThan -1
+    }
+
+    It 'ONE null-guarded EffectiveSkuSet walk feeds both counters, inside the loop and before scenario evaluation' {
+        $loopIdx = $script:orchestratorSource.IndexOf('foreach ($upn in $allUPNs)')
+        $walkIdx = $script:orchestratorSource.IndexOf('$_exHasSpo = $false; $_exHasMdo = $false')
+        $gateIdx = $script:orchestratorSource.IndexOf('if ($null -ne $ctx.EffectiveSkuSet) {')
+        $evalIdx = $script:orchestratorSource.IndexOf('$recommendations = Invoke-Scenarios')
+        $walkIdx | Should -BeGreaterThan $loopIdx
+        $gateIdx | Should -BeGreaterThan $walkIdx -Because 'the readings are initialized before the null-guarded walk'
+        $evalIdx | Should -BeGreaterThan $gateIdx
+        # The walk must sit OUTSIDE the IsLicensed gate -- an unlicensed shared mailbox
+        # still needs its "does it hold its own MDO entitlement" reading (HIGH-1).
+        $licIdx = $script:orchestratorSource.IndexOf('if ($ctx.IsLicensed -and -not $ctx.IsGuest')
+        $licIdx | Should -BeGreaterThan $gateIdx
+    }
+
+    It 'EX-01 predicate carries the scope qualifier AND the own-entitlement exclusion (HIGH-1 + MEDIUM-3)' {
+        $script:orchestratorSource.IndexOf('if ($ctx.IsSharedMailbox -and $ctx.MdoCoverageNonBuiltIn -and $ctx.MdoSharedDomainOk -and -not $_exHasMdo) { $exMdoScopedSharedCount++ }') |
+            Should -BeGreaterThan -1
+    }
+
+    It 'Supply figure is UNASSIGNED seats: alias hop, DR-007 CapabilityStatus skip, Enabled+Warning-Consumed, floored per subscription' {
+        $script:orchestratorSource.IndexOf('[int]$exMdoUnassignedUnits = 0') | Should -BeGreaterThan -1
+        $script:orchestratorSource.IndexOf('$_exCanon = Resolve-SkuCanonicalBase -Sku $_exHeld -SkuData $SkuData') |
+            Should -BeGreaterThan -1
+        $script:orchestratorSource.IndexOf("if (`$_exSku.CapabilityStatus -and `$_exSku.CapabilityStatus -ne 'Enabled') { continue }") |
+            Should -BeGreaterThan -1
+        $script:orchestratorSource.IndexOf('$_exFree = [int]$_exSku.PrepaidUnits.Enabled + [int]$_exSku.PrepaidUnits.Warning - [int]$_exSku.ConsumedUnits') |
+            Should -BeGreaterThan -1
+        $script:orchestratorSource.IndexOf('if ($_exFree -gt 0) { $exMdoUnassignedUnits += $_exFree }') |
+            Should -BeGreaterThan -1
+        # The retired prepaid-total form must not come back: it is not comparable to the
+        # requirement count and reads "compliant" on a short tenant (HIGH-1).
+        $script:orchestratorSource | Should -Not -Match '\$exMdoEntitlementUnits'
+    }
+
+    It 'Threads all five new parameters into the Build-ExecutiveSummary call site' {
+        foreach ($frag in @(
+            '-AtpSpoTeamsOdbEnabled ($TenantContext.AtpSpoTeamsOdbEnabled -eq $true)',
+            '-AtpPolicyLoaded ($TenantContext.AtpPolicyLoaded -eq $true)',
+            '-SpoAccessNoMdoCount $exSpoNoMdoCount',
+            '-MdoScopedSharedCount $exMdoScopedSharedCount',
+            '-MdoUnassignedUnits $exMdoUnassignedUnits'
+        )) {
+            $script:orchestratorSource.IndexOf($frag) | Should -BeGreaterThan -1 -Because "call site must pass '$frag'"
+        }
+    }
+
+    It 'TenantContext carries the EX-15 toggle keys from ExoData (a -SkipEXO run flows false/false naturally)' {
+        $script:orchestratorSource.IndexOf('AtpSpoTeamsOdbEnabled = ($ExoData.AtpSpoTeamsOdbEnabled -eq $true)') |
+            Should -BeGreaterThan -1
+        $script:orchestratorSource.IndexOf('AtpPolicyLoaded       = ($ExoData.AtpPolicyLoaded -eq $true)') |
+            Should -BeGreaterThan -1
+    }
+
+    It 'MEDIUM-6 -- exactly ONE MDO token literal list in the file, and every consumer reads the shared variable' {
+        # Two independent literal copies of one concept in one file is the drift this
+        # guard exists to stop: only the first copy was pinned, so the pool-side copy
+        # could silently disagree with the per-user copy.
+        $litCount = ([regex]::Matches($script:orchestratorSource, "@\('ATP_ENTERPRISE','THREAT_INTELLIGENCE'\)")).Count
+        $litCount | Should -Be 1 -Because 'the MDO token list is declared once and reused'
+        # Both membership walks and the pool loop consume $exMdoTokens by name.
+        $script:orchestratorSource.IndexOf('foreach ($_exT in $exMdoTokens) { if ($ctx.EffectiveSkuSet.Contains($_exT)) { $_exHasMdo = $true; break } }') |
+            Should -BeGreaterThan -1
+        $script:orchestratorSource.IndexOf('foreach ($_exT in $exSpoTokens) { if ($ctx.EffectiveSkuSet.Contains($_exT)) { $_exHasSpo = $true; break } }') |
+            Should -BeGreaterThan -1
+        $script:orchestratorSource.IndexOf('$_exBearing = ($_exHeld -in $exMdoTokens -or $_exCanon -in $exMdoTokens)') |
+            Should -BeGreaterThan -1
+        $script:orchestratorSource.IndexOf('foreach ($_exTok in $exMdoTokens) {') | Should -BeGreaterThan -1
+    }
+}
+
+Describe 'EX-15 / EX-01 predicate logic (inline-replicated against the real catalogue)' {
+
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force -DisableNameChecking
+        $script:exSkuData = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
+
+        # MEDIUM-6 lockstep: derive the token arrays FROM the orchestrator source rather
+        # than restating them, so a source edit that the pins above accept still reaches
+        # the replicas below.
+        function script:Get-ExTokenListFromSource {
+            param([Parameter(Mandatory)][string]$VarName)
+            $pattern = '(?m)^\s*\$' + [regex]::Escape($VarName) + '\s*=\s*@\((?<body>[^)]*)\)\s*$'
+            $m = [regex]::Match($script:orchestratorSource, $pattern)
+            if (-not $m.Success) { throw "MEDIUM-6 lockstep: could not extract '$VarName' from M365-LOA-v08.ps1" }
+            return ,@([regex]::Matches($m.Groups['body'].Value, "'([^']+)'") | ForEach-Object { $_.Groups[1].Value })
+        }
+        $script:exSpoTokens = Get-ExTokenListFromSource -VarName 'exSpoTokens'
+        $script:exMdoTokens = Get-ExTokenListFromSource -VarName 'exMdoTokens'
+
+        # Replica of the orchestrator's shared EffectiveSkuSet walk.
+        function script:Get-ExSkuSetReadings {
+            param($EffectiveSkuSet)
+            $hasSpo = $false; $hasMdo = $false
+            if ($null -ne $EffectiveSkuSet) {
+                foreach ($t in $script:exSpoTokens) { if ($EffectiveSkuSet.Contains($t)) { $hasSpo = $true; break } }
+                foreach ($t in $script:exMdoTokens) { if ($EffectiveSkuSet.Contains($t)) { $hasMdo = $true; break } }
+            }
+            return @{ HasSpo = $hasSpo; HasMdo = $hasMdo }
+        }
+        # Replica of the EX-15 counter predicate (source-pinned above).
+        function script:Test-ExSpoNoMdoPredicate {
+            param([bool]$IsLicensed, [bool]$IsGuest = $false, $EffectiveSkuSet)
+            $r = Get-ExSkuSetReadings -EffectiveSkuSet $EffectiveSkuSet
+            return ($IsLicensed -and -not $IsGuest -and $r.HasSpo -and -not $r.HasMdo)
+        }
+        # Replica of the EX-01 requirement predicate (source-pinned above).
+        function script:Test-ExMdoScopedSharedPredicate {
+            param(
+                [bool]$IsSharedMailbox,
+                [bool]$MdoCoverageNonBuiltIn,
+                [bool]$MdoSharedDomainOk = $true,   # class default (Classes.psm1:182)
+                $EffectiveSkuSet
+            )
+            $r = Get-ExSkuSetReadings -EffectiveSkuSet $EffectiveSkuSet
+            return ($IsSharedMailbox -and $MdoCoverageNonBuiltIn -and $MdoSharedDomainOk -and -not $r.HasMdo)
+        }
+        # EffectiveSkuSet builder mirroring UserContext's held-row-only expansion
+        # (partnumber seeded + the held spelling's OWN suiteIncludes row).
+        function script:New-ExEffectiveSkuSet {
+            param([string[]]$SkuList)
+            $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            foreach ($sku in $SkuList) {
+                [void]$set.Add($sku)
+                if ($script:exSkuData.SuiteIncludes.ContainsKey($sku)) {
+                    foreach ($p in $script:exSkuData.SuiteIncludes[$sku]) { [void]$set.Add($p) }
+                }
+            }
+            return ,$set
+        }
+
+        # Replica of the orchestrator's UNASSIGNED MDO entitlement computation.
+        function script:Get-ExMdoUnassignedUnits {
+            param([array]$SubscribedSkus)
+            [int]$units = 0
+            foreach ($sku in @($SubscribedSkus)) {
+                if (-not $sku -or -not $sku.SkuPartNumber) { continue }
+                if ($sku.CapabilityStatus -and $sku.CapabilityStatus -ne 'Enabled') { continue }
+                $held  = $sku.SkuPartNumber
+                $canon = Resolve-SkuCanonicalBase -Sku $held -SkuData $script:exSkuData
+                $bearing = ($held -in $script:exMdoTokens -or $canon -in $script:exMdoTokens)
+                if (-not $bearing) {
+                    foreach ($rowKey in @($held, $canon)) {
+                        if ($script:exSkuData.SuiteIncludes.ContainsKey($rowKey)) {
+                            foreach ($t in $script:exMdoTokens) {
+                                if ($script:exSkuData.SuiteIncludes[$rowKey] -contains $t) { $bearing = $true; break }
+                            }
+                        }
+                        if ($bearing) { break }
+                    }
+                }
+                if ($bearing) {
+                    $free = [int]$sku.PrepaidUnits.Enabled + [int]$sku.PrepaidUnits.Warning - [int]$sku.ConsumedUnits
+                    if ($free -gt 0) { $units += $free }
+                }
+            }
+            return $units
+        }
+        function script:New-ExPoolSku {
+            param([string]$Part, [int]$Enabled, [int]$Consumed = 0, [int]$Warning = 0, [string]$CapabilityStatus = 'Enabled')
+            [PSCustomObject]@{
+                SkuPartNumber    = $Part
+                PrepaidUnits     = [PSCustomObject]@{ Enabled = $Enabled; Warning = $Warning }
+                ConsumedUnits    = $Consumed
+                CapabilityStatus = $CapabilityStatus
+            }
+        }
+    }
+
+    Context 'MEDIUM-6 lockstep -- the replicas really are driven by the source lists' {
+
+        It 'Extracts the SharePoint/OneDrive access token list from the orchestrator source' {
+            $script:exSpoTokens.Count | Should -BeGreaterThan 0
+            $script:exSpoTokens | Should -Contain 'SHAREPOINTSTANDARD'
+            $script:exSpoTokens | Should -Contain 'SHAREPOINTENTERPRISE'
+            $script:exSpoTokens | Should -Contain 'SHAREPOINTDESKLESS'
+            # MEDIUM-4: the two standalone OneDrive plans, added because they appear in
+            # ZERO suiteIncludes rows (pinned below) and so were unreachable before.
+            $script:exSpoTokens | Should -Contain 'WACONEDRIVESTANDARD'
+            $script:exSpoTokens | Should -Contain 'WACONEDRIVEENTERPRISE'
+        }
+
+        It 'Extracts the MDO token list from the orchestrator source, and it is exactly the two commercial spellings' {
+            @($script:exMdoTokens).Count | Should -Be 2
+            $script:exMdoTokens | Should -Contain 'ATP_ENTERPRISE'
+            $script:exMdoTokens | Should -Contain 'THREAT_INTELLIGENCE'
+        }
+    }
+
+    Context 'Catalogue data facts the controls below depend on (pinned so drift is loud)' {
+
+        It 'STANDARDPACK (E1) bundles SHAREPOINTSTANDARD and -- post-July-2026 check -- NO MDO token' {
+            $row = $script:exSkuData.SuiteIncludes['STANDARDPACK']
+            $row | Should -Contain 'SHAREPOINTSTANDARD'
+            $row | Should -Not -Contain 'ATP_ENTERPRISE'
+            $row | Should -Not -Contain 'THREAT_INTELLIGENCE'
+        }
+
+        It 'SPE_E3 bundles ATP_ENTERPRISE (July 2026 packaging)' {
+            $script:exSkuData.SuiteIncludes['SPE_E3'] | Should -Contain 'ATP_ENTERPRISE'
+        }
+
+        It 'SPB (Business Premium) bundles ATP_ENTERPRISE -- the suite arm of the HIGH-1 exclusion control' {
+            $script:exSkuData.SuiteIncludes['SPB'] | Should -Contain 'ATP_ENTERPRISE'
+        }
+
+        It 'Microsoft_365_F1_EEA_(no_Teams) bundles SHAREPOINTDESKLESS and no MDO token' {
+            $row = $script:exSkuData.SuiteIncludes['Microsoft_365_F1_EEA_(no_Teams)']
+            $row | Should -Contain 'SHAREPOINTDESKLESS'
+            $row | Should -Not -Contain 'ATP_ENTERPRISE'
+            $row | Should -Not -Contain 'THREAT_INTELLIGENCE'
+        }
+
+        It 'MEDIUM-4 -- WACONEDRIVESTANDARD/ENTERPRISE are real catalogue entries appearing in ZERO suiteIncludes rows' {
+            # This is exactly why they had to be added as literals: a standalone OneDrive
+            # holder's EffectiveSkuSet carries only the partnumber, so no suite expansion
+            # could ever produce a SharePoint token for them.
+            foreach ($t in @('WACONEDRIVESTANDARD','WACONEDRIVEENTERPRISE')) {
+                $script:exSkuData.FriendlyNames.ContainsKey($t) | Should -BeTrue -Because "$t is a real catalogue entry"
+                $rows = @($script:exSkuData.SuiteIncludes.Keys | Where-Object { $script:exSkuData.SuiteIncludes[$_] -contains $t })
+                $rows.Count | Should -Be 0 -Because "$t appears in no suiteIncludes row, so only a literal can reach it"
+            }
+        }
+
+        It 'MEDIUM-4 record -- the GOV/EDU MDO spellings are unreachable (no alias entry, no suiteIncludes row)' {
+            # Recorded so a future reader does not mistake the exact-match token list for
+            # an oversight: these exist as friendly names only.
+            foreach ($t in @('ATP_ENTERPRISE_GOV','ATP_ENTERPRISE_FACULTY','ATP_ENTERPRISE_STUDENT','ATP_ENTERPRISE_USGOV_GCCHIGH','THREAT_INTELLIGENCE_GOV')) {
+                $script:exSkuData.SuiteIncludes.ContainsKey($t) | Should -BeFalse -Because "$t has no suiteIncludes row"
+                $script:exSkuData.PlanCapabilityAliases.ContainsKey($t) | Should -BeFalse -Because "$t has no alias entry"
+                $rows = @($script:exSkuData.SuiteIncludes.Keys | Where-Object { $script:exSkuData.SuiteIncludes[$_] -contains $t })
+                $rows.Count | Should -Be 0 -Because "$t appears in no suiteIncludes row"
+            }
+        }
+
+        It 'M365_E5_SUITE_COMPONENTS is a ROWLESS alias to SPE_E5, whose row carries both MDO tokens (the hop control below is non-vacuous)' {
+            $script:exSkuData.SuiteIncludes.ContainsKey('M365_E5_SUITE_COMPONENTS') | Should -BeFalse
+            (Resolve-SkuCanonicalBase -Sku 'M365_E5_SUITE_COMPONENTS' -SkuData $script:exSkuData) | Should -BeExactly 'SPE_E5'
+            $script:exSkuData.SuiteIncludes['SPE_E5'] | Should -Contain 'ATP_ENTERPRISE'
+            $script:exSkuData.SuiteIncludes['SPE_E5'] | Should -Contain 'THREAT_INTELLIGENCE'
+        }
+    }
+
+    Context 'EX-15 SPO-access-without-MDO predicate' {
+
+        It 'E1 holder (STANDARDPACK) COUNTS: SharePoint access, no MDO entitlement' {
+            Test-ExSpoNoMdoPredicate -IsLicensed $true -EffectiveSkuSet (New-ExEffectiveSkuSet -SkuList @('STANDARDPACK')) |
+                Should -BeTrue
+        }
+
+        It 'E3 holder (SPE_E3) does NOT count: ATP_ENTERPRISE is bundled since July 2026 (M3 discriminator)' {
+            Test-ExSpoNoMdoPredicate -IsLicensed $true -EffectiveSkuSet (New-ExEffectiveSkuSet -SkuList @('SPE_E3')) |
+                Should -BeFalse
+        }
+
+        It 'F1 EEA no-Teams holder COUNTS: SHAREPOINTDESKLESS access, no MDO' {
+            Test-ExSpoNoMdoPredicate -IsLicensed $true -EffectiveSkuSet (New-ExEffectiveSkuSet -SkuList @('Microsoft_365_F1_EEA_(no_Teams)')) |
+                Should -BeTrue
+        }
+
+        It 'MEDIUM-4 CONTROL: a standalone OneDrive holder COUNTS (nothing else in the set could match)' {
+            $set = New-ExEffectiveSkuSet -SkuList @('WACONEDRIVESTANDARD')
+            # Non-vacuity: the set really carries no SharePoint-tier token of its own.
+            $set.Contains('SHAREPOINTSTANDARD') | Should -BeFalse
+            $set.Contains('SHAREPOINTENTERPRISE') | Should -BeFalse
+            $set.Contains('SHAREPOINTDESKLESS') | Should -BeFalse
+            Test-ExSpoNoMdoPredicate -IsLicensed $true -EffectiveSkuSet $set | Should -BeTrue
+        }
+
+        It 'E1 holder co-holding standalone MDO P1 (ATP_ENTERPRISE) does NOT count' {
+            Test-ExSpoNoMdoPredicate -IsLicensed $true -EffectiveSkuSet (New-ExEffectiveSkuSet -SkuList @('STANDARDPACK','ATP_ENTERPRISE')) |
+                Should -BeFalse
+        }
+
+        It 'MEDIUM-5 CONTROL: a LICENSED GUEST never counts (ruling F3 -- B2B guest mailboxes need no MDO licensing)' {
+            $set = New-ExEffectiveSkuSet -SkuList @('STANDARDPACK')
+            # The same fixture counts for a member, so the guest term is the only difference.
+            Test-ExSpoNoMdoPredicate -IsLicensed $true -IsGuest $false -EffectiveSkuSet $set | Should -BeTrue
+            Test-ExSpoNoMdoPredicate -IsLicensed $true -IsGuest $true  -EffectiveSkuSet $set | Should -BeFalse
+        }
+
+        It 'An unlicensed user NEVER counts, even with SharePoint tokens present' {
+            Test-ExSpoNoMdoPredicate -IsLicensed $false -EffectiveSkuSet (New-ExEffectiveSkuSet -SkuList @('STANDARDPACK')) |
+                Should -BeFalse
+        }
+
+        It 'A null EffectiveSkuSet never counts (null-guard)' {
+            Test-ExSpoNoMdoPredicate -IsLicensed $true -EffectiveSkuSet $null | Should -BeFalse
+        }
+    }
+
+    Context 'EX-01 MDO-scoped shared-mailbox requirement predicate' {
+
+        It 'An MDO-scoped shared mailbox with no Defender entitlement COUNTS' {
+            Test-ExMdoScopedSharedPredicate -IsSharedMailbox $true -MdoCoverageNonBuiltIn $true `
+                -EffectiveSkuSet (New-ExEffectiveSkuSet -SkuList @('EXCHANGESTANDARD')) | Should -BeTrue
+        }
+
+        It 'HIGH-1 CONTROL: a scoped shared mailbox holding its OWN standalone ATP_ENTERPRISE is EXCLUDED' {
+            # Ruling F2 forbids the DELEGATE discount -- it never said a mailbox holding
+            # its own MDO entitlement still needs one. On the reference tenant 11 shared
+            # mailboxes carried exactly this (the compliant configuration F2 prescribes),
+            # and the old predicate told the customer to fix what they had already done.
+            # This control FAILS against the pre-fix predicate.
+            Test-ExMdoScopedSharedPredicate -IsSharedMailbox $true -MdoCoverageNonBuiltIn $true `
+                -EffectiveSkuSet (New-ExEffectiveSkuSet -SkuList @('ATP_ENTERPRISE')) | Should -BeFalse
+        }
+
+        It 'HIGH-1 CONTROL (suite arm): a scoped shared mailbox on an MDO-bearing SUITE (SPB) is EXCLUDED' {
+            Test-ExMdoScopedSharedPredicate -IsSharedMailbox $true -MdoCoverageNonBuiltIn $true `
+                -EffectiveSkuSet (New-ExEffectiveSkuSet -SkuList @('SPB')) | Should -BeFalse
+        }
+
+        It 'MEDIUM-3 CONTROL: MdoSharedDomainOk = false EXCLUDES the mailbox (the qualifier every per-user consumer requires)' {
+            $set = New-ExEffectiveSkuSet -SkuList @('EXCHANGESTANDARD')
+            Test-ExMdoScopedSharedPredicate -IsSharedMailbox $true -MdoCoverageNonBuiltIn $true -MdoSharedDomainOk $true  -EffectiveSkuSet $set | Should -BeTrue
+            Test-ExMdoScopedSharedPredicate -IsSharedMailbox $true -MdoCoverageNonBuiltIn $true -MdoSharedDomainOk $false -EffectiveSkuSet $set | Should -BeFalse
+        }
+
+        It 'An UNLICENSED scoped shared mailbox still counts (no licence at all means no entitlement of its own)' {
+            Test-ExMdoScopedSharedPredicate -IsSharedMailbox $true -MdoCoverageNonBuiltIn $true `
+                -EffectiveSkuSet (New-ExEffectiveSkuSet -SkuList @()) | Should -BeTrue
+        }
+
+        It 'A user mailbox, or a shared mailbox outside non-built-in MDO scope, never counts' {
+            $set = New-ExEffectiveSkuSet -SkuList @('EXCHANGESTANDARD')
+            Test-ExMdoScopedSharedPredicate -IsSharedMailbox $false -MdoCoverageNonBuiltIn $true  -EffectiveSkuSet $set | Should -BeFalse
+            Test-ExMdoScopedSharedPredicate -IsSharedMailbox $true  -MdoCoverageNonBuiltIn $false -EffectiveSkuSet $set | Should -BeFalse
+        }
+    }
+
+    Context 'EX-01 unassigned MDO entitlement supply' {
+
+        It 'Sums UNASSIGNED seats over MDO-bearing SKUs only, excluding a no-MDO Business SKU' {
+            $skus = @(
+                New-ExPoolSku -Part 'SPE_E5' -Enabled 50 -Consumed 48
+                New-ExPoolSku -Part 'ATP_ENTERPRISE' -Enabled 10 -Consumed 4
+                New-ExPoolSku -Part 'O365_BUSINESS_ESSENTIALS' -Enabled 100 -Consumed 0
+            )
+            Get-ExMdoUnassignedUnits -SubscribedSkus $skus | Should -Be 8
+        }
+
+        It 'HIGH-1 CONTROL: a fully consumed MDO pool reports 0 available, not the prepaid total' {
+            # The shipped row quoted 299 "in total" on a tenant with 8 free seats, so the
+            # reader concluded "compliant" while the tenant was ~47 entitlements short.
+            $skus = @( New-ExPoolSku -Part 'SPE_E5' -Enabled 299 -Consumed 299 )
+            Get-ExMdoUnassignedUnits -SubscribedSkus $skus | Should -Be 0
+        }
+
+        It 'Counts Warning seats as available and FLOORS an over-consumed subscription at 0 (never nets away another SKU''s free seats)' {
+            $skus = @(
+                New-ExPoolSku -Part 'ATP_ENTERPRISE' -Enabled 5 -Warning 2 -Consumed 3      # +4
+                New-ExPoolSku -Part 'THREAT_INTELLIGENCE' -Enabled 1 -Consumed 6            # -5, floored to 0
+            )
+            Get-ExMdoUnassignedUnits -SubscribedSkus $skus | Should -Be 4
+        }
+
+        It 'LOW-8 CONTROL: skips a subscription whose CapabilityStatus is present and not Enabled; a trimmed row (no property) still counts' {
+            $suspended = @( New-ExPoolSku -Part 'ATP_ENTERPRISE' -Enabled 20 -Consumed 0 -CapabilityStatus 'Suspended' )
+            Get-ExMdoUnassignedUnits -SubscribedSkus $suspended | Should -Be 0
+            $trimmed = @( [PSCustomObject]@{
+                SkuPartNumber = 'ATP_ENTERPRISE'
+                PrepaidUnits  = [PSCustomObject]@{ Enabled = 20; Warning = 0 }
+                ConsumedUnits = 0
+            } )
+            Get-ExMdoUnassignedUnits -SubscribedSkus $trimmed | Should -Be 20 -Because 'the property guard keeps trimmed fixtures back-compatible'
+        }
+
+        It 'ALIAS CONTROL: a rowless E5 spelling (M365_E5_SUITE_COMPONENTS) counts via the canonical hop only' {
+            $skus = @( New-ExPoolSku -Part 'M365_E5_SUITE_COMPONENTS' -Enabled 5 -Consumed 0 )
+            Get-ExMdoUnassignedUnits -SubscribedSkus $skus | Should -Be 5
+        }
+
+        It 'Skips a row without a partnumber and returns 0 on an empty/absent list' {
+            $skus = @( [PSCustomObject]@{ SkuPartNumber = ''; PrepaidUnits = [PSCustomObject]@{ Enabled = 99; Warning = 0 }; ConsumedUnits = 0 } )
+            Get-ExMdoUnassignedUnits -SubscribedSkus $skus | Should -Be 0
+            Get-ExMdoUnassignedUnits -SubscribedSkus @() | Should -Be 0
+        }
+    }
+}

@@ -1,10 +1,47 @@
 # Changelog
 
-Current: **v0.9.184**
+Current: **v0.9.185**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.185 -- Two tenant-wide Defender for Office 365 exposures reach the customer report
+
+- The audit now reports two licensing exposures that only exist at tenant level, so they
+  had no per-user card to appear on and reached none of the customer-facing deliverables.
+  The first names the workloads a Defender for Office 365 policy protects without every
+  protected seat holding the entitlement. The second names the shared mailboxes that sit
+  inside a Defender policy's scope without one.
+- Both notices appear in the executive summary **and** in the Word report. This is the
+  substantive part of the release: the rows existed in the summary spreadsheet, but
+  nothing the customer reads picked them up -- the Word generator parses the narrative
+  summary rather than that sheet, the customer workbook drops the sheet entirely, and the
+  dashboard selects rows by tier and never looks at tenant-level ones. Each row now has a
+  narrative twin in the Licensing Compliance section, which the Word report renders
+  alongside its other sections.
+- The shared-mailbox notice compares comparable quantities. It previously counted every
+  shared mailbox in policy scope against the tenant's total prepaid entitlements --
+  counting mailboxes that already held one, and treating assigned seats as though they
+  were available. It now states how many actually need an entitlement against how many
+  are genuinely unassigned, which on the reference tenant is a materially different and
+  much smaller gap.
+- Both notices are count-only and carry no euro figure, so neither can move a savings
+  total. The standing note above the section already offers the alternative to buying:
+  scope the policies to entitled users, or exclude the unlicensed seats.
+- The first notice reads the tenant-wide protection setting in a way that cannot mistake
+  "off" for "on". Exchange Online can return that setting as text rather than as a true
+  or false value, and the original reading treated any text at all as "on" -- so a tenant
+  with the protection switched off could have been told it was exposed. The reading now
+  compares the value properly, and an unreadable setting produces no notice rather than a
+  false one.
+- **Test coverage**: gated on 5,951 passing Pester tests (71 added), including a parity
+  matrix that flips each condition governing these two notices in turn and asserts the
+  narrative line appears exactly when its summary row does, so neither surface can be
+  changed alone without the other following. Verified against the shipped code rather
+  than traced: the real parse block from the Word generator's own script was run over a
+  summary fixture, both notices land in the payload field the Word report renders as its
+  Licensing Compliance table, and every other parsed field stays byte-identical.
 
 ### v0.9.184 -- Downgrade cards say out loud what they assume about your purchasing agreement
 

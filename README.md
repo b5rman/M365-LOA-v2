@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,880 tests
+tests/                                   # 29 Pester test files, 5,951 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,39 +443,44 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.184** -- latest change below; the full history (189 entries) is in
+Current: **v0.9.185** -- latest change below; the full history (190 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.184 -- Downgrade cards say out loud what they assume about your purchasing agreement
+### v0.9.185 -- Two tenant-wide Defender for Office 365 exposures reach the customer report
 
-- Every card that proposes moving a seat onto the Business family -- Office 365 E1 to
-  Business Basic, Microsoft 365 E3 to Business Premium, and Apps for enterprise to Apps
-  for business -- now states the assumption it rests on: that the tenant buys through
-  CSP or an MCA. An Enterprise Agreement with an enterprise-wide commitment can bar
-  that move outright, and the card previously presented the saving without ever raising
-  it. The same disclosure now appears on both bundle-consolidation cards. The figures
-  themselves are unchanged; what changed is that the reader is told which purchasing
-  arrangement the figure assumes.
-- The E3-to-Business-Premium card additionally answers two questions consultants were
-  being left to raise themselves: how Defender for Business coexists with Defender for
-  Endpoint P1/P2 on a mixed estate, and that Business Premium carries no on-premises
-  CAL equivalency -- worded conditionally, because the audit does not detect on-premises
-  servers.
-- The remediation checklist matches. The three arbitrage actions each gain a purchasing-
-  vehicle check as a prerequisite, and the two Defender for Office 365 compliance actions
-  gain their compliant-scoping alternatives: scope the policies to entitled users, or
-  exclude the unlicensed seats, instead of buying an entitlement for every seat in scope.
-- The within-family E3-to-E1 card deliberately does **not** carry the disclosure, since
-  it never leaves the Enterprise family and the assumption does not apply to it.
-- **No savings figure, tier, or confidence value moves anywhere in this release** --
-  six fixtures hold the money output byte-identical to the previous release for the
-  same inputs.
-- **Test coverage**: gated on 5,880 passing Pester tests (16 added: all six reworded
-  sites, the within-family negative control that proves the disclosure is targeted
-  rather than blanket, the surgical-edit contract on the checklist file, and a gate
-  proving every other checklist entry is untouched -- its steps for all of them, and
-  its prerequisites for all but the one entry the previous release rewrites, which is
-  excluded by name and re-checked by a companion test that fails if that exclusion ever
-  stops being both necessary and correctly scoped).
+- The audit now reports two licensing exposures that only exist at tenant level, so they
+  had no per-user card to appear on and reached none of the customer-facing deliverables.
+  The first names the workloads a Defender for Office 365 policy protects without every
+  protected seat holding the entitlement. The second names the shared mailboxes that sit
+  inside a Defender policy's scope without one.
+- Both notices appear in the executive summary **and** in the Word report. This is the
+  substantive part of the release: the rows existed in the summary spreadsheet, but
+  nothing the customer reads picked them up -- the Word generator parses the narrative
+  summary rather than that sheet, the customer workbook drops the sheet entirely, and the
+  dashboard selects rows by tier and never looks at tenant-level ones. Each row now has a
+  narrative twin in the Licensing Compliance section, which the Word report renders
+  alongside its other sections.
+- The shared-mailbox notice compares comparable quantities. It previously counted every
+  shared mailbox in policy scope against the tenant's total prepaid entitlements --
+  counting mailboxes that already held one, and treating assigned seats as though they
+  were available. It now states how many actually need an entitlement against how many
+  are genuinely unassigned, which on the reference tenant is a materially different and
+  much smaller gap.
+- Both notices are count-only and carry no euro figure, so neither can move a savings
+  total. The standing note above the section already offers the alternative to buying:
+  scope the policies to entitled users, or exclude the unlicensed seats.
+- The first notice reads the tenant-wide protection setting in a way that cannot mistake
+  "off" for "on". Exchange Online can return that setting as text rather than as a true or
+  false value, and the original reading treated any text at all as "on" -- so a tenant with
+  the protection switched off could have been told it was exposed. Where the setting cannot
+  be read at all, no notice appears: that is an unmeasured result, not a confirmation that
+  the tenant is clean.
+- **Test coverage**: gated on 5,951 passing Pester tests (71 added), including a parity
+  matrix that flips each condition governing these two notices in turn and asserts the
+  narrative line appears exactly when its summary row does, so neither surface can be
+  changed alone without the other following. Verified against the shipped code rather
+  than traced: the real parse block from the Word generator's own script was run over a
+  summary fixture, both notices land in the payload field the Word report renders as its
+  Licensing Compliance table, and every other parsed field stays byte-identical.
 
 See [LICENSE](LICENSE) for details.
