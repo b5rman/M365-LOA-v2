@@ -261,15 +261,13 @@
         # only non-room SKU is already claimed emits nothing at all -- pinned for the 026 case
         # at Scenarios.Tests.ps1:22576-22579.
         #
-        # HIGH-1 (Lane D fix round, EX-18): INACTIVE_ADDON and PBI_OVERLAP join the list.
-        # 025 used to claim every priced SKU on a premium-suite room at Priority 25, which
-        # suppressed 095/175 downstream; with 025 withdrawn, 160's own claim moved from
-        # BEFORE those consumers to AFTER them (Priority 160), so their stamps now have to
-        # be honoured here instead. Both producers stamp Metadata.FlaggedSkus on
-        # SAVINGS-BEARING recs and neither has a room guard on the stamping path
-        # (095:132's guard is one loop only -- 095:100-104 and 095:200-204 reach rooms;
-        # 175 has no room guard at all), so without these terms the same add-on's euros are
-        # booked twice, both Tier 2, summed at OutputWriter.psm1:89.
+        # HIGH-1 (Lane D fix round, EX-18): INACTIVE_ADDON joins the list. 025 used to claim
+        # every priced SKU on a premium-suite room at Priority 25, which suppressed 095
+        # downstream; with 025 withdrawn, 160's own claim moved from BEFORE that consumer to
+        # AFTER it (95 < 160), so 095's stamp has to be honoured here instead. It stamps
+        # Metadata.FlaggedSkus on SAVINGS-BEARING recs and its room guard is one loop only
+        # (095:132; 095:100-104 and 095:200-204 reach rooms), so without the term the same
+        # add-on's euros are booked twice, both Tier 2, summed at OutputWriter.psm1:89.
         # DELIBERATELY ABSENT, each verified rather than assumed:
         #   VISIO_SEEDED (220) and PBI_PRO_WASTE (240) contain no Metadata assignment at
         #   all, so a term for either could never match -- an unfalsifiable guard.
@@ -277,7 +275,17 @@
         #   is not savings-aware, so admitting it would let a claim with no money behind it
         #   delete this scenario's real finding (085:266-272's rule, read from the
         #   consumer side).
-        $roomClaimTags = @('NON_HUMAN_ADDON', 'DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON', 'PBI_OVERLAP')
+        #   PBI_OVERLAP -- the same DIRECTION argument that admits INACTIVE_ADDON REFUTES
+        #   this one, and the first draft of this list carried it anyway (deepseek
+        #   cross-vendor review, 2026-08-30). ScenarioEngine.psm1:110 sorts ascending, so
+        #   160 runs BEFORE 175 and its only emitter (175:83 / 175:113) has not run yet:
+        #   the term could never match, which is the permanent no-op this repo drops rather
+        #   than ships. Removing it moves nothing -- the suite passes identically with and
+        #   without it. The room population is protected by 026-NonHumanAddon instead,
+        #   which claims POWER_BI_PRO / PBI_PREMIUM_PER_USER (026:93) at Priority 26 on
+        #   exactly this population (026:16 lets rooms through), so 160 excludes the SKU
+        #   via NON_HUMAN_ADDON above and 175 defers to that same stamp at 175:34.
+        $roomClaimTags = @('NON_HUMAN_ADDON', 'DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON')
         $userNonRoomSkus = @($ctx.SkuList | Where-Object {
             (-not (& $isRoomOrSizeJustifiedSku $_)) -and
             (-not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags $roomClaimTags -Sku $_))

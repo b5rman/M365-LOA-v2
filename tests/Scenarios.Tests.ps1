@@ -43510,10 +43510,10 @@ Describe 'Wave 2 / BF-098 -- 160 respects 070''s claims and stamps its own; 200 
         $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\160-RoomEquipment.ps1" -Raw
         $src.Length | Should -BeGreaterThan 3000 -Because 'non-vacuity: the scenario source must actually have been read'
         # Lane D fix round (HIGH-1): the tag list moved to $roomClaimTags -- it is now read
-        # twice (the candidate filter AND the survivor pool) -- and gained INACTIVE_ADDON
-        # and PBI_OVERLAP. The pin follows the literal to its new home; the point it guards
-        # (no savings-aware filter over 070's always-paying claims) is unchanged below.
-        $src | Should -Match ([regex]::Escape("`$roomClaimTags = @('NON_HUMAN_ADDON', 'DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON', 'PBI_OVERLAP')"))
+        # twice (the candidate filter AND the survivor pool) -- and gained INACTIVE_ADDON.
+        # The pin follows the literal to its new home; the point it guards (no savings-aware
+        # filter over 070's always-paying claims) is unchanged below.
+        $src | Should -Match ([regex]::Escape("`$roomClaimTags = @('NON_HUMAN_ADDON', 'DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON')"))
         $src | Should -Match ([regex]::Escape('-Tags $roomClaimTags -Sku $_'))
         # Comment lines are stripped: the block note above the exclusion EXPLAINS why a
         # savings-aware form was rejected, and a raw substring scan would read that as code.
@@ -60627,6 +60627,9 @@ Describe 'Lane D fix round -- 160 entitlement-aware reclaim, single-claimant and
         $script:ldf160 = $script:allScenarios | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
         $script:ldf095 = $script:allScenarios | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }
         $script:ldf175 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_REVIEW' }
+        # 026 is the scenario that actually protects a room's Power BI SKUs (Priority 26),
+        # which the PBI_OVERLAP test below pins in production order.
+        $script:ldf026 = $script:allScenarios | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }
 
         # PR #215 fixture idiom: New-BaseUserContext ships a RECENT sign-in, so a
         # closed-negative fixture must blank BOTH channels and state its creation date.
@@ -60699,17 +60702,29 @@ Describe 'Lane D fix round -- 160 entitlement-aware reclaim, single-claimant and
         $total | Should -Be $ctx.AnnualCost -Because 'both cards together may claim the stack exactly once'
     }
 
-    It 'HIGH-1: a PBI_OVERLAP claim from 175 is honoured too (the second producer that stamps on a savings-bearing rec)' {
-        $ctx = New-LdfRoomCtx -SkuList @('PBI_PREMIUM_PER_USER', 'POWER_BI_PRO')
-        $res = Get-LdfRec -Ctx $ctx -Chain @($script:ldf175, $script:ldf160)
-        $ov = @($res | Where-Object { $_.Tag -eq 'PBI_OVERLAP' })
-        $ov.Count | Should -Be 1 -Because 'non-vacuity: 175 must genuinely fire and stamp on a room'
-        $ov[0].Savings | Should -BeGreaterThan 0
-        ([string[]]$ov[0].Metadata.FlaggedSkus) | Should -Contain 'POWER_BI_PRO'
-        $rec = @($res | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
-        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'PBI_PREMIUM_PER_USER') * 12, 2))
-        ([string[]]$rec.Metadata.FlaggedSkus) | Should -Not -Contain 'POWER_BI_PRO'
-        # The unchained control proves the exclusion moved money rather than matching nothing.
+    It 'HIGH-1: 175 runs AFTER 160, so the room''s Power BI claim must come from 026 -- not a PBI_OVERLAP term' {
+        # This replaces a test that chained @($ldf175, $ldf160) and so proved the exclusion
+        # only in an order production never produces (deepseek cross-vendor review). The
+        # engine sorts ascending (ScenarioEngine.psm1:110), so at 160's turn 175 has not run
+        # and a PBI_OVERLAP term in $roomClaimTags could never match. What DOES protect the
+        # room population is 026-NonHumanAddon at Priority 26, and that is what is pinned
+        # here -- in production order, with the price arithmetic as the non-vacuity control.
+        $script:ldf160.Priority | Should -BeLessThan $script:ldf175.Priority -Because 'the whole finding rests on this ordering'
+
+        $ctx  = New-LdfRoomCtx -SkuList @('PBI_PREMIUM_PER_USER', 'POWER_BI_PRO')
+        $res  = Get-LdfRec -Ctx $ctx -Chain @($script:ldf026, $script:ldf160, $script:ldf175)
+        $addon = @($res | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' })
+        $addon.Count | Should -BeGreaterThan 0 -Because 'non-vacuity: 026 must genuinely fire on a room'
+        ([string[]]$addon[0].Metadata.FlaggedSkus) | Should -Contain 'POWER_BI_PRO'
+
+        $rec = @($res | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })
+        if ($rec.Count -gt 0) {
+            ([string[]]$rec[0].Metadata.FlaggedSkus) | Should -Not -Contain 'POWER_BI_PRO' -Because '026 claimed it first'
+        }
+        @($res | Where-Object { $_.Tag -eq 'PBI_OVERLAP' }).Count | Should -Be 0 -Because '175:34 defers to the same 026 stamp'
+
+        # Control: unchained, 160 books BOTH Power BI SKUs -- so the exclusion above is
+        # moving real money rather than matching an empty set.
         $solo = @(Get-LdfRec -Ctx (New-LdfRoomCtx -SkuList @('PBI_PREMIUM_PER_USER', 'POWER_BI_PRO')) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
         $solo.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'PBI_PREMIUM_PER_USER') + (Get-SkuMonthlyPrice 'POWER_BI_PRO')) * 12, 2))
     }
@@ -60727,7 +60742,9 @@ Describe 'Lane D fix round -- 160 entitlement-aware reclaim, single-claimant and
         $tags160 = (Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\160-RoomEquipment.ps1" |
             Where-Object { $_ -match '\$roomClaimTags\s*=' }) -join ''
         $tags160 | Should -Match 'INACTIVE_ADDON'
-        $tags160 | Should -Match 'PBI_OVERLAP'
+        # PBI_OVERLAP belongs on the ABSENT side: 160 runs BEFORE its only emitter (175), so
+        # the term could never match. See the block note at the $roomClaimTags declaration.
+        $tags160 | Should -Not -Match 'PBI_OVERLAP'
         $tags160 | Should -Not -Match 'VISIO_SEEDED'
         $tags160 | Should -Not -Match 'PBI_PRO_WASTE'
         $tags160 | Should -Not -Match "'PBI_REVIEW'"
