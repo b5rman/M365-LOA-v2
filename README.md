@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,937 tests
+tests/                                   # 29 Pester test files, 5,951 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -469,7 +469,11 @@ Current: **v0.9.185** -- latest change below; the full history (190 entries) is 
 - Both notices are count-only and carry no euro figure, so neither can move a savings
   total. The standing note above the section already offers the alternative to buying:
   scope the policies to entitled users, or exclude the unlicensed seats.
-- **Test coverage**: gated on 5,937 passing Pester tests (69 added), including a parity
+- The first notice reads the tenant-wide protection setting in a way that cannot mistake
+  "off" for "on". Exchange Online can return that setting as text rather than as a true or
+  false value, and the original reading treated any text at all as "on" -- so a tenant with
+  the protection switched off could have been told it was exposed.
+- **Test coverage**: gated on 5,951 passing Pester tests (71 added), including a parity
   matrix that flips each condition governing these two notices in turn and asserts the
   narrative line appears exactly when its summary row does, so neither surface can be
   changed alone without the other following. Verified against the shipped code rather

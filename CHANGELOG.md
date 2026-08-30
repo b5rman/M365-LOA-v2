@@ -35,7 +35,7 @@ Pester test count the change was gated on. The current release is summarised in
   with the protection switched off could have been told it was exposed. The reading now
   compares the value properly, and an unreadable setting produces no notice rather than a
   false one.
-- **Test coverage**: gated on 5,937 passing Pester tests (69 added), including a parity
+- **Test coverage**: gated on 5,951 passing Pester tests (71 added), including a parity
   matrix that flips each condition governing these two notices in turn and asserts the
   narrative line appears exactly when its summary row does, so neither surface can be
   changed alone without the other following. Verified against the shipped code rather
