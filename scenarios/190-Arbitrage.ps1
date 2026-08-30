@@ -165,7 +165,12 @@
                     $unpricedName = if ($e1Price -le 0) { $e1Name } else { $bbName }
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'E1_TO_BASIC'
-                    $rec.Text = "Holds $e1Name and the tenant is under the 300-seat Business cap ($businessFamilyInfo), so a move to $bbName may be worth reviewing -- it offers the same web and mobile capabilities. No saving is stated here because $unpricedName is not in the current price list; confirm the current rates before treating this as a cost reduction."
+                    # EX-07(a) (follow-up F5, 2026-08-29): every cross-family Business-tier
+                    # arbitrage move assumes CSP/MCA purchasing; an EA Enterprise Commitment can
+                    # bar the carve-out outright. Placed BEFORE the closing price-guard sentence
+                    # (this branch has no chipping money sentence -- Savings is 0/unpriced -- so
+                    # there is no badge position to protect; the closing sentence is kept last).
+                    $rec.Text = "Holds $e1Name and the tenant is under the 300-seat Business cap ($businessFamilyInfo), so a move to $bbName may be worth reviewing -- it offers the same web and mobile capabilities. This cross-family move assumes a CSP or Microsoft Customer Agreement purchasing vehicle. Under an Enterprise Agreement with an Enterprise Commitment, Business-family seats for qualified users can breach the enrollment terms -- confirm the agreement type before proceeding. No saving is stated here because $unpricedName is not in the current price list; confirm the current rates before treating this as a cost reduction."
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                     $results.Add($rec)
                 } else {
@@ -174,7 +179,9 @@
                     if ($e1Savings -gt 0) {
                         $rec = [Recommendation]::new()
                         $rec.Tag = 'E1_TO_BASIC'
-                        $rec.Text = "Has $e1Name ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) but tenant is under the 300-seat Business cap ($businessFamilyInfo). $bbName ($([char]0x20AC)$($bbPrice.ToString('N2'))/mo) offers identical web/mobile capabilities at a lower price. Potential savings: $([char]0x20AC)$($e1Savings.ToString('N2'))/mo ($([char]0x20AC)$($e1AnnSave.ToString('N2'))/yr)."
+                        # EX-07(a): disclosure inserted BEFORE the trailing money sentence so
+                        # "Potential savings: ..." stays last and keeps chipping its euro badge.
+                        $rec.Text = "Has $e1Name ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) but tenant is under the 300-seat Business cap ($businessFamilyInfo). $bbName ($([char]0x20AC)$($bbPrice.ToString('N2'))/mo) offers identical web/mobile capabilities at a lower price. This cross-family move assumes a CSP or Microsoft Customer Agreement purchasing vehicle. Under an Enterprise Agreement with an Enterprise Commitment, Business-family seats for qualified users can breach the enrollment terms -- confirm the agreement type before proceeding. Potential savings: $([char]0x20AC)$($e1Savings.ToString('N2'))/mo ($([char]0x20AC)$($e1AnnSave.ToString('N2'))/yr)."
                         $rec.Savings = $e1AnnSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
                         # BF-146 producer stamp (batch-B class (b)), inside the positive-delta
                         # guard so only a booked card carries it. $e1Sku is the HELD spelling
@@ -595,7 +602,34 @@
                     # dependency, and book nothing -- the repo's standard unmeasured-data shape
                     # (081:172, 190:190's own sibling, 255:248).
                     $bpUnverifiedNote = if ($bpHoldMeasured) { "" } else { " Litigation hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm neither applies before downgrading, since Business Premium provides Exchange Online Plan 1 rather than the Plan 2 included with E3." }
-                    $rec.Text = "Holds $e3SrcName ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Tenant has spare Business-tier capacity ($businessFamilyInfo) and mailbox is well within Business Premium's mailbox capacity. $bpName ($([char]0x20AC)$($bpPrice.ToString('N2'))/mo) includes the same core desktop applications and adds Defender for Business endpoint protection at a lower price -- Business Premium is the one Business-tier plan that retains Shared Computer Activation support, though it provides Apps for Business rather than Apps for Enterprise (a few advanced Excel features may still differ), drops SharePoint from Plan 2 to Plan 1, and does not include the Intune Plan 2 / Remote Help / Advanced Analytics components bundled with E3 -- review whether any of these are in use before downgrading.$bpTeamsNote$bpUnverifiedNote Potential savings: $([char]0x20AC)$($e3Savings.ToString('N2'))/mo ($([char]0x20AC)$($e3AnnSave.ToString('N2'))/yr)."
+                    # THE MONEY SENTENCE FOLLOWS THE BOOKING, and is decided here rather than
+                    # inside the text so the two cannot disagree. $bpHoldMeasured false zeroes
+                    # Savings two lines below, and the card still closed with "Potential savings:
+                    # EUR X" -- the booking voice on a card that books nothing, which the repo's
+                    # own convention forbids and which extractAmount renders as a chipping euro
+                    # badge, exactly the "this money is real" misread the rule exists to stop.
+                    # The conditional form keeps the figure visible as comparison, names why it
+                    # is not booked, and carries no keyword the badge patterns match.
+                    $bpMoneySentence190 = if ($bpHoldMeasured) {
+                        " Potential savings: $([char]0x20AC)$($e3Savings.ToString('N2'))/mo ($([char]0x20AC)$($e3AnnSave.ToString('N2'))/yr)."
+                    } else {
+                        # "Once ... is confirmed clear" -- NOT "Confirmed clear, ...", which the
+                        # first draft used as an ellipsis for "if confirmed clear" and which reads
+                        # as an assertion that the check HAS been done, contradicting both the
+                        # rest of this sentence and $bpUnverifiedNote right before it. The
+                        # condition is stated once, at the front, where it governs the figure.
+                        " Once the hold and archive state is confirmed clear, this move would be worth about $([char]0x20AC)$($e3Savings.ToString('N2'))/mo ($([char]0x20AC)$($e3AnnSave.ToString('N2'))/yr) -- shown for comparison only, not booked here."
+                    }
+                    # EX-07(a) + EX-08 (follow-up F5/F6, 2026-08-29): the EA-vehicle disclosure,
+                    # followed by the two E3->BP operational gotchas (Defender for Business vs
+                    # MDE P1/P2 coexistence; Business-tier's lack of on-prem CAL equivalency),
+                    # all spliced BEFORE the money sentence so that on the BOOKED path its euro
+                    # badge still chips. The CAL sentence is deliberately CONDITIONALLY worded
+                    # ("if the organization still runs...") rather than gated on the recipient
+                    # sweep's OnPremises evidence -- TenantContext carries no tenant-level on-prem
+                    # flag today, and wiring one is out of scope for this text-only pass; see
+                    # BUGS/expert-answers-2026-08-29.md EX-08 for the follow-up.
+                    $rec.Text = "Holds $e3SrcName ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Tenant has spare Business-tier capacity ($businessFamilyInfo) and mailbox is well within Business Premium's mailbox capacity. $bpName ($([char]0x20AC)$($bpPrice.ToString('N2'))/mo) includes the same core desktop applications and adds Defender for Business endpoint protection at a lower price -- Business Premium is the one Business-tier plan that retains Shared Computer Activation support, though it provides Apps for Business rather than Apps for Enterprise (a few advanced Excel features may still differ), drops SharePoint from Plan 2 to Plan 1, and does not include the Intune Plan 2 / Remote Help / Advanced Analytics components bundled with E3 -- review whether any of these are in use before downgrading.$bpTeamsNote$bpUnverifiedNote This cross-family move assumes a CSP or Microsoft Customer Agreement purchasing vehicle. Under an Enterprise Agreement with an Enterprise Commitment, Business-family seats for qualified users can breach the enrollment terms -- confirm the agreement type before proceeding. Defender for Business (included in Business Premium) does not natively coexist with Defender for Endpoint P1/P2 policy structures in a mixed tenant -- review endpoint policy ownership before moving users. Business suites carry no on-premises CAL equivalency rights -- if the organization still runs on-premises Exchange or Windows servers, moved users need separate CALs.$bpMoneySentence190"
                     $rec.Savings = if ($bpHoldMeasured) { $e3AnnSave } else { 0 }
                     $rec.Confidence = if ($bpHoldMeasured) { 'Medium' } else { 'Review' }
                     $rec.Tier = 2
@@ -628,7 +662,9 @@
             if ($appArbSavings -gt 0) {
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'APPS_ARBITRAGE'
-                $rec.Text = "Holds Apps for Enterprise ($([char]0x20AC)$($entAppPrice.ToString('N2'))/mo). Tenant has spare Business-tier capacity ($businessFamilyInfo). Apps for Business ($([char]0x20AC)$($bizAppPrice.ToString('N2'))/mo) includes the same core desktop applications at a lower price, though $(Get-AppsForBusinessScaNote) Potential savings: $([char]0x20AC)$(([math]::Round($entAppPrice - $bizAppPrice, 2)).ToString('N2'))/mo ($([char]0x20AC)$($appArbSavings.ToString('N2'))/yr)."
+                # EX-07(a): disclosure inserted BEFORE the trailing money sentence so
+                # "Potential savings: ..." stays last and keeps chipping its euro badge.
+                $rec.Text = "Holds Apps for Enterprise ($([char]0x20AC)$($entAppPrice.ToString('N2'))/mo). Tenant has spare Business-tier capacity ($businessFamilyInfo). Apps for Business ($([char]0x20AC)$($bizAppPrice.ToString('N2'))/mo) includes the same core desktop applications at a lower price, though $(Get-AppsForBusinessScaNote) This cross-family move assumes a CSP or Microsoft Customer Agreement purchasing vehicle. Under an Enterprise Agreement with an Enterprise Commitment, Business-family seats for qualified users can breach the enrollment terms -- confirm the agreement type before proceeding. Potential savings: $([char]0x20AC)$(([math]::Round($entAppPrice - $bizAppPrice, 2)).ToString('N2'))/mo ($([char]0x20AC)$($appArbSavings.ToString('N2'))/yr)."
                 $rec.Savings = $appArbSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
                 # BF-146 producer stamp (batch-B class (b)), inside the positive-delta guard.
                 # Fixed subject SKU, matching this branch's own gate at :530-531 -- and the same

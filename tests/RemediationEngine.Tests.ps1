@@ -1697,3 +1697,162 @@ $plan = Build-RemediationPlan -UserRows $rows -SkuRows @() -ActionData $ad
         $plan.Totals.UserCount | Should -Be 2
     }
 }
+
+# ============================================================
+# Spec Lane B (2026-08-29) -- EX-07(a) purchasing-vehicle prerequisite +
+# EX-14 MDO compliant-scoping Steps text. TEXT-ONLY: surgical single-line JSON
+# edits to exactly 5 keys (E1_TO_BASIC/E3_TO_BP/APPS_ARBITRAGE Prerequisites,
+# MDO_COMPLIANCE/CA_MDO_COMBINED Steps). Every other key's Prerequisites/Steps
+# must stay byte-identical to master 3d8c8a6.
+# ============================================================
+Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
+    BeforeAll {
+        $script:sweepRaw = Get-Content $script:actionsPath -Raw | ConvertFrom-Json
+        # Review finding (local review, HIGH): 'master:' is a MUTABLE ref -- the instant this
+        # branch merges, master CONTAINS these very edits, and the "grew by exactly 1" /
+        # Steps-must-have-grown / byte-identity gates below self-invalidate against their own
+        # change (reviewer-simulated: the count reads +0, the Not-Be collapses to equal). Pin
+        # to the IMMUTABLE base commit 3d8c8a6 instead -- the same hardcode-with-source-comment
+        # pattern the sibling money-drift pins in Scenarios.Tests.ps1 already use for the exact
+        # same reason (a fixed value with the commit named, not a ref that moves under it).
+        $script:sweepMasterRaw = (git -C "$PSScriptRoot\.." show '3d8c8a6:remediation/RemediationActions.json') -join "`n" | ConvertFrom-Json
+        $script:sweepPrereqFragment = 'Purchasing vehicle is CSP/MCA'
+        $script:sweepStepsFragment = 'compliant scoping alternatives'
+    }
+
+    It 'GATE NON-VACUITY: the master snapshot was actually fetched (git show did not silently return nothing)' {
+        $script:sweepMasterRaw.Actions.PSObject.Properties.Name.Count | Should -BeGreaterThan 20
+        $script:sweepMasterRaw.Actions.E1_TO_BASIC.Prerequisites.Count | Should -Be 2 -Because 'master predates this sweep'
+    }
+
+    It 'E1_TO_BASIC/E3_TO_BP/APPS_ARBITRAGE Prerequisites grew by exactly 1, ending with the CSP/MCA element' {
+        foreach ($tag in @('E1_TO_BASIC', 'E3_TO_BP', 'APPS_ARBITRAGE')) {
+            $masterCount = $script:sweepMasterRaw.Actions.$tag.Prerequisites.Count
+            $liveCount = $script:sweepRaw.Actions.$tag.Prerequisites.Count
+            $liveCount | Should -Be ($masterCount + 1) -Because "$tag must gain exactly one Prerequisites element"
+            $script:sweepRaw.Actions.$tag.Prerequisites[-1] | Should -Match ([regex]::Escape($script:sweepPrereqFragment)) -Because "$tag's new element must be the last one"
+            # CONTENT, NOT THE MARKER. Reducing the whole element to the bare fragment above
+            # still satisfies that -Match while deleting the restriction it exists to state and
+            # the alternative that makes it actionable -- the reader would be left with a
+            # purchasing-vehicle heading and no reason to care. Pin both substantive halves.
+            $newPrereq = $script:sweepRaw.Actions.$tag.Prerequisites[-1]
+            $newPrereq | Should -Match 'EA Enterprise Commitment' -Because "${tag}:the restriction itself is the finding, not the vehicle name"
+            $newPrereq | Should -Match 'Frontline F-series' -Because "${tag}:and the compliant EA alternative, or an EA customer is left with a blocker and no route"
+            # Existing elements stay byte-identical, in order.
+            for ($i = 0; $i -lt $masterCount; $i++) {
+                $script:sweepRaw.Actions.$tag.Prerequisites[$i] | Should -Be $script:sweepMasterRaw.Actions.$tag.Prerequisites[$i] `
+                    -Because "$tag Prerequisites[$i] must be byte-identical to master"
+            }
+        }
+    }
+
+    It 'MDO_COMPLIANCE and CA_MDO_COMBINED Steps contain the compliant-scoping alternatives text, appended after the original Steps' {
+        foreach ($tag in @('MDO_COMPLIANCE', 'CA_MDO_COMBINED')) {
+            $masterSteps = $script:sweepMasterRaw.Actions.$tag.Steps
+            $liveSteps = $script:sweepRaw.Actions.$tag.Steps
+            $liveSteps | Should -Match ([regex]::Escape($script:sweepStepsFragment))
+            $liveSteps.StartsWith($masterSteps) | Should -BeTrue -Because "$tag's original Steps text must be a byte-identical prefix"
+            $liveSteps | Should -Not -Be $masterSteps -Because "$tag Steps must actually have grown"
+            # CONTENT, NOT THE MARKER (same class as the Prerequisites pin above): replacing the
+            # appended clause with the bare phrase 'compliant scoping alternatives' satisfies the
+            # -Match while deleting BOTH workable options, leaving a heading and no instructions.
+            $liveSteps | Should -Match 'MDO-entitled users' -Because "${tag}:the targeted-group option must name who the policies are aimed at"
+            $liveSteps | Should -Match 'explicit exclusion group' -Because "${tag}:the exclusion option must survive"
+            $liveSteps | Should -Match 'baseline EOP protection' -Because "${tag}:and the fact that makes excluding a seat safe for MDO"
+        }
+        # CA_MDO_COMBINED closes TWO policy sets, so its scoping advice has to cover both. It
+        # previously carried MDO_COMPLIANCE's clause verbatim, so an operator could rescope MDO
+        # exactly as instructed and leave the same unlicensed seats inside Conditional Access
+        # scope -- the other half of the very gap this action exists to close.
+        $caMdoSteps = $script:sweepRaw.Actions.CA_MDO_COMBINED.Steps
+        $caMdoSteps | Should -Match 'Conditional Access policies at a group of Entra ID P1-entitled users' -Because 'the CA half needs its own targeted-group instruction, not MDO wording by implication'
+        $caMdoSteps | Should -Match 'both policy sets' -Because 'and the exclusion group must be stated to cover both'
+        # The EOP sentence stays MDO-specific because there is no CA equivalent: a seat excluded
+        # from a CA policy simply stops being protected by it. Pinned so a later tidy-up cannot
+        # flatten the asymmetry into one reassuring clause that is false for half of it.
+        $caMdoSteps | Should -Match 'excluded from Conditional Access lose that policy' -Because 'the asymmetry between the two exclusions must be stated, not implied'
+        $script:sweepRaw.Actions.MDO_COMPLIANCE.Steps | Should -Not -Match 'Conditional Access' -Because 'MDO_COMPLIANCE is the MDO-only action -- widening its text would misdescribe the finding it belongs to'
+    }
+
+    It 'COMPLIANCE_GAP is untouched (spec 1.4: do NOT touch it)' {
+        $script:sweepRaw.Actions.COMPLIANCE_GAP.Steps | Should -Be $script:sweepMasterRaw.Actions.COMPLIANCE_GAP.Steps
+        ($script:sweepRaw.Actions.COMPLIANCE_GAP.Prerequisites -join '|') | Should -Be ($script:sweepMasterRaw.Actions.COMPLIANCE_GAP.Prerequisites -join '|')
+    }
+
+    It 'GATE: every other Actions entry is byte-identical to master (Prerequisites and Steps)' {
+        $touched = @('E1_TO_BASIC', 'E3_TO_BP', 'APPS_ARBITRAGE', 'MDO_COMPLIANCE', 'CA_MDO_COMBINED')
+        # STACK-MATE, not drift. This branch sits on top of fix/ex03-inactive-hold (v0.9.183),
+        # which legitimately rewrites INACTIVE_HOLD's Prerequisites (the licence-reassignment
+        # wording). The baseline above is deliberately the IMMUTABLE 3d8c8a6, which PREDATES that
+        # sibling change, so INACTIVE_HOLD reads as drift here even though this sweep never
+        # touched it -- and it would keep reading as drift after lane A merges, because the pin
+        # does not move.
+        #
+        # SCOPED TO ONE FIELD BY DESIGN. Lane A changes INACTIVE_HOLD's Prerequisites ONLY; its
+        # Steps are byte-identical to the baseline (verified against 3d8c8a6). Excluding the whole
+        # ENTRY would blind this gate to Steps drift on a Phase 3 / RiskClass High action --
+        # "Convert held mailboxes to Inactive", which is about legal and records holds and is the
+        # single worst entry in this file to let drift silently. So the exclusion covers the one
+        # field the stack-mate actually touches, and Steps stay under the gate for every entry.
+        $stackMatePrereqs = @('INACTIVE_HOLD')
+        # ADDITIONS ARE INVISIBLE TO THE LOOP BELOW, which walks MASTER's keys: a brand-new
+        # entry in the live JSON is never visited, so it slips past a gate whose name promises
+        # "every other Actions entry". Compare the key sets first.
+        # The allow-list is the same stack-mate escape hatch as $stackMatePrereqs, for the same
+        # reason: PR #230 (feat/ex10-unattended) adds UNATTENDED_HUMAN_USE to this file, and the
+        # deliberately IMMUTABLE 3d8c8a6 baseline will never contain it. Naming it keeps the gate
+        # strict for everything NOT named, which is the point.
+        $sweepExpectedAdditions = @('UNATTENDED_HUMAN_USE')
+        $masterKeys = @($script:sweepMasterRaw.Actions.PSObject.Properties.Name)
+        $liveKeys   = @($script:sweepRaw.Actions.PSObject.Properties.Name)
+        $unexpectedAdds = @($liveKeys | Where-Object { $_ -notin $masterKeys -and $_ -notin $sweepExpectedAdditions })
+        $unexpectedAdds -join '; ' | Should -BeNullOrEmpty -Because 'a new Actions entry must be deliberate and named here, not slipped in under a byte-identity gate'
+        # THE ALLOW-LIST MUST ONLY EVER EXCUSE A GENUINE ADDITION. An entry naming a key that
+        # master already has would silently exempt that key from the drift loop below -- the
+        # allow-list would become a hole in the very gate it belongs to. This is the assertion
+        # that can fail: it does not depend on the allow-listed key existing yet (it does not,
+        # on this branch), only on it not being an existing name.
+        @($sweepExpectedAdditions | Where-Object { $_ -in $masterKeys }) -join '; ' |
+            Should -BeNullOrEmpty -Because 'an allow-listed name that master already carries would mask real drift instead of excusing an addition'
+        $drift = [System.Collections.Generic.List[string]]::new()
+        foreach ($p in $script:sweepMasterRaw.Actions.PSObject.Properties) {
+            $tag = $p.Name
+            if ($touched -contains $tag) { continue }
+            $liveEntry = $script:sweepRaw.Actions.$tag
+            if (-not $liveEntry) { $drift.Add("$tag missing from live JSON"); continue }
+            if ($liveEntry.Steps -ne $p.Value.Steps) { $drift.Add("$tag Steps drifted") }
+            if ($stackMatePrereqs -notcontains $tag) {
+                $masterPrereq = @($p.Value.Prerequisites) -join '|'
+                $livePrereq = @($liveEntry.Prerequisites) -join '|'
+                if ($livePrereq -ne $masterPrereq) { $drift.Add("$tag Prerequisites drifted") }
+            }
+        }
+        $drift -join '; ' | Should -BeNullOrEmpty
+    }
+
+    It 'GATE NON-VACUITY: the INACTIVE_HOLD Prerequisites exclusion is load-bearing AND correctly scoped' {
+        # Three assertions, because the exclusion is only defensible if all three hold.
+        # (1) the entry still exists -- an excluded key that vanished would otherwise be invisible
+        #     here (the main loop's missing-key check still covers it, this is belt-and-braces);
+        # (2) its Prerequisites DO differ from the 3d8c8a6 baseline -- if lane A's change is ever
+        #     reverted, the exclusion is dead weight narrowing the gate and must be deleted;
+        # (3) its Steps DO NOT differ -- this is what justifies scoping the exclusion to one field.
+        #     If lane A ever starts changing Steps too, this fails and forces a decision rather
+        #     than letting the gate quietly widen.
+        $script:sweepRaw.Actions.INACTIVE_HOLD | Should -Not -BeNullOrEmpty -Because 'the excluded entry must still exist'
+        $liveHold = @($script:sweepRaw.Actions.INACTIVE_HOLD.Prerequisites) -join '|'
+        $baseHold = @($script:sweepMasterRaw.Actions.INACTIVE_HOLD.Prerequisites) -join '|'
+        $liveHold | Should -Not -Be $baseHold -Because 'lane A rewrites INACTIVE_HOLD Prerequisites; if it no longer does, delete $stackMatePrereqs'
+        $script:sweepRaw.Actions.INACTIVE_HOLD.Steps | Should -Be $script:sweepMasterRaw.Actions.INACTIVE_HOLD.Steps `
+            -Because 'the exclusion is scoped to Prerequisites ONLY; Steps drift on this Phase 3 / High-risk hold action must still be caught'
+    }
+
+    It 'the edited JSON keeps single-line array formatting (no whole-file reformat)' {
+        # Surgical line-edit contract: master and live must have the SAME line count.
+        # Pinned to the immutable base commit 3d8c8a6, not the mutable 'master' ref -- same
+        # self-invalidation-on-merge reason as $script:sweepMasterRaw's BeforeAll comment above.
+        $liveLines = (Get-Content $script:actionsPath).Count
+        $masterLines = @(git -C "$PSScriptRoot\.." show '3d8c8a6:remediation/RemediationActions.json').Count
+        $liveLines | Should -Be $masterLines -Because 'the sweep only widens 5 existing lines, it never reflows the file'
+    }
+}

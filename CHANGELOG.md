@@ -1,10 +1,42 @@
 # Changelog
 
-Current: **v0.9.183**
+Current: **v0.9.184**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.184 -- Downgrade cards say out loud what they assume about your purchasing agreement
+
+- Every card that proposes moving a seat onto the Business family -- Office 365 E1 to
+  Business Basic, Microsoft 365 E3 to Business Premium, and Apps for enterprise to Apps
+  for business -- now states the assumption it rests on: that the tenant buys through
+  CSP or an MCA. An Enterprise Agreement with an enterprise-wide commitment can bar
+  that move outright, and the card previously presented the saving without ever raising
+  it. The same disclosure now appears on both bundle-consolidation cards. The figures
+  themselves are unchanged; what changed is that the reader is told which purchasing
+  arrangement the figure assumes.
+- The E3-to-Business-Premium card additionally answers two questions consultants were
+  being left to raise themselves: how Defender for Business coexists with Defender for
+  Endpoint P1/P2 on a mixed estate, and that Business Premium carries no on-premises
+  CAL equivalency -- worded conditionally, because the audit does not detect on-premises
+  servers.
+- The remediation checklist matches. The three arbitrage actions each gain a purchasing-
+  vehicle check as a prerequisite, and the two Defender for Office 365 compliance actions
+  gain their compliant-scoping alternatives: scope the policies to entitled users, or
+  exclude the unlicensed seats, instead of buying an entitlement for every seat in scope.
+- The within-family E3-to-E1 card deliberately does **not** carry the disclosure, since
+  it never leaves the Enterprise family and the assumption does not apply to it.
+- **No savings figure, tier, or confidence value moves anywhere in this release** --
+  six fixtures hold the money output byte-identical to the previous release for the
+  same inputs.
+- **Test coverage**: gated on 5,880 passing Pester tests (16 added: all six reworded
+  sites, the within-family negative control that proves the disclosure is targeted
+  rather than blanket, the surgical-edit contract on the checklist file, and a gate
+  proving every other checklist entry is untouched -- its steps for all of them, and
+  its prerequisites for all but the one entry the previous release rewrites, which is
+  excluded by name and re-checked by a companion test that fails if that exclusion ever
+  stops being both necessary and correctly scoped).
 
 ### v0.9.183 -- A hold-bound account states which subscriptions can actually preserve its mailbox
 
@@ -31,11 +63,13 @@ Pester test count the change was gated on. The current release is summarised in
   long enough -- and say to confirm the terms with the licensing reseller rather than
   presenting them as measured fact. The same guidance reaches the remediation
   checklist.
-- **Test coverage**: gated on 5,853 passing Pester tests (12 added: Business Premium
+- **Test coverage**: gated on 5,864 passing Pester tests (23 added: Business Premium
   qualifying through its bundled archiving, the disabled-archive control that proves
   the check fails closed, the Business Standard and Office 365 E1 review demotions,
   the suite-plus-add-on shape, the F-series-with-Plan-2 case that previously read the
-  wrong card, and a control proving Exchange Server archiving never qualifies).
+  wrong card, a control proving Exchange Server archiving never qualifies, and one test
+  per route that could previously claim a hold-capable subscription without checking
+  whether its Exchange plan was switched on).
 
 ### v0.9.182 -- A Business-only Cloud PC releases the standalone Windows reclaim
 
