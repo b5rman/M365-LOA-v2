@@ -1036,10 +1036,15 @@ function Export-OptimizationSummaryText {
     # module's history is made of. A tenant whose only compliance finding was unattended use
     # read 'Licensing check flags: 0 total' in the .txt and Word summary while the CSV
     # reported the user.
-    # KNOWN, PRE-EXISTING, DELIBERATELY NOT FIXED HERE: FRONTLINE_COMPLIANCE renders as a
-    # sub-line but is absent from this total, and CPC_PREREQUISITE reaches neither -- both
-    # are in the exec CSV row. Changing either moves a customer-visible number on findings
-    # unrelated to this change, so they are filed rather than swept in.
+    # KNOWN, PRE-EXISTING, DELIBERATELY NOT FIXED HERE: THREE tags in the exec CSV row above
+    # are missing from this total -- COMPLIANCE_GAP (the generic one, and the largest
+    # population of the three), FRONTLINE_COMPLIANCE (which renders as a sub-line below yet
+    # is not counted in the total above it), and CPC_PREREQUISITE (which reaches neither).
+    # A tenant whose only compliance finding is one of those reads "Licensing check flags:
+    # 0 total" here while the CSV reports the user. Changing any of them moves a
+    # customer-visible number on findings unrelated to this change, so they are filed rather
+    # than swept in. (A first draft of this note named only two of the three; the generic tag
+    # was the one it missed, found by cross-vendor review.)
     $licensingCheck      = & $tagCount @('CA_COMPLIANCE','CA_MDO_COMBINED','MDO_COMPLIANCE','PIM_COMPLIANCE','RISK_CA_COMPLIANCE','UNATTENDED_HUMAN_USE')
     $licensingCheckCA    = & $tagCount @('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE')
     $licensingCheckMDO   = & $tagCount @('MDO_COMPLIANCE','CA_MDO_COMBINED')

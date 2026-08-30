@@ -301,12 +301,21 @@ Describe 'M365-Heatmap.ps1 -- Assessment Guide FACT guard (EX-39: the guide may 
             'belongs on a dedicated bot'                  = 'The unattended license belongs on a dedicated bot identity.'
         }
         @($script:bannedGuideClaims).Count | Should -Be 3 -Because 'the guard must iterate the REAL ban list, not an empty one'
+        @($script:actionMapValues).Count | Should -BeGreaterThan 20 -Because 'and it must be pointed at a populated list'
         foreach ($b in $script:bannedGuideClaims) {
             $carriers.ContainsKey($b.Rx) | Should -BeTrue -Because "every banned pattern needs a synthetic carrier proving it can match; '$($b.Rx)' has none"
-            @(@($carriers[$b.Rx]) | Where-Object { $_ -match $b.Rx }).Count |
-                Should -Be 1 -Because "the ban on '$($b.Rx)' must be able to report a finding ($($b.Why))"
+            # THE CARRIER IS INJECTED INTO THE REAL SCANNED LIST, and the expression below is
+            # the ban's own, character for character. An earlier version matched the carrier
+            # against its pattern in isolation -- which proved the pattern could match a string
+            # written to contain it, and nothing about the scan that actually guards the guide.
+            # Cross-vendor review read that as fully tautological; it was not (a typo'd pattern
+            # still dies on the ContainsKey above), but it was weak in exactly this way, so the
+            # guard now exercises the real path: real values, real expression, one planted
+            # offender, and the count pins that the OTHER values stay clean.
+            $planted = @(@($script:actionMapValues) + @($script:autoTileDescValues) + @($carriers[$b.Rx]))
+            @($planted | Where-Object { $_ -match $b.Rx }).Count |
+                Should -Be 1 -Because "the ban on '$($b.Rx)' must report exactly the planted carrier and nothing else ($($b.Why))"
         }
-        @($script:actionMapValues).Count | Should -BeGreaterThan 20 -Because 'and it must be pointed at a populated list'
     }
 
     It 'All four unattended guide entries state the permission, the real restriction, and the reseller caveat' {
