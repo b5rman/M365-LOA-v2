@@ -260,13 +260,20 @@ Describe 'Build-ExecutiveSummary' {
             # The filter above matches only the trio headline, so a NEW separate Apps cap row
             # would leave that count at 1 and slip through (CodeRabbit on #229). Count cap
             # WARNING rows across the whole result instead.
-            # -cmatch, case-SENSITIVE and deliberately so: the headline is upper-case
-            # ("... 300-SEAT WARNING:") while the Apps clause inside the trio row's own prose
-            # reads "a separate 300-seat limit". A case-insensitive -match counts that prose
-            # too and the assertion fails against correct output -- which is exactly what the
-            # first version of this pin did.
-            @($result | Where-Object { $_.Category -cmatch '300-SEAT WARNING' }).Count |
-                Should -Be 1 -Because 'exactly one cap warning row may exist; Apps for Business never gets its own'
+            # Case-INSENSITIVE by design. An earlier version of this pin matched '300-SEAT'
+            # with no 'WARNING', which DID collide with the trio row's own prose ("a separate
+            # 300-seat limit") and failed against correct output. The fix for that was adding
+            # WARNING to the pattern -- at which point case-sensitivity became not just
+            # unnecessary but harmful, because a future row titled "Apps for Business 300-seat
+            # warning" would evade -cmatch and leave this count at 1 (CodeRabbit on #229,
+            # correcting a rationale that had outlived the problem it described).
+            @($result | Where-Object { $_.Category -match '300-seat warning' }).Count |
+                Should -Be 1 -Because 'exactly one cap warning row may exist, in any casing'
+            # And say the thing directly: no warning row may be ABOUT Apps for Business.
+            @($result | Where-Object {
+                $_.Category -match 'warning' -and $_.Category -match 'Apps for Business' -and
+                $_.Category -notmatch '^BUSINESS 300-SEAT WARNING'
+            }).Count | Should -Be 0 -Because 'the Apps clause rides the trio row; it never gets a warning row of its own'
         }
     }
 
