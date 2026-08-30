@@ -14948,6 +14948,8 @@ Describe 'Scenario evaluation -- 190-Arbitrage (audit-fix regressions)' {
         # not drift the caveat wording), rather than the now-superseded direct adjacency to
         # "Potential savings:".
         $rec.Text.Contains('at a lower price, though Apps for Business lacks Shared Computer Activation and a few advanced Excel/virtualization features -- verify no RDS/VDI/shared-computer deployment depends on this before downgrading. This cross-family move assumes a CSP or Microsoft Customer Agreement purchasing vehicle.') | Should -BeTrue
+        # The EA half is the actual warning -- pinning only the CSP/MCA sentence let it be deleted (CodeRabbit #226).
+        $rec.Text | Should -Match 'Under an Enterprise Agreement with an Enterprise Commitment, Business-family seats for qualified users can breach the enrollment terms'
     }
 }
 
@@ -19744,6 +19746,8 @@ Describe 'Spec Lane B -- EX-07(a)/EX-08 EA-vehicle disclosure sweep (190/278)' {
                 $rec = $results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' }
                 $rec | Should -Not -BeNullOrEmpty
                 $rec.Text | Should -Match 'assumes a CSP or Microsoft Customer Agreement'
+                # The EA half is the actual warning -- pinning only the CSP/MCA sentence let it be deleted (CodeRabbit #226).
+                $rec.Text | Should -Match 'Under an Enterprise Agreement with an Enterprise Commitment, Business-family seats for qualified users can breach the enrollment terms'
                 $rec.Text | Should -Match 'confirm the current rates before treating this as a cost reduction\.$'
                 # Money-drift proof (spec Lane B test 5): identical to master 3d8c8a6 for this fixture.
                 $rec.Savings | Should -Be 0
@@ -19765,6 +19769,8 @@ Describe 'Spec Lane B -- EX-07(a)/EX-08 EA-vehicle disclosure sweep (190/278)' {
             $rec = $results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' }
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'assumes a CSP or Microsoft Customer Agreement'
+            # The EA half is the actual warning -- pinning only the CSP/MCA sentence let it be deleted (CodeRabbit #226).
+            $rec.Text | Should -Match 'Under an Enterprise Agreement with an Enterprise Commitment, Business-family seats for qualified users can breach the enrollment terms'
             $rec.Text | Should -Match $script:sweepMoneyLast -Because 'Potential savings: must still be the last sentence for the euro badge to chip'
             # Money-drift proof: master 3d8c8a6 produces EUR 27.96/yr Medium/Tier 2 for this fixture.
             $rec.Savings | Should -Be 27.96
@@ -19786,6 +19792,8 @@ Describe 'Spec Lane B -- EX-07(a)/EX-08 EA-vehicle disclosure sweep (190/278)' {
             $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_BP' }
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'assumes a CSP or Microsoft Customer Agreement'
+            # The EA half is the actual warning -- pinning only the CSP/MCA sentence let it be deleted (CodeRabbit #226).
+            $rec.Text | Should -Match 'Under an Enterprise Agreement with an Enterprise Commitment, Business-family seats for qualified users can breach the enrollment terms'
             $rec.Text | Should -Match 'no on-premises CAL equivalency'
             $rec.Text | Should -Match 'Defender for Business \(included in Business Premium\) does not natively coexist'
             $rec.Text | Should -Match $script:sweepMoneyLast -Because 'Potential savings: must still be the last sentence for the euro badge to chip'
@@ -19848,6 +19856,8 @@ Describe 'Spec Lane B -- EX-07(a)/EX-08 EA-vehicle disclosure sweep (190/278)' {
             $rec = $results | Where-Object { $_.Tag -eq 'APPS_ARBITRAGE' }
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'assumes a CSP or Microsoft Customer Agreement'
+            # The EA half is the actual warning -- pinning only the CSP/MCA sentence let it be deleted (CodeRabbit #226).
+            $rec.Text | Should -Match 'Under an Enterprise Agreement with an Enterprise Commitment, Business-family seats for qualified users can breach the enrollment terms'
             $rec.Text | Should -Match $script:sweepMoneyLast -Because 'Potential savings: must still be the last sentence for the euro badge to chip'
             # Money-drift proof: master 3d8c8a6 produces EUR 55.44/yr Medium/Tier 2 for this fixture.
             $rec.Savings | Should -Be 55.44
@@ -19872,6 +19882,8 @@ Describe 'Spec Lane B -- EX-07(a)/EX-08 EA-vehicle disclosure sweep (190/278)' {
             $rec = $results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'assumes a CSP or Microsoft Customer Agreement'
+            # The EA half is the actual warning -- pinning only the CSP/MCA sentence let it be deleted (CodeRabbit #226).
+            $rec.Text | Should -Match 'Under an Enterprise Agreement with an Enterprise Commitment, Business-family seats for qualified users can breach the enrollment terms'
             $rec.Text | Should -Match 'Note: Business SKUs limited to 300-seat tenants\.$'
             # Money-drift proof: master 3d8c8a6 produces EUR 6.48/yr High/Tier 2 for this fixture.
             $rec.Savings | Should -Be 6.48
@@ -19891,6 +19903,8 @@ Describe 'Spec Lane B -- EX-07(a)/EX-08 EA-vehicle disclosure sweep (190/278)' {
             $rec = $results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'assumes a CSP or Microsoft Customer Agreement'
+            # The EA half is the actual warning -- pinning only the CSP/MCA sentence let it be deleted (CodeRabbit #226).
+            $rec.Text | Should -Match 'Under an Enterprise Agreement with an Enterprise Commitment, Business-family seats for qualified users can breach the enrollment terms'
             $rec.Text | Should -Match 'Note: Business SKUs limited to 300-seat tenants\.$'
             # Money-drift proof: master 3d8c8a6 produces EUR 27.72/yr High/Tier 2 for this fixture.
             $rec.Savings | Should -Be 27.72
@@ -19913,6 +19927,7 @@ Describe 'Spec Lane B -- EX-07(a)/EX-08 EA-vehicle disclosure sweep (190/278)' {
             # Paired Match for non-vacuity (spec 3, test 2): this branch's own known text still renders.
             $rec.Text | Should -Match 'may be worth considering'
             $rec.Text | Should -Not -Match 'assumes a CSP or Microsoft Customer Agreement'
+            $rec.Text | Should -Not -Match 'Under an Enterprise Agreement with an Enterprise Commitment'
             # Money-drift proof: master 3d8c8a6 produces EUR 226.56/yr Medium/Tier 2 for this fixture.
             $rec.Savings | Should -Be 226.56
             $rec.Tier | Should -Be 2
