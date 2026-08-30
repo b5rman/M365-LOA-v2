@@ -1731,6 +1731,13 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
             $liveCount = $script:sweepRaw.Actions.$tag.Prerequisites.Count
             $liveCount | Should -Be ($masterCount + 1) -Because "$tag must gain exactly one Prerequisites element"
             $script:sweepRaw.Actions.$tag.Prerequisites[-1] | Should -Match ([regex]::Escape($script:sweepPrereqFragment)) -Because "$tag's new element must be the last one"
+            # CONTENT, NOT THE MARKER. Reducing the whole element to the bare fragment above
+            # still satisfies that -Match while deleting the restriction it exists to state and
+            # the alternative that makes it actionable -- the reader would be left with a
+            # purchasing-vehicle heading and no reason to care. Pin both substantive halves.
+            $newPrereq = $script:sweepRaw.Actions.$tag.Prerequisites[-1]
+            $newPrereq | Should -Match 'EA Enterprise Commitment' -Because "${tag}:the restriction itself is the finding, not the vehicle name"
+            $newPrereq | Should -Match 'Frontline F-series' -Because "${tag}:and the compliant EA alternative, or an EA customer is left with a blocker and no route"
             # Existing elements stay byte-identical, in order.
             for ($i = 0; $i -lt $masterCount; $i++) {
                 $script:sweepRaw.Actions.$tag.Prerequisites[$i] | Should -Be $script:sweepMasterRaw.Actions.$tag.Prerequisites[$i] `
@@ -1746,7 +1753,25 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
             $liveSteps | Should -Match ([regex]::Escape($script:sweepStepsFragment))
             $liveSteps.StartsWith($masterSteps) | Should -BeTrue -Because "$tag's original Steps text must be a byte-identical prefix"
             $liveSteps | Should -Not -Be $masterSteps -Because "$tag Steps must actually have grown"
+            # CONTENT, NOT THE MARKER (same class as the Prerequisites pin above): replacing the
+            # appended clause with the bare phrase 'compliant scoping alternatives' satisfies the
+            # -Match while deleting BOTH workable options, leaving a heading and no instructions.
+            $liveSteps | Should -Match 'MDO-entitled users' -Because "${tag}:the targeted-group option must name who the policies are aimed at"
+            $liveSteps | Should -Match 'explicit exclusion group' -Because "${tag}:the exclusion option must survive"
+            $liveSteps | Should -Match 'baseline EOP protection' -Because "${tag}:and the fact that makes excluding a seat safe for MDO"
         }
+        # CA_MDO_COMBINED closes TWO policy sets, so its scoping advice has to cover both. It
+        # previously carried MDO_COMPLIANCE's clause verbatim, so an operator could rescope MDO
+        # exactly as instructed and leave the same unlicensed seats inside Conditional Access
+        # scope -- the other half of the very gap this action exists to close.
+        $caMdoSteps = $script:sweepRaw.Actions.CA_MDO_COMBINED.Steps
+        $caMdoSteps | Should -Match 'Conditional Access policies at a group of Entra ID P1-entitled users' -Because 'the CA half needs its own targeted-group instruction, not MDO wording by implication'
+        $caMdoSteps | Should -Match 'both policy sets' -Because 'and the exclusion group must be stated to cover both'
+        # The EOP sentence stays MDO-specific because there is no CA equivalent: a seat excluded
+        # from a CA policy simply stops being protected by it. Pinned so a later tidy-up cannot
+        # flatten the asymmetry into one reassuring clause that is false for half of it.
+        $caMdoSteps | Should -Match 'excluded from Conditional Access lose that policy' -Because 'the asymmetry between the two exclusions must be stated, not implied'
+        $script:sweepRaw.Actions.MDO_COMPLIANCE.Steps | Should -Not -Match 'Conditional Access' -Because 'MDO_COMPLIANCE is the MDO-only action -- widening its text would misdescribe the finding it belongs to'
     }
 
     It 'COMPLIANCE_GAP is untouched (spec 1.4: do NOT touch it)' {
@@ -1770,6 +1795,18 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
         # single worst entry in this file to let drift silently. So the exclusion covers the one
         # field the stack-mate actually touches, and Steps stay under the gate for every entry.
         $stackMatePrereqs = @('INACTIVE_HOLD')
+        # ADDITIONS ARE INVISIBLE TO THE LOOP BELOW, which walks MASTER's keys: a brand-new
+        # entry in the live JSON is never visited, so it slips past a gate whose name promises
+        # "every other Actions entry". Compare the key sets first.
+        # The allow-list is the same stack-mate escape hatch as $stackMatePrereqs, for the same
+        # reason: PR #230 (feat/ex10-unattended) adds UNATTENDED_HUMAN_USE to this file, and the
+        # deliberately IMMUTABLE 3d8c8a6 baseline will never contain it. Naming it keeps the gate
+        # strict for everything NOT named, which is the point.
+        $sweepExpectedAdditions = @('UNATTENDED_HUMAN_USE')
+        $masterKeys = @($script:sweepMasterRaw.Actions.PSObject.Properties.Name)
+        $liveKeys   = @($script:sweepRaw.Actions.PSObject.Properties.Name)
+        $unexpectedAdds = @($liveKeys | Where-Object { $_ -notin $masterKeys -and $_ -notin $sweepExpectedAdditions })
+        $unexpectedAdds -join '; ' | Should -BeNullOrEmpty -Because 'a new Actions entry must be deliberate and named here, not slipped in under a byte-identity gate'
         $drift = [System.Collections.Generic.List[string]]::new()
         foreach ($p in $script:sweepMasterRaw.Actions.PSObject.Properties) {
             $tag = $p.Name

@@ -19794,6 +19794,36 @@ Describe 'Spec Lane B -- EX-07(a)/EX-08 EA-vehicle disclosure sweep (190/278)' {
             $rec.Tier | Should -Be 2
             $rec.Confidence | Should -Be 'Medium'
         }
+
+        It 'UNVERIFIED-EXO path books nothing AND drops the booking voice (CodeRabbit #226)' {
+            # The zeroed path had NO test, so the card closed with "Potential savings: EUR X"
+            # while Savings was 0 -- the booking voice on a card that books nothing, which
+            # extractAmount renders as a chipping euro badge: the reader sees money the report
+            # is not claiming. The test above pins the BOOKED voice, so the pair together fix
+            # the voice to the booking rather than to the branch.
+            # Both halves matter: the trailing money sentence must be GONE, and the figure must
+            # still be VISIBLE as a comparison -- the fix is the voice, not the number.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3')
+            $ctx.UsesDesktop = $true; $ctx.TeamsUsesDesktop = $false
+            $ctx.IsAdmin = $false; $ctx.IsLowPrivAdmin = $false
+            $ctx.MailboxSizeMB = 10000
+            $tenant = New-TestTenantContext
+            $tenant.TenantFamily = 'Business'; $tenant.E3ToBpEligible = $true
+            # The only lever: Test-ExoDataVerified returns false, and Test-HoldQuestionAnswered
+            # fails closed on a default ctx (MailboxLocation 'Unknown'), so $bpHoldMeasured is
+            # false without touching the arbitrage gate itself.
+            $tenant.ExoConnected = $false
+            $results = Invoke-Scenarios -Scenarios @($script:scenario190Sweep) -Context $ctx -TenantContext $tenant
+            $rec = $results | Where-Object { $_.Tag -eq 'E3_TO_BP' }
+            $rec | Should -Not -BeNullOrEmpty -Because 'the arbitrage is still real -- only the booking goes, not the card'
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Text | Should -Match 'could not be verified this run'
+            $rec.Text | Should -Not -Match $script:sweepMoneyLast -Because 'a card that books nothing must not close in the booking voice'
+            $rec.Text | Should -Match 'not booked here while the hold and archive state is unverified' -Because 'and it must say WHY the figure is withheld'
+            $rec.Text | Should -Match '246[.,]84' -Because 'the figure stays visible for comparison (decimal separator is culture-dependent)'
+        }
     }
 
     Context 'Site D -- 190 APPS_ARBITRAGE (190-Arbitrage.ps1:630)' {
