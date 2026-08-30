@@ -24,7 +24,7 @@ Pester test count the change was gated on. The current release is summarised in
   rather than corrected: the sentence now states only what is actually known -- that at
   least one subscription is a trial, and that its seats lapse on expiry unless it is
   converted. Reporting an exact trial-seat count is filed as separate future work.
-- **Test coverage**: gated on 5,975 passing Pester tests (9 added), including a control
+- **Test coverage**: gated on 5,993 passing Pester tests (9 added), including a control
   re-pointed onto a subscription where it still discriminates -- after the split, the
   one it previously used passed for a second reason and no longer proved what it claimed.
 

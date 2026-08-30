@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,975 tests
+tests/                                   # 29 Pester test files, 5,993 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -464,7 +464,7 @@ Current: **v0.9.187** -- latest change below; the full history (192 entries) is 
   rather than corrected: the sentence now states only what is actually known -- that at
   least one subscription is a trial, and that its seats lapse on expiry unless it is
   converted. Reporting an exact trial-seat count is filed as separate future work.
-- **Test coverage**: gated on 5,975 passing Pester tests (9 added), including a control
+- **Test coverage**: gated on 5,993 passing Pester tests (9 added), including a control
   re-pointed onto a subscription where it still discriminates -- after the split, the
   one it previously used passed for a second reason and no longer proved what it claimed.
 
