@@ -263,17 +263,26 @@ Describe 'M365-Heatmap.ps1 -- Assessment Guide tone guard (actionMap / $_autoTil
 # assertion below is deliberately worded to avoid one.
 Describe 'M365-Heatmap.ps1 -- Assessment Guide FACT guard (EX-39: the guide may not contradict the scenario)' {
 
-    It 'No guide value carries the claim EX-31 retracted' {
+    BeforeAll {
         # Byte-for-byte the two bans tests/Scenarios.Tests.ps1 applies to rec.Text, plus the
         # milder requirement-implying form the :4075/:4077 entries used to carry. Learn:
         # "The account can be a regular user account, a system/service account, or a robot
         # account." The restriction is on USE -- a single OSE for RPA -- not on account type.
-        $banned = @(
+        #
+        # DEFINED HERE, NOT INSIDE THE FIRST It, ON PURPOSE. Pester gives each It its own
+        # scope, so a copy declared in one It is $null in the next -- the non-vacuity guard
+        # below would then loop over nothing and pass no matter what, which is the exact
+        # empty-scan failure it exists to detect. Mutation-proven: with the list It-scoped,
+        # typo-ing the THIRD pattern left all 21 tests green.
+        $script:bannedGuideClaims = @(
             @{ Rx = 'not to named user accounts';            Why = 'Learn permits a regular user account outright' }
             @{ Rx = 'assign unattended licenses to dedicated bot'; Why = 'the retired A4 framing' }
             @{ Rx = 'belongs on a dedicated bot';            Why = 'moving the license is best practice, never a requirement' }
         )
-        foreach ($b in $banned) {
+    }
+
+    It 'No guide value carries the claim EX-31 retracted' {
+        foreach ($b in $script:bannedGuideClaims) {
             $offenders = @(@($script:actionMapValues) + @($script:autoTileDescValues) | Where-Object { $_ -match $b.Rx })
             $offenders | Should -BeNullOrEmpty -Because "$($b.Why): $($offenders -join ' | ')"
         }
@@ -282,9 +291,21 @@ Describe 'M365-Heatmap.ps1 -- Assessment Guide FACT guard (EX-39: the guide may 
     It 'GUARD NON-VACUITY: the same scan DOES flag a synthetic value carrying the retracted claim' {
         # Without this the ban above is indistinguishable from a scan over an empty list --
         # which is exactly the failure mode that let the real drift survive two rounds.
-        $synthetic = @('Microsoft licensing terms assign these to dedicated bot or service identities, not to named user accounts.')
-        @($synthetic | Where-Object { $_ -match 'not to named user accounts' }).Count |
-            Should -Be 1 -Because 'the instrument the ban relies on must be able to report a finding'
+        # EVERY banned pattern gets its own synthetic carrier. Proving only the first one
+        # reachable would leave a typo'd or dead regex in the other two passing forever --
+        # the ban would still report "clean" because nothing can match it, which is the same
+        # empty-scan failure this guard exists to prevent, just one level down.
+        $carriers = @{
+            'not to named user accounts'                 = 'Microsoft licensing terms assign these to dedicated bot or service identities, not to named user accounts.'
+            'assign unattended licenses to dedicated bot' = 'Microsoft terms assign unattended licenses to dedicated bot or service identities.'
+            'belongs on a dedicated bot'                  = 'The unattended license belongs on a dedicated bot identity.'
+        }
+        @($script:bannedGuideClaims).Count | Should -Be 3 -Because 'the guard must iterate the REAL ban list, not an empty one'
+        foreach ($b in $script:bannedGuideClaims) {
+            $carriers.ContainsKey($b.Rx) | Should -BeTrue -Because "every banned pattern needs a synthetic carrier proving it can match; '$($b.Rx)' has none"
+            @(@($carriers[$b.Rx]) | Where-Object { $_ -match $b.Rx }).Count |
+                Should -Be 1 -Because "the ban on '$($b.Rx)' must be able to report a finding ($($b.Why))"
+        }
         @($script:actionMapValues).Count | Should -BeGreaterThan 20 -Because 'and it must be pointed at a populated list'
     }
 
