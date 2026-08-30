@@ -187,9 +187,26 @@
                 # primary mailbox is not the Plan 1 + cloud archiving combination Microsoft
                 # names for Inactive Mailbox, and admitting it would suppress the Review
                 # demotion on an account that has no cloud reclaim path after all.
+                # THE ARCHIVE ADD-ON CAN BE HELD WITH ITS SERVICE PLAN SWITCHED OFF, and neither
+                # of the two reads below can see that on its own. UserContext.psm1:588 adds each
+                # HELD partnumber to EffectiveSkuSet UNCONDITIONALLY and applies the disabled-plan
+                # filter only to a suite's INCLUDED tokens -- and EXCHANGEARCHIVE_ADDON has no
+                # suiteIncludes row at all, so it contributes nothing but its own raw partnumber.
+                # ctx.SkuList is likewise the raw assignment list. So a Plan 1 + EOA holder whose
+                # EXCHANGE_ARCHIVE plan is disabled read as entitled, and this card then kept
+                # Confidence High while promising a reclaim path that does not exist (CodeRabbit
+                # #225, Major -- introduced by this PR's own entitlement widening).
+                # ONLY A POSITIVELY RECORDED DISABLED PLAN SUPPRESSES. The map is a per-user list
+                # of DISABLED plans built for every licensed user, so an absent entry is a
+                # measured "nothing disabled", not missing data -- failing closed on absence
+                # would demote every ordinary holder instead. Defensive read mirrors 080:472.
+                $dpArchive010 = if ($tenant -and $tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap -and
+                                    $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
+                $archivePlanDisabled010 = ($null -ne $dpArchive010 -and @($dpArchive010 | Where-Object { $_ -eq 'EXCHANGE_ARCHIVE' }).Count -gt 0)
                 $hasExoP1ArchiveHold = (
                     @($ctx.SkuList | Where-Object { $_ -in @('EXCHANGESTANDARD', 'EXCHANGESTANDARD_GOV', 'EXCHANGESTANDARD_STUDENT', 'EXCHANGESTANDARD_ALUMNI') }).Count -gt 0 -and
-                    @($ctx.SkuList | Where-Object { $_ -in @('EXCHANGE_ARCHIVE','EXCHANGEARCHIVE_ADDON') }).Count -gt 0
+                    @($ctx.SkuList | Where-Object { $_ -in @('EXCHANGE_ARCHIVE','EXCHANGEARCHIVE_ADDON') }).Count -gt 0 -and
+                    -not $archivePlanDisabled010
                 )
                 # EX-03 / F1 (Learn-confirmed): the entitlement test ALSO runs at plan-token
                 # level over ctx.EffectiveSkuSet (held partnumbers plus each held SKU's
@@ -221,7 +238,12 @@
                 # ScenarioEngine swallows Evaluate exceptions -- a null deref would silently
                 # delete the whole assessment.
                 $hasExoP2Token    = ($null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGEENTERPRISE'))
-                $hasEoaAddonToken = ($null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGEARCHIVE_ADDON'))
+                # Same disabled-plan gate as $hasExoP1ArchiveHold above: this token is the RAW
+                # held partnumber, which EffectiveSkuSet carries whether or not the archive plan
+                # behind it is switched on. (The EXCHANGE_ARCHIVE token in the next line needs no
+                # such gate -- it can only arrive as a suite-included plan, which UserContext
+                # already filters against the same map.)
+                $hasEoaAddonToken = ($null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGEARCHIVE_ADDON') -and -not $archivePlanDisabled010)
                 $hasP1EoaTokens   = ($null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGESTANDARD') -and ($ctx.EffectiveSkuSet.Contains('EXCHANGE_ARCHIVE') -or $hasEoaAddonToken))
                 $hasInactiveMailboxEntitlement = $hasExpensiveHoldSku -or $hasExoP2Hold -or $hasExoP1ArchiveHold -or $hasExoP2Token -or $hasP1EoaTokens
                 $rec = [Recommendation]::new()

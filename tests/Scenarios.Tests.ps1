@@ -59720,6 +59720,14 @@ Describe 'EX-03 -- 010 INACTIVE_HOLD qualifying-entitlement widening' {
             $ctx.MonthlyCost = [math]::Round($AnnualCost / 12, 2)
             if ($NullEffectiveSet) { $ctx.EffectiveSkuSet = $null }
             else { $null = Set-CtxEffectiveFromRows -Ctx $ctx -DisabledPlans $DisabledPlans }
+            # -DisabledPlans has to reach BOTH places the product reads it, or a fixture claiming
+            # "this plan is off" only half-configures the world. Set-CtxEffectiveFromRows above
+            # models UserContext's filter, which touches suite-INCLUDED tokens only; the tenant
+            # map is what a scenario consults for a RAW held partnumber, which no filter reaches
+            # (EXCHANGEARCHIVE_ADDON has no suiteIncludes row, so it is only ever raw). Assigned
+            # unconditionally so it RESETS between calls -- the tenant object is shared across
+            # this Describe, and a leftover map would silently condition later fixtures.
+            $script:ex03Tenant.UserDisabledPlansMap = @{ $ctx.UPN = @($DisabledPlans) }
             $results = Invoke-Scenarios -Scenarios @($script:ex03s010) -Context $ctx -TenantContext $script:ex03Tenant
             return ($results | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' } | Select-Object -First 1)
         }
@@ -59752,6 +59760,30 @@ Describe 'EX-03 -- 010 INACTIVE_HOLD qualifying-entitlement widening' {
         $rec.Confidence | Should -Be 'Review'
         $rec.Text | Should -Match 'No held subscription that includes Litigation Hold'
         $rec.Text | Should -Not -Match 'Business Premium includes Exchange Online Archiving'
+    }
+
+    It 'fail-closed control: Exchange Plan 1 + the EOA ADD-ON with the archive plan DISABLED demotes to Review (CodeRabbit #225)' {
+        # The SPB control above covers the SUITE route, where UserContext already filters a
+        # disabled EXCHANGE_ARCHIVE token out of EffectiveSkuSet. THIS is the other route, and
+        # the one that was actually blind: EXCHANGEARCHIVE_ADDON has no suiteIncludes row, so it
+        # reaches EffectiveSkuSet as a raw held partnumber that no filter touches, and
+        # ctx.SkuList is raw by definition. Both reads feeding $hasInactiveMailboxEntitlement
+        # therefore said "entitled" for an archive that is switched off, and the card kept
+        # Confidence High while promising a reclaim path that does not exist.
+        $rec = Get-Ex03Rec -SkuList @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -DisabledPlans @('EXCHANGE_ARCHIVE')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'No held subscription that includes Litigation Hold'
+    }
+
+    It 'positive control: the SAME stack with the archive plan ENABLED still qualifies (the gate suppresses only a disabled plan)' {
+        # Non-vacuity for the control above. Without it, deleting the P1+EOA route outright --
+        # or failing closed whenever the disabled-plans map is absent, which is the normal case
+        # for almost every user -- would also make that test pass, while silently demoting every
+        # legitimately-entitled holder to Review.
+        $rec = Get-Ex03Rec -SkuList @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'No held subscription that includes Litigation Hold' -Because 'the Plan 1 + Archiving combination is a qualifying entitlement when the plan is on'
     }
 
     It 'THE EX-03 TEST: a hold-bound Business Standard account demotes to Review with the Option shape, money unchanged' {
