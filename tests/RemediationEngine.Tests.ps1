@@ -1853,6 +1853,25 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
         # self-invalidation-on-merge reason as $script:sweepMasterRaw's BeforeAll comment above.
         $liveLines = (Get-Content $script:actionsPath).Count
         $masterLines = @(git -C "$PSScriptRoot\.." show '3d8c8a6:remediation/RemediationActions.json').Count
-        $liveLines | Should -Be $masterLines -Because 'the sweep only widens 5 existing lines, it never reflows the file'
+        # The contract is "no whole-file reflow", NOT "the file never grows". A later release
+        # may legitimately ADD an action, and with single-line array formatting each new
+        # action is exactly one new line -- v0.9.188's UNATTENDED_HUMAN_USE is the first, and
+        # a flat `Should -Be $masterLines` failed on it. Comparing the line delta to the KEY
+        # delta keeps the original guard exactly as strong: a reflow explodes the line count
+        # while the key count stays put, so the two diverge immediately.
+        $liveKeys   = @($script:sweepRaw.Actions.PSObject.Properties).Count
+        $masterKeys = @($script:sweepMasterRaw.Actions.PSObject.Properties).Count
+        # The delta comparison alone is satisfied when BOTH deltas are zero, i.e. if the added
+        # action were deleted the file would return to the base shape and this pass silently.
+        # Deleting it DOES fail a dedicated test (Scenarios.Tests.ps1' "RemediationActions.json
+        # carries the UNATTENDED_HUMAN_USE compliance-lane entry" -- mutation-verified: removing
+        # the entry fails exactly that one), so the action is not unguarded. This assertion is
+        # here for LOCALITY: the pair "expected additions" / "no reflow" should be readable
+        # without cross-referencing another file (CodeRabbit on #230).
+        $script:sweepRaw.Actions.PSObject.Properties.Name |
+            Should -Contain 'UNATTENDED_HUMAN_USE' -Because 'the zero-savings compliance action must stay available to the remediation plan'
+        ($liveLines - $masterLines) | Should -Be ($liveKeys - $masterKeys) `
+            -Because 'the file may gain one line per added action, but must never be reflowed'
+        ($liveKeys - $masterKeys) | Should -BeGreaterOrEqual 0 -Because 'actions are added, never silently dropped'
     }
 }

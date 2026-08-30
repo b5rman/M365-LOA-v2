@@ -5399,10 +5399,11 @@ Describe 'BF-135 / BF-144 -- aliased suite spellings all carry their own suiteIn
 # read simply went silent for these holders.
 #
 # SPE_E3_RPA1 (Microsoft 365 E3 - Unattended License, priced EUR 84.00/mo) has the same
-# defect class -- no row at all -- but its row is PARKED as FU-24 (round-4 tracker): the
-# verifier measured that a row makes the unattended licence a co-held SURVIVOR that
-# releases other seats' compliance nettings, which is an owner product decision, not a
-# catalogue fact. The last It below pins the parked state.
+# defect class -- no row at all -- but its rowless state is PERMANENT, not a defect:
+# FU-24 was contractually settled 2026-08-29 (expert ruling F7/A4, EX-09 in
+# BUGS/expert-answers-2026-08-29.md) -- unattended plans can never license a human's
+# sign-in, so the row must never exist for survivor/netting purposes. The last It below
+# pins that state.
 #
 # Parsed from the JSON SOURCE, like the BF-135 block above, so a loader change cannot mask
 # a catalogue regression. The no-Teams / without-Audio-Conferencing INVARIANTS are not
@@ -5490,10 +5491,13 @@ Describe 'FU-06 -- catalogue completion' {
         # / Test-SkuGrantsMailbox read suiteIncludes generically, so the row lets an
         # unattended RPA licence (contractually scoped to a single OSE for robotic process
         # automation) release another seat's compliance netting and RAISE quoted savings
-        # (measured: 260 went EUR 0 -> 76.32 on an SPB+RPA1 fixture). Whether an unattended
-        # licence may stand in as a human seat's surviving Entra P1 / Intune / mailbox
-        # entitlement is a product judgment, parked as FU-24 in the round-4 tracker. This
-        # pin makes the parked state DELIBERATE: adding the row without revisiting FU-24
+        # (measured: 260 went EUR 0 -> 76.32 on an SPB+RPA1 fixture).
+        # FU-24 CLOSED -- contractually SETTLED 2026-08-29 (expert ruling F7/A4,
+        # BUGS/expert-answers-2026-08-29.md; EX-09): the service plans inside an
+        # unattended/RPA licence are legally restricted to the bot, so they can NEVER
+        # license a human's sign-in -- the suiteIncludes row and alias stay absent
+        # PERMANENTLY and must never become survivor/netting credits. This pin makes the
+        # settled state DELIBERATE: adding the row now contradicts the ruling and
         # fails here.
         $script:fu06Si.ContainsKey('SPE_E3_RPA1') | Should -BeFalse
         $script:fu06Alias.ContainsKey('SPE_E3_RPA1') | Should -BeFalse -Because 'an alias to SPE_E3 would pull unattended RPA seats into 255/256/270/271''s held-OR-canonical downgrade populations -- their unattended exclusions key on the ''unattended'' SPELLING, which this partnumber does not contain'

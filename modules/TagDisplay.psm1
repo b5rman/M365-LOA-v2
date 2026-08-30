@@ -37,6 +37,11 @@ function Get-LoaTagDisplay {
         'DUPLICATE'            = 'Duplicate Assignment'
         'DUPLICATE_REVIEW'     = 'Duplicate Review'
         'DUPLICATE_PERSON'     = 'Duplicate Person Review'
+        # EX-10 (2026-08-29): 274-UnattendedRpaReview -- unattended/RPA license on a
+        # human-style account. COHOLD = states 1/silent-bot (Savings-0 Review hygiene);
+        # HUMAN_USE = state 2 (compliance lane, ComplianceCost 0 by design).
+        'UNATTENDED_COHOLD'    = 'Unattended License'
+        'UNATTENDED_HUMAN_USE' = 'Unattended Compliance'
         'FRONTLINE'            = 'Frontline Review'
         'FRONTLINE_RESCUE'     = 'Frontline Rescue'
         'FRONTLINE_BLOCKED'    = 'Frontline Review'
@@ -212,6 +217,8 @@ function Get-LoaTagDisplay {
         'USAGE_OBSERVATION'='gold'; 'NO_APP_CLIENT'='gold'; 'WEB_MOBILE_ONLY'='gold'
         'LOW_EXCHANGE'='gold'; 'LOW_TEAMS'='gold'; 'EXTERNAL_SHARING'='gold'
         'DUPLICATE_PERSON'='gold'
+        # EX-10: state 1 / silent-bot = steel-blue review family (gold maps to #5b89b6)
+        'UNATTENDED_COHOLD'='gold'
         # Copilot — deep teal
         'COPILOT_WATCHLIST'='dteal'; 'COPILOT_PREREQUISITE'='dteal'; 'COPILOT_ACTIVE'='dteal'
         'COPILOT_STUDIO'='dteal'; 'COPILOT_SECURITY'='dteal'
@@ -221,6 +228,8 @@ function Get-LoaTagDisplay {
         'MDO_COMPLIANCE'='peach'; 'CA_MDO_COMBINED'='peach'; 'RISK_CA_COMPLIANCE'='peach'
         'SECURITY_GAP'='peach'; 'DEFENDER_REVIEW'='peach'; 'COMPLIANCE_COVERAGE'='peach'
         'INTUNE_ENROLLMENT_GAP'='peach'
+        # EX-10: state 2 = compliance family
+        'UNATTENDED_HUMAN_USE'='peach'
         'PURVIEW_UNDERUTILIZED'='peach'; 'PURVIEW_DLP_OVERLAP'='peach'
         'PURVIEW_DLP_SCOPE'='peach'; 'PURVIEW_DLP_EXCLUDED'='peach'
         # Tier 3 — pink (storage / data risk)
@@ -336,6 +345,8 @@ function Get-LoaTagDisplay {
         'PIM_COMPLIANCE'='compliance'
         'RISK_CA_COMPLIANCE'='compliance'
         'SECURITY_GAP'='compliance'
+        # EX-10: RemediationActions.json Lane:Compliance entry (forward lockstep)
+        'UNATTENDED_HUMAN_USE'='compliance'
         # Info-route: Hygiene:true (always-savings-0 review) tags and Tier-1/2 tags with no
         # remediation package -- no real money on this route, excluded from the route-choice
         # badge (a co-fired info-route tag is not a genuine savings-vs-compliance decision).
@@ -356,6 +367,8 @@ function Get-LoaTagDisplay {
         'DEVICE_ACCOUNT'='info'
         'DUPLICATE_NOTE'='info'
         'DUPLICATE_PERSON'='info'
+        # EX-10: Savings-0 Review hygiene, no RemediationActions.json entry (273's precedent)
+        'UNATTENDED_COHOLD'='info'
         'E5_CONSOLIDATION'='info'
         'FRANKENSTEIN_FRONTLINE'='info'
         'FRONTLINE_BLOCKED'='info'

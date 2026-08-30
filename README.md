@@ -72,7 +72,7 @@ by UPN and generates per-user assessments.
 
 ### Optimization Checks
 
-156 checks across 66 scenario files (including two tenant-level findings), plus compliance cost tracking -- the full catalogue, check by check, is in [SCENARIOS.md](SCENARIOS.md).
+158 checks across 67 scenario files (including two tenant-level findings), plus compliance cost tracking -- the full catalogue, check by check, is in [SCENARIOS.md](SCENARIOS.md).
 
 | Area | Checks |
 |---|---|
@@ -81,13 +81,13 @@ by UPN and generates per-user assessments.
 | Tier 2 — Right-Sizing Opportunities | 45 |
 | Activity & Behavioral Analysis | 28 |
 | Security & Compliance Coverage | 13 |
-| Administrative & Compliance | 10 |
+| Administrative & Compliance | 12 |
 | Dormancy & Automation Detection | 9 |
 | Usage Observations (standalone licenses only) | 4 |
 | Operational Review | 8 |
 | Cloud PC Optimization | 4 |
 | Tenant-Level Optimization | 2 |
-| **Total** | **156** |
+| **Total** | **158** |
 
 ## Requirements
 
@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,993 tests
+tests/                                   # 29 Pester test files, 6,040 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -396,7 +396,7 @@ assets/                                  # Brand assets (cover/header images, no
 App registration\
   LOA-App-Registration-Setup.ps1         # App registration + certificate setup
 README.md                                # This file: overview, setup, usage, outputs, current release
-SCENARIOS.md                             # Full catalogue of the 156 optimization checks
+SCENARIOS.md                             # Full catalogue of the 158 optimization checks
 CHANGELOG.md                             # Full version history (newest first)
 ```
 
@@ -443,30 +443,38 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.187** -- latest change below; the full history (192 entries) is in
+Current: **v0.9.188** -- latest change below; the full history (193 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.187 -- The Business 300-seat warning counts the right seats and states the right facts
+### v0.9.188 -- An unattended/RPA license on a person's account gets a three-state review
 
-- The warning that a tenant is approaching Microsoft's 300-seat cap on the Business
-  family no longer counts Apps for business toward the total. That subscription sits
-  outside the Business Basic/Standard/Premium cap under a separate 300-seat limit of its
-  own, so including it inflated the figure and could raise the warning on a tenant that
-  was not near the limit. Business Basic, Business Standard and Business Premium continue
-  to count.
-- The headline says "assigned", not "provisioned". The number is a count of seats
-  assigned to users, and calling it provisioned named a different quantity the row never
-  computes -- a tenant showing 260 assigned against 300 purchased has far less headroom
-  than the word "provisioned" implies.
-- The trial sentence no longer quotes a seat count. It previously reported the whole
-  subscription's seats as trial-covered whenever any part of it was a trial, so a tenant
-  with 200 paid and 60 trial Business Standard seats read as "260 seats are trial-
-  covered". The audit's data cannot separate those two figures, so the count is dropped
-  rather than corrected: the sentence now states only what is actually known -- that at
-  least one subscription is a trial, and that its seats lapse on expiry unless it is
-  converted. Reporting an exact trial-seat count is filed as separate future work.
-- **Test coverage**: gated on 5,993 passing Pester tests (9 added), including a control
-  re-pointed onto a subscription where it still discriminates -- after the split, the
-  one it previously used passed for a second reason and no longer proved what it claimed.
+- A new check reads accounts holding an unattended/RPA license (for example Microsoft 365
+  E3 Unattended) and separates three situations instead of treating them alike: the person
+  is covered by a standard user license beside it, the account is doing the automation work
+  the license was bought for, or the only substantive license on the account is the
+  unattended one while a person's own use is on record.
+- **The first version of this check rested on a wrong premise and was corrected before
+  release.** Microsoft's terms permit an unattended license on a regular user account
+  outright -- the restriction is on use: one device or virtual machine, robotic process
+  automation only. Moving the license to a dedicated bot or service identity is therefore
+  presented as good practice rather than a requirement, and the finding is about whether a
+  person's own use of Microsoft 365 is covered.
+- Only evidence a correctly-working bot does not produce counts as a person: an interactive
+  sign-in inside the run's own dormancy window, or Teams activity that needs a live
+  participant (a call, a private chat, an organized meeting). Mail counters are deliberately
+  not read -- an invoice or inbox-processing bot driving Outlook produces exactly that
+  pattern, which is the work this license exists to cover. Where the run's own sign-in
+  profiling reads the account as automation, the card says so instead of naming a person.
+- Both evidence routes disclose their own limit on the card, because neither is conclusive:
+  a robot can sign in with the account's own credentials, and an automated flow can post
+  Teams messages or create meetings as the account. Confidence is Review throughout, and the
+  finding books no savings and no compliance cost -- pricing the proper subscription would
+  be an invented figure. The dashboard's assessment guide carries the same two limits, so it
+  can never read more certain than the card it explains.
+- **Test coverage**: gated on 6,040 passing Pester tests (47 added, measured against the
+  5,993 on the previous release), including both wrong directions of every gate -- an active
+  bot on six shapes stays out of the accusation, a two-year-old sign-in and an unmeasured
+  sign-in age stay out, an automation verdict routes to its own wording, and each evidence
+  route's disclosure is pinned to its own leg so a blanket append fails.
 
 See [LICENSE](LICENSE) for details.

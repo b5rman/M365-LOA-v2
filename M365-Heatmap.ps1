@@ -616,6 +616,12 @@ $_autoTileDesc = @{
     'Usage Observation'                = 'Per-workload usage observation'
     'Teams Standalone Shelfware'       = 'Standalone Teams SKU, zero Teams usage'
     'Duplicate Person Review'          = 'Display name matches another licensed user'
+    # EX-10 (274-UnattendedRpaReview): category keys + TagDisplay label keys -- an
+    # uncovered tag auto-tiles under its DisplayMap label, so both spellings need entries.
+    'Unattended License Review'        = 'Unattended/RPA license on a named user account'
+    'Unattended License Compliance'    = 'Interactive use on an unattended-only license'
+    'Unattended License'               = 'Unattended/RPA license on a named user account'
+    'Unattended Compliance'            = 'Interactive use on an unattended-only license'
     # guide-refresh Task 3 (2026-07-20): 16 labels the GuideCoverage.Tests.ps1 drift-guard
     # flagged as auto-tiled (via category default or a tag not claimed by a predefined
     # tileDefs entry) with no subtitle -- each verified against its emitting scenario's
@@ -3626,6 +3632,9 @@ const CAT_COLORS = {
   'viral license':        '#d94070',       // deep pink
   'windows license':      '#ffd166',       // soft purple
   'unlicensed with data': '#ef6ea7',       // pink
+  // EX-10 (274): 'Unattended License Review' matches no other key and would fall through
+  // to the muted default; 'Unattended License Compliance' rides the 'compliance' key below.
+  'unattended license review': '#5b89b6',  // navy (review family)
   'compliance':           '#d94070',       // deep pink
   'copilot reclaim':      '#5b89b6',       // navy
   'copilot at risk':      '#2ec4b6',       // deep teal
@@ -4062,6 +4071,10 @@ function showTileGuide() {
     'Usage Observation':'Per-workload observation on a user with standalone (non-suite) licensing. Examples: low Exchange or Teams volume, web/mobile-only, no app client detected. Informational -- no automated savings, but worth a manual sanity check.',
     'Teams Standalone Shelfware':'Standalone Microsoft Teams SKU with zero Teams activity in the reporting period. The SKU also bundles an Exchange Online Kiosk mailbox, Office for the Web, and OneDrive -- verify those are unused too before reclaiming; if any is active, only a partial (Review) finding applies.',
     'Duplicate Person Review':'Display name matches another licensed account in the tenant. Common names can coincidentally match, so verify before acting -- but this can also indicate a rehire, name change, or a leftover account from a role transition worth consolidating.',
+    'Unattended License Review':'The account holds an unattended/RPA license (e.g. Microsoft 365 E3 Unattended). Microsoft\'s terms allow an unattended license on a regular user account, so this is an assignment-hygiene review rather than a compliance gap. The restriction is on use: each unattended license covers Microsoft 365 in a single device or virtual machine, for robotic process automation only. Consider moving it to a dedicated bot or service identity -- good practice rather than a requirement, and where the account also holds a standard user license the person stays covered by that license. Verify the assignment terms with your reseller.',
+    'Unattended License Compliance':'An interactive sign-in inside the run\'s activity window, or Teams activity that needs a live participant, was recorded on an account whose only substantive license is an unattended/RPA license. That license covers Microsoft 365 in a single device or virtual machine, for robotic process automation only, so it does not cover a person\'s own use of Microsoft 365 -- review whether a standard user subscription is needed for the recorded use. Either signal can also be produced by the automation itself -- an unattended robot can authenticate with this account\'s own credentials, and an automated flow can post Teams messages or create meetings as the account -- so treat the assessment as a prompt to check rather than a settled finding. Microsoft\'s terms do allow an unattended license on a regular user account, so moving it to a dedicated bot or service identity is good practice beside that question, not a breach in itself. Verify the assignment terms with your reseller.',
+    'Unattended License':'The account holds an unattended/RPA license (e.g. Microsoft 365 E3 Unattended). Microsoft\'s terms allow an unattended license on a regular user account, so this is an assignment-hygiene review rather than a compliance gap. The restriction is on use: each unattended license covers Microsoft 365 in a single device or virtual machine, for robotic process automation only. Consider moving it to a dedicated bot or service identity -- good practice rather than a requirement, and where the account also holds a standard user license the person stays covered by that license. Verify the assignment terms with your reseller.',
+    'Unattended Compliance':'An interactive sign-in inside the run\'s activity window, or Teams activity that needs a live participant, was recorded on an account whose only substantive license is an unattended/RPA license. That license covers Microsoft 365 in a single device or virtual machine, for robotic process automation only, so it does not cover a person\'s own use of Microsoft 365 -- review whether a standard user subscription is needed for the recorded use. Either signal can also be produced by the automation itself -- an unattended robot can authenticate with this account\'s own credentials, and an automated flow can post Teams messages or create meetings as the account -- so treat the assessment as a prompt to check rather than a settled finding. Microsoft\'s terms do allow an unattended license on a regular user account, so moving it to a dedicated bot or service identity is good practice beside that question, not a breach in itself. Verify the assignment terms with your reseller.',
     // New entries added for coverage completion (guide-content-refresh, 2026-07)
     'AI Add-On Overlap':'Teams Premium and Microsoft 365 Copilot are both assigned, and the user organized zero meetings in the reporting period -- Copilot already includes Teams Intelligent Recap, and none of the Premium meeting-organizer features (webinar tools, custom branding) were used. Consider whether the Teams Premium add-on is still needed.',
     'App Arbitrage':'User holds Apps for Enterprise while the tenant still has spare Business-tier seat capacity. Apps for Business covers the same core desktop applications at a lower price, though Shared Computer Activation and a few advanced features differ -- review whether those are relied on before switching.',

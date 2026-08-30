@@ -1381,6 +1381,62 @@ Describe 'Exec summary tag-based Users sweep (demoted findings must be counted)'
         $cgRow.Users | Should -Be 2
     }
 
+    It 'Compliance Gap total counts UNATTENDED_HUMAN_USE holders (EX-10, 2026-08-29)' {
+        # 274-UnattendedRpaReview's compliance tag carries its OWN category ('Unattended
+        # License Compliance'), so neither the pre-existing tag list nor a category count
+        # picked it up -- the new finding was invisible in the exec summary. Count-only:
+        # the tag books ComplianceCost 0 by design, so it must add users and no money.
+        $rows = @(
+            (New-MockUserRow -UPN 'ua1@c.com' -AnnualCost 1008 -Category 'Unattended License Compliance' -Tags 'UNATTENDED_HUMAN_USE')
+            (New-MockUserRow -UPN 'ua2@c.com' -AnnualCost 96 -Category 'Dormant' -Tags 'DORMANT; UNATTENDED_HUMAN_USE')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $cgRow = $result | Where-Object { $_.Tier -eq 'Admin' -and $_.Category -like 'Licensing Compliance Gap*' }
+        $cgRow | Should -Not -BeNullOrEmpty
+        $cgRow.Users | Should -Be 2 -Because 'the tag index must see the demoted secondary carrier too'
+        # COUNT-ONLY IS PART OF THE CONTRACT, so assert it. Without this the test still passes
+        # if the tag starts contributing an amount -- and the only amount available on these
+        # rows is the seat's annual COST, which is not a compliance investment and would be
+        # money this finding never claimed. The two fixtures carry 1008 and 96 precisely so a
+        # regression here cannot hide behind a zero.
+        $cgRow.'Annual Amount (EUR)' | Should -BeNullOrEmpty -Because 'EX-10 books ComplianceCost 0: pricing the proper user subscription would be an invented figure'
+    }
+
+    It 'Export-OptimizationSummaryText surfaces UNATTENDED_HUMAN_USE too (CodeRabbit #230: the two surfaces must agree)' {
+        # The .txt/Word LICENSING COMPLIANCE section derives from its OWN tag lists, so adding
+        # the tag to the exec CSV alone left a tenant whose only compliance finding was
+        # unattended use reading "Licensing check flags: 0 total" while the CSV reported the
+        # user. Both the sub-line and the total are pinned; the non-vacuity control below
+        # proves the section can print a zero, so a hard-coded "1" could not pass both.
+        $rows = @(
+            (New-MockUserRow -UPN 'ua1@c.com' -AnnualCost 1008 -Category 'Unattended License Compliance' -Tags 'UNATTENDED_HUMAN_USE')
+        )
+        $txt = Get-Content (Export-OptimizationSummaryText -UserRows $rows `
+            -SummaryRows (Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}) `
+            -OutputFolder $TestDrive -Timestamp 'UNATT01') -Raw
+        $txt | Should -Match 'Unattended license in use\s*:\s*1' -Because 'the finding must be visible on its own line, not folded into a total'
+        $txt | Should -Match 'Licensing check flags\s*:\s*1 total' -Because 'and it must reach the total the exec CSV already counts it in'
+
+        $none = @( (New-MockUserRow -UPN 'x@c.com' -AnnualCost 96 -Category 'Dormant' -Tags 'DORMANT') )
+        $txtNone = Get-Content (Export-OptimizationSummaryText -UserRows $none `
+            -SummaryRows (Build-ExecutiveSummary -UserRows $none -SkuInventoryData @{}) `
+            -OutputFolder $TestDrive -Timestamp 'UNATT02') -Raw
+        $txtNone | Should -Match 'Unattended license in use\s*:\s*0' -Because 'non-vacuity: the line really tracks the tag rather than printing a constant'
+        $txtNone | Should -Match 'Licensing check flags\s*:\s*0 total'
+    }
+
+    It 'UNATTENDED_COHOLD alone does NOT count as a compliance gap (only the compliance tag joins the row)' {
+        # 274's hygiene tag is a Savings-0 Review observation, not a licensing gap -- the
+        # discriminator that keeps the row from becoming "every unattended holder".
+        $rows = @(
+            (New-MockUserRow -UPN 'uc1@c.com' -AnnualCost 1008 -Category 'Unattended License Review' -Tags 'UNATTENDED_COHOLD')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $cgRow = $result | Where-Object { $_.Tier -eq 'Admin' -and $_.Category -like 'Licensing Compliance Gap*' }
+        $cgRow | Should -Not -BeNullOrEmpty -Because 'Build-ExecutiveSummary emits this row unconditionally, so a zero here is a real measured zero'
+        $cgRow.Users | Should -Be 0
+    }
+
     It 'LICENSE_ERROR-only users count in License Assignment Errors, deliberately NOT in Duplicate Licenses' {
         # 115's LICENSE_ERROR shares the scenario-default 'Overlapping License' category, so
         # the old catCount incidentally counted a failed assignment as a "Duplicate License".
