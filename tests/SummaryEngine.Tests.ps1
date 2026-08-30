@@ -178,18 +178,21 @@ Describe 'Build-ExecutiveSummary' {
 
         It 'Fires at trio >= 255 with the F6 compliance-exposure sentence and never a purchases-will-fail claim' {
             $rows = @((New-MockUserRow -UPN 'a@c.com' -AnnualCost 400 -Category 'No Findings'))
-            $sku = New-MockSubscribedSku -SkuPartNumber 'M365_BUSINESS_STANDARD' -Enabled 300 -Consumed 260
+            # EXACTLY the boundary (CodeRabbit on #229): at 260 a mutation of the gate from
+            # -ge 255 to -ge 260 still fires and this test still passes, so the number it
+            # names is not the number it proves. 255 is the first value that must fire.
+            $sku = New-MockSubscribedSku -SkuPartNumber 'M365_BUSINESS_STANDARD' -Enabled 300 -Consumed 255
             $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus @($sku)
             $warnRow = $result | Where-Object { $_.Category -match 'BUSINESS 300-SEAT WARNING' }
             $warnRow | Should -Not -BeNullOrEmpty
-            $warnRow.Users | Should -Be 260
+            $warnRow.Users | Should -Be 255
             $warnRow.Category | Should -Match 'contractual across Business Basic/Standard/Premium combined'
             $warnRow.Category | Should -Match 'reserves the right to enforce'
             $warnRow.Category | Should -Match 'licensing exposure even where purchases still go through'
             # The headline label must name the BASIS actually summed: ConsumedUnits =
             # seats ASSIGNED, not prepaid/provisioned (review finding on this branch --
             # F6's own "provisioned" phrasing named a quantity this row never computes).
-            $warnRow.Category | Should -Match '260/300 assigned'
+            $warnRow.Category | Should -Match '255/300 assigned'
             $warnRow.Category | Should -Not -Match 'provisioned'
             # F6 negative pin: the whole exec summary, not just this row.
             foreach ($r in $result) { $r.Category | Should -Not -Match 'purchases will fail' }
@@ -254,6 +257,16 @@ Describe 'Build-ExecutiveSummary' {
             $warnRows.Count | Should -Be 1 -Because 'the Apps-for-Business per-SKU cap is commerce-blocked -- an unfireable separate check is banned dead code (F10)'
             $warnRows[0].Users | Should -Be 260 -Because 'Apps seats must not inflate the trio Users figure'
             $warnRows[0].Category | Should -Match '40 Microsoft 365 Apps for Business seats sit outside this cap under a separate 300-seat limit'
+            # The filter above matches only the trio headline, so a NEW separate Apps cap row
+            # would leave that count at 1 and slip through (CodeRabbit on #229). Count cap
+            # WARNING rows across the whole result instead.
+            # -cmatch, case-SENSITIVE and deliberately so: the headline is upper-case
+            # ("... 300-SEAT WARNING:") while the Apps clause inside the trio row's own prose
+            # reads "a separate 300-seat limit". A case-insensitive -match counts that prose
+            # too and the assertion fails against correct output -- which is exactly what the
+            # first version of this pin did.
+            @($result | Where-Object { $_.Category -cmatch '300-SEAT WARNING' }).Count |
+                Should -Be 1 -Because 'exactly one cap warning row may exist; Apps for Business never gets its own'
         }
     }
 

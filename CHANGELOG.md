@@ -9,10 +9,11 @@ Pester test count the change was gated on. The current release is summarised in
 ### v0.9.187 -- The Business 300-seat warning counts the right seats and states the right facts
 
 - The warning that a tenant is approaching Microsoft's 300-seat cap on the Business
-  family no longer counts Apps for business toward the total. That subscription is not
-  subject to the cap, so including it inflated the figure and could raise the warning on
-  a tenant that was not near the limit. Business Basic, Business Standard and Business
-  Premium continue to count.
+  family no longer counts Apps for business toward the total. That subscription sits
+  outside the Business Basic/Standard/Premium cap under a separate 300-seat limit of its
+  own, so including it inflated the figure and could raise the warning on a tenant that
+  was not near the limit. Business Basic, Business Standard and Business Premium continue
+  to count.
 - The headline says "assigned", not "provisioned". The number is a count of seats
   assigned to users, and calling it provisioned named a different quantity the row never
   computes -- a tenant showing 260 assigned against 300 purchased has far less headroom
