@@ -60437,6 +60437,68 @@ Describe 'Lane D (EX-11/EX-12/EX-13) -- room population transfer and determinati
             $chain = @($script:ld025) + @($Extra) + @($script:ld160)
             return @(Invoke-Scenarios -Scenarios $chain -Context $Ctx -TenantContext $Tenant)
         }
+
+        # EX-11 follow-up: the two E5-swap scenarios whose ONLY room guard was 025's
+        # NON_HUMAN_PREMIUM tag. They run AFTER 160 in production (180/250 vs 160), so their
+        # chain is built explicitly below -- Invoke-LdBothSides puts $Extra BEFORE 160.
+        $script:ld180 = $script:allScenarios | Where-Object { $_.Tag -eq 'E5_VOICE' }
+        $script:ld250 = $script:allScenarios | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+
+        # Authoritative, confirmed-ZERO PSTN: the shape that makes 180/250 book real money
+        # rather than their Savings=0 proxy card (PR #186). Without this the double-claim is
+        # invisible -- the first run of this reproduction booked 0 on both and looked clean.
+        function script:New-LdPstnTenant {
+            param([string]$Upn = 'laneD-room@contoso.com')
+            $t = New-TestTenantContext
+            $t.AvailableData = [string[]](@($t.AvailableData) + 'PstnData')
+            $t.PstnCallProfile = @{ $Upn = @{ Domestic = 0; International = 0; Unknown = 0; Conference = 0; Total = 0 } }
+            $t.PstnDataComplete = $true
+            $t.PstnWindowDays = 90
+            return $t
+        }
+    }
+
+    It 'EX-11 follow-up: a room''s E5 is claimed ONCE -- 160 books it and the two E5-swap scenarios stand down' {
+        # REGRESSION, reproduced against the real chain before the fix (CodeRabbit on #228):
+        # withdrawing 025 from rooms removed the only room guard 180 and 250 had, because
+        # both defer on the NON_HUMAN_PREMIUM tag that 025 no longer emits for this
+        # population. Measured then: 160 booked EUR 732.48 to remove the licence AND 180
+        # booked EUR 77.28 to swap it for the no-PSTN twin -- EUR 809.76 summed on an account
+        # costing EUR 732.48/yr, two mutually exclusive targets for one seat.
+        $ctx = New-LdRoomCtx -SkuList @('SPE_E5') -Enabled
+        # New-BaseUserContext ships a flat default cost unrelated to SkuList; the cap
+        # assertion below compares against the account's OWN cost, so it must be derived.
+        $ctx.MonthlyCost = Get-SkuMonthlyPrice 'SPE_E5'
+        $ctx.AnnualCost  = [math]::Round($ctx.MonthlyCost * 12, 2)
+        $t   = New-LdPstnTenant
+        $res = @(Invoke-Scenarios -Scenarios @($script:ld025, $script:ld160, $script:ld180, $script:ld250) -Context $ctx -TenantContext $t)
+
+        $room = @($res | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })
+        $room.Count | Should -Be 1 -Because 'non-vacuity: 160 must genuinely fire and book on this fixture'
+        $room[0].Savings | Should -BeGreaterThan 0
+        ([string[]]$room[0].Metadata.FlaggedSkus) | Should -Contain 'SPE_E5' -Because 'the SKU-precise guards key on this stamp'
+
+        @($res | Where-Object { $_.Tag -eq 'E5_VOICE' -and $_.Savings -gt 0 }).Count | Should -Be 0
+        @($res | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' -and $_.Savings -gt 0 }).Count | Should -Be 0
+
+        $booked = [decimal]0
+        foreach ($r in $res) { if ($r.Tier -le 2) { $booked += $r.Savings } }
+        $booked | Should -BeLessOrEqual $ctx.AnnualCost -Because 'summed Tier<=2 savings may never exceed the account they come from'
+    }
+
+    It 'EX-11 follow-up CONTROL: the guards are SAVINGS-AWARE -- a held room books nothing, so the E5 swap stays live' {
+        # Without this control the test above would pass against a blanket room exclusion in
+        # 180/250, which would silently delete a real finding on every blocked room. A held
+        # room keeps its licence (160 books 0), so the swap is still a genuine alternative.
+        $ctx = New-LdRoomCtx -SkuList @('SPE_E5') -Enabled
+        $ctx.IsLitigationHold = $true
+        $t   = New-LdPstnTenant
+        $res = @(Invoke-Scenarios -Scenarios @($script:ld025, $script:ld160, $script:ld180, $script:ld250) -Context $ctx -TenantContext $t)
+
+        $room = @($res | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })
+        $room.Count | Should -Be 1
+        $room[0].Savings | Should -Be 0 -Because 'a held room retains the licence'
+        @($res | Where-Object { $_.Tag -eq 'E5_VOICE' -and $_.Savings -gt 0 }).Count | Should -Be 1 -Because 'a zero-booking room card must not suppress the still-valid swap'
     }
 
     It 'Test 1: sign-in-blocked room + E3 books 12x the suite price at High, stamps the suite, keeps Options and gains the BYOD sentence' {

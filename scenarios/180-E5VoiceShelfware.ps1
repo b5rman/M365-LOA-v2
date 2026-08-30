@@ -133,6 +133,25 @@
         }
         if ($frontlineClaimedSkus180 -contains $e5Sku) { return $null }
 
+        # EX-11 FOLLOW-UP (CodeRabbit on #228, reproduced before fixing). The bare
+        # NON_HUMAN_PREMIUM guard at :10 USED to cover rooms, because 025 claimed the whole
+        # account on a room at Priority 25. That release makes 025 shared-mailbox-only and
+        # hands rooms to 160-RoomEquipment, so :10 stopped protecting this scenario's room
+        # population and nothing replaced it. Measured on a room holding SPE_E5 with
+        # authoritative confirmed-zero PSTN: 160 booked EUR 732.48 to remove the licence
+        # outright while this scenario booked EUR 77.28 to swap it for the no-PSTN twin --
+        # two mutually exclusive targets for one seat, both Tier 2, summed at
+        # OutputWriter.psm1:89 to EUR 809.76 on an account costing EUR 732.48 a year.
+        # Lives HERE rather than at :10 for the same reason the two guards around it do:
+        # $e5Sku does not exist at the top of the file, and a claim about a co-held OTHER
+        # suite must not delete this scenario's finding about the E5. Savings-aware because a
+        # blocked or held room books 0 and KEEPS the licence, where the swap stays live.
+        $roomClaimedSkus180 = if ($priorResults.ContainsKey('ROOM_EQUIPMENT')) {
+            @($priorResults['ROOM_EQUIPMENT'] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+        } else { @() }
+        if ($roomClaimedSkus180 -contains $e5Sku) { return $null }
+
         # BF-155 -- the TEAMS_UNBUNDLING defer, rewritten and RELOCATED here from the top of
         # the file, where it was a bare `ContainsKey(...) { return $null }`. Both halves of
         # that were wrong, and the SKU half is the bigger one.

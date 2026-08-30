@@ -145,6 +145,24 @@
         # non-suite mailbox license; both are mutually exclusive SKU-swap targets for the
         # same license as the Audio Conferencing no-PSTN swap below).
         if ($priorResults.ContainsKey('NON_HUMAN_PREMIUM')) { return $null }
+        # EX-11 FOLLOW-UP (CodeRabbit on #228, reproduced before fixing): the guard above USED
+        # to cover rooms, because 025 claimed the whole account on a room at Priority 25. This
+        # release makes 025 shared-mailbox-only and hands rooms to 160-RoomEquipment, so that
+        # line stopped protecting this scenario's room population and nothing replaced it.
+        # Measured on a room holding SPE_E5 with authoritative confirmed-zero PSTN: 160 booked
+        # EUR 732.48 to remove the licence outright while this scenario booked EUR 77.28 to
+        # swap it for the no-Audio-Conferencing twin -- two mutually exclusive targets for one
+        # seat, both Tier 2, summed at OutputWriter.psm1:89 to EUR 809.76 against an account
+        # that only costs EUR 732.48 a year.
+        # SAVINGS-AWARE and SKU-PRECISE against $userE5, exactly like the TEAMS_UNBUNDLING
+        # guard below: 160 stamps only the priced non-room SKUs its own figure carries, and a
+        # blocked/hold room books 0 and keeps the licence -- there the swap is still a live
+        # alternative and must not be suppressed.
+        $roomClaimedSkus250 = if ($priorResults.ContainsKey('ROOM_EQUIPMENT')) {
+            @($priorResults['ROOM_EQUIPMENT'] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+        } else { @() }
+        if ($roomClaimedSkus250 -contains $userE5) { return $null }
         # BF-138: TEAMS_UNBUNDLING was a bare ContainsKey. 090 stamps the spelling it looked
         # at on EVERY arm, including the informational one it takes when the held SKU has no
         # no-Teams twin (SPE_E5_CALLINGMINUTES is in its trigger list with no map entry) --
