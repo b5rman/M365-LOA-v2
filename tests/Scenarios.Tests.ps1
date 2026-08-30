@@ -61116,6 +61116,10 @@ Describe 'EX-10 -- 274-UnattendedRpaReview: unattended/RPA license on a human-st
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E3_RPA1')
         $ctx.LastSignIn = ''
+        # An account with no sign-in on record has no measured AGE either -- the collector
+        # derives one from the other, so leaving New-BaseUserContext's default 10 here would
+        # pin this arm on a row the run cannot emit.
+        $ctx.DaysSinceSignIn = ''
         $ctx.HasAnyActivity = $false
         $results = Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant
         $r = @($results | Where-Object { $_.Tag -eq 'UNATTENDED_COHOLD' })
@@ -61184,6 +61188,7 @@ Describe 'EX-10 -- 274-UnattendedRpaReview: unattended/RPA license on a human-st
         $ctx3 = New-BaseUserContext
         $ctx3.SkuList = @('SPE_E3_RPA1')
         $ctx3.LastSignIn = ''
+        $ctx3.DaysSinceSignIn = ''   # no sign-in on record means no measured age (see the silent-bot arm above)
         $ctx3.HasAnyActivity = $false
         $r3 = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx3 -TenantContext $script:exuTenant)
         $r3.Count | Should -Be 1
@@ -61300,7 +61305,20 @@ Describe 'EX-10 -- 274-UnattendedRpaReview: unattended/RPA license on a human-st
         # both card texts are written for a suite ("only substantive license", "keeping
         # this account on its standard user license alone"); the per-bot capacity add-on's
         # Product Terms were never examined here.
-        'POWERAUTOMATE_UNATTENDED_RPA' | Should -Match '(?i)(unattended|_RPA1(_|$))'
+        # DERIVED FROM SOURCE, never restated. A hand-copied duplicate of the scenario's own
+        # regex compares two literals inside this file and cannot fail: narrow the scenario's
+        # membership expression and the copy still matches, leaving the four Should -Be 0
+        # fixtures below as the only pins -- and none of THOSE can tell "excluded by the
+        # POWERAUTOMATE rule" from "never matched membership at all", which is the whole
+        # claim. Reading both expressions out of the file makes each half falsifiable.
+        $srcScope274 = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\274-UnattendedRpaReview.ps1" -Raw
+        $memberM274  = [regex]::Match($srcScope274, 'return \[bool\]\(\$cleanSku274 -match ''([^'']+)''\)')
+        $excludeM274 = [regex]::Match($srcScope274, 'if \(\$cleanSku274 -match ''([^'']+)''\) \{ return \$false \}')
+        $memberM274.Success | Should -BeTrue -Because 'the membership expression must be found in source, or every assertion below proves nothing'
+        $excludeM274.Success | Should -BeTrue -Because 'the POWERAUTOMATE exclusion must be found in source for the same reason'
+        'POWERAUTOMATE_UNATTENDED_RPA' | Should -Match $memberM274.Groups[1].Value -Because 'the add-on DOES satisfy membership -- so the exclusion is load-bearing, not decoration'
+        'POWERAUTOMATE_UNATTENDED_RPA' | Should -Match $excludeM274.Groups[1].Value -Because 'and the exclusion is what removes it'
+        'POWERAUTOMATE_ATTENDED_RPA' | Should -Not -Match $memberM274.Groups[1].Value -Because 'the _RPA1 anchor is what keeps the ATTENDED sibling out; the behavioural fixture alone cannot show that, since the POWERAUTOMATE rule would exclude it either way'
         foreach ($stack in @(@('POWERAUTOMATE_UNATTENDED_RPA', 'SPE_E3'), @('POWERAUTOMATE_UNATTENDED_RPA'), @('POWERAUTOMATE_UNATTENDED_RPA_GCC'))) {
             $ctx = New-BaseUserContext
             $ctx.SkuList = $stack
@@ -61669,9 +61687,14 @@ Describe 'EX-10 -- 274-UnattendedRpaReview: unattended/RPA license on a human-st
         $src274 = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\274-UnattendedRpaReview.ps1" -Raw
         $src274 | Should -Match 'Test-HasHumanTeamsSignal' -Because 'a mistyped path must not read as "the leg is absent"'
         $code274 = @($src274 -split "`n" | Where-Object { $_ -notmatch '^\s*#' })
-        @($code274 | Where-Object { $_ -match '\$ctx\.EmailRead' }).Count |
+        # Keyed on the PROPERTY, not on the '$ctx' spelling: a re-admission written as
+        # $u.EmailRead, $user.EmailRead, or through a local copy ($act = $ctx; $act.EmailRead)
+        # would restore the exact leg EX-37 removed while passing a '\$ctx\.' pin.
+        # NOTE for future edits: the line filter above drops whole-line comments only, so a
+        # TRAILING comment naming either field fails these -- keep such notes on their own line.
+        @($code274 | Where-Object { $_ -match '\.EmailRead\b' }).Count |
             Should -Be 0 -Because 'EX-37: EmailRead may not gate this scenario at all -- it is medium-strength evidence used everywhere else only to soften'
-        @($code274 | Where-Object { $_ -match '\$ctx\.EmailSend' }).Count |
+        @($code274 | Where-Object { $_ -match '\.EmailSend\b' }).Count |
             Should -Be 0 -Because 'EX-37: the send half went with the read half -- a bot sending through Graph moves it on its own'
     }
 
@@ -61807,6 +61830,12 @@ Describe 'EX-10 -- 274-UnattendedRpaReview: unattended/RPA license on a human-st
         $r[0].Text | Should -Not -Match 'rests on the sign-in record alone' -Because 'a human Teams signal IS the thing a robot logon cannot fake, so the limit does not apply'
         $r[0].Text | Should -Not -Match "cannot be told apart from the automation's own logon"
         $r[0].Confidence | Should -Be 'Review' -Because 'dropping the disclosure must not silently promote confidence'
+        # AND THE CARD MUST SAY WHY. Dropping the hedge without naming the Teams signal left the
+        # reader an unqualified sign-in-only clause -- the single form this scenario's own
+        # comments say must never stand alone, because a robot logon is indistinguishable from a
+        # person's. The fact that carries the finding has to appear in the finding.
+        $r[0].Text | Should -Match '4 Teams calls' -Because 'the signal that justifies dropping the disclosure must be stated, not merely relied on'
+        $r[0].Text | Should -Match 'an interactive sign-in was recorded' -Because 'and the sign-in stays named too -- this arm rests on both'
     }
 
     It 'EX-36 CONTROL: the activity leg and every hygiene arm stay clear of the sign-in disclosure' {

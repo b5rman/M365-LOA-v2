@@ -327,14 +327,19 @@ Describe 'M365-Heatmap.ps1 -- Assessment Guide FACT guard (EX-39: the guide may 
         }
     }
 
-    It 'The two compliance-tile entries disclose the sign-in limit EX-36 put on the card' {
-        # The card states that a recorded sign-in cannot be told from the robot own logon.
-        # A guide that explains the same tile without that limit reads more certain than
-        # the assessment it explains -- the EX-39 desync class, in the other direction.
+    It 'The two compliance-tile entries disclose BOTH evidence limits the card puts on itself' {
+        # The card states that a recorded sign-in cannot be told from the robot own logon
+        # (EX-36) and, since EX-38, that a Teams message or meeting can be raised by a flow
+        # running as the account. A guide that explains the same tile without those limits
+        # reads more certain than the assessment it explains -- the EX-39 desync class, in
+        # the other direction. BOTH halves are pinned: the guide entry names two evidence
+        # routes in its first sentence, so qualifying only one told the reader the
+        # unqualified route was the safer one, which is backwards.
         foreach ($key in @('Unattended License Compliance', 'Unattended Compliance')) {
             $line = @($script:actionMapLines | Where-Object { $_ -match "^\s*'$([regex]::Escape($key))':" })[0]
             $val = [regex]::Match($line, "^\s*'(?:[^'\\]|\\.)*':'((?:[^'\\]|\\.)*)'").Groups[1].Value
-            $val | Should -Match 'an unattended robot can authenticate with the same credentials' -Because "'$key': the sign-in evidence is not conclusive and the guide must say so"
+            $val | Should -Match 'an unattended robot can authenticate with this account' -Because "'$key': the sign-in evidence is not conclusive and the guide must say so"
+            $val | Should -Match 'an automated flow can post Teams messages or create meetings as the account' -Because "'$key': EX-38 -- the Teams evidence carries its own limit and the guide must state it too"
             $val | Should -Match 'prompt to check rather than a settled finding' -Because "'$key': and it must say what to do about that"
         }
     }

@@ -1394,6 +1394,35 @@ Describe 'Exec summary tag-based Users sweep (demoted findings must be counted)'
         $cgRow = $result | Where-Object { $_.Tier -eq 'Admin' -and $_.Category -like 'Licensing Compliance Gap*' }
         $cgRow | Should -Not -BeNullOrEmpty
         $cgRow.Users | Should -Be 2 -Because 'the tag index must see the demoted secondary carrier too'
+        # COUNT-ONLY IS PART OF THE CONTRACT, so assert it. Without this the test still passes
+        # if the tag starts contributing an amount -- and the only amount available on these
+        # rows is the seat's annual COST, which is not a compliance investment and would be
+        # money this finding never claimed. The two fixtures carry 1008 and 96 precisely so a
+        # regression here cannot hide behind a zero.
+        $cgRow.'Annual Amount (EUR)' | Should -BeNullOrEmpty -Because 'EX-10 books ComplianceCost 0: pricing the proper user subscription would be an invented figure'
+    }
+
+    It 'Export-OptimizationSummaryText surfaces UNATTENDED_HUMAN_USE too (CodeRabbit #230: the two surfaces must agree)' {
+        # The .txt/Word LICENSING COMPLIANCE section derives from its OWN tag lists, so adding
+        # the tag to the exec CSV alone left a tenant whose only compliance finding was
+        # unattended use reading "Licensing check flags: 0 total" while the CSV reported the
+        # user. Both the sub-line and the total are pinned; the non-vacuity control below
+        # proves the section can print a zero, so a hard-coded "1" could not pass both.
+        $rows = @(
+            (New-MockUserRow -UPN 'ua1@c.com' -AnnualCost 1008 -Category 'Unattended License Compliance' -Tags 'UNATTENDED_HUMAN_USE')
+        )
+        $txt = Get-Content (Export-OptimizationSummaryText -UserRows $rows `
+            -SummaryRows (Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}) `
+            -OutputFolder $TestDrive -Timestamp 'UNATT01') -Raw
+        $txt | Should -Match 'Unattended license in use\s*:\s*1' -Because 'the finding must be visible on its own line, not folded into a total'
+        $txt | Should -Match 'Licensing check flags\s*:\s*1 total' -Because 'and it must reach the total the exec CSV already counts it in'
+
+        $none = @( (New-MockUserRow -UPN 'x@c.com' -AnnualCost 96 -Category 'Dormant' -Tags 'DORMANT') )
+        $txtNone = Get-Content (Export-OptimizationSummaryText -UserRows $none `
+            -SummaryRows (Build-ExecutiveSummary -UserRows $none -SkuInventoryData @{}) `
+            -OutputFolder $TestDrive -Timestamp 'UNATT02') -Raw
+        $txtNone | Should -Match 'Unattended license in use\s*:\s*0' -Because 'non-vacuity: the line really tracks the tag rather than printing a constant'
+        $txtNone | Should -Match 'Licensing check flags\s*:\s*0 total'
     }
 
     It 'UNATTENDED_COHOLD alone does NOT count as a compliance gap (only the compliance tag joins the row)' {

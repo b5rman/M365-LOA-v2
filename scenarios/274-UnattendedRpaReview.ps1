@@ -219,13 +219,18 @@
         # the "alongside a standard user license" card; anything else paid gets the card
         # that NAMES what is held and asks whether it covers the person. Emptying this list
         # may only make cards more tentative, never more accusing.
-        $premiumSet274 = Get-PremiumSuiteSet -SkuData $tenant.SkuData -IncludeBusinessFamily
         $humanBaseLiterals274 = @('STANDARDPACK', 'DESKLESSPACK', 'SPE_F1', 'M365_F1', 'O365_BUSINESS_ESSENTIALS')
         $hasHumanBase274 = $false
-        foreach ($sku in $otherPaidSkus274) {
-            if (Test-IsPremiumSuite -Sku $sku -Set $premiumSet274 -SkuData $tenant.SkuData) { $hasHumanBase274 = $true; break }
-            $canonical274 = Resolve-SkuCanonicalBase -Sku $sku -SkuData $tenant.SkuData
-            if ($sku -in $humanBaseLiterals274 -or $canonical274 -in $humanBaseLiterals274) { $hasHumanBase274 = $true; break }
+        if ($otherPaidSkus274.Count -gt 0) {
+            # Built only where it is read. On the state-2 path the residual is empty BY
+            # DEFINITION ($unattendedOnly274 is that emptiness), so an unconditional call
+            # made every accusation pay for a set build the loop below never touches.
+            $premiumSet274 = Get-PremiumSuiteSet -SkuData $tenant.SkuData -IncludeBusinessFamily
+            foreach ($sku in $otherPaidSkus274) {
+                if (Test-IsPremiumSuite -Sku $sku -Set $premiumSet274 -SkuData $tenant.SkuData) { $hasHumanBase274 = $true; break }
+                $canonical274 = Resolve-SkuCanonicalBase -Sku $sku -SkuData $tenant.SkuData
+                if ($sku -in $humanBaseLiterals274 -or $canonical274 -in $humanBaseLiterals274) { $hasHumanBase274 = $true; break }
+            }
         }
 
         # -- PERSONHOOD EVIDENCE (EX-33) -------------------------------------------------
@@ -300,9 +305,29 @@
             # activity-only path the card previously cited "their sign-ins" right after
             # declining to claim one (the S1-S6 cross-sentence-coherence class), so evidence
             # and claim are chosen together in one branch.
+            # Name the signals that actually fired, so the reader can check the claim against
+            # their own knowledge of the account rather than take it on trust. Built ABOVE the
+            # branch because BOTH legs need it: the sign-in leg drops its disclosure when a
+            # Teams signal is present, so that leg has to name the signal it is relying on.
+            $humanSignals274 = @()
+            if ($ctx.TeamsCalls -gt 0) { $humanSignals274 += (Get-LoaCountPhrase -Count $ctx.TeamsCalls -Singular 'Teams call') }
+            if ($ctx.TeamsPrivateMsg -gt 0) { $humanSignals274 += (Get-LoaCountPhrase -Count $ctx.TeamsPrivateMsg -Singular 'private Teams chat message') }
+            if ($ctx.TeamsMeetingsOrganized -gt 0) { $humanSignals274 += (Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'organized Teams meeting') }
+
             if ($hasSignInEvidence274) {
                 $signInAge274 = if ([int]$ctx.DaysSinceSignIn -le 0) { 'today' } else { "$(Get-LoaCountPhrase -Count ([int]$ctx.DaysSinceSignIn) -Singular 'day') ago" }
-                $evidence274 = "an interactive sign-in was recorded $signInAge274 (last: $($ctx.LastSignIn))"
+                # THE EVIDENCE CLAUSE MUST NAME WHATEVER THE DISCLOSURE BELOW LEANS ON. This arm
+                # is tested first, so an account with a recent sign-in AND a live Teams signal
+                # lands here; the $limitNote274 gate then drops the sign-in hedge BECAUSE of the
+                # Teams signal. Citing the sign-in alone would leave the reader an unhedged
+                # sign-in-only clause -- the one form lines below say must not stand on its own,
+                # since a robot logon is indistinguishable from a person's -- with the fact that
+                # actually carries the finding never stated.
+                $evidence274 = if ($hasHumanActivity274) {
+                    "an interactive sign-in was recorded $signInAge274 (last: $($ctx.LastSignIn)), and this account also shows $(& $joinNames274 $humanSignals274)"
+                } else {
+                    "an interactive sign-in was recorded $signInAge274 (last: $($ctx.LastSignIn))"
+                }
                 $claim274 = "It does not cover a person's own use of Microsoft 365, so anyone working from this account would need their own subscription."
                 # EX-36 (2026-08-30) -- DISCLOSE WHAT THIS LEG CANNOT SEE. The Automation
                 # rescue above is STRUCTURALLY UNREACHABLE here: NiSignatureVerdict is only
@@ -340,12 +365,6 @@
                     " An unattended robot can sign in with this account's own credentials, so a recorded sign-in cannot be told apart from the automation's own logon. This finding rests on the sign-in record alone."
                 }
             } else {
-                # Name the signals that actually fired, so the reader can check the claim
-                # against their own knowledge of the account rather than take it on trust.
-                $humanSignals274 = @()
-                if ($ctx.TeamsCalls -gt 0) { $humanSignals274 += (Get-LoaCountPhrase -Count $ctx.TeamsCalls -Singular 'Teams call') }
-                if ($ctx.TeamsPrivateMsg -gt 0) { $humanSignals274 += (Get-LoaCountPhrase -Count $ctx.TeamsPrivateMsg -Singular 'private Teams chat message') }
-                if ($ctx.TeamsMeetingsOrganized -gt 0) { $humanSignals274 += (Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'organized Teams meeting') }
                 $evidence274 = "this account shows $(& $joinNames274 $humanSignals274)"
                 $claim274 = "It does not cover a person's own use of Microsoft 365, so that recorded use would need its own subscription."
                 # EX-38 (owner decision 2026-08-30): this leg gets its OWN disclosure, for the

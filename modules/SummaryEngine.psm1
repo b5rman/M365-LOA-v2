@@ -1030,11 +1030,22 @@ function Export-OptimizationSummaryText {
     $securityGap         = & $tagCount @('SECURITY_GAP','DEFENDER_REVIEW')
     $defenderUpsell      = & $tagCount @('DEFENDER_REVIEW')
     $purviewUpsell       = & $tagCount @('COMPLIANCE_COVERAGE')
-    $licensingCheck      = & $tagCount @('CA_COMPLIANCE','CA_MDO_COMBINED','MDO_COMPLIANCE','PIM_COMPLIANCE','RISK_CA_COMPLIANCE')
+    # UNATTENDED_HUMAN_USE (274, EX-10) is counted in the TOTAL as well as on its own
+    # sub-line: the exec CSV's 'Licensing Compliance Gap (Total)' row already counts it, and
+    # a tag that reaches one surface but not the other is exactly the divergence this
+    # module's history is made of. A tenant whose only compliance finding was unattended use
+    # read 'Licensing check flags: 0 total' in the .txt and Word summary while the CSV
+    # reported the user.
+    # KNOWN, PRE-EXISTING, DELIBERATELY NOT FIXED HERE: FRONTLINE_COMPLIANCE renders as a
+    # sub-line but is absent from this total, and CPC_PREREQUISITE reaches neither -- both
+    # are in the exec CSV row. Changing either moves a customer-visible number on findings
+    # unrelated to this change, so they are filed rather than swept in.
+    $licensingCheck      = & $tagCount @('CA_COMPLIANCE','CA_MDO_COMBINED','MDO_COMPLIANCE','PIM_COMPLIANCE','RISK_CA_COMPLIANCE','UNATTENDED_HUMAN_USE')
     $licensingCheckCA    = & $tagCount @('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE')
     $licensingCheckMDO   = & $tagCount @('MDO_COMPLIANCE','CA_MDO_COMBINED')
     $licensingCheckPIM   = & $tagCount @('PIM_COMPLIANCE')
     $licensingCheckFrontline = & $tagCount @('FRONTLINE_COMPLIANCE')
+    $licensingCheckUnattended = & $tagCount @('UNATTENDED_HUMAN_USE')
     $licenseErrors       = & $tagCount @('LICENSE_ERROR')
     $missingSourceUsers  = @($UserRows | Where-Object { $_.'Missing Data Sources' -and $_.'Missing Data Sources' -ne '' }).Count
     $dataGapUsers        = & $tagCount @('DATA_GAP')
@@ -1570,6 +1581,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    MDO (no entitlement)       : $licensingCheckMDO <- users in MDO policy scope without Defender for Office 365")
     [void]$sb.AppendLine("    PIM (no P2)                : $licensingCheckPIM <- users with PIM roles without Entra ID P2")
     [void]$sb.AppendLine("    Frontline desktop breach   : $licensingCheckFrontline <- F1/F3 users with desktop Office activations (audit risk)")
+    [void]$sb.AppendLine("    Unattended license in use  : $licensingCheckUnattended <- unattended/RPA-only accounts showing a person's own use")
     [void]$sb.AppendLine("  License assignment errors    : $licenseErrors <- group-based licensing failures (insufficient seats, conflicts)")
     # -- EX-15 / EX-01 tenant-level MDO notices: the narrative twins of the two exec-CSV
     # "Tenant" rows in Build-ExecutiveSummary (same file). They live HERE, in LICENSING
