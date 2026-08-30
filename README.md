@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,993 tests
+tests/                                   # 29 Pester test files, 5,888 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -396,7 +396,7 @@ assets/                                  # Brand assets (cover/header images, no
 App registration\
   LOA-App-Registration-Setup.ps1         # App registration + certificate setup
 README.md                                # This file: overview, setup, usage, outputs, current release
-SCENARIOS.md                             # Full catalogue of the 156 optimization checks
+SCENARIOS.md                             # Full catalogue of the 158 optimization checks
 CHANGELOG.md                             # Full version history (newest first)
 ```
 
