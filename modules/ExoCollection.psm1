@@ -101,12 +101,17 @@ function Get-ExoData {
     try {
         $atpPol = @(Get-AtpPolicyForO365 -ErrorAction Stop)
         if ($atpPol.Count -gt 0) {
-            # NOTE: `[bool]` on an ABSENT property yields $false, i.e. a shape change that
-            # dropped EnableATPForSPOTeamsODB would read as a measured OFF (silence, since
-            # the exec row renders only on ON) rather than as "not evaluated". Accepted:
-            # the property is the documented core of this cmdlet's only object, and the
-            # safe direction for an unmeasurable state is no notice, never a false one.
-            $atpSpoTeamsOdbEnabled = [bool]$atpPol[0].EnableATPForSPOTeamsODB
+            # `-eq $true`, NEVER `[bool]`. A cast reads ANY non-empty string as true, so a
+            # property deserialized as the STRING 'False' -- the shape EXO's REST-backed
+            # cmdlets can return -- would flip a measured OFF into a measured ON and accuse
+            # the tenant of an exposure it does not have. This is BF-170's class exactly
+            # (PS7 handed back a [datetime] where the code assumed a string), and the
+            # comparison is total: native $true/$false pass through, 'True'/'False' compare
+            # as strings and land correctly, and an absent property is $null -> $false.
+            # That last case stays a measured OFF rather than "not evaluated" -- accepted,
+            # because the exec row renders only on ON, so the safe direction for an
+            # unreadable state is no notice rather than a false one.
+            $atpSpoTeamsOdbEnabled = ($atpPol[0].EnableATPForSPOTeamsODB -eq $true)
             $atpPolicyLoaded       = $true
         } else {
             # LOW-9: a read that SUCCEEDS but returns zero objects was the one outcome

@@ -144,6 +144,31 @@ Describe 'Get-ExoData MDO coverage fidelity (FU-01)' {
                 $warns.Count | Should -Be 0
             }
 
+            It 'A STRING "False" is a measured OFF -- the read must not use [bool] (deepseek review, BF-170 class)' {
+                # `[bool]'False'` is $true: the cast asks "is this string non-empty", not
+                # "is this false". EXO's REST-backed cmdlets can hand back a property
+                # deserialized as a string, and this row accuses a tenant of a workload-
+                # protection exposure, so a cast here turns a measured OFF into a false
+                # accusation. Restoring `[bool]` fails BOTH assertions below.
+                Mock Get-AtpPolicyForO365 { [PSCustomObject]@{ EnableATPForSPOTeamsODB = 'False' } }
+                $warns  = [System.Collections.Generic.List[string]]::new()
+                $result = Get-ExoData -ExoConnected $true -SkipEXO $false -SkuInventoryData (New-ExoSkuFixture) -SkippedWarnings $warns -WarningAction SilentlyContinue
+
+                $result.AtpPolicyLoaded       | Should -BeTrue
+                $result.AtpSpoTeamsOdbEnabled | Should -BeFalse -Because 'the string "False" states the toggle is OFF'
+            }
+
+            It 'A STRING "True" is still a measured ON -- the comparison is total, not just false-safe' {
+                # The control for the test above: a fix that hard-coded $false, or one that
+                # only special-cased the string 'False', would pass it and fail here.
+                Mock Get-AtpPolicyForO365 { [PSCustomObject]@{ EnableATPForSPOTeamsODB = 'True' } }
+                $warns  = [System.Collections.Generic.List[string]]::new()
+                $result = Get-ExoData -ExoConnected $true -SkipEXO $false -SkuInventoryData (New-ExoSkuFixture) -SkippedWarnings $warns -WarningAction SilentlyContinue
+
+                $result.AtpPolicyLoaded       | Should -BeTrue
+                $result.AtpSpoTeamsOdbEnabled | Should -BeTrue
+            }
+
             It 'Cmdlet throws (absent on a non-MDO tenant): both keys false, one SkippedWarnings entry, MDO stage flags untouched' {
                 Mock Get-AtpPolicyForO365 { throw "The term 'Get-AtpPolicyForO365' is not recognized" }
                 $warns  = [System.Collections.Generic.List[string]]::new()
