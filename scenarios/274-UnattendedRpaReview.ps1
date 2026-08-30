@@ -348,11 +348,20 @@
                 if ($ctx.TeamsMeetingsOrganized -gt 0) { $humanSignals274 += (Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'organized Teams meeting') }
                 $evidence274 = "this account shows $(& $joinNames274 $humanSignals274)"
                 $claim274 = "It does not cover a person's own use of Microsoft 365, so that recorded use would need its own subscription."
-                # EX-36's disclosure is deliberately ABSENT here: this leg rests on Teams
-                # signals that need a live participant, not on a sign-in a robot could have
-                # produced. The mail entry that used to sit above went with the EX-37 leg --
-                # naming mail as a reason for the accusation would have outlived the gate.
-                $limitNote274 = ''
+                # EX-38 (owner decision 2026-08-30): this leg gets its OWN disclosure, for the
+                # same reason EX-36's exists and stated at the same strength. EX-37 deleted the
+                # mail leg, so Test-HasHumanTeamsSignal is now the SOLE activity evidence --
+                # it went from carrying half this leg to carrying all of it. Its three signals
+                # (a call, a private 1:1 chat, an organized meeting) were chosen in 030/040 to
+                # STOP a false automation reclaim of a human, where a wrong "human" reading is
+                # cheap. Here they TRIGGER a named accusation, where a wrong "human" reading is
+                # the expensive direction, and Power Automate's "Post message in a chat" and
+                # "Create a Teams meeting" actions post as the connection user -- incrementing
+                # TeamsPrivateMsg and TeamsMeetingsOrganized with nobody at the keyboard.
+                # Disclosing one leg's limit while staying silent on the other would tell the
+                # reader the quieter evidence is the weaker one, which is backwards.
+                # Two sentences, no inline ' -- ', for the same cleanBody reason as above.
+                $limitNote274 = " A Teams message or meeting can also be raised by an automated flow running as this account. Confirm the activity above was a person before treating it as their own use."
             }
             $rec = [Recommendation]::new()
             $rec.Tag = 'UNATTENDED_HUMAN_USE'

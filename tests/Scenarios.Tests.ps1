@@ -61756,6 +61756,36 @@ Describe 'EX-10 -- 274-UnattendedRpaReview: unattended/RPA license on a human-st
         $r[0].ComplianceCost | Should -Be 0
     }
 
+    It 'EX-38: the activity leg carries its OWN disclosure, at the same strength as the sign-in leg' {
+        # Owner decision 2026-08-30. EX-37 deleted the mail leg, so Test-HasHumanTeamsSignal went
+        # from carrying half this leg to carrying all of it -- and its three signals were tuned in
+        # 030/040 to STOP a false automation reclaim (a wrong "human" reading is cheap there),
+        # while here they TRIGGER a named accusation (a wrong "human" reading is the expensive
+        # direction). Power Automate posts chat messages and creates meetings as the connection
+        # user, incrementing exactly these counters with nobody at the keyboard.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3_RPA1')
+        $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+        $ctx.HasAnyActivity = $true
+        $ctx.TeamsPrivateMsg = 6; $ctx.TeamsTotal = 6
+        $r = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant)
+        $r.Count | Should -Be 1
+        $r[0].Tag | Should -Be 'UNATTENDED_HUMAN_USE' -Because 'disclosing the limit must not weaken the finding to nothing'
+        $r[0].Text | Should -Match 'can also be raised by an automated flow running as this account'
+        $r[0].Text | Should -Match 'Confirm the activity above was a person'
+        # Its OWN sentence, not the sign-in leg's -- the two limits are different facts and
+        # stating the wrong one would misdescribe the evidence this card actually rests on.
+        $r[0].Text | Should -Not -Match "cannot be told apart from the automation's own logon"
+        $r[0].Text | Should -Not -Match 'rests on the sign-in record alone'
+        # Own rendered bullet: both dashboards split on (?<=[.!?])\s+(?=[A-Z0-9]), so a sentence
+        # that does not follow a terminal period is glued to the previous one (the PR #107 class).
+        $r[0].Text | Should -Match ([regex]::Escape('own subscription. A Teams message or meeting'))
+        $r[0].Text | Should -Match ([regex]::Escape('their own use. Review whether a standard user subscription'))
+        # A limit of the AUDIT'S evidence, never a claim about what the account IS.
+        $r[0].Text | Should -Not -Match 'is a (robot|bot)'
+        $r[0].Confidence | Should -Be 'Review'
+    }
+
     It 'EX-36 BOTH LEGS: a recent sign-in ALONGSIDE a human Teams signal drops the disclosure' {
         # THE SHAPE THAT SLIPPED THROUGH. Personhood is (sign-in OR Teams) and the text tests
         # the sign-in leg FIRST, so before the gate an account with BOTH was told the finding
