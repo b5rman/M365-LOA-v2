@@ -59841,13 +59841,28 @@ Describe 'EX-03 -- 010 INACTIVE_HOLD qualifying-entitlement widening' {
         $rec.Confidence | Should -Be 'Review'
     }
 
-    It 'SUITE route is NOT punished by an absent map -- its token is already disabled-filtered' {
-        # THE DISCRIMINATOR against the review's suggested one-line fix, which put the
-        # map-availability requirement on the whole $hasExoP2Token expression. An E3 holder's
-        # EXCHANGEENTERPRISE arrives as a suite-INCLUDED token that UserContext has already
-        # filtered, so its presence IS the measurement; demanding a map as well would demote
-        # every suite holder on any run that lacks one. This test fails under that fix.
+    It 'SUITE route with NO map also fails closed -- an unfiltered token is not evidence' {
+        # THIS TEST PREVIOUSLY ASSERTED THE OPPOSITE, and the reversal is the point. The claim
+        # was that a suite token needs no map because UserContext has already filtered it. That
+        # holds only when there WAS a map to filter against: with none, every suite include is
+        # added unfiltered, so the token means "never checked" and asserting High on it locks in
+        # confidence on unmeasured data.
+        # The reason given for the exemption -- that requiring a map would demote suite holders
+        # on real runs -- was measured and is false. SkuInventory builds the map in the same
+        # per-user loop as SkuList, so a live run always has one; New-TestTenantContext supplies
+        # an empty one, which is AVAILABLE and correctly reads as "nothing disabled". Only a
+        # fixture that deliberately removes it lands here.
         $rec = Get-Ex03Rec -SkuList @('SPE_E3') -NoDisabledPlansMap
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'No held subscription that includes Litigation Hold'
+    }
+
+    It 'CONTROL: an EMPTY map is available and still qualifies -- absent is not the same as empty' {
+        # The discriminator that keeps the fix above from over-demoting. An empty map is the
+        # normal shape for a user with nothing disabled, and it must stay a measured negative;
+        # if this flipped to Review, every ordinary suite holder would have been demoted.
+        $rec = Get-Ex03Rec -SkuList @('SPE_E3')
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'High'
         $rec.Text | Should -Not -Match 'No held subscription that includes Litigation Hold'

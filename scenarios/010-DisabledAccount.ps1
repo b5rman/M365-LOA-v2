@@ -294,16 +294,32 @@
                 # That would also demote every SUITE holder on any run without the map, whose
                 # token is already measured-enabled -- so the availability requirement is scoped
                 # to the raw-partnumber route, exactly as it is for the add-on leg.
-                $holdsStandaloneExoP2010 = @($ctx.SkuList | Where-Object { $_ -eq 'EXCHANGEENTERPRISE' }).Count -gt 0
-                $exoP2TokenUsable010 = if ($holdsStandaloneExoP2010) { $rawPartnumberPlanOk010 } else { -not $exoP2PlanDisabled010 }
-                $hasExoP2Token    = ($exoP2TokenUsable010 -and $null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGEENTERPRISE'))
+                # NO EXCEPTION FOR THE SUITE ROUTE EITHER, and this reverses a distinction an
+                # earlier revision drew. The argument for exempting it was that a suite token has
+                # already survived UserContext's disabled-plan filter, so its presence IS the
+                # measurement -- true ONLY when there was a map to filter against. With the map
+                # absent, UserContext adds every suite include unfiltered (:591), so the token
+                # means "never checked", not "checked and enabled", and exempting it locked in
+                # High confidence on unmeasured data (CodeRabbit #225).
+                # The counter-argument -- that requiring a map would demote suite holders on real
+                # runs -- was measured and is FALSE: SkuInventory builds the map in the same
+                # per-user loop as SkuList, from the same source, with no separate stage that can
+                # fail, so every live run has one and this costs nothing. It bites only
+                # hand-built contexts, where failing closed on a High-confidence money claim is
+                # the direction to fail.
+                $hasExoP2Token    = ($rawPartnumberPlanOk010 -and $null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGEENTERPRISE'))
                 # Same disabled-plan gate as $hasExoP1ArchiveHold above: this token is the RAW
                 # held partnumber, which EffectiveSkuSet carries whether or not the archive plan
                 # behind it is switched on. (The EXCHANGE_ARCHIVE token in the next line needs no
                 # such gate -- it can only arrive as a suite-included plan, which UserContext
                 # already filters against the same map.)
                 $hasEoaAddonToken = ($null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGEARCHIVE_ADDON') -and $archiveAddonUsable010)
-                $hasP1EoaTokens   = ($null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGESTANDARD') -and ($ctx.EffectiveSkuSet.Contains('EXCHANGE_ARCHIVE') -or $hasEoaAddonToken))
+                # The suite-token half needs the map for the SAME reason the Plan 2 token does:
+                # with no map every suite include was added unfiltered, so EXCHANGE_ARCHIVE here
+                # means "never checked". The add-on half ($hasEoaAddonToken) already carries its
+                # own map requirement, so the OR stays honest on both sides.
+                $eoaTokenUsable010 = ($dpMapAvailable010 -and -not $archivePlanDisabled010)
+                $hasP1EoaTokens   = ($null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGESTANDARD') -and (($eoaTokenUsable010 -and $ctx.EffectiveSkuSet.Contains('EXCHANGE_ARCHIVE')) -or $hasEoaAddonToken))
                 $hasInactiveMailboxEntitlement = $hasExpensiveHoldSku -or $hasExoP2Hold -or $hasExoP1ArchiveHold -or $hasExoP2Token -or $hasP1EoaTokens
                 $rec = [Recommendation]::new()
                 $rec.Tag  = 'INACTIVE_HOLD'
