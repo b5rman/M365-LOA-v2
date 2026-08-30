@@ -242,3 +242,79 @@ Describe 'M365-Heatmap.ps1 -- Assessment Guide tone guard (actionMap / $_autoTil
         $offenders | Should -BeNullOrEmpty -Because "customer-facing guide copy must describe Microsoft's PSTN call log in plain English, never the raw Graph function name 'getPstnCalls': $($offenders -join ' | ')"
     }
 }
+
+# EX-39 (2026-08-30). The guide is the ONLY customer-facing surface that explains what a
+# tile means, and it desynced from the scenario for two whole fix rounds: EX-31 retracted
+# ruling A4 ("Microsoft's licensing terms assign these to dedicated bot or service
+# identities, not to named user accounts"), the scenario dropped the sentence, and
+# tests/Scenarios.Tests.ps1 banned it -- but ONLY in rec.Text. M365-Heatmap.ps1 carried the
+# retracted claim byte-for-byte, so a consultant opening the Assessment Guide beside the
+# corrected card read the opposite of it, about Microsoft's terms.
+#
+# WHY THE COVERAGE GUARD ABOVE DID NOT CATCH IT: it asserts a KEY EXISTS. A key can hold
+# any text at all, including a claim the repo has formally retracted. This Describe is the
+# TEXT half -- the same bans the scenario test applies to rec.Text, applied to the strings
+# the guide actually ships, plus positive pins so "corrected" cannot silently become
+# "emptied". Both halves are needed; neither substitutes for the other.
+#
+# The extractor is shared with the coverage guard above, so a parse regression fails the
+# 'Sanity: parses a substantial number of actionMap entries' It rather than quietly
+# scanning nothing. Values arrive as RAW JS source, so an apostrophe reads as \' -- every
+# assertion below is deliberately worded to avoid one.
+Describe 'M365-Heatmap.ps1 -- Assessment Guide FACT guard (EX-39: the guide may not contradict the scenario)' {
+
+    It 'No guide value carries the claim EX-31 retracted' {
+        # Byte-for-byte the two bans tests/Scenarios.Tests.ps1 applies to rec.Text, plus the
+        # milder requirement-implying form the :4075/:4077 entries used to carry. Learn:
+        # "The account can be a regular user account, a system/service account, or a robot
+        # account." The restriction is on USE -- a single OSE for RPA -- not on account type.
+        $banned = @(
+            @{ Rx = 'not to named user accounts';            Why = 'Learn permits a regular user account outright' }
+            @{ Rx = 'assign unattended licenses to dedicated bot'; Why = 'the retired A4 framing' }
+            @{ Rx = 'belongs on a dedicated bot';            Why = 'moving the license is best practice, never a requirement' }
+        )
+        foreach ($b in $banned) {
+            $offenders = @(@($script:actionMapValues) + @($script:autoTileDescValues) | Where-Object { $_ -match $b.Rx })
+            $offenders | Should -BeNullOrEmpty -Because "$($b.Why): $($offenders -join ' | ')"
+        }
+    }
+
+    It 'GUARD NON-VACUITY: the same scan DOES flag a synthetic value carrying the retracted claim' {
+        # Without this the ban above is indistinguishable from a scan over an empty list --
+        # which is exactly the failure mode that let the real drift survive two rounds.
+        $synthetic = @('Microsoft licensing terms assign these to dedicated bot or service identities, not to named user accounts.')
+        @($synthetic | Where-Object { $_ -match 'not to named user accounts' }).Count |
+            Should -Be 1 -Because 'the instrument the ban relies on must be able to report a finding'
+        @($script:actionMapValues).Count | Should -BeGreaterThan 20 -Because 'and it must be pointed at a populated list'
+    }
+
+    It 'All four unattended guide entries state the permission, the real restriction, and the reseller caveat' {
+        # Positive half: a ban alone is satisfied by deleting the sentence. These three
+        # facts are what EX-31 established and what the scenario card now says, so the
+        # guide must say them too. Keys are asserted present first -- a renamed key would
+        # otherwise make every assertion below iterate over nothing.
+        foreach ($key in @('Unattended License Review', 'Unattended License Compliance', 'Unattended License', 'Unattended Compliance')) {
+            $script:actionMapKeys.Contains($key) | Should -BeTrue -Because "'$key' must have a guide entry for its text to be guarded at all"
+            $idx = @($script:actionMapLines | Where-Object { $_ -match "^\s*'$([regex]::Escape($key))':" })
+            @($idx).Count | Should -Be 1 -Because "'$key' must appear exactly once in actionMap"
+            $val = [regex]::Match($idx[0], "^\s*'(?:[^'\\]|\\.)*':'((?:[^'\\]|\\.)*)'").Groups[1].Value
+            $val | Should -Not -BeNullOrEmpty
+            $val | Should -Match 'allow an unattended license on a regular user account' -Because "'$key': EX-31's correction is the fact the guide got wrong"
+            $val | Should -Match 'single device or virtual machine' -Because "'$key': the restriction Learn does impose is the single-OSE use scope"
+            $val | Should -Match 'robotic process automation only' -Because "'$key': and that scope is RPA-only"
+            $val | Should -Match 'verify the assignment terms with your reseller' -Because "'$key': Product Terms territory stays verify-with-reseller"
+        }
+    }
+
+    It 'The two compliance-tile entries disclose the sign-in limit EX-36 put on the card' {
+        # The card states that a recorded sign-in cannot be told from the robot own logon.
+        # A guide that explains the same tile without that limit reads more certain than
+        # the assessment it explains -- the EX-39 desync class, in the other direction.
+        foreach ($key in @('Unattended License Compliance', 'Unattended Compliance')) {
+            $line = @($script:actionMapLines | Where-Object { $_ -match "^\s*'$([regex]::Escape($key))':" })[0]
+            $val = [regex]::Match($line, "^\s*'(?:[^'\\]|\\.)*':'((?:[^'\\]|\\.)*)'").Groups[1].Value
+            $val | Should -Match 'an unattended robot can authenticate with the same credentials' -Because "'$key': the sign-in evidence is not conclusive and the guide must say so"
+            $val | Should -Match 'prompt to check rather than a settled finding' -Because "'$key': and it must say what to do about that"
+        }
+    }
+}

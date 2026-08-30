@@ -61596,7 +61596,9 @@ Describe 'EX-10 -- 274-UnattendedRpaReview: unattended/RPA license on a human-st
             @{ Prep = { param($c) $c.TeamsCalls = 4; $c.TeamsTotal = 4 };                       Expect = '4 Teams calls' }
             @{ Prep = { param($c) $c.TeamsPrivateMsg = 1; $c.TeamsTotal = 1 };                  Expect = '1 private Teams chat message' }
             @{ Prep = { param($c) $c.TeamsMeetingsOrganized = 2 };                              Expect = '2 organized Teams meetings' }
-            @{ Prep = { param($c) $c.EmailSend = 12; $c.EmailRead = 40; $c.EmailTotal = 52 };   Expect = 'mail both sent and read from this mailbox' }
+            # The send-AND-read mail case that used to sit here went with EX-37 (below):
+            # mail no longer produces this accusation, so a case asserting that it does
+            # would now be asserting the defect.
         )) {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3_RPA1')
@@ -61612,11 +61614,23 @@ Describe 'EX-10 -- 274-UnattendedRpaReview: unattended/RPA license on a human-st
         }
     }
 
-    It 'EX-33: mail counts only when the mailbox BOTH sends and reads -- either half alone is a bot shape' {
+    It 'EX-37: NO mail shape reaches the accusation -- send, read, and send-AND-read all stay on the hygiene card' {
+        # Round 3 read send-AND-read as personhood evidence. EX-37 removed that leg for two
+        # reasons this repo already held. (1) 040:102-105 classifies the field itself:
+        # "preview-pane reads are partly automatic, so EmailRead is MEDIUM-strength
+        # evidence -- strong enough to block an unqualified zero-activity claim, and it
+        # books no money of its own." Every other consumer (030/040/050/080/081/091/100/
+        # 135/170) reads it only to SOFTEN or SUPPRESS; 274 was the one site using it to
+        # PRODUCE a Tier-3 accusation naming a person. (2) send-AND-read is not the hard
+        # conjunction it looks like -- it is the signature of an invoice or
+        # inbox-processing bot driving Outlook, which is the work this license licenses.
+        # The 400/900 case is that bot at production volume: under the old gate it was
+        # accused, and the volume made the accusation look BETTER evidenced.
         foreach ($case in @(
-            @{ Send = 50; Read = 0;  Tag = 'UNATTENDED_COHOLD';    Why = 'a bot sending through Graph moves EmailSend alone' }
-            @{ Send = 0;  Read = 50; Tag = 'UNATTENDED_COHOLD';    Why = 'reads without sends do not establish a person on this account' }
-            @{ Send = 1;  Read = 1;  Tag = 'UNATTENDED_HUMAN_USE'; Why = 'both halves together are the two-way pattern a person produces' }
+            @{ Send = 50;  Read = 0;   Why = 'a bot sending through Graph moves EmailSend alone' }
+            @{ Send = 0;   Read = 50;  Why = 'reads alone are partly automatic (040:102-105)' }
+            @{ Send = 1;   Read = 1;   Why = 'the round-3 gate accused on exactly this shape' }
+            @{ Send = 400; Read = 900; Why = 'an inbox-processing bot at production volume is the SKU own use case' }
         )) {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3_RPA1')
@@ -61624,9 +61638,41 @@ Describe 'EX-10 -- 274-UnattendedRpaReview: unattended/RPA license on a human-st
             $ctx.DaysSinceSignIn = ''
             $ctx.HasAnyActivity = $true
             $ctx.EmailSend = $case.Send; $ctx.EmailRead = $case.Read; $ctx.EmailTotal = $case.Send + $case.Read
-            @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant)[0].Tag |
-                Should -Be $case.Tag -Because "send=$($case.Send) read=$($case.Read): $($case.Why)"
+            $r = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant)
+            $r.Count | Should -Be 1 -Because "send=$($case.Send) read=$($case.Read) must still get a card -- narrowing must never mean silence"
+            $r[0].Tag | Should -Be 'UNATTENDED_COHOLD' -Because "send=$($case.Send) read=$($case.Read): $($case.Why)"
+            $r[0].Text | Should -Not -Match 'mail both sent and read' -Because 'the evidence list must not name a signal that is no longer evidence'
         }
+    }
+
+    It 'EX-37 CONTROL: the activity leg still fires -- a Teams signal on the SAME mail-only fixture accuses' {
+        # The discriminating half. Without it, "mail never accuses" would pass just as well
+        # against a scenario whose activity leg had been deleted outright, and the pin would
+        # be proving nothing about WHICH signal was dropped.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3_RPA1')
+        $ctx.LastSignIn = ''
+        $ctx.DaysSinceSignIn = ''
+        $ctx.HasAnyActivity = $true
+        $ctx.EmailSend = 400; $ctx.EmailRead = 900; $ctx.EmailTotal = 1300
+        $ctx.TeamsPrivateMsg = 1; $ctx.TeamsTotal = 1
+        $r = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant)
+        $r[0].Tag | Should -Be 'UNATTENDED_HUMAN_USE' -Because 'a private 1:1 Teams chat needs a live participant'
+        $r[0].Text | Should -Match '1 private Teams chat message'
+        $r[0].Text | Should -Not -Match 'mail both sent and read' -Because 'even when the card DOES accuse, mail is not one of the reasons it gives'
+    }
+
+    It 'EX-37 SOURCE: the mail conjunction is gone from the scenario, not merely unreachable' {
+        # A behavioural pin alone cannot tell a deleted leg from one guarded somewhere else;
+        # a re-admission that happened to be shadowed today would pass every test above and
+        # come back live on the next edit. Non-vacuity first: the file really was read.
+        $src274 = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\274-UnattendedRpaReview.ps1" -Raw
+        $src274 | Should -Match 'Test-HasHumanTeamsSignal' -Because 'a mistyped path must not read as "the leg is absent"'
+        $code274 = @($src274 -split "`n" | Where-Object { $_ -notmatch '^\s*#' })
+        @($code274 | Where-Object { $_ -match '\$ctx\.EmailRead' }).Count |
+            Should -Be 0 -Because 'EX-37: EmailRead may not gate this scenario at all -- it is medium-strength evidence used everywhere else only to soften'
+        @($code274 | Where-Object { $_ -match '\$ctx\.EmailSend' }).Count |
+            Should -Be 0 -Because 'EX-37: the send half went with the read half -- a bot sending through Graph moves it on its own'
     }
 
     It 'EX-33 / EX-29: an Automation verdict routes AWAY from the accusation into its own arm, which quotes the audit''s own evidence' {
@@ -61679,6 +61725,58 @@ Describe 'EX-10 -- 274-UnattendedRpaReview: unattended/RPA license on a human-st
         $r[0].Tag | Should -Be 'UNATTENDED_COHOLD'
         $r[0].Text | Should -Match "read the account's traffic as unattended automation"
         $r[0].Text | Should -Match 'On that evidence'
+    }
+
+    It 'EX-36: the sign-in leg DISCLOSES that a recorded sign-in cannot be told from the robot own logon' {
+        # WHY THE DISCLOSURE EXISTS. The Automation rescue ($niAutomation274) is structurally
+        # unreachable on this leg: NiSignatureVerdict is only written for UPNs
+        # Get-NiCandidateUpns returns, and that collector skips an account whose interactive
+        # sign-in is fresh -- the exact complement, on the exact threshold, of the gate this
+        # leg uses. The card therefore cannot be routed away here however automated the
+        # account is, and Learn's "Run unattended desktop flows" documents robots
+        # authenticating with real Entra credentials over NLA without saying which log the
+        # logon lands in. Owner decision 2026-08-30: disclose, do not suppress.
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('SPE_E3_RPA1')
+        $r = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant)
+        $r.Count | Should -Be 1
+        $r[0].Tag | Should -Be 'UNATTENDED_HUMAN_USE' -Because 'disclosure must not weaken the finding to nothing -- the reader can still check'
+        $r[0].Text | Should -Match "cannot be told apart from the automation's own logon"
+        $r[0].Text | Should -Match 'this finding rests on the sign-in record alone'
+        # It must be its OWN rendered bullet: both dashboards split on
+        # (?<=[.!?])\s+(?=[A-Z0-9]), so a sentence that does not follow a terminal period
+        # is glued to the previous one (the PR #107 class). This pins the boundary AND the
+        # placement -- immediately after the claim, before the review instruction.
+        $r[0].Text | Should -Match ([regex]::Escape('own subscription. An unattended robot can sign in'))
+        $r[0].Text | Should -Match ([regex]::Escape('record alone. Review whether a standard user subscription'))
+        # A limit of the AUDIT'S evidence, never a claim about what the account IS.
+        $r[0].Text | Should -Not -Match 'is a robot'
+        $r[0].Confidence | Should -Be 'Review'
+        $r[0].Savings | Should -Be 0
+        $r[0].ComplianceCost | Should -Be 0
+    }
+
+    It 'EX-36 CONTROL: the activity leg and every hygiene arm stay clear of the sign-in disclosure' {
+        # The discriminating half, in both directions. The activity leg rests on Teams
+        # signals that need a live participant, so the sentence would be false there; the
+        # COHOLD arms make no personhood claim to qualify in the first place. Without this,
+        # a blanket append would pass the test above.
+        $arms = @(
+            @{ Name = 'state 2, activity leg';    Prep = { param($c) $c.SkuList = @('SPE_E3_RPA1'); $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; $c.HasAnyActivity = $true; $c.TeamsCalls = 3; $c.TeamsTotal = 3 }; Tag = 'UNATTENDED_HUMAN_USE' }
+            @{ Name = 'state 1, recognised base'; Prep = { param($c) $c.SkuList = @('SPE_E3_RPA1', 'SPE_E3') };                                                                                                   Tag = 'UNATTENDED_COHOLD' }
+            @{ Name = 'state 1, other licensing'; Prep = { param($c) $c.SkuList = @('SPE_E3_RPA1', 'EXCHANGEENTERPRISE') };                                                                                       Tag = 'UNATTENDED_COHOLD' }
+            @{ Name = 'automation verdict';       Prep = { param($c) $c.SkuList = @('SPE_E3_RPA1'); $c.NiSignatureVerdict = 'Automation'; $c.NiEvidence = ' Non-interactive sign-in log (last 7 days): 40 events.' }; Tag = 'UNATTENDED_COHOLD' }
+            @{ Name = 'stale record';             Prep = { param($c) $c.SkuList = @('SPE_E3_RPA1'); $c.DaysSinceSignIn = 730 };                                                                                   Tag = 'UNATTENDED_COHOLD' }
+            @{ Name = 'silent bot';               Prep = { param($c) $c.SkuList = @('SPE_E3_RPA1'); $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; $c.HasAnyActivity = $false };                                    Tag = 'UNATTENDED_COHOLD' }
+        )
+        foreach ($arm in $arms) {
+            $ctx = New-BaseUserContext
+            & $arm.Prep $ctx
+            $r = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx -TenantContext $script:exuTenant)
+            $r.Count | Should -Be 1 -Because "$($arm.Name) must still produce a card"
+            $r[0].Tag | Should -Be $arm.Tag -Because "$($arm.Name) routes to its own arm"
+            $r[0].Text | Should -Not -Match 'rests on the sign-in record alone' -Because "$($arm.Name) does not rest on a sign-in, so the disclosure would be false there"
+        }
     }
 
     It 'EX-33: every state-2 card is Confidence Review, on both evidence legs' {

@@ -1,6 +1,6 @@
 # 274-UnattendedRpaReview.ps1 - Unattended/RPA license on a human-style user account
-# (EX-10, three-state per expert ruling F7; corrected by EX-31/EX-32/EX-33 --
-# BUGS/expert-answers-2026-08-29.md).
+# (EX-10, three-state per expert ruling F7; corrected by EX-31/EX-32/EX-33, then
+# narrowed by EX-37 and disclosed by EX-36 -- BUGS/expert-answers-2026-08-29.md).
 #
 # WHAT MICROSOFT ACTUALLY SAYS (EX-31). Ruling A4 -- that assigning an unattended/RPA
 # license to a named human is itself an assignment breach -- is WRONG, and Microsoft Learn
@@ -255,14 +255,21 @@
 
         # (b) HUMAN-DISTINCTIVE ACTIVITY. Test-HasHumanTeamsSignal is this repo's own
         # discriminator (a real call, a private 1:1 chat, an organized meeting -- each needs
-        # a live participant, not merely a process). Mail counts only when the mailbox BOTH
-        # sends and reads: a bot sending through Graph moves EmailSend on its own, and
-        # inbound mail moves EmailReceive without anybody doing anything at all. Inbound-only
-        # mail, ODSynced, and the UsesDesktop/UsesWeb/UsesMobile flags are deliberately NOT
-        # read here -- unattended Apps automation is precisely what produces them.
-        $hasHumanTeamsSignal274 = Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized
-        $hasHumanMailSignal274 = ($ctx.EmailSend -gt 0 -and $ctx.EmailRead -gt 0)
-        $hasHumanActivity274 = $hasHumanTeamsSignal274 -or $hasHumanMailSignal274
+        # a live participant, not merely a process), and it is the WHOLE activity leg.
+        # ODSynced, the UsesDesktop/UsesWeb/UsesMobile flags, and every mail counter are
+        # deliberately NOT read here -- unattended Apps automation is precisely what
+        # produces them.
+        # EX-37 (2026-08-30) DELETED the former send-AND-read mail leg. Two reasons, both
+        # this repo's own. First, 040:102-105 already classifies the field: "preview-pane
+        # reads are partly automatic, so EmailRead is MEDIUM-strength evidence -- strong
+        # enough to block an unqualified zero-activity claim, and it books no money of its
+        # own." Every other consumer (030/040/050/080/081/091/100/135/170) reads it only to
+        # SOFTEN or SUPPRESS a finding; this was the single site turning it into a Tier-3
+        # accusation against a named person. Second, send-AND-read is not the hard
+        # conjunction it looks like: an invoice or inbox-processing bot driving Outlook
+        # produces exactly that pattern, and driving Office inside one OSE is the work this
+        # license is bought for. Do NOT re-admit it -- pinned in tests/Scenarios.Tests.ps1.
+        $hasHumanActivity274 = Test-HasHumanTeamsSignal -TeamsCalls $ctx.TeamsCalls -TeamsPrivateMsg $ctx.TeamsPrivateMsg -TeamsMeetingsOrganized $ctx.TeamsMeetingsOrganized
 
         # (c) THE AUDIT'S OWN AUTOMATION VERDICT wins outright (EX-29, subsumed here). When
         # the non-interactive sign-in log says this account's traffic is unattended
@@ -297,6 +304,26 @@
                 $signInAge274 = if ([int]$ctx.DaysSinceSignIn -le 0) { 'today' } else { "$(Get-LoaCountPhrase -Count ([int]$ctx.DaysSinceSignIn) -Singular 'day') ago" }
                 $evidence274 = "an interactive sign-in was recorded $signInAge274 (last: $($ctx.LastSignIn))"
                 $claim274 = "It does not cover a person's own use of Microsoft 365, so anyone working from this account would need their own subscription."
+                # EX-36 (2026-08-30) -- DISCLOSE WHAT THIS LEG CANNOT SEE. The Automation
+                # rescue above is STRUCTURALLY UNREACHABLE here: NiSignatureVerdict is only
+                # written for UPNs Get-NiCandidateUpns returns, and that collector skips an
+                # account whose interactive sign-in is fresh ("interactive is fresh",
+                # SignInLogCollection.psm1) -- the exact complement, on the exact threshold,
+                # of $hasSignInEvidence274. So on this leg the verdict is always '' and
+                # nothing can route the card away.
+                # And the population is real: Learn's "Run unattended desktop flows"
+                # documents certificate auth OR "sign-in credentials with Network Level
+                # Authentication", requires Entra authentication for RDP, and its error
+                # table maps WindowsIdentityIncorrect to a Microsoft Entra account -- while
+                # Learn defines an interactive sign-in as one where "a user provides an
+                # authentication factor", which that path supplies. Learn does not say which
+                # log the logon lands in, and THAT unresolved ambiguity is why this is a
+                # disclosure rather than a suppression: the card keeps its value (the reader
+                # can check) but must not sound certain. The sentence states a limit of the
+                # AUDIT'S EVIDENCE, never a hedge about the customer's estate, and it stays
+                # on this leg alone -- the activity leg rests on Teams signals, which are
+                # stronger.
+                $limitNote274 = " An unattended robot can sign in with this account's own credentials, so a recorded sign-in cannot be told apart from the automation's own logon -- this finding rests on the sign-in record alone."
             } else {
                 # Name the signals that actually fired, so the reader can check the claim
                 # against their own knowledge of the account rather than take it on trust.
@@ -304,9 +331,13 @@
                 if ($ctx.TeamsCalls -gt 0) { $humanSignals274 += (Get-LoaCountPhrase -Count $ctx.TeamsCalls -Singular 'Teams call') }
                 if ($ctx.TeamsPrivateMsg -gt 0) { $humanSignals274 += (Get-LoaCountPhrase -Count $ctx.TeamsPrivateMsg -Singular 'private Teams chat message') }
                 if ($ctx.TeamsMeetingsOrganized -gt 0) { $humanSignals274 += (Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'organized Teams meeting') }
-                if ($hasHumanMailSignal274) { $humanSignals274 += 'mail both sent and read from this mailbox' }
                 $evidence274 = "this account shows $(& $joinNames274 $humanSignals274)"
                 $claim274 = "It does not cover a person's own use of Microsoft 365, so that recorded use would need its own subscription."
+                # EX-36's disclosure is deliberately ABSENT here: this leg rests on Teams
+                # signals that need a live participant, not on a sign-in a robot could have
+                # produced. The mail entry that used to sit above went with the EX-37 leg --
+                # naming mail as a reason for the accusation would have outlived the gate.
+                $limitNote274 = ''
             }
             $rec = [Recommendation]::new()
             $rec.Tag = 'UNATTENDED_HUMAN_USE'
@@ -316,7 +347,7 @@
             # A Tier-3 card that recommends the move without saying which is which reads as
             # though the assignment were the breach, which is the A4 error this file exists
             # to correct.
-            $rec.Text = "This account's only substantive license is $unattendedName274, an unattended/RPA license, yet $evidence274. An unattended license covers Microsoft 365 use in a single device or virtual machine, for robotic process automation only. $claim274 Review whether a standard user subscription should be assigned for that use. Moving the unattended license to a dedicated bot or service identity is good practice, though Microsoft's terms allow an unattended license on a regular user account -- verify the assignment terms with your reseller."
+            $rec.Text = "This account's only substantive license is $unattendedName274, an unattended/RPA license, yet $evidence274. An unattended license covers Microsoft 365 use in a single device or virtual machine, for robotic process automation only. $claim274$limitNote274 Review whether a standard user subscription should be assigned for that use. Moving the unattended license to a dedicated bot or service identity is good practice, though Microsoft's terms allow an unattended license on a regular user account -- verify the assignment terms with your reseller."
             # Confidence Review, not High (EX-33): the signals above are the best this audit
             # holds, but none of them PROVES a person rather than a well-behaved bot. A card
             # that names an individual states its own evidence strength honestly.
