@@ -60528,6 +60528,40 @@ Describe 'Lane D (EX-11/EX-12/EX-13) -- room population transfer and determinati
         $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
     }
 
+    It 'Test 5b: the blocked arm never offers unconditional removal, and the constraint precedes the options (kimi-k3 review)' {
+        # The arm exists BECAUSE the licence cannot be removed -- something on the account
+        # needs its Exchange entitlement and nothing else supplies it. It used to reuse the
+        # fallback branch's options string, whose "Option 1: remove the license entirely"
+        # renders as its own bullet (both dashboards split one bullet per sentence) directly
+        # above the note saying the licence must stay. Restoring that string, or moving the
+        # options back ahead of the advice, fails this test.
+        $ctx = New-LdRoomCtx
+        $ctx.MailboxSizeMB = 60000          # oversize: the SIZE cause, which carries no CAUTION
+        $results = Invoke-LdBothSides -Ctx $ctx
+        $rec = $results | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0 -Because 'non-vacuity: this must be the BLOCKED arm, not a booking one'
+        $rec.Text | Should -Match 'A license removal is not being recommended while that entitlement is still required\.'
+        $rec.Text | Should -Not -Match 'CAUTION' -Because 'non-vacuity for the split: the SIZE cause has no CAUTION, which is why its options must self-qualify'
+        $rec.Text | Should -Not -Match 'Option 1: remove the license entirely' -Because 'the arm exists because removal is blocked'
+        $rec.Text | Should -Match 'Option 1: once that entitlement is no longer required, consider removing the license'
+        # ORDER: the constraint must reach the reader before the choices.
+        $advIdx = $rec.Text.IndexOf('A license removal is not being recommended')
+        $optIdx = $rec.Text.IndexOf('Option 1:')
+        $advIdx | Should -BeGreaterThan -1
+        $optIdx | Should -BeGreaterThan $advIdx -Because 'a removal option must never precede the statement that removal is blocked'
+
+        # CONTROL -- the SIG-10 owner ruling is UNTOUCHED on the hold path: a held room keeps
+        # the verbatim conditional Options, because the CAUTION it also carries is what
+        # qualifies them ("qualified, not absent"). If a future edit collapses the two causes
+        # onto one string, one of these two assertions dies whichever way it collapses.
+        $held = New-LdRoomCtx
+        $held.IsLitigationHold = $true
+        $heldRec = Invoke-LdBothSides -Ctx $held | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+        $heldRec.Text | Should -Match 'Option 1: remove the license entirely' -Because 'SIG-10 (master e21940e) settled the held-room wording'
+        $heldRec.Text | Should -Match 'CAUTION: this mailbox is on litigation hold' -Because 'that CAUTION is the qualifier the ruling rests on'
+    }
+
     It 'Test 6: EXO-unverified books the money and demotes to Review with the 025:213 hold hedge (money-PRESERVING, the BF-014 contract)' {
         $t = New-TestTenantContext
         $t.ExoConnected = $false

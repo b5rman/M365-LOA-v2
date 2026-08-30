@@ -622,9 +622,26 @@
         if ($userNonRoomSkus.Count -eq 0 -and $roomRetainedSkus.Count -gt 0) {
             $roomBlockedFriendly = (@($roomRetainedSkus) | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
             $roomBlockedSignInPresent = ($ctx.IsAccountEnabled -and $ctx.SignInDataLoaded -and ($roomHasInteractive -or $roomHasNonInteractive))
-            # Same two strings the fallback branch uses; redeclared because that block never
-            # executed on this path.
-            $roomBlockedOptions = " Option 1: remove the license entirely if this is a booking-only resource with no device. Option 2: replace it with Teams Rooms Basic/Pro if a Teams Rooms device is in use."
+            # SPLIT BY CAUSE, and the split is the whole point (kimi-k3 cross-vendor review,
+            # 2026-08-30). Both dashboards render one bullet per sentence, so the fallback
+            # branch's "Option 1: remove the license entirely" appears as its own bullet on an
+            # arm that exists BECAUSE the licence cannot be removed -- the self-contradiction
+            # this release set out to eliminate. The lead was already de-conflicted for that
+            # reason (see the $rec.Text note below); the options were missed.
+            #   HOLD cause: options stay VERBATIM. SIG-10 (owner ruling, master e21940e)
+            #   settled that a held room KEEPS its conditional Options, qualified by the
+            #   CAUTION that $roomRetentionNote appends -- "the removal advice is qualified,
+            #   not absent". Pinned at Scenarios.Tests.ps1:31671. Not ours to overturn.
+            #   SIZE / ARCHIVE causes: there IS no CAUTION on those paths, so the qualifier
+            #   the ruling rests on is absent and the removal offer stands unopposed. Option 1
+            #   is therefore conditioned on the blocker clearing. A booking-only room over the
+            #   quota needs its Exchange entitlement whether or not any device exists, so the
+            #   fallback's "if this is a booking-only resource with no device" does not cure it.
+            $roomBlockedOptions = if ($ctx.IsLitigationHold) {
+                " Option 1: remove the license entirely if this is a booking-only resource with no device. Option 2: replace it with Teams Rooms Basic/Pro if a Teams Rooms device is in use."
+            } else {
+                " Option 1: once that entitlement is no longer required, consider removing the license if this is a booking-only resource with no device. Option 2: replace it with Teams Rooms Basic/Pro if a Teams Rooms device is in use -- check that the replacement still covers the entitlement named above."
+            }
             # EX-13 (F8): the license-free pattern is only worth naming where no device is
             # on record, mirroring the fallback branch's own placement of it.
             $roomBlockedByod = if ($roomBlockedSignInPresent) { "" } else { " A room can also host meetings license-free in bring-your-own-device form -- attendees join from their own laptops with the room's screen and camera as passive peripherals." }
@@ -641,7 +658,12 @@
             # all." lead is deliberately NOT reused: on this arm the mailbox demonstrably
             # DOES need one (that is the whole finding), and on the oversize shape the
             # retained note contradicts it four sentences later.
-            $rec.Text = "$($ctx.MailboxType) -- resource account holds $roomBlockedFriendly.$roomSignInNote$roomUslPolicyNote$roomBlockedByod$roomBlockedOptions$roomRetainedNote$roomBlockedAdvice$roomPlan2ExclusionNote$roomRetentionNote"
+            # ORDER IS LOAD-BEARING: $roomRetainedNote (what must be kept and why) and
+            # $roomBlockedAdvice (that removal is not being recommended) BOTH precede
+            # $roomBlockedOptions, so the reader cannot meet a removal choice before the
+            # constraint that governs it. $roomRetentionNote's CAUTION still follows the
+            # options, which is the position SIG-10's "qualified by the CAUTION" relies on.
+            $rec.Text = "$($ctx.MailboxType) -- resource account holds $roomBlockedFriendly.$roomSignInNote$roomUslPolicyNote$roomBlockedByod$roomRetainedNote$roomBlockedAdvice$roomBlockedOptions$roomPlan2ExclusionNote$roomRetentionNote"
             # Nothing is booked and nothing is claimed: a stamp with no money behind it
             # would delete another scenario's real finding (085:266-272's rule).
             $rec.Savings = 0; $rec.Confidence = 'Review'

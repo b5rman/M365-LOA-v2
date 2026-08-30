@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,966 tests
+tests/                                   # 29 Pester test files, 5,981 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -468,7 +468,7 @@ Current: **v0.9.186** -- latest change below; the full history (191 entries) is 
   on is still worth seeing; silence reads as nothing found.
 - Rooms holding an add-on already claimed elsewhere in the report no longer have it
   counted twice.
-- **Test coverage**: gated on 5,966 passing Pester tests (29 added), with each money
+- **Test coverage**: gated on 5,981 passing Pester tests (30 added), with each money
   change reproduced against the real evaluation chain and its euro figure recorded
   before and after.
 
