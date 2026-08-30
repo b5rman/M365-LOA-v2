@@ -18690,7 +18690,13 @@ Describe 'Batch 4a -- 010-DisabledAccount SPB hold caveat + shared-mailbox size/
         $script:b4Tenant = New-TestTenantContext
     }
 
-    It 'FIX1: SPB-only litigation-hold account routes to the caveated (non-Enterprise) INACTIVE_HOLD text' {
+    It 'FIX1 (rebaselined by spec lane A / EX-03): SPB with an EMPTY EffectiveSkuSet fails the token conjunction closed and lands on the non-qualifying Review branch' {
+        # Was: "SPB routes to the caveated (non-Enterprise) text" asserting the hedge
+        # sentence "Microsoft documentation is inconsistent on Business Premium support" --
+        # DELETED by EX-03/F1 (Learn resolved the inconsistency: Business Premium
+        # qualifies). A production SPB holder carries the EXCHANGESTANDARD +
+        # EXCHANGE_ARCHIVE tokens and takes the qualifying branch (see the EX-03 Describe);
+        # THIS fixture leaves EffectiveSkuSet empty on purpose -- the fail-closed control.
         $ctx = New-BaseUserContext
         $ctx.IsAccountEnabled = $false
         $ctx.IsLicensed = $true
@@ -18700,8 +18706,9 @@ Describe 'Batch 4a -- 010-DisabledAccount SPB hold caveat + shared-mailbox size/
         $results = Invoke-Scenarios -Scenarios @($script:b4s010) -Context $ctx -TenantContext $script:b4Tenant
         $rec = $results | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match 'Microsoft documentation is inconsistent on Business Premium support'
+        $rec.Text | Should -Match 'No held subscription that includes Litigation Hold'
         $rec.Text | Should -Not -Match 'qualifying Enterprise / Education / Government subscription'
+        $rec.Confidence | Should -Be 'Review'
     }
 
     It 'FIX1 regression guard: a true Enterprise SKU (SPE_E3) still routes to the confident branch' {
@@ -18715,7 +18722,9 @@ Describe 'Batch 4a -- 010-DisabledAccount SPB hold caveat + shared-mailbox size/
         $rec = $results | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'qualifying Enterprise / Education / Government subscription'
-        $rec.Text | Should -Not -Match 'Microsoft documentation is inconsistent on Business Premium support'
+        # Rebaselined by spec lane A / EX-03: the old Not-Match target (the Business
+        # Premium hedge sentence) is deleted; pair against the new NQ discriminator.
+        $rec.Text | Should -Not -Match 'No held subscription that includes Litigation Hold'
     }
 
     It 'FIX2a: disabled shared mailbox over 50 GB gets Savings=0 Tier=2 over-50GB text, not full-savings removal' {
@@ -23833,8 +23842,9 @@ Describe 'RC1 -- 010-DisabledAccount money-column consistency' {
     It 'F-series demotion does NOT fire when a hold-capable EXO entitlement is co-assigned (CodeRabbit)' {
         # An F3 user with a standalone Exchange Online Plan 2 DOES have an Inactive
         # Mailbox path -- the "no reclaim path on the current SKU" demotion rationale
-        # does not apply to them. (The branch's F-series TEXT still mis-describes this
-        # co-hold case -- pre-existing routing, tracked as a follow-up with MEDIUM #97.)
+        # does not apply to them. Spec lane A / EX-03 also fixed the routing half
+        # (parked MEDIUM #97): this co-hold now takes the QUALIFYING branch and its
+        # text names the Plan 2 entitlement instead of claiming no path exists.
         $ctx = New-BaseUserContext
         $ctx.IsAccountEnabled = $false
         $ctx.IsLitigationHold = $true
@@ -47917,7 +47927,9 @@ Describe 'BF-147 -- 010 litigation-hold entitlement lists are held-OR-canonical'
         $rec = Get-Bf147Rec @('MICROSOFT365_E3')
         $rec | Should -Not -BeNullOrEmpty
         $rec.Text | Should -Match 'qualifying Enterprise / Education / Government subscription'
-        $rec.Text | Should -Not -Match 'Inactive-Mailbox conversion is available only on subscriptions'
+        # Rebaselined by spec lane A / EX-03: the old generic-else sentence is gone; the
+        # non-qualifying branch's discriminator is now the no-entitlement lead.
+        $rec.Text | Should -Not -Match 'No held subscription that includes Litigation Hold'
         $rec.Confidence | Should -Be 'High'
         $rec.Savings | Should -Be 400
     }
@@ -47986,8 +47998,12 @@ Describe 'BF-147 -- 010 litigation-hold entitlement lists are held-OR-canonical'
     It 'BF-147 control: the E5 Extra Features ADD-ON alone is not a qualifying base subscription' {
         $rec = Get-Bf147Rec @('M365_E5_SUITE_COMPONENTS')
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match 'Inactive-Mailbox conversion is available only on subscriptions'
+        # Rebaselined by spec lane A / EX-03: the generic-else sentence this asserted is
+        # gone; the non-qualifying branch now leads with the no-entitlement statement and
+        # carries the widened Review demotion.
+        $rec.Text | Should -Match 'No held subscription that includes Litigation Hold'
         $rec.Text | Should -Not -Match 'qualifying Enterprise / Education / Government subscription'
+        $rec.Confidence | Should -Be 'Review'
     }
 
     It 'BF-147: the modern MICROSOFT365_E3 spelling still matches on a DEGRADED alias map (the literal guarantee, PR #164 rule)' {
@@ -51720,10 +51736,19 @@ Describe 'Task S2 -- Option N: sentence shape on the remaining Options run-ons (
             $rec = Get-S2Rec010
             $rec.Text | Should -Match 'Account is disabled and on litigation hold'
             $rec.Text | Should -Match 'Inactive Mailbox conversion is not available on the current SKU'
-            $rec.Text | Should -Match 'Option 1:.*Enterprise plan \(E3/E5\)'
+            # Rebaselined by spec lane A / EX-03: the Option sentences are shared by the
+            # whole non-qualifying branch now -- the target list gained Business Premium
+            # and the P1+EOA route, and Option 2 no longer names F-series specifically.
+            $rec.Text | Should -Match 'Option 1:.*Enterprise E3/E5'
+            $rec.Text | Should -Match 'Option 1:.*Business Premium'
             $rec.Text | Should -Match 'Option 1:.*Exchange Online Plan 2'
-            $rec.Text | Should -Match 'Option 2:.*remove the hold'
-            $rec.Text | Should -Match 'Option 2:.*reclaim the F-series license'
+            # The FACT this line guards -- that a hold-release route is still offered -- is
+            # unchanged; only its voice is. It was "Option 2: remove the hold", an instruction
+            # to release a legal hold, which CodeRabbit #225 flagged and which 030/040 already
+            # phrase advisorily. The fact must still be reachable by the reader, so it is still
+            # pinned, in the wording that now carries it.
+            $rec.Text | Should -Match 'Option 2:.*whether the hold is still required'
+            $rec.Text | Should -Match 'Option 2:.*reclaim the license'
             # The conditional money label is a documented extractAmount exception --
             # it must stay conditional and must NOT become 'Annual cost:'.
             $rec.Text | Should -Match 'Annual savings once a reclaim path is established'
@@ -51769,7 +51794,10 @@ Describe 'Task S2 -- Option N: sentence shape on the remaining Options run-ons (
             $branches = @(
                 @{ Name = 'F-series';            Skus = @('SPE_F1');           MoneyLead = '^Annual savings once a reclaim path';    BranchMark = 'F1/F3 do not include Litigation Hold' }
                 @{ Name = 'hasExpensiveHoldSku'; Skus = @('SPE_E3');           MoneyLead = '^Annual savings if conversion proceeds'; BranchMark = 'retains a paid license' }
-                @{ Name = 'generic else';        Skus = @('EXCHANGESTANDARD'); MoneyLead = '^Annual savings if conversion proceeds'; BranchMark = 'Confirm the entitlement before proceeding' }
+                # Rebaselined by spec lane A / EX-03: a bare EXCHANGESTANDARD holder lands
+                # on the non-qualifying branch (its money label + no-entitlement lead), not
+                # the deleted generic-else.
+                @{ Name = 'non-qualifying';      Skus = @('EXCHANGESTANDARD'); MoneyLead = '^Annual savings once a reclaim path';    BranchMark = 'No held subscription that includes Litigation Hold' }
             )
             foreach ($b in $branches) {
                 $ctx = New-BaseUserContext
@@ -54200,7 +54228,9 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
     Context 'K -- the verify round remainder: 010 hold branches, 155 OneDrive, 025 referent' {
         It '010 INACTIVE_HOLD: both split branches fit the budget and keep their discriminator' -ForEach @(
             @{ Name = 'hasExpensiveHoldSku'; Skus = @('SPE_E3');           Mark = 'retains a paid license' }
-            @{ Name = 'generic else';        Skus = @('EXCHANGESTANDARD'); Mark = 'Confirm the entitlement before proceeding' }
+            # Rebaselined by spec lane A / EX-03: the generic-else branch is absorbed into
+            # the non-qualifying branch; its discriminator and splitter pins follow.
+            @{ Name = 'non-qualifying';      Skus = @('EXCHANGESTANDARD'); Mark = 'No held subscription that includes Litigation Hold' }
         ) {
             $rec = Get-S6Rec010Hold -Skus $Skus
             $rec | Should -Not -BeNullOrEmpty
@@ -54211,8 +54241,17 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
                 $rec.Text | Should -Match 'qualifying Enterprise / Education / Government subscription'
                 $rec.Text | Should -Match '\. That is achieved by deleting the user account while the hold is active'
             } else {
-                $rec.Text | Should -Match '\. Microsoft documentation is inconsistent on Business Premium support'
-                $rec.Text | Should -Match 'Plan 1 \+ Exchange Online Archiving add-on\)\.'
+                # Same splitter property the old pins exercised (period + capitalized
+                # follow-on, so each Option renders as its own bullet).
+                $rec.Text | Should -Match '\. Option 1: consider whether upgrading to a qualifying entitlement'
+                $rec.Text | Should -Match '\. A single departure would normally fall under'
+                # MIRRORED from the EX-03 Describe. Both tests exercise the same rendered
+                # string, and local review measured that only one of them objected when the
+                # retracted wording was reintroduced ALONGSIDE the hedged form -- asymmetric
+                # coverage on one sentence. The suite caught it either way via the sibling,
+                # but a guard that depends on which test happens to run is not a guard.
+                $rec.Text | Should -Not -Match 'Single departures are covered by' -Because 'the flat Product Terms assertion must not come back'
+                $rec.Text | Should -Not -Match 'Option 2: remove the hold' -Because 'removing a legal hold is never phrased as an instruction'
             }
             $m = & $script:s6Measure $rec.Text
             $m.MaxBodyWords | Should -BeLessOrEqual 40 -Because "longest was $($m.MaxBodyWords) words: $($m.Longest)"
@@ -59657,5 +59696,338 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r[0].Text | Should -Match 'Potential savings:'
             $r[0].Savings | Should -Be ([math]::Round(($script:sb2lsa.MonthlyCost - (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')) * 12, 2))
         }
+    }
+}
+
+# EX-03 / EX-04 -- 010 INACTIVE_HOLD qualifying-entitlement widening
+# (spec lane A; recon record BUGS/expert-answers-2026-08-29.md A2 + F1/F4 rulings).
+# Token-conjunction fixtures build EffectiveSkuSet from the REAL catalogue rows via
+# Set-CtxEffectiveFromRows (the BF-135/BF-162 fixture rule: a hand-emptied set makes
+# token tests vacuous; a hand-FILLED set that does not match the catalogue hides drift).
+# ============================================================
+Describe 'EX-03 -- 010 INACTIVE_HOLD qualifying-entitlement widening' {
+    BeforeAll {
+        $script:ex03s010 = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
+        $script:ex03Tenant = New-TestTenantContext
+
+        function script:Get-Ex03Rec {
+            param([string[]]$SkuList, [string[]]$DisabledPlans = @(), [switch]$NullEffectiveSet, [switch]$NoDisabledPlansMap, [decimal]$AnnualCost = 300)
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $false
+            $ctx.IsLitigationHold = $true
+            $ctx.SkuList     = $SkuList
+            $ctx.AnnualCost  = $AnnualCost
+            $ctx.MonthlyCost = [math]::Round($AnnualCost / 12, 2)
+            if ($NullEffectiveSet) { $ctx.EffectiveSkuSet = $null }
+            else { $null = Set-CtxEffectiveFromRows -Ctx $ctx -DisabledPlans $DisabledPlans }
+            # -DisabledPlans has to reach BOTH places the product reads it, or a fixture claiming
+            # "this plan is off" only half-configures the world. Set-CtxEffectiveFromRows above
+            # models UserContext's filter, which touches suite-INCLUDED tokens only; the tenant
+            # map is what a scenario consults for a RAW held partnumber, which no filter reaches
+            # (EXCHANGEARCHIVE_ADDON has no suiteIncludes row, so it is only ever raw). Assigned
+            # unconditionally so it RESETS between calls -- the tenant object is shared across
+            # this Describe, and a leftover map would silently condition later fixtures.
+            if ($NoDisabledPlansMap) { $script:ex03Tenant.Remove('UserDisabledPlansMap') }
+            else { $script:ex03Tenant.UserDisabledPlansMap = @{ $ctx.UPN = @($DisabledPlans) } }
+            $results = Invoke-Scenarios -Scenarios @($script:ex03s010) -Context $ctx -TenantContext $script:ex03Tenant
+            return ($results | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' } | Select-Object -First 1)
+        }
+    }
+
+    It 'data guard: SPB really carries both conjunction tokens, and STANDARDPACK carries EXCHANGESTANDARD without EXCHANGE_ARCHIVE' {
+        # The token tests below are only as honest as the catalogue rows they expand.
+        $si = $script:minimalSkuData.SuiteIncludes
+        @($si['SPB']) | Should -Contain 'EXCHANGESTANDARD'
+        @($si['SPB']) | Should -Contain 'EXCHANGE_ARCHIVE'
+        @($si['STANDARDPACK']) | Should -Contain 'EXCHANGESTANDARD'
+        @($si['STANDARDPACK']) | Should -Not -Contain 'EXCHANGE_ARCHIVE' -Because 'O365 E1 must fail the conjunction on real catalogue data'
+    }
+
+    It 'EX-03/F1: an SPB holder (real catalogue expansion) takes the qualifying branch at High with full savings' {
+        $rec = Get-Ex03Rec -SkuList @('SPB')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
+        $rec.Savings | Should -Be 300
+        $rec.Tier | Should -Be 1
+        $rec.Text | Should -Match 'Business Premium includes Exchange Online Archiving'
+        $rec.Text | Should -Match '\. That is achieved by deleting the user account while the hold is active'
+        $rec.Text | Should -Not -Match 'qualifying Enterprise / Education / Government subscription' -Because 'the pinned Enterprise phrase renders for suite holders only'
+        $rec.Text | Should -Not -Match 'Microsoft documentation is inconsistent' -Because 'the stale hedge sentence is deleted (F1 resolved the inconsistency)'
+    }
+
+    It 'fail-closed control: SPB with the archive service plan DISABLED fails the conjunction and demotes to Review' {
+        $rec = Get-Ex03Rec -SkuList @('SPB') -DisabledPlans @('EXCHANGE_ARCHIVE')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'No held subscription that includes Litigation Hold'
+        $rec.Text | Should -Not -Match 'Business Premium includes Exchange Online Archiving'
+    }
+
+    It 'fail-closed control: Exchange Plan 1 + the EOA ADD-ON with the archive plan DISABLED demotes to Review (CodeRabbit #225)' {
+        # The SPB control above covers the SUITE route, where UserContext already filters a
+        # disabled EXCHANGE_ARCHIVE token out of EffectiveSkuSet. THIS is the other route, and
+        # the one that was actually blind: EXCHANGEARCHIVE_ADDON has no suiteIncludes row, so it
+        # reaches EffectiveSkuSet as a raw held partnumber that no filter touches, and
+        # ctx.SkuList is raw by definition. Both reads feeding $hasInactiveMailboxEntitlement
+        # therefore said "entitled" for an archive that is switched off, and the card kept
+        # Confidence High while promising a reclaim path that does not exist.
+        $rec = Get-Ex03Rec -SkuList @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -DisabledPlans @('EXCHANGE_ARCHIVE')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'No held subscription that includes Litigation Hold'
+    }
+
+    It 'suite leg: an E3 with EVERY Exchange plan disabled demotes to Review -- the raw leg no longer carries it alone (CodeRabbit #225)' {
+        # THE DISCRIMINATING CASE for the guard on $hasExpensiveHoldSku. With all three Exchange
+        # tokens off, every disabled-FILTERED leg is correctly false, so the only thing that
+        # could still assert entitlement is the raw held partnumber SPE_E3 -- which is exactly
+        # the leg that never saw a disabled plan. Unguarded, this account is told at High
+        # confidence that deleting it establishes an Inactive Mailbox, with no Exchange plan
+        # enabled at all.
+        $rec = Get-Ex03Rec -SkuList @('SPE_E3') -DisabledPlans @('EXCHANGEENTERPRISE','EXCHANGESTANDARD','EXCHANGE_ARCHIVE')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'No held subscription that includes Litigation Hold'
+    }
+
+    It 'suite leg: an E3 with ONLY Plan 2 disabled KEEPS the entitlement via the Plan 1 + Archiving conjunction' {
+        # MEASURED, and it corrects the premise the review was raised on. That review said an E3
+        # with a disabled archive plan "still satisfies $hasExpensiveHoldSku" and should demote.
+        # It does still satisfy it -- but demoting would be WRONG here, because SPE_E3's
+        # catalogue row carries EXCHANGESTANDARD and EXCHANGE_ARCHIVE alongside
+        # EXCHANGEENTERPRISE. With Plan 2 off and those two still enabled, the Plan 1 + Archiving
+        # conjunction is independently satisfied, and that combination genuinely carries
+        # Litigation Hold. So the entitlement survives on its own evidence, not on the raw leg.
+        # This is why the guard above is scoped to a positively-recorded disabled plan rather
+        # than made to demote on any disabled Exchange plan.
+        $rec = Get-Ex03Rec -SkuList @('SPE_E3') -DisabledPlans @('EXCHANGEENTERPRISE')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Not -Match 'No held subscription that includes Litigation Hold'
+        # AND IT MUST NOT NAME THE WRONG PRODUCT. This exact fixture is what made the
+        # Business-Premium branch newly reachable for an Enterprise suite: the guard above sends
+        # it past $hasExpensiveHoldSku into the Plan 1 + Archiving conjunction, which used to
+        # close with "Business Premium includes ..." to a customer holding E3. The Confidence
+        # and Savings assertions above passed the whole time -- a guard that moves a population
+        # between branches has to be checked against what the branch SAYS.
+        $rec.Text | Should -Not -Match 'Business Premium' -Because 'this account holds E3, not Business Premium'
+        $rec.Text | Should -Match 'Exchange Online Plan 1 with Exchange Online Archiving' -Because 'the capability is exact for every holder that reaches this branch'
+    }
+
+    It 'suite leg: an E3 with only EXCHANGE_ARCHIVE disabled KEEPS the entitlement (Plan 2 is what holds)' {
+        # The other half of the plan-choice pin: EXCHANGE_ARCHIVE is Exchange Online ARCHIVING,
+        # so losing it costs the archive, not the hold. Guarding the suite legs on THAT token --
+        # which is what the review proposed -- would demote a population whose Litigation Hold,
+        # and therefore whose Inactive Mailbox path, is entirely intact.
+        $rec = Get-Ex03Rec -SkuList @('SPE_E3') -DisabledPlans @('EXCHANGE_ARCHIVE')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Not -Match 'No held subscription that includes Litigation Hold'
+    }
+
+    It 'standalone Plan 2 with that plan DISABLED cannot qualify on the raw token (CodeRabbit #225)' {
+        # EXCHANGEENTERPRISE reaches EffectiveSkuSet two ways. Held STANDALONE it is the raw
+        # partnumber, added unconditionally, so a disabled Exchange plan leaves it in the set
+        # still claiming entitlement -- the archive add-on's blindness on a dearer licence.
+        $rec = Get-Ex03Rec -SkuList @('EXCHANGEENTERPRISE') -DisabledPlans @('EXCHANGEENTERPRISE')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'No held subscription that includes Litigation Hold'
+    }
+
+    It 'standalone Plan 2 with NO disabled-plans map cannot qualify either (raw route needs measured evidence)' {
+        $rec = Get-Ex03Rec -SkuList @('EXCHANGEENTERPRISE') -NoDisabledPlansMap
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+    }
+
+    It 'SUITE route with NO map also fails closed -- an unfiltered token is not evidence' {
+        # THIS TEST PREVIOUSLY ASSERTED THE OPPOSITE, and the reversal is the point. The claim
+        # was that a suite token needs no map because UserContext has already filtered it. That
+        # holds only when there WAS a map to filter against: with none, every suite include is
+        # added unfiltered, so the token means "never checked" and asserting High on it locks in
+        # confidence on unmeasured data.
+        # The reason given for the exemption -- that requiring a map would demote suite holders
+        # on real runs -- was measured and is false. SkuInventory builds the map in the same
+        # per-user loop as SkuList, so a live run always has one; New-TestTenantContext supplies
+        # an empty one, which is AVAILABLE and correctly reads as "nothing disabled". Only a
+        # fixture that deliberately removes it lands here.
+        $rec = Get-Ex03Rec -SkuList @('SPE_E3') -NoDisabledPlansMap
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'No held subscription that includes Litigation Hold'
+    }
+
+    It 'BOTH halves of the Plan 1 + Archiving conjunction must be enabled (CodeRabbit #225)' {
+        # The archive half was gated and its partner was not: a held EXCHANGESTANDARD stays in
+        # EffectiveSkuSet as a raw partnumber with Plan 1 switched off, so "Plan 1 + Archiving"
+        # could be asserted on an enabled archive over a dead mailbox plan. A conjunction whose
+        # halves are not both measured proves nothing.
+        $rec = Get-Ex03Rec -SkuList @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -DisabledPlans @('EXCHANGESTANDARD')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'No held subscription that includes Litigation Hold'
+    }
+
+    It 'CONTROL: an EMPTY map is available and still qualifies -- absent is not the same as empty' {
+        # The discriminator that keeps the fix above from over-demoting. An empty map is the
+        # normal shape for a user with nothing disabled, and it must stay a measured negative;
+        # if this flipped to Review, every ordinary suite holder would have been demoted.
+        $rec = Get-Ex03Rec -SkuList @('SPE_E3')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Not -Match 'No held subscription that includes Litigation Hold'
+    }
+
+    It 'unmeasured control: with NO disabled-plans map at all, the raw add-on cannot establish entitlement (CodeRabbit #225)' {
+        # THE THIRD STATE. An absent UPN inside a present map is a measured "nothing disabled";
+        # an absent MAP is a question never asked. The first version of the gate collapsed them
+        # and let the raw add-on partnumber -- which no filter ever touches -- carry a
+        # High-confidence claim that a reclaim path exists, on evidence never collected.
+        # The suite route is deliberately unaffected: its EXCHANGE_ARCHIVE token is already
+        # disabled-filtered upstream, so its presence IS the measurement.
+        $rec = Get-Ex03Rec -SkuList @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON') -NoDisabledPlansMap
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'No held subscription that includes Litigation Hold'
+    }
+
+    It 'positive control: the SAME stack with the archive plan ENABLED still qualifies (the gate suppresses only a disabled plan)' {
+        # Non-vacuity for the control above. Without it, deleting the P1+EOA route outright --
+        # or failing closed whenever the disabled-plans map is absent, which is the normal case
+        # for almost every user -- would also make that test pass, while silently demoting every
+        # legitimately-entitled holder to Review.
+        $rec = Get-Ex03Rec -SkuList @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
+        $rec | Should -Not -BeNullOrEmpty
+        # CONFIDENCE, not just the absence of the no-entitlement text. Without this the control
+        # passes on a result that does NOT qualify -- Review plus some other wording would
+        # satisfy the text assertion alone, and the whole point of the route is that it reaches
+        # the confident branch (CodeRabbit #225).
+        $rec.Confidence | Should -Be 'High' -Because 'a measured-enabled Plan 1 + Archiving stack is a qualifying entitlement, not a hedge'
+        $rec.Text | Should -Not -Match 'No held subscription that includes Litigation Hold' -Because 'the Plan 1 + Archiving combination is a qualifying entitlement when the plan is on'
+    }
+
+    It 'THE EX-03 TEST: a hold-bound Business Standard account demotes to Review with the Option shape, money unchanged' {
+        $rec = Get-Ex03Rec -SkuList @('M365_BUSINESS_STANDARD')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review' -Because 'Business Standard has no Inactive Mailbox path (the widened gate, was High via the generic-else)'
+        $rec.Savings | Should -Be 300 -Because 'EX-03 moves only Confidence and text; the forward-looking full-cost booking stays'
+        $rec.Tier | Should -Be 1
+        $rec.Text | Should -Match 'No held subscription that includes Litigation Hold'
+        $rec.Text | Should -Match '\. Option 1: consider whether upgrading to a qualifying entitlement'
+        $rec.Text | Should -Match 'Business Premium' -Because 'F1: Business Premium now sits in the QUALIFYING list'
+        $rec.Text | Should -Match '\. Option 2: review with the records owner whether the hold is still required'
+        # The imperative form is banned outright on THIS option: it names removing a legal
+        # hold, where acting on the instruction while retention is still required can expose
+        # held content. Positive pin alone would not catch the imperative coming back as an
+        # extra clause beside the advisory one.
+        $rec.Text | Should -Not -Match 'Option 2: remove the hold' -Because 'removing a legal hold is never phrased as an instruction'
+        # EX-04 / F4 backlog clauses.
+        # HEDGED, not asserted (CodeRabbit #225): this is Product Terms territory, which this
+        # file's own comment says is never quoted as measured fact.
+        # WHAT THE NEGATIVE PIN ACTUALLY BUYS, stated correctly after local review measured it:
+        # a PLAIN revert to the flat sentence is caught by the positive pin on the line above,
+        # and Pester stops at the first failing Should, so the negative pin is never even
+        # reached on that mutation -- an earlier version of this comment claimed otherwise.
+        # It earns its place on a DIFFERENT mutation: reintroducing the flat claim ALONGSIDE
+        # the hedged one (e.g. as a parenthetical) leaves every positive pin passing, and only
+        # this line objects. Mutation-proven, both directions.
+        $rec.Text | Should -Match 'A single departure would normally fall under the license-reassignment termination exception'
+        $rec.Text | Should -Not -Match 'Single departures are covered by' -Because 'the flat Product Terms assertion must not come back, not even beside the hedged one'
+        $rec.Text | Should -Match 'at least 90 days before cancelling'
+        $rec.Text | Should -Match 'rather than cycling one license across accounts'
+        $rec.Text | Should -Match 'Confirm reassignment terms with the licensing reseller'
+        $rec.Text | Should -Match 'Annual savings once a reclaim path is established'
+        $rec.Text | Should -Not -Match 'qualifying Enterprise / Education / Government subscription'
+    }
+
+    It 'a hold-bound O365 E1 (STANDARDPACK) account demotes to Review on real catalogue data' {
+        $rec = Get-Ex03Rec -SkuList @('STANDARDPACK')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'No held subscription that includes Litigation Hold'
+        $rec.Text | Should -Not -Match '\. That is achieved by deleting'
+    }
+
+    It 'MEDIUM #97 regression: an F-series base CO-HOLDING EXO Plan 2 takes the qualifying branch and never claims no path exists' {
+        $rec = Get-Ex03Rec -SkuList @('SPE_F1', 'EXCHANGEENTERPRISE')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Match 'Exchange Online Plan 2 entitlement, which supports Litigation Hold'
+        $rec.Text | Should -Match '\. That is achieved by deleting the user account while the hold is active'
+        $rec.Text | Should -Not -Match 'not available on the current SKU' -Because 'the old elseif order put this co-hold on the F-series denial text'
+        $rec.Text | Should -Not -Match 'qualifying Enterprise / Education / Government subscription'
+    }
+
+    It 'an F-series base alone still lands on the non-qualifying branch at Review (pre-existing behavior preserved)' {
+        $rec = Get-Ex03Rec -SkuList @('SPE_F1')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'F1/F3 do not include Litigation Hold'
+        $rec.Text | Should -Match '\. Option 1: consider whether upgrading to a qualifying entitlement'
+    }
+
+    It 'control: an E3 suite holder with the REAL row expansion keeps the pinned Enterprise phrase at High (suite wording outranks the token legs)' {
+        $rec = Get-Ex03Rec -SkuList @('SPE_E3')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Match 'qualifying Enterprise / Education / Government subscription'
+        $rec.Text | Should -Not -Match 'Business Premium includes Exchange Online Archiving'
+    }
+
+    It 'null EffectiveSkuSet: no exception, the partnumber legs still route (the null-guard is load-bearing)' {
+        # ScenarioEngine swallows Evaluate exceptions, so a null deref would render as
+        # "no INACTIVE_HOLD rec at all" -- the assertion below is the whole test.
+        $rec = Get-Ex03Rec -SkuList @('EXCHANGEENTERPRISE') -NullEffectiveSet
+        $rec | Should -Not -BeNullOrEmpty -Because 'a null EffectiveSkuSet must not delete the assessment'
+        $rec.Confidence | Should -Be 'High' -Because 'the EXCHANGEENTERPRISE partnumber leg does not need the token set'
+        $rec.Text | Should -Match 'Exchange Online Plan 2 entitlement'
+        $nq = Get-Ex03Rec -SkuList @('M365_BUSINESS_STANDARD') -NullEffectiveSet
+        $nq | Should -Not -BeNullOrEmpty
+        $nq.Confidence | Should -Be 'Review' -Because 'with no token evidence the conjunction fails closed'
+    }
+
+    It 'M-1: a Plan-1-bearing SUITE plus the standalone Archiving add-on partnumber qualifies via the P1+EOA route' {
+        # Local-review finding M-1: this shape slipped BOTH legs -- the partnumber leg
+        # needs the EXCHANGESTANDARD partnumber (the suite holder has M365_BUSINESS_STANDARD),
+        # and EXCHANGEARCHIVE_ADDON has no suiteIncludes row so it never supplies the
+        # EXCHANGE_ARCHIVE token -- and the NQ lead then contradicted the card's own
+        # P1+add-on sentence. The archive half of the conjunction now also accepts the
+        # add-on PARTNUMBER (held partnumbers are added to EffectiveSkuSet themselves).
+        $rec = Get-Ex03Rec -SkuList @('M365_BUSINESS_STANDARD', 'EXCHANGEARCHIVE_ADDON')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
+        $rec.Savings | Should -Be 300
+        $rec.Text | Should -Match 'Exchange Online Plan 1 plus the Exchange Online Archiving add-on, which together support Litigation Hold'
+        $rec.Text | Should -Match '\. That is achieved by deleting the user account while the hold is active'
+        $rec.Text | Should -Not -Match 'No held subscription that includes Litigation Hold' -Because 'the self-contradicting NQ lead is exactly what M-1 fixed'
+        $rec.Text | Should -Not -Match 'Business Premium includes Exchange Online Archiving' -Because 'a Business Standard holder must not get the SPB wording'
+        $rec.Text | Should -Not -Match 'qualifying Enterprise / Education / Government subscription'
+    }
+
+    It 'M-1 negative control: the legacy Exchange SERVER archiving partnumber alone never qualifies, token-side included' {
+        # EXCHANGEARCHIVE ("Exchange Online Archiving for Exchange SERVER", 210:63) is the
+        # on-premises-primary-mailbox add-on -- deliberately excluded from BOTH the
+        # partnumber leg and the widened token disjunct.
+        $rec = Get-Ex03Rec -SkuList @('M365_BUSINESS_STANDARD', 'EXCHANGEARCHIVE')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'No held subscription that includes Litigation Hold'
+        $rec.Text | Should -Not -Match 'Exchange Online Plan 1 plus the Exchange Online Archiving add-on, which together support'
+    }
+
+    It 'EX-04: the INACTIVE_HOLD remediation entry gained exactly one backlog prerequisite; the original three are byte-identical' {
+        $json = Get-Content "$PSScriptRoot\..\remediation\RemediationActions.json" -Raw | ConvertFrom-Json
+        $prereqs = @($json.Actions.INACTIVE_HOLD.Prerequisites)
+        $prereqs.Count | Should -Be 4
+        $prereqs[0] | Should -BeExactly 'Legal/records-owner approval per mailbox'
+        $prereqs[1] | Should -BeExactly 'Qualifying subscription for Inactive Mailbox conversion'
+        $prereqs[2] | Should -BeExactly 'Hold verified ACTIVE immediately before deletion -- deletion without an active hold causes permanent data loss'
+        $prereqs[3] | Should -Match '^Backlogs: qualifying licenses sized to the batch'
+        $prereqs[3] | Should -Match 'at least 90 days'
+        $prereqs[3] | Should -Match 'confirm terms with your licensing reseller'
+        $prereqs[3] | Should -Match 'reassignment termination exception'
+        # ASCII-only guard on the new element (the repo no-Unicode rule).
+        @($prereqs[3].ToCharArray() | Where-Object { [int]$_ -gt 127 }).Count | Should -Be 0
     }
 }

@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,841 tests
+tests/                                   # 29 Pester test files, 5,853 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,26 +443,35 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.182** -- latest change below; the full history (187 entries) is in
+Current: **v0.9.183** -- latest change below; the full history (188 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.182 -- A Business-only Cloud PC releases the standalone Windows reclaim
+### v0.9.183 -- A hold-bound account states which subscriptions can actually preserve its mailbox
 
-- One owner-ruled change closes the question v0.9.180 recorded as escalated: a
-  standalone Windows E3/E5 holder whose Cloud PCs are all Windows 365 Business is now
-  assessed as a reclaim candidate at the license's catalogue price. Windows 365
-  Business needs no Windows-license prerequisite, so a Business-only Cloud PC cannot
-  be the reason to keep the license -- the card states that catalogue fact, asks only
-  the remaining virtual-desktop question (Azure Virtual Desktop or on-premises VDI),
-  and books the figure at medium confidence. **This release books new savings on that
-  shape by owner decision.**
-- Enterprise, Frontline, unknown, and mixed Cloud PC stacks keep their conservative
-  reviews unchanged, the Windows Enterprise E5 product-terms and VDA-channel reviews
-  still own their licenses whatever the Cloud PC edition, and an unpriced Windows
-  license still never books a figure.
-- **Test coverage**: gated on 5,841 passing Pester tests (5 added: the booked arm at
-  the catalogue figure, both wrong-direction discriminator mutants killed, the
-  review-ladder ordering pinned, the price guard proven non-vacuous, and every
-  non-Business population held byte-stable against the previous release).
+- The inactive-mailbox card no longer sounds equally confident on every license. An
+  account on a subscription that genuinely supports the conversion -- Enterprise
+  E3/E5, Education, Government, **Microsoft 365 Business Premium**, Exchange Online
+  Plan 2, or Exchange Online Plan 1 with the Archiving add-on -- keeps its confident
+  card and now names the entitlement it is relying on. An account whose license
+  cannot support the conversion at all (Business Basic, Business Standard, Office 365
+  E1, standalone Plan 1, F-series) is marked for review rather than presented as a
+  settled reclaim, because the reclaim it describes needs a license change or a hold
+  release first. **No savings figure moves on any path -- only the confidence and the
+  wording.**
+- Business Premium is now stated as qualifying instead of hedged. The card previously
+  said Microsoft's documentation was inconsistent on that point; current Microsoft
+  documentation resolves it in two places, so the hedge is gone and Business Premium
+  appears in the list of subscriptions the conversion works on.
+- An account holding Exchange Online Plan 1 through a suite alongside the standalone
+  Archiving add-on is recognised as qualifying, and is described by the entitlement it
+  actually holds rather than by another product's name.
+- Cards for accounts that need a license change first now explain the licence-
+  reassignment position for a backlog of departures, and say to confirm the terms with
+  the licensing reseller rather than presenting them as measured fact.
+- **Test coverage**: gated on 5,853 passing Pester tests (12 added: Business Premium
+  qualifying through its bundled archiving, the disabled-archive control that proves
+  the check fails closed, the Business Standard and Office 365 E1 review demotions,
+  the suite-plus-add-on shape, the F-series-with-Plan-2 case that previously read the
+  wrong card, and a control proving Exchange Server archiving never qualifies).
 
 See [LICENSE](LICENSE) for details.

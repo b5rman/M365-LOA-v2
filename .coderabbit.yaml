@@ -24,6 +24,19 @@ reviews:
   auto_review:
     enabled: true
     drafts: false
+    # QUOTA, measured 2026-08-30: 87 review runs in the preceding 7 days against Pro's
+    # 60/week fair-usage threshold, which throttles to one review per hour, one at a time.
+    # Almost none of that was reviews worth having -- a run is consumed by EVERY push, so
+    # PR #212 alone burned 12 runs (one review plus eleven fix-round pushes) and #222 burned
+    # 11, while #225/#226/#230 got exactly one each once the throttle bit.
+    # 2 leaves each PR its initial review plus one confirming pass after the first fix round,
+    # then pauses until asked with "@coderabbitai review" -- which is the point at which a
+    # human is deciding anyway.
+    # Deliberately NOT setting base_branches to auto-review stacked PRs: their bases retarget
+    # and their heads get force-pushed as the stack merges beneath them, so each intermediate
+    # state would cost a run to review code that then changes. Stacked PRs get one manual
+    # review in final form instead.
+    auto_pause_after_reviewed_commits: 2
 
   path_filters:
     # v0.7.1 monolithic baseline, kept for reference only -- never edited, never shipped.

@@ -830,6 +830,36 @@ function Get-TenantSkuInventory {
                 # requirement as LitigationHoldEnabled -- either hold type marks the mailbox
                 # as hold-bound so downstream scenario guards (-not $ctx.IsLitigationHold)
                 # don't recommend a downgrade/removal that would break the hold.
+                # KNOWN LIMITATION (EX-05, BUGS/expert-answers-2026-08-29.md): org-wide
+                # Purview retention policies applied at the ORGANIZATION level do not stamp
+                # per-mailbox InPlaceHolds, so this sweep does not detect them as holds.
+                # Tenant-level existence IS collected (ComplianceCollection's
+                # RetentionPoliciesLoaded / retention policy list) but is not joined
+                # per-mailbox -- the join is cost-prohibitive at audit scale. Direction of
+                # error is conservative for REMOVAL advice ONLY WHERE THE POLICY RETAINS:
+                # Learn (purview/inactive-mailboxes-in-office-365) is explicit that the
+                # retention settings must "retain content, or retain and then delete
+                # content" for the mailbox to become inactive when the account is deleted,
+                # and that "if the retention action is configured to only delete content,
+                # the mailbox won't become inactive". A DELETE-ONLY policy therefore
+                # provides no such backstop -- a first draft of this note claimed the
+                # conversion happens under any retention policy, which overstates the
+                # safety net (CodeRabbit #225). Exchange MRM retention policies never
+                # create an inactive mailbox at all. What does hold for every case is the
+                # weaker guarantee: every removal card tells the reader to verify holds
+                # before acting.
+                #
+                # THAT ARGUMENT DOES NOT COVER DOWNGRADES, and the first draft of this note
+                # implied it did (CodeRabbit #225). 120-ExoRightSizing proposes Plan 2 -> Plan 1,
+                # which is not a removal: on a CONNECTED run its card carries no hold wording at
+                # all (only the EXO-unverified branch says "confirm neither applies before
+                # downgrading"), so a mailbox held solely by an org-wide retention policy reads
+                # as hold-free and the delta is booked. Plan 1 also carries a smaller Recoverable
+                # Items quota, which is the space a retention hold actually consumes. Left as a
+                # known gap rather than papered over here: the honest fix is either a three-state
+                # hold value (unknown vs measured-clear, ~15 scenario consumers) or a
+                # retention-aware caveat on the downgrade cards using the tenant-level fact this
+                # audit already holds. Both are their own change; see the follow-up tracker.
                 $hasInPlaceHold = $mbx.InPlaceHolds -and @($mbx.InPlaceHolds).Count -gt 0
                 if ($mbx.LitigationHoldEnabled -eq $true -or $hasInPlaceHold) { $lkpLitigationHold[$mbxUpnLower] = $true }
                 if ($mbx.ArchiveStatus) { $lkpArchiveStatus[$mbxUpnLower] = $mbx.ArchiveStatus.ToString() }

@@ -1,10 +1,41 @@
 # Changelog
 
-Current: **v0.9.182**
+Current: **v0.9.183**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.183 -- A hold-bound account states which subscriptions can actually preserve its mailbox
+
+- The inactive-mailbox card no longer sounds equally confident on every license. An
+  account on a subscription that genuinely supports the conversion -- Enterprise
+  E3/E5, Education, Government, **Microsoft 365 Business Premium**, Exchange Online
+  Plan 2, or Exchange Online Plan 1 with the Archiving add-on -- keeps its confident
+  card and now names the entitlement it is relying on. An account whose license
+  cannot support the conversion at all (Business Basic, Business Standard, Office 365
+  E1, standalone Plan 1, F-series) is marked for review rather than presented as a
+  settled reclaim, because the reclaim it describes needs a license change or a hold
+  release first. **No savings figure moves on any path -- only the confidence and the
+  wording.**
+- Business Premium is now stated as qualifying instead of hedged. The card previously
+  said Microsoft's documentation was inconsistent on that point; current Microsoft
+  documentation resolves it in two places, so the hedge is gone and Business Premium
+  appears in the list of subscriptions the conversion works on.
+- An account holding Exchange Online Plan 1 through a suite alongside the standalone
+  Archiving add-on is recognised as qualifying, and is described by the entitlement it
+  actually holds rather than by another product's name.
+- Cards for accounts that need a license change first now explain the licence-
+  reassignment position for a backlog of departures -- single departures are covered
+  by the termination exception, while a batch needs enough qualifying licenses held
+  long enough -- and say to confirm the terms with the licensing reseller rather than
+  presenting them as measured fact. The same guidance reaches the remediation
+  checklist.
+- **Test coverage**: gated on 5,853 passing Pester tests (12 added: Business Premium
+  qualifying through its bundled archiving, the disabled-archive control that proves
+  the check fails closed, the Business Standard and Office 365 E1 review demotions,
+  the suite-plus-add-on shape, the F-series-with-Plan-2 case that previously read the
+  wrong card, and a control proving Exchange Server archiving never qualifies).
 
 ### v0.9.182 -- A Business-only Cloud PC releases the standalone Windows reclaim
 
