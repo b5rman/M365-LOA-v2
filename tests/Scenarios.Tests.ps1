@@ -60505,6 +60505,28 @@ Describe 'Lane D (EX-11/EX-12/EX-13) -- room population transfer and determinati
         $room.Count | Should -Be 1
         $room[0].Savings | Should -Be 0 -Because 'a held room retains the licence'
         @($res | Where-Object { $_.Tag -eq 'E5_VOICE' -and $_.Savings -gt 0 }).Count | Should -Be 1 -Because 'a zero-booking room card must not suppress the still-valid swap'
+        # 250 is deliberately NOT asserted here: with 180 in the chain it stands down on
+        # 250:255, which defers SKU-precisely to the E5_VOICE claim above -- correct, and
+        # nothing to do with rooms. Asserting a positive here would fail. Its own guard gets
+        # the dedicated control below (CodeRabbit on #228 asked for this assertion; the shape
+        # it proposed cannot hold, so the control moved to a chain that reaches 250).
+        @($res | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 0 -Because '250 defers to the E5_VOICE claim on the same SKU, not to a room rule'
+    }
+
+    It 'EX-11 follow-up CONTROL: 250''s OWN room guard is savings-aware -- reached with 180 out of the chain' {
+        # The control above cannot exercise 250: 180 claims the same E5 first and 250 stands
+        # down on 250:255. Dropping 180 from the chain is what reaches 250's own guard, and a
+        # held room (160 books 0, licence retained) must still get its Audio Conferencing
+        # finding. A blanket room defer in 250 fails this; the savings-aware one passes.
+        $ctx = New-LdRoomCtx -SkuList @('SPE_E5') -Enabled
+        $ctx.IsLitigationHold = $true
+        $t   = New-LdPstnTenant
+        $res = @(Invoke-Scenarios -Scenarios @($script:ld025, $script:ld160, $script:ld250) -Context $ctx -TenantContext $t)
+
+        $room = @($res | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })
+        $room.Count | Should -Be 1
+        $room[0].Savings | Should -Be 0 -Because 'non-vacuity: 160 must fire and book nothing, which is the state under test'
+        @($res | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' -and $_.Savings -gt 0 }).Count | Should -Be 1 -Because 'a zero-booking room card must not suppress the still-valid Audio Conferencing swap'
     }
 
     It 'Test 1: sign-in-blocked room + E3 books 12x the suite price at High, stamps the suite, keeps Options and gains the BYOD sentence' {
