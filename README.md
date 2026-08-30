@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,888 tests
+tests/                                   # 29 Pester test files, 6,040 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,7 +443,7 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.188** -- latest change below; the full history (188 entries) is in
+Current: **v0.9.188** -- latest change below; the full history (193 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
 ### v0.9.188 -- An unattended/RPA license on a person's account gets a three-state review
@@ -471,8 +471,8 @@ Current: **v0.9.188** -- latest change below; the full history (188 entries) is 
   finding books no savings and no compliance cost -- pricing the proper subscription would
   be an invented figure. The dashboard's assessment guide carries the same two limits, so it
   can never read more certain than the card it explains.
-- **Test coverage**: gated on 5,888 passing Pester tests (47 added, measured against the
-  5,841 on the previous release), including both wrong directions of every gate -- an active
+- **Test coverage**: gated on 6,040 passing Pester tests (47 added, measured against the
+  5,993 on the previous release), including both wrong directions of every gate -- an active
   bot on six shapes stays out of the accusation, a two-year-old sign-in and an unmeasured
   sign-in age stay out, an automation verdict routes to its own wording, and each evidence
   route's disclosure is pinned to its own leg so a blanket append fails.

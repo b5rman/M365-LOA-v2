@@ -34,8 +34,8 @@ Pester test count the change was gated on. The current release is summarised in
 - The finding reaches every customer surface: its own dashboard tile and guide entry, the
   executive summary's licensing compliance total, the text and Word summaries, and the
   remediation plan's compliance lane.
-- **Test coverage**: gated on 5,888 passing Pester tests (47 added, measured against the
-  5,841 on the previous release), including both wrong directions of every gate -- an active
+- **Test coverage**: gated on 6,040 passing Pester tests (47 added, measured against the
+  5,993 on the previous release), including both wrong directions of every gate -- an active
   bot on six shapes stays out of the accusation, a two-year-old sign-in and an unmeasured
   sign-in age stay out, an automation verdict routes to its own wording, and each evidence
   route's disclosure is pinned to its own leg so a blanket append fails.
