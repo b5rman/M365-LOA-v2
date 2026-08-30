@@ -613,7 +613,12 @@
                     $bpMoneySentence190 = if ($bpHoldMeasured) {
                         " Potential savings: $([char]0x20AC)$($e3Savings.ToString('N2'))/mo ($([char]0x20AC)$($e3AnnSave.ToString('N2'))/yr)."
                     } else {
-                        " Confirmed clear, this move would otherwise be worth about $([char]0x20AC)$($e3Savings.ToString('N2'))/mo ($([char]0x20AC)$($e3AnnSave.ToString('N2'))/yr) -- shown for comparison only and not booked here while the hold and archive state is unverified."
+                        # "Once ... is confirmed clear" -- NOT "Confirmed clear, ...", which the
+                        # first draft used as an ellipsis for "if confirmed clear" and which reads
+                        # as an assertion that the check HAS been done, contradicting both the
+                        # rest of this sentence and $bpUnverifiedNote right before it. The
+                        # condition is stated once, at the front, where it governs the figure.
+                        " Once the hold and archive state is confirmed clear, this move would be worth about $([char]0x20AC)$($e3Savings.ToString('N2'))/mo ($([char]0x20AC)$($e3AnnSave.ToString('N2'))/yr) -- shown for comparison only, not booked here."
                     }
                     # EX-07(a) + EX-08 (follow-up F5/F6, 2026-08-29): the EA-vehicle disclosure,
                     # followed by the two E3->BP operational gotchas (Defender for Business vs

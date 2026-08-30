@@ -1807,6 +1807,13 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
         $liveKeys   = @($script:sweepRaw.Actions.PSObject.Properties.Name)
         $unexpectedAdds = @($liveKeys | Where-Object { $_ -notin $masterKeys -and $_ -notin $sweepExpectedAdditions })
         $unexpectedAdds -join '; ' | Should -BeNullOrEmpty -Because 'a new Actions entry must be deliberate and named here, not slipped in under a byte-identity gate'
+        # THE ALLOW-LIST MUST ONLY EVER EXCUSE A GENUINE ADDITION. An entry naming a key that
+        # master already has would silently exempt that key from the drift loop below -- the
+        # allow-list would become a hole in the very gate it belongs to. This is the assertion
+        # that can fail: it does not depend on the allow-listed key existing yet (it does not,
+        # on this branch), only on it not being an existing name.
+        @($sweepExpectedAdditions | Where-Object { $_ -in $masterKeys }) -join '; ' |
+            Should -BeNullOrEmpty -Because 'an allow-listed name that master already carries would mask real drift instead of excusing an addition'
         $drift = [System.Collections.Generic.List[string]]::new()
         foreach ($p in $script:sweepMasterRaw.Actions.PSObject.Properties) {
             $tag = $p.Name

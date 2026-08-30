@@ -19821,7 +19821,16 @@ Describe 'Spec Lane B -- EX-07(a)/EX-08 EA-vehicle disclosure sweep (190/278)' {
             $rec.Confidence | Should -Be 'Review'
             $rec.Text | Should -Match 'could not be verified this run'
             $rec.Text | Should -Not -Match $script:sweepMoneyLast -Because 'a card that books nothing must not close in the booking voice'
-            $rec.Text | Should -Match 'not booked here while the hold and archive state is unverified' -Because 'and it must say WHY the figure is withheld'
+            $rec.Text | Should -Match 'Once the hold and archive state is confirmed clear' -Because 'and it must say WHY the figure is withheld -- as a CONDITION, not as a claim the check was done'
+            $rec.Text | Should -Match 'shown for comparison only, not booked here'
+            # The first draft opened this sentence "Confirmed clear, ..." as an ellipsis for
+            # "if confirmed clear", which read as an assertion that the hold state HAD been
+            # established -- inside a sentence whose own tail said it had not. Banned.
+            # ANCHORED AT THE SENTENCE START, and case-sensitively. The bare pattern
+            # 'Confirmed clear,' matched the REPLACEMENT text too ("...state is confirmed
+            # clear, this move...") because PowerShell's -Match is case-insensitive and
+            # unanchored -- the pin failed the fix it was written to protect.
+            $rec.Text | Should -Not -CMatch '\.\s+Confirmed clear,' -Because 'the conditional must not open as a completed determination'
             $rec.Text | Should -Match '246[.,]84' -Because 'the figure stays visible for comparison (decimal separator is culture-dependent)'
         }
     }
