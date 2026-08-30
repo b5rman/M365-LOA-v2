@@ -836,10 +836,22 @@ function Get-TenantSkuInventory {
                 # Tenant-level existence IS collected (ComplianceCollection's
                 # RetentionPoliciesLoaded / retention policy list) but is not joined
                 # per-mailbox -- the join is cost-prohibitive at audit scale. Direction of
-                # error is conservative for removal advice: retention policies are a hold
+                # error is conservative for REMOVAL advice: retention policies are a hold
                 # type for deletion purposes (a deletion under one still converts the
                 # mailbox to an Inactive Mailbox rather than destroying content), and every
                 # removal card already tells the reader to verify holds before acting.
+                #
+                # THAT ARGUMENT DOES NOT COVER DOWNGRADES, and the first draft of this note
+                # implied it did (CodeRabbit #225). 120-ExoRightSizing proposes Plan 2 -> Plan 1,
+                # which is not a removal: on a CONNECTED run its card carries no hold wording at
+                # all (only the EXO-unverified branch says "confirm neither applies before
+                # downgrading"), so a mailbox held solely by an org-wide retention policy reads
+                # as hold-free and the delta is booked. Plan 1 also carries a smaller Recoverable
+                # Items quota, which is the space a retention hold actually consumes. Left as a
+                # known gap rather than papered over here: the honest fix is either a three-state
+                # hold value (unknown vs measured-clear, ~15 scenario consumers) or a
+                # retention-aware caveat on the downgrade cards using the tenant-level fact this
+                # audit already holds. Both are their own change; see the follow-up tracker.
                 $hasInPlaceHold = $mbx.InPlaceHolds -and @($mbx.InPlaceHolds).Count -gt 0
                 if ($mbx.LitigationHoldEnabled -eq $true -or $hasInPlaceHold) { $lkpLitigationHold[$mbxUpnLower] = $true }
                 if ($mbx.ArchiveStatus) { $lkpArchiveStatus[$mbxUpnLower] = $mbx.ArchiveStatus.ToString() }

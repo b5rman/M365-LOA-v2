@@ -279,7 +279,14 @@
                     # EX-04 (F4 ruling): the reassignment clauses stay verify-with-reseller
                     # phrased -- the 90-day rule is Product Terms territory, not
                     # Learn-verifiable, so it is never quoted as measured fact.
-                    $rec.Text = "$nqLead Option 1: upgrade to a qualifying entitlement (Enterprise E3/E5, Business Premium, Exchange Online Plan 2, or Exchange Online Plan 1 plus the Exchange Online Archiving add-on) to enable Inactive Mailbox conversion. Option 2: remove the hold and reclaim the license. Single departures are covered by the license-reassignment termination exception. For a backlog, consider acquiring a pool of qualifying licenses sized to the batch and keeping it in inventory at least 90 days before cancelling, rather than cycling one license across accounts. Where the base already includes Exchange Online Plan 1, the Exchange Online Archiving add-on alone qualifies the mailbox. Confirm reassignment terms with the licensing reseller. Annual savings once a reclaim path is established: $([char]0x20AC)$($userAnnualCost.ToString('N2'))."
+                    # The termination-exception clause obeys that rule too, which it did not
+                    # at first: "Single departures are covered by ..." asserted a Product Terms
+                    # outcome flatly, in the same breath as a comment saying such material is
+                    # never asserted (CodeRabbit #225). "Would normally fall under" carries the
+                    # same practical guidance without claiming the agreement has been read --
+                    # and the closing "Confirm reassignment terms with the licensing reseller"
+                    # is where the reader is sent, so no second verify instruction is added.
+                    $rec.Text = "$nqLead Option 1: upgrade to a qualifying entitlement (Enterprise E3/E5, Business Premium, Exchange Online Plan 2, or Exchange Online Plan 1 plus the Exchange Online Archiving add-on) to enable Inactive Mailbox conversion. Option 2: remove the hold and reclaim the license. A single departure would normally fall under the license-reassignment termination exception rather than needing a pool. For a backlog, consider acquiring a pool of qualifying licenses sized to the batch and keeping it in inventory at least 90 days before cancelling, rather than cycling one license across accounts. Where the base already includes Exchange Online Plan 1, the Exchange Online Archiving add-on alone qualifies the mailbox. Confirm reassignment terms with the licensing reseller. Annual savings once a reclaim path is established: $([char]0x20AC)$($userAnnualCost.ToString('N2'))."
                 }
                 # Deleting the account converts the mailbox to a hold-protected Inactive
                 # Mailbox, but OneDrive is not covered by Litigation Hold at all (155-

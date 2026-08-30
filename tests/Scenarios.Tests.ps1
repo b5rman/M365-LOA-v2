@@ -54239,7 +54239,7 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
                 # Same splitter property the old pins exercised (period + capitalized
                 # follow-on, so each Option renders as its own bullet).
                 $rec.Text | Should -Match '\. Option 1: upgrade to a qualifying entitlement'
-                $rec.Text | Should -Match '\. Single departures are covered'
+                $rec.Text | Should -Match '\. A single departure would normally fall under'
             }
             $m = & $script:s6Measure $rec.Text
             $m.MaxBodyWords | Should -BeLessOrEqual 40 -Because "longest was $($m.MaxBodyWords) words: $($m.Longest)"
@@ -59753,7 +59753,11 @@ Describe 'EX-03 -- 010 INACTIVE_HOLD qualifying-entitlement widening' {
         $rec.Text | Should -Match 'Business Premium' -Because 'F1: Business Premium now sits in the QUALIFYING list'
         $rec.Text | Should -Match '\. Option 2: remove the hold and reclaim the license'
         # EX-04 / F4 backlog clauses.
-        $rec.Text | Should -Match 'Single departures are covered by the license-reassignment termination exception'
+        # HEDGED, not asserted (CodeRabbit #225): this is Product Terms territory, which this
+        # file's own comment says is never quoted as measured fact. The negative pin is the
+        # discriminator -- without it, a revert to the flat claim passes on the substring alone.
+        $rec.Text | Should -Match 'A single departure would normally fall under the license-reassignment termination exception'
+        $rec.Text | Should -Not -Match 'Single departures are covered by' -Because 'the flat Product Terms assertion must not come back'
         $rec.Text | Should -Match 'at least 90 days before cancelling'
         $rec.Text | Should -Match 'rather than cycling one license across accounts'
         $rec.Text | Should -Match 'Confirm reassignment terms with the licensing reseller'
