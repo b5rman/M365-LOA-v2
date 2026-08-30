@@ -1,26 +1,29 @@
-# 025-NonHumanPremium.ps1 - Shared mailbox / room with premium user suite
+# 025-NonHumanPremium.ps1 - Shared mailbox with premium user suite
 # Source: M365-LOA.ps1 lines 4433-4456
-# Detects: non-human accounts (shared mailbox, room, equipment) holding E3/E5/Business Premium
-# that could be downgraded to Exchange Online Plan 2.
+# Detects: shared mailboxes holding E3/E5/Business Premium that could be downgraded to
+# Exchange Online Plan 2. Rooms/equipment are 160-RoomEquipment's territory since Lane D
+# (EX-11): EXO Plan 2 over-licenses a room -- room mailboxes are free cloud objects up to
+# 50 GB, and the compliant paid target when a device signs in is a Teams Rooms license.
 @{
     Tag = 'NON_HUMAN_PREMIUM'; Category = 'Non-Human Account Review'; Tier = 2; Confidence = 'High'; Priority = 25
     DependsOn = @()
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
 
-        # Only for shared mailboxes and room/equipment
-        if (-not $ctx.IsSharedMailbox -and -not $ctx.IsRoomOrEquipment) { return $null }
-        # BF-097 leg A: a booking-only room or equipment mailbox is sign-in-DISABLED by
-        # design ("Room mailboxes don't have accounts associated by default" --
-        # learn.microsoft.com/microsoftteams/rooms/create-resource-account; enabling one
-        # takes an explicit New-Mailbox -Room -EnableRoomMailboxAccount $true), while a
-        # Teams Rooms DEVICE account is enabled because the device signs in with it. This
-        # gate therefore killed the whole scenario for the majority of the room population
-        # it exists to assess, and nothing else covered them: 010 early-returns on
-        # IsRoomOrEquipment, and 160 books Savings=0 for a room whose only SKUs are a
-        # premium suite. Disabled SHARED mailboxes still exit here -- 010 owns those
-        # (DISABLED_SHARED_MAILBOX), which is what this gate was written for.
-        if (-not $ctx.IsAccountEnabled -and -not $ctx.IsRoomOrEquipment) { return $null }
+        # Lane D (EX-11, BUGS/expert-answers-2026-08-29.md): SHARED MAILBOXES ONLY. The
+        # room/equipment population moved wholesale to 160-RoomEquipment, whose four-state
+        # sign-in determination answers the only licensing question a room actually has
+        # (does a device sign in -> Teams Rooms Basic/Pro; otherwise no license at all).
+        # The BF-097 lesson still binds this gate: a hand-off predicate must never be wider
+        # than the receiver's accept predicate -- 160's entry gate is IsRoomOrEquipment and
+        # ours is now IsSharedMailbox, so the two populations partition and no account falls
+        # into a gap between the scenarios.
+        if (-not $ctx.IsSharedMailbox) { return $null }
+        # Disabled SHARED mailboxes exit here -- 010 owns those (DISABLED_SHARED_MAILBOX).
+        # Lane D simplified the old BF-097 leg-A carve-out (`-and -not IsRoomOrEquipment`):
+        # rooms no longer reach this scenario, and for shared mailboxes -- where
+        # IsRoomOrEquipment is always false -- the exit semantics are byte-identical.
+        if (-not $ctx.IsAccountEnabled) { return $null }
         if ($ctx.AnnualCost -le 0) { return $null }
 
         # Skip if shared mailbox was already handled by 020-SharedMailbox / 010-DisabledAccount:
@@ -98,52 +101,25 @@
         $matchedPremium = @($ctx.SkuList | Where-Object { Test-IsPremiumSuite -Sku $_ -Set $premiumSet -SkuData $tenant.SkuData })
         if ($matchedPremium.Count -eq 0) { return $null }
 
-        # BF-097 leg B: a resource account that also holds a Teams Rooms SKU is a Teams
-        # Rooms DEVICE, and 160-RoomEquipment (Priority 160) is the scenario that knows it
-        # -- it keeps the Rooms licence and prices only the non-room SKUs. This scenario's
-        # savings are a WHOLE-ACCOUNT aggregate (see the note below), so firing here books
-        # the Rooms licence as recoverable too and its disclosure sentence tells the reader
-        # the Rooms licence is assumed removed -- advice that would take the device offline
-        # (Learn lists a licensed resource account as a Teams Rooms sign-in prerequisite)
-        # on top of overstating the reclaim. Handing the seat over also un-blocks 160,
-        # which returns $null whenever NON_HUMAN_PREMIUM fired.
-        #
-        # The pattern list is 160's own ($roomSkuPatterns, matched the same -match way):
-        # a hand-off predicate must never be wider than the receiver's accept predicate.
-        # For the same reason the hand-off is gated on IsRoomOrEquipment -- 160 returns
-        # $null for a shared mailbox, so a shared mailbox holding a Teams-Shared-Devices
-        # SKU (MCOCAP, which 105 can propose for exactly that population) must keep being
-        # assessed here rather than falling into a gap between the two scenarios.
-        $roomSkuPatterns025 = @("MEETING_ROOM","MTR_PREM","MCOCAP","Microsoft_Teams_Rooms")
-        if ($ctx.IsRoomOrEquipment -and
-            @($ctx.SkuList | Where-Object { $_sku = $_; @($roomSkuPatterns025 | Where-Object { $_sku -match $_ }).Count -gt 0 }).Count -gt 0) {
-            return $null
-        }
+        # (Lane D: the BF-097 leg-B Teams-Rooms-SKU hand-off block that lived here is
+        # DELETED -- subsumed by the shared-mailbox-only entry gate above, which hands ALL
+        # rooms/equipment to 160-RoomEquipment. Its lesson is folded into that gate's
+        # comment: a hand-off predicate must never be wider than the receiver's accept
+        # predicate.)
 
         $premiumNames = ($matchedPremium | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
-        $nhType = if ($ctx.IsSharedMailbox) { "Shared Mailbox" } else { $ctx.MailboxType }
+        # Lane D: only shared mailboxes reach this point, so the type label is a constant.
+        $nhType = "Shared Mailbox"
         $exo2Price = Get-SkuMonthlyPrice "EXCHANGEENTERPRISE"
 
-        # BF-014 (code-review follow-up): 020-SharedMailbox only ever evaluates
-        # IsSharedMailbox accounts, never rooms/equipment -- so a held room/equipment
-        # mailbox has no upstream SHARED_MAILBOX_HOLD card to defer to via the
-        # priorResults check above, and would otherwise reach the EXO Plan 2 downgrade
-        # recommendation with no hold check of its own. Stays VISIBLE for that population
-        # (Review/Savings=0, naming the hold) -- matching the "blocked cases stay
-        # visible" convention 080/081/255 use elsewhere in this same fix batch, rather
-        # than silently dropping the finding. A held SHARED mailbox still returns $null
-        # here: 020 already renders its own SHARED_MAILBOX_HOLD card for that population
-        # (via the priorResults defer above), so a second card here would be redundant,
-        # not additive.
-        if ($ctx.IsLitigationHold) {
-            if (-not $ctx.IsRoomOrEquipment) { return $null }
-            $rec = [Recommendation]::new()
-            $rec.Text = "$nhType is holding a premium user suite ($premiumNames) and is on litigation hold. A downgrade to Exchange Online Plan 2 is not being recommended while the hold is active -- confirm the hold still applies, and that switching license SKUs mid-hold is safe for this mailbox, before considering any change."
-            $rec.Savings = 0
-            $rec.Confidence = 'Review'
-            $rec.Tier = 2
-            return $rec
-        }
+        # A held SHARED mailbox returns $null here: 020 already renders its own
+        # SHARED_MAILBOX_HOLD card for this population (via the priorResults defer above),
+        # so a second card here would be redundant, not additive. (Lane D: the BF-014
+        # room/equipment hold Review card that lived in this block moved to
+        # 160-RoomEquipment's :225 branch along with the room population itself -- a room
+        # on hold must never get unqualified removal advice, and 160 now owns that
+        # obligation.)
+        if ($ctx.IsLitigationHold) { return $null }
 
         # RC6 ord 12: MonthlyCost/AnnualCost are WHOLE-ACCOUNT aggregates (every held SKU),
         # so the savings figure below assumes ALL priced SKUs are replaced by the single EXO
@@ -231,9 +207,11 @@
         # Plan 2, is itself the SKU 010/020 name as hold-preserving -- an unverified hold
         # does not threaten THIS downgrade's premise the way it threatens theirs. Money-
         # preserving demotion-only, matching Get-HoldDisclosure's contract (050/010)
-        # instead: the hold question is genuinely unknown for the room/equipment
-        # population the guard above can't reach via a prior SHARED_MAILBOX_HOLD tag, so
-        # Confidence demotes to Review, but Savings stays.
+        # instead: on an EXO-unverified run the hold question is genuinely unknown -- the
+        # SHARED_MAILBOX_HOLD defer above never fires because 020's hold branch needs the
+        # very EXO data that was not collected -- so Confidence demotes to Review, but
+        # Savings stays. (Lane D: 160-RoomEquipment carries the same reasoning for the
+        # room population's new booking arm.)
         if ($rec.Confidence -eq 'High' -and -not ((Test-ExoDataVerified -Tenant $tenant -Ctx $ctx) -or (Test-HoldQuestionAnswered -Ctx $ctx))) {
             $rec.Text += " Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading."
             $rec.Confidence = 'Review'

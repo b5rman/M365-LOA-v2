@@ -4714,6 +4714,13 @@ Describe 'Scenario evaluation -- 160-RoomEquipment' {
         $ctx.IsRoomOrEquipment = $true
         $ctx.MailboxType = 'RoomMailbox'
         $ctx.SkuList = @('MEETING_ROOM', 'SPE_E3')
+        # Lane D fix round (HIGH-2) REBASELINE: New-BaseUserContext leaves MailboxSizeMB
+        # $null, which the entitlement rule now reads as "Plan 2 may still be required" --
+        # MEETING_ROOM supplies no Plan 2, so an unmeasured room's E3 is held back and the
+        # card books 0. A MEASURED size is what this test was always about (it asserts the
+        # money path), so it now states one; the unmeasured twin is asserted on its own in
+        # the Lane-D fix-round Describe.
+        $ctx.MailboxSizeMB = 5000
         $results = Invoke-Scenarios -Scenarios @($script:scenario160) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 1
         $results[0].Tag | Should -Be 'ROOM_EQUIPMENT'
@@ -4822,7 +4829,10 @@ Describe 'Scenario evaluation -- 160-RoomEquipment' {
             # sign-in record rather than as an ask. New-BaseUserContext carries a recent
             # sign-in (2025-03-01 / 10 days), so this fixture is STATE 3.
             $rec.Text | Should -Match 'A sign-in is on record for this account'
-            $rec.Text | Should -Match 'a Teams Rooms Basic license \(no cost, limited to 25 per tenant\) or Teams Rooms Pro is required'
+            # Lane D fix round (MEDIUM-2) REBASELINE: the certified-hardware qualifier moved
+            # ONTO this leading mention (F11 -- Rooms Basic licenses certified systems only),
+            # and the EX-12 ladder sentence dropped its repeat of the parenthetical.
+            $rec.Text | Should -Match 'a Teams Rooms Basic license on certified hardware \(no cost, limited to 25 per tenant\) or Teams Rooms Pro is required'
             $rec.Text | Should -Not -Match 'is needed only when a Teams Rooms device signs in'
             $rec.Text | Should -Match 'Exchange Online \(Plan 2\)'
         }
@@ -4949,7 +4959,12 @@ Describe 'Scenario evaluation -- 160-RoomEquipment' {
             # The fallback branch's own contract is untouched.
             $script:r160State1L.Text | Should -Match 'Option 1: remove the license entirely'
             $script:r160State1L.Text | Should -Match 'Option 2: replace it with Teams Rooms Basic/Pro'
-            $script:r160State1L.Confidence | Should -Be 'Review'
+            # Lane D (EX-11, spec-lane-D-rooms) REBASELINE: state 1 is a CLOSED-negative
+            # determination on a licensed room, so the branch now BOOKS the priced non-room
+            # SKU sum at High instead of the old unconditional Savings=0/Review.
+            $script:r160State1L.Confidence | Should -Be 'High'
+            $script:r160State1L.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') * 12, 2))
+            $script:r160State1L.Text | Should -Match 'Potential annual savings:'
         }
 
         It 'State 1 OUTRANKS a sign-in record -- a blocked account cannot be signed into now' {
@@ -5032,7 +5047,10 @@ Describe 'Scenario evaluation -- 160-RoomEquipment' {
         # ---- STATE 3 -- a record exists --------------------------------------
         It 'State 3: names the last interactive sign-in, its age, and the licensing consequence' {
             $script:r160State3.Text | Should -Match 'A sign-in is on record for this account: the last interactive sign-in was 2026-08-20, 8 days ago\.'
-            $script:r160State3.Text | Should -Match 'If a Teams Rooms device uses this account, a Teams Rooms Basic license \(no cost, limited to 25 per tenant\) or Teams Rooms Pro is required\.'
+            # Lane D fix round (MEDIUM-2) REBASELINE: the certified-hardware qualifier is
+            # carried here now, on the card's leading Basic mention, and the EX-12 ladder
+            # sentence no longer repeats the parenthetical.
+            $script:r160State3.Text | Should -Match 'If a Teams Rooms device uses this account, a Teams Rooms Basic license on certified hardware \(no cost, limited to 25 per tenant\) or Teams Rooms Pro is required\.'
             $script:r160State3.Text | Should -Match 'Review which device or service uses this account\.'
         }
 
@@ -5135,13 +5153,27 @@ Describe 'Scenario evaluation -- 160-RoomEquipment' {
             }
         }
 
-        It 'Every state stays money-free -- no euro figure and Savings 0' {
+        It 'Every state except the closed-negative licensed one stays money-free (Lane D rebaseline)' {
+            # Lane D (EX-11, spec-lane-D-rooms) REBASELINE of the old "every state stays
+            # money-free" pin: the closed-negative licensed arm (state 1 with a licensed
+            # room here) now books the priced non-room reclaim, so it is asserted
+            # separately in the State 1 licensed test above. Everything else -- the
+            # unlicensed branch in every state, and the open/unmeasured licensed arm --
+            # must stay money-free.
             $euro = [char]0x20AC
-            foreach ($r in $script:r160All) {
+            # Non-vacuity (CodeRabbit on #228): if $r160All ever resolved empty the loop body
+            # would never run and every euro/Savings/Tier pin below would silently skip, while
+            # the assertion after the loop still passed because it reads $r160State1L directly.
+            $r160MoneyFree = @($script:r160All | Where-Object { $_ -ne $script:r160State1L })
+            $r160MoneyFree.Count | Should -Be (@($script:r160All).Count - 1) -Because 'the carve-out must remove exactly one card and leave the rest to assert'
+            $r160MoneyFree.Count | Should -BeGreaterThan 0 -Because 'the loop below must actually iterate'
+            foreach ($r in $r160MoneyFree) {
                 $r.Text | Should -Not -Match ([regex]::Escape($euro))
                 $r.Savings | Should -Be 0
                 $r.Tier | Should -Be 2
             }
+            $script:r160State1L.Savings | Should -BeGreaterThan 0 -Because 'the carve-out must name a card that genuinely books, or the filter above is vacuous'
+            $script:r160State1L.Tier | Should -Be 2
         }
 
         It 'Every rendered sentence fits the body budget and nothing glues on any state' {
@@ -23683,37 +23715,53 @@ Describe 'Scenario evaluation -- 026-NonHumanAddon (interactive add-ons on non-h
         $addonRec.Text | Should -Match "mailbox's own license must be retained per its separate assessment"
     }
 
-    It 'Code-review follow-up (cubic): a held room/equipment account still gets its NON_HUMAN_ADDON reclaim -- 025''s new Savings=0 hold card must not suppress it' {
-        # Uses the REAL 025-NonHumanPremium scenario so this test also proves 025 genuinely
-        # reaches its Savings=0 litigation-hold card on this fixture (BF-014 follow-up),
-        # not just that 026 reacts correctly to an assumed prior shape.
+    It 'Lane D rebaseline: a held room/equipment account still gets its NON_HUMAN_ADDON reclaim -- 025 withdrew from rooms, and 160''s hold card must not suppress it' {
+        # REBASELINED by Lane D (spec-lane-D-rooms): 025 used to render its BF-014
+        # Savings=0 hold card here; it is shared-mailbox-only now, so the hold obligation
+        # (and the population) lives in 160-RoomEquipment. Both sides asserted.
         $ctx = New-BaseUserContext
         $ctx.IsSharedMailbox = $false
         $ctx.IsRoomOrEquipment = $true
         $ctx.MailboxType = 'RoomMailbox'
+        $ctx.MailboxSizeMB = 5000
         $ctx.IsLitigationHold = $true
         $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
-        $chained = Invoke-Scenarios -Scenarios @($script:s025nha, $script:s026) -Context $ctx -TenantContext $script:nhaTenant
-        $premiumRec = $chained | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
-        $premiumRec | Should -Not -BeNullOrEmpty -Because '025 must genuinely reach its held-room visible-card branch for this chain test to mean anything'
-        $premiumRec.Savings | Should -Be 0
+        $s160laneD = $script:allScenarios | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+        $chained = Invoke-Scenarios -Scenarios @($script:s025nha, $script:s026, $s160laneD) -Context $ctx -TenantContext $script:nhaTenant
+        @($chained | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }) | Should -BeNullOrEmpty -Because 'Lane D: 025 no longer evaluates rooms'
         $addonRec = $chained | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }
-        $addonRec | Should -Not -BeNullOrEmpty -Because 'a Savings=0 025 result claims nothing and must not suppress the independent add-on reclaim'
+        $addonRec | Should -Not -BeNullOrEmpty -Because 'nothing claims the seat before 026, so the independent add-on reclaim stands'
         $addonRec.Metadata.FlaggedSkus | Should -Contain 'Microsoft_365_Copilot'
+        $roomRec = $chained | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+        $roomRec | Should -Not -BeNullOrEmpty -Because 'the held room stays visible via 160''s hold card (no-gap proof)'
+        $roomRec.Savings | Should -Be 0
+        $roomRec.Text | Should -BeLike '*litigation hold*'
     }
 
-    It 'Regression: 026 still defers when 025 books a REAL downgrade saving on the same room/equipment account, chained' {
+    It 'Lane D rebaseline: on a room the add-on and the suite split cleanly -- 026 claims Copilot, 160 books only the suite (no double-claim)' {
+        # REBASELINED by Lane D: the old pin proved 026 deferred to 025''s whole-account
+        # booking on rooms. 025 cannot book there any more; the compliant split is now
+        # 026 (Copilot, Priority 26) + 160 (the suite, claim-exclusions inherited), and
+        # the pair must sum to the whole account with nothing booked twice.
         $ctx = New-BaseUserContext
         $ctx.IsSharedMailbox = $false
         $ctx.IsRoomOrEquipment = $true
         $ctx.MailboxType = 'RoomMailbox'
+        $ctx.MailboxSizeMB = 5000
         $ctx.IsLitigationHold = $false
+        $ctx.IsAccountEnabled = $false   # closed-negative state 1: 160''s booking arm
+        $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
         $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
-        $chained = Invoke-Scenarios -Scenarios @($script:s025nha, $script:s026) -Context $ctx -TenantContext $script:nhaTenant
-        $premiumRec = $chained | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
-        $premiumRec | Should -Not -BeNullOrEmpty -Because '025 must genuinely book a saving for this chain test to mean anything'
-        $premiumRec.Savings | Should -BeGreaterThan 0
-        @($chained | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }) | Should -BeNullOrEmpty
+        $s160laneD = $script:allScenarios | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+        $chained = Invoke-Scenarios -Scenarios @($script:s025nha, $script:s026, $s160laneD) -Context $ctx -TenantContext $script:nhaTenant
+        @($chained | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }) | Should -BeNullOrEmpty
+        $addonRec = $chained | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }
+        $addonRec | Should -Not -BeNullOrEmpty
+        $addonRec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'Microsoft_365_Copilot') * 12, 2))
+        $roomRec = $chained | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+        $roomRec | Should -Not -BeNullOrEmpty
+        $roomRec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'SPE_E3') * 12, 2)) -Because '160 inherits the 026-claim exclusion, so the Copilot euros are never re-booked'
+        $roomRec.Text | Should -Not -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_365_Copilot')))
     }
 
     It '100-CopilotAdoption defers its Copilot reclaim to NON_HUMAN_ADDON on a shared mailbox (single-claimant), chained' {
@@ -31596,25 +31644,42 @@ Describe 'Data fix -- 050-NoActivity BACKGROUND_SYNC hold disclosure (BF-006)' {
     }
 }
 
-Describe 'Data fix -- 025-NonHumanPremium direct hold guard for rooms/equipment (BF-014)' {
+Describe 'Data fix -- 025/160 hold handling for rooms/equipment (BF-014, moved by Lane D)' {
+    # Lane D (EX-11, spec-lane-D-rooms) REBASELINE of the whole Describe: 025 is
+    # shared-mailbox-only now, so the BF-014 room-hold Review card and the money-preserving
+    # EXO-unverified demotion moved to 160-RoomEquipment's fallback branch along with the
+    # room population. Every room test here asserts BOTH sides (025 withdrew AND 160
+    # received), so the population provably lands somewhere -- the PR #152 no-gap lesson.
     BeforeAll {
         $script:b2s025 = $script:allScenarios | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+        $script:b2s160 = $script:allScenarios | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
         $script:b2tenant025 = New-TestTenantContext
     }
 
-    It 'Stays visible with Review/Savings=0 for a held room/equipment account instead of silently dropping the finding (code-review follow-up: 020 never evaluates rooms, so no upstream defer card exists)' {
+    It 'A held room stays visible with Review/Savings=0 -- now as 160''s hold card (025 withdrew from rooms)' {
         $ctx = New-BaseUserContext
         $ctx.IsSharedMailbox = $false
         $ctx.IsRoomOrEquipment = $true
+        $ctx.MailboxType = 'RoomMailbox'
+        $ctx.MailboxSizeMB = 5000
         $ctx.IsLitigationHold = $true
-        $rec = Invoke-Scenarios -Scenarios @($script:b2s025) -Context $ctx -TenantContext $script:b2tenant025 | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
-        $rec | Should -Not -BeNullOrEmpty
+        $results = Invoke-Scenarios -Scenarios @($script:b2s025, $script:b2s160) -Context $ctx -TenantContext $script:b2tenant025
+        @($results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }) | Should -BeNullOrEmpty -Because 'Lane D: 025 no longer evaluates rooms'
+        $rec = $results | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+        $rec | Should -Not -BeNullOrEmpty -Because 'the hold obligation moved to 160 -- the blocked case stays VISIBLE, never a silent null'
         $rec.Savings | Should -Be 0
         $rec.Confidence | Should -Be 'Review'
         $rec.Text | Should -BeLike '*litigation hold*'
+        $rec.Text | Should -Match 'A license removal is not being recommended while the hold is active'
+        # SIG-10 (master e21940e) rules that the Option card KEEPS its conditional Options
+        # on a held room, qualified by the CAUTION -- so the removal advice is qualified,
+        # not absent, and the Lane-D hold sentence stands beside it.
+        $rec.Text | Should -Match 'Option 1: remove the license entirely'
+        $rec.Text | Should -Match 'CAUTION: this mailbox is on litigation hold'
+        $rec.Text | Should -Not -Match 'Potential annual savings:' -Because 'a held room never books, so it must never speak in the booking voice'
     }
 
-    It 'Regression: a held SHARED mailbox still returns null here (020-SharedMailbox owns that population''s hold card, a second one would be redundant)' {
+    It 'Regression: a held SHARED mailbox still returns null from 025 (020-SharedMailbox owns that population''s hold card, a second one would be redundant)' {
         $ctx = New-BaseUserContext
         $ctx.IsSharedMailbox = $true
         $ctx.IsRoomOrEquipment = $false
@@ -31623,17 +31688,19 @@ Describe 'Data fix -- 025-NonHumanPremium direct hold guard for rooms/equipment 
         $rec | Should -BeNullOrEmpty
     }
 
-    It 'Regression: still fires for a non-held room/equipment account' {
+    It 'A non-held room lands in 160, not 025 (Lane D both-sides regression of the old "still fires" pin)' {
         $ctx = New-BaseUserContext
         $ctx.IsSharedMailbox = $false
         $ctx.IsRoomOrEquipment = $true
+        $ctx.MailboxType = 'RoomMailbox'
+        $ctx.MailboxSizeMB = 5000
         $ctx.IsLitigationHold = $false
-        $rec = Invoke-Scenarios -Scenarios @($script:b2s025) -Context $ctx -TenantContext $script:b2tenant025 | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
-        $rec | Should -Not -BeNullOrEmpty
-        $rec.Savings | Should -BeGreaterThan 0
+        $results = Invoke-Scenarios -Scenarios @($script:b2s025, $script:b2s160) -Context $ctx -TenantContext $script:b2tenant025
+        @($results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }) | Should -BeNullOrEmpty
+        ($results | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }) | Should -Not -BeNullOrEmpty -Because 'the seat must land somewhere (no-gap proof)'
     }
 
-    It 'Demotes to Review but keeps Savings when EXO data is not verified (code-review follow-up: money-preserving, mirrors Get-HoldDisclosure''s contract -- EXO Plan 2 is itself hold-capable, unlike 081/255/190''s F1/F3/E1 targets)' {
+    It '160 demotes to Review but keeps Savings when EXO data is not verified (money-preserving, mirrors Get-HoldDisclosure''s contract -- moved from 025 by Lane D)' {
         $ctx = New-BaseUserContext
         $ctx.IsSharedMailbox = $false
         $ctx.IsRoomOrEquipment = $true
@@ -31641,13 +31708,21 @@ Describe 'Data fix -- 025-NonHumanPremium direct hold guard for rooms/equipment 
         $ctx.MailboxLocation = 'Cloud'
         $ctx.MailboxType = ''
         [void]$ctx.EffectiveSkuSet.Add('EXCHANGEENTERPRISE')
+        # Closed-negative fixture (state 2a): the booking arm is the one that demotes.
+        $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+        $ctx.LastNonInteractiveSignIn = ''; $ctx.DaysSinceNonInteractive = ''
+        $ctx.AccountCreatedDate = '2023-06-15'
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.MailboxSizeMB = 5000
         $tenant = New-TestTenantContext
         $tenant.ExoConnected = $false
-        $rec = Invoke-Scenarios -Scenarios @($script:b2s025) -Context $ctx -TenantContext $tenant | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+        $results = Invoke-Scenarios -Scenarios @($script:b2s025, $script:b2s160) -Context $ctx -TenantContext $tenant
+        @($results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }) | Should -BeNullOrEmpty
+        $rec = $results | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Confidence | Should -Be 'Review'
         $rec.Text | Should -BeLike '*could not be verified*'
-        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Savings | Should -BeGreaterThan 0 -Because 'the demotion is money-PRESERVING, exactly as it was in 025'
     }
 }
 
@@ -43440,7 +43515,12 @@ Describe 'Wave 2 / BF-098 -- 160 respects 070''s claims and stamps its own; 200 
         # repo bans. Pinned at the source so a future "consistency" sweep does not add one.
         $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\160-RoomEquipment.ps1" -Raw
         $src.Length | Should -BeGreaterThan 3000 -Because 'non-vacuity: the scenario source must actually have been read'
-        $src | Should -Match ([regex]::Escape("-Tags @('NON_HUMAN_ADDON', 'DUPLICATE', 'DUPLICATE_REVIEW')"))
+        # Lane D fix round (HIGH-1): the tag list moved to $roomClaimTags -- it is now read
+        # twice (the candidate filter AND the survivor pool) -- and gained INACTIVE_ADDON.
+        # The pin follows the literal to its new home; the point it guards (no savings-aware
+        # filter over 070's always-paying claims) is unchanged below.
+        $src | Should -Match ([regex]::Escape("`$roomClaimTags = @('NON_HUMAN_ADDON', 'DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON')"))
+        $src | Should -Match ([regex]::Escape('-Tags $roomClaimTags -Sku $_'))
         # Comment lines are stripped: the block note above the exclusion EXPLAINS why a
         # savings-aware form was rejected, and a raw substring scan would read that as code.
         $codeOnly = (Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\160-RoomEquipment.ps1" |
@@ -43643,7 +43723,14 @@ Describe 'Wave 3 / BF-076 -- an E3 Unattended suite is never priced as a Copilot
     }
 }
 
-Describe 'Wave 3 / BF-097 -- 025 assesses disabled rooms and hands Teams Rooms devices to 160' {
+Describe 'Wave 3 / BF-097 (rebaselined by Lane D) -- 025 is shared-mailbox-only; every room lands in 160' {
+    # Lane D (EX-11, spec-lane-D-rooms) REBASELINE of the whole Describe: the BF-097
+    # leg-A room admission and the leg-B Teams-Rooms-SKU hand-off are both SUBSUMED by
+    # 025's shared-mailbox-only entry gate -- ALL rooms/equipment hand off to 160 now,
+    # which books the reclaim itself on a closed-negative sign-in determination. The
+    # leg-B pins below became entry-gate pins (the assertions still hold; the mechanism
+    # changed), and the hand-off/receiver set-equality drift guard became the entry-gate
+    # source pin.
     BeforeAll {
         $script:w3s025 = $script:allScenarios | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
         $script:w3s026 = $script:allScenarios | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }
@@ -43656,6 +43743,7 @@ Describe 'Wave 3 / BF-097 -- 025 assesses disabled rooms and hands Teams Rooms d
             $ctx.UPN = 'w3-room@contoso.com'
             $ctx.IsRoomOrEquipment = $true
             $ctx.MailboxType = 'RoomMailbox'
+            $ctx.MailboxSizeMB = 5000
             $ctx.IsAccountEnabled = $Enabled
             $ctx.SkuList = $SkuList
             [decimal]$m = 0; foreach ($s in $SkuList) { $m += Get-SkuMonthlyPrice $s }
@@ -43665,16 +43753,18 @@ Describe 'Wave 3 / BF-097 -- 025 assesses disabled rooms and hands Teams Rooms d
         }
     }
 
-    It 'LEG A: a DISABLED room holding a premium suite now gets 025 Exchange Plan 2 assessment' {
-        # A booking-only room is sign-in-disabled by design, so the old
-        # "-not IsAccountEnabled -> return null" gate killed this scenario for exactly the
-        # population it exists for. Nothing else covered them: 010 skips rooms and 160
-        # books Savings=0 for a room whose only SKU is a premium suite.
+    It 'LEG A rebaseline: a DISABLED room holding a premium suite gets 160''s full-reclaim assessment, not 025''s EXO Plan 2 card' {
+        # Lane D: EXO Plan 2 was the WRONG target for a room (free cloud object up to
+        # 50 GB) -- the disabled state is 160's closed-negative state 1, so the suite's
+        # FULL cost releases, not the (suite - EXO P2) delta 025 used to book.
         $ctx = New-W3RoomCtx -SkuList @('SPE_E5')
-        $results = @(Invoke-Scenarios -Scenarios @($script:w3s025) -Context $ctx -TenantContext $script:w3rTenant)
-        $rec = $results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
-        $rec | Should -Not -BeNullOrEmpty
-        $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E5') - (Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE')) * 12, 2))
+        $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''   # no record: state 1 closed-negative
+        $results = @(Invoke-Scenarios -Scenarios @($script:w3s025, $script:w3s160) -Context $ctx -TenantContext $script:w3rTenant)
+        @($results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }) | Should -BeNullOrEmpty -Because 'Lane D: 025 no longer evaluates rooms'
+        $rec = $results | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+        $rec | Should -Not -BeNullOrEmpty -Because 'the seat must land somewhere (no-gap proof)'
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'SPE_E5') * 12, 2))
+        $rec.Confidence | Should -Be 'High'
     }
 
     It 'LEG A: a DISABLED shared mailbox is still skipped -- 010 owns that population' {
@@ -43722,17 +43812,22 @@ Describe 'Wave 3 / BF-097 -- 025 assesses disabled rooms and hands Teams Rooms d
         $rec.Text | Should -Not -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_Teams_Rooms_Pro')))
     }
 
-    It 'LEG B does not over-reach: a room with only a premium suite is still assessed here' {
+    It 'Lane D rebaseline: an ENABLED room with only a premium suite lands in 160 (was: "still assessed here")' {
+        # New-BaseUserContext carries a recent sign-in, so this fixture is 160's state 3
+        # (sign-in present): the licensing question is open and no money is booked.
         $ctx = New-W3RoomCtx -SkuList @('SPE_E5') -Enabled $true
-        $results = @(Invoke-Scenarios -Scenarios @($script:w3s025) -Context $ctx -TenantContext $script:w3rTenant)
-        @($results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }).Count | Should -Be 1
+        $results = @(Invoke-Scenarios -Scenarios @($script:w3s025, $script:w3s160) -Context $ctx -TenantContext $script:w3rTenant)
+        @($results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }).Count | Should -Be 0 -Because 'Lane D: 025 no longer evaluates rooms'
+        $rec = $results | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+        $rec | Should -Not -BeNullOrEmpty -Because 'the seat must land somewhere (no-gap proof)'
+        $rec.Savings | Should -Be 0 -Because 'a recorded sign-in keeps the question open -- conditional money is never booked'
     }
 
-    It 'LEG B does not over-reach: a partnumber that merely contains Teams is not a Teams Rooms licence' {
-        # Microsoft_365_E5_(no_Teams) would be swallowed by a lazily widened predicate.
+    It 'Lane D rebaseline: a no-Teams E5 room lands in 160 too (the partnumber-contains-Teams trap is moot for a whole-population hand-off)' {
         $ctx = New-W3RoomCtx -SkuList @('Microsoft_365_E5_(no_Teams)') -Enabled $true
-        $results = @(Invoke-Scenarios -Scenarios @($script:w3s025) -Context $ctx -TenantContext $script:w3rTenant)
-        @($results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }).Count | Should -Be 1
+        $results = @(Invoke-Scenarios -Scenarios @($script:w3s025, $script:w3s160) -Context $ctx -TenantContext $script:w3rTenant)
+        @($results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }).Count | Should -Be 0
+        @($results | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }).Count | Should -Be 1 -Because 'the seat must land somewhere (no-gap proof)'
     }
 
     It 'LEG B is gated on room/equipment: a SHARED mailbox holding MCOCAP is still assessed here (160 would refuse it)' {
@@ -43785,29 +43880,28 @@ Describe 'Wave 3 / BF-097 -- 025 assesses disabled rooms and hands Teams Rooms d
         [math]::Round($booked, 2) | Should -Not -Be $wholeAccount
     }
 
-    It 'DRIFT GUARD: 025 hand-off pattern list is set-identical to 160 own list (source scan)' {
-        # A hand-off predicate must be exactly equal to the receiver's accept predicate: any
-        # pattern 025 carries that 160 does not would silently delete the seat's assessment
-        # (025 stands down, 160 refuses it), and any pattern 160 carries that 025 does not
-        # leaves the destructive whole-account card reachable. The behavioural tests above
-        # only exercise two of the four patterns, so the set equality is pinned at the source.
+    It 'ENTRY-GATE PIN (Lane D, replaces the BF-097 hand-off drift guard): 025 is shared-mailbox-only at the source' {
+        # Lane D (spec-lane-D-rooms): the old guard pinned 025's $roomSkuPatterns025 list
+        # set-identical to 160's accept list. That list is DELETED -- the hand-off is now
+        # the whole room/equipment population via the entry gate, whose predicate
+        # (IsSharedMailbox) partitions exactly against 160's (IsRoomOrEquipment). Pin the
+        # gate at the source, and pin that no room-conditioned firing path can return:
+        # a room-pattern list reappearing in 025 would mean the hand-off narrowed again.
         $src025 = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\025-NonHumanPremium.ps1" -Raw
         $src160 = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\160-RoomEquipment.ps1" -Raw
         $src025.Length | Should -BeGreaterThan 3000 -Because 'non-vacuity: 025 must actually have been read'
         $src160.Length | Should -BeGreaterThan 3000 -Because 'non-vacuity: 160 must actually have been read'
 
-        $rx = '(?m)^\s*\$roomSkuPatterns(?:025)?\s*=\s*@\(([^)]*)\)'
-        $m025 = [regex]::Match($src025, $rx)
-        $m160 = [regex]::Match($src160, $rx)
-        $m025.Success | Should -BeTrue -Because 'non-vacuity: the 025 declaration must have been located'
-        $m160.Success | Should -BeTrue -Because 'non-vacuity: the 160 declaration must have been located'
-
-        $parse = { param($t) @($t -split ',' | ForEach-Object { $_.Trim().Trim('"').Trim("'") } | Where-Object { $_ }) }
-        $list025 = @(& $parse $m025.Groups[1].Value)
-        $list160 = @(& $parse $m160.Groups[1].Value)
-        $list160.Count | Should -BeGreaterThan 1 -Because 'non-vacuity: a single-element or empty parse would make the comparison meaningless'
-        $list160 | Should -Contain 'Microsoft_Teams_Rooms' -Because 'non-vacuity anchor: the parse must yield real partnumber patterns'
-        (($list025 | Sort-Object) -join '|') | Should -Be (($list160 | Sort-Object) -join '|')
+        # The gate itself, as a code line (comment lines stripped so prose cannot satisfy it).
+        $code025 = (Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\025-NonHumanPremium.ps1" |
+            Where-Object { -not $_.TrimStart().StartsWith('#') }) -join "`n"
+        $code025.Length | Should -BeGreaterThan 1500 -Because 'non-vacuity: the comment strip must not have eaten the file'
+        $code025 | Should -Match ([regex]::Escape('if (-not $ctx.IsSharedMailbox) { return $null }'))
+        # No room-pattern list and no room-conditioned logic may return to 025's code.
+        $code025 | Should -Not -Match '\$roomSkuPatterns'
+        $code025 | Should -Not -Match 'IsRoomOrEquipment'
+        # The receiver's entry gate is unchanged -- the two predicates partition.
+        $src160 | Should -Match ([regex]::Escape('if (-not $ctx.IsRoomOrEquipment) { return $null }'))
     }
 }
 
@@ -43897,13 +43991,16 @@ Describe 'Wave 4 / BF-096 -- 025 downgrades a RETAINED shared mailbox to the pla
     }
 
     It 'The retain sentence appears ONLY beside a retain card' {
-        # A room holding the same suite has no 020 card at all, so the disclosure must be absent
-        # -- otherwise the sentence would assert a separate assessment that does not exist.
+        # Lane D REBASELINE (spec-lane-D-rooms): the no-020-card population used to be
+        # exemplified by a room; 025 is shared-mailbox-only now, so the fixture is a
+        # shared mailbox evaluated WITHOUT 020 in the chain -- same absent-prior shape,
+        # and the disclosure must still be absent (it would assert a separate assessment
+        # that does not exist).
         $ctx = New-BaseUserContext
-        $ctx.UPN = 'w4-room@contoso.com'
-        $ctx.IsRoomOrEquipment = $true
-        $ctx.MailboxType = 'RoomMailbox'
+        $ctx.UPN = 'w4-no020@contoso.com'
+        $ctx.IsSharedMailbox = $true
         $ctx.SkuList = @('SPE_E3')
+        $ctx.MailboxSizeMB = 60000
         $ctx.MonthlyCost = Get-SkuMonthlyPrice 'SPE_E3'
         $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
         $rec = @(Invoke-Scenarios -Scenarios @($script:w4s025) -Context $ctx -TenantContext $script:w4Tenant) | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
@@ -46289,9 +46386,11 @@ Describe 'BF-134 (consumers) -- 095 and 100 defer to a booked NON_HUMAN_PREMIUM 
             return $c
         }
 
-        # The same stack on a ROOM that is on litigation hold -- 025's only VISIBLE Savings=0
-        # arm (BF-014: a held room has no upstream SHARED_MAILBOX_HOLD card to defer to, so
-        # the card stays but claims nothing).
+        # The same stack on a ROOM that is on litigation hold. Lane D (spec-lane-D-rooms)
+        # REBASELINE: 025 is shared-mailbox-only now, so on a room it emits NOTHING AT ALL
+        # -- the consumer-side controls below prove an absent prior claims nothing (the
+        # room's own hold card lives in 160-RoomEquipment, Priority 160, which runs AFTER
+        # these consumers and so can never be their prior).
         function script:New-Bf134HeldRoomCtx {
             param([string]$AddonSku)
             $c = New-Bf134SharedCtx -AddonSku $AddonSku
@@ -46390,14 +46489,14 @@ Describe 'BF-134 (consumers) -- 095 and 100 defer to a booked NON_HUMAN_PREMIUM 
             @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }).Count | Should -Be 0 -Because '025 already priced this add-on inside its whole-account figure'
         }
 
-        It 'CONTROL: still fires when the only 025 card is its Savings=0 held-room arm, chained' {
+        It 'CONTROL: still fires on a held room, where 025 now emits nothing at all (Lane D rebaseline)' {
+            # Was: "still fires when the only 025 card is its Savings=0 held-room arm".
+            # Lane D removed that arm from 025 entirely; an ABSENT prior claims even less
+            # than a Savings=0 one, and the consumer must cope with both.
             $ctx = New-Bf134HeldRoomCtx -AddonSku 'Microsoft_Teams_Premium'
             $results = @(Invoke-Scenarios -Scenarios @($script:bf134s025, $script:bf134s095) -Context $ctx -TenantContext (New-TestTenantContext))
-            $premium = $results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' } | Select-Object -First 1
-            $premium | Should -Not -BeNullOrEmpty -Because '025 must genuinely reach its held-room card for this control to prove anything'
-            $premium.Savings | Should -Be 0
-            $premium.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'no card, no claim'
-            @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }).Count | Should -Be 1 -Because 'a hedge claims nothing, so the independent add-on reclaim stands'
+            @($results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }).Count | Should -Be 0 -Because 'Lane D: 025 no longer evaluates rooms'
+            @($results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }).Count | Should -Be 1 -Because 'an absent prior claims nothing, so the independent add-on reclaim stands'
         }
 
         It 'CONTROL: still fires when 025 reaches the stamp block but books nothing (unpriced Plan 2 target), chained' {
@@ -46455,14 +46554,14 @@ Describe 'BF-134 (consumers) -- 095 and 100 defer to a booked NON_HUMAN_PREMIUM 
             @($results | Where-Object { $_.Tag -eq 'COPILOT_PREREQUISITE' }).Count | Should -Be 0
         }
 
-        It 'CONTROL: still reclaims when the only 025 card is its Savings=0 held-room arm, chained' {
+        It 'CONTROL: still reclaims on a held room, where 025 now emits nothing at all (Lane D rebaseline)' {
+            # Twin of the 095 control above -- same Lane D rebaseline of the retired
+            # held-room Savings=0 arm.
             $ctx = New-Bf134HeldRoomCtx -AddonSku 'Microsoft_365_Copilot'
             $ctx.HasAnyActivity = $false
             $results = @(Invoke-Scenarios -Scenarios @($script:bf134s025, $script:bf134s100) -Context $ctx -TenantContext (New-TestTenantContext))
-            $premium = $results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' } | Select-Object -First 1
-            $premium | Should -Not -BeNullOrEmpty
-            $premium.Savings | Should -Be 0
-            @($results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' }).Count | Should -Be 1 -Because 'a hedge claims nothing, so the independent Copilot reclaim stands'
+            @($results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }).Count | Should -Be 0 -Because 'Lane D: 025 no longer evaluates rooms'
+            @($results | Where-Object { $_.Tag -eq 'COPILOT_RECLAIM' }).Count | Should -Be 1 -Because 'an absent prior claims nothing, so the independent Copilot reclaim stands'
         }
 
         It 'CONTROL: still reclaims when 025 reaches the stamp block but books nothing (unpriced Plan 2 target), chained' {
@@ -59459,8 +59558,14 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r.Count | Should -Be 1
             $r[0].Text | Should -Match 'Option 1: remove the license entirely'
             $r[0].Text | Should -Match 'CAUTION: this mailbox is on litigation hold'
-            # No Plan 2 held -> nothing was excluded, so no disclosure may render.
-            $r[0].Text | Should -Not -Match 'not counted as a removal candidate'
+            # Lane D fix round (HIGH-2) REBASELINE. The original comment read "No Plan 2 held
+            # -> nothing was excluded, so no disclosure may render" -- that premise was the
+            # bug: the E3 bundles Exchange Online Plan 2 as a SERVICE PLAN, so a Plan 2 IS
+            # held here, and the hold depends on it. It is now excluded and disclosed, and
+            # the card lands on the blocked arm rather than the hold gate. Savings was 0
+            # before and is 0 now; only the disclosure is new.
+            $r[0].Text | Should -Match 'The held Microsoft 365 E3 is not counted as a removal candidate here\.'
+            $r[0].Text | Should -Match 'The litigation hold on this mailbox requires a qualifying Exchange Online license, and nothing else on this account supplies one\.'
             $r[0].Savings | Should -Be 0
             # PR #222 F7: this branch books nothing, so it must never speak in the
             # booking voice.
@@ -60277,5 +60382,651 @@ Describe 'EX-03 -- 010 INACTIVE_HOLD qualifying-entitlement widening' {
         $prereqs[3] | Should -Match 'reassignment termination exception'
         # ASCII-only guard on the new element (the repo no-Unicode rule).
         @($prereqs[3].ToCharArray() | Where-Object { [int]$_ -gt 127 }).Count | Should -Be 0
+    }
+}
+# ---------------------------------------------------------------------------------------
+# Lane D (EX-11 / EX-12 / EX-13, BUGS/expert-answers-2026-08-29.md, spec-lane-D-rooms) --
+# rooms/equipment moved wholesale from 025-NonHumanPremium to 160-RoomEquipment, and 160's
+# fallback branch books the reclaim on a CLOSED-negative sign-in determination:
+#   - a room mailbox is a free cloud object up to 50 GB (Tier 0, no license), so with no
+#     device able to sign in (state 1) or provably never signed in (state 2a) the held
+#     non-room license(s) release their FULL cost -- EXO Plan 2 (025's old target) was the
+#     wrong product for a room;
+#   - a recorded sign-in keeps the question open: conditional money is never booked, and
+#     the card carries the EX-12 Learn-cited policy wording (enterprise per-user suites are
+#     not authorized on shared meeting devices) plus the EX-13 DIY-PC manual-verify note;
+#   - the hold/EXO gate moved from 025 (BF-014): a held room never books and keeps the
+#     SIG-10 CAUTION-qualified Option card; an EXO-unverified run demotes money-PRESERVING.
+# Every room test asserts BOTH sides (025 withdrew AND 160 received) -- the PR #152 no-gap
+# lesson: a hand-off predicate must never be wider than the receiver's accept predicate.
+# ---------------------------------------------------------------------------------------
+Describe 'Lane D (EX-11/EX-12/EX-13) -- room population transfer and determination-keyed money' {
+    BeforeAll {
+        $script:ld025 = $script:allScenarios | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+        $script:ld026 = $script:allScenarios | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }
+        $script:ld160 = $script:allScenarios | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+
+        # PR #215 fixture idiom (the four-state Context's trap note): New-BaseUserContext
+        # ships a RECENT sign-in, so every closed-negative fixture must blank BOTH channels
+        # and state its creation date; callers opt back in per state.
+        function script:New-LdRoomCtx {
+            param(
+                [string[]]$SkuList = @('SPE_E3'),
+                [switch]$Enabled,
+                [string]$LastSignIn = '',
+                [object]$SignInDays = '',
+                [string]$Created = '2023-06-15',
+                [string]$MailboxType = 'RoomMailbox',
+                $SizeMB = 5000
+            )
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'laneD-room@contoso.com'
+            $ctx.IsRoomOrEquipment = $true
+            $ctx.MailboxType = $MailboxType
+            $ctx.MailboxSizeMB = $SizeMB
+            $ctx.IsAccountEnabled = [bool]$Enabled
+            $ctx.SkuList = $SkuList
+            $ctx.LastSignIn = $LastSignIn
+            $ctx.DaysSinceSignIn = $SignInDays
+            $ctx.LastNonInteractiveSignIn = ''
+            $ctx.DaysSinceNonInteractive = ''
+            $ctx.AccountCreatedDate = $Created
+            return $ctx
+        }
+
+        $script:ldByod = " A room can also host meetings license-free in bring-your-own-device form -- attendees join from their own laptops with the room's screen and camera as passive peripherals."
+        $script:ldOptions = " Option 1: remove the license entirely if this is a booking-only resource with no device. Option 2: replace it with Teams Rooms Basic/Pro if a Teams Rooms device is in use."
+
+        function script:Invoke-LdBothSides {
+            param([UserContext]$Ctx, [hashtable]$Tenant = $null, [object[]]$Extra = @())
+            if ($null -eq $Tenant) { $Tenant = New-TestTenantContext }
+            $chain = @($script:ld025) + @($Extra) + @($script:ld160)
+            return @(Invoke-Scenarios -Scenarios $chain -Context $Ctx -TenantContext $Tenant)
+        }
+
+        # EX-11 follow-up: the two E5-swap scenarios whose ONLY room guard was 025's
+        # NON_HUMAN_PREMIUM tag. They run AFTER 160 in production (180/250 vs 160), so their
+        # chain is built explicitly below -- Invoke-LdBothSides puts $Extra BEFORE 160.
+        $script:ld180 = $script:allScenarios | Where-Object { $_.Tag -eq 'E5_VOICE' }
+        $script:ld250 = $script:allScenarios | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }
+
+        # Authoritative, confirmed-ZERO PSTN: the shape that makes 180/250 book real money
+        # rather than their Savings=0 proxy card (PR #186). Without this the double-claim is
+        # invisible -- the first run of this reproduction booked 0 on both and looked clean.
+        function script:New-LdPstnTenant {
+            param([string]$Upn = 'laneD-room@contoso.com')
+            $t = New-TestTenantContext
+            $t.AvailableData = [string[]](@($t.AvailableData) + 'PstnData')
+            $t.PstnCallProfile = @{ $Upn = @{ Domestic = 0; International = 0; Unknown = 0; Conference = 0; Total = 0 } }
+            $t.PstnDataComplete = $true
+            $t.PstnWindowDays = 90
+            return $t
+        }
+    }
+
+    It 'EX-11 follow-up: a room''s E5 is claimed ONCE -- 160 books it and the two E5-swap scenarios stand down' {
+        # REGRESSION, reproduced against the real chain before the fix (CodeRabbit on #228):
+        # withdrawing 025 from rooms removed the only room guard 180 and 250 had, because
+        # both defer on the NON_HUMAN_PREMIUM tag that 025 no longer emits for this
+        # population. Measured then: 160 booked EUR 732.48 to remove the licence AND 180
+        # booked EUR 77.28 to swap it for the no-PSTN twin -- EUR 809.76 summed on an account
+        # costing EUR 732.48/yr, two mutually exclusive targets for one seat.
+        $ctx = New-LdRoomCtx -SkuList @('SPE_E5') -Enabled
+        # New-BaseUserContext ships a flat default cost unrelated to SkuList; the cap
+        # assertion below compares against the account's OWN cost, so it must be derived.
+        $ctx.MonthlyCost = Get-SkuMonthlyPrice 'SPE_E5'
+        $ctx.AnnualCost  = [math]::Round($ctx.MonthlyCost * 12, 2)
+        $t   = New-LdPstnTenant
+        $res = @(Invoke-Scenarios -Scenarios @($script:ld025, $script:ld160, $script:ld180, $script:ld250) -Context $ctx -TenantContext $t)
+
+        $room = @($res | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })
+        $room.Count | Should -Be 1 -Because 'non-vacuity: 160 must genuinely fire and book on this fixture'
+        $room[0].Savings | Should -BeGreaterThan 0
+        ([string[]]$room[0].Metadata.FlaggedSkus) | Should -Contain 'SPE_E5' -Because 'the SKU-precise guards key on this stamp'
+
+        @($res | Where-Object { $_.Tag -eq 'E5_VOICE' -and $_.Savings -gt 0 }).Count | Should -Be 0
+        @($res | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' -and $_.Savings -gt 0 }).Count | Should -Be 0
+
+        $booked = [decimal]0
+        foreach ($r in $res) { if ($r.Tier -le 2) { $booked += $r.Savings } }
+        $booked | Should -BeLessOrEqual $ctx.AnnualCost -Because 'summed Tier<=2 savings may never exceed the account they come from'
+    }
+
+    It 'EX-11 follow-up CONTROL: the guards are SAVINGS-AWARE -- a held room books nothing, so the E5 swap stays live' {
+        # Without this control the test above would pass against a blanket room exclusion in
+        # 180/250, which would silently delete a real finding on every blocked room. A held
+        # room keeps its licence (160 books 0), so the swap is still a genuine alternative.
+        $ctx = New-LdRoomCtx -SkuList @('SPE_E5') -Enabled
+        $ctx.IsLitigationHold = $true
+        $t   = New-LdPstnTenant
+        $res = @(Invoke-Scenarios -Scenarios @($script:ld025, $script:ld160, $script:ld180, $script:ld250) -Context $ctx -TenantContext $t)
+
+        $room = @($res | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })
+        $room.Count | Should -Be 1
+        $room[0].Savings | Should -Be 0 -Because 'a held room retains the licence'
+        @($res | Where-Object { $_.Tag -eq 'E5_VOICE' -and $_.Savings -gt 0 }).Count | Should -Be 1 -Because 'a zero-booking room card must not suppress the still-valid swap'
+        # 250 is deliberately NOT asserted here: with 180 in the chain it stands down on
+        # 250:255, which defers SKU-precisely to the E5_VOICE claim above -- correct, and
+        # nothing to do with rooms. Asserting a positive here would fail. Its own guard gets
+        # the dedicated control below (CodeRabbit on #228 asked for this assertion; the shape
+        # it proposed cannot hold, so the control moved to a chain that reaches 250).
+        @($res | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' }).Count | Should -Be 0 -Because '250 defers to the E5_VOICE claim on the same SKU, not to a room rule'
+    }
+
+    It 'EX-11 follow-up CONTROL: 250''s OWN room guard is savings-aware -- reached with 180 out of the chain' {
+        # The control above cannot exercise 250: 180 claims the same E5 first and 250 stands
+        # down on 250:255. Dropping 180 from the chain is what reaches 250's own guard, and a
+        # held room (160 books 0, licence retained) must still get its Audio Conferencing
+        # finding. A blanket room defer in 250 fails this; the savings-aware one passes.
+        $ctx = New-LdRoomCtx -SkuList @('SPE_E5') -Enabled
+        $ctx.IsLitigationHold = $true
+        $t   = New-LdPstnTenant
+        $res = @(Invoke-Scenarios -Scenarios @($script:ld025, $script:ld160, $script:ld250) -Context $ctx -TenantContext $t)
+
+        $room = @($res | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })
+        $room.Count | Should -Be 1
+        $room[0].Savings | Should -Be 0 -Because 'non-vacuity: 160 must fire and book nothing, which is the state under test'
+        @($res | Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' -and $_.Savings -gt 0 }).Count | Should -Be 1 -Because 'a zero-booking room card must not suppress the still-valid Audio Conferencing swap'
+    }
+
+    It 'Test 1: sign-in-blocked room + E3 books 12x the suite price at High, stamps the suite, keeps Options and gains the BYOD sentence' {
+        $results = Invoke-LdBothSides -Ctx (New-LdRoomCtx)   # disabled by default = state 1
+        @($results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }) | Should -BeNullOrEmpty -Because '025 withdrew from rooms'
+        $rec = $results | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+        $rec | Should -Not -BeNullOrEmpty -Because 'no-gap proof: the seat must land in 160'
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'SPE_E3') * 12, 2))
+        $rec.Confidence | Should -Be 'High'
+        $rec.Tier | Should -Be 2
+        ([string[]]$rec.Metadata['FlaggedSkus']) | Should -Be @('SPE_E3')
+        $rec.Text | Should -Match 'Option 1: remove the license entirely'
+        $rec.Text | Should -Match 'Option 2: replace it with Teams Rooms Basic/Pro'
+        $rec.Text | Should -Match ([regex]::Escape($script:ldByod.Trim()))
+        $rec.Text | Should -Match 'Sign-in is blocked on this account'
+        # Money-sentence-LAST, and pattern 6 must chip it into the euro badge.
+        $rec.Text.TrimEnd() | Should -Match 'Potential annual savings: .+$'
+        (& $script:atxAmount $rec.Text).Chip | Should -Not -BeNullOrEmpty -Because 'the trailing money sentence must reach the euro badge'
+    }
+
+    It 'Test 2: confirmed-never (full-lifetime records, post-May-2020) books the same figure' {
+        $results = Invoke-LdBothSides -Ctx (New-LdRoomCtx -Enabled -Created '2023-06-15')   # state 2a
+        @($results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }) | Should -BeNullOrEmpty
+        $rec = $results | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'cover its entire lifetime'
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'SPE_E3') * 12, 2))
+        $rec.Confidence | Should -Be 'High'
+        ([string[]]$rec.Metadata['FlaggedSkus']) | Should -Be @('SPE_E3')
+    }
+
+    It 'Test 3: ambiguous (pre-2020 creation) stays Savings 0 / Review -- the pre-Lane-D card byte-preserved plus ONLY the BYOD sentence' {
+        $results = Invoke-LdBothSides -Ctx (New-LdRoomCtx -Enabled -Created '2018-11-02')   # state 2b
+        @($results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }) | Should -BeNullOrEmpty
+        $rec = $results | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'never stamp on a Savings=0 arm'
+        # BYTE-PRESERVE pin: the exact pre-Lane-D string with the BYOD sentence inserted
+        # between the determination and the Options -- nothing else changed.
+        $ldExpected2b = "RoomMailbox -- resource account holds $(Resolve-SkuFriendlyName 'SPE_E3'). Booking-only resource mailboxes require no license at all. No interactive or non-interactive sign-in is recorded for this account, which is consistent with a booking-only resource. Entra has only recorded interactive sign-ins since April 2020 and non-interactive sign-ins since May 2020, so an earlier device sign-in would not appear here. Review whether a Teams Rooms device uses this account before changing its licensing.$($script:ldByod)$($script:ldOptions)"
+        $rec.Text | Should -Be $ldExpected2b
+    }
+
+    It 'Test 4: sign-in PRESENT stays Savings 0 / Review with the EX-12 citation and the DIY-PC manual-verify note, and stamps nothing' {
+        $results = Invoke-LdBothSides -Ctx (New-LdRoomCtx -Enabled -LastSignIn '2026-08-20' -SignInDays 8)   # state 3
+        @($results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }) | Should -BeNullOrEmpty -Because 'the no-gap proof must hold on the ENABLED shapes too (the M4 mutant re-enters here)'
+        $rec = $results | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0 -Because 'conditional money is never booked: Rooms Basic is free only under the 25-cap and on certified hardware, tenant state this card cannot see'
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        $rec.Text | Should -Match 'A sign-in is on record for this account'
+        # EX-12, Learn-cited (rooms-licensing): the policy statement plus the F11 ladder --
+        # certified-hardware qualifier carried ONCE, on the ladder sentence.
+        $rec.Text | Should -Match ([regex]::Escape("Microsoft's Teams Rooms licensing terms state that enterprise per-user Microsoft 365 suite licenses are not authorized for use on shared meeting devices."))
+        # Lane D fix round (MEDIUM-2) REBASELINE: in state 3 the determination above already
+        # named a Teams Rooms Basic license ON CERTIFIED HARDWARE with the cap, so the ladder
+        # sentence drops the repeat. The full form is still what the MIXED branch renders,
+        # which never carries the determination -- pinned separately below.
+        $rec.Text | Should -Match ([regex]::Escape('The compliant ladder is Teams Rooms Basic or Teams Rooms Pro.'))
+        $rec.Text | Should -Not -Match ([regex]::Escape('The compliant ladder is Teams Rooms Basic on certified hardware'))
+        # EX-13 (F11): the DIY-PC note, after the EX-12 sentences.
+        $rec.Text | Should -Match ([regex]::Escape('If the sign-in comes from a standard PC running the desktop Teams client as a room console, that setup also requires a Teams Rooms Pro license -- or convert the room to bring-your-own-device by removing the stationary PC.'))
+        $rec.Text | Should -Not -Match 'Potential annual savings:'
+    }
+
+    It 'Test 4b: EX-12 renders only when a per-user SUITE is among the non-room SKUs (a suite-less card must not cite the suites prohibition)' {
+        $results = Invoke-LdBothSides -Ctx (New-LdRoomCtx -SkuList @('EXCHANGEENTERPRISE') -Enabled -LastSignIn '2026-08-20' -SignInDays 8)
+        $rec = $results | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Not -Match 'not authorized for use on shared meeting devices' -Because 'naming the suites-prohibition on a card that names no suite would be a non-sequitur'
+        $rec.Text | Should -Match 'that setup also requires a Teams Rooms Pro license' -Because 'the DIY-PC note is about the device, not the SKU, and stays'
+    }
+
+    It 'Test 5: a held room stays VISIBLE at Savings 0 / Review with the hold sentence and the SIG-10 CAUTION -- never a silent null, never booked' {
+        $ctx = New-LdRoomCtx
+        $ctx.IsLitigationHold = $true
+        $results = Invoke-LdBothSides -Ctx $ctx
+        @($results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }) | Should -BeNullOrEmpty
+        $rec = $results | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+        $rec | Should -Not -BeNullOrEmpty -Because 'the BF-014 obligation moved here: blocked cases stay visible'
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'A license removal is not being recommended while the hold is active -- confirm the hold still applies before considering any change\.'
+        $rec.Text | Should -Match 'CAUTION: this mailbox is on litigation hold'
+        $rec.Text | Should -Not -Match 'Potential annual savings:'
+        $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+    }
+
+    It 'Test 5b: the blocked arm never offers unconditional removal, and the constraint precedes the options (kimi-k3 review)' {
+        # The arm exists BECAUSE the licence cannot be removed -- something on the account
+        # needs its Exchange entitlement and nothing else supplies it. It used to reuse the
+        # fallback branch's options string, whose "Option 1: remove the license entirely"
+        # renders as its own bullet (both dashboards split one bullet per sentence) directly
+        # above the note saying the licence must stay. Restoring that string, or moving the
+        # options back ahead of the advice, fails this test.
+        $ctx = New-LdRoomCtx
+        $ctx.MailboxSizeMB = 60000          # oversize: the SIZE cause, which carries no CAUTION
+        $results = Invoke-LdBothSides -Ctx $ctx
+        $rec = $results | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0 -Because 'non-vacuity: this must be the BLOCKED arm, not a booking one'
+        $rec.Text | Should -Match 'A license removal is not being recommended while that entitlement is still required\.'
+        $rec.Text | Should -Not -Match 'CAUTION' -Because 'non-vacuity for the split: the SIZE cause has no CAUTION, which is why its options must self-qualify'
+        $rec.Text | Should -Not -Match 'Option 1: remove the license entirely' -Because 'the arm exists because removal is blocked'
+        $rec.Text | Should -Match 'Option 1: once that entitlement is no longer required, consider removing the license'
+        # ORDER: the constraint must reach the reader before the choices.
+        $advIdx = $rec.Text.IndexOf('A license removal is not being recommended')
+        $optIdx = $rec.Text.IndexOf('Option 1:')
+        $advIdx | Should -BeGreaterThan -1
+        $optIdx | Should -BeGreaterThan $advIdx -Because 'a removal option must never precede the statement that removal is blocked'
+
+        # CONTROL -- the SIG-10 owner ruling is UNTOUCHED on the hold path: a held room keeps
+        # the verbatim conditional Options, because the CAUTION it also carries is what
+        # qualifies them ("qualified, not absent"). If a future edit collapses the two causes
+        # onto one string, one of these two assertions dies whichever way it collapses.
+        $held = New-LdRoomCtx
+        $held.IsLitigationHold = $true
+        $heldRec = Invoke-LdBothSides -Ctx $held | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+        $heldRec.Text | Should -Match 'Option 1: remove the license entirely' -Because 'SIG-10 (master e21940e) settled the held-room wording'
+        $heldRec.Text | Should -Match 'CAUTION: this mailbox is on litigation hold' -Because 'that CAUTION is the qualifier the ruling rests on'
+    }
+
+    It 'Test 6: EXO-unverified books the money and demotes to Review with the 025:213 hold hedge (money-PRESERVING, the BF-014 contract)' {
+        $t = New-TestTenantContext
+        $t.ExoConnected = $false
+        $ctx = New-LdRoomCtx
+        $ctx.MailboxLocation = 'Cloud'
+        $results = Invoke-LdBothSides -Ctx $ctx -Tenant $t
+        $rec = $results | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'SPE_E3') * 12, 2)) -Because 'the demotion preserves the money'
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match ([regex]::Escape('Litigation hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold applies before downgrading.'))
+        ([string[]]$rec.Metadata['FlaggedSkus']) | Should -Be @('SPE_E3') -Because 'a money-preserving demotion is still a claim (025 BF-134 precedent)'
+    }
+
+    It 'Test 7: a Copilot seat claimed by a prior 026 leaves the sum -- the claim exclusions are inherited untouched' {
+        $ctx = New-LdRoomCtx -SkuList @('SPE_E3', 'Microsoft_365_Copilot')
+        $results = Invoke-LdBothSides -Ctx $ctx -Extra @($script:ld026)
+        $addon = $results | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }
+        $addon | Should -Not -BeNullOrEmpty -Because 'non-vacuity: 026 must genuinely claim the Copilot for the exclusion to be exercised'
+        $addon.Metadata.FlaggedSkus | Should -Contain 'Microsoft_365_Copilot'
+        $rec = $results | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'SPE_E3') * 12, 2)) -Because 'the claimed add-on''s euros must not be re-booked'
+        ([string[]]$rec.Metadata['FlaggedSkus']) | Should -Not -Contain 'Microsoft_365_Copilot'
+        $rec.Text | Should -Not -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_365_Copilot')))
+    }
+
+    It 'Test 8: on a room over 50 GB the size-justified Plan 2 never enters the reclaim sum -- the E3 does' {
+        $ctx = New-LdRoomCtx -SkuList @('EXCHANGEENTERPRISE', 'SPE_E3') -SizeMB 60000
+        $results = Invoke-LdBothSides -Ctx $ctx
+        $rec = $results | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'SPE_E3') * 12, 2))
+        ([string[]]$rec.Metadata['FlaggedSkus']) | Should -Be @('SPE_E3')
+        $rec.Text | Should -Not -Match ([regex]::Escape((Resolve-SkuFriendlyName 'EXCHANGEENTERPRISE')))
+    }
+
+    It 'Test 9: a shared mailbox with a premium suite still takes 025''s EXO Plan 2 card exactly as before (the drift-harness anchor)' {
+        $ctx = New-BaseUserContext
+        $ctx.UPN = 'laneD-shared@contoso.com'
+        $ctx.IsSharedMailbox = $true
+        $ctx.SkuList = @('SPE_E3')
+        $ctx.MonthlyCost = Get-SkuMonthlyPrice 'SPE_E3'
+        $ctx.AnnualCost = [math]::Round($ctx.MonthlyCost * 12, 2)
+        $results = @(Invoke-Scenarios -Scenarios @($script:ld025, $script:ld160) -Context $ctx -TenantContext (New-TestTenantContext))
+        $rec = $results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE')) * 12, 2))
+        $rec.Confidence | Should -Be 'High'
+        $rec.Tier | Should -Be 2
+        $rec.Text | Should -Match 'consider switching to Exchange Online Plan 2'
+        ([string[]]$rec.Metadata['FlaggedSkus']) | Should -Be @('SPE_E3')
+        @($results | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }) | Should -BeNullOrEmpty -Because 'the partition cuts both ways: 160 never evaluates a shared mailbox'
+    }
+
+    It 'Test 10: an equipment mailbox follows the room path (IsRoomOrEquipment covers both -- control)' {
+        $results = Invoke-LdBothSides -Ctx (New-LdRoomCtx -MailboxType 'EquipmentMailbox')
+        @($results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }) | Should -BeNullOrEmpty
+        $rec = $results | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'SPE_E3') * 12, 2))
+        $rec.Text | Should -Match '^EquipmentMailbox -- resource account holds'
+    }
+
+    It 'Sentence hygiene: every Lane-D arm fits the body budget and nothing glues (the PR #107 splitter class)' {
+        $ldHold = New-LdRoomCtx
+        $ldHold.IsLitigationHold = $true
+        $ldHygieneRecs = @(
+            (Invoke-LdBothSides -Ctx (New-LdRoomCtx)),
+            (Invoke-LdBothSides -Ctx (New-LdRoomCtx -Enabled -LastSignIn '2026-08-20' -SignInDays 8)),
+            (Invoke-LdBothSides -Ctx (New-LdRoomCtx -Enabled -Created '2018-11-02')),
+            (Invoke-LdBothSides -Ctx $ldHold)
+        ) | ForEach-Object { $_ } | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+        @($ldHygieneRecs).Count | Should -Be 4 -Because 'non-vacuity: all four arms must have produced a card'
+        foreach ($r in $ldHygieneRecs) {
+            foreach ($s in (& $script:atxSentences $r.Text)) {
+                if ($s -match $script:atxCalloutLead) { continue }
+                (& $script:atxWordCount $s) | Should -BeLessOrEqual 40 -Because "Lane-D sentence '$s' must fit the body budget"
+            }
+            $r.Text | Should -Not -CMatch '[.!?]\s+[a-z]'
+        }
+    }
+}
+
+Describe 'Lane D fix round -- 160 entitlement-aware reclaim, single-claimant and citation scope' {
+    # spec-lane-D-fixes.md. Three HIGH money findings and two MEDIUM wording findings, each
+    # reproduced against the real Evaluate chain before this Describe was written:
+    #   HIGH-1  095/175 claim a SKU, 160 books it again (the claim moved from Priority 25 to
+    #           Priority 160 when 025 withdrew from rooms).
+    #   HIGH-2  the reclaim excluded only a STANDALONE Exchange Plan 2, so a suite bundling
+    #           Plan 2 as a service plan was booked in full against hold / archive / size.
+    #   HIGH-3  the hold gate lived inside the fallback branch, so a co-held room-permitted
+    #           SKU routed the same held room to the mixed branch, which booked.
+    #   MEDIUM-1 an Enterprise-scoped Learn quote rendered on Business SKUs.
+    #   MEDIUM-2 the leading Rooms Basic mention promised Basic unqualified.
+    BeforeAll {
+        $script:ldf160 = $script:allScenarios | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+        $script:ldf095 = $script:allScenarios | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }
+        $script:ldf175 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_REVIEW' }
+        # 026 is the scenario that actually protects a room's Power BI SKUs (Priority 26),
+        # which the PBI_OVERLAP test below pins in production order.
+        $script:ldf026 = $script:allScenarios | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }
+
+        # PR #215 fixture idiom: New-BaseUserContext ships a RECENT sign-in, so a
+        # closed-negative fixture must blank BOTH channels and state its creation date.
+        # MailboxSizeMB is stated EXPLICITLY on every fixture -- leaving it $null is the
+        # unmeasured state this Describe treats as a blocker, so silence would be a claim.
+        function script:New-LdfRoomCtx {
+            param(
+                [string[]]$SkuList = @('SPE_E3'),
+                [switch]$Enabled,
+                [string]$LastSignIn = '',
+                [object]$SignInDays = '',
+                [string]$MailboxType = 'RoomMailbox',
+                $SizeMB = 5000,
+                [switch]$Hold,
+                [switch]$AutoArchive
+            )
+            $ctx = New-BaseUserContext
+            $ctx.UPN = 'laneDfix-room@contoso.com'
+            $ctx.IsRoomOrEquipment = $true
+            $ctx.MailboxType = $MailboxType
+            $ctx.MailboxSizeMB = $SizeMB
+            $ctx.IsAccountEnabled = [bool]$Enabled
+            $ctx.SkuList = $SkuList
+            $ctx.LastSignIn = $LastSignIn
+            $ctx.DaysSinceSignIn = $SignInDays
+            $ctx.LastNonInteractiveSignIn = ''
+            $ctx.DaysSinceNonInteractive = ''
+            $ctx.AccountCreatedDate = '2023-06-15'
+            $ctx.IsLitigationHold = [bool]$Hold
+            $ctx.AutoExpandingArchive = [bool]$AutoArchive
+            $ctx.MailboxLocation = 'Cloud'
+            [decimal]$m = 0; foreach ($s in $SkuList) { $m += Get-SkuMonthlyPrice $s }
+            $ctx.MonthlyCost = $m; $ctx.AnnualCost = [math]::Round($m * 12, 2)
+            return $ctx
+        }
+        function script:Get-LdfRec {
+            param([UserContext]$Ctx, [object[]]$Chain)
+            if (-not $Chain) { $Chain = @($script:ldf160) }
+            return @(Invoke-Scenarios -Scenarios $Chain -Context $Ctx -TenantContext (New-TestTenantContext))
+        }
+    }
+
+    # ---- HIGH-1 -- the single-claimant partition with 095 and 175 ---------------
+    It 'HIGH-1 shape E: 095 claims the add-on and 160 no longer re-books it (the euros appear ONCE, uncapped)' {
+        # Reproduced before the fix: 095 booked 104.40 and 160 booked the SAME 104.40 on a
+        # 187.20 account -- 208.80 summed, capped to 187.20, i.e. +82.80 over the true
+        # reclaim and OUTSIDE the cap's protection.
+        $ctx = New-LdfRoomCtx -SkuList @('EXCHANGEENTERPRISE', 'Microsoft_Teams_Premium') -SizeMB 60000
+        $res = Get-LdfRec -Ctx $ctx -Chain @($script:ldf095, $script:ldf160)
+        $addon = @($res | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' })
+        $addon.Count | Should -Be 1 -Because 'non-vacuity: 095 must genuinely claim the add-on'
+        ([string[]]$addon[0].Metadata.FlaggedSkus) | Should -Contain 'Microsoft_Teams_Premium'
+        $tp = [math]::Round((Get-SkuMonthlyPrice 'Microsoft_Teams_Premium') * 12, 2)
+        $addon[0].Savings | Should -Be $tp
+        $total = [decimal]0; foreach ($r in $res) { $total += $r.Savings }
+        $total | Should -Be $tp -Because 'the add-on is the only reclaimable SKU: the oversize Plan 2 is size-justified'
+        $total | Should -Not -Be ([math]::Round($tp * 2, 2)) -Because 'the pre-fix chain booked it twice'
+    }
+
+    It 'HIGH-1 shape A: with a suite alongside, 160 books the suite ONLY and the row reconciles to AnnualCost exactly' {
+        $ctx = New-LdfRoomCtx -SkuList @('SPE_E3', 'Microsoft_Teams_Premium')
+        $res = Get-LdfRec -Ctx $ctx -Chain @($script:ldf095, $script:ldf160)
+        $rec = @($res | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'SPE_E3') * 12, 2))
+        ([string[]]$rec.Metadata.FlaggedSkus) | Should -Be @('SPE_E3')
+        ([string[]]$rec.Metadata.FlaggedSkus) | Should -Not -Contain 'Microsoft_Teams_Premium'
+        $rec.Text | Should -Not -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_Teams_Premium')))
+        $total = [decimal]0; foreach ($r in $res) { $total += $r.Savings }
+        $total | Should -Be $ctx.AnnualCost -Because 'both cards together may claim the stack exactly once'
+    }
+
+    It 'HIGH-1: 175 runs AFTER 160, so the room''s Power BI claim must come from 026 -- not a PBI_OVERLAP term' {
+        # This replaces a test that chained @($ldf175, $ldf160) and so proved the exclusion
+        # only in an order production never produces (deepseek cross-vendor review). The
+        # engine sorts ascending (ScenarioEngine.psm1:110), so at 160's turn 175 has not run
+        # and a PBI_OVERLAP term in $roomClaimTags could never match. What DOES protect the
+        # room population is 026-NonHumanAddon at Priority 26, and that is what is pinned
+        # here -- in production order, with the price arithmetic as the non-vacuity control.
+        $script:ldf160.Priority | Should -BeLessThan $script:ldf175.Priority -Because 'the whole finding rests on this ordering'
+
+        $ctx  = New-LdfRoomCtx -SkuList @('PBI_PREMIUM_PER_USER', 'POWER_BI_PRO')
+        $res  = Get-LdfRec -Ctx $ctx -Chain @($script:ldf026, $script:ldf160, $script:ldf175)
+        $addon = @($res | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' })
+        $addon.Count | Should -BeGreaterThan 0 -Because 'non-vacuity: 026 must genuinely fire on a room'
+        ([string[]]$addon[0].Metadata.FlaggedSkus) | Should -Contain 'POWER_BI_PRO'
+
+        # ASSERTED, not guarded (CodeRabbit on #228). The original `if ($rec.Count -gt 0)`
+        # wrapper hid the actual outcome, and the outcome is stronger than the exclusion it
+        # was written to check: 026 claims BOTH Power BI SKUs, so $userNonRoomSkus empties
+        # completely, no SKU is retained for size or hold, and 160 falls through to its
+        # `return $null` at the end of the chain. 160 does not merely omit POWER_BI_PRO from
+        # its claim -- it has nothing left to say about this room at all.
+        # Measured, not assumed: a first attempt at this pin asserted Count -eq 1 (the shape
+        # the guard had implied) and failed against the real chain.
+        $rec.Count | Should -Be 0 -Because '026 claimed every non-room SKU, so 160 has no unclaimed cost left to book'
+        @($res | Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus') -and ([string[]]$_.Metadata.FlaggedSkus) -contains 'POWER_BI_PRO' }).Count |
+            Should -Be 1 -Because 'exactly ONE card may claim that SKU, and it must be 026'
+        @($res | Where-Object { $_.Tag -eq 'PBI_OVERLAP' }).Count | Should -Be 0 -Because '175:34 defers to the same 026 stamp'
+
+        # Control: unchained, 160 books BOTH Power BI SKUs -- so the exclusion above is
+        # moving real money rather than matching an empty set.
+        $solo = @(Get-LdfRec -Ctx (New-LdfRoomCtx -SkuList @('PBI_PREMIUM_PER_USER', 'POWER_BI_PRO')) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        $solo.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'PBI_PREMIUM_PER_USER') + (Get-SkuMonthlyPrice 'POWER_BI_PRO')) * 12, 2))
+    }
+
+    It 'HIGH-1: the deliberately ABSENT tags never stamp, so admitting them would be an unfalsifiable guard' {
+        # 220 and 240 contain no Metadata assignment at all; 175's PBI_REVIEW stamp sits on a
+        # Savings=0 arm, and Test-SkuClaimedByPrior is not savings-aware, so it would let a
+        # moneyless claim delete this scenario's real finding.
+        foreach ($f in @('220-VisioSeeded.ps1', '240-PowerBIProWaste.ps1')) {
+            $s = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\$f" -Raw
+            $s.Length | Should -BeGreaterThan 1000 -Because "non-vacuity: $f must actually have been read"
+            $code = (Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\$f" | Where-Object { -not $_.TrimStart().StartsWith('#') }) -join "`n"
+            # ANY .Metadata access, not just `$rec.Metadata` (CodeRabbit on #228): keying the
+            # guard to one variable name let a scenario rename its rec -- `$r.Metadata[...]`
+            # -- and start stamping while this test stayed green, which is exactly the
+            # mutation this pin exists to catch.
+            $code | Should -Not -Match '\.Metadata' -Because "$f must stamp nothing, under any variable name"
+        }
+        $tags160 = (Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\160-RoomEquipment.ps1" |
+            Where-Object { $_ -match '\$roomClaimTags\s*=' }) -join ''
+        $tags160 | Should -Match 'INACTIVE_ADDON'
+        # PBI_OVERLAP belongs on the ABSENT side: 160 runs BEFORE its only emitter (175), so
+        # the term could never match. See the block note at the $roomClaimTags declaration.
+        $tags160 | Should -Not -Match 'PBI_OVERLAP'
+        $tags160 | Should -Not -Match 'VISIO_SEEDED'
+        $tags160 | Should -Not -Match 'PBI_PRO_WASTE'
+        $tags160 | Should -Not -Match "'PBI_REVIEW'"
+    }
+
+    # ---- HIGH-2 -- entitlement, not partnumber ---------------------------------
+    It 'HIGH-2 shape H: an oversize room whose only Exchange source is a suite books ZERO and stays VISIBLE' {
+        $rec = @(Get-LdfRec -Ctx (New-LdfRoomCtx -SizeMB 60000) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        $rec | Should -Not -BeNullOrEmpty -Because 'blocked shapes stay visible; emptying the sum must never delete the finding'
+        $rec.Savings | Should -Be 0 -Because 'removing the E3 would take the Plan 2 the 60 GB mailbox needs'
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Tier | Should -Be 2
+        $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'never stamp on a Savings=0 arm'
+        $rec.Text | Should -Match ([regex]::Escape("The held $(Resolve-SkuFriendlyName 'SPE_E3') is not counted as a removal candidate here."))
+        $rec.Text | Should -Match 'This mailbox is past the 50 GB a resource mailbox carries unlicensed, and nothing else on this account supplies Exchange Online Plan 2\.'
+        $rec.Text | Should -Not -Match 'Potential annual savings:'
+    }
+
+    It 'HIGH-2 shape R2b: an UNMEASURED mailbox size blocks the same way and says so' {
+        $rec = @(Get-LdfRec -Ctx (New-LdfRoomCtx -SizeMB $null) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0 -Because 'this file treats unknown size as over-limit; that conservatism must survive the entitlement arriving inside a suite'
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match "This mailbox's size was not measured on this run, so Exchange Online Plan 2 may still be required and nothing else on this account supplies it\."
+    }
+
+    It 'HIGH-2 shape R3: an auto-expanding archive no longer books removal of the license its own NOTE says supplies it' {
+        $rec = @(Get-LdfRec -Ctx (New-LdfRoomCtx -AutoArchive) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Text | Should -Match 'The auto-expanding archive on this mailbox requires a qualifying Exchange Online license, and nothing else on this account supplies one\.'
+        # The self-contradiction the review named: the NOTE asks the reader to keep the
+        # entitling license while the figure booked its removal.
+        $rec.Text | Should -Match 'NOTE: an auto-expanding archive is active on this mailbox'
+        $rec.Text | Should -Not -Match 'Potential annual savings:'
+    }
+
+    It 'HIGH-2: the MIXED branch shares the predicate -- a room-permitted SKU that supplies nothing does not rescue the booking' {
+        # MEETING_ROOM's suiteIncludes carries EXCHANGESTANDARD (Plan 1) only, so it is a
+        # Teams Rooms SKU that routes to the mixed branch WITHOUT supplying Plan 2.
+        $rec = @(Get-LdfRec -Ctx (New-LdfRoomCtx -SkuList @('MEETING_ROOM', 'SPE_E3') -Hold) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be 0
+        $rec.Text | Should -Match 'The litigation hold on this mailbox requires a qualifying Exchange Online license'
+    }
+
+    It 'HIGH-2 SURVIVOR CONTROL: Teams Rooms Pro supplies Plan 2, so a held room still books its suite' {
+        # This is the distinction the entitlement read buys, and the reason the fix is a
+        # survivor question rather than a flat branch gate. Owner ruling 2 (mixed-branch
+        # Review + CAUTION booking) is deliberately untouched.
+        (@($script:minimalSkuData.SuiteIncludes['Microsoft_Teams_Rooms_Pro']) -contains 'EXCHANGEENTERPRISE') |
+            Should -BeTrue -Because 'non-vacuity: the control rests on the catalogue fact'
+        $rec = @(Get-LdfRec -Ctx (New-LdfRoomCtx -SkuList @('Microsoft_Teams_Rooms_Pro', 'SPE_E3') -Hold) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'SPE_E3') * 12, 2))
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Not -Match 'not counted as a removal candidate here'
+    }
+
+    It 'HIGH-2 CONTROL: a measured under-50-GB room with no hold books its suite exactly as before' {
+        $rec = @(Get-LdfRec -Ctx (New-LdfRoomCtx) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'SPE_E3') * 12, 2))
+        $rec.Confidence | Should -Be 'High'
+        ([string[]]$rec.Metadata.FlaggedSkus) | Should -Be @('SPE_E3')
+        $rec.Text | Should -Not -Match 'not counted as a removal candidate here'
+    }
+
+    It 'HIGH-2 CONTROL: a standalone Plan 2 co-held with the suite IS the survivor -- the suite still books' {
+        # The pre-existing partnumber carve-out and the new entitlement rule compose: the
+        # oversize-justified Plan 2 leaves the sum AND supplies the right the E3 would
+        # otherwise be held back for.
+        $rec = @(Get-LdfRec -Ctx (New-LdfRoomCtx -SkuList @('EXCHANGEENTERPRISE', 'SPE_E3') -SizeMB 60000) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        $rec.Savings | Should -Be ([math]::Round((Get-SkuMonthlyPrice 'SPE_E3') * 12, 2))
+        ([string[]]$rec.Metadata.FlaggedSkus) | Should -Be @('SPE_E3')
+    }
+
+    # ---- HIGH-3 -- one hold question, one answer -------------------------------
+    It 'HIGH-3 shape J: a co-held calling plan no longer defeats the hold gate' {
+        # MCOPSTN1 is room-permitted (so it routed the account to the mixed branch, which had
+        # no hold gate) and its suiteIncludes is EMPTY, so it supplies no Exchange rights.
+        # Pre-fix this booked 476.04 at Review while the identical room WITHOUT the calling
+        # plan booked 0.
+        $withPlan = @(Get-LdfRec -Ctx (New-LdfRoomCtx -SkuList @('SPE_E3', 'MCOPSTN1') -Hold) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        $without  = @(Get-LdfRec -Ctx (New-LdfRoomCtx -SkuList @('SPE_E3') -Hold) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        $withPlan | Should -Not -BeNullOrEmpty
+        $without  | Should -Not -BeNullOrEmpty
+        $withPlan.Savings | Should -Be 0
+        $withPlan.Savings | Should -Be $without.Savings -Because 'one scenario must answer the same hold question the same way'
+        $withPlan.Text | Should -Match 'A license removal is not being recommended while the hold is active -- confirm the hold still applies before considering any change\.'
+        $withPlan.Text | Should -Match 'CAUTION: this mailbox is on litigation hold'
+        $withPlan.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+    }
+
+    # ---- MEDIUM-1 -- citation scope --------------------------------------------
+    It 'MEDIUM-1: the Enterprise-scoped Learn quote is not attributed to Microsoft about a Business SKU' {
+        foreach ($biz in @('SPB', 'O365_BUSINESS_PREMIUM')) {
+            $rec = @(Get-LdfRec -Ctx (New-LdfRoomCtx -SkuList @($biz) -Enabled -LastSignIn '2026-08-20' -SignInDays 8) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+            $rec | Should -Not -BeNullOrEmpty -Because "non-vacuity: $biz must reach the policy note"
+            $rec.Text | Should -Match 'not authorized for use on shared meeting devices' -Because 'the underlying rule does cover Business suites'
+            $rec.Text | Should -Not -Match 'enterprise per-user Microsoft 365 suite licenses' -Because "the quote's wording is Enterprise-scoped and $biz is not"
+            $rec.Text | Should -Match 'state that per-user Microsoft 365 suite licenses are not authorized'
+        }
+    }
+
+    It 'MEDIUM-1 CONTROL: an Enterprise suite keeps the Enterprise-scoped wording' {
+        $rec = @(Get-LdfRec -Ctx (New-LdfRoomCtx -Enabled -LastSignIn '2026-08-20' -SignInDays 8) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        $rec.Text | Should -Match 'state that enterprise per-user Microsoft 365 suite licenses are not authorized'
+    }
+
+    # ---- MEDIUM-2 -- the qualifier is carried once ------------------------------
+    It 'MEDIUM-2: the certified-hardware qualifier and the 25-cap parenthetical each render ONCE in state 3' {
+        $rec = @(Get-LdfRec -Ctx (New-LdfRoomCtx -Enabled -LastSignIn '2026-08-20' -SignInDays 8) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        ([regex]::Matches($rec.Text, [regex]::Escape('(no cost, limited to 25 per tenant)'))).Count |
+            Should -Be 1 -Because 'the parenthetical used to repeat two sentences later'
+        ([regex]::Matches($rec.Text, [regex]::Escape('on certified hardware'))).Count |
+            Should -Be 1 -Because 'the qualifier is carried once, on the leading mention'
+        $rec.Text | Should -Match 'a Teams Rooms Basic license on certified hardware \(no cost, limited to 25 per tenant\) or Teams Rooms Pro is required\.'
+        $rec.Text | Should -Match ([regex]::Escape('The compliant ladder is Teams Rooms Basic or Teams Rooms Pro.'))
+    }
+
+    It 'MEDIUM-2: the MIXED branch never renders the determination, so its ladder keeps the full qualifier' {
+        # F11: never promise Basic on uncertified hardware. This branch has no other Basic
+        # mention to carry the qualifier, so the short form must NOT be used here.
+        $rec = @(Get-LdfRec -Ctx (New-LdfRoomCtx -SkuList @('MEETING_ROOM', 'SPE_E3')) | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' })[0]
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeGreaterThan 0 -Because 'non-vacuity: this is the mixed branch, still booking'
+        $rec.Text | Should -Match ([regex]::Escape('The compliant ladder is Teams Rooms Basic on certified hardware (no cost, limited to 25 per tenant) or Teams Rooms Pro.'))
+    }
+
+    # ---- hygiene ----------------------------------------------------------------
+    It 'Sentence hygiene: the blocked arm and the reworded notes fit the body budget and nothing glues' {
+        $ldfRecs = @(
+            (Get-LdfRec -Ctx (New-LdfRoomCtx -SizeMB 60000)),
+            (Get-LdfRec -Ctx (New-LdfRoomCtx -SizeMB $null)),
+            (Get-LdfRec -Ctx (New-LdfRoomCtx -AutoArchive)),
+            (Get-LdfRec -Ctx (New-LdfRoomCtx -SkuList @('SPE_E3', 'MCOPSTN1') -Hold)),
+            (Get-LdfRec -Ctx (New-LdfRoomCtx -SkuList @('SPB') -Enabled -LastSignIn '2026-08-20' -SignInDays 8)),
+            (Get-LdfRec -Ctx (New-LdfRoomCtx -SizeMB 60000 -Enabled -LastSignIn '2026-08-20' -SignInDays 8))
+        ) | ForEach-Object { $_ } | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
+        @($ldfRecs).Count | Should -Be 6 -Because 'non-vacuity: every arm must have produced a card'
+        foreach ($r in $ldfRecs) {
+            foreach ($s in (& $script:atxSentences $r.Text)) {
+                if ($s -match $script:atxCalloutLead) { continue }
+                (& $script:atxWordCount $s) | Should -BeLessOrEqual 40 -Because "sentence '$s' must fit the body budget"
+            }
+            $r.Text | Should -Not -CMatch '[.!?]\s+[a-z]'
+            $r.Text | Should -Not -Match 'Options:'
+        }
     }
 }

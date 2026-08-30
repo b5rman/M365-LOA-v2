@@ -1,10 +1,36 @@
 # Changelog
 
-Current: **v0.9.185**
+Current: **v0.9.186**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.186 -- Room and equipment mailboxes are assessed by what their license entitles
+
+- Meeting rooms and equipment mailboxes are now assessed in one place, by the scenario
+  that understands them, instead of being handed a downgrade written for shared
+  mailboxes. A room carrying a premium suite previously drew a card proposing Exchange
+  Online Plan 2, priced across the whole account; that card is withdrawn, and the room's
+  own assessment states what is reclaimable and what has to stay.
+- The reclaim now asks whether anything **still on the account** supplies the right,
+  rather than matching product names. A room on Microsoft 365 E3 or E5 holds Exchange
+  Online Plan 2 as part of the suite, which the previous name-matching missed entirely
+  -- so an oversized mailbox, a mailbox whose size could not be measured, and a mailbox
+  with an auto-expanding archive were each having their only qualifying license booked
+  for removal. One of those cards was recommending removal of the very license its own
+  note told the reader to keep. **Those shapes now book nothing.**
+- The hold question is asked once and answered once. A room holding an unrelated
+  co-licensed product used to take a different path and reach a different answer about
+  the same mailbox.
+- When every removal candidate turns out to be blocked, the card stays visible at zero
+  savings and names the blocker, instead of disappearing. A finding that cannot be acted
+  on is still worth seeing; silence reads as nothing found.
+- Rooms holding an add-on already claimed elsewhere in the report no longer have it
+  counted twice.
+- **Test coverage**: gated on 5,984 passing Pester tests (33 added), with each money
+  change reproduced against the real evaluation chain and its euro figure recorded
+  before and after.
 
 ### v0.9.185 -- Two tenant-wide Defender for Office 365 exposures reach the customer report
 

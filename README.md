@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 5,951 tests
+tests/                                   # 29 Pester test files, 5,984 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,44 +443,33 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.185** -- latest change below; the full history (190 entries) is in
+Current: **v0.9.186** -- latest change below; the full history (191 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.185 -- Two tenant-wide Defender for Office 365 exposures reach the customer report
+### v0.9.186 -- Room and equipment mailboxes are assessed by what their license entitles
 
-- The audit now reports two licensing exposures that only exist at tenant level, so they
-  had no per-user card to appear on and reached none of the customer-facing deliverables.
-  The first names the workloads a Defender for Office 365 policy protects without every
-  protected seat holding the entitlement. The second names the shared mailboxes that sit
-  inside a Defender policy's scope without one.
-- Both notices appear in the executive summary **and** in the Word report. This is the
-  substantive part of the release: the rows existed in the summary spreadsheet, but
-  nothing the customer reads picked them up -- the Word generator parses the narrative
-  summary rather than that sheet, the customer workbook drops the sheet entirely, and the
-  dashboard selects rows by tier and never looks at tenant-level ones. Each row now has a
-  narrative twin in the Licensing Compliance section, which the Word report renders
-  alongside its other sections.
-- The shared-mailbox notice compares comparable quantities. It previously counted every
-  shared mailbox in policy scope against the tenant's total prepaid entitlements --
-  counting mailboxes that already held one, and treating assigned seats as though they
-  were available. It now states how many actually need an entitlement against how many
-  are genuinely unassigned, which on the reference tenant is a materially different and
-  much smaller gap.
-- Both notices are count-only and carry no euro figure, so neither can move a savings
-  total. The standing note above the section already offers the alternative to buying:
-  scope the policies to entitled users, or exclude the unlicensed seats.
-- The first notice reads the tenant-wide protection setting in a way that cannot mistake
-  "off" for "on". Exchange Online can return that setting as text rather than as a true or
-  false value, and the original reading treated any text at all as "on" -- so a tenant with
-  the protection switched off could have been told it was exposed. Where the setting cannot
-  be read at all, no notice appears: that is an unmeasured result, not a confirmation that
-  the tenant is clean.
-- **Test coverage**: gated on 5,951 passing Pester tests (71 added), including a parity
-  matrix that flips each condition governing these two notices in turn and asserts the
-  narrative line appears exactly when its summary row does, so neither surface can be
-  changed alone without the other following. Verified against the shipped code rather
-  than traced: the real parse block from the Word generator's own script was run over a
-  summary fixture, both notices land in the payload field the Word report renders as its
-  Licensing Compliance table, and every other parsed field stays byte-identical.
+- Meeting rooms and equipment mailboxes are now assessed in one place, by the scenario
+  that understands them, instead of being handed a downgrade written for shared
+  mailboxes. A room carrying a premium suite previously drew a card proposing Exchange
+  Online Plan 2, priced across the whole account; that card is withdrawn, and the room's
+  own assessment states what is reclaimable and what has to stay.
+- The reclaim now asks whether anything **still on the account** supplies the right,
+  rather than matching product names. A room on Microsoft 365 E3 or E5 holds Exchange
+  Online Plan 2 as part of the suite, which the previous name-matching missed entirely
+  -- so an oversized mailbox, a mailbox whose size could not be measured, and a mailbox
+  with an auto-expanding archive were each having their only qualifying license booked
+  for removal. One of those cards was recommending removal of the very license its own
+  note told the reader to keep. **Those shapes now book nothing.**
+- The hold question is asked once and answered once. A room holding an unrelated
+  co-licensed product used to take a different path and reach a different answer about
+  the same mailbox.
+- When every removal candidate turns out to be blocked, the card stays visible at zero
+  savings and names the blocker, instead of disappearing. A finding that cannot be acted
+  on is still worth seeing; silence reads as nothing found.
+- Rooms holding an add-on already claimed elsewhere in the report no longer have it
+  counted twice.
+- **Test coverage**: gated on 5,984 passing Pester tests (33 added), with each money
+  change reproduced against the real evaluation chain and its euro figure recorded
+  before and after.
 
 See [LICENSE](LICENSE) for details.
