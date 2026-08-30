@@ -147,6 +147,13 @@
                 # direction was right and the plan was not -- both sit in E3's row, so the
                 # catalogue does not disambiguate them and the capability has to.)
                 $exoP2PlanDisabled010 = ($null -ne $dpArchive010 -and @($dpArchive010 | Where-Object { $_ -eq 'EXCHANGEENTERPRISE' }).Count -gt 0)
+                # ONE RULE FOR EVERY RAW-PARTNUMBER ROUTE: a held partnumber never proves the
+                # plan behind it is enabled, because UserContext adds it unconditionally (:588).
+                # Only a disabled-FILTERED suite token, or an available map, can establish that.
+                # So every leg whose evidence is a raw SkuList entry needs both -- and a leg
+                # reading a suite-derived token needs only the not-disabled half, since its
+                # presence already survived the filter.
+                $rawPartnumberPlanOk010 = ($dpMapAvailable010 -and -not $exoP2PlanDisabled010)
                 # SUPPRESS ONLY ON A POSITIVE RECORD here, deliberately unlike the add-on leg.
                 # These raw-SkuList legs are a documented FALLBACK for channel spellings whose
                 # suiteIncludes rows may be absent and for null-set contexts; the measured-enabled
@@ -163,7 +170,7 @@
                         ($_ -in $expensiveHoldSkus) -or
                         ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $expensiveHoldSkus)
                     )
-                }).Count -gt 0 -and -not $exoP2PlanDisabled010
+                }).Count -gt 0 -and $rawPartnumberPlanOk010
                 # Detect F-series-only base for the "Inactive Mailbox not available" path.
                 # BF-147: "SPE_F3" and "M365_F3" are NOT Microsoft partnumbers -- Microsoft 365
                 # F3 is SPE_F1 and Office 365 F3 is DESKLESSPACK (Learn's
@@ -194,7 +201,7 @@
                 # Catalogue-derived LITERALS, deliberately not new alias-map entries:
                 # EXCHANGEENTERPRISE is a suiteIncludes KEY, so aliasing its variants would
                 # trip the BF-135 rowless-alias drift guard for no behavioural gain here.
-                $hasExoP2Hold = @($ctx.SkuList | Where-Object { $_ -in @('EXCHANGEENTERPRISE', 'EXCHANGEENTERPRISE_GOV', 'EXCHANGEENTERPRISE_FACULTY') }).Count -gt 0 -and -not $exoP2PlanDisabled010
+                $hasExoP2Hold = @($ctx.SkuList | Where-Object { $_ -in @('EXCHANGEENTERPRISE', 'EXCHANGEENTERPRISE_GOV', 'EXCHANGEENTERPRISE_FACULTY') }).Count -gt 0 -and $rawPartnumberPlanOk010
                 # BF-147: the archive half accepted only the token 'EXCHANGE_ARCHIVE', which
                 # 210-ArchiveWaste:61-67 documents as the SERVICE-PLAN id bundled inside
                 # suites -- not a partnumber, so it can never appear in SkuList and this leg
@@ -265,7 +272,21 @@
                 # Null-guarded: hand-built contexts can carry a null EffectiveSkuSet, and
                 # ScenarioEngine swallows Evaluate exceptions -- a null deref would silently
                 # delete the whole assessment.
-                $hasExoP2Token    = ($null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGEENTERPRISE'))
+                # EXCHANGEENTERPRISE reaches EffectiveSkuSet by TWO routes with opposite
+                # evidential value, and the set cannot tell them apart -- so ask SkuList, which
+                # can. As a suite-INCLUDED plan it has already survived UserContext's
+                # disabled-plan filter, so its presence IS the measurement and needs no further
+                # gate. As a HELD standalone partnumber it is added unconditionally (:588), so a
+                # disabled Exchange plan leaves it sitting in the set saying "entitled" -- the
+                # same blindness as the archive add-on, on the more expensive licence
+                # (CodeRabbit #225).
+                # The review's suggested fix put $dpMapAvailable010 on the whole expression.
+                # That would also demote every SUITE holder on any run without the map, whose
+                # token is already measured-enabled -- so the availability requirement is scoped
+                # to the raw-partnumber route, exactly as it is for the add-on leg.
+                $holdsStandaloneExoP2010 = @($ctx.SkuList | Where-Object { $_ -eq 'EXCHANGEENTERPRISE' }).Count -gt 0
+                $exoP2TokenUsable010 = if ($holdsStandaloneExoP2010) { $rawPartnumberPlanOk010 } else { -not $exoP2PlanDisabled010 }
+                $hasExoP2Token    = ($exoP2TokenUsable010 -and $null -ne $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('EXCHANGEENTERPRISE'))
                 # Same disabled-plan gate as $hasExoP1ArchiveHold above: this token is the RAW
                 # held partnumber, which EffectiveSkuSet carries whether or not the archive plan
                 # behind it is switched on. (The EXCHANGE_ARCHIVE token in the next line needs no

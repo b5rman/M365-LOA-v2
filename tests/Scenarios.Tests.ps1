@@ -59817,6 +59817,34 @@ Describe 'EX-03 -- 010 INACTIVE_HOLD qualifying-entitlement widening' {
         $rec.Text | Should -Not -Match 'No held subscription that includes Litigation Hold'
     }
 
+    It 'standalone Plan 2 with that plan DISABLED cannot qualify on the raw token (CodeRabbit #225)' {
+        # EXCHANGEENTERPRISE reaches EffectiveSkuSet two ways. Held STANDALONE it is the raw
+        # partnumber, added unconditionally, so a disabled Exchange plan leaves it in the set
+        # still claiming entitlement -- the archive add-on's blindness on a dearer licence.
+        $rec = Get-Ex03Rec -SkuList @('EXCHANGEENTERPRISE') -DisabledPlans @('EXCHANGEENTERPRISE')
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'No held subscription that includes Litigation Hold'
+    }
+
+    It 'standalone Plan 2 with NO disabled-plans map cannot qualify either (raw route needs measured evidence)' {
+        $rec = Get-Ex03Rec -SkuList @('EXCHANGEENTERPRISE') -NoDisabledPlansMap
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'Review'
+    }
+
+    It 'SUITE route is NOT punished by an absent map -- its token is already disabled-filtered' {
+        # THE DISCRIMINATOR against the review's suggested one-line fix, which put the
+        # map-availability requirement on the whole $hasExoP2Token expression. An E3 holder's
+        # EXCHANGEENTERPRISE arrives as a suite-INCLUDED token that UserContext has already
+        # filtered, so its presence IS the measurement; demanding a map as well would demote
+        # every suite holder on any run that lacks one. This test fails under that fix.
+        $rec = Get-Ex03Rec -SkuList @('SPE_E3') -NoDisabledPlansMap
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Confidence | Should -Be 'High'
+        $rec.Text | Should -Not -Match 'No held subscription that includes Litigation Hold'
+    }
+
     It 'unmeasured control: with NO disabled-plans map at all, the raw add-on cannot establish entitlement (CodeRabbit #225)' {
         # THE THIRD STATE. An absent UPN inside a present map is a measured "nothing disabled";
         # an absent MAP is a question never asked. The first version of the gate collapsed them
