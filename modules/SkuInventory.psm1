@@ -836,10 +836,18 @@ function Get-TenantSkuInventory {
                 # Tenant-level existence IS collected (ComplianceCollection's
                 # RetentionPoliciesLoaded / retention policy list) but is not joined
                 # per-mailbox -- the join is cost-prohibitive at audit scale. Direction of
-                # error is conservative for REMOVAL advice: retention policies are a hold
-                # type for deletion purposes (a deletion under one still converts the
-                # mailbox to an Inactive Mailbox rather than destroying content), and every
-                # removal card already tells the reader to verify holds before acting.
+                # error is conservative for REMOVAL advice ONLY WHERE THE POLICY RETAINS:
+                # Learn (purview/inactive-mailboxes-in-office-365) is explicit that the
+                # retention settings must "retain content, or retain and then delete
+                # content" for the mailbox to become inactive when the account is deleted,
+                # and that "if the retention action is configured to only delete content,
+                # the mailbox won't become inactive". A DELETE-ONLY policy therefore
+                # provides no such backstop -- a first draft of this note claimed the
+                # conversion happens under any retention policy, which overstates the
+                # safety net (CodeRabbit #225). Exchange MRM retention policies never
+                # create an inactive mailbox at all. What does hold for every case is the
+                # weaker guarantee: every removal card tells the reader to verify holds
+                # before acting.
                 #
                 # THAT ARGUMENT DOES NOT COVER DOWNGRADES, and the first draft of this note
                 # implied it did (CodeRabbit #225). 120-ExoRightSizing proposes Plan 2 -> Plan 1,

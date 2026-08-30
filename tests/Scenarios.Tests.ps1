@@ -51742,7 +51742,12 @@ Describe 'Task S2 -- Option N: sentence shape on the remaining Options run-ons (
             $rec.Text | Should -Match 'Option 1:.*Enterprise E3/E5'
             $rec.Text | Should -Match 'Option 1:.*Business Premium'
             $rec.Text | Should -Match 'Option 1:.*Exchange Online Plan 2'
-            $rec.Text | Should -Match 'Option 2:.*remove the hold'
+            # The FACT this line guards -- that a hold-release route is still offered -- is
+            # unchanged; only its voice is. It was "Option 2: remove the hold", an instruction
+            # to release a legal hold, which CodeRabbit #225 flagged and which 030/040 already
+            # phrase advisorily. The fact must still be reachable by the reader, so it is still
+            # pinned, in the wording that now carries it.
+            $rec.Text | Should -Match 'Option 2:.*whether the hold is still required'
             $rec.Text | Should -Match 'Option 2:.*reclaim the license'
             # The conditional money label is a documented extractAmount exception --
             # it must stay conditional and must NOT become 'Annual cost:'.
@@ -54240,6 +54245,13 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
                 # follow-on, so each Option renders as its own bullet).
                 $rec.Text | Should -Match '\. Option 1: upgrade to a qualifying entitlement'
                 $rec.Text | Should -Match '\. A single departure would normally fall under'
+                # MIRRORED from the EX-03 Describe. Both tests exercise the same rendered
+                # string, and local review measured that only one of them objected when the
+                # retracted wording was reintroduced ALONGSIDE the hedged form -- asymmetric
+                # coverage on one sentence. The suite caught it either way via the sibling,
+                # but a guard that depends on which test happens to run is not a guard.
+                $rec.Text | Should -Not -Match 'Single departures are covered by' -Because 'the flat Product Terms assertion must not come back'
+                $rec.Text | Should -Not -Match 'Option 2: remove the hold' -Because 'removing a legal hold is never phrased as an instruction'
             }
             $m = & $script:s6Measure $rec.Text
             $m.MaxBodyWords | Should -BeLessOrEqual 40 -Because "longest was $($m.MaxBodyWords) words: $($m.Longest)"
@@ -59751,13 +59763,24 @@ Describe 'EX-03 -- 010 INACTIVE_HOLD qualifying-entitlement widening' {
         $rec.Text | Should -Match 'No held subscription that includes Litigation Hold'
         $rec.Text | Should -Match '\. Option 1: upgrade to a qualifying entitlement'
         $rec.Text | Should -Match 'Business Premium' -Because 'F1: Business Premium now sits in the QUALIFYING list'
-        $rec.Text | Should -Match '\. Option 2: remove the hold and reclaim the license'
+        $rec.Text | Should -Match '\. Option 2: review with the records owner whether the hold is still required'
+        # The imperative form is banned outright on THIS option: it names removing a legal
+        # hold, where acting on the instruction while retention is still required can expose
+        # held content. Positive pin alone would not catch the imperative coming back as an
+        # extra clause beside the advisory one.
+        $rec.Text | Should -Not -Match 'Option 2: remove the hold' -Because 'removing a legal hold is never phrased as an instruction'
         # EX-04 / F4 backlog clauses.
         # HEDGED, not asserted (CodeRabbit #225): this is Product Terms territory, which this
-        # file's own comment says is never quoted as measured fact. The negative pin is the
-        # discriminator -- without it, a revert to the flat claim passes on the substring alone.
+        # file's own comment says is never quoted as measured fact.
+        # WHAT THE NEGATIVE PIN ACTUALLY BUYS, stated correctly after local review measured it:
+        # a PLAIN revert to the flat sentence is caught by the positive pin on the line above,
+        # and Pester stops at the first failing Should, so the negative pin is never even
+        # reached on that mutation -- an earlier version of this comment claimed otherwise.
+        # It earns its place on a DIFFERENT mutation: reintroducing the flat claim ALONGSIDE
+        # the hedged one (e.g. as a parenthetical) leaves every positive pin passing, and only
+        # this line objects. Mutation-proven, both directions.
         $rec.Text | Should -Match 'A single departure would normally fall under the license-reassignment termination exception'
-        $rec.Text | Should -Not -Match 'Single departures are covered by' -Because 'the flat Product Terms assertion must not come back'
+        $rec.Text | Should -Not -Match 'Single departures are covered by' -Because 'the flat Product Terms assertion must not come back, not even beside the hedged one'
         $rec.Text | Should -Match 'at least 90 days before cancelling'
         $rec.Text | Should -Match 'rather than cycling one license across accounts'
         $rec.Text | Should -Match 'Confirm reassignment terms with the licensing reseller'

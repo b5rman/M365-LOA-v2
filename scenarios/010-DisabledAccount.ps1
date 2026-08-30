@@ -276,6 +276,16 @@
                     } else {
                         "Account is disabled and on litigation hold. No held subscription that includes Litigation Hold or Exchange Online Archiving was identified, so Inactive Mailbox conversion is not available on the current license set. Business Basic/Standard, Office 365 E1, and standalone Exchange Online Plan 1 do not include these capabilities natively."
                     }
+                    # OPTION 2 IS ADVISORY, and on this card that is not a style point. Every
+                    # other option label in this repo names a spend decision; this one names
+                    # removing a LEGAL HOLD, where following the instruction while retention is
+                    # still required can expose held content to deletion. It read "remove the
+                    # hold and reclaim the license" -- a direct instruction (CodeRabbit #225).
+                    # The repo's own precedent is the advisory form: 030:602 and 040:743 phrase
+                    # the equivalent hold option as "review whether the retained content is still
+                    # required", so 010 was the outlier on the highest-stakes card of the three.
+                    # The records owner is named because the audit cannot know whether the hold
+                    # is still required -- only that a licence sits behind it.
                     # EX-04 (F4 ruling): the reassignment clauses stay verify-with-reseller
                     # phrased -- the 90-day rule is Product Terms territory, not
                     # Learn-verifiable, so it is never quoted as measured fact.
@@ -286,7 +296,7 @@
                     # same practical guidance without claiming the agreement has been read --
                     # and the closing "Confirm reassignment terms with the licensing reseller"
                     # is where the reader is sent, so no second verify instruction is added.
-                    $rec.Text = "$nqLead Option 1: upgrade to a qualifying entitlement (Enterprise E3/E5, Business Premium, Exchange Online Plan 2, or Exchange Online Plan 1 plus the Exchange Online Archiving add-on) to enable Inactive Mailbox conversion. Option 2: remove the hold and reclaim the license. A single departure would normally fall under the license-reassignment termination exception rather than needing a pool. For a backlog, consider acquiring a pool of qualifying licenses sized to the batch and keeping it in inventory at least 90 days before cancelling, rather than cycling one license across accounts. Where the base already includes Exchange Online Plan 1, the Exchange Online Archiving add-on alone qualifies the mailbox. Confirm reassignment terms with the licensing reseller. Annual savings once a reclaim path is established: $([char]0x20AC)$($userAnnualCost.ToString('N2'))."
+                    $rec.Text = "$nqLead Option 1: upgrade to a qualifying entitlement (Enterprise E3/E5, Business Premium, Exchange Online Plan 2, or Exchange Online Plan 1 plus the Exchange Online Archiving add-on) to enable Inactive Mailbox conversion. Option 2: review with the records owner whether the hold is still required, and reclaim the license only once it is released. A single departure would normally fall under the license-reassignment termination exception rather than needing a pool. For a backlog, consider acquiring a pool of qualifying licenses sized to the batch and keeping it in inventory at least 90 days before cancelling, rather than cycling one license across accounts. Where the base already includes Exchange Online Plan 1, the Exchange Online Archiving add-on alone qualifies the mailbox. Confirm reassignment terms with the licensing reseller. Annual savings once a reclaim path is established: $([char]0x20AC)$($userAnnualCost.ToString('N2'))."
                 }
                 # Deleting the account converts the mailbox to a hold-protected Inactive
                 # Mailbox, but OneDrive is not covered by Litigation Hold at all (155-
