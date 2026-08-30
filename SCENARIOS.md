@@ -1,6 +1,6 @@
 # Optimization Checks
 
-156 checks across 66 scenario files (including two tenant-level findings), plus compliance cost tracking
+158 checks across 67 scenario files (including two tenant-level findings), plus compliance cost tracking
 
 This is the full catalogue of checks the assessment runs, grouped by area: one row per distinct
 finding a customer can see on an assessment card. The README's [What It Does](README.md#what-it-does)
@@ -158,6 +158,8 @@ section carries the per-area summary. Re-verified row by row against the scenari
 | 127 | **Duplicate review** | License appears redundant with an assigned suite but an unrecognised SKU prevents confirmation — manual review recommended |
 | 128 | **Duplicate person review** | Licensed account whose display name matches another licensed account (rehire, name change, leftover account) — informational, verify before consolidating; deliberate admin/user pairs are excluded |
 | 129 | **Intune enrollment without license** | User has Intune-enrolled devices but no license entitling Intune management — a licensing compliance gap; unassigned device licenses in the tenant pool only cover userless devices, so a device tied to this user still needs its own entitlement |
+| 130 | **Unattended/RPA license assignment** | Account holding an unattended/RPA license (for example Microsoft 365 E3 Unattended) — Microsoft's terms permit the license on a regular user account, so this is an assignment-hygiene review rather than a compliance gap; each unattended license covers Microsoft 365 in a single device or virtual machine, for robotic process automation only. The card states what else is on the account: a standard user license beside it, other paid licensing the audit does not classify as a user base, an automation reading from the run's own non-interactive sign-in profiling, a record too old or too ambiguous to separate a person from the bot, or nothing on record at all |
+| 131 | **Unattended license in a person's use** | Account whose only substantive license is an unattended/RPA license, with evidence of a person's own use — an interactive sign-in inside the run's dormancy window, or Teams activity that needs a live participant (a call, a private chat, an organized meeting). That license does not cover a person's own use, so a standard user subscription is reviewed for it; mail counters are deliberately not read as evidence of a person, since a bot driving Outlook produces them. Each evidence route discloses its own limit: a robot can sign in with the account's own credentials, and an automated flow can post Teams messages as the account |
 
 ## Dormancy & Automation Detection
 | # | Check | Description |

@@ -1,11 +1,44 @@
 # Changelog
 
-Current: **v0.9.187**
+Current: **v0.9.188**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### v0.9.188 -- An unattended/RPA license on a person's account gets a three-state review
+
+- A new check reads accounts holding an unattended/RPA license (for example Microsoft 365
+  E3 Unattended) and separates three situations instead of treating them alike: the person
+  is covered by a standard user license beside it, the account is doing the automation work
+  the license was bought for, or the only substantive license on the account is the
+  unattended one while a person's own use is on record.
+- **The first version of this check rested on a wrong premise and was corrected before
+  release.** Microsoft's terms permit an unattended license on a regular user account
+  outright -- the restriction is on use: one device or virtual machine, robotic process
+  automation only. Moving the license to a dedicated bot or service identity is therefore
+  presented as good practice rather than a requirement, and the finding is about whether a
+  person's own use of Microsoft 365 is covered.
+- Only evidence a correctly-working bot does not produce counts as a person: an interactive
+  sign-in inside the run's own dormancy window, or Teams activity that needs a live
+  participant (a call, a private chat, an organized meeting). Mail counters are deliberately
+  not read -- an invoice or inbox-processing bot driving Outlook produces exactly that
+  pattern, which is the work this license exists to cover. Where the run's own sign-in
+  profiling reads the account as automation, the card says so instead of naming a person.
+- Both evidence routes disclose their own limit on the card, because neither is conclusive:
+  a robot can sign in with the account's own credentials, and an automated flow can post
+  Teams messages or create meetings as the account. Confidence is Review throughout, and the
+  finding books no savings and no compliance cost -- pricing the proper subscription would
+  be an invented figure. The dashboard's assessment guide carries the same two limits, so it
+  can never read more certain than the card it explains.
+- The finding reaches every customer surface: its own dashboard tile and guide entry, the
+  executive summary's licensing compliance total, the text and Word summaries, and the
+  remediation plan's compliance lane.
+- **Test coverage**: gated on 5,888 passing Pester tests (47 added, measured against the
+  5,841 on the previous release), including both wrong directions of every gate -- an active
+  bot on six shapes stays out of the accusation, a two-year-old sign-in and an unmeasured
+  sign-in age stay out, an automation verdict routes to its own wording, and each evidence
+  route's disclosure is pinned to its own leg so a blanket append fails.
 ### v0.9.187 -- The Business 300-seat warning counts the right seats and states the right facts
 
 - The warning that a tenant is approaching Microsoft's 300-seat cap on the Business
