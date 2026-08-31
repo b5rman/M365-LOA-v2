@@ -114,6 +114,14 @@ BeforeAll {
             ReportPeriod         = 'D90'
             InactiveSignInDays   = 30
             MdoCoverageChecked   = $true
+            # PR #233: 190/278 now BLOCK on an unmeasured provisioned-seat figure (unknown
+            # must not be what lets a saving through). The orchestrator sets this key
+            # unconditionally (M365-LOA-v08.ps1:449), so the default fixture mirrors
+            # production and every pre-existing test keeps its behaviour -- same reasoning
+            # as the RC2 and BF-109 tokens above. A MEASURED 0 is real headroom, distinct
+            # from 'no answer'; tests targeting the blocked or unmeasured states set their
+            # own value or remove the key.
+            BusinessFamilyProvisioned = 0
             UserDisabledPlansMap = @{}
             Lookups              = @{ Activations = @{} }
         }
@@ -19838,6 +19846,11 @@ Describe 'Scenario evaluation -- 278-BundleOpportunity price fallback' {
         $tenant = New-TestTenantContext
         $tenant.TenantFamily = 'Business'
         $tenant.BusinessFamilyConsumed = 10
+        # The orchestrator sets this unconditionally (M365-LOA-v08.ps1:449), so the default
+        # fixture mirrors production. 278 SUPPRESSES when it is missing or unreadable, so a
+        # fixture without it would silently kill every other test in this Describe rather
+        # than exercising them.
+        $tenant.BusinessFamilyProvisioned = 10
         return $tenant
     }
 
@@ -19869,16 +19882,43 @@ Describe 'Scenario evaluation -- 278-BundleOpportunity price fallback' {
         @($results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }).Count | Should -Be 1
     }
 
-    It 'an UNMEASURED provisioned figure changes nothing -- findings are not withdrawn on absent data' {
-        # 190's rule: only a MEASURED figure blocks. New-Bundle278Tenant sets no
-        # BusinessFamilyProvisioned key at all, which is the pre-plumbing shape.
+    It 'an UNMEASURED provisioned figure SUPPRESSES -- matching this scenario own 999 sentinel' {
+        # 278 already suppresses when BusinessFamilyConsumed is missing (its 999 sentinel at
+        # 278:27-33). A draft of the provisioned gate used a -1 that fell through instead,
+        # contradicting its own neighbour three lines up. This card's entire content is 'buy
+        # Business Standard', so an unconfirmable cap is not something to book through.
         $tenant = New-Bundle278Tenant
+        $tenant.Remove('BusinessFamilyProvisioned')
         $tenant.ContainsKey('BusinessFamilyProvisioned') | Should -BeFalse -Because 'this test is only meaningful while the key is genuinely absent'
         $ctx = New-BaseUserContext
         $ctx.IsAccountEnabled = $true
         $ctx.SkuList = @('EXCHANGEDESKLESS', 'OFFICESUBSCRIPTION')
         $results = Invoke-Scenarios -Scenarios @($script:scenario278) -Context $ctx -TenantContext $tenant
-        @($results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }).Count | Should -Be 1
+        @($results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }).Count | Should -Be 0
+    }
+
+    It 'a PRESENT BUT EMPTY provisioned figure is unmeasured too, not zero seats' {
+        # ContainsKey is TRUE for a key set to $null or '', and [int] casts both to 0 -- which
+        # would read as maximum headroom on a figure nobody measured.
+        foreach ($empty in @($null, '', '   ', 'not-a-number')) {
+            $tenant = New-Bundle278Tenant
+            $tenant['BusinessFamilyProvisioned'] = $empty
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $true
+            $ctx.SkuList = @('EXCHANGEDESKLESS', 'OFFICESUBSCRIPTION')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario278) -Context $ctx -TenantContext $tenant
+            @($results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }).Count | Should -Be 0 -Because "an empty or unparseable value ('$empty') must not read as zero seats provisioned"
+        }
+    }
+
+    It 'CONTROL: a MEASURED zero is real headroom and still produces the card' {
+        $tenant = New-Bundle278Tenant
+        $tenant.BusinessFamilyProvisioned = 0
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.SkuList = @('EXCHANGEDESKLESS', 'OFFICESUBSCRIPTION')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario278) -Context $ctx -TenantContext $tenant
+        @($results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }).Count | Should -Be 1 -Because 'a measured 0 is not the same as no answer'
     }
 
     It 'Rec text credits the consolidation target with the 100 GB mailbox (packaging 2026)' {
@@ -62546,7 +62586,11 @@ Describe 'BF-190-CAP: a cross-family move must be purchasable, not merely afford
             $t.TenantFamily = 'Business'
             $t.E1ToBasicEligible = $true; $t.E3ToBpEligible = $true; $t.AppsEntToBizEligible = $true
             $t.BusinessFamilySeatInfo = '200/300'
+            # $null means GENUINELY ABSENT. The shared fixture now supplies this key (it
+            # mirrors the orchestrator), so leaving it alone would silently test a measured
+            # 0 instead of the unmeasured state.
             if ($null -ne $Provisioned) { $t['BusinessFamilyProvisioned'] = $Provisioned }
+            else { $t.Remove('BusinessFamilyProvisioned') }
             $t
         }
         function script:Get-Cap190Card {
@@ -62684,14 +62728,55 @@ Describe 'BF-190-CAP: a cross-family move must be purchasable, not merely afford
         $c[0].Text | Should -Not -Match 'shown for comparison only'
     }
 
-    It 'an UNMEASURED figure leaves behaviour unchanged -- it does not withdraw cards blindly' {
-        # Absent key = the value was never plumbed (an older TenantContext, a trimmed fixture).
-        # Blocking there would withdraw real savings everywhere the plumbing has not reached,
-        # which is a bigger error than the one being fixed. Only a MEASURED figure blocks.
-        $c = Get-Cap190Card $null
+    It 'an UNMEASURED figure BLOCKS -- unknown must never be what lets a saving through' {
+        # A first draft had this the other way round, on a rule invented in this PR. It is
+        # backwards for this repo, and 278's own missing-seat sentinel (278:27-33) already
+        # suppresses rather than books. A withheld saving is recoverable on the next run; a
+        # purchase commerce refuses is not.
+        $c = Get-Cap190Card $null   # no BusinessFamilyProvisioned key at all
+        $c.Count | Should -Be 1 -Because 'the card stays visible; only the claim is withdrawn'
+        $c[0].Savings | Should -Be 0
+        $c[0].Confidence | Should -Be 'Review'
+        # The unmeasured card must NOT print the measured wording -- that would assert a seat
+        # count this run never established.
+        $c[0].Text | Should -Match 'could not be established on this run'
+        $c[0].Text | Should -Not -Match 'already has \d+ Business-family seats provisioned'
+    }
+
+    It 'a PRESENT BUT EMPTY figure is unmeasured too -- [int]$null and [int]'' both cast to 0' {
+        # The trap CodeRabbit caught: ContainsKey returns TRUE for a key set to $null or '',
+        # and [int] turns both into 0 -- which would read as ZERO SEATS PROVISIONED, the most
+        # permissive answer there is, on a figure nobody measured. Only TryParse separates a
+        # measured 0 from no answer.
+        foreach ($empty in @($null, '', '   ', 'not-a-number')) {
+            $t = New-Cap190Tenant $null
+            $t['BusinessFamilyProvisioned'] = $empty
+            $r = @(Invoke-Scenarios -Scenarios @($script:cap190) -Context (New-Cap190Ctx) -TenantContext $t)
+            $card = @($r | Where-Object { $_.Tag -eq 'E1_TO_BASIC' })
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -Be 0 -Because "an empty or unparseable value ('$empty') is unmeasured, not zero seats provisioned"
+            $card[0].Text | Should -Match 'could not be established on this run'
+        }
+    }
+
+    It 'a MEASURED zero is real headroom and still books -- it is not confused with unmeasured' {
+        # The other half of the TryParse contract: 0 provisioned seats is a legitimate measured
+        # answer and must behave exactly like any other figure below the cap.
+        $c = Get-Cap190Card 0
         $c.Count | Should -Be 1
         $c[0].Savings | Should -BeGreaterThan 0
+        $c[0].Text | Should -Not -Match 'could not be established on this run'
         $c[0].Text | Should -Not -Match 'cannot be purchased'
+    }
+
+    It 'a blocked card does not open by claiming spare capacity it just said cannot be bought' {
+        # Self-contradiction inside one card: the E3_TO_BP and APPS_ARBITRAGE texts led with
+        # 'Tenant has spare Business-tier capacity' while the appended note said no Business
+        # seat can be purchased. The seat FIGURE still renders; only the headroom CLAIM stands
+        # down, because headroom is precisely what is in doubt.
+        $src = Get-Content (Join-Path (Split-Path $PSScriptRoot -Parent) 'scenarios/190-Arbitrage.ps1') -Raw
+        $src | Should -Not -Match '\. Tenant has spare Business-tier capacity\$bizSeatClause190' -Because 'the spare-capacity claim must be routed through the blocked-aware phrase, not hardcoded into the card text'
+        $src | Should -Match '\$bizCapacityPhrase190 = if \(\$bizCapBlocks190\)' -Because 'the phrase must key off the same flag that withdraws the saving, so the two can never disagree'
     }
 
     It 'the within-family E3-to-E1 route is NOT blocked -- it provisions no Business seat' {

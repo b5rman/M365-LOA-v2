@@ -47,13 +47,38 @@
         # ASSIGNED seats (CombinedArbitrageSeats, a deliberately-retained basis), but Microsoft's
         # 300 cap is on PROVISIONED seats -- so a tenant with 200 assigned and 300 provisioned
         # passes every gate here while commerce would refuse the very seat this card recommends
-        # buying. Only a MEASURED figure blocks: an absent key leaves today's behaviour intact
-        # rather than withdrawing cards wherever the value has not been plumbed.
-        $bizProvisioned190 = if ($tenant.ContainsKey('BusinessFamilyProvisioned')) { [int]$tenant.BusinessFamilyProvisioned } else { -1 }
-        $bizCapBlocks190   = ($bizProvisioned190 -ge 300)
-        $bizCapNote190     = if ($bizCapBlocks190) {
+        # buying.
+        #
+        # UNMEASURED BLOCKS TOO, and the parse is what decides that. ContainsKey is TRUE for a
+        # key explicitly set to $null or '', and [int] casts BOTH to 0 -- so an empty value
+        # would read as ZERO SEATS PROVISIONED, the most permissive answer there is, on data
+        # that was never measured. TryParse on a non-negative integer is the only form that
+        # separates 'measured 0' from 'no answer'.
+        #
+        # A draft of this blocked only on a MEASURED figure and let 'unmeasured' through. That
+        # is backwards for this repo: the standing rule is that unknown must never be the
+        # value that lets a saving through, and 278's own missing-seat idiom (its 999 sentinel,
+        # 278:27-33) already suppresses rather than books. Under-commit is the safe direction:
+        # a withheld saving is recoverable on the next run, a purchase commerce refuses is not.
+        $bizProvisioned190 = -1
+        $bizProvMeasured190 = ($tenant.ContainsKey('BusinessFamilyProvisioned') -and
+            [int]::TryParse([string]$tenant.BusinessFamilyProvisioned, [ref]$bizProvisioned190) -and
+            $bizProvisioned190 -ge 0)
+        $bizCapBlocks190   = ((-not $bizProvMeasured190) -or $bizProvisioned190 -ge 300)
+        # The two blocking states are DIFFERENT FACTS and must not share a sentence: one says
+        # the seats are gone, the other says nobody counted them. Printing the measured wording
+        # on unmeasured data would assert a seat count this run never established.
+        $bizCapNote190     = if (-not $bizProvMeasured190) {
+            " NOTE: the number of Business-family seats already provisioned in this tenant could not be established on this run, so it cannot be confirmed that additional Business seats can be purchased -- the 300-seat limit applies to seats provisioned, not seats assigned. No saving is claimed here until that is checked."
+        } elseif ($bizCapBlocks190) {
             " NOTE: the tenant already has $bizProvisioned190 Business-family seats provisioned, which is at or over the 300-seat limit, so additional Business seats cannot be purchased until that is resolved -- see the tenant-level cap check. No saving is claimed here while that stands."
         } else { '' }
+        # A blocked card must not open by asserting SPARE capacity and close by saying no
+        # seat can be bought -- the same card contradicting itself in two sentences. The
+        # seat figure still renders (it is a fact either way); only the CLAIM ABOUT
+        # HEADROOM stands down, since headroom is exactly what is in doubt.
+        $bizCapacityPhrase190 = if ($bizCapBlocks190) { 'Tenant has Business-tier seats assigned' }
+                                else { 'Tenant has spare Business-tier capacity' }
 
         # Single-claimant vs 070-DuplicateDetection (Priority 70, runs first): each
         # branch's subject SKU may already be claimed as suite-covered by a prior
@@ -646,7 +671,7 @@
                     # sweep's OnPremises evidence -- TenantContext carries no tenant-level on-prem
                     # flag today, and wiring one is out of scope for this text-only pass; see
                     # BUGS/expert-answers-2026-08-29.md EX-08 for the follow-up.
-                    $rec.Text = "Holds $e3SrcName ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Tenant has spare Business-tier capacity$bizSeatClause190 and mailbox is well within Business Premium's mailbox capacity. $bpName ($([char]0x20AC)$($bpPrice.ToString('N2'))/mo) includes the same core desktop applications and adds Defender for Business endpoint protection at a lower price -- Business Premium is the one Business-tier plan that retains Shared Computer Activation support, though it provides Apps for Business rather than Apps for Enterprise (a few advanced Excel features may still differ), drops SharePoint from Plan 2 to Plan 1, and does not include the Intune Plan 2 / Remote Help / Advanced Analytics components bundled with E3 -- review whether any of these are in use before downgrading.$bpTeamsNote$bpUnverifiedNote This cross-family move assumes a CSP or Microsoft Customer Agreement purchasing vehicle. Under an Enterprise Agreement with an Enterprise Commitment, Business-family seats for qualified users can breach the enrollment terms -- confirm the agreement type before proceeding. Defender for Business (included in Business Premium) does not natively coexist with Defender for Endpoint P1/P2 policy structures in a mixed tenant -- review endpoint policy ownership before moving users. Business suites carry no on-premises CAL equivalency rights -- if the organization still runs on-premises Exchange or Windows servers, moved users need separate CALs.$bpMoneySentence190"
+                    $rec.Text = "Holds $e3SrcName ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). ${bizCapacityPhrase190}$bizSeatClause190 and mailbox is well within Business Premium's mailbox capacity. $bpName ($([char]0x20AC)$($bpPrice.ToString('N2'))/mo) includes the same core desktop applications and adds Defender for Business endpoint protection at a lower price -- Business Premium is the one Business-tier plan that retains Shared Computer Activation support, though it provides Apps for Business rather than Apps for Enterprise (a few advanced Excel features may still differ), drops SharePoint from Plan 2 to Plan 1, and does not include the Intune Plan 2 / Remote Help / Advanced Analytics components bundled with E3 -- review whether any of these are in use before downgrading.$bpTeamsNote$bpUnverifiedNote This cross-family move assumes a CSP or Microsoft Customer Agreement purchasing vehicle. Under an Enterprise Agreement with an Enterprise Commitment, Business-family seats for qualified users can breach the enrollment terms -- confirm the agreement type before proceeding. Defender for Business (included in Business Premium) does not natively coexist with Defender for Endpoint P1/P2 policy structures in a mixed tenant -- review endpoint policy ownership before moving users. Business suites carry no on-premises CAL equivalency rights -- if the organization still runs on-premises Exchange or Windows servers, moved users need separate CALs.$bpMoneySentence190"
                     $rec.Savings = if ($bpHoldMeasured) { $e3AnnSave } else { 0 }
                     $rec.Confidence = if ($bpHoldMeasured) { 'Medium' } else { 'Review' }
                     $rec.Tier = 2
@@ -681,7 +706,7 @@
                 $rec.Tag = 'APPS_ARBITRAGE'
                 # EX-07(a): disclosure inserted BEFORE the trailing money sentence so
                 # "Potential savings: ..." stays last and keeps chipping its euro badge.
-                $rec.Text = "Holds Apps for Enterprise ($([char]0x20AC)$($entAppPrice.ToString('N2'))/mo). Tenant has spare Business-tier capacity$bizSeatClause190. Apps for Business ($([char]0x20AC)$($bizAppPrice.ToString('N2'))/mo) includes the same core desktop applications at a lower price, though $(Get-AppsForBusinessScaNote) This cross-family move assumes a CSP or Microsoft Customer Agreement purchasing vehicle. Under an Enterprise Agreement with an Enterprise Commitment, Business-family seats for qualified users can breach the enrollment terms -- confirm the agreement type before proceeding. Potential savings: $([char]0x20AC)$(([math]::Round($entAppPrice - $bizAppPrice, 2)).ToString('N2'))/mo ($([char]0x20AC)$($appArbSavings.ToString('N2'))/yr)."
+                $rec.Text = "Holds Apps for Enterprise ($([char]0x20AC)$($entAppPrice.ToString('N2'))/mo). ${bizCapacityPhrase190}$bizSeatClause190. Apps for Business ($([char]0x20AC)$($bizAppPrice.ToString('N2'))/mo) includes the same core desktop applications at a lower price, though $(Get-AppsForBusinessScaNote) This cross-family move assumes a CSP or Microsoft Customer Agreement purchasing vehicle. Under an Enterprise Agreement with an Enterprise Commitment, Business-family seats for qualified users can breach the enrollment terms -- confirm the agreement type before proceeding. Potential savings: $([char]0x20AC)$(([math]::Round($entAppPrice - $bizAppPrice, 2)).ToString('N2'))/mo ($([char]0x20AC)$($appArbSavings.ToString('N2'))/yr)."
                 $rec.Savings = $appArbSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
                 # BF-146 producer stamp (batch-B class (b)), inside the positive-delta guard.
                 # Fixed subject SKU, matching this branch's own gate at :530-531 -- and the same

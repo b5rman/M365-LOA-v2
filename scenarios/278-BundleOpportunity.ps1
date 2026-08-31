@@ -43,9 +43,20 @@
         # report would carry 190 saying the seats cannot be purchased and 278 booking a
         # saving that requires purchasing them.
         #
-        # MEASURED ONLY (190's rule): the -1 sentinel for an absent key leaves behaviour
-        # unchanged, so a TenantContext that never carried the figure never loses a finding.
-        $bizProvisioned278 = if ($tenant.ContainsKey('BusinessFamilyProvisioned')) { [int]$tenant.BusinessFamilyProvisioned } else { -1 }
+        # UNMEASURED SUPPRESSES, exactly like the BusinessFamilyConsumed sentinel above --
+        # a draft of this used a -1 that fell through instead, contradicting its own
+        # neighbour three lines up. ContainsKey is TRUE for a key set to $null or '', and
+        # [int] casts both to 0, which would read as zero seats provisioned: the most
+        # permissive answer possible, on a figure nobody measured. TryParse is what
+        # separates a measured 0 from no answer at all.
+        $bizProvisioned278 = 0
+        $bizProvMeasured278 = ($tenant.ContainsKey('BusinessFamilyProvisioned') -and
+            [int]::TryParse([string]$tenant.BusinessFamilyProvisioned, [ref]$bizProvisioned278) -and
+            $bizProvisioned278 -ge 0)
+        if (-not $bizProvMeasured278) {
+            Write-Log "BusinessFamilyProvisioned missing or unreadable in TenantContext -- BUNDLE_OPPORTUNITY suppressed (the 300-seat limit counts provisioned seats and cannot be confirmed)" -Level WARN
+            return $null
+        }
         if ($bizProvisioned278 -ge 300) { return $null }
 
         # Check for standalone app SKUs

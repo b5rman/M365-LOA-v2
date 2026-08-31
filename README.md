@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 6,161 tests
+tests/                                   # 29 Pester test files, 6,166 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -490,11 +490,22 @@ Current: **v0.9.191** -- latest change below; the full history (196 entries) is 
   that had just been told it cannot buy Business seats. It now reads the same
   provisioned figure and stays silent at the limit, so the two cards can no longer
   disagree in the same report.
+- **An unconfirmable seat count is treated as a reason to hold back, not to proceed.**
+  Where the audit cannot establish how many Business seats the tenant has provisioned,
+  the cross-family cards state that plainly and claim no saving, and the consolidation
+  card stays silent. A withheld figure can be recovered on the next run; a purchase the
+  customer cannot make cannot be. The card says which of the two situations it is in --
+  seats genuinely exhausted, or a count that could not be read -- and never quotes a
+  seat number it did not measure.
+- **A blocked card no longer opens by claiming capacity it then says cannot be bought.**
+  Two of the cross-family cards led with "spare Business-tier capacity" and closed by
+  saying no further Business seat can be purchased. The seat figure still appears; the
+  claim about headroom stands down, since headroom is exactly what is in question.
 - **A compliance count no longer contradicts itself.** The text summary printed the frontline
   desktop breach count indented beneath a "Licensing check flags" total that did not include
   it, so a tenant whose only compliance finding was three such breaches read "0 total" with a
   "3" underneath.
-- **Test coverage**: gated on 6,161 passing Pester tests (32 added, measured against the
+- **Test coverage**: gated on 6,166 passing Pester tests (37 added, measured against the
   6,129 on the previous release), including the provisioned-but-unassigned tenant that was
   previously invisible, both suspended-seat directions, a control proving a genuine breach
   on live seats is never framed as recoverable inventory, and a culture-pinned check that
