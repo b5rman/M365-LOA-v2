@@ -1,10 +1,21 @@
 # Changelog
 
-Current: **v0.9.190**
+Current: **v0.9.191**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.191 -- Live phone routes and blocked sign-in stand Conditional Access down
+
+- **Teams Phone Review no longer lists people whose Direct Routing or PSTN call log
+  already proves a live route.** Those seats were confirmed-keep and were becoming the
+  primary category. Phone with no route evidence is still listed. A dormant or
+  never-signed-in account that still shows call-log use still gets the card so Phone is
+  not reclaimed with the rest of the licence.
+- **Conditional Access (and risk-based CA) findings are no longer raised on accounts
+  with sign-in blocked.** CA does not evaluate if nobody can sign in. Defender for
+  Office 365 on those mailboxes is still reported, because mail still flows.
 
 ### v0.9.190 -- The report says how much Purview is actually configured
 
