@@ -43,14 +43,23 @@ Pester test count the change was gated on. The current release is summarised in
   move that the purchase would refuse. Where the audit can see the tenant is at or over the
   limit, the card stays and says so instead of quoting an amount. Where it cannot establish
   the figure, nothing changes.
+- **The consolidation card respects the same limit.** Withdrawing the cross-family
+  saving had an unintended consequence: a separate card that proposes consolidating
+  a la carte licences into Business Standard stood down only while the cross-family
+  card was claiming money, so withdrawing that claim let it through -- on a tenant
+  that had just been told it cannot buy Business seats. It now reads the same
+  provisioned figure and stays silent at the limit, so the two cards can no longer
+  disagree in the same report.
 - **A compliance count no longer contradicts itself.** The text summary printed the frontline
   desktop breach count indented beneath a "Licensing check flags" total that did not include
   it, so a tenant whose only compliance finding was three such breaches read "0 total" with a
   "3" underneath.
-- **Test coverage**: gated on 6,155 passing Pester tests (26 added, measured against the
+- **Test coverage**: gated on 6,161 passing Pester tests (32 added, measured against the
   6,129 on the previous release), including the provisioned-but-unassigned tenant that was
-  previously invisible, both suspended-seat directions, and a control proving a genuine
-  breach on live seats is never framed as recoverable inventory.
+  previously invisible, both suspended-seat directions, a control proving a genuine breach
+  on live seats is never framed as recoverable inventory, and a culture-pinned check that
+  the withheld amount is printed whole, and is still printed at all on hosts that group
+  thousands with a space or an apostrophe rather than a comma.
 
 ### v0.9.190 -- The report says how much Purview is actually configured
 

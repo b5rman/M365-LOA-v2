@@ -32,6 +32,22 @@
         }
         if ($bizFamilyConsumed -ge 250) { return $null }
 
+        # THE CAP IS ON PROVISIONED SEATS, and the gate above cannot see them. A tenant
+        # provisioned at/over 300 with seats still unassigned passes the assigned check
+        # while commerce refuses the very Business Standard seat this card tells the
+        # customer to buy -- the same correction made in 190-Arbitrage.
+        #
+        # This became REACHABLE when 190 started withdrawing its cap-blocked cards: the
+        # APPS_ARBITRAGE defer below is SAVINGS-AWARE, so zeroing 190's card stops that
+        # defer firing and hands the user straight to this scenario. Without this gate the
+        # report would carry 190 saying the seats cannot be purchased and 278 booking a
+        # saving that requires purchasing them.
+        #
+        # MEASURED ONLY (190's rule): the -1 sentinel for an absent key leaves behaviour
+        # unchanged, so a TenantContext that never carried the figure never loses a finding.
+        $bizProvisioned278 = if ($tenant.ContainsKey('BusinessFamilyProvisioned')) { [int]$tenant.BusinessFamilyProvisioned } else { -1 }
+        if ($bizProvisioned278 -ge 300) { return $null }
+
         # Check for standalone app SKUs
         $standaloneAppSkus = Get-StandaloneAppsSkus
         $appSku = $ctx.SkuList | Where-Object { $_ -in $standaloneAppSkus } | Select-Object -First 1

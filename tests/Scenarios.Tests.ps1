@@ -19841,6 +19841,46 @@ Describe 'Scenario evaluation -- 278-BundleOpportunity price fallback' {
         return $tenant
     }
 
+    It 'a tenant provisioned at the cap gets no consolidation card -- it cannot buy the seat' {
+        # THE CONTRADICTION THIS GATE EXISTS TO PREVENT, found by grok on PR #233.
+        # 190-Arbitrage withdraws its cap-blocked cards by zeroing Savings. The
+        # APPS_ARBITRAGE defer in 278 is SAVINGS-AWARE, so that zeroing stops the defer
+        # firing and hands the user to this scenario -- whose own gate reads ASSIGNED
+        # seats and so cannot see a tenant provisioned at the cap with seats unassigned.
+        # The report would then carry 190 saying the Business seats cannot be purchased
+        # beside 278 booking a saving that requires purchasing one.
+        $tenant = New-Bundle278Tenant          # 10 seats ASSIGNED -- passes the old gate
+        $tenant.BusinessFamilyProvisioned = 300 # ...but provisioned AT the cap
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.SkuList = @('EXCHANGEDESKLESS', 'OFFICESUBSCRIPTION')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario278) -Context $ctx -TenantContext $tenant
+        @($results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }).Count | Should -Be 0 -Because 'a card telling the customer to buy Business Standard must not fire when commerce would refuse the seat'
+    }
+
+    It 'CONTROL: real provisioned headroom still produces the consolidation card' {
+        # Without this the gate above could pass by suppressing everything.
+        $tenant = New-Bundle278Tenant
+        $tenant.BusinessFamilyProvisioned = 120
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.SkuList = @('EXCHANGEDESKLESS', 'OFFICESUBSCRIPTION')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario278) -Context $ctx -TenantContext $tenant
+        @($results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }).Count | Should -Be 1
+    }
+
+    It 'an UNMEASURED provisioned figure changes nothing -- findings are not withdrawn on absent data' {
+        # 190's rule: only a MEASURED figure blocks. New-Bundle278Tenant sets no
+        # BusinessFamilyProvisioned key at all, which is the pre-plumbing shape.
+        $tenant = New-Bundle278Tenant
+        $tenant.ContainsKey('BusinessFamilyProvisioned') | Should -BeFalse -Because 'this test is only meaningful while the key is genuinely absent'
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.SkuList = @('EXCHANGEDESKLESS', 'OFFICESUBSCRIPTION')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario278) -Context $ctx -TenantContext $tenant
+        @($results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }).Count | Should -Be 1
+    }
+
     It 'Rec text credits the consolidation target with the 100 GB mailbox (packaging 2026)' {
         # The consolidation TARGET is always M365 Business Standard -- its licensed
         # mailbox is now 100 GB (Microsoft summer 2026 packaging update), not 2 GB's
@@ -62531,6 +62571,89 @@ Describe 'BF-190-CAP: a cross-family move must be purchasable, not merely afford
         $c[0].Confidence | Should -Be 'Review'
         $c[0].Text | Should -Match 'cannot be purchased'
         $c[0].Text | Should -Match '300 Business-family seats provisioned'
+    }
+
+    It 'the withdrawn figure survives the rewrite intact -- decimals and all' {
+        # THE REGRESSION THIS DESCRIBE MISSED FIRST TIME ROUND, and it is CULTURE-DEPENDENT,
+        # which is why it hid. The zero-fork rewrite used 'Potential savings: ([^.]+)\.' and
+        # [^.]+ stops at the first period. All four money sentences are built with
+        # ToString('N2'), which follows the CURRENT CULTURE:
+        #
+        #   comma-decimal host (nl-NL, de-DE ...) -> 'EUR 2,33/mo' -- no period, no bug
+        #   period-decimal host (en-US, en-GB ...) -> 'EUR 2.33/mo' -- capture stops at the
+        #     DECIMAL POINT and the card reads 'worth EUR 2 -- shown for comparison only and
+        #     not booked here.33/mo (EUR 27.96/yr).' : a wrong figure and a torn sentence, on
+        #     EVERY blocked card.
+        #
+        # So the culture is PINNED here rather than inherited -- on a European dev box the
+        # guard would pass while the defect shipped to any en-US consultant. Restored in
+        # finally so no later test inherits it.
+        $prev = [System.Threading.Thread]::CurrentThread.CurrentCulture
+        try {
+            [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::new('en-US')
+            $c = Get-Cap190Card 300
+            $c.Count | Should -Be 1 -Because 'no assertion below means anything without a card'
+            $t = $c[0].Text
+
+            # Non-vacuity: the fixture really did render a period-decimal amount, so the
+            # assertions below are exercising the shape that breaks.
+            $t | Should -Match '\d+\.\d{2}/yr' -Because 'the pinned culture must actually produce a period decimal, or this test proves nothing'
+
+            # The figure survives whole: amount, then the clause, then the period.
+            $t | Should -Match 'worth [^ ]+/mo \([^ ]*\d+\.\d{2}/yr\) -- shown for comparison only and not booked here\.'
+
+            # And the tell-tale wreckage is absent: no orphaned decimal tail after the clause.
+            $t | Should -Not -Match 'not booked here\.\d'
+
+            # The booking voice is gone -- the contract this rewrite exists to keep.
+            $t | Should -Not -Match 'Potential savings:'
+
+            # And the rewrite is not cosmetic: the figure is genuinely withheld.
+            $c[0].Savings | Should -Be 0
+
+            # THE PRECONDITION THE REGEX RESTS ON, pinned rather than assumed. The anchor
+            # '\.\s*$' is only correct while the money sentence is LAST -- the repo's
+            # money-last contract, which extractAmount also depends on. If a later edit
+            # ever appends prose after it on a cap-bound route, greedy .+ would swallow
+            # that prose into the withheld amount. Proved on the UNBLOCKED card, where
+            # the money sentence is still present and untouched.
+            $u = Get-Cap190Card 200
+            $u.Count | Should -Be 1
+            $u[0].Text | Should -Match 'Potential savings: [^ ]+/mo \([^ ]*\d+\.\d{2}/yr\)\.\s*$' -Because 'the money sentence must be the last thing in the card, or the anchored rewrite captures prose'
+        } finally {
+            [System.Threading.Thread]::CurrentThread.CurrentCulture = $prev
+        }
+    }
+
+    It 'the rewrite pattern is culture-proof -- N2 grouping is not just comma and period' {
+        # A draft of this fix matched the amount with [\d,.]+ and it was WRONG. ToString('N2')
+        # follows the host culture, and grouping separators outside ',' and '.' exist and are
+        # ordinary: fr-FR uses U+202F (narrow no-break space), de-CH uses U+2019 (apostrophe).
+        # On those hosts a character-class pattern silently fails to match, the text is left
+        # UNEDITED, and a card booking EUR 0 keeps saying 'Potential savings: ...' -- strictly
+        # worse than the bug being fixed, because the dashboard then badges it as real money.
+        #
+        # Tested against the pattern READ FROM THE SOURCE, not a copy: a copy would keep
+        # passing after someone 'tidied' the real one back to a character class.
+        $src = Get-Content (Join-Path (Split-Path $PSScriptRoot -Parent) 'scenarios/190-Arbitrage.ps1') -Raw
+        $m = [regex]::Match($src, "(?m)^\s+'(Potential savings: .+?)',\s*$")
+        $m.Success | Should -BeTrue -Because 'the rewrite pattern must be locatable in 190, or this test guards a copy'
+        $pattern = $m.Groups[1].Value
+
+        $eur = [char]0x20AC
+        foreach ($cultureName in @('en-US','nl-NL','fr-FR','de-CH')) {
+            $ci = [System.Globalization.CultureInfo]::new($cultureName)
+            # Four figures, deliberately over 1000 so the GROUPING separator is exercised.
+            $mo = (1234.56).ToString('N2', $ci)
+            $yr = (14814.72).ToString('N2', $ci)
+            $card = "Some prose. Potential savings: $eur$mo/mo ($eur$yr/yr)."
+            $card | Should -Match $pattern -Because "a legitimate card formatted under $cultureName must still be rewritten, or its booking voice survives on a zero-savings card"
+        }
+
+        # And the loud-failure contract still holds: prose after the money sentence must NOT
+        # match, so the text is left alone and the zero-fork assertion above catches it.
+        $violation = "Some prose. Potential savings: $eur`8.70/mo ($eur`104.40/yr). Trailing note."
+        $violation | Should -Not -Match $pattern -Because 'prose after the money sentence must refuse to match rather than be swallowed into the amount'
     }
 
     It 'withdraws the saving over the cap' {

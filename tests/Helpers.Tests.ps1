@@ -7511,6 +7511,26 @@ Describe 'Business Center removal -- the FULL blast radius, in both directions' 
         $r.MatchedBusinessSkus | Should -Not -Contain 'MICROSOFT_BUSINESS_CENTER'
     }
 
+    It 'CONSUMER 1b: the exclusion also holds on the PROVISIONED axis, which is what the cap counts' {
+        # CONSUMER 1 proves the exclusion only for CONSUMED seats. The provisioned accumulator
+        # runs BEFORE the ConsumedUnits gate and off the same $bizPattern, so it needs its own
+        # proof -- and it is the axis Microsoft's 300 limit is actually on, so a leak here
+        # inflates the customer-facing cap warning directly.
+        #
+        # Asserted as EXACT SPB-only figures rather than 'stays zero': a zero also passes when
+        # the accumulator never ran at all, which would make the guard vacuous. These numbers
+        # can only be produced by counting SPB and skipping Business Center.
+        $r = Get-TenantFamilyInfo -SkuData $script:bcSkuData -SubscribedSkus @(
+            (New-BcSku -Pn 'SPB' -Consumed 240 -Enabled 250 -Warning 10 -Suspended 5),
+            (New-BcSku -Pn 'MICROSOFT_BUSINESS_CENTER' -Consumed 20 -Enabled 400 -Warning 30 -Suspended 70))
+
+        $r.BizFamilyActiveProvisioned | Should -Be 260 -Because 'SPB Enabled 250 + Warning 10, and nothing from the free portal SKU'
+        $r.BizFamilySuspended         | Should -Be 5   -Because "SPB's 5, not Business Center's 70"
+        $r.BizFamilyProvisioned       | Should -Be 265 -Because 'active + suspended, both SPB-only'
+        $r.MatchedBusinessProvisionedSkus | Should -Not -Contain 'MICROSOFT_BUSINESS_CENTER'
+        $r.MatchedBusinessProvisionedSkus | Should -Contain 'SPB' -Because 'the real trio SKU must still be counted -- otherwise this test passes by counting nothing'
+    }
+
     It 'CONSUMER 2 (was undisclosed): it also moves CombinedArbitrageSeats, which gates 190/195/080/279' {
         # $bizConsumed feeds CombinedArbitrageSeats, not just BizFamilyConsumed. At 245 + 10 the
         # pre-fix total was 255 -- over the 250 bar -- so the arbitrage gates were CLOSED by ten

@@ -697,8 +697,11 @@
         # A measured at-or-over-cap tenant cannot buy the Business seats these routes require,
         # so the saving is withdrawn and the reason stated. CROSS-FAMILY TAGS ONLY -- E3_TO_E1
         # moves within the Enterprise family and provisions no Business seat, so it is
-        # deliberately untouched. Applied at the single exit rather than in four branches: a
-        # branch added later is covered without anyone remembering.
+        # deliberately untouched. Applied at the single exit rather than in four branches so
+        # the rewrite itself lives in ONE place -- but note the gate is the explicit tag list
+        # below, NOT the single exit: A NEW CROSS-FAMILY ROUTE MUST BE ADDED TO
+        # $capBoundTags190 OR IT KEEPS BOOKING A SAVING THE TENANT CANNOT BUY. The list is
+        # explicit on purpose (E3_TO_E1 must stay out), so it cannot be derived.
         if ($bizCapBlocks190) {
             $capBoundTags190 = @('E1_TO_BASIC','E3_TO_BP','APPS_ARBITRAGE')
             foreach ($r190 in $results) {
@@ -711,7 +714,32 @@
                     # 'Potential savings:' beside a withdrawn figure (the repo's standing
                     # zero-fork contract; 195/210/232 all render the same way).
                     $r190.Text = [regex]::Replace($r190.Text,
-                        'Potential savings: ([^.]+)\.',
+                        # SHAPE-ANCHORED, and both halves of that matter.
+                        #
+                        # NOT '([^.]+)\.': [^.]+ stops at the first period, which in an N2
+                        # amount is the DECIMAL POINT. That rendered "worth EUR 104 -- shown
+                        # for comparison only and not booked here.40/yr." -- a wrong figure
+                        # and a torn sentence. It was invisible on a comma-decimal host and
+                        # broke EVERY card on a period-decimal one.
+                        #
+                        # NOT '(.+)\.\s*$' either, though that fixes the figure: a bare .+
+                        # would SILENTLY swallow any prose appended after the money sentence
+                        # into the withheld amount. Matching the amount's SHAPE means a
+                        # future money-last violation fails to match at all, leaving the
+                        # text unedited with its booking voice intact -- which the zero-fork
+                        # test catches loudly. Loud beats silently-mangled prose.
+                        #
+                        # ANCHORED ON STRUCTURE, NOT ON A CHARACTER CLASS. A draft used
+                        # [\d,.]+ for the amount; that is WRONG, because N2 grouping is not
+                        # limited to ',' and '.'  -- fr-FR renders 1 234,56 with U+202F
+                        # (narrow no-break space) and de-CH renders 1'234.56 with U+2019.
+                        # On those hosts the amount would not match, the text would be left
+                        # unedited, and a card booking EUR 0 would KEEP its booking voice --
+                        # the very defect this rewrite exists to prevent. The lazy .*? pair
+                        # is bounded by the literal '/mo (' and '/yr)' suffixes, so it is
+                        # culture-proof while still refusing a trailing prose sentence
+                        # (which would put text between '/yr)' and the terminal period).
+                        'Potential savings: (.*?/mo \(.*?/yr\))\.\s*$',
                         'That move would otherwise be worth $1 -- shown for comparison only and not booked here.')
                     $r190.Text = $r190.Text + $bizCapNote190
                 }
