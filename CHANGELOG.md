@@ -63,11 +63,17 @@ Pester test count the change was gated on. The current release is summarised in
   activity is joining meetings by phone is exactly the account that log hides. It is now
   covered by the same review. No figure changes on the reference tenant: no dormant account
   there holds Audio Conferencing.
+- **The review now applies by default, with two named exceptions.** Deciding case by case
+  which cards needed the caveat kept missing one -- most recently the admin service-account
+  card, which ends by suggesting the account be converted to a workload identity and would
+  have taken the phone line with it. Every card on such an account now carries the caveat
+  unless it concludes nothing about the licence: the onboarding watch and the sign-in
+  hygiene review. No figure changes; the newly covered cards were already booking nothing.
 - **What moves and what does not.** The coverage wording, the add-on row and the console
   warning move no figure anywhere -- every subtotal, the pool total and the headline
   optimisation figure are derived exactly as before. The telephony fix does move money,
   by design: it withdraws one incorrect claim on the reference tenant.
-- **Test coverage**: gated on 6,102 passing Pester tests (62 added, measured against the
+- **Test coverage**: gated on 6,105 passing Pester tests (65 added, measured against the
   6,040 on the previous release), including both directions of every new guard -- the
   conversion still fires when call records are absent and when they confirm silence, and
   the suppression is pinned tag-agnostically so it cannot hand the same euros to any

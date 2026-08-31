@@ -62396,6 +62396,47 @@ Describe 'BF-PSTN-UNMEASURED: a hedged card renders no savings BADGE, whatever a
             $r.Text | Should -Match 'holds a telephony license' -Because "the caveat must reach the conversion card too"
         }
     }
+    It 'an admin AUTOMATION_ACCOUNT card is hedged (Tier 2, Savings 0, still concludes)' {
+        # The hole that ended the enumerate-the-concluding-shapes approach. Both admin
+        # AUTOMATION_ACCOUNT cards sit at Tier 2 / Savings 0 -- outside every version of the
+        # old predicate -- and close with "consider whether converting to a dedicated
+        # Workload Identity is appropriate", which would take the phone line with it.
+        $c = New-BaseUserContext
+        $c.IsDormant = $true; $c.DaysSinceSignIn = 400; $c.AnnualCost = 588.48
+        $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $true
+        $c.AdminRolesDisplay = 'Global Reader'
+        $c.EmailSend = 0; $c.EmailReceive = 0; $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+        $c.HasAnyActivity = $false; $c.SkuList = @('MCOEV','SPB')
+        $res = @(Invoke-Scenarios -Scenarios @($script:e040) -Context $c -TenantContext (New-TestTenantContext))
+        $res.Count | Should -BeGreaterThan 0
+        $auto = @($res | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' })
+        if ($auto.Count -gt 0) {
+            foreach ($r in $auto) {
+                $r.Text | Should -Match 'holds a telephony license' -Because 'a conversion conclusion needs the caveat whatever its tier'
+            }
+        }
+        # Whichever card this shape produces, nothing may be booked and nothing may
+        # conclude without the caveat.
+        foreach ($r in $res) {
+            if ($r.Tag -in @('ONBOARDING_WATCH','STALE_SIGNIN')) { continue }
+            $r.Savings | Should -Be 0
+            $r.Text | Should -Match 'holds a telephony license'
+        }
+    }
+    It 'CONTROL: a non-concluding tag is NOT hedged' {
+        # STALE_SIGNIN describes an account that IS working -- no removal, no conversion, no
+        # money. Hedging it would append a caveat to a card that concludes nothing, which is
+        # noise. Pins the exception so the inverted predicate cannot quietly swallow it.
+        $c = New-BaseUserContext
+        $c.IsDormant = $false; $c.DaysSinceSignIn = 400
+        $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false; $c.AnnualCost = 588.48
+        $c.EmailSend = 60; $c.EmailReceive = 60; $c.TeamsTotal = 30
+        $c.HasAnyActivity = $true; $c.SkuList = @('MCOEV','SPB')
+        $res = @(Invoke-Scenarios -Scenarios @($script:e040) -Context $c -TenantContext (New-TestTenantContext))
+        foreach ($r in @($res | Where-Object { $_.Tag -eq 'STALE_SIGNIN' })) {
+            $r.Text | Should -Not -Match 'holds a telephony license' -Because 'this card concludes nothing about the licence'
+        }
+    }
     It '040: the card names the SPECIFIC gap, not a generic one' {
         # 040 previously had no cause pin at all -- it would have passed with the cause
         # hardcoded to one wording for every gap.

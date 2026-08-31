@@ -7355,6 +7355,23 @@ Describe 'Test-HoldsTelephonyLicence -- suite-bundled telephony' {
         Test-HoldsTelephonyLicence -SkuList @('SPE_E5') -EffectiveSkuSet @('MCOSTANDARD') |
             Should -BeFalse -Because 'a disabled phone plan cannot place a call either'
     }
+    It 'DRIFT GUARD: covers every SKU the module itself calls a phone plan' {
+        # DERIVED from Initialize-SkuData's own TeamsPhoneSkus / CallingPlanSkus, not a
+        # hand-copied list. The predicate's regex was widened twice by review (first
+        # TEAMS_PHONE_STANDARD, then MCOMEETADV) because nothing tied it to the catalogue.
+        # Now a phone SKU added to either set fails here until the hedge covers it.
+        $sd = Initialize-SkuData -ScriptRoot (Split-Path $PSScriptRoot -Parent)
+        $phone = @()
+        foreach ($k in @('TeamsPhoneSkus','CallingPlanSkus')) {
+            $sd[$k] | Should -Not -BeNullOrEmpty -Because "$k must exist for this guard to mean anything"
+            $phone += @($sd[$k])
+        }
+        $phone.Count | Should -BeGreaterThan 8 -Because 'a truncated set would make this guard vacuous'
+        foreach ($sku in $phone) {
+            Test-HoldsTelephonyLicence -SkuList @($sku) |
+                Should -BeTrue -Because "$sku is a phone plan by this module's own definition, so unmeasured call data must hedge it"
+        }
+    }
     It 'matches Audio Conferencing, whose usage is visible ONLY in the call log' {
         # getPstnCalls folds dial-in/dial-out rows (conf_in/conf_out) into the same log
         # (Helpers.psm1:1881), and 095 already treats a standalone MCOMEETADV holder's idle

@@ -865,15 +865,21 @@
                 # left exactly those cards advising removal with no caveat (CodeRabbit,
                 # #231). No money moves: the amount was already 0. Tier 1 -> 2 also closes
                 # the D5 trap, where OutputWriter re-inflates such a rec to full cost.
-                # The predicate is "does this card CONCLUDE removal or conversion", not
-                # "does it book money". Three ways to conclude one: a booked figure, a
-                # Tier-1 removal, or a SHARED_MBX_CANDIDATE conversion. The last one can
-                # sit at Tier 2 / Savings 0 / Confidence HIGH -- the MDO Path A netting
-                # clamps to exactly 0 for a Kiosk-only mailbox in MDO scope (reproduced,
-                # see the netting comment on the Path A/B card) -- and that card still
-                # recommends converting or removing what may be a live phone line
-                # (CodeRabbit, #231).
-                if ($hr.Savings -gt 0 -or $hr.Tier -eq 1 -or $hr.Tag -eq 'SHARED_MBX_CANDIDATE') {
+                # ENUMERATE WHAT CONCLUDES NOTHING, NOT WHAT DOES. This predicate was
+                # widened three times (money -> +Tier 1 -> +conversion tag) and was still
+                # wrong: both ADMIN AUTOMATION_ACCOUNT cards sit at Tier 2 / Savings 0 and
+                # end "consider whether converting to a dedicated Workload Identity is
+                # appropriate" -- a conversion conclusion that would take the phone line
+                # with it. Listing the concluding shapes will always lose that race, so
+                # the default is now HEDGE and the exceptions are named.
+                #
+                # Both exceptions conclude nothing about the licence: ONBOARDING_WATCH says
+                # "provisioned recently, give it time" and STALE_SIGNIN describes an account
+                # that IS working. Both are unconditionally Savings 0, so excluding them
+                # withholds nothing. A NEW tag is hedged until someone decides otherwise --
+                # the safe direction, since the failure mode is a withheld saving, not a
+                # booked one.
+                if ($hr.Tag -notin @('ONBOARDING_WATCH','STALE_SIGNIN')) {
                     $hr.Savings    = 0
                     $hr.Confidence = 'Review'
                     if ($hr.Tier -eq 1) { $hr.Tier = 2 }
