@@ -172,7 +172,7 @@ section carries the per-area summary. Re-verified row by row against the scenari
 | 137 | **Never signed in** | Licensed user who has never signed in — the license may have been assigned but never used; accounts under 60 days old are treated as onboarding |
 | 138 | **Onboarding watch** | Licensed account 30-59 days old with no sign-in yet — expected provisioning lag, no saving claimed; re-check once the account passes 60 days |
 | 139 | **Stale sign-in review** | No interactive sign-in beyond the threshold but measurable workload activity (background token refreshes keep the account working) — a sign-in hygiene review, not a reclaim; suppressed for clearly active users |
-| 140 | **Shared-mailbox conversion candidate** | Dormant or never-signed-in user mailbox that only receives mail — conversion to a free shared mailbox may free the license; hold, archive and size blockers keep it a review item; the most recent date anyone sent or read from the mailbox is stated, or the absence of one is named |
+| 140 | **Shared-mailbox conversion candidate** | Dormant or never-signed-in user mailbox that only receives mail — conversion to a free shared mailbox may free the license; hold, archive and size blockers keep it a review item; a confirmed record of PSTN or Direct Routing calls stands the offer down entirely, since a desk phone or reception line produces no interactive sign-in; the most recent date anyone sent or read from the mailbox is stated, or the absence of one is named |
 
 ## Usage Observations (standalone licenses only)
 | # | Check | Description |

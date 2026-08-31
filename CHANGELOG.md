@@ -1,10 +1,49 @@
 # Changelog
 
-Current: **v0.9.188**
+Current: **v0.9.189**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.189 -- A phone line in daily use is no longer proposed for removal
+
+- An account that places and receives real telephone calls is no longer offered for
+  shared-mailbox conversion or license removal on the strength of its sign-in record. A
+  desk phone or reception line produces no interactive sign-in at all, so the audit read
+  it as dormant -- while another section of the same card reported its calls. On the
+  reference tenant one account was proposed for removal at EUR 588.48 while its own
+  assessment stated that a PSTN route was configured and in use.
+- The finding is corrected rather than silenced. The account keeps a review card that
+  now names the call activity as the reason, so a reader can see why no reclaim was
+  proposed. Whether a phone-only account still needs its full license is left as a
+  question for the reviewer rather than turned into an automatic saving.
+- Incomplete call data never suppresses a finding -- only a confirmed record of calls
+  does. Where call records were not collected at all, behaviour is unchanged.
+- **The security and compliance coverage columns now say what they measure.** They report
+  what each license entitles an account to, never what is switched on. On the reference
+  tenant 263 users read "Advanced" compliance coverage while that tenant had no DLP
+  policies, no sensitivity labels and no retention policies configured -- and nothing in
+  the report contradicted it, because the check that would have is E5-gated and never
+  fired. The values now read "Advanced (entitlement)". The column names are unchanged.
+- **An idle add-on is counted rather than priced at zero.** Where a user's idle Visio,
+  Project or Power BI license is already counted inside another finding's saving, the
+  summary row read "1 user / EUR 0,00" -- as though the finding were worth nothing. It
+  now shows the count with no amount, and says the amount sits with that user's main
+  finding. On the reference tenant that row was concealing a EUR 145.20 Power BI Pro
+  seat: the same idle seat that would resolve the tenant's failed Power BI assignment
+  without buying anything.
+- A console warning that named five standalone products as unmapped suites is silenced.
+  Console output only; no report content depended on it.
+- **What moves and what does not.** The coverage wording, the add-on row and the console
+  warning move no figure anywhere -- every subtotal, the pool total and the headline
+  optimisation figure are derived exactly as before. The telephony fix does move money,
+  by design: it withdraws one incorrect claim on the reference tenant.
+- **Test coverage**: gated on 6,059 passing Pester tests (19 added, measured against the
+  6,040 on the previous release), including both directions of every new guard -- the
+  conversion still fires when call records are absent and when they confirm silence, and
+  the suppression is pinned tag-agnostically so it cannot hand the same euros to any
+  other finding.
 
 ### v0.9.188 -- An unattended/RPA license on a person's account gets a three-state review
 

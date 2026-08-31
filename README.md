@@ -443,38 +443,46 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.188** -- latest change below; the full history (193 entries) is in
+Current: **v0.9.189** -- latest change below; the full history (194 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.188 -- An unattended/RPA license on a person's account gets a three-state review
+### v0.9.189 -- A phone line in daily use is no longer proposed for removal
 
-- A new check reads accounts holding an unattended/RPA license (for example Microsoft 365
-  E3 Unattended) and separates three situations instead of treating them alike: the person
-  is covered by a standard user license beside it, the account is doing the automation work
-  the license was bought for, or the only substantive license on the account is the
-  unattended one while a person's own use is on record.
-- **The first version of this check rested on a wrong premise and was corrected before
-  release.** Microsoft's terms permit an unattended license on a regular user account
-  outright -- the restriction is on use: one device or virtual machine, robotic process
-  automation only. Moving the license to a dedicated bot or service identity is therefore
-  presented as good practice rather than a requirement, and the finding is about whether a
-  person's own use of Microsoft 365 is covered.
-- Only evidence a correctly-working bot does not produce counts as a person: an interactive
-  sign-in inside the run's own dormancy window, or Teams activity that needs a live
-  participant (a call, a private chat, an organized meeting). Mail counters are deliberately
-  not read -- an invoice or inbox-processing bot driving Outlook produces exactly that
-  pattern, which is the work this license exists to cover. Where the run's own sign-in
-  profiling reads the account as automation, the card says so instead of naming a person.
-- Both evidence routes disclose their own limit on the card, because neither is conclusive:
-  a robot can sign in with the account's own credentials, and an automated flow can post
-  Teams messages or create meetings as the account. Confidence is Review throughout, and the
-  finding books no savings and no compliance cost -- pricing the proper subscription would
-  be an invented figure. The dashboard's assessment guide carries the same two limits, so it
-  can never read more certain than the card it explains.
-- **Test coverage**: gated on 6,040 passing Pester tests (47 added, measured against the
-  5,993 on the previous release), including both wrong directions of every gate -- an active
-  bot on six shapes stays out of the accusation, a two-year-old sign-in and an unmeasured
-  sign-in age stay out, an automation verdict routes to its own wording, and each evidence
-  route's disclosure is pinned to its own leg so a blanket append fails.
+- An account that places and receives real telephone calls is no longer offered for
+  shared-mailbox conversion or license removal on the strength of its sign-in record. A
+  desk phone or reception line produces no interactive sign-in at all, so the audit read
+  it as dormant -- while another section of the same card reported its calls. On the
+  reference tenant one account was proposed for removal at EUR 588.48 while its own
+  assessment stated that a PSTN route was configured and in use.
+- The finding is corrected rather than silenced. The account keeps a review card that
+  now names the call activity as the reason, so a reader can see why no reclaim was
+  proposed. Whether a phone-only account still needs its full license is left as a
+  question for the reviewer rather than turned into an automatic saving.
+- Incomplete call data never suppresses a finding -- only a confirmed record of calls
+  does. Where call records were not collected at all, behaviour is unchanged.
+- **The security and compliance coverage columns now say what they measure.** They report
+  what each license entitles an account to, never what is switched on. On the reference
+  tenant 263 users read "Advanced" compliance coverage while that tenant had no DLP
+  policies, no sensitivity labels and no retention policies configured -- and nothing in
+  the report contradicted it, because the check that would have is E5-gated and never
+  fired. The values now read "Advanced (entitlement)". The column names are unchanged.
+- **An idle add-on is counted rather than priced at zero.** Where a user's idle Visio,
+  Project or Power BI license is already counted inside another finding's saving, the
+  summary row read "1 user / EUR 0,00" -- as though the finding were worth nothing. It
+  now shows the count with no amount, and says the amount sits with that user's main
+  finding. On the reference tenant that row was concealing a EUR 145.20 Power BI Pro
+  seat: the same idle seat that would resolve the tenant's failed Power BI assignment
+  without buying anything.
+- A console warning that named five standalone products as unmapped suites is silenced.
+  Console output only; no report content depended on it.
+- **What moves and what does not.** The coverage wording, the add-on row and the console
+  warning move no figure anywhere -- every subtotal, the pool total and the headline
+  optimisation figure are derived exactly as before. The telephony fix does move money,
+  by design: it withdraws one incorrect claim on the reference tenant.
+- **Test coverage**: gated on 6,059 passing Pester tests (19 added, measured against the
+  6,040 on the previous release), including both directions of every new guard -- the
+  conversion still fires when call records are absent and when they confirm silence, and
+  the suppression is pinned tag-agnostically so it cannot hand the same euros to any
+  other finding.
 
 See [LICENSE](LICENSE) for details.
