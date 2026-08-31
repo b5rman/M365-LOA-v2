@@ -14,6 +14,11 @@ Pester test count the change was gated on. The current release is summarised in
   it as dormant -- while another section of the same card reported its calls. On the
   reference tenant one account was proposed for removal at EUR 588.48 while its own
   assessment stated that a PSTN route was configured and in use.
+- This covers accounts with **no mail at all**, which is the commoner shape for a phone
+  resource: a conference-room or reception line that has never signed in and receives no
+  mail was previously booked at full cost, including when its name matched the
+  service-account naming pattern the audit looks for. Every route that could book such an
+  account is now closed, not just the shared-mailbox conversion.
 - The finding is corrected rather than silenced. The account keeps a review card that
   now names the call activity as the reason, so a reader can see why no reclaim was
   proposed. Whether a phone-only account still needs its full license is left as a
@@ -39,7 +44,7 @@ Pester test count the change was gated on. The current release is summarised in
   warning move no figure anywhere -- every subtotal, the pool total and the headline
   optimisation figure are derived exactly as before. The telephony fix does move money,
   by design: it withdraws one incorrect claim on the reference tenant.
-- **Test coverage**: gated on 6,059 passing Pester tests (19 added, measured against the
+- **Test coverage**: gated on 6,064 passing Pester tests (24 added, measured against the
   6,040 on the previous release), including both directions of every new guard -- the
   conversion still fires when call records are absent and when they confirm silence, and
   the suppression is pinned tag-agnostically so it cannot hand the same euros to any
