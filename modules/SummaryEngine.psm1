@@ -586,7 +586,13 @@ function Build-ExecutiveSummary {
     # EX-06 (rulings F6/F10, 2026-08-29): MatchedBusinessSkus is TRIO-ONLY (Business
     # Basic/Standard/Premium) since the Get-TenantFamilyInfo split -- Apps for Business
     # has its own separate, commerce-blocked 300 cap and no longer inflates this count.
-    $tfWarnInfo = Get-TenantFamilyInfo -SubscribedSkus $SubscribedSkus
+    # -SkuData matches M365-LOA-v08.ps1's contract: without it $aliases is empty, so only the
+    # HELD spelling is tested and a partnumber that matches only through PlanCapabilityAliases
+    # would be counted by the orchestrator and missed here. Latent today (all 18 catalogue trio
+    # spellings match on the held form) -- passed so the two copies cannot diverge later.
+    $tfSkuData = if ($SkuInventoryData -is [hashtable] -and $SkuInventoryData.ContainsKey('SkuData')) { $SkuInventoryData.SkuData } else { $null }
+    $tfWarnInfo = if ($null -ne $tfSkuData) { Get-TenantFamilyInfo -SubscribedSkus $SubscribedSkus -SkuData $tfSkuData }
+                  else { Get-TenantFamilyInfo -SubscribedSkus $SubscribedSkus }
     # (MatchedBusinessSkus is the CONSUMED-basis list; the cap row reads the provisioned one.)
     # Trial contribution (F10): assigned trial seats are already inside ConsumedUnits, so
     # the arithmetic needs nothing -- but the warning names them, because commerce happily

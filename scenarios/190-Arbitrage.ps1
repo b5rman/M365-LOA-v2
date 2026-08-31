@@ -706,7 +706,14 @@
                     $r190.Savings    = 0
                     $r190.Confidence = 'Review'
                     if ($r190.Tier -eq 1) { $r190.Tier = 2 }
-                    $r190.Text       = $r190.Text + $bizCapNote190
+                    # ZERO FORK: a card booking nothing must not keep the booking voice. Rewrite
+                    # the money sentence as an explicit comparison rather than leaving
+                    # 'Potential savings:' beside a withdrawn figure (the repo's standing
+                    # zero-fork contract; 195/210/232 all render the same way).
+                    $r190.Text = [regex]::Replace($r190.Text,
+                        'Potential savings: ([^.]+)\.',
+                        'That move would otherwise be worth $1 -- shown for comparison only and not booked here.')
+                    $r190.Text = $r190.Text + $bizCapNote190
                 }
             }
         }

@@ -62535,8 +62535,30 @@ Describe 'BF-190-CAP: a cross-family move must be purchasable, not merely afford
 
     It 'withdraws the saving over the cap' {
         $c = Get-Cap190Card 320
+        $c.Count | Should -Be 1
         $c[0].Savings | Should -Be 0
         $c[0].Confidence | Should -Be 'Review'
+    }
+
+    It 'ZERO FORK: a withdrawn card does not keep the booking voice' {
+        # The repo's standing contract (195/210/232 render the same way): a card booking 0 must
+        # not read as though it books. Zeroing Savings while leaving 'Potential savings: EUR X'
+        # in the prose is the defect -- the figure has to become an explicit comparison.
+        $c = Get-Cap190Card 320
+        $c.Count | Should -Be 1
+        $c[0].Savings | Should -Be 0
+        $c[0].Text | Should -Not -Match 'Potential savings:' -Because 'that label is the booking voice, and nothing is booked here'
+        $c[0].Text | Should -Match 'shown for comparison only and not booked here'
+    }
+
+    It 'CONTROL: the booking voice IS used when the saving is real' {
+        # Pins the fork both ways -- a mutation that stripped the label unconditionally would
+        # otherwise pass the test above.
+        $c = Get-Cap190Card 200
+        $c.Count | Should -Be 1
+        $c[0].Savings | Should -BeGreaterThan 0
+        $c[0].Text | Should -Match 'Potential savings:'
+        $c[0].Text | Should -Not -Match 'shown for comparison only'
     }
 
     It 'an UNMEASURED figure leaves behaviour unchanged -- it does not withdraw cards blindly' {
@@ -62574,6 +62596,9 @@ Describe 'BF-190-CAP: a cross-family move must be purchasable, not merely afford
         $t = New-TestTenantContext
         $t.TenantFamily = 'Business'; $t.E1ToBasicEligible = $true
         $r = @(Invoke-Scenarios -Scenarios @($script:cap190) -Context (New-Cap190Ctx) -TenantContext $t)
+        # The five siblings in this Describe carry this line; this one did not, and review
+        # caught it. A foreach over an empty set asserts nothing.
+        $r.Count | Should -BeGreaterThan 0 -Because 'the fixture must produce a card, or the loop below proves nothing'
         foreach ($card in $r) {
             $card.Text | Should -Not -Match 'has\s\s+Business-family seats assigned'
             $card.Text | Should -Not -Match 'on assigned seats \(\)'
