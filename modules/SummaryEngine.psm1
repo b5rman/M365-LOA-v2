@@ -587,7 +587,7 @@ function Build-ExecutiveSummary {
     # Basic/Standard/Premium) since the Get-TenantFamilyInfo split -- Apps for Business
     # has its own separate, commerce-blocked 300 cap and no longer inflates this count.
     $tfWarnInfo = Get-TenantFamilyInfo -SubscribedSkus $SubscribedSkus
-    $businessFamilySkus = $tfWarnInfo.MatchedBusinessSkus
+    # (MatchedBusinessSkus is the CONSUMED-basis list; the cap row reads the provisioned one.)
     # Trial contribution (F10): assigned trial seats are already inside ConsumedUnits, so
     # the arithmetic needs nothing -- but the warning names them, because commerce happily
     # provisions trials past the aggregate and they lapse at trial expiry. Trial flags come
@@ -615,7 +615,17 @@ function Build-ExecutiveSummary {
     foreach ($sku in $SubscribedSkus) {
         if ($sku.SkuPartNumber -in $bizProvisionedSkus) {
             $pre = $sku.PrepaidUnits
-            $seats = if ($null -ne $pre) { [int]$pre.Enabled + [int]$pre.Warning + [int]$pre.Suspended } else { 0 }
+            # SAME defensive parse as the collector (Helpers.psm1's TryParse block). A raw
+            # [int] cast on a non-numeric value throws and aborts the WHOLE executive summary,
+            # where Get-TenantFamilyInfo -- computing this identical figure -- tolerates it as 0.
+            $seats = 0
+            if ($null -ne $pre) {
+                $pEn = 0; $pWa = 0; $pSu = 0
+                [void][int]::TryParse([string]$pre.Enabled,   [ref]$pEn)
+                [void][int]::TryParse([string]$pre.Warning,   [ref]$pWa)
+                [void][int]::TryParse([string]$pre.Suspended, [ref]$pSu)
+                $seats = $pEn + $pWa + $pSu
+            }
             if ($seats -le 0) { continue }
             $bizFamilyDetails.Add("$(Resolve-SkuFriendlyName $sku.SkuPartNumber): $seats")
             $subEntry = if ($lkpSubForWarn.ContainsKey([string]$sku.SkuPartNumber)) { $lkpSubForWarn[[string]$sku.SkuPartNumber] } else { $null }
@@ -663,21 +673,35 @@ function Build-ExecutiveSummary {
 
         # GHOST INVENTORY: dead seats alone push the tenant to or past the cap. Diagnosing
         # that as a genuine need for Enterprise would sell an upgrade to fix a deletion.
-        $bizGhostBlocked = ($bizSuspendedSeats -gt 0 -and $bizProvisioned -gt 300 -and $bizActiveProvisioned -le 300)
+        # THE TEST IS WHETHER CLEANUP ACTUALLY HELPS: the anti-upsell sentence is true iff
+        # deleting the dead subscription leaves the tenant UNDER the cap. Three reviewers each
+        # found a different boundary defect in the previous form
+        # (suspended>0 -and provisioned -gt 300 -and active -le 300), all reproduced:
+        #   active 300 + 50 susp -> it FIRED, promising recoverable headroom that cleanup does
+        #     not give (300/300 afterwards is still at the cap);
+        #   260 active + 40 susp (provisioned exactly 300) -> it did NOT fire, withholding the
+        #     reassurance in precisely the case it was written for;
+        #   active 301 + 50 susp -> neither clause fired, yet the card still said the seats are
+        #     released 'at no cost', inviting the reader to think a deletion resolves a breach
+        #     that survives it.
+        $bizCleanupResolves = ($bizSuspendedSeats -gt 0 -and $bizProvisioned -ge 300 -and $bizActiveProvisioned -lt 300)
 
         # THREE states, not two: at exactly 300 the tenant is AT the cap and the next seat is
         # refused, which 'approaching' invites them to try.
         $capState = if ($bizProvisioned -gt 300) { 'over the 300-seat limit' }
                     elseif ($bizProvisioned -eq 300) { 'at the 300-seat limit, with no room to provision another Business seat' }
                     else { 'approaching the 300-seat limit' }
-        $bizWarnText = "BUSINESS 300-SEAT WARNING: $bizProvisioned/300 seats provisioned (${familyPct}%) -- $bizDetailStr. This tenant is $capState. The limit is contractual across Business Basic/Standard/Premium combined, counted on seats PURCHASED rather than assigned, and Microsoft reserves the right to enforce it. Purchasing is checked per subscription rather than across the family, so a further purchase may well succeed -- that is the exposure, not a safeguard."
+        $bizWarnText = "BUSINESS 300-SEAT WARNING: $bizProvisioned/300 seats provisioned (${familyPct}%) -- $bizDetailStr. This tenant is $capState. The limit is contractual across Business Basic/Standard/Premium combined, counted on seats PROVISIONED rather than assigned, and Microsoft reserves the right to enforce it. Purchasing is checked per subscription rather than across the family, so a further purchase may well succeed -- that is the exposure, not a safeguard."
 
         if ($bizSuspendedSeats -gt 0) {
-            $headroom = 300 - $bizActiveProvisioned
             $bizWarnText += " $(Get-LoaCountPhrase -Count $bizSuspendedSeats -Singular 'of these seats sits' -Plural 'of these seats sit') on a suspended subscription. Those seats still occupy provisioned inventory until the subscription is cancelled or deleted, and cancelling it releases them at no cost."
-            if ($bizGhostBlocked) {
+            if ($bizCleanupResolves) {
                 $bizWarnText += " Without them the tenant stands at $bizActiveProvisioned/300, so this is recoverable inventory rather than a reason to move to an Enterprise plan."
-            } elseif ($headroom -gt 0) {
+            } elseif ($bizActiveProvisioned -ge 300) {
+                # Cleanup helps but does not resolve. Saying only 'releases them at no cost'
+                # here reads as a fix for a breach that survives the deletion.
+                $bizWarnText += " Live seats alone are already $bizActiveProvisioned/300, so cancelling it recovers inventory but does not on its own bring the tenant back under the limit."
+            } else {
                 $bizWarnText += " Live seats alone are $bizActiveProvisioned/300."
             }
         }

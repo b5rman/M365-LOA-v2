@@ -1468,9 +1468,11 @@ function Get-TenantFamilyInfo {
         gate (F10: Apps seats do not consume trio headroom). TenantFamily classification
         and CombinedArbitrageSeats are numerically byte-identical to the pre-split
         behavior BY DESIGN (see the inline comments at both sites). "TRIO-ONLY" is exact
-        for the Apps-for-Business split only -- $bizPattern still admits one non-trio
-        spelling, MICROSOFT_BUSINESS_CENTER; see the KNOWN IMPRECISION note at
-        $appsForBizSkus before relying on this list as a strict Basic/Standard/Premium set.
+        for the Apps-for-Business split only. $bizPattern NO LONGER admits the non-trio
+        MICROSOFT_BUSINESS_CENTER spelling (removed 2026-08-31; see the note at the pattern).
+        Also returns BizFamilyProvisioned / BizFamilyActiveProvisioned / BizFamilySuspended /
+        MatchedBusinessProvisionedSkus -- the PROVISIONED-basis figures the 300-seat cap row
+        reads. BizFamilyConsumed keeps its ASSIGNED basis for 278's eligibility gate.
     #>
     param(
         [AllowEmptyCollection()][AllowNull()]
@@ -1492,7 +1494,7 @@ function Get-TenantFamilyInfo {
     # Single Business-family pattern for BOTH the family flag and the 300-cap seat count.
     # '^MICROSOFT_365_ ?BUSINESS' covers the EEA no-Teams variants including the
     # space-bearing 'Microsoft_365_ Business_...' spelling present in M365SkuData.json.
-    $bizPattern = '^SPB$|^O365_BUSINESS|^SMB_BUSINESS|^MICROSOFT_BUSINESS_(BASIC|STANDARD|PREMIUM)|^M365_BUSINESS|^MICROSOFT_365_ ?BUSINESS|^Office_365_w/o_Teams_Bundle_Business'
+    $bizPattern = '^SPB$|^O365_BUSINESS|^SMB_BUSINESS|^M365_BUSINESS|^MICROSOFT_365_ ?BUSINESS|^Office_365_w/o_Teams_Bundle_Business'
     # EX-06 (F10): Apps for Business is NOT a trio member -- Microsoft's aggregate 300-seat
     # cap names only Business Basic/Standard/Premium; Apps for Business carries its OWN
     # separate 300 cap. $bizPattern's bare ^O365_BUSINESS/^SMB_BUSINESS prefixes match the
@@ -1503,17 +1505,27 @@ function Get-TenantFamilyInfo {
     # the alias map changes). EXACT by contract: a prefix match here would swallow the
     # suffixed trio spellings out of the 300-cap count (the mutation-magnet, pinned).
     #
-    # SET FIXED (licensing-expert confirmation, 2026-08-31): '^MICROSOFT_BUSINESS' used to
-    # match MICROSOFT_BUSINESS_CENTER (M365SkuData.json:423 -- a FREE portal SKU on both
-    # known-free lists, not a trio member), so its assigned seats counted toward the 300 cap.
-    # The expert confirmed the aggregate names exactly Business Basic/Standard/Premium, which
-    # is the set SummaryEngine's reworded sentence already claims. Narrowed to
-    # '^MICROSOFT_BUSINESS_(BASIC|STANDARD|PREMIUM)'.
+    # SET FIXED (licensing-expert confirmation, 2026-08-31): the pattern used to carry a bare
+    # '^MICROSOFT_BUSINESS' alternative, whose ONLY real match in M365SkuData.json is
+    # MICROSOFT_BUSINESS_CENTER (:423) -- a FREE portal SKU on both known-free lists, not a trio
+    # member. The expert confirmed the aggregate names exactly Business Basic/Standard/Premium.
+    # The alternative is REMOVED rather than narrowed: all 18 real trio spellings match on the
+    # other alternatives, so a narrowed '^MICROSOFT_BUSINESS_(BASIC|STANDARD|PREMIUM)' matched
+    # nothing that exists -- dead code inviting a later reader to think it load-bearing.
     #
-    # THIS MOVES MONEY, in the releasing direction: a lower BizFamilyConsumed also opens
-    # 278-BundleOpportunity's `-ge 250` gate (278:33), so a tenant holding Business Center was
-    # having a real savings card suppressed by a free SKU. That is the intended consequence,
-    # not a side effect.
+    # BLAST RADIUS -- WIDER THAN ONE CONSUMER, and the first version of this note said
+    # otherwise. $bizPattern drives BOTH the seat count and the family CLASSIFICATION, so on a
+    # tenant holding assigned Business Center seats this changes THREE things, in two
+    # directions (all reproduced by direct invocation, all pinned by test):
+    #   1. $bizConsumed drops, which OPENS 278-BundleOpportunity's -ge 250 gate -- a real
+    #      savings card was being suppressed by a free product.
+    #   2. $bizConsumed also feeds CombinedArbitrageSeats (:1642), which gates
+    #      E1ToBasicEligible / E3ToBpEligible / AppsEntToBizEligible and so 190/195/080/279.
+    #      A tenant near the 250 boundary can newly see arbitrage cards fire.
+    #   3. A tenant whose ONLY Business-family match was Business Center no longer sets
+    #      $hasBusiness, so TenantFamily flips Mixed -> Enterprise. That CLOSES 278 and 190's
+    #      Apps path -- the OPPOSITE direction from (1) and (2). A free SKU should not have
+    #      been classifying a tenant's licensing family either way.
     $appsForBizSkus = @('O365_BUSINESS','SMB_BUSINESS')
 
     $hasEnterprise = $false

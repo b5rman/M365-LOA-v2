@@ -29,13 +29,19 @@ Pester test count the change was gated on. The current release is summarised in
 - **A free portal licence no longer counts against the limit.** Microsoft Business Center is
   free and is not one of the three plans the limit covers, but its seats were being counted,
   which could push a tenant over the reporting threshold on a licence that costs nothing.
-  **This releases a saving that was being suppressed**: on a tenant holding it, a
-  consolidation opportunity was hidden behind a seat count inflated by a free product.
+- **That one correction moves three things, in two directions.** On a tenant holding Business
+  Center seats it lowers the Business seat count, which can **release** two kinds of finding
+  that were being suppressed by a free product -- a consolidation opportunity, and the
+  cross-family move recommendations that share the same seat budget. It also stops that free
+  licence from classifying the tenant as part-Business at all, which for a tenant whose only
+  Business-family product was Business Center **withdraws** those same recommendations, since
+  the tenant is simply an enterprise one. Both directions are correct: a free portal licence
+  should never have been shaping either judgement.
 - **A compliance count no longer contradicts itself.** The text summary printed the frontline
   desktop breach count indented beneath a "Licensing check flags" total that did not include
   it, so a tenant whose only compliance finding was three such breaches read "0 total" with a
   "3" underneath.
-- **Test coverage**: gated on 6,142 passing Pester tests (13 added, measured against the
+- **Test coverage**: gated on 6,147 passing Pester tests (18 added, measured against the
   6,129 on the previous release), including the purchased-but-unassigned tenant that was
   previously invisible, both suspended-seat directions, and a control proving a genuine
   breach on live seats is never framed as recoverable inventory.
