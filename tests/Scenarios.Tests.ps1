@@ -62405,6 +62405,11 @@ Describe 'BF-PSTN-UNMEASURED: a hedged card renders no savings BADGE, whatever a
         $c.IsDormant = $true; $c.DaysSinceSignIn = 400; $c.AnnualCost = 588.48
         $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $true
         $c.AdminRolesDisplay = 'Global Reader'
+        # Without this the branch order yields DORMANT_ADMIN, not AUTOMATION_ACCOUNT, so
+        # the test did not exercise the card it is named for (found by review).
+        $c.HasRecentNonInteractive = $true
+        $c.LastNonInteractiveSignIn = '2026-08-20T10:00:00Z'
+        $c.DaysSinceNonInteractive = 11
         $c.EmailSend = 0; $c.EmailReceive = 0; $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
         $c.HasAnyActivity = $false; $c.SkuList = @('MCOEV','SPB')
         $res = @(Invoke-Scenarios -Scenarios @($script:e040) -Context $c -TenantContext (New-TestTenantContext))
@@ -62423,17 +62428,44 @@ Describe 'BF-PSTN-UNMEASURED: a hedged card renders no savings BADGE, whatever a
             $r.Text | Should -Match 'holds a telephony license'
         }
     }
+    It 'DORMANT_ADMIN is hedged (the Tier-1 real-money admin path)' {
+        # The admin tag that books ctx.AnnualCost outright. It is not excluded, so it must
+        # be zeroed, demoted and caveated like any other concluding card. No test covered
+        # it until review pointed that out.
+        $c = New-BaseUserContext
+        $c.IsDormant = $true; $c.DaysSinceSignIn = 400; $c.AnnualCost = 588.48
+        $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $true
+        $c.AdminRolesDisplay = 'Global Reader'
+        $c.EmailSend = 0; $c.EmailReceive = 0; $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+        $c.HasAnyActivity = $false; $c.SkuList = @('MCOEV','SPB')
+        $res = @(Invoke-Scenarios -Scenarios @($script:e040) -Context $c -TenantContext (New-TestTenantContext))
+        $da = @($res | Where-Object { $_.Tag -eq 'DORMANT_ADMIN' })
+        $da.Count | Should -BeGreaterThan 0 -Because 'the fixture must reach DORMANT_ADMIN, or this proves nothing'
+        foreach ($r in $da) {
+            $r.Savings | Should -Be 0
+            $r.Tier | Should -Be 2 -Because 'Tier 1 with Savings 0 is re-inflated to full AnnualCost by OutputWriter'
+            $r.Confidence | Should -Be 'Review'
+            $r.Text | Should -Match 'holds a telephony license'
+        }
+    }
     It 'CONTROL: a non-concluding tag is NOT hedged' {
         # STALE_SIGNIN describes an account that IS working -- no removal, no conversion, no
         # money. Hedging it would append a caveat to a card that concludes nothing, which is
         # noise. Pins the exception so the inverted predicate cannot quietly swallow it.
+        # IsDormant MUST be $true: 040:16 returns $null outright when it is not, so the
+        # first draft of this test produced an EMPTY result set and passed with the
+        # exclusion DELETED (mutation-proven vacuous by review). The counters are also
+        # load-bearing -- they must clear the dormancy bars but stay under 040's
+        # clearlyActive suppression, or STALE_SIGNIN is never emitted.
         $c = New-BaseUserContext
-        $c.IsDormant = $false; $c.DaysSinceSignIn = 400
+        $c.IsDormant = $true; $c.DaysSinceSignIn = 400
         $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false; $c.AnnualCost = 588.48
-        $c.EmailSend = 60; $c.EmailReceive = 60; $c.TeamsTotal = 30
+        $c.EmailSend = 5; $c.EmailReceive = 0; $c.TeamsTotal = 0
         $c.HasAnyActivity = $true; $c.SkuList = @('MCOEV','SPB')
         $res = @(Invoke-Scenarios -Scenarios @($script:e040) -Context $c -TenantContext (New-TestTenantContext))
-        foreach ($r in @($res | Where-Object { $_.Tag -eq 'STALE_SIGNIN' })) {
+        $stale = @($res | Where-Object { $_.Tag -eq 'STALE_SIGNIN' })
+        $stale.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach STALE_SIGNIN, or this control proves nothing'
+        foreach ($r in $stale) {
             $r.Text | Should -Not -Match 'holds a telephony license' -Because 'this card concludes nothing about the licence'
         }
     }

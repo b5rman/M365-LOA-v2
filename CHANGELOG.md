@@ -73,7 +73,7 @@ Pester test count the change was gated on. The current release is summarised in
   warning move no figure anywhere -- every subtotal, the pool total and the headline
   optimisation figure are derived exactly as before. The telephony fix does move money,
   by design: it withdraws one incorrect claim on the reference tenant.
-- **Test coverage**: gated on 6,105 passing Pester tests (65 added, measured against the
+- **Test coverage**: gated on 6,106 passing Pester tests (66 added, measured against the
   6,040 on the previous release), including both directions of every new guard -- the
   conversion still fires when call records are absent and when they confirm silence, and
   the suppression is pinned tag-agnostically so it cannot hand the same euros to any
