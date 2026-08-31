@@ -2612,6 +2612,25 @@ Describe 'EX-01 / EX-15 narrative twins in the .txt (LICENSING COMPLIANCE)' {
             $delta.Count | Should -Be 2
             @($cBase | Where-Object { $_ -notin $cWith }).Count | Should -Be 0
         }
+
+        It 'the Purview twin lands in $result.compliance -- the field generate-report.js renders as the Licensing Compliance table' {
+            $lines = New-ExTxtLines -Stamp 'PVDOC01' -Extra @{
+                PurviewDlpCount = 0; PurviewLabelCount = 0; PurviewRetentionCount = 0
+            }
+            $parsed = Invoke-AssessmentDocParse -TxtLines $lines
+            $row = @($parsed.compliance | Where-Object { $_[0] -eq 'Purview deployment' })
+            $row.Count | Should -Be 1 -Because 'a label carrying a colon, or a value not starting with a digit, drops the row entirely -- M365-AssessmentDoc.ps1:342 requires ":\s*\d+" and :347 skips a bare 0'
+            $row[0][1] | Should -BeLike '0 DLP policies*'
+            $row[0][1] | Should -BeLike '*configured policy objects*'
+        }
+
+        It 'a DEPLOYED tenant contributes no Purview row to the Word payload' {
+            $lines = New-ExTxtLines -Stamp 'PVDOC02' -Extra @{
+                PurviewDlpCount = 3; PurviewLabelCount = 5; PurviewRetentionCount = 1
+            }
+            $parsed = Invoke-AssessmentDocParse -TxtLines $lines
+            @($parsed.compliance | Where-Object { $_[0] -eq 'Purview deployment' }).Count | Should -Be 0
+        }
     }
 }
 
@@ -2718,5 +2737,165 @@ Describe 'Unused Premium Add-Ons is counted, not priced at zero' {
         # figure, or the absolute value, would all pass a non-empty check while reporting
         # the wrong money.
         [decimal]$addOnRow.'Annual Amount (EUR)' | Should -Be ([decimal]-25)
+    }
+}
+
+Describe 'PURVIEW DEPLOYMENT NOTICE' {
+    # The tenant's Purview CONFIGURATION state, collected on every run since
+    # ComplianceCollection existed and dropped every time, while the per-user column reports
+    # ENTITLEMENT. Built to PR #227's shape: optional params defaulting to emit-nothing, a
+    # narrative twin, and a behavioural parity matrix so the two surfaces cannot diverge.
+    BeforeAll {
+        # ONE list, checked against BOTH surfaces. An exec-only pin leaves the narrative free
+        # to carry the banned claim -- and the narrative is the string the Word report renders.
+        # Extend this list; never fork it.
+        $script:pvBannedClaims = @(
+            'covered by the current licensing',
+            'already covers',
+            'already paid for',
+            'are already licensed',
+            'the compliance tier'
+        )
+        function script:Get-PvRow { param($Result) @($Result | Where-Object { $_.Category -like 'PURVIEW DEPLOYMENT NOTICE:*' }) }
+        function script:New-PvSummary {
+            param($D = -1, $L = -1, $R = -1, $Rows)
+            if (-not $Rows) { $Rows = @((New-MockUserRow -UPN 'a@x.com')) }
+            Build-ExecutiveSummary -UserRows $Rows -SkuInventoryData @{} -PurviewDlpCount $D -PurviewLabelCount $L -PurviewRetentionCount $R
+        }
+    }
+
+    It 'emits nothing when no counts are supplied (back-compat: every pre-existing caller)' {
+        $result = Build-ExecutiveSummary -UserRows @((New-MockUserRow -UPN 'a@x.com')) -SkuInventoryData @{}
+        (Get-PvRow $result).Count | Should -Be 0
+    }
+
+    It 'emits one row when all three workloads measured zero' {
+        $row = Get-PvRow (New-PvSummary -D 0 -L 0 -R 0)
+        $row.Count | Should -Be 1
+        $row[0].Category | Should -Match 'no DLP policies'
+        $row[0].Category | Should -Match 'no sensitivity labels'
+        $row[0].Category | Should -Match 'no retention policies'
+        $row[0].'Annual Amount (EUR)' | Should -BeNullOrEmpty -Because 'a count-only notice must never enter a subtotal'
+    }
+
+    It 'names ONLY the workloads actually measured (RC2: an unmeasured one is not a zero)' {
+        $row = Get-PvRow (New-PvSummary -D 0 -L -1 -R -1)
+        $row.Count | Should -Be 1
+        $row[0].Category | Should -Match 'no DLP policies'
+        $row[0].Category | Should -Not -Match 'sensitivity labels'
+        $row[0].Category | Should -Not -Match 'retention policies'
+    }
+
+    It 'stays silent when Purview IS deployed' {
+        (Get-PvRow (New-PvSummary -D 3 -L 5 -R 1)).Count | Should -Be 0
+    }
+
+    It 'emits for the deployed-in-part case, naming only the empty workloads' {
+        $row = Get-PvRow (New-PvSummary -D 3 -L 0 -R 0)
+        $row.Count | Should -Be 1
+        $row[0].Category | Should -Not -Match 'no DLP policies'
+        $row[0].Category | Should -Match 'no sensitivity labels'
+    }
+
+    It 'makes NO claim about what the licensing covers' {
+        $row = Get-PvRow (New-PvSummary -D 0 -L 0 -R 0)
+        $row.Count | Should -Be 1
+        foreach ($banned in $script:pvBannedClaims) {
+            $row[0].Category | Should -Not -Match ([regex]::Escape($banned)) -Because 'emission reads configuration counts only and never entitlement, so any coverage claim is unsupported -- on a tenant with no qualifying Purview entitlement it would tell the customer they own what they must buy'
+        }
+    }
+
+    It 'disturbs no subtotal' {
+        $rows = @((New-MockUserRow -UPN 'a@x.com' -AnnualCost 400 -Savings 400 -Category 'Dormant' -Tags 'DORMANT'))
+        $without = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $with    = New-PvSummary -D 0 -L 0 -R 0 -Rows $rows
+        $sub = { param($r,$t) ($r | Where-Object { $_.Tier -eq $t -and $_.Category -match 'SUBTOTAL' }).'Annual Amount (EUR)' }
+        (& $sub $with 'Tier 1') | Should -BeExactly (& $sub $without 'Tier 1')
+        (& $sub $with 'Tier 2') | Should -BeExactly (& $sub $without 'Tier 2')
+    }
+
+    Context 'narrative twin' {
+        BeforeAll {
+            function script:New-PvTxt {
+                param($D = -1, $L = -1, $R = -1, [string]$Stamp)
+                $rows = @((New-MockUserRow -UPN 'a@x.com'))
+                $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -PurviewDlpCount $D -PurviewLabelCount $L -PurviewRetentionCount $R
+                $out = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary -OutputFolder $TestDrive -Timestamp $Stamp -PurviewDlpCount $D -PurviewLabelCount $L -PurviewRetentionCount $R
+                ,@(Get-Content -LiteralPath $out -Encoding UTF8)
+            }
+        }
+
+        It 'writes a DIGIT-LEADING line the Word parser can capture' {
+            $lines = New-PvTxt -D 0 -L 0 -R 0 -Stamp 'PVTXT01'
+            $hit = @($lines | Where-Object { $_ -match '^\s*Purview deployment\s*:' })
+            $hit.Count | Should -Be 1
+            $hit[0] | Should -Match ':\s*\d+' -Because 'M365-AssessmentDoc.ps1:342 captures a COMPLIANCE line only when it matches this'
+        }
+
+        It 'writes nothing when the counts were not supplied' {
+            $lines = New-PvTxt -Stamp 'PVTXT02'
+            @($lines | Where-Object { $_ -match 'Purview deployment' }).Count | Should -Be 0
+        }
+
+        It 'the NARRATIVE makes no licensing claim either' {
+            $lines = New-PvTxt -D 0 -L 0 -R 0 -Stamp 'PVTXT03'
+            $hit = @($lines | Where-Object { $_ -match '^\s*Purview deployment\s*:' })
+            $hit.Count | Should -Be 1
+            foreach ($banned in $script:pvBannedClaims) {
+                $hit[0] | Should -Not -Match ([regex]::Escape($banned)) -Because 'the narrative is the string the Word report renders -- an exec-only pin leaves the customer-facing surface unguarded'
+            }
+        }
+
+        It 'sits inside LICENSING COMPLIANCE, which is what routes it into the compliance payload' {
+            $lines = New-PvTxt -D 0 -L 0 -R 0 -Stamp 'PVTXT04'
+            $sec  = [array]::FindIndex([string[]]$lines, [Predicate[string]] { param($l) $l -match '^LICENSING COMPLIANCE\s*\(' })
+            $next = [array]::FindIndex([string[]]$lines, $sec + 1, [Predicate[string]] { param($l) $l -match '^DATA QUALITY:' })
+            $idx  = [array]::FindIndex([string[]]$lines, [Predicate[string]] { param($l) $l -match '^\s*Purview deployment\s*:' })
+            $sec  | Should -BeGreaterThan -1
+            $next | Should -BeGreaterThan $sec
+            $idx  | Should -BeGreaterThan $sec
+            $idx  | Should -BeLessThan $next
+        }
+
+        It 'PARITY MATRIX: the .txt line is present exactly when the exec CSV row is' {
+            # BEHAVIOURAL, not textual: it compares PRESENCE on both surfaces, so rewording
+            # either leaves it green while any gate change on either side breaks it.
+            # -1 = not measured, 0 = measured zero, >0 = deployed. Each state moves one axis.
+            $states = @(
+                @{ Name = 'all measured zero';       D =  0; L =  0; R =  0; Expect = $true  }
+                @{ Name = 'dlp deployed only';       D =  3; L =  0; R =  0; Expect = $true  }
+                @{ Name = 'labels deployed only';    D =  0; L =  5; R =  0; Expect = $true  }
+                @{ Name = 'retention deployed only'; D =  0; L =  0; R =  1; Expect = $true  }
+                @{ Name = 'dlp unmeasured, rest 0';  D = -1; L =  0; R =  0; Expect = $true  }
+                # PER-AXIS ISOLATION is load-bearing. Without a state where each workload is
+                # the ONLY measured zero, flipping that one gate on either surface leaves the
+                # other two parts still rendering and parity still holds -- mutation-proven:
+                # with only the dlp-isolated state present, breaking the LABEL gate passed.
+                @{ Name = 'only dlp measured zero';  D =  0; L = -1; R = -1; Expect = $true  }
+                @{ Name = 'only labels measured 0';  D = -1; L =  0; R = -1; Expect = $true  }
+                @{ Name = 'only retention meas. 0';  D = -1; L = -1; R =  0; Expect = $true  }
+                @{ Name = 'all deployed';            D =  3; L =  5; R =  1; Expect = $false }
+                @{ Name = 'all unmeasured';          D = -1; L = -1; R = -1; Expect = $false }
+                @{ Name = 'deployed + unmeasured';   D =  3; L = -1; R = -1; Expect = $false }
+            )
+            $rows = @((New-MockUserRow -UPN 'a@x.com'))
+            $seen = @()
+            $i = 0
+            foreach ($st in $states) {
+                $i++
+                $stamp = 'PVPAR{0:00}' -f $i
+                $csv = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -PurviewDlpCount $st.D -PurviewLabelCount $st.L -PurviewRetentionCount $st.R
+                $out = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $csv -OutputFolder $TestDrive -Timestamp $stamp -PurviewDlpCount $st.D -PurviewLabelCount $st.L -PurviewRetentionCount $st.R
+                $txt = @(Get-Content -LiteralPath $out -Encoding UTF8)
+                $hasRow  = @($csv | Where-Object { $_.Category -like 'PURVIEW DEPLOYMENT NOTICE:*' }).Count -gt 0
+                $hasLine = @($txt | Where-Object { $_ -match '^\s*Purview deployment\s*:' }).Count -gt 0
+                $hasRow  | Should -Be $st.Expect -Because "exec gate must hold on state '$($st.Name)'"
+                $hasLine | Should -Be $hasRow    -Because "both surfaces must agree on state '$($st.Name)' -- a row without its narrative twin reaches no customer deliverable"
+                $seen += $hasRow
+            }
+            # Non-vacuity: a matrix that never fires (or always fires) proves nothing.
+            ($seen | Where-Object { $_ }).Count      | Should -BeGreaterThan 0
+            ($seen | Where-Object { -not $_ }).Count | Should -BeGreaterThan 0
+        }
     }
 }

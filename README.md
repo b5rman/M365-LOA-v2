@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 6,106 tests
+tests/                                   # 29 Pester test files, 6,123 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,59 +443,34 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.189** -- latest change below; the full history (194 entries) is in
+Current: **v0.9.190** -- latest change below; the full history (195 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.189 -- A phone line in daily use is no longer proposed for removal
+### v0.9.190 -- The report says how much Purview is actually configured
 
-- An account that places and receives real telephone calls is no longer offered for
-  shared-mailbox conversion or license removal on the strength of its sign-in record. A
-  desk phone or reception line produces no interactive sign-in at all, so the audit read
-  it as dormant -- while another section of the same card reported its calls. On the
-  reference tenant one account was proposed for removal at EUR 588.48 while its own
-  assessment stated that a PSTN route was configured and in use.
-- This covers accounts with **no mail at all**, which is the commoner shape for a phone
-  resource: a conference-room or reception line that has never signed in and receives no
-  mail was previously booked at full cost, including when its name matched the
-  service-account naming pattern the audit looks for. Every route that could book such an
-  account is now closed, not just the shared-mailbox conversion.
-- **Where call records were not collected at all, an account holding a telephone license
-  is no longer reclaimed on the assumption that it is idle.** Absence of call data is not
-  evidence of an unused line. This is deliberately narrowed to accounts that actually hold
-  a telephony license: one without a phone plan cannot have placed a call, so missing call
-  data changes nothing for it. On the reference tenant the narrow rule affects 3 accounts
-  and EUR 896.40, where hedging every account with no call data would have withheld 45
-  accounts and EUR 10,638.12. The card stays visible and states the cause.
-- The finding is corrected rather than silenced. The account keeps a review card that
-  now names the call activity as the reason, so a reader can see why no reclaim was
-  proposed. Whether a phone-only account still needs its full license is left as a
-  question for the reviewer rather than turned into an automatic saving.
-- A confirmed record of calls is what stands a finding down; incomplete data never does.
-  Where call records were not collected at all, accounts with no telephony license are
-  assessed exactly as before; accounts that hold one are covered by the point above.
-- **The security and compliance coverage columns now say what they measure.** They report
-  what each license entitles an account to, never what is switched on. On the reference
-  tenant 263 users read "Advanced" compliance coverage while that tenant had no DLP
-  policies, no sensitivity labels and no retention policies configured -- and nothing in
-  the report contradicted it, because the check that would have is E5-gated and never
-  fired. The values now read "Advanced (entitlement)". The column names are unchanged.
-- **An idle add-on is counted rather than priced at zero.** Where a user's idle Visio,
-  Project or Power BI license is already counted inside another finding's saving, the
-  summary row read "1 user / EUR 0,00" -- as though the finding were worth nothing. It
-  now shows the count with no amount, and says the amount sits with that user's main
-  finding. On the reference tenant that row was concealing a EUR 145.20 Power BI Pro
-  seat: the same idle seat that would resolve the tenant's failed Power BI assignment
-  without buying anything.
-- A console warning that named five standalone products as unmapped suites is silenced.
-  Console output only; no report content depended on it.
-- **What moves and what does not.** The coverage wording, the add-on row and the console
-  warning move no figure anywhere -- every subtotal, the pool total and the headline
-  optimisation figure are derived exactly as before. The telephony fix does move money,
-  by design: it withdraws one incorrect claim on the reference tenant.
-- **Test coverage**: gated on 6,106 passing Pester tests (66 added, measured against the
-  6,040 on the previous release), including both directions of every new guard -- the
-  conversion still fires when call records are absent and when they confirm silence, and
-  the suppression is pinned tag-agnostically so it cannot hand the same euros to any
-  other finding.
-
-See [LICENSE](LICENSE) for details.
+- **The audit now reports how many Purview policy objects exist in the tenant.** It counts
+  DLP policies, sensitivity labels and retention policies -- figures the audit has collected
+  on every run for as long as the compliance check has existed, and discarded every time. On
+  the reference tenant all three were zero while 263 users were reported as having "Advanced"
+  compliance coverage, and nothing in the report said otherwise.
+- **This sits beside the per-user compliance column, which answers a different question.**
+  That column reports what each account's licence entitles it to. This notice reports what is
+  configured. The two can disagree completely, and until now only one of them was visible.
+- **It is a count of what exists, not a verdict on how well Purview is deployed.** A policy
+  that exists may be unscoped, disabled or abandoned; one leftover test policy is enough to
+  keep a workload out of the notice. The wording says what was counted and stops there.
+- **It makes no claim about what the licensing covers**, because nothing in this check looks
+  at licensing. The customer is pointed at the comparison and left to make it. A tenant with
+  no qualifying Purview entitlement must not be told it already owns something it would have
+  to buy, so the notice never says the missing controls are covered, licensed or paid for.
+- **A workload the audit could not measure is not reported as a zero.** If the DLP, label or
+  retention fetch fails or is skipped, that workload is left out of the notice entirely
+  rather than counted as absent -- and a run started with compliance collection switched off
+  produces no notice at all.
+- **No figure moves anywhere.** The notice carries no amount, enters no subtotal, and every
+  total in the report is derived exactly as before.
+- **Test coverage**: gated on 6,123 passing Pester tests (17 added, measured against the
+  6,106 on the previous release), including a nine-state matrix proving the executive-summary
+  row and its narrative twin appear under exactly the same conditions, and a check that runs
+  the Word generator's own parser over the produced text to prove the line survives into the
+  customer document.
