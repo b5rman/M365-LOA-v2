@@ -1988,20 +1988,41 @@ function Test-HoldsTelephonyLicence {
         hedging it would withhold a real saving for a reason that cannot apply to it.
 
         MCOEV = Teams Phone Standard, MCOPSTN* = Calling Plans, MCOCAP = Teams Shared
-        Devices, PHONESYSTEM_VIRTUALUSER = Resource Account. Zero-width characters are
-        stripped first, matching Test-CpcEnterpriseSku's idiom.
+        Devices, PHONESYSTEM_VIRTUALUSER = Resource Account, MCOTEAMS_ESSENTIALS = "Teams
+        Phone with Calling Plan" per this repo's own catalogue naming (105-TeamsPhone.ps1
+        already treats it as a bundled calling plan). Zero-width characters are stripped
+        first, matching Test-CpcEnterpriseSku's idiom.
+
+        MCOSTANDARD is deliberately NOT matched -- Skype for Business Online Plan 2 is not
+        a PSTN telephony plan, and the anchored alternation is what keeps it out. Do not
+        widen this to a bare '^MCO'.
+
+        -EffectiveSkuSet is REQUIRED for correctness, not a convenience. Teams Phone ships
+        bundled inside SPE_E5 and ENTERPRISEPREMIUM (both carry MCOEV in suiteIncludes),
+        where the raw SkuList holds only the suite partnumber and a SkuList-only check
+        returns $false for a user who genuinely has a phone line. UserContext builds
+        EffectiveSkuSet disabled-aware, so a suite whose MCOEV service plan is switched off
+        correctly does not count.
     .OUTPUTS
-        [bool] -- $true when any held SKU is a telephony plan.
+        [bool] -- $true when any held SKU, or any effective service plan, is telephony.
     #>
     [CmdletBinding()]
     param(
-        [Parameter()][AllowNull()][string[]]$SkuList
+        [Parameter()][AllowNull()][string[]]$SkuList,
+        [Parameter()][AllowNull()]$EffectiveSkuSet
     )
-    if ($null -eq $SkuList -or $SkuList.Count -eq 0) { return $false }
-    foreach ($s in $SkuList) {
+    $rx = '^(MCOEV|MCOPSTN|MCOCAP|MCOTEAMS_ESSENTIALS|PHONESYSTEM)'
+    foreach ($s in @($SkuList)) {
         if ([string]::IsNullOrWhiteSpace($s)) { continue }
         $clean = ($s -replace [char]0x200B, '' -replace [char]0xFEFF, '').Trim()
-        if ($clean -match '^(MCOEV|MCOPSTN|MCOCAP|PHONESYSTEM)') { return $true }
+        if ($clean -match $rx) { return $true }
+    }
+    if ($null -ne $EffectiveSkuSet) {
+        foreach ($p in @($EffectiveSkuSet)) {
+            if ([string]::IsNullOrWhiteSpace($p)) { continue }
+            $clean = ($p -replace [char]0x200B, '' -replace [char]0xFEFF, '').Trim()
+            if ($clean -match $rx) { return $true }
+        }
     }
     return $false
 }

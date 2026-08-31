@@ -62164,7 +62164,7 @@ Describe 'BF-PSTN-UNMEASURED: a telephony holder is not reclaimed on unmeasured 
         # fallback, so leaving the tier alone would book MORE, not less.
         ($res | Where-Object { $_.Tier -eq 1 }).Count | Should -Be 0
         $res[0].Confidence | Should -Be 'Review'
-        (($res | ForEach-Object { $_.Text }) -join ' ') | Should -Match 'PSTN call records were not available'
+        (($res | ForEach-Object { $_.Text }) -join ' ') | Should -Match 'holds a telephony license'
     }
 
     It '040 CONTROL: the same shape WITHOUT a telephony licence still books in full' {
@@ -62186,7 +62186,7 @@ Describe 'BF-PSTN-UNMEASURED: a telephony holder is not reclaimed on unmeasured 
         $res.Count | Should -BeGreaterThan 0
         ($res | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
         ($res | Where-Object { $_.Tier -eq 1 }).Count | Should -Be 0
-        (($res | ForEach-Object { $_.Text }) -join ' ') | Should -Match 'PSTN call records were not available'
+        (($res | ForEach-Object { $_.Text }) -join ' ') | Should -Match 'holds a telephony license'
     }
 
     It '030 CONTROL: the same shape WITHOUT a telephony licence still books in full' {
@@ -62198,5 +62198,66 @@ Describe 'BF-PSTN-UNMEASURED: a telephony holder is not reclaimed on unmeasured 
     It '030 CONTROL: authoritative PSTN silence still books in full' {
         $res = @(Invoke-Scenarios -Scenarios @($script:u030) -Context (New-NeverPhoneCtx) -TenantContext (New-AuthoritativePstnTenant))
         ($res | Where-Object { $_.Savings -gt 0 }).Count | Should -BeGreaterThan 0
+    }
+}
+
+Describe 'BF-PSTN-UNMEASURED: the hedged card books nothing and advertises nothing' {
+    BeforeAll {
+        $script:h030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        $script:h040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+    }
+    It '030: the retained card has Savings EXACTLY 0 and no savings badge sentence' {
+        $c = New-BaseUserContext
+        $c.LastSignIn = ''; $c.DaysSinceSignIn = ''
+        $c.IsDormant = $false; $c.HasAnyActivity = $false
+        $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false; $c.AnnualCost = 588.48
+        $c.EmailSend = 0; $c.EmailReceive = 250; $c.MailboxSizeMB = 3000
+        $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+        $c.SkuList = @('MCOEV','SPB')
+        $res = @(Invoke-Scenarios -Scenarios @($script:h030) -Context $c -TenantContext (New-TestTenantContext))
+        $res.Count | Should -BeGreaterThan 0
+        # EXACTLY 0, not merely "not greater than 0" -- a null or negative would pass the
+        # weaker form while still misreporting money (CodeRabbit, PR #231).
+        foreach ($r in $res) { $r.Savings | Should -Be 0 }
+        # And the booking sentence must be gone: the renderers turn "Potential annual
+        # savings:" into the euro badge, which is a claim this card no longer makes.
+        (($res | ForEach-Object { $_.Text }) -join ' ') | Should -Not -Match 'Potential annual savings'
+        (($res | ForEach-Object { $_.Text }) -join ' ') | Should -Match 'No saving is claimed until that is confirmed'
+    }
+    It '030: names the cause precisely when the log was collected but incomplete' {
+        $c = New-BaseUserContext
+        $c.LastSignIn = ''; $c.DaysSinceSignIn = ''
+        $c.IsDormant = $false; $c.HasAnyActivity = $false
+        $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false; $c.AnnualCost = 588.48
+        $c.EmailSend = 0; $c.EmailReceive = 250; $c.MailboxSizeMB = 3000
+        $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+        $c.SkuList = @('MCOEV','SPB')
+        $t = New-AuthoritativePstnTenant          # PstnData token present
+        $t.PstnDirectRoutingComplete = $false     # ... but the DR half is truncated
+        $res = @(Invoke-Scenarios -Scenarios @($script:h030) -Context $c -TenantContext $t)
+        $txt = ($res | ForEach-Object { $_.Text }) -join ' '
+        $txt | Should -Match 'Direct Routing call log was incomplete'
+        $txt | Should -Not -Match 'were not collected on this run' -Because 'the log WAS collected here -- only the Direct Routing half was short'
+    }
+    It '040: the retained card has Savings EXACTLY 0' {
+        $c = New-BaseUserContext
+        $c.IsDormant = $true; $c.DaysSinceSignIn = 400; $c.AnnualCost = 588.48
+        $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false
+        $c.EmailSend = 0; $c.EmailReceive = 0; $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+        $c.HasAnyActivity = $false; $c.SkuList = @('MCOEV','SPB')
+        $res = @(Invoke-Scenarios -Scenarios @($script:h040) -Context $c -TenantContext (New-TestTenantContext))
+        $res.Count | Should -BeGreaterThan 0
+        foreach ($r in $res) { $r.Savings | Should -Be 0 }
+    }
+    It '040: a suite-bundled phone line is hedged too (SkuList alone would miss it)' {
+        $c = New-BaseUserContext
+        $c.IsDormant = $true; $c.DaysSinceSignIn = 400; $c.AnnualCost = 588.48
+        $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false
+        $c.EmailSend = 0; $c.EmailReceive = 0; $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+        $c.HasAnyActivity = $false
+        $c.SkuList = @('SPE_E5')                                   # no raw phone partnumber
+        $c.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([string[]]@('MCOSTANDARD','MCOEV','MCOMEETADV'), [StringComparer]::OrdinalIgnoreCase)
+        $res = @(Invoke-Scenarios -Scenarios @($script:h040) -Context $c -TenantContext (New-TestTenantContext))
+        ($res | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0 -Because 'SPE_E5 bundles MCOEV -- a SkuList-only check would have booked this seat in full'
     }
 }

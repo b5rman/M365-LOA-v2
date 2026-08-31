@@ -102,7 +102,15 @@
         # the partial-coverage defect this whole change exists to close.
         # Tier 1 -> 2 is LOAD-BEARING: OutputWriter treats a Tier-1 rec with Savings 0 as the
         # full-AnnualCost fallback, so leaving the tier alone would book MORE, not less.
-        $pstnUnmeasured030 = ((-not $pstn030.Authoritative) -and (Test-HoldsTelephonyLicence -SkuList $ctx.SkuList))
+        $pstnUnmeasured030 = ((-not $pstn030.Authoritative) -and (Test-HoldsTelephonyLicence -SkuList $ctx.SkuList -EffectiveSkuSet $ctx.EffectiveSkuSet))
+        # Authoritative=$false has TWO causes and they are not the same fact: the PSTN log
+        # was never collected (no token at all), or it was collected and the Direct Routing
+        # half was incomplete. Saying "not collected" on the second is untrue.
+        $pstnCause030 = if ($tenant -and $tenant.ContainsKey('AvailableData') -and ($tenant.AvailableData -contains 'PstnData')) {
+            'the Direct Routing call log was incomplete on this run'
+        } else {
+            'PSTN call records were not collected on this run'
+        }
         $applyPstnHedge030 = {
             param($recs)
             if (-not $pstnUnmeasured030) { return }
@@ -111,7 +119,13 @@
                     $hr.Savings    = 0
                     $hr.Confidence = 'Review'
                     if ($hr.Tier -eq 1) { $hr.Tier = 2 }
-                    $hr.Text += " NOTE: this account holds a telephony license, and PSTN call records were not available on this run, so whether the line is in active use could not be checked. No saving is claimed until that is confirmed -- review the account's call history before acting."
+                    # A "Potential annual savings:" sentence is a BOOKING CLAIM -- the
+                    # renderers turn it into the euro badge, and this file's own money-line
+                    # rule at :722-731 says it may only render when something is booked.
+                    # Zeroing Savings while leaving the sentence would advertise money the
+                    # card no longer claims.
+                    $hr.Text = $hr.Text -replace ' Potential annual savings: \S+', ''
+                    $hr.Text += " NOTE: this account holds a telephony license and $pstnCause030, so whether the line is in active use could not be checked. No saving is claimed until that is confirmed -- review the account's call history before acting."
                 }
             }
         }

@@ -30,8 +30,9 @@ Pester test count the change was gated on. The current release is summarised in
   now names the call activity as the reason, so a reader can see why no reclaim was
   proposed. Whether a phone-only account still needs its full license is left as a
   question for the reviewer rather than turned into an automatic saving.
-- Incomplete call data never suppresses a finding -- only a confirmed record of calls
-  does. Where call records were not collected at all, behaviour is unchanged.
+- A confirmed record of calls is what stands a finding down; incomplete data never does.
+  Where call records were not collected at all, accounts with no telephony license are
+  assessed exactly as before -- see the next point for those that hold one.
 - **The security and compliance coverage columns now say what they measure.** They report
   what each license entitles an account to, never what is switched on. On the reference
   tenant 263 users read "Advanced" compliance coverage while that tenant had no DLP
@@ -51,7 +52,7 @@ Pester test count the change was gated on. The current release is summarised in
   warning move no figure anywhere -- every subtotal, the pool total and the headline
   optimisation figure are derived exactly as before. The telephony fix does move money,
   by design: it withdraws one incorrect claim on the reference tenant.
-- **Test coverage**: gated on 6,077 passing Pester tests (37 added, measured against the
+- **Test coverage**: gated on 6,086 passing Pester tests (46 added, measured against the
   6,040 on the previous release), including both directions of every new guard -- the
   conversion still fires when call records are absent and when they confirm silence, and
   the suppression is pinned tag-agnostically so it cannot hand the same euros to any

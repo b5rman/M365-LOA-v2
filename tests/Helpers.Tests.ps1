@@ -7326,3 +7326,30 @@ Describe 'Test-HoldsTelephonyLicence' {
         Test-HoldsTelephonyLicence -SkuList @('MCOSTANDARD') | Should -BeFalse -Because 'Skype for Business Online Plan 2 is not a PSTN telephony plan'
     }
 }
+
+Describe 'Test-HoldsTelephonyLicence -- suite-bundled telephony' {
+    # Raised by cubic on PR #231 and confirmed against the catalogue: SPE_E5 and
+    # ENTERPRISEPREMIUM both carry MCOEV in suiteIncludes, so a SkuList-only check returns
+    # false for a user who genuinely has a phone line bundled in their suite.
+    It 'matches Teams Phone bundled inside a suite via the effective set' {
+        Test-HoldsTelephonyLicence -SkuList @('SPE_E5') -EffectiveSkuSet @('MCOSTANDARD','MCOEV','MCOMEETADV') |
+            Should -BeTrue -Because 'SPE_E5 bundles MCOEV; the raw partnumber alone never reveals that'
+    }
+    It 'matches MCOTEAMS_ESSENTIALS -- this catalogue names it "Teams Phone with Calling Plan"' {
+        Test-HoldsTelephonyLicence -SkuList @('MCOTEAMS_ESSENTIALS') | Should -BeTrue
+    }
+    It 'does NOT match a suite whose telephony plan is switched off' {
+        # EffectiveSkuSet is built disabled-aware, so a suite with MCOEV disabled simply
+        # does not carry the token -- and must not trigger the hedge.
+        Test-HoldsTelephonyLicence -SkuList @('SPE_E5') -EffectiveSkuSet @('MCOSTANDARD','MCOMEETADV') |
+            Should -BeFalse -Because 'a disabled phone plan cannot place a call either'
+    }
+    It 'is safe when the effective set is absent (back-compat with a SkuList-only call)' {
+        Test-HoldsTelephonyLicence -SkuList @('MCOEV') -EffectiveSkuSet $null | Should -BeTrue
+        Test-HoldsTelephonyLicence -SkuList @('SPB')   -EffectiveSkuSet $null | Should -BeFalse
+    }
+    It 'CONTROL: an effective set with no telephony plan does not match' {
+        Test-HoldsTelephonyLicence -SkuList @('SPB') -EffectiveSkuSet @('MCOSTANDARD','EXCHANGE_S_ENTERPRISE') |
+            Should -BeFalse -Because 'MCOSTANDARD is Skype Plan 2, not a PSTN plan'
+    }
+}
