@@ -1077,6 +1077,13 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         # ANY other branch. An earlier draft checked only DORMANT and would have missed the
         # AUTOMATION_ACCOUNT path at 040:274.
         ($results | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
+        # DELIBERATELY EMPTY, and pinned as such. At EmailReceive = 153 this account is
+        # already clearlyActive on 040's own >= 50 mail bar (:320-324), so STALE_SIGNIN is
+        # built and then discarded -- by receive volume, not by PSTN. 040 therefore
+        # contributes no card for THIS shape, and that is correct: measured mail activity
+        # is what makes it not-stale. The marginal-band test below is where the surviving
+        # PSTN card is pinned. Do not "strengthen" this into a retained-card assertion.
+        $results.Count | Should -Be 0
     }
 
     It 'BF-PSTN: an Automation NI verdict does not rebook the seat once PSTN is known' {
@@ -1098,6 +1105,11 @@ Describe 'Scenario evaluation -- 040-Dormant' {
 
         $results = @(Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $t)
         ($results | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0 -Because 'the :93 fold newly routes this shape into the :274 branch, whose non-admin arm books full AnnualCost at :296'
+        # A zero-savings assertion alone would also pass if the finding vanished entirely.
+        # This shape retains STALE_SIGNIN, so pin that it survives and explains itself.
+        $stale = $results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' } | Select-Object -First 1
+        $stale | Should -Not -BeNullOrEmpty -Because 'suppressing the money must not suppress the finding'
+        $stale.Text | Should -Match 'PSTN call activity'
     }
 
     It 'BF-PSTN: a low-email line with live PSTN keeps a Savings=0 card that names PSTN' {
@@ -6080,6 +6092,9 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $t.PstnCallProfile[$ctx.UPN].DirectRouting = 84
             $results = @(Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $t)
             ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 0 -Because 'a line placing 84 PSTN calls is not a receive-only distribution endpoint'
+            ($results | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0 -Because 'tag-agnostic: the euros must not move to another branch either'
+            @($results).Count | Should -BeGreaterThan 0 -Because 'suppressing the conversion must not suppress the finding'
+            (($results | ForEach-Object { $_.Text }) -join ' ') | Should -Match 'PSTN call activity'
         }
 
         It 'BF-PSTN CONTROL: the identical shape still converts on an authoritative PSTN-silent tenant' {
@@ -62071,6 +62086,9 @@ Describe 'Scenario evaluation -- 030 BF-PSTN: every money-bearing exit' {
         $ctx2 = New-VoiceOnlyCtx
         $live = @(Invoke-Scenarios -Scenarios @($script:sc030pstn) -Context $ctx2 -TenantContext (New-VoiceTenant))
         ($live | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0 -Because '84 confirmed Direct Routing calls is not an unused licence'
+        # A zero-savings assertion alone also passes if the finding vanished. Pin retention.
+        $live.Count | Should -BeGreaterThan 0 -Because 'suppressing the money must not suppress the finding'
+        (($live | ForEach-Object { $_.Text }) -join ' ') | Should -Match 'PSTN call activity'
     }
 
     It 'service-account-PATTERN branch (conf_ / room_ naming) is guarded' {
@@ -62082,6 +62100,8 @@ Describe 'Scenario evaluation -- 030 BF-PSTN: every money-bearing exit' {
         $ctx2 = New-VoiceOnlyCtx -Upn $upn
         $live = @(Invoke-Scenarios -Scenarios @($script:sc030pstn) -Context $ctx2 -TenantContext (New-VoiceTenant -Upn $upn))
         ($live | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0 -Because 'the pattern regex matches room_ and conf_ -- exactly how a conference-room phone is named'
+        $live.Count | Should -BeGreaterThan 0 -Because 'suppressing the money must not suppress the finding'
+        (($live | ForEach-Object { $_.Text }) -join ' ') | Should -Match 'PSTN call activity'
     }
 
     It 'Automation-verdict branch is guarded' {
@@ -62092,6 +62112,8 @@ Describe 'Scenario evaluation -- 030 BF-PSTN: every money-bearing exit' {
         $ctx2 = New-VoiceOnlyCtx -Verdict 'Automation'
         $live = @(Invoke-Scenarios -Scenarios @($script:sc030pstn) -Context $ctx2 -TenantContext (New-VoiceTenant))
         ($live | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
+        $live.Count | Should -BeGreaterThan 0 -Because 'suppressing the money must not suppress the finding'
+        (($live | ForEach-Object { $_.Text }) -join ' ') | Should -Match 'PSTN call activity'
     }
 
     It 'the surviving card names the call activity' {

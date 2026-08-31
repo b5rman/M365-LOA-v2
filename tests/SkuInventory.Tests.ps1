@@ -693,4 +693,16 @@ Describe 'Standalone products do not trip the suite mapping warning' {
     It 'CONTROL: a genuine unmapped suite spelling still warns' {
         ([regex]$script:skipPattern).IsMatch('SPE_E3_SOME_UNMAPPED_SUITE') | Should -BeFalse
     }
+
+    It 'the production mapping loop still CONSUMES the pattern to skip a SKU' {
+        # Both PR reviewers raised this independently: the tests above prove the pattern
+        # CONTAINS the right spellings, not that Get-TenantSkuInventory still uses it.
+        # If the `continue` at the mapping loop were deleted, every assertion above would
+        # stay green while the named console behaviour disappeared. Pin the call site.
+        $src = Get-Content "$PSScriptRoot/../modules/SkuInventory.psm1" -Raw
+        $src | Should -Match '\$suiteValidationSkipRx\.IsMatch\(\$tenantSku\)' -Because 'the skip decision must still be taken inside the mapping loop'
+        # And that the match actually short-circuits the iteration rather than being read
+        # into a variable that nothing consumes.
+        $src | Should -Match 'if \(\$suiteValidationSkipRx\.IsMatch\(\$tenantSku\)\) \{ continue \}'
+    }
 }

@@ -2714,5 +2714,9 @@ Describe 'Unused Premium Add-Ons is counted, not priced at zero' {
         $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
         $addOnRow = $result | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -like 'Unused Premium Add-Ons*' }
         $addOnRow.'Annual Amount (EUR)' | Should -Not -BeNullOrEmpty -Because 'only an exact zero means nothing was booked under this category'
+        # Assert the VALUE, not just non-emptiness: a regression writing 0, or a positive
+        # figure, or the absolute value, would all pass a non-empty check while reporting
+        # the wrong money.
+        [decimal]$addOnRow.'Annual Amount (EUR)' | Should -Be ([decimal]-25)
     }
 }
