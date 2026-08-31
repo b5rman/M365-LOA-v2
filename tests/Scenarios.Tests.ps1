@@ -62349,6 +62349,7 @@ Describe 'BF-PSTN-UNMEASURED: a hedged card renders no savings BADGE, whatever a
             $res = @(Invoke-Scenarios -Scenarios @($script:e040) -Context $c -TenantContext (New-TestTenantContext))
             $res.Count | Should -BeGreaterThan 0 -Because "the card must be retained ($sku)"
             foreach ($r in $res) {
+                $r.Savings | Should -Be 0 -Because "nothing may be booked while the line's use is unverifiable ($sku)"
                 $r.Tier | Should -Be 2 -Because "a zero-cost removal card must not stay at Tier 1 ($sku)"
                 $r.Confidence | Should -Be 'Review' -Because "the line's use is unverifiable ($sku)"
                 $r.Text | Should -Match 'holds a telephony license' -Because "the caveat must be present ($sku)"
