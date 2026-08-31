@@ -7306,7 +7306,8 @@ Describe 'Test-HoldsTelephonyLicence' {
         # was missing until CodeRabbit caught it on PR #231.
         foreach ($s in @('MCOEV','MCOEV_DOD','MCOEV_GOV','MCOPSTN1','MCOPSTN2','MCOPSTN5',
                          'MCOPSTN_1_GOV','MCOPSTN_2_GOV','MCOPSTNC','MCOCAP',
-                         'MCOTEAMS_ESSENTIALS','PHONESYSTEM_VIRTUALUSER','TEAMS_PHONE_STANDARD')) {
+                         'MCOTEAMS_ESSENTIALS','PHONESYSTEM_VIRTUALUSER','TEAMS_PHONE_STANDARD',
+                         'MCOMEETADV')) {
             Test-HoldsTelephonyLicence -SkuList @($s) | Should -BeTrue -Because "$s can place or receive PSTN calls"
         }
     }
@@ -7347,8 +7348,23 @@ Describe 'Test-HoldsTelephonyLicence -- suite-bundled telephony' {
     It 'does NOT match a suite whose telephony plan is switched off' {
         # EffectiveSkuSet is built disabled-aware, so a suite with MCOEV disabled simply
         # does not carry the token -- and must not trigger the hedge.
-        Test-HoldsTelephonyLicence -SkuList @('SPE_E5') -EffectiveSkuSet @('MCOSTANDARD','MCOMEETADV') |
+        # The filler token used to be MCOMEETADV, which was a mistake: Audio Conferencing is
+        # itself PSTN-visible (see the next test), so the fixture was asserting the opposite
+        # of what it meant. MCOSTANDARD is Skype Plan 2 and carries no PSTN capability, which
+        # is the CONTROL test below's own stated reason for using it.
+        Test-HoldsTelephonyLicence -SkuList @('SPE_E5') -EffectiveSkuSet @('MCOSTANDARD') |
             Should -BeFalse -Because 'a disabled phone plan cannot place a call either'
+    }
+    It 'matches Audio Conferencing, whose usage is visible ONLY in the call log' {
+        # getPstnCalls folds dial-in/dial-out rows (conf_in/conf_out) into the same log
+        # (Helpers.psm1:1881), and 095 already treats a standalone MCOMEETADV holder's idle
+        # signal as the profile's Conference counter -- there is no other report that sees
+        # it. So when the log is unmeasured, a dial-in-only account is exactly the account
+        # whose activity is invisible, and reclaiming it as idle is the bug the hedge exists
+        # to prevent. Direction is conservative: it withholds a saving, never books one.
+        Test-HoldsTelephonyLicence -SkuList @('MCOMEETADV') | Should -BeTrue
+        Test-HoldsTelephonyLicence -SkuList @('SPE_E5') -EffectiveSkuSet @('MCOSTANDARD','MCOMEETADV') |
+            Should -BeTrue -Because 'an ENABLED Audio Conferencing plan can still generate dial-in rows'
     }
     It 'is safe when the effective set is absent (back-compat with a SkuList-only call)' {
         Test-HoldsTelephonyLicence -SkuList @('MCOEV') -EffectiveSkuSet $null | Should -BeTrue

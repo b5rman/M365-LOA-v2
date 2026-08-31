@@ -58,11 +58,16 @@ Pester test count the change was gated on. The current release is summarised in
   costing as much as the licence -- the card recommended the conversion at full confidence
   with no mention that the line's use was unverifiable. It is now a review like the others.
   No figure moves; those cards were already booking nothing.
+- **Audio Conferencing counts as a phone licence for this purpose.** Dial-in usage appears
+  only in the same call log, and nowhere else in the audit, so an account whose only
+  activity is joining meetings by phone is exactly the account that log hides. It is now
+  covered by the same review. No figure changes on the reference tenant: no dormant account
+  there holds Audio Conferencing.
 - **What moves and what does not.** The coverage wording, the add-on row and the console
   warning move no figure anywhere -- every subtotal, the pool total and the headline
   optimisation figure are derived exactly as before. The telephony fix does move money,
   by design: it withdraws one incorrect claim on the reference tenant.
-- **Test coverage**: gated on 6,101 passing Pester tests (61 added, measured against the
+- **Test coverage**: gated on 6,102 passing Pester tests (62 added, measured against the
   6,040 on the previous release), including both directions of every new guard -- the
   conversion still fires when call records are absent and when they confirm silence, and
   the suppression is pinned tag-agnostically so it cannot hand the same euros to any

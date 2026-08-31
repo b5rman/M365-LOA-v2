@@ -62270,6 +62270,14 @@ Describe 'BF-PSTN-UNMEASURED: the hedged card books nothing and advertises nothi
         # sibling suppression test in this file carries the same guard.
         $res.Count | Should -BeGreaterThan 0 -Because 'the hedge withholds the money, never the finding'
         ($res | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0 -Because 'SPE_E5 bundles MCOEV -- a SkuList-only check would have booked this seat in full'
+        # Per-result and EXACT: the aggregate form above passes on a rec left at Tier 1
+        # (OutputWriter re-inflates those to full AnnualCost) or on one that kept Confidence
+        # High, and it cannot tell an unset Savings from a measured 0.
+        foreach ($r in $res) {
+            $r.Savings | Should -Be 0
+            $r.Tier | Should -Be 2
+            $r.Confidence | Should -Be 'Review'
+        }
     }
 }
 

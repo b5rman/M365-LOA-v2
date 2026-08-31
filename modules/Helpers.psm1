@@ -2015,7 +2015,11 @@ function Test-HoldsTelephonyLicence {
     # is this module's own answer to "is this a phone SKU". TEAMS_PHONE_STANDARD shares
     # no prefix with the others, so a direct holder of that spelling escaped the hedge
     # entirely and could still be reclaimed from unmeasured call data (CodeRabbit, #231).
-    $rx = '^(MCOEV|MCOPSTN|MCOCAP|MCOTEAMS_ESSENTIALS|PHONESYSTEM|TEAMS_PHONE_STANDARD)'
+    # MCOMEETADV belongs here for the same reason even though it places no calls of its
+    # own: getPstnCalls folds Audio Conferencing dial-in/dial-out rows (conf_in/conf_out)
+    # into the same log (:1881), so a dial-in-only account's usage is precisely what
+    # unmeasured call data hides.
+    $rx = '^(MCOEV|MCOPSTN|MCOCAP|MCOTEAMS_ESSENTIALS|PHONESYSTEM|TEAMS_PHONE_STANDARD|MCOMEETADV)'
     foreach ($s in @($SkuList)) {
         if ([string]::IsNullOrWhiteSpace($s)) { continue }
         $clean = ($s -replace [char]0x200B, '' -replace [char]0xFEFF, '').Trim()
