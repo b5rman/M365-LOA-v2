@@ -450,9 +450,9 @@ Current: **v0.9.190** -- latest change below; the full history (195 entries) is 
 
 - **The audit now reports how many Purview policy objects exist in the tenant.** It counts
   DLP policies, sensitivity labels and retention policies -- figures the audit has collected
-  on every run for as long as the compliance check has existed, and discarded every time. On
-  the reference tenant all three were zero while 263 users were reported as having "Advanced"
-  compliance coverage, and nothing in the report said otherwise.
+  whenever the compliance check runs, for as long as that check has existed, and discarded
+  every time. On the reference tenant all three were zero while 263 users were reported as
+  having "Advanced" compliance coverage, and nothing in the report said otherwise.
 - **This sits beside the per-user compliance column, which answers a different question.**
   That column reports what each account's licence entitles it to. This notice reports what is
   configured. The two can disagree completely, and until now only one of them was visible.
