@@ -9880,6 +9880,7 @@ Describe 'Scenario evaluation -- 105-TeamsPhone' {
         $r.Text | Should -Match 'Direct Routing'
         $r.Text | Should -Match 'also carries an activity-status finding'
         $r.Savings | Should -Be 0
+        $r.Tier | Should -Be 2
     }
 
     It 'Conference-only PSTN rows do not stand TEAMS_PHONE down' {
@@ -9895,6 +9896,9 @@ Describe 'Scenario evaluation -- 105-TeamsPhone' {
         $r = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
         $r | Should -Not -BeNullOrEmpty
         $r.Text | Should -Match 'on their own do not prove a phone route'
+        $r.Text | Should -Not -Match 'If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid'
+        $r.Tier | Should -Be 2
+        $r.Savings | Should -Be 0
     }
 }
 
