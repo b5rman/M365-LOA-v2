@@ -1,10 +1,83 @@
 # Changelog
 
-Current: **v0.9.188**
+Current: **v0.9.189**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.189 -- A phone line in daily use is no longer proposed for removal
+
+- An account that places and receives real telephone calls is no longer offered for
+  shared-mailbox conversion or license removal on the strength of its sign-in record. A
+  desk phone or reception line produces no interactive sign-in at all, so the audit read
+  it as dormant -- while another section of the same card reported its calls. On the
+  reference tenant one account was proposed for removal at EUR 588.48 while its own
+  assessment stated that a PSTN route was configured and in use.
+- This covers accounts with **no mail at all**, which is the commoner shape for a phone
+  resource: a conference-room or reception line that has never signed in and receives no
+  mail was previously booked at full cost, including when its name matched the
+  service-account naming pattern the audit looks for. Every route that could book such an
+  account is now closed, not just the shared-mailbox conversion.
+- **Where call records were not collected at all, an account holding a telephone license
+  is no longer reclaimed on the assumption that it is idle.** Absence of call data is not
+  evidence of an unused line. This is deliberately narrowed to accounts that actually hold
+  a telephony license: one without a phone plan cannot have placed a call, so missing call
+  data changes nothing for it. On the reference tenant the narrow rule affects 3 accounts
+  and EUR 896.40, where hedging every account with no call data would have withheld 45
+  accounts and EUR 10,638.12. The card stays visible and states the cause.
+- The finding is corrected rather than silenced. The account keeps a review card that
+  now names the call activity as the reason, so a reader can see why no reclaim was
+  proposed. Whether a phone-only account still needs its full license is left as a
+  question for the reviewer rather than turned into an automatic saving.
+- A confirmed record of calls is what stands a finding down; incomplete data never does.
+  Where call records were not collected at all, accounts with no telephony license are
+  assessed exactly as before; accounts that hold one are covered by the point above.
+- **The security and compliance coverage columns now say what they measure.** They report
+  what each license entitles an account to, never what is switched on. On the reference
+  tenant 263 users read "Advanced" compliance coverage while that tenant had no DLP
+  policies, no sensitivity labels and no retention policies configured -- and nothing in
+  the report contradicted it, because the check that would have is E5-gated and never
+  fired. The values now read "Advanced (entitlement)". The column names are unchanged.
+- **An idle add-on is counted rather than priced at zero.** Where a user's idle Visio,
+  Project or Power BI license is already counted inside another finding's saving, the
+  summary row read "1 user / EUR 0,00" -- as though the finding were worth nothing. It
+  now shows the count with no amount, and says the amount sits with that user's main
+  finding. On the reference tenant that row was concealing a EUR 145.20 Power BI Pro
+  seat: the same idle seat that would resolve the tenant's failed Power BI assignment
+  without buying anything.
+- A console warning that named five standalone products as unmapped suites is silenced.
+  Console output only; no report content depended on it.
+- **Every phone-plan spelling reaches the hedge, including the free ones.** Teams Phone
+  Standard shares no name prefix with the other phone plans and was missed, and a resource
+  account holding only a free or unpriced phone licence has no annual cost -- so its
+  removal card carried no caveat at all. Both now get the same review treatment. No figure
+  moves: those accounts were already costing nothing.
+- **The caveat reaches the conversion card, not just the removal card.** Where converting
+  the mailbox to a free shared mailbox happened to save nothing -- the replacement add-on
+  costing as much as the licence -- the card recommended the conversion at full confidence
+  with no mention that the line's use was unverifiable. It is now a review like the others.
+  No figure moves; those cards were already booking nothing.
+- **Audio Conferencing counts as a phone licence for this purpose.** Dial-in usage appears
+  only in the same call log, and nowhere else in the audit, so an account whose only
+  activity is joining meetings by phone is exactly the account that log hides. It is now
+  covered by the same review. No figure changes on the reference tenant: no dormant account
+  there holds Audio Conferencing.
+- **The review now applies by default, with two named exceptions.** Deciding case by case
+  which cards needed the caveat kept missing one -- most recently the admin service-account
+  card, which ends by suggesting the account be converted to a workload identity and would
+  have taken the phone line with it. Every card on such an account now carries the caveat
+  unless it concludes nothing about the licence: the onboarding watch and the sign-in
+  hygiene review. No figure changes; the newly covered cards were already booking nothing.
+- **What moves and what does not.** The coverage wording, the add-on row and the console
+  warning move no figure anywhere -- every subtotal, the pool total and the headline
+  optimisation figure are derived exactly as before. The telephony fix does move money,
+  by design: it withdraws one incorrect claim on the reference tenant.
+- **Test coverage**: gated on 6,106 passing Pester tests (66 added, measured against the
+  6,040 on the previous release), including both directions of every new guard -- the
+  conversion still fires when call records are absent and when they confirm silence, and
+  the suppression is pinned tag-agnostically so it cannot hand the same euros to any
+  other finding.
 
 ### v0.9.188 -- An unattended/RPA license on a person's account gets a three-state review
 

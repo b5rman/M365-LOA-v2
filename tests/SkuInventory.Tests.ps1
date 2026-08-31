@@ -657,3 +657,56 @@ Describe 'BF-170 -- the three Cloud PC date sites are rewired onto the helper (s
         $script:bf170Src | Should -Match "ToString\('yyyy-MM-dd HH:mm:ss', \[System\.Globalization\.CultureInfo\]::InvariantCulture\)"
     }
 }
+
+Describe 'Standalone products do not trip the suite mapping warning' {
+    # SkuInventory.psm1's mapping-validation heuristic warns when a priced SKU with 3+
+    # service plans has no suiteIncludes row. Every SKU it named on run 20260831_081535 is
+    # a standalone product, not an unmapped suite. $suiteValidationSkipRx already exempts
+    # exactly this class (VISIOCLIENT, PROJECTPROFESSIONAL/PREMIUM/ESSENTIALS,
+    # EXCHANGESTANDARD, AAD_PREMIUM, Teams Premium, the Copilot family, Dynamics, Cloud PC).
+    # PROJECT_P1 was a plain inconsistency -- its three siblings were already exempt -- and
+    # VISIO_PLAN2_DEPT is the same product as the exempt VISIOCLIENT, bought through the
+    # departmental channel. Console-only (Write-Host, zero Write-Log); no deliverable moves.
+    BeforeAll {
+        # Read the PRODUCTION literal. $suiteValidationSkipRx is assigned INSIDE
+        # Get-TenantSkuInventory, so it is function-local: InModuleScope cannot reach it,
+        # and a test that declares its own copy of the pattern passes before the module
+        # changes at all -- a vacuous guard.
+        $src = Get-Content "$PSScriptRoot/../modules/SkuInventory.psm1" -Raw
+        $m = [regex]::Match($src, "\`$suiteValidationSkipRx\s*=\s*\[regex\]'([^']+)'")
+        $script:skipPattern = $m.Groups[1].Value
+    }
+
+    It 'the pattern literal was actually extracted (non-vacuity guard)' {
+        $script:skipPattern | Should -Not -BeNullOrEmpty -Because 'if the extraction stops matching, every assertion below tests an empty pattern -- and [regex]"" matches everything, turning them all green while proving nothing'
+        $script:skipPattern | Should -Match '^\^\('
+    }
+
+    It 'exempts every known standalone product that carries 3+ service plans' {
+        $rx = [regex]$script:skipPattern
+        foreach ($s in @('POWER_BI_PRO','PBI_PREMIUM_PER_USER','PROJECT_P1','THREAT_INTELLIGENCE',
+                         'FLOW_PER_USER','MDATP_XPLAT','Power_Virtual_Agents','VISIO_PLAN2_DEPT')) {
+            $rx.IsMatch($s) | Should -BeTrue -Because "$s is a standalone product, not an unmapped suite"
+        }
+    }
+
+    It 'CONTROL: a genuine unmapped suite spelling still warns' {
+        ([regex]$script:skipPattern).IsMatch('SPE_E3_SOME_UNMAPPED_SUITE') | Should -BeFalse
+    }
+
+    It 'the production mapping loop still CONSUMES the pattern to skip a SKU' {
+        # Both PR reviewers raised this independently: the tests above prove the pattern
+        # CONTAINS the right spellings, not that Get-TenantSkuInventory still uses it.
+        # If the `continue` at the mapping loop were deleted, every assertion above would
+        # stay green while the named console behaviour disappeared. Pin the call site.
+        $src = Get-Content "$PSScriptRoot/../modules/SkuInventory.psm1" -Raw
+        $src | Should -Match '\$suiteValidationSkipRx\.IsMatch\(\$tenantSku\)' -Because 'the skip decision must still be taken inside the mapping loop'
+        # And that the match actually short-circuits the iteration rather than being read
+        # into a variable nothing consumes. WHITESPACE-TOLERANT on purpose: pinning the
+        # exact single-space `) { continue }` spelling would fail on a perfectly legitimate
+        # reformat (multi-line if, different indentation) while the guarded behaviour is
+        # unchanged -- a false failure. [^}] spans newlines, so this matches the decision
+        # and its continue across any formatting, and fails only if the continue is gone.
+        $src | Should -Match '\$suiteValidationSkipRx\.IsMatch\(\$tenantSku\)[^}]*continue'
+    }
+}

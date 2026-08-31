@@ -1575,7 +1575,7 @@ Describe 'Copilot Watchlist and arbitrage row money attribution (finding #3, nar
 
         [decimal]$e1Row.'Annual Amount (EUR)' | Should -Be ([decimal]90) -Because 'with no slices available the fallback attributes the whole row to E1_TO_BASIC'
         $addOnRow.Users | Should -Be 1 -Because 'tagCount picks up the secondary INACTIVE_ADDON tag'
-        [decimal]$addOnRow.'Annual Amount (EUR)' | Should -Be ([decimal]0) -Because 'catSavings keys on primary category, which is License Arbitrage here, not Shelfware'
+        $addOnRow.'Annual Amount (EUR)' | Should -BeNullOrEmpty -Because 'catSavings keys on primary category (License Arbitrage here, not Shelfware), so the row now renders count-only rather than asserting a zero'
     }
 }
 
@@ -2615,3 +2615,108 @@ Describe 'EX-01 / EX-15 narrative twins in the .txt (LICENSING COMPLIANCE)' {
     }
 }
 
+
+Describe 'Posture rows survive the entitlement suffix on coverage cells' {
+    # OutputWriter now emits 'Advanced (entitlement)' rather than a bare 'Advanced'. The six
+    # posture counters at SummaryEngine.psm1:736-738 / :745-747 read those cells; left on
+    # -eq they would all silently drop to zero and six executive-summary rows would read 0.
+    # A grep anchored on "Coverage'] -eq" misses them entirely -- they are written
+    # $_.'Security Coverage' -eq, with no bracket.
+    It 'counts suffixed coverage values' {
+        $rows = @(
+            (New-MockUserRow -UPN 'a@x.com' -SecurityCoverage 'Advanced (entitlement)' -ComplianceCoverage 'Advanced (entitlement)'),
+            (New-MockUserRow -UPN 'b@x.com' -SecurityCoverage 'E5-equivalent (entitlement)' -ComplianceCoverage 'Basic (entitlement)')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        (($result | Where-Object { $_.Tier -eq 'Posture' -and $_.Category -eq 'Security: Advanced' }).Users) | Should -Be 1
+        (($result | Where-Object { $_.Tier -eq 'Posture' -and $_.Category -eq 'Security: E5-equivalent' }).Users) | Should -Be 1
+        (($result | Where-Object { $_.Tier -eq 'Posture' -and $_.Category -eq 'Compliance: Advanced' }).Users) | Should -Be 1
+        (($result | Where-Object { $_.Tier -eq 'Posture' -and $_.Category -eq 'Compliance: Basic' }).Users) | Should -Be 1
+    }
+
+    It 'still counts the legacy unsuffixed form (back-compat for a trimmed or older CSV)' {
+        $rows = @((New-MockUserRow -UPN 'a@x.com' -SecurityCoverage 'Advanced' -ComplianceCoverage 'Advanced'))
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        (($result | Where-Object { $_.Tier -eq 'Posture' -and $_.Category -eq 'Security: Advanced' }).Users) | Should -Be 1
+    }
+
+    It 'does not let Advanced swallow E5-equivalent or vice versa' {
+        $rows = @((New-MockUserRow -UPN 'a@x.com' -SecurityCoverage 'E5-equivalent (entitlement)' -ComplianceCoverage 'None'))
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        (($result | Where-Object { $_.Tier -eq 'Posture' -and $_.Category -eq 'Security: Advanced' }).Users) | Should -Be 0
+        (($result | Where-Object { $_.Tier -eq 'Posture' -and $_.Category -eq 'Security: E5-equivalent' }).Users) | Should -Be 1
+    }
+}
+
+Describe 'Unused Premium Add-Ons is counted, not priced at zero' {
+    # Run 20260831_081535: the sole INACTIVE_ADDON carrier had primary category
+    # 'Shared Mailbox Candidate', so the row's tag-based count said 1 while its
+    # category-based money said 0 -- printing "1 user / EUR 0,00" for a finding whose own
+    # Savings Breakdown reads INACTIVE_ADDON=145.20. A printed zero asserts there is no
+    # money here. Blank says the euros sit elsewhere, which is the treatment the Copilot
+    # Watchlist row already gets. Blank contributes nothing to $tier1Total (derived
+    # independently at :1097), so reconciliation is untouched.
+    It 'renders count-only when the euros are booked under another primary finding' {
+        $rows = @(
+            (New-MockUserRow -UPN 'c@x.com' -AnnualCost 588.48 -Savings 588.48 `
+                -Category 'Shared Mailbox Candidate' -Tags 'SHARED_MBX_CANDIDATE;INACTIVE_ADDON' `
+                -Breakdown 'SHARED_MBX_CANDIDATE=567.72;INACTIVE_ADDON=145.20')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $addOnRow = $result | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -like 'Unused Premium Add-Ons*' }
+        $addOnRow.Users | Should -Be 1
+        $addOnRow.'Annual Amount (EUR)' | Should -BeNullOrEmpty -Because 'a printed 0 claims the finding is worth nothing; it is worth 145.20, booked elsewhere'
+    }
+
+    It 'CONTROL: still prints the amount when the category genuinely books money' {
+        $rows = @(
+            (New-MockUserRow -UPN 'd@x.com' -AnnualCost 145.20 -Savings 145.20 `
+                -Category 'Shelfware' -Tags 'INACTIVE_ADDON' -Breakdown 'INACTIVE_ADDON=145.20')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $addOnRow = $result | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -like 'Unused Premium Add-Ons*' }
+        [decimal]$addOnRow.'Annual Amount (EUR)' | Should -Be ([decimal]145.20)
+    }
+
+    It 'keeps the Category label byte-identical (pinned at SummaryEngine.Tests.ps1:1116)' {
+        $rows = @((New-MockUserRow -UPN 'c@x.com' -Category 'Shared Mailbox Candidate' -Tags 'INACTIVE_ADDON'))
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $addOnRow = $result | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -like 'Unused Premium Add-Ons*' }
+        $addOnRow.Category | Should -Be 'Unused Premium Add-Ons (Visio/Project/PBI/Audio Conf)' -Because 'the explanatory wording belongs in the .txt zero branch, not in a pinned label'
+    }
+
+    It 'does not disturb the Tier 1 subtotal' {
+        # TWO rows on purpose. With a single capped row the expected subtotal (588.48) is
+        # also what several WRONG summing methods land on -- including one that
+        # double-counts the add-on slice against the cap, which is the exact failure class
+        # this change is about. Adding a second, differently-categorised Tier-1 row makes
+        # the expected total a genuine sum that an accidental match is unlikely to hit.
+        $rows = @(
+            (New-MockUserRow -UPN 'c@x.com' -AnnualCost 588.48 -Savings 588.48 `
+                -Category 'Shared Mailbox Candidate' -Tags 'SHARED_MBX_CANDIDATE;INACTIVE_ADDON' `
+                -Breakdown 'SHARED_MBX_CANDIDATE=567.72;INACTIVE_ADDON=145.20'),
+            (New-MockUserRow -UPN 'e@x.com' -AnnualCost 100 -Savings 100 `
+                -Category 'Dormant' -Tags 'DORMANT' -Breakdown 'DORMANT=100.00')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $sub = ($result | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -match 'SUBTOTAL' }).'Annual Amount (EUR)'
+        [decimal]$sub | Should -Be ([decimal]688.48) -Because '$tier1Total sums per-user rows by category and must be unaffected by a blanked display cell'
+    }
+
+    It 'a NEGATIVE category total is shown, not softened into the count-only wording' {
+        # The condition is -ne 0, not -gt 0. Compliance netting can in principle drive a
+        # category total below zero, and a negative is a real figure the reader must see --
+        # blanking it would report actual money movement as "may be attributed elsewhere".
+        $rows = @(
+            (New-MockUserRow -UPN 'f@x.com' -AnnualCost 100 -Savings -25 `
+                -Category 'Shelfware' -Tags 'INACTIVE_ADDON' -Breakdown 'INACTIVE_ADDON=-25.00')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $addOnRow = $result | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -like 'Unused Premium Add-Ons*' }
+        $addOnRow.'Annual Amount (EUR)' | Should -Not -BeNullOrEmpty -Because 'only an exact zero means nothing was booked under this category'
+        # Assert the VALUE, not just non-emptiness: a regression writing 0, or a positive
+        # figure, or the absolute value, would all pass a non-empty check while reporting
+        # the wrong money.
+        [decimal]$addOnRow.'Annual Amount (EUR)' | Should -Be ([decimal]-25)
+    }
+}

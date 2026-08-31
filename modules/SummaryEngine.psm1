@@ -330,7 +330,21 @@ function Build-ExecutiveSummary {
     # reclaims have landed under the Shelfware/INACTIVE_ADDON category since PR #113 item C
     # (095-Shelfware.ps1's dedicated MCOMEETADV branch); the old "PBI Pro" wording lied by
     # omission for those users.
-    & $addRow "Tier 1" "Unused Premium Add-Ons (Visio/Project/PBI/Audio Conf)" (& $tagCount @('INACTIVE_ADDON')) (& $catSavings "Shelfware") ""
+    # Count is tag-based, money is category-based. Under the single-claimant rule a user's
+    # INACTIVE_ADDON euros are usually booked under a DIFFERENT primary category (the capped
+    # row total), leaving this row printing "N users / 0.00" for a finding worth real money --
+    # run 20260831_081535 printed "1 user / EUR 0,00" for a EUR 145.20 idle Power BI Pro seat.
+    # A printed zero asserts there is nothing here; blank says the euros sit elsewhere, which
+    # is exactly the treatment the Copilot Watchlist row already gets. Blank contributes
+    # nothing to $tier1Total (derived independently at :1097), so reconciliation is untouched.
+    # The LABEL stays byte-identical -- it is pinned, and the explanatory wording belongs in
+    # the .txt zero branch where no pin constrains it.
+    # The test is -ne 0, NOT -gt 0: compliance netting can in principle drive a category
+    # total negative, and a negative is a real figure that must be shown, not softened into
+    # "may be attributed elsewhere". Only an exact zero means "nothing booked under this
+    # category", which is the one case the blank is for.
+    $shelfwareSavings = & $catSavings "Shelfware"
+    & $addRow "Tier 1" "Unused Premium Add-Ons (Visio/Project/PBI/Audio Conf)" (& $tagCount @('INACTIVE_ADDON')) $(if ($shelfwareSavings -ne 0) { $shelfwareSavings } else { "" }) ""
     & $addRow "Tier 1" "Copilot Reclaim (zero usage & zero readiness)" (& $catCount "Copilot Reclaim") (& $catSavings "Copilot Reclaim") ""
     & $addRow "Tier 1" "Copilot At Risk (zero usage, active in M365)" (& $catCount "Copilot At Risk") (& $catSavings "Copilot At Risk") ""
     & $addRow "Tier 1" "Shared Mailbox (no license needed under 50 GB)" (& $catCount "Shared Mailbox") (& $catSavings "Shared Mailbox") ""
@@ -733,18 +747,18 @@ function Build-ExecutiveSummary {
 
     # -- Security Posture --
     $secNone = @($UserRows | Where-Object { $_.'Security Coverage' -eq 'None' -and $_.'Assigned Licenses' -ne '[UNLICENSED]' }).Count
-    $secBasic = @($UserRows | Where-Object { $_.'Security Coverage' -eq 'Basic' }).Count
-    $secAdv = @($UserRows | Where-Object { $_.'Security Coverage' -eq 'Advanced' }).Count
-    $secE5 = @($UserRows | Where-Object { $_.'Security Coverage' -eq 'E5-equivalent' }).Count
+    $secBasic = @($UserRows | Where-Object { $_.'Security Coverage' -like 'Basic*' }).Count
+    $secAdv = @($UserRows | Where-Object { $_.'Security Coverage' -like 'Advanced*' }).Count
+    $secE5 = @($UserRows | Where-Object { $_.'Security Coverage' -like 'E5-equivalent*' }).Count
     & $addRow "Posture" "Security: None" $secNone "" ""
     & $addRow "Posture" "Security: Basic" $secBasic "" ""
     & $addRow "Posture" "Security: Advanced" $secAdv "" ""
     & $addRow "Posture" "Security: E5-equivalent" $secE5 "" ""
 
     $compNone = @($UserRows | Where-Object { $_.'Compliance Coverage' -eq 'None' -and $_.'Assigned Licenses' -ne '[UNLICENSED]' }).Count
-    $compBasic = @($UserRows | Where-Object { $_.'Compliance Coverage' -eq 'Basic' }).Count
-    $compAdv = @($UserRows | Where-Object { $_.'Compliance Coverage' -eq 'Advanced' }).Count
-    $compE5 = @($UserRows | Where-Object { $_.'Compliance Coverage' -eq 'E5-equivalent' }).Count
+    $compBasic = @($UserRows | Where-Object { $_.'Compliance Coverage' -like 'Basic*' }).Count
+    $compAdv = @($UserRows | Where-Object { $_.'Compliance Coverage' -like 'Advanced*' }).Count
+    $compE5 = @($UserRows | Where-Object { $_.'Compliance Coverage' -like 'E5-equivalent*' }).Count
     & $addRow "Posture" "Compliance: None" $compNone "" ""
     & $addRow "Posture" "Compliance: Basic" $compBasic "" ""
     & $addRow "Posture" "Compliance: Advanced" $compAdv "" ""
@@ -921,6 +935,12 @@ function Export-OptimizationSummaryText {
     # whole zero-usage population and also feeds $totalIdentifiedWaste below.
     $noActivityCount = (& $catCount "No Activity") + (& $catCount "Background Sync Only")
     $shelfwareCount  = & $catCount "Shelfware"
+    # Tag-based twin of the above, used ONLY by the two "Unused premium add-ons" display
+    # lines so the .txt agrees with the CSV row (which counts by tag). $shelfwareCount
+    # itself must NOT be reassigned -- it has a third consumer at the "Shelfware
+    # (confirmed)" line, which is a confirmed-finding count and correctly stays on the
+    # narrower category basis.
+    $shelfwareTagCount = & $tagCount @('INACTIVE_ADDON')
     $copilotReclaim  = & $catCount "Copilot Reclaim"
     $copilotAtRisk   = & $catCount "Copilot At Risk"
     $copilotActive   = & $catCount "Copilot Active"
@@ -1337,7 +1357,14 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    Dormant accounts (no sign-in >${InactiveSignInDays}d)     : $E$($dormantSav.ToString('N2'))  ($dormantTier1Count flagged, $dormantCount primary)")
     [void]$sb.AppendLine("    Disabled accounts (sign-in blocked)    : $E$($disabledSav.ToString('N2'))  ($disabledPaid paid, $disabledFreeSku free-SKU-only)")
     [void]$sb.AppendLine("    Zero M365 usage (no app activity)      : $E$($noActivitySav.ToString('N2'))  ($noActivityCount flagged)")
-    [void]$sb.AppendLine("    Unused premium add-ons                 : $E$($shelfwareSav.ToString('N2'))  ($shelfwareCount flagged)")
+    if ($shelfwareSav -ne 0) {
+        [void]$sb.AppendLine("    Unused premium add-ons                 : $E$($shelfwareSav.ToString('N2'))  ($shelfwareTagCount flagged)")
+    } else {
+        # Deliberately hedged: a zero Shelfware category total can also arise from the
+        # per-user savings cap, from compliance netting, or from a tag that books nothing
+        # anywhere. "may be attributed" is true in all of those; the confident form is not.
+        [void]$sb.AppendLine("    Unused premium add-ons                 : $shelfwareTagCount flagged (no separate amount is shown here; amounts may be attributed to each user's primary finding)")
+    }
     [void]$sb.AppendLine("    Copilot reclaim (zero usage/readiness) : $E$($copilotReclaimSav.ToString('N2'))  ($copilotReclaim users)")
     [void]$sb.AppendLine("    Copilot at risk (zero usage, active)   : $E$($copilotAtRiskSav.ToString('N2'))  ($copilotAtRisk users)  [advisory -- not in subtotal]")
     [void]$sb.AppendLine("    Shared mailbox (no license needed <50 GB) : $E$($sharedMbxSav.ToString('N2'))  ($sharedMbxCat flagged)")
@@ -1434,7 +1461,14 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    Dormant accounts (no sign-in >${InactiveSignInDays}d)     : $E$($dormantSav.ToString('N2'))  ($dormantTier1Count flagged, $dormantCount primary)")
     [void]$sb.AppendLine("    Disabled accounts (sign-in blocked)    : $E$($disabledSav.ToString('N2'))  ($disabledPaid paid, $disabledFreeSku free-SKU-only)")
     [void]$sb.AppendLine("    Zero M365 usage (no app activity)      : $E$($noActivitySav.ToString('N2'))  ($noActivityCount flagged)")
-    [void]$sb.AppendLine("    Unused premium add-ons                 : $E$($shelfwareSav.ToString('N2'))  ($shelfwareCount flagged)")
+    if ($shelfwareSav -ne 0) {
+        [void]$sb.AppendLine("    Unused premium add-ons                 : $E$($shelfwareSav.ToString('N2'))  ($shelfwareTagCount flagged)")
+    } else {
+        # Deliberately hedged: a zero Shelfware category total can also arise from the
+        # per-user savings cap, from compliance netting, or from a tag that books nothing
+        # anywhere. "may be attributed" is true in all of those; the confident form is not.
+        [void]$sb.AppendLine("    Unused premium add-ons                 : $shelfwareTagCount flagged (no separate amount is shown here; amounts may be attributed to each user's primary finding)")
+    }
     [void]$sb.AppendLine("    Copilot reclaim (zero usage/readiness) : $E$($copilotReclaimSav.ToString('N2'))  ($copilotReclaim users)")
     [void]$sb.AppendLine("    Copilot at risk (zero usage, active)   : $E$($copilotAtRiskSav.ToString('N2'))  ($copilotAtRisk users)  [advisory -- not in subtotal]")
     [void]$sb.AppendLine("    Shared mailbox (no license needed)     : $E$($sharedMbxSav.ToString('N2'))  ($sharedMbxCat flagged)")

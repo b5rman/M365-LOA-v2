@@ -3281,12 +3281,12 @@ Describe 'Test-PstnDataComplete (Task B1 -- PR #87 follow-up, consolidates 5 dup
     # 250-AudioConfShelfware.ps1. Zero behavior change from the original inline semantics:
     # an ABSENT PstnDataComplete key is treated as complete (legacy contract).
     It 'Returns true when PstnData is available and PstnDataComplete is explicitly true' {
-        $tenant = @{ AvailableData = @('PstnData'); PstnDataComplete = $true }
+        $tenant = @{ AvailableData = @('PstnData'); PstnCallProfile = @{}; PstnDataComplete = $true }
         Test-PstnDataComplete -Tenant $tenant | Should -BeTrue
     }
 
     It 'Returns false when PstnData is available and PstnDataComplete is explicitly false (truncated)' {
-        $tenant = @{ AvailableData = @('PstnData'); PstnDataComplete = $false }
+        $tenant = @{ AvailableData = @('PstnData'); PstnCallProfile = @{}; PstnDataComplete = $false }
         Test-PstnDataComplete -Tenant $tenant | Should -BeFalse
     }
 
@@ -7291,5 +7291,195 @@ Describe 'Task L -- Get-MailboxFlowRecencyNote (mail-flow recency on conversion 
             $n | Should -Match 'is 2026-08-26, '
             $n | Should -Not -Match 'T00:00:00'
         }
+    }
+}
+
+Describe 'Test-HoldsTelephonyLicence' {
+    # Narrows the PSTN-unmeasured hedge to accounts where missing call data could actually
+    # be hiding something. Keyed on the LICENCE, never on UPN naming: a scanner@ or
+    # printer@ account matches the service-account pattern but holds no phone plan, and
+    # hedging it would withhold a real saving for a reason that cannot apply to it.
+    It 'matches every telephony plan family' {
+        # DERIVED, not hand-listed: every spelling this module's own $teamsPhoneSkus /
+        # $callingPlanSkus sets (Helpers.psm1:2474-2481) call a phone SKU must match here,
+        # or the hedge has a hole. TEAMS_PHONE_STANDARD shares no prefix with the rest and
+        # was missing until CodeRabbit caught it on PR #231.
+        foreach ($s in @('MCOEV','MCOEV_DOD','MCOEV_GOV','MCOPSTN1','MCOPSTN2','MCOPSTN5',
+                         'MCOPSTN_1_GOV','MCOPSTN_2_GOV','MCOPSTNC','MCOCAP',
+                         'MCOTEAMS_ESSENTIALS','PHONESYSTEM_VIRTUALUSER','TEAMS_PHONE_STANDARD',
+                         'MCOMEETADV')) {
+            Test-HoldsTelephonyLicence -SkuList @($s) | Should -BeTrue -Because "$s can place or receive PSTN calls"
+        }
+    }
+    It 'matches when a telephony plan sits beside other licences' {
+        Test-HoldsTelephonyLicence -SkuList @('SPB','POWER_BI_STANDARD','MCOEV') | Should -BeTrue
+    }
+    It 'does NOT match a stack with no phone plan' {
+        Test-HoldsTelephonyLicence -SkuList @('SPB','POWER_BI_PRO','PROJECT_P1') | Should -BeFalse
+        # The exact shape that made UPN-based matching wrong: named like a resource account,
+        # holds no telephony licence, so no missing call record could change its assessment.
+        Test-HoldsTelephonyLicence -SkuList @('ATP_ENTERPRISE','EXCHANGESTANDARD') | Should -BeFalse
+    }
+    It 'is null- and empty-safe' {
+        Test-HoldsTelephonyLicence -SkuList $null | Should -BeFalse
+        Test-HoldsTelephonyLicence -SkuList @() | Should -BeFalse
+        Test-HoldsTelephonyLicence -SkuList @('', '   ') | Should -BeFalse
+    }
+    It 'strips zero-width characters before matching' {
+        Test-HoldsTelephonyLicence -SkuList @("MCOEV$([char]0x200B)") | Should -BeTrue
+        Test-HoldsTelephonyLicence -SkuList @("$([char]0xFEFF)MCOEV") | Should -BeTrue
+    }
+    It 'CONTROL: does not match a merely similar-looking partnumber' {
+        Test-HoldsTelephonyLicence -SkuList @('MCOSTANDARD') | Should -BeFalse -Because 'Skype for Business Online Plan 2 is not a PSTN telephony plan'
+    }
+}
+
+Describe 'Test-HoldsTelephonyLicence -- suite-bundled telephony' {
+    # Raised by cubic on PR #231 and confirmed against the catalogue: SPE_E5 and
+    # ENTERPRISEPREMIUM both carry MCOEV in suiteIncludes, so a SkuList-only check returns
+    # false for a user who genuinely has a phone line bundled in their suite.
+    It 'matches Teams Phone bundled inside a suite via the effective set' {
+        Test-HoldsTelephonyLicence -SkuList @('SPE_E5') -EffectiveSkuSet @('MCOSTANDARD','MCOEV','MCOMEETADV') |
+            Should -BeTrue -Because 'SPE_E5 bundles MCOEV; the raw partnumber alone never reveals that'
+    }
+    It 'matches MCOTEAMS_ESSENTIALS -- this catalogue names it "Teams Phone with Calling Plan"' {
+        Test-HoldsTelephonyLicence -SkuList @('MCOTEAMS_ESSENTIALS') | Should -BeTrue
+    }
+    It 'does NOT match a suite whose telephony plan is switched off' {
+        # EffectiveSkuSet is built disabled-aware, so a suite with MCOEV disabled simply
+        # does not carry the token -- and must not trigger the hedge.
+        # The filler token used to be MCOMEETADV, which was a mistake: Audio Conferencing is
+        # itself PSTN-visible (see the next test), so the fixture was asserting the opposite
+        # of what it meant. MCOSTANDARD is Skype Plan 2 and carries no PSTN capability, which
+        # is the CONTROL test below's own stated reason for using it.
+        Test-HoldsTelephonyLicence -SkuList @('SPE_E5') -EffectiveSkuSet @('MCOSTANDARD') |
+            Should -BeFalse -Because 'a disabled phone plan cannot place a call either'
+    }
+    It 'DRIFT GUARD: covers every SKU the module itself calls a phone plan' {
+        # DERIVED from Initialize-SkuData's own TeamsPhoneSkus / CallingPlanSkus, not a
+        # hand-copied list. The predicate's regex was widened twice by review (first
+        # TEAMS_PHONE_STANDARD, then MCOMEETADV) because nothing tied it to the catalogue.
+        # Now a phone SKU added to either set fails here until the hedge covers it.
+        $sd = Initialize-SkuData -ScriptRoot (Split-Path $PSScriptRoot -Parent)
+        $phone = @()
+        foreach ($k in @('TeamsPhoneSkus','CallingPlanSkus')) {
+            $sd[$k] | Should -Not -BeNullOrEmpty -Because "$k must exist for this guard to mean anything"
+            $phone += @($sd[$k])
+        }
+        $phone.Count | Should -BeGreaterThan 8 -Because 'a truncated set would make this guard vacuous'
+        foreach ($sku in $phone) {
+            Test-HoldsTelephonyLicence -SkuList @($sku) |
+                Should -BeTrue -Because "$sku is a phone plan by this module's own definition, so unmeasured call data must hedge it"
+        }
+    }
+    It 'matches Audio Conferencing, whose usage is visible ONLY in the call log' {
+        # getPstnCalls folds dial-in/dial-out rows (conf_in/conf_out) into the same log
+        # (Helpers.psm1:1881), and 095 already treats a standalone MCOMEETADV holder's idle
+        # signal as the profile's Conference counter -- there is no other report that sees
+        # it. So when the log is unmeasured, a dial-in-only account is exactly the account
+        # whose activity is invisible, and reclaiming it as idle is the bug the hedge exists
+        # to prevent. Direction is conservative: it withholds a saving, never books one.
+        Test-HoldsTelephonyLicence -SkuList @('MCOMEETADV') | Should -BeTrue
+        Test-HoldsTelephonyLicence -SkuList @('SPE_E5') -EffectiveSkuSet @('MCOSTANDARD','MCOMEETADV') |
+            Should -BeTrue -Because 'an ENABLED Audio Conferencing plan can still generate dial-in rows'
+    }
+    It 'is safe when the effective set is absent (back-compat with a SkuList-only call)' {
+        Test-HoldsTelephonyLicence -SkuList @('MCOEV') -EffectiveSkuSet $null | Should -BeTrue
+        Test-HoldsTelephonyLicence -SkuList @('SPB')   -EffectiveSkuSet $null | Should -BeFalse
+    }
+    It 'CONTROL: an effective set with no telephony plan does not match' {
+        Test-HoldsTelephonyLicence -SkuList @('SPB') -EffectiveSkuSet @('MCOSTANDARD','EXCHANGE_S_ENTERPRISE') |
+            Should -BeFalse -Because 'MCOSTANDARD is Skype Plan 2, not a PSTN plan'
+    }
+}
+
+Describe 'Get-PstnUnmeasuredCause' {
+    # Test-HasPstnEvidence collapses FOUR distinct gaps into one Authoritative=$false.
+    # A card that names the wrong one states something untrue about the tenant, so each
+    # cause is pinned separately (cubic, PR #231 round 3).
+    It 'names a missing collection when the PstnData token is absent' {
+        Get-PstnUnmeasuredCause -Tenant @{ AvailableData = @('ActivityData') } |
+            Should -Be 'PSTN call records were not collected on this run'
+    }
+    It 'names a truncated CALLING-PLAN log distinctly' {
+        $t = @{ AvailableData = @('PstnData'); PstnCallProfile = @{}; PstnDataComplete = $false
+                PstnDirectRoutingLoaded = $true; PstnDirectRoutingComplete = $true }
+        Get-PstnUnmeasuredCause -Tenant $t | Should -Be 'the calling-plan call log was truncated on this run'
+    }
+    It 'names a Direct Routing fetch that failed outright' {
+        $t = @{ AvailableData = @('PstnData'); PstnCallProfile = @{}; PstnDataComplete = $true
+                PstnDirectRoutingLoaded = $false; PstnDirectRoutingComplete = $true }
+        Get-PstnUnmeasuredCause -Tenant $t | Should -Be 'the Direct Routing call log could not be retrieved on this run'
+    }
+    It 'names a truncated Direct Routing log distinctly' {
+        $t = @{ AvailableData = @('PstnData'); PstnCallProfile = @{}; PstnDataComplete = $true
+                PstnDirectRoutingLoaded = $true; PstnDirectRoutingComplete = $false }
+        Get-PstnUnmeasuredCause -Tenant $t | Should -Be 'the Direct Routing call log was incomplete on this run'
+    }
+    It 'returns empty when the picture is complete -- no caveat is warranted' {
+        $t = @{ AvailableData = @('PstnData'); PstnCallProfile = @{}; PstnDataComplete = $true
+                PstnDirectRoutingLoaded = $true; PstnDirectRoutingComplete = $true }
+        Get-PstnUnmeasuredCause -Tenant $t | Should -BeExactly ''
+    }
+    It 'is null-safe and fails to the most conservative wording' {
+        Get-PstnUnmeasuredCause -Tenant $null | Should -Be 'PSTN call records were not collected on this run'
+    }
+    It 'the five causes are mutually distinct strings' {
+        $seen = @(
+            (Get-PstnUnmeasuredCause -Tenant @{ AvailableData = @() }),
+            (Get-PstnUnmeasuredCause -Tenant @{ AvailableData = @('PstnData') }),
+            (Get-PstnUnmeasuredCause -Tenant @{ AvailableData=@('PstnData'); PstnCallProfile=@{}; PstnDataComplete=$false; PstnDirectRoutingLoaded=$true; PstnDirectRoutingComplete=$true }),
+            (Get-PstnUnmeasuredCause -Tenant @{ AvailableData=@('PstnData'); PstnCallProfile=@{}; PstnDataComplete=$true; PstnDirectRoutingLoaded=$false; PstnDirectRoutingComplete=$true }),
+            (Get-PstnUnmeasuredCause -Tenant @{ AvailableData=@('PstnData'); PstnCallProfile=@{}; PstnDataComplete=$true; PstnDirectRoutingLoaded=$true; PstnDirectRoutingComplete=$false })
+        )
+        ($seen | Select-Object -Unique).Count | Should -Be 5 -Because 'collapsing any two back together is the defect this helper exists to prevent'
+    }
+}
+
+Describe 'Get-PstnUnmeasuredCause mirrors the production gate' {
+    # This helper explains WHY Test-HasPstnEvidence returned Authoritative=$false. Any
+    # divergence makes a card state something the evidence engine does not believe, so
+    # these pin the two defaults a first draft got backwards.
+    It 'a MISSING PstnDirectRoutingLoaded key reads as loaded, exactly as production does' {
+        $t = @{ AvailableData = @('PstnData'); PstnCallProfile = @{}; PstnDataComplete = $true
+                PstnDirectRoutingComplete = $true }   # Loaded key deliberately absent
+        Get-PstnUnmeasuredCause -Tenant $t | Should -BeExactly '' -Because 'Helpers.psm1 computes $drLoaded as (-not ContainsKey) -or (-eq $true) -- a missing key is NOT a gap'
+    }
+    It 'a token with no call profile is named as a profile gap, not as "not collected"' {
+        $t = @{ AvailableData = @('PstnData') }       # token present, profile absent
+        $c = Get-PstnUnmeasuredCause -Tenant $t
+        $c | Should -Be 'the PSTN call log was not attached to this run'
+        # The -Because here was WRONG in a first draft: PstnCallProfile is a TENANT-level
+        # key, so its absence means the map was never attached -- NOT that this user is
+        # missing from a present map. A user absent from a present, complete map is
+        # confirmed silence and must never be hedged.
+        $c | Should -Not -Match 'for this account' -Because 'a tenant-level gap must not be worded as a per-user one'
+    }
+    It 'never returns an empty clause for a shape production calls non-authoritative' {
+        # Every tenant shape that makes Test-HasPstnEvidence non-authoritative on the ZERO
+        # path must yield a nameable cause, or a caller splices "" into its sentence.
+        $shapes = @(
+            @{ AvailableData = @() },
+            @{ AvailableData = @('PstnData') },
+            @{ AvailableData = @('PstnData'); PstnCallProfile=@{}; PstnDataComplete=$false },
+            @{ AvailableData = @('PstnData'); PstnCallProfile=@{}; PstnDirectRoutingLoaded=$false },
+            @{ AvailableData = @('PstnData'); PstnCallProfile=@{}; PstnDirectRoutingComplete=$false }
+        )
+        $nonAuth = 0
+        foreach ($t in $shapes) {
+            $ctx = New-Object psobject -Property @{ UPN = 'u@x.com'; TeamsCalls = 0 }
+            $ev = Test-HasPstnEvidence -Ctx $ctx -Tenant $t
+            if (-not $ev.Authoritative) {
+                $nonAuth++
+                Get-PstnUnmeasuredCause -Tenant $t | Should -Not -BeNullOrEmpty -Because 'a non-authoritative shape with no nameable cause renders "holds a telephony license and , so ..."'
+            }
+        }
+        # WITHOUT this the whole test is vacuous: if every shape came back authoritative
+        # the loop body would never execute and the It would pass having asserted nothing.
+        $nonAuth | Should -Be $shapes.Count -Because 'every shape listed here is chosen BECAUSE production calls it non-authoritative'
+        # And non-emptiness is not the contract -- the helper returning one generic string
+        # for all five would satisfy it. Pin that the shapes map to DISTINCT causes.
+        $causes = $shapes | ForEach-Object { Get-PstnUnmeasuredCause -Tenant $_ }
+        ($causes | Select-Object -Unique).Count | Should -Be $shapes.Count
     }
 }

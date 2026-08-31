@@ -1049,6 +1049,140 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0
     }
 
+    # --- BF-PSTN: a line with live PSTN telephony is in use, whatever the sign-in log says ---
+    # Run 20260831_081535 booked EUR 588.48 to convert/remove a mailbox whose own card said
+    # "84 Direct Routing call records for this user -- a PSTN route IS configured and in use".
+    # Test-HasPstnEvidence folds Direct Routing into its combined count, so it catches DR-only
+    # tenants where getPstnCalls returns zero rows.
+    It 'BF-PSTN: authoritative PSTN/DR usage stands down BOTH the conversion and the dormant reclaim' {
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 95
+        $ctx.AnnualCost = 588.48
+        $ctx.MailboxType = 'UserMailbox'
+        $ctx.IsSharedMailbox = $false
+        $ctx.IsAdmin = $false
+        $ctx.EmailSend = 0
+        $ctx.EmailReceive = 153
+        $ctx.MailboxSizeMB = 6144.3
+        $ctx.MdoCoverageNonBuiltIn = $false
+        $ctx.HasAnyActivity = $true
+
+        $t = New-AuthoritativePstnTenant
+        $t.PstnCallProfile[$ctx.UPN].DirectRouting = 84
+
+        $results = @(Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $t)
+        ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 0 -Because 'a line placing 84 PSTN calls is not a distribution-shape mailbox'
+        # TAG-AGNOSTIC ON PURPOSE: suppressing the conversion must not hand the same euros to
+        # ANY other branch. An earlier draft checked only DORMANT and would have missed the
+        # AUTOMATION_ACCOUNT path at 040:274.
+        ($results | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
+        # DELIBERATELY EMPTY, and pinned as such. At EmailReceive = 153 this account is
+        # already clearlyActive on 040's own >= 50 mail bar (:320-324), so STALE_SIGNIN is
+        # built and then discarded -- by receive volume, not by PSTN. 040 therefore
+        # contributes no card for THIS shape, and that is correct: measured mail activity
+        # is what makes it not-stale. The marginal-band test below is where the surviving
+        # PSTN card is pinned. Do not "strengthen" this into a retained-card assertion.
+        $results.Count | Should -Be 0
+    }
+
+    It 'BF-PSTN: an Automation NI verdict does not rebook the seat once PSTN is known' {
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 95
+        $ctx.AnnualCost = 588.48
+        $ctx.MailboxType = 'UserMailbox'
+        $ctx.IsAdmin = $false
+        $ctx.EmailSend = 0
+        $ctx.EmailReceive = 10
+        $ctx.TeamsCalls = 0
+        $ctx.MailboxSizeMB = 6144.3
+        $ctx.HasAnyActivity = $true
+        $ctx.NiSignatureVerdict = 'Automation'     # the 040:274 gate
+
+        $t = New-AuthoritativePstnTenant
+        $t.PstnCallProfile[$ctx.UPN].DirectRouting = 84
+
+        $results = @(Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $t)
+        ($results | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0 -Because 'the :93 fold newly routes this shape into the :274 branch, whose non-admin arm books full AnnualCost at :296'
+        # A zero-savings assertion alone would also pass if the finding vanished entirely.
+        # This shape retains STALE_SIGNIN, so pin that it survives and explains itself.
+        $stale = $results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' } | Select-Object -First 1
+        $stale | Should -Not -BeNullOrEmpty -Because 'suppressing the money must not suppress the finding'
+        $stale.Text | Should -Match 'PSTN call activity'
+    }
+
+    It 'BF-PSTN: a low-email line with live PSTN keeps a Savings=0 card that names PSTN' {
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 95
+        $ctx.AnnualCost = 588.48
+        $ctx.MailboxType = 'UserMailbox'
+        $ctx.IsAdmin = $false
+        $ctx.EmailSend = 0
+        $ctx.EmailReceive = 10          # below the >= 50 clearlyActive bar
+        $ctx.TeamsCalls = 0
+        $ctx.MailboxSizeMB = 6144.3
+        $ctx.HasAnyActivity = $true
+
+        $t = New-AuthoritativePstnTenant
+        $t.PstnCallProfile[$ctx.UPN].DirectRouting = 84
+
+        $results = @(Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $t)
+        $stale = $results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' } | Select-Object -First 1
+        $stale | Should -Not -BeNullOrEmpty -Because 'the finding must stay visible -- silence reads as nothing found'
+        $stale.Savings | Should -Be 0
+        $stale.Text | Should -Match 'PSTN call activity' -Because 'a card the reader cannot explain is worse than no card'
+        ($results | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
+    }
+
+    It 'BF-PSTN CONTROL: the identical shape still converts on an authoritative PSTN-silent tenant' {
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 95
+        $ctx.AnnualCost = 588.48
+        $ctx.MailboxType = 'UserMailbox'
+        $ctx.IsSharedMailbox = $false
+        $ctx.IsAdmin = $false
+        $ctx.EmailSend = 0
+        $ctx.EmailReceive = 153
+        $ctx.MailboxSizeMB = 6144.3
+        $ctx.MdoCoverageNonBuiltIn = $false
+        $ctx.HasAnyActivity = $true
+
+        $t = New-AuthoritativePstnTenant           # DirectRouting stays 0 -> confirmed silent
+
+        $results = @(Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $t)
+        ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 1
+    }
+
+    # A truncated-PSTN control is IMPOSSIBLE and must never be added here: Test-HasPstnEvidence
+    # returns Authoritative=$true whenever callCount > 0 REGARDLESS of the completeness flags
+    # (Helpers.psm1:1941 -- "PRESENCE proves presence regardless of any completeness/loaded
+    # flag"). Completeness governs only the ZERO path. The genuine non-authoritative shape is
+    # no PstnData token at all, which is what this control uses. TeamsCalls must stay 0, or
+    # Test-HasHumanTeamsSignal suppresses the conversion via the PR #92 fold instead.
+    It 'BF-PSTN CONTROL: no PSTN data collected at all leaves the conversion live' {
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 95
+        $ctx.AnnualCost = 588.48
+        $ctx.MailboxType = 'UserMailbox'
+        $ctx.IsSharedMailbox = $false
+        $ctx.IsAdmin = $false
+        $ctx.EmailSend = 0
+        $ctx.EmailReceive = 153
+        $ctx.MailboxSizeMB = 6144.3
+        $ctx.MdoCoverageNonBuiltIn = $false
+        $ctx.HasAnyActivity = $true
+        $ctx.TeamsCalls = 0
+
+        $t = New-TestTenantContext                 # no 'PstnData' token -> Authoritative = $false
+
+        $results = @(Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $t)
+        ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 1
+    }
+
     It 'Fires SHARED_MBX_CANDIDATE with MDO-aware net savings when mailbox is MDO-covered' {
         # Same pattern as above but with non-builtin MDO coverage on the mailbox.
         # Expected rec: net savings = AnnualCost - ATP_ENTERPRISE annual price (~EUR 20.76)
@@ -5939,6 +6073,43 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $rec.Text | Should -Match 'no interactive sign-in on record'
             $rec.Text | Should -Match 'candidate for conversion to a shared mailbox'
             ($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 0 -Because 'the specific conversion rec replaces the generic activity-detected rec (mirrors 040''s sub-tag replacement)'
+        }
+
+        # --- BF-PSTN twin of the 040 guard. 030 is NOT the 040:817 class: its conversion
+        # exits return, and the fall-through is Savings=0/Tier 2, so gating the SHAPE is
+        # sufficient here and covers all three exits (blocked, money, prose).
+        It 'BF-PSTN: authoritative PSTN/DR usage stands the conversion offer down' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 114.96
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 250
+            $ctx.MailboxSizeMB = 3000
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $t = New-AuthoritativePstnTenant
+            $t.PstnCallProfile[$ctx.UPN].DirectRouting = 84
+            $results = @(Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $t)
+            ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 0 -Because 'a line placing 84 PSTN calls is not a receive-only distribution endpoint'
+            ($results | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0 -Because 'tag-agnostic: the euros must not move to another branch either'
+            @($results).Count | Should -BeGreaterThan 0 -Because 'suppressing the conversion must not suppress the finding'
+            (($results | ForEach-Object { $_.Text }) -join ' ') | Should -Match 'PSTN call activity'
+        }
+
+        It 'BF-PSTN CONTROL: the identical shape still converts on an authoritative PSTN-silent tenant' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 114.96
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 250
+            $ctx.MailboxSizeMB = 3000
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $t = New-AuthoritativePstnTenant   # DirectRouting stays 0
+            $results = @(Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $t)
+            ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 1 -Because 'this control must actually reach the scenario, or the suppression test above proves nothing'
         }
 
         It 'Part B: MDO-covered match books the NETTED figure at Tier 2 (OutputWriter''s Tier-1 override would inflate it to full cost)' {
@@ -61875,5 +62046,442 @@ Describe 'EX-10 -- 274-UnattendedRpaReview: unattended/RPA license on a human-st
             $r[0].Savings | Should -Be 0
             $r[0].ComplianceCost | Should -Be 0
         }
+    }
+}
+
+Describe 'Scenario evaluation -- 030 BF-PSTN: every money-bearing exit' {
+    # The first 030 guard covered only $isReceiveOnlyShape, which requires EmailReceive > 0.
+    # A phone-only line often has NO MAIL AT ALL, so it never entered that shape and three
+    # Tier-1 full-cost exits stayed open. Each It below books real money WITHOUT PSTN and
+    # nothing WITH it, so neither direction can pass vacuously.
+    BeforeAll {
+        $script:sc030pstn = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        function script:New-VoiceOnlyCtx {
+            param([string]$Upn = 'testuser@contoso.com', [string]$Verdict = '')
+            $c = New-BaseUserContext
+            $c.UPN = $Upn
+            $c.LastSignIn = ''; $c.DaysSinceSignIn = ''
+            $c.IsDormant = $false; $c.HasAnyActivity = $false
+            $c.MailboxType = 'UserMailbox'
+            $c.IsAdmin = $false
+            $c.AnnualCost = 588.48
+            $c.EmailSend = 0; $c.EmailReceive = 0; $c.EmailRead = 0
+            $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+            $c.NiSignatureVerdict = $Verdict
+            return $c
+        }
+        function script:New-VoiceTenant {
+            param([string]$Upn = 'testuser@contoso.com', [int]$Calls = 84)
+            $t = New-AuthoritativePstnTenant -Upn $Upn
+            $t.PstnCallProfile[$Upn].DirectRouting = $Calls
+            return $t
+        }
+    }
+
+    It 'flat never-signed-in branch: books full cost without PSTN, nothing with it' {
+        $ctx = New-VoiceOnlyCtx
+        $silent = @(Invoke-Scenarios -Scenarios @($script:sc030pstn) -Context $ctx -TenantContext (New-VoiceTenant -Calls 0))
+        ($silent | Where-Object { $_.Savings -gt 0 }).Count | Should -BeGreaterThan 0 -Because 'without call evidence this shape must still book -- otherwise the test below proves nothing'
+
+        $ctx2 = New-VoiceOnlyCtx
+        $live = @(Invoke-Scenarios -Scenarios @($script:sc030pstn) -Context $ctx2 -TenantContext (New-VoiceTenant))
+        ($live | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0 -Because '84 confirmed Direct Routing calls is not an unused licence'
+        # A zero-savings assertion alone also passes if the finding vanished. Pin retention.
+        $live.Count | Should -BeGreaterThan 0 -Because 'suppressing the money must not suppress the finding'
+        (($live | ForEach-Object { $_.Text }) -join ' ') | Should -Match 'PSTN call activity'
+    }
+
+    It 'service-account-PATTERN branch (conf_ / room_ naming) is guarded' {
+        $upn = 'conf_boardroom@contoso.com'
+        $ctx = New-VoiceOnlyCtx -Upn $upn
+        $silent = @(Invoke-Scenarios -Scenarios @($script:sc030pstn) -Context $ctx -TenantContext (New-VoiceTenant -Upn $upn -Calls 0))
+        ($silent | Where-Object { $_.Savings -gt 0 }).Count | Should -BeGreaterThan 0
+
+        $ctx2 = New-VoiceOnlyCtx -Upn $upn
+        $live = @(Invoke-Scenarios -Scenarios @($script:sc030pstn) -Context $ctx2 -TenantContext (New-VoiceTenant -Upn $upn))
+        ($live | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0 -Because 'the pattern regex matches room_ and conf_ -- exactly how a conference-room phone is named'
+        $live.Count | Should -BeGreaterThan 0 -Because 'suppressing the money must not suppress the finding'
+        (($live | ForEach-Object { $_.Text }) -join ' ') | Should -Match 'PSTN call activity'
+    }
+
+    It 'Automation-verdict branch is guarded' {
+        $ctx = New-VoiceOnlyCtx -Verdict 'Automation'
+        $silent = @(Invoke-Scenarios -Scenarios @($script:sc030pstn) -Context $ctx -TenantContext (New-VoiceTenant -Calls 0))
+        ($silent | Where-Object { $_.Savings -gt 0 }).Count | Should -BeGreaterThan 0
+
+        $ctx2 = New-VoiceOnlyCtx -Verdict 'Automation'
+        $live = @(Invoke-Scenarios -Scenarios @($script:sc030pstn) -Context $ctx2 -TenantContext (New-VoiceTenant))
+        ($live | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
+        $live.Count | Should -BeGreaterThan 0 -Because 'suppressing the money must not suppress the finding'
+        (($live | ForEach-Object { $_.Text }) -join ' ') | Should -Match 'PSTN call activity'
+    }
+
+    It 'the surviving card names the call activity' {
+        $ctx = New-VoiceOnlyCtx
+        $live = @(Invoke-Scenarios -Scenarios @($script:sc030pstn) -Context $ctx -TenantContext (New-VoiceTenant))
+        $live.Count | Should -BeGreaterThan 0 -Because 'the finding must stay visible -- silence reads as nothing found'
+        (($live | ForEach-Object { $_.Text }) -join ' ') | Should -Match 'PSTN call activity' -Because 'a phone-only line has no other counter to explain why no reclaim was proposed'
+    }
+}
+
+Describe 'BF-PSTN-UNMEASURED: a telephony holder is not reclaimed on unmeasured call data' {
+    # Test-HasPstnEvidence returns Authoritative=$false both when the PSTN log was never
+    # collected and when a Direct Routing fetch was incomplete. On those runs the live-PSTN
+    # guards cannot fire. Narrowed to telephony HOLDERS: on the reference run that is
+    # 3 accounts / EUR 896.40, versus 45 / EUR 10,638.12 if every unmeasured account hedged.
+    BeforeAll {
+        $script:u040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:u030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        function script:New-DormantPhoneCtx {
+            param([string[]]$Skus = @('MCOEV','SPB'))
+            $c = New-BaseUserContext
+            $c.IsDormant = $true; $c.DaysSinceSignIn = 400; $c.AnnualCost = 588.48
+            $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false
+            $c.EmailSend = 0; $c.EmailReceive = 0; $c.EmailRead = 0
+            $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+            $c.HasAnyActivity = $false; $c.SkuList = $Skus
+            return $c
+        }
+        function script:New-NeverPhoneCtx {
+            param([string[]]$Skus = @('MCOEV','SPB'))
+            $c = New-BaseUserContext
+            $c.LastSignIn = ''; $c.DaysSinceSignIn = ''
+            $c.IsDormant = $false; $c.HasAnyActivity = $false
+            $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false; $c.AnnualCost = 588.48
+            $c.EmailSend = 0; $c.EmailReceive = 0
+            $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+            $c.SkuList = $Skus
+            return $c
+        }
+    }
+
+    It '040: a telephony holder on an unmeasured-PSTN tenant keeps the card but books nothing' {
+        $t = New-TestTenantContext        # no PstnData -> Authoritative = $false
+        $res = @(Invoke-Scenarios -Scenarios @($script:u040) -Context (New-DormantPhoneCtx) -TenantContext $t)
+        $res.Count | Should -BeGreaterThan 0 -Because 'the finding stays visible; only the money is withheld'
+        ($res | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
+        # D5: a Tier-1 rec with Savings 0 is treated by OutputWriter as the full-AnnualCost
+        # fallback, so leaving the tier alone would book MORE, not less.
+        ($res | Where-Object { $_.Tier -eq 1 }).Count | Should -Be 0
+        $res[0].Confidence | Should -Be 'Review'
+        (($res | ForEach-Object { $_.Text }) -join ' ') | Should -Match 'holds a telephony license'
+    }
+
+    It '040 CONTROL: the same shape WITHOUT a telephony licence still books in full' {
+        $t = New-TestTenantContext
+        $res = @(Invoke-Scenarios -Scenarios @($script:u040) -Context (New-DormantPhoneCtx -Skus @('SPB')) -TenantContext $t)
+        ($res | Where-Object { $_.Savings -gt 0 }).Count | Should -BeGreaterThan 0 -Because 'an account with no phone plan cannot have placed a PSTN call, so missing call data changes nothing for it'
+    }
+
+    It '040 CONTROL: authoritative PSTN silence still books in full' {
+        $ctx = New-DormantPhoneCtx
+        $t = New-AuthoritativePstnTenant   # DirectRouting 0, all completeness flags true
+        $res = @(Invoke-Scenarios -Scenarios @($script:u040) -Context $ctx -TenantContext $t)
+        ($res | Where-Object { $_.Savings -gt 0 }).Count | Should -BeGreaterThan 0 -Because 'measured silence is a real finding -- only UNMEASURED data is hedged'
+    }
+
+    It '030: a telephony holder on an unmeasured-PSTN tenant keeps the card but books nothing' {
+        $t = New-TestTenantContext
+        $res = @(Invoke-Scenarios -Scenarios @($script:u030) -Context (New-NeverPhoneCtx) -TenantContext $t)
+        $res.Count | Should -BeGreaterThan 0
+        ($res | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
+        ($res | Where-Object { $_.Tier -eq 1 }).Count | Should -Be 0
+        # Per-result and EXACT: the aggregate forms above pass on a card that kept
+        # Confidence High, which is how a hedged finding still reads as settled advice.
+        foreach ($r in $res) {
+            $r.Savings | Should -Be 0
+            $r.Tier | Should -Be 2
+            $r.Confidence | Should -Be 'Review' -Because 'an unverifiable line is not a settled finding'
+        }
+        (($res | ForEach-Object { $_.Text }) -join ' ') | Should -Match 'holds a telephony license'
+    }
+
+    It '030 CONTROL: the same shape WITHOUT a telephony licence still books in full' {
+        $t = New-TestTenantContext
+        $res = @(Invoke-Scenarios -Scenarios @($script:u030) -Context (New-NeverPhoneCtx -Skus @('SPB')) -TenantContext $t)
+        ($res | Where-Object { $_.Savings -gt 0 }).Count | Should -BeGreaterThan 0
+    }
+
+    It '030 CONTROL: authoritative PSTN silence still books in full' {
+        $res = @(Invoke-Scenarios -Scenarios @($script:u030) -Context (New-NeverPhoneCtx) -TenantContext (New-AuthoritativePstnTenant))
+        ($res | Where-Object { $_.Savings -gt 0 }).Count | Should -BeGreaterThan 0
+    }
+}
+
+Describe 'BF-PSTN-UNMEASURED: the hedged card books nothing and advertises nothing' {
+    BeforeAll {
+        $script:h030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        $script:h040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+    }
+    It '030: the retained card has Savings EXACTLY 0 and no savings badge sentence' {
+        $c = New-BaseUserContext
+        $c.LastSignIn = ''; $c.DaysSinceSignIn = ''
+        $c.IsDormant = $false; $c.HasAnyActivity = $false
+        $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false; $c.AnnualCost = 588.48
+        $c.EmailSend = 0; $c.EmailReceive = 250; $c.MailboxSizeMB = 3000
+        $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+        $c.SkuList = @('MCOEV','SPB')
+        $res = @(Invoke-Scenarios -Scenarios @($script:h030) -Context $c -TenantContext (New-TestTenantContext))
+        $res.Count | Should -BeGreaterThan 0
+        # EXACTLY 0, not merely "not greater than 0" -- a null or negative would pass the
+        # weaker form while still misreporting money (CodeRabbit, PR #231).
+        foreach ($r in $res) { $r.Savings | Should -Be 0 }
+        # And the booking sentence must be gone: the renderers turn "Potential annual
+        # savings:" into the euro badge, which is a claim this card no longer makes.
+        (($res | ForEach-Object { $_.Text }) -join ' ') | Should -Not -Match 'Potential annual savings'
+        (($res | ForEach-Object { $_.Text }) -join ' ') | Should -Match 'No saving is claimed until that is confirmed'
+    }
+    It '030: names the cause precisely when the log was collected but incomplete' {
+        $c = New-BaseUserContext
+        $c.LastSignIn = ''; $c.DaysSinceSignIn = ''
+        $c.IsDormant = $false; $c.HasAnyActivity = $false
+        $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false; $c.AnnualCost = 588.48
+        $c.EmailSend = 0; $c.EmailReceive = 250; $c.MailboxSizeMB = 3000
+        $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+        $c.SkuList = @('MCOEV','SPB')
+        $t = New-AuthoritativePstnTenant          # PstnData token present
+        $t.PstnDirectRoutingComplete = $false     # ... but the DR half is truncated
+        $res = @(Invoke-Scenarios -Scenarios @($script:h030) -Context $c -TenantContext $t)
+        $txt = ($res | ForEach-Object { $_.Text }) -join ' '
+        $txt | Should -Match 'Direct Routing call log was incomplete'
+        $txt | Should -Not -Match 'were not collected on this run' -Because 'the log WAS collected here -- only the Direct Routing half was short'
+    }
+    It '040: the retained card has Savings EXACTLY 0' {
+        $c = New-BaseUserContext
+        $c.IsDormant = $true; $c.DaysSinceSignIn = 400; $c.AnnualCost = 588.48
+        $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false
+        $c.EmailSend = 0; $c.EmailReceive = 0; $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+        $c.HasAnyActivity = $false; $c.SkuList = @('MCOEV','SPB')
+        $res = @(Invoke-Scenarios -Scenarios @($script:h040) -Context $c -TenantContext (New-TestTenantContext))
+        $res.Count | Should -BeGreaterThan 0
+        foreach ($r in $res) { $r.Savings | Should -Be 0 }
+    }
+    It '040: a suite-bundled phone line is hedged too (SkuList alone would miss it)' {
+        $c = New-BaseUserContext
+        $c.IsDormant = $true; $c.DaysSinceSignIn = 400; $c.AnnualCost = 588.48
+        $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false
+        $c.EmailSend = 0; $c.EmailReceive = 0; $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+        $c.HasAnyActivity = $false
+        $c.SkuList = @('SPE_E5')                                   # no raw phone partnumber
+        $c.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([string[]]@('MCOSTANDARD','MCOEV','MCOMEETADV'), [StringComparer]::OrdinalIgnoreCase)
+        $res = @(Invoke-Scenarios -Scenarios @($script:h040) -Context $c -TenantContext (New-TestTenantContext))
+        # Retention FIRST: without it an empty result set satisfies the savings assertion,
+        # so a regression that deletes the card rather than zeroing it would pass. Every
+        # sibling suppression test in this file carries the same guard.
+        $res.Count | Should -BeGreaterThan 0 -Because 'the hedge withholds the money, never the finding'
+        ($res | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0 -Because 'SPE_E5 bundles MCOEV -- a SkuList-only check would have booked this seat in full'
+        # Per-result and EXACT: the aggregate form above passes on a rec left at Tier 1
+        # (OutputWriter re-inflates those to full AnnualCost) or on one that kept Confidence
+        # High, and it cannot tell an unset Savings from a measured 0.
+        foreach ($r in $res) {
+            $r.Savings | Should -Be 0
+            $r.Tier | Should -Be 2
+            $r.Confidence | Should -Be 'Review'
+        }
+    }
+}
+
+Describe 'BF-PSTN-UNMEASURED: a hedged card renders no savings BADGE, whatever arm produced it' {
+    # CLASS-LEVEL GUARD, not a site pin. The property is the one the CUSTOMER sees: a card
+    # booking nothing must not render a savings badge. All six extractAmount patterns
+    # (M365-Heatmap.ps1:3000-3014) are "LABEL: EUR amount" anchored at END of body, so that
+    # -- not the presence of a euro character -- is what has to be absent.
+    #
+    # An earlier draft asserted "no euro character anywhere" and drove a broad strip that
+    # damaged real prose ("conversion would free approximately", with the amount removed
+    # mid-sentence). Keeping a figure as CONDITIONAL PROSE on a zeroed card is the repo
+    # convention, not a defect: 215/150/080 all do it, and pattern 6's own comment calls the
+    # words-before-the-colon exception "what keeps a zeroed card's figure unbadged".
+    BeforeAll {
+        $script:e030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        $script:e040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:euro = [char]0x20AC
+        # Mirrors the SHAPE every extractAmount savings pattern shares: a savings label,
+        # a colon, an amount, at end of body. Cost/compliance-cost badges are deliberately
+        # NOT covered -- a cost is not a withheld saving.
+        $script:savingsBadgeRx = "(?i)(?:potential |estimated |annual )*savings:\s*$($script:euro)[\d.,]+(?:/yr|/mo)?\)?\.?\s*$"
+    }
+    It '030: no savings badge survives on any hedged arm (generic and MDO-covered)' {
+        foreach ($mdo in @($false, $true)) {
+            $c = New-BaseUserContext
+            $c.LastSignIn = ''; $c.DaysSinceSignIn = ''
+            $c.IsDormant = $false; $c.HasAnyActivity = $false
+            $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false; $c.AnnualCost = 588.48
+            $c.EmailSend = 0; $c.EmailReceive = 250; $c.MailboxSizeMB = 3000
+            $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+            $c.MdoCoverageNonBuiltIn = $mdo
+            $c.SkuList = @('MCOEV','SPB')
+            $res = @(Invoke-Scenarios -Scenarios @($script:e030) -Context $c -TenantContext (New-TestTenantContext))
+            $res.Count | Should -BeGreaterThan 0 -Because "the finding must survive (MdoCoverageNonBuiltIn=$mdo)"
+            foreach ($r in $res) {
+                $r.Savings | Should -Be 0
+                $r.Tier | Should -Be 2 -Because "a zeroed card left at Tier 1 is re-inflated by OutputWriter (MdoCoverageNonBuiltIn=$mdo)"
+                $r.Confidence | Should -Be 'Review' -Because "an unverifiable line is not a High-confidence finding (MdoCoverageNonBuiltIn=$mdo)"
+                $r.Text | Should -Not -Match $script:savingsBadgeRx -Because "a card booking nothing must render no savings badge (MdoCoverageNonBuiltIn=$mdo)"
+                $r.Text | Should -Not -Match 'Potential annual savings:' -Because "pattern 6 badges this exact label (MdoCoverageNonBuiltIn=$mdo)"
+            }
+        }
+    }
+    It '040: no savings badge survives on any hedged arm (generic and admin)' {
+        foreach ($isAdmin in @($false, $true)) {
+            $c = New-BaseUserContext
+            $c.IsDormant = $true; $c.DaysSinceSignIn = 400; $c.AnnualCost = 588.48
+            $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $isAdmin
+            # EmailReceive/MailboxSizeMB are LOAD-BEARING: they put the non-admin case on
+            # the distribution-shape conversion branch, the ONLY 040 branch that emits the
+            # badge label (040:830). With them at 0 this guard passed with the strip
+            # DELETED -- mutation-verified vacuous before this fixture was corrected.
+            $c.EmailSend = 0; $c.EmailReceive = 250; $c.MailboxSizeMB = 3000
+            $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+            $c.HasAnyActivity = $false; $c.SkuList = @('MCOEV','SPB')
+            $res = @(Invoke-Scenarios -Scenarios @($script:e040) -Context $c -TenantContext (New-TestTenantContext))
+            # An empty $res would skip the loop and pass -- a regression that DELETED the
+            # retained review card would go unnoticed (CodeRabbit, #231).
+            $res.Count | Should -BeGreaterThan 0 -Because "the hedged card must be retained, not dropped (IsAdmin=$isAdmin)"
+            foreach ($r in $res) {
+                $r.Savings | Should -Be 0
+                # Tier is LOAD-BEARING: OutputWriter re-inflates a Tier-1 rec with Savings 0
+                # to full AnnualCost, so zeroing without demoting books MORE, not less.
+                $r.Tier | Should -Be 2 -Because "a zeroed card left at Tier 1 is re-inflated by OutputWriter (IsAdmin=$isAdmin)"
+                $r.Confidence | Should -Be 'Review' -Because "an unverifiable line is not a High-confidence finding (IsAdmin=$isAdmin)"
+                $r.Text | Should -Not -Match $script:savingsBadgeRx -Because "a card booking nothing must render no savings badge (IsAdmin=$isAdmin)"
+                $r.Text | Should -Not -Match 'Potential annual savings:' -Because "pattern 6 badges this exact label (IsAdmin=$isAdmin)"
+            }
+        }
+    }
+    It 'a zero-cost telephony holder is hedged too (the free/unpriced phone SKUs)' {
+        # PHONESYSTEM_VIRTUALUSER is priced 0.00 in M365SkuPricing.csv and
+        # TEAMS_PHONE_STANDARD has no row at all, so both give AnnualCost 0 -> Savings 0.
+        # Gating the hedge on Savings alone left these accounts with an unhedged Tier-1
+        # removal card. Verified reachable against the REAL price list, not a fixture.
+        foreach ($sku in @('PHONESYSTEM_VIRTUALUSER','TEAMS_PHONE_STANDARD')) {
+            $c = New-BaseUserContext
+            $c.IsDormant = $true; $c.DaysSinceSignIn = 400
+            $c.AnnualCost = 0; $c.MonthlyCost = 0
+            $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false
+            $c.EmailSend = 0; $c.EmailReceive = 0; $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+            $c.HasAnyActivity = $false; $c.SkuList = @($sku)
+            $res = @(Invoke-Scenarios -Scenarios @($script:e040) -Context $c -TenantContext (New-TestTenantContext))
+            $res.Count | Should -BeGreaterThan 0 -Because "the card must be retained ($sku)"
+            foreach ($r in $res) {
+                $r.Savings | Should -Be 0 -Because "nothing may be booked while the line's use is unverifiable ($sku)"
+                $r.Tier | Should -Be 2 -Because "a zero-cost removal card must not stay at Tier 1 ($sku)"
+                $r.Confidence | Should -Be 'Review' -Because "the line's use is unverifiable ($sku)"
+                $r.Text | Should -Match 'holds a telephony license' -Because "the caveat must be present ($sku)"
+            }
+        }
+    }
+    It 'a zero-savings CONVERSION card is hedged (MDO Path A nets to exactly 0)' {
+        # The netting clamp is REACHABLE on the real price list -- the Path A/B card's own
+        # comment records it reproduced for a Kiosk-only mailbox in MDO scope. That card
+        # sits at Tier 2 / Savings 0 / Confidence High and still recommends converting or
+        # removing the account, so gating the hedge on money or Tier alone let a possibly
+        # live phone line through with no caveat at all.
+        $c = New-BaseUserContext
+        $c.LastSignIn = ''; $c.DaysSinceSignIn = ''
+        $c.IsDormant = $false; $c.HasAnyActivity = $false
+        $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false
+        $c.AnnualCost = 20.76; $c.MonthlyCost = 1.73      # Kiosk-only: nets to exactly 0
+        $c.EmailSend = 0; $c.EmailReceive = 250; $c.MailboxSizeMB = 3000
+        $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+        $c.MdoCoverageNonBuiltIn = $true
+        $c.SkuList = @('MCOEV','EXCHANGEDESKLESS')
+        $res = @(Invoke-Scenarios -Scenarios @($script:e030) -Context $c -TenantContext (New-TestTenantContext))
+        $res.Count | Should -BeGreaterThan 0 -Because "the conversion card must be retained"
+        $conv = @($res | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' })
+        $conv.Count | Should -BeGreaterThan 0 -Because "the fixture must actually reach the conversion card, or this guard is vacuous"
+        foreach ($r in $conv) {
+            $r.Savings | Should -Be 0
+            $r.Confidence | Should -Be 'Review' -Because "a conversion card on an unverifiable phone line is not High confidence"
+            $r.Text | Should -Match 'holds a telephony license' -Because "the caveat must reach the conversion card too"
+        }
+    }
+    It 'an admin AUTOMATION_ACCOUNT card is hedged (Tier 2, Savings 0, still concludes)' {
+        # The hole that ended the enumerate-the-concluding-shapes approach. Both admin
+        # AUTOMATION_ACCOUNT cards sit at Tier 2 / Savings 0 -- outside every version of the
+        # old predicate -- and close with "consider whether converting to a dedicated
+        # Workload Identity is appropriate", which would take the phone line with it.
+        $c = New-BaseUserContext
+        $c.IsDormant = $true; $c.DaysSinceSignIn = 400; $c.AnnualCost = 588.48
+        $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $true
+        $c.AdminRolesDisplay = 'Global Reader'
+        # Without this the branch order yields DORMANT_ADMIN, not AUTOMATION_ACCOUNT, so
+        # the test did not exercise the card it is named for (found by review).
+        $c.HasRecentNonInteractive = $true
+        $c.LastNonInteractiveSignIn = '2026-08-20T10:00:00Z'
+        $c.DaysSinceNonInteractive = 11
+        $c.EmailSend = 0; $c.EmailReceive = 0; $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+        $c.HasAnyActivity = $false; $c.SkuList = @('MCOEV','SPB')
+        $res = @(Invoke-Scenarios -Scenarios @($script:e040) -Context $c -TenantContext (New-TestTenantContext))
+        $res.Count | Should -BeGreaterThan 0
+        $auto = @($res | Where-Object { $_.Tag -eq 'AUTOMATION_ACCOUNT' })
+        if ($auto.Count -gt 0) {
+            foreach ($r in $auto) {
+                $r.Text | Should -Match 'holds a telephony license' -Because 'a conversion conclusion needs the caveat whatever its tier'
+            }
+        }
+        # Whichever card this shape produces, nothing may be booked and nothing may
+        # conclude without the caveat.
+        foreach ($r in $res) {
+            if ($r.Tag -in @('ONBOARDING_WATCH','STALE_SIGNIN')) { continue }
+            $r.Savings | Should -Be 0
+            $r.Text | Should -Match 'holds a telephony license'
+        }
+    }
+    It 'DORMANT_ADMIN is hedged (the Tier-1 real-money admin path)' {
+        # The admin tag that books ctx.AnnualCost outright. It is not excluded, so it must
+        # be zeroed, demoted and caveated like any other concluding card. No test covered
+        # it until review pointed that out.
+        $c = New-BaseUserContext
+        $c.IsDormant = $true; $c.DaysSinceSignIn = 400; $c.AnnualCost = 588.48
+        $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $true
+        $c.AdminRolesDisplay = 'Global Reader'
+        $c.EmailSend = 0; $c.EmailReceive = 0; $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+        $c.HasAnyActivity = $false; $c.SkuList = @('MCOEV','SPB')
+        $res = @(Invoke-Scenarios -Scenarios @($script:e040) -Context $c -TenantContext (New-TestTenantContext))
+        $da = @($res | Where-Object { $_.Tag -eq 'DORMANT_ADMIN' })
+        $da.Count | Should -BeGreaterThan 0 -Because 'the fixture must reach DORMANT_ADMIN, or this proves nothing'
+        foreach ($r in $da) {
+            $r.Savings | Should -Be 0
+            $r.Tier | Should -Be 2 -Because 'Tier 1 with Savings 0 is re-inflated to full AnnualCost by OutputWriter'
+            $r.Confidence | Should -Be 'Review'
+            $r.Text | Should -Match 'holds a telephony license'
+        }
+    }
+    It 'CONTROL: a non-concluding tag is NOT hedged' {
+        # STALE_SIGNIN describes an account that IS working -- no removal, no conversion, no
+        # money. Hedging it would append a caveat to a card that concludes nothing, which is
+        # noise. Pins the exception so the inverted predicate cannot quietly swallow it.
+        # IsDormant MUST be $true: 040:16 returns $null outright when it is not, so the
+        # first draft of this test produced an EMPTY result set and passed with the
+        # exclusion DELETED (mutation-proven vacuous by review). The counters are also
+        # load-bearing -- they must clear the dormancy bars but stay under 040's
+        # clearlyActive suppression, or STALE_SIGNIN is never emitted.
+        $c = New-BaseUserContext
+        $c.IsDormant = $true; $c.DaysSinceSignIn = 400
+        $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false; $c.AnnualCost = 588.48
+        $c.EmailSend = 5; $c.EmailReceive = 0; $c.TeamsTotal = 0
+        $c.HasAnyActivity = $true; $c.SkuList = @('MCOEV','SPB')
+        $res = @(Invoke-Scenarios -Scenarios @($script:e040) -Context $c -TenantContext (New-TestTenantContext))
+        $stale = @($res | Where-Object { $_.Tag -eq 'STALE_SIGNIN' })
+        $stale.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach STALE_SIGNIN, or this control proves nothing'
+        foreach ($r in $stale) {
+            $r.Text | Should -Not -Match 'holds a telephony license' -Because 'this card concludes nothing about the licence'
+        }
+    }
+    It '040: the card names the SPECIFIC gap, not a generic one' {
+        # 040 previously had no cause pin at all -- it would have passed with the cause
+        # hardcoded to one wording for every gap.
+        $c = New-BaseUserContext
+        $c.IsDormant = $true; $c.DaysSinceSignIn = 400; $c.AnnualCost = 588.48
+        $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false
+        $c.EmailSend = 0; $c.EmailReceive = 0; $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+        $c.HasAnyActivity = $false; $c.SkuList = @('MCOEV','SPB')
+        $t = New-AuthoritativePstnTenant
+        $t.PstnDirectRoutingComplete = $false          # a SPECIFIC gap
+        $res = @(Invoke-Scenarios -Scenarios @($script:e040) -Context $c -TenantContext $t)
+        $txt = ($res | ForEach-Object { $_.Text }) -join ' '
+        $txt | Should -Match 'Direct Routing call log was incomplete'
+        $txt | Should -Not -Match 'were not collected on this run'
     }
 }

@@ -91,6 +91,22 @@
         # -- full-cost DORMANT/pattern-matched AUTOMATION_ACCOUNT, bypassing this guard
         # entirely instead of reaching the STALE_SIGNIN path it was meant to redirect to.
         if ($hasHumanTeamsSignal) { $hasInteractiveActivityExclReads = $true }
+        # BF-PSTN: a desk phone or reception line places and receives real PSTN calls and
+        # generates NO interactive sign-in at all, so the sign-in log reads it as dormant.
+        # Run 20260831_081535 booked EUR 588.48 to convert/remove exactly such a mailbox
+        # while another segment of the SAME card printed "84 Direct Routing call records
+        # for this user -- a PSTN route IS configured and in use". Test-HasPstnEvidence
+        # folds Direct Routing into its combined count, which is what catches DR-only
+        # tenants where getPstnCalls itself returns zero rows.
+        # Folded into the SAME flag as the PR #92 Teams signal ON PURPOSE: gating only the
+        # conversion shape below would leave $hasSubTag false and hand the seat to the
+        # generic DORMANT rec at full AnnualCost (:817 / :442 / :453) -- a worse booking,
+        # not a fixed one.
+        # Authoritative AND HasUsage: HasUsage is also true on the VoIP-proxy branch
+        # (Helpers.psm1:1965), and a proxy must never delete a finding.
+        $pstn040 = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+        $hasLivePstn040 = ($pstn040.Authoritative -and $pstn040.HasUsage)
+        if ($hasLivePstn040) { $hasInteractiveActivityExclReads = $true }
         # BF-073: EmailRead is a SEPARATE UserContext field (UserContext.psm1:177) and is not one
         # of EmailTotal's summands (:178 = Send + Receive), so nothing above can see it. The
         # exclusion of passive EmailReceive documented above is deliberate and is NOT breached by
@@ -248,6 +264,10 @@
             # TeamsMeetingsOrganized isn't part of TeamsTotal (cubic P1) -- name it
             # explicitly, since it can be the ONLY activity signal an account has.
             if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$activityDetails.Add("organized Teams meetings") }
+            # BF-PSTN: same reasoning as the two entries around it -- a desk phone or
+            # reception line can be routed into this branch by PSTN activity ALONE, so the
+            # card must be able to name it rather than assert activity it never identifies.
+            if ($hasLivePstn040) { [void]$activityDetails.Add("PSTN call activity ($(Get-LoaCountPhrase -Count ([int]$pstn040.CallCount) -Singular 'call' -Plural 'calls') recorded)") }
             # BF-073: same reasoning one line up -- mail reads are now one of the signals that
             # routes an account into this branch, and they can be the only one it has, so the
             # card must be able to name them rather than assert activity it never identifies.
@@ -271,7 +291,12 @@
             # already names "mailbox read activity" (BF-073 added it above), so the read is
             # both the reason the card changed and visible on the card. $clearlyActive stays
             # read-blind by design, so a read-only account is not suppressed there either.
-            if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal -and -not $hasMailReads040) {
+            # BF-PSTN: -not $hasLivePstn040 is LOAD-BEARING. Before the PSTN fold above, a
+            # receive-only dormant account had $hasInteractiveActivity false and never
+            # reached this branch at all; the fold newly routes it here, and this arm books
+            # full AnnualCost at Tier 1 for a non-admin. Without this conjunct the fix would
+            # simply rebook the seat it just released, under a different tag.
+            if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal -and -not $hasMailReads040 -and -not $hasLivePstn040) {
                 # NI sign-in log evidence says this "working" account is a machine, not a
                 # human riding background token refreshes -- the exact real-tenant case
                 # STALE_SIGNIN was built to describe (interactive-quiet but workload-active)
@@ -815,6 +840,67 @@
 
         # Only add the generic DORMANT base rec if no more specific sub-tag fired
         if (-not $hasSubTag -and $baseRec) { $results.Add($baseRec) }
+
+        # BF-PSTN-UNMEASURED: Test-HasPstnEvidence returns Authoritative=$false both when
+        # the PSTN log was never collected and when a Direct Routing fetch was incomplete.
+        # On those runs "no call evidence" is UNMEASURED, not measured silence -- so the
+        # guards above cannot fire and a live phone line reaches a full-cost reclaim.
+        # Narrowed to accounts that actually hold a telephony licence: one without a phone
+        # plan cannot have placed a PSTN call, so missing call data changes nothing for it.
+        # Hedging every unmeasured account instead would zero 45 accounts / EUR 10,638.12
+        # of dormancy reclaim on the reference run; this is 3 accounts / EUR 896.40.
+        # The finding STAYS VISIBLE -- money off, Confidence to Review, cause named.
+        # Tier 1 -> 2 is LOAD-BEARING: OutputWriter treats a Tier-1 rec with Savings 0 as
+        # the full-AnnualCost fallback, so leaving the tier alone would book MORE, not less.
+        if ((-not $pstn040.Authoritative) -and (Test-HoldsTelephonyLicence -SkuList $ctx.SkuList -EffectiveSkuSet $ctx.EffectiveSkuSet)) {
+            # Authoritative=$false has FIVE distinct causes; Get-PstnUnmeasuredCause names
+            # them. Never re-inline a two-way ternary here -- collapsing them is how a card
+            # ends up stating something untrue about the tenant.
+            $pstnCause040 = Get-PstnUnmeasuredCause -Tenant $tenant
+            foreach ($hr in $results) {
+                # Savings>0 OR Tier 1. A Tier-1 rec is a REMOVAL conclusion, and it can
+                # carry Savings 0 on a zero-cost stack -- PHONESYSTEM_VIRTUALUSER is priced
+                # 0.00 and TEAMS_PHONE_STANDARD has no price row, so a holder of either
+                # reaches a full-cost removal card booking nothing. Gating on Savings alone
+                # left exactly those cards advising removal with no caveat (CodeRabbit,
+                # #231). No money moves: the amount was already 0. Tier 1 -> 2 also closes
+                # the D5 trap, where OutputWriter re-inflates such a rec to full cost.
+                # ENUMERATE WHAT CONCLUDES NOTHING, NOT WHAT DOES. This predicate was
+                # widened three times (money -> +Tier 1 -> +conversion tag) and was still
+                # wrong: both ADMIN AUTOMATION_ACCOUNT cards sit at Tier 2 / Savings 0 and
+                # end "consider whether converting to a dedicated Workload Identity is
+                # appropriate" -- a conversion conclusion that would take the phone line
+                # with it. Listing the concluding shapes will always lose that race, so
+                # the default is now HEDGE and the exceptions are named.
+                #
+                # Both exceptions conclude nothing about the licence: ONBOARDING_WATCH says
+                # "provisioned recently, give it time" and STALE_SIGNIN describes an account
+                # that IS working. Both are unconditionally Savings 0, so excluding them
+                # withholds nothing. A NEW tag is hedged until someone decides otherwise --
+                # the safe direction, since the failure mode is a withheld saving, not a
+                # booked one.
+                if ($hr.Tag -notin @('ONBOARDING_WATCH','STALE_SIGNIN')) {
+                    $hr.Savings    = 0
+                    $hr.Confidence = 'Review'
+                    if ($hr.Tier -eq 1) { $hr.Tier = 2 }
+                    # A "Potential annual savings:" sentence is a BOOKING CLAIM -- the
+                    # renderers turn it into the euro badge, so it may only render when
+                    # something is booked. Strip it rather than advertise withheld money.
+                    $hr.Text = $hr.Text -replace ' Potential annual savings: \S+', ''
+                    # Deliberately NOT stripping other euro figures. Only a
+                    # "LABEL: EUR amount" at END of body badges -- all six
+                    # extractAmount patterns are end-anchored (M365-Heatmap.ps1:3000-3014),
+                    # so "potential net savings EUR X/yr" and "unused license spend
+                    # (EUR X/yr)" never chip. Keeping the figure as conditional prose
+                    # IS the repo convention (215/150/080; the pattern-6 comment calls
+                    # it "what keeps a zeroed card's figure unbadged"). A broad strip
+                    # was tried and reverted: it left dangling prose on real cards
+                    # ("conversion would free approximately"), and [\d.,]+ can eat a
+                    # sentence period, merging two bullets (the PR #107 class).
+                    $hr.Text += " NOTE: this account holds a telephony license and $pstnCause040, so whether the line is in active use could not be checked. No saving is claimed until that is confirmed, and any amounts above are shown for comparison only -- review the account's call history before acting."
+                }
+            }
+        }
 
         return $results.ToArray()
     }

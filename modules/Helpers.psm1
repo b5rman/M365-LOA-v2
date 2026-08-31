@@ -1965,6 +1965,132 @@ function Test-HasPstnEvidence {
     return @{ Authoritative = $false; HasUsage = ($proxyCount -gt 0); CallCount = $proxyCount; Complete = $true }
 }
 
+function Test-HoldsTelephonyLicence {
+    <#
+    .SYNOPSIS
+        Does this account hold a licence that could place or receive PSTN calls at all?
+    .DESCRIPTION
+        BF-PSTN-UNMEASURED. Test-HasPstnEvidence returns Authoritative=$false both when the
+        PSTN log was never collected (no CallRecords.Read.All) and when a Direct Routing
+        fetch was incomplete. On those runs "no call evidence" is UNMEASURED, not measured
+        silence -- so a live phone line can still reach a Tier-1 full-cost removal.
+
+        Hedging every PSTN-unmeasured account would be wildly disproportionate: on the
+        20260831_081535 reference run that is 45 accounts and EUR 10,638.12, because no
+        account on a permission-less tenant has PSTN evidence. This predicate narrows the
+        hedge to the population where unmeasured data could actually be hiding something:
+        an account with NO telephony licence cannot have placed a PSTN call, so no amount
+        of missing call data changes its assessment. Measured on the same run: 3 accounts,
+        EUR 896.40 -- 8% of the dormancy reclaim rather than 73%.
+
+        Deliberately keyed on the LICENCE, not on UPN naming. A `scanner@` or `printer@`
+        account matches the service-account naming pattern but holds no phone plan, and
+        hedging it would withhold a real saving for a reason that cannot apply to it.
+
+        MCOEV = Teams Phone Standard, MCOPSTN* = Calling Plans, MCOCAP = Teams Shared
+        Devices, PHONESYSTEM_VIRTUALUSER = Resource Account, MCOTEAMS_ESSENTIALS = "Teams
+        Phone with Calling Plan" per this repo's own catalogue naming (105-TeamsPhone.ps1
+        already treats it as a bundled calling plan). Zero-width characters are stripped
+        first, matching Test-CpcEnterpriseSku's idiom.
+
+        MCOSTANDARD is deliberately NOT matched -- Skype for Business Online Plan 2 is not
+        a PSTN telephony plan, and the anchored alternation is what keeps it out. Do not
+        widen this to a bare '^MCO'.
+
+        -EffectiveSkuSet is REQUIRED for correctness, not a convenience. Teams Phone ships
+        bundled inside SPE_E5 and ENTERPRISEPREMIUM (both carry MCOEV in suiteIncludes),
+        where the raw SkuList holds only the suite partnumber and a SkuList-only check
+        returns $false for a user who genuinely has a phone line. UserContext builds
+        EffectiveSkuSet disabled-aware, so a suite whose MCOEV service plan is switched off
+        correctly does not count.
+    .OUTPUTS
+        [bool] -- $true when any held SKU, or any effective service plan, is telephony.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter()][AllowNull()][string[]]$SkuList,
+        [Parameter()][AllowNull()]$EffectiveSkuSet
+    )
+    # KEEP IN LOCKSTEP with $teamsPhoneSkus / $callingPlanSkus at :2474-2481 -- that set
+    # is this module's own answer to "is this a phone SKU". TEAMS_PHONE_STANDARD shares
+    # no prefix with the others, so a direct holder of that spelling escaped the hedge
+    # entirely and could still be reclaimed from unmeasured call data (CodeRabbit, #231).
+    # MCOMEETADV belongs here for the same reason even though it places no calls of its
+    # own: getPstnCalls folds Audio Conferencing dial-in/dial-out rows (conf_in/conf_out)
+    # into the same log (:1881), so a dial-in-only account's usage is precisely what
+    # unmeasured call data hides.
+    $rx = '^(MCOEV|MCOPSTN|MCOCAP|MCOTEAMS_ESSENTIALS|PHONESYSTEM|TEAMS_PHONE_STANDARD|MCOMEETADV)'
+    foreach ($s in @($SkuList)) {
+        if ([string]::IsNullOrWhiteSpace($s)) { continue }
+        $clean = ($s -replace [char]0x200B, '' -replace [char]0xFEFF, '').Trim()
+        if ($clean -match $rx) { return $true }
+    }
+    if ($null -ne $EffectiveSkuSet) {
+        foreach ($p in @($EffectiveSkuSet)) {
+            if ([string]::IsNullOrWhiteSpace($p)) { continue }
+            $clean = ($p -replace [char]0x200B, '' -replace [char]0xFEFF, '').Trim()
+            if ($clean -match $rx) { return $true }
+        }
+    }
+    return $false
+}
+
+function Get-PstnUnmeasuredCause {
+    <#
+    .SYNOPSIS
+        Which specific gap made PSTN evidence non-authoritative on this run?
+    .DESCRIPTION
+        Test-HasPstnEvidence collapses FOUR distinct gaps into a single
+        Authoritative=$false, and a card that names the wrong one states something untrue
+        about the customer's tenant. The zero path (Helpers.psm1 ~:1956-1965) gates on
+        three separate flags -- PstnDataComplete for the calling-plan log,
+        PstnDirectRoutingLoaded and PstnDirectRoutingComplete for Direct Routing -- plus
+        the presence of the PstnData token itself.
+
+        Shared by 030 and 040 rather than duplicated: a private copy in each is exactly
+        the drift this repo has been bitten by before.
+    .OUTPUTS
+        [string] -- a lower-case clause naming the actual gap, for a caller to splice into
+        a sentence. Returns '' when evidence IS authoritative and no caveat is warranted.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter()][AllowNull()][hashtable]$Tenant
+    )
+    if ($null -eq $Tenant) { return 'PSTN call records were not collected on this run' }
+
+    # MIRROR Test-HasPstnEvidence's gate EXACTLY -- same expressions, same defaults, same
+    # helper. This function's whole job is to explain WHY that one returned
+    # Authoritative=$false, so any divergence makes the card state something the evidence
+    # engine does not believe. A first draft diverged on two of the four terms: it read a
+    # MISSING PstnDirectRoutingLoaded key as a gap where production reads it as loaded, and
+    # it labelled a token-without-profile tenant "not collected" when records were in fact
+    # collected and only the per-user profile was absent. Both would have printed a false
+    # statement on a customer card.
+    # @() wrap matches production (:1924) -- a single-string AvailableData behaves
+    # differently under -contains without it.
+    $hasToken   = ($Tenant.ContainsKey('AvailableData') -and (@($Tenant.AvailableData) -contains 'PstnData'))
+    if (-not $hasToken) { return 'PSTN call records were not collected on this run' }
+    # TENANT-level key. This is "the call map was never attached to this run", which
+    # Test-HasPstnEvidence (:1923-1925) treats as unavailable -- NOT per-user absence.
+    # A user simply MISSING from a present, complete map is confirmed silence
+    # (callCount 0 -> Authoritative $true at :1957), and this branch must never claim
+    # otherwise. Do not "improve" this to PstnCallProfile.ContainsKey($UPN): that would
+    # hedge measured zeros and withhold real savings.
+    if (-not $Tenant.ContainsKey('PstnCallProfile')) {
+        return 'the PSTN call log was not attached to this run'
+    }
+
+    $complete   = Test-PstnDataComplete -Tenant $Tenant
+    $drLoaded   = (-not $Tenant.ContainsKey('PstnDirectRoutingLoaded'))   -or ($Tenant.PstnDirectRoutingLoaded   -eq $true)
+    $drComplete = (-not $Tenant.ContainsKey('PstnDirectRoutingComplete')) -or ($Tenant.PstnDirectRoutingComplete -ne $false)
+
+    if (-not $complete)   { return 'the calling-plan call log was truncated on this run' }
+    if (-not $drLoaded)   { return 'the Direct Routing call log could not be retrieved on this run' }
+    if (-not $drComplete) { return 'the Direct Routing call log was incomplete on this run' }
+    return ''
+}
+
 function Get-ComplianceNettingAddon {
     <#
     .SYNOPSIS
@@ -4677,6 +4803,8 @@ Export-ModuleMember -Function @(
     'Test-IsPremiumSuite',
     'Test-PbiPremiumCapacitySku',
     'Test-HasPstnEvidence',
+    'Test-HoldsTelephonyLicence',
+    'Get-PstnUnmeasuredCause',
     'Test-PstnDataComplete',
     'Get-ComplianceNettingAddon',
     'Get-MailboxQuotaGB',

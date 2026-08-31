@@ -75,8 +75,90 @@
         # of ctx (Test-HasHumanTeamsSignal is a single boolean expression over three ints),
         # nothing between here and their old position consumed them, and no other ordering
         # depends on it.
+        # BF-PSTN: hoisted to here, beside the other two branch-selecting flags, because it
+        # has to reach EVERY money-bearing exit in this file -- not just the receive-only
+        # conversion shape. A desk phone, reception line or conference-room account places
+        # real PSTN calls and produces no interactive sign-in and, very often, NO MAIL AT
+        # ALL, so it looks completely inactive to every counter above. Left only on the
+        # conversion shape (which requires EmailReceive -gt 0), the guard never even
+        # evaluated for that account and three Tier-1 full-cost exits stayed open:
+        # the Automation-verdict branch, the service-account-PATTERN branch (whose regex
+        # matches room_ and conf_ -- exactly how such an account is named), and the flat
+        # "genuinely never signed in" branch, which books full AnnualCost at High on the
+        # strongest claim this file makes. Authoritative AND HasUsage: HasUsage alone is
+        # also true on the VoIP-proxy fallback (Helpers.psm1:1965), and a proxy must never
+        # delete a finding.
+        $pstn030 = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+        $hasLivePstn030 = ($pstn030.Authoritative -and $pstn030.HasUsage)
+        # BF-PSTN-UNMEASURED: Authoritative=$false covers BOTH "the PSTN log was never
+        # collected" and "the Direct Routing fetch was incomplete". On those runs the guards
+        # above cannot fire, so a live phone line still reaches a full-cost reclaim. Narrowed
+        # to accounts that actually hold a telephony licence -- one without a phone plan
+        # cannot have placed a PSTN call, so missing call data changes nothing for it.
+        # Hedging every unmeasured account instead would zero 45 accounts / EUR 10,638.12 of
+        # dormancy reclaim on the reference run; this is 3 accounts / EUR 896.40.
+        # Defined once and invoked before EACH of this file's four result returns -- unlike
+        # 040 there is no single exit, and an exit that skipped the hedge would be exactly
+        # the partial-coverage defect this whole change exists to close.
+        # Tier 1 -> 2 is LOAD-BEARING: OutputWriter treats a Tier-1 rec with Savings 0 as the
+        # full-AnnualCost fallback, so leaving the tier alone would book MORE, not less.
+        $pstnUnmeasured030 = ((-not $pstn030.Authoritative) -and (Test-HoldsTelephonyLicence -SkuList $ctx.SkuList -EffectiveSkuSet $ctx.EffectiveSkuSet))
+        # Authoritative=$false has FIVE distinct causes; Get-PstnUnmeasuredCause names them
+        # and mirrors Test-HasPstnEvidence's gate expression for expression. Never re-inline
+        # a two-way ternary here -- collapsing the causes is how a card ends up stating
+        # something untrue about the tenant.
+        $pstnCause030 = Get-PstnUnmeasuredCause -Tenant $tenant
+        $applyPstnHedge030 = {
+            param($recs)
+            if (-not $pstnUnmeasured030) { return }
+            foreach ($hr in $recs) {
+                # Savings>0 OR Tier 1. A Tier-1 rec is a REMOVAL conclusion, and it can
+                # carry Savings 0 on a zero-cost stack -- PHONESYSTEM_VIRTUALUSER is priced
+                # 0.00 and TEAMS_PHONE_STANDARD has no price row, so a holder of either
+                # reaches a full-cost removal card booking nothing. Gating on Savings alone
+                # left exactly those cards advising removal with no caveat (CodeRabbit,
+                # #231). No money moves: the amount was already 0. Tier 1 -> 2 also closes
+                # the D5 trap, where OutputWriter re-inflates such a rec to full cost.
+                # ENUMERATE WHAT CONCLUDES NOTHING, NOT WHAT DOES. This predicate was
+                # widened three times (money -> +Tier 1 -> +conversion tag) and was still
+                # wrong: both ADMIN AUTOMATION_ACCOUNT cards sit at Tier 2 / Savings 0 and
+                # end "consider whether converting to a dedicated Workload Identity is
+                # appropriate" -- a conversion conclusion that would take the phone line
+                # with it. Listing the concluding shapes will always lose that race, so
+                # the default is now HEDGE and the exceptions are named.
+                #
+                # Both exceptions conclude nothing about the licence: ONBOARDING_WATCH says
+                # "provisioned recently, give it time" and STALE_SIGNIN describes an account
+                # that IS working. Both are unconditionally Savings 0, so excluding them
+                # withholds nothing. A NEW tag is hedged until someone decides otherwise --
+                # the safe direction, since the failure mode is a withheld saving, not a
+                # booked one.
+                if ($hr.Tag -notin @('ONBOARDING_WATCH','STALE_SIGNIN')) {
+                    $hr.Savings    = 0
+                    $hr.Confidence = 'Review'
+                    if ($hr.Tier -eq 1) { $hr.Tier = 2 }
+                    # A "Potential annual savings:" sentence is a BOOKING CLAIM -- the
+                    # renderers turn it into the euro badge, and this file's own money-line
+                    # rule at :722-731 says it may only render when something is booked.
+                    # Zeroing Savings while leaving the sentence would advertise money the
+                    # card no longer claims.
+                    $hr.Text = $hr.Text -replace ' Potential annual savings: \S+', ''
+                    # Deliberately NOT stripping other euro figures. Only a
+                    # "LABEL: EUR amount" at END of body badges -- all six
+                    # extractAmount patterns are end-anchored (M365-Heatmap.ps1:3000-3014),
+                    # so "potential net savings EUR X/yr" and "unused license spend
+                    # (EUR X/yr)" never chip. Keeping the figure as conditional prose
+                    # IS the repo convention (215/150/080; the pattern-6 comment calls
+                    # it "what keeps a zeroed card's figure unbadged"). A broad strip
+                    # was tried and reverted: it left dangling prose on real cards
+                    # ("conversion would free approximately"), and [\d.,]+ can eat a
+                    # sentence period, merging two bullets (the PR #107 class).
+                    $hr.Text += " NOTE: this account holds a telephony license and $pstnCause030, so whether the line is in active use could not be checked. No saving is claimed until that is confirmed, and any amounts above are shown for comparison only -- review the account's call history before acting."
+                }
+            }
+        }
         $hasWorkloadSignal030 = ($ctx.EmailSend -gt 0 -or $ctx.EmailReceive -gt 0 -or [int]$ctx.EmailRead -gt 0 -or $ctx.TeamsTotal -gt 0 -or $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0 -or
-                                 $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or $hasHumanTeamsSignal -or $hasTeamsClientUse030)
+                                 $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or $hasHumanTeamsSignal -or $hasTeamsClientUse030 -or $hasLivePstn030)
 
         # A2 (PR-B): the watch is a NARRATIVE -- "provisioned, not touched yet, give it time"
         # -- and measured workload activity falsifies it outright. On the 20260825 reference
@@ -258,7 +340,15 @@
         # a delegate-read shared mailbox produces BY DESIGN, so it must stay out of this gate),
         # a Teams client session means a human signed into THIS account: converting it to an
         # unlicensed shared mailbox would take that Teams client away.
+        # BF-PSTN (twin of 040's guard): a desk phone or reception line places real PSTN
+        # calls and generates no interactive sign-in at all, so it looks never-signed-in.
+        # Test-HasPstnEvidence folds Direct Routing into its combined count, catching
+        # DR-only tenants where getPstnCalls returns zero rows. Authoritative AND HasUsage:
+        # HasUsage is also true on the VoIP-proxy branch (Helpers.psm1:1965), and a proxy
+        # must never delete a finding. Conjuncted into the SHAPE so it covers all three
+        # exits (blocked, money, prose) with one change.
         $isReceiveOnlyShape = ($ctx.EmailSend -eq 0 -and [int]$ctx.EmailReceive -gt 0 -and
+                               -not $hasLivePstn030 -and
                                $ctx.TeamsTotal -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and
                                -not $ctx.UsesDesktop -and -not $ctx.UsesWeb -and -not $ctx.UsesMobile -and
                                -not $hasTeamsClientUse030 -and
@@ -323,7 +413,11 @@
         # (the band returned its watch first) and must not start reaching it now: this arm
         # books the full annual cost at Tier 1, and the grace band's own rationale explicitly
         # covers it ("a weeks-old service account may still be mid-deployment").
-        if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal -and -not $hasTeamsClientUse030 -and -not $onboardingBand030) {
+        # BF-PSTN: -not $hasLivePstn030 is LOAD-BEARING here. This branch runs independently
+        # of $hasWorkloadSignal030, so folding PSTN into that flag alone does not reach it,
+        # and its non-admin arm books full AnnualCost at Tier 1. An account with confirmed
+        # call traffic is not an unused licence whatever the sign-in profiler concluded.
+        if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal -and -not $hasTeamsClientUse030 -and -not $onboardingBand030 -and -not $hasLivePstn030) {
             # RC-F7 (cubic r1): mirror the file's existing $patternSignal idiom below -- a
             # role match (Directory Synchronization Accounts) is not a "naming pattern", so
             # the corroboration sentence must not claim one when the role is what matched.
@@ -369,12 +463,17 @@
             $rec.Confidence = if ($hold030Verdict.Demote) { 'Review' } elseif ($isServiceAccountByPattern) { 'High' } else { 'Medium' }
             $rec.Tier       = 1
             $results.Add($rec)
-            return $results.ToArray()
+            & $applyPstnHedge030 $results; return $results.ToArray()
         }
 
         # A2 (PR-B): same reason as the verdict branch above -- Tier 1, full annual cost, and
         # the band suppressed it today. See $onboardingBand030's own comment at the top.
-        if ($isServiceAccountByPattern -and $ctx.NiSignatureVerdict -ne 'UserDevice' -and -not $onboardingBand030) {
+        # BF-PSTN: -not $hasLivePstn030 is LOAD-BEARING here too, and this is the likeliest
+        # real-world hit of the three: the pattern regex matches room_ and conf_ (as well as
+        # fax@, printer@, scanner@), which is exactly how a conference-room or reception
+        # phone account is named. Such an account placing real calls was being booked at
+        # full AnnualCost, Tier 1, on the strength of its UPN spelling.
+        if ($isServiceAccountByPattern -and $ctx.NiSignatureVerdict -ne 'UserDevice' -and -not $onboardingBand030 -and -not $hasLivePstn030) {
             $patternSignal = if ($ctx.AdminRoles -match 'Directory Synchronization Accounts') { "Directory Synchronization Accounts role" } else { "service account UPN pattern" }
             # Hold-safety disclosure (adversarial review item 3, 2026-07-19): mirrors the
             # verdict branch above -- migrated onto the shared Get-HoldDisclosure helper
@@ -464,6 +563,11 @@
             # TeamsMeetingsOrganized isn't part of TeamsTotal (cubic P1) -- name it
             # explicitly, since it can be the ONLY activity signal an account has.
             if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$activityDetails.Add("organized Teams meetings") }
+            # BF-PSTN: PSTN is now one of the signals that routes an account into this
+            # branch, and for a phone-only line it is the ONLY one -- so without this the
+            # card would report activity it never identifies, on an account whose every
+            # other counter reads zero.
+            if ($hasLivePstn030) { [void]$activityDetails.Add("PSTN call activity ($(Get-LoaCountPhrase -Count ([int]$pstn030.CallCount) -Singular 'call' -Plural 'calls') recorded)") }
             $activityStr = $activityDetails -join ', '
             # Full workload summary for consultant reference. Fix wave 1 (2026-07-25): the
             # identity-only override that used to sit here was REMOVED, not merely
@@ -604,7 +708,7 @@
                 $rec.Confidence = 'Review'
                 $rec.Tier       = 2
                 $results.Add($rec)
-                return $results.ToArray()
+                & $applyPstnHedge030 $results; return $results.ToArray()
             }
 
             # A2 (PR-B): the money-bearing twin of the blocked exit above -- see its comment.
@@ -678,7 +782,7 @@
                     $rec.Tier       = 1
                 }
                 $results.Add($rec)
-                return $results.ToArray()
+                & $applyPstnHedge030 $results; return $results.ToArray()
             }
 
             # Below the conversion thresholds (or shape not fully confirmed): keep the
@@ -875,6 +979,6 @@
             }
         }
 
-        return $results.ToArray()
+        & $applyPstnHedge030 $results; return $results.ToArray()
     }
 }
