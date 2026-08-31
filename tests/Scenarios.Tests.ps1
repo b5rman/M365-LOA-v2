@@ -25886,7 +25886,7 @@ Describe 'Batch 3 -- 105-TeamsPhone PSTN route self-answer (Item 3)' {
         $script:b3s105 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
     }
 
-    It 'States the PSTN route is demonstrably in use when the profile shows calls' {
+    It 'Stands TEAMS_PHONE down when the profile shows a live non-conference PSTN route (not dormant)' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('MCOEV')
         $tenant = New-TestTenantContext
@@ -28312,7 +28312,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $rec.Text | Should -Match 'PSTN'
     }
 
-    It '105: a Teams-Phone-without-calling-plan user with Direct Routing calls gets a definitive route-in-use note' {
+    It '105: a Teams-Phone-without-calling-plan user with Direct Routing calls (not dormant) stands TEAMS_PHONE down -- Phone without Calling Plan is the intended DR design' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('MCOEV')
         $tenant = New-TestTenantContext
@@ -28321,11 +28321,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $tenant.PstnWindowDays = 90
         $tenant.PstnDirectRoutingLoaded = $true
         $results = Invoke-Scenarios -Scenarios @($script:t1s105) -Context $ctx -TenantContext $tenant
-        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
-        $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match '4 Direct Routing call record'
-        $rec.Text | Should -Match 'PSTN route IS configured and in use'
-        $rec.Text | Should -Not -Match 'confirm with the Teams administrator'
+        ($results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }) | Should -BeNullOrEmpty
     }
 
     It '105: when Direct Routing WAS collected and both logs are zero, the note states DR was checked (no more "confirm with the admin")' {
@@ -28437,7 +28433,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $rec.Text | Should -Not -Match '0 Direct Routing call records'
     }
 
-    It '105 Finding 2: DR loaded-but-truncated on a CP-positive user marks the DR tail as truncated (not a confident none-recorded)' {
+    It '105 Finding 2: DR loaded-but-truncated on a CP-positive (non-conference) user stands TEAMS_PHONE down -- live PSTN route, not dormant' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('MCOEV')
         $tenant = New-TestTenantContext
@@ -28447,10 +28443,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $tenant.PstnDirectRoutingLoaded = $true
         $tenant.PstnDirectRoutingComplete = $false
         $results = Invoke-Scenarios -Scenarios @($script:t1s105) -Context $ctx -TenantContext $tenant
-        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
-        $rec.Text | Should -Match '3 PSTN call records for this user'
-        $rec.Text | Should -Match 'truncated'
-        $rec.Text | Should -Not -Match 'none were recorded for this user'
+        ($results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }) | Should -BeNullOrEmpty
     }
 
     It '105 Finding 2b: CP complete + DR truncated keeps the authoritative calling-plan-shelfware path at full confidence' {

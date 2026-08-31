@@ -202,9 +202,9 @@
                 # phone route, :143's own caveat) => state what the rows are and KEEP the
                 # number-assignment ask; authoritative both-zero => the window recorded no use,
                 # but a number can still be assigned unused, so THAT half stays the ask; not
-                # authoritative => today's ask verbatim. $tpCpCount/$tpDrCount/$tpConfCount only
-                # exist when the route block ran; $tpRouteAuthoritative can only be true on that
-                # path, so the -and short-circuit keeps this safe.
+                # authoritative => today's ask verbatim. $tpCpCount/$tpDrCount/$tpConfCount are
+                # initialised to 0 above the route block; $tpRouteAuthoritative can only be true
+                # when that block ran, so the -and short-circuit keeps this safe.
                 $dormancyNote = ""
                 if ($dormancyCoFired) {
                     $tpNonConfUsage = ($tpRouteAuthoritative -and (($tpDrCount -gt 0) -or ($tpCpCount -gt $tpConfCount)))
