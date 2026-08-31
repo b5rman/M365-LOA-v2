@@ -25082,7 +25082,7 @@ Describe 'Task 1 -- 105-TeamsPhone partial-data guard' {
         $rec.Text | Should -Match 'If no PSTN route is configured, review with the Teams administrator'
     }
 
-    It 'PSTN route check: still states presence when the truncated log has rows for this user (partial data proves presence)' {
+    It 'PSTN route check: truncated log with rows for this user (not dormant) stands TEAMS_PHONE down -- partial data still proves a live route' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('MCOEV')
         $tenant = New-TestTenantContext
@@ -25091,10 +25091,7 @@ Describe 'Task 1 -- 105-TeamsPhone partial-data guard' {
         $tenant.PstnWindowDays = 30
         $tenant.PstnDataComplete = $false
         $results = Invoke-Scenarios -Scenarios @($script:s105t1) -Context $ctx -TenantContext $tenant
-        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
-        $rec.Text | Should -Match 'PSTN route check: 3 PSTN call records for this user'
-        # 2026-07-27 review compression: 'demonstrably present' -> 'present'.
-        $rec.Text | Should -Match 'PSTN usage is present'
+        ($results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }) | Should -BeNullOrEmpty
     }
 
     It 'CALLING_PLAN_SHELFWARE: falls back to the Teams-calls hedged path when the PSTN log is truncated and shows zero for this user' {
