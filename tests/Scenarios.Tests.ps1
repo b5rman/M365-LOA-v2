@@ -62033,3 +62033,71 @@ Describe 'EX-10 -- 274-UnattendedRpaReview: unattended/RPA license on a human-st
         }
     }
 }
+
+Describe 'Scenario evaluation -- 030 BF-PSTN: every money-bearing exit' {
+    # The first 030 guard covered only $isReceiveOnlyShape, which requires EmailReceive > 0.
+    # A phone-only line often has NO MAIL AT ALL, so it never entered that shape and three
+    # Tier-1 full-cost exits stayed open. Each It below books real money WITHOUT PSTN and
+    # nothing WITH it, so neither direction can pass vacuously.
+    BeforeAll {
+        $script:sc030pstn = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        function script:New-VoiceOnlyCtx {
+            param([string]$Upn = 'testuser@contoso.com', [string]$Verdict = '')
+            $c = New-BaseUserContext
+            $c.UPN = $Upn
+            $c.LastSignIn = ''; $c.DaysSinceSignIn = ''
+            $c.IsDormant = $false; $c.HasAnyActivity = $false
+            $c.MailboxType = 'UserMailbox'
+            $c.IsAdmin = $false
+            $c.AnnualCost = 588.48
+            $c.EmailSend = 0; $c.EmailReceive = 0; $c.EmailRead = 0
+            $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+            $c.NiSignatureVerdict = $Verdict
+            return $c
+        }
+        function script:New-VoiceTenant {
+            param([string]$Upn = 'testuser@contoso.com', [int]$Calls = 84)
+            $t = New-AuthoritativePstnTenant -Upn $Upn
+            $t.PstnCallProfile[$Upn].DirectRouting = $Calls
+            return $t
+        }
+    }
+
+    It 'flat never-signed-in branch: books full cost without PSTN, nothing with it' {
+        $ctx = New-VoiceOnlyCtx
+        $silent = @(Invoke-Scenarios -Scenarios @($script:sc030pstn) -Context $ctx -TenantContext (New-VoiceTenant -Calls 0))
+        ($silent | Where-Object { $_.Savings -gt 0 }).Count | Should -BeGreaterThan 0 -Because 'without call evidence this shape must still book -- otherwise the test below proves nothing'
+
+        $ctx2 = New-VoiceOnlyCtx
+        $live = @(Invoke-Scenarios -Scenarios @($script:sc030pstn) -Context $ctx2 -TenantContext (New-VoiceTenant))
+        ($live | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0 -Because '84 confirmed Direct Routing calls is not an unused licence'
+    }
+
+    It 'service-account-PATTERN branch (conf_ / room_ naming) is guarded' {
+        $upn = 'conf_boardroom@contoso.com'
+        $ctx = New-VoiceOnlyCtx -Upn $upn
+        $silent = @(Invoke-Scenarios -Scenarios @($script:sc030pstn) -Context $ctx -TenantContext (New-VoiceTenant -Upn $upn -Calls 0))
+        ($silent | Where-Object { $_.Savings -gt 0 }).Count | Should -BeGreaterThan 0
+
+        $ctx2 = New-VoiceOnlyCtx -Upn $upn
+        $live = @(Invoke-Scenarios -Scenarios @($script:sc030pstn) -Context $ctx2 -TenantContext (New-VoiceTenant -Upn $upn))
+        ($live | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0 -Because 'the pattern regex matches room_ and conf_ -- exactly how a conference-room phone is named'
+    }
+
+    It 'Automation-verdict branch is guarded' {
+        $ctx = New-VoiceOnlyCtx -Verdict 'Automation'
+        $silent = @(Invoke-Scenarios -Scenarios @($script:sc030pstn) -Context $ctx -TenantContext (New-VoiceTenant -Calls 0))
+        ($silent | Where-Object { $_.Savings -gt 0 }).Count | Should -BeGreaterThan 0
+
+        $ctx2 = New-VoiceOnlyCtx -Verdict 'Automation'
+        $live = @(Invoke-Scenarios -Scenarios @($script:sc030pstn) -Context $ctx2 -TenantContext (New-VoiceTenant))
+        ($live | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
+    }
+
+    It 'the surviving card names the call activity' {
+        $ctx = New-VoiceOnlyCtx
+        $live = @(Invoke-Scenarios -Scenarios @($script:sc030pstn) -Context $ctx -TenantContext (New-VoiceTenant))
+        $live.Count | Should -BeGreaterThan 0 -Because 'the finding must stay visible -- silence reads as nothing found'
+        (($live | ForEach-Object { $_.Text }) -join ' ') | Should -Match 'PSTN call activity' -Because 'a phone-only line has no other counter to explain why no reclaim was proposed'
+    }
+}

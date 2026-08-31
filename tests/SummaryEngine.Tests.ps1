@@ -2686,13 +2686,33 @@ Describe 'Unused Premium Add-Ons is counted, not priced at zero' {
     }
 
     It 'does not disturb the Tier 1 subtotal' {
+        # TWO rows on purpose. With a single capped row the expected subtotal (588.48) is
+        # also what several WRONG summing methods land on -- including one that
+        # double-counts the add-on slice against the cap, which is the exact failure class
+        # this change is about. Adding a second, differently-categorised Tier-1 row makes
+        # the expected total a genuine sum that an accidental match is unlikely to hit.
         $rows = @(
             (New-MockUserRow -UPN 'c@x.com' -AnnualCost 588.48 -Savings 588.48 `
                 -Category 'Shared Mailbox Candidate' -Tags 'SHARED_MBX_CANDIDATE;INACTIVE_ADDON' `
-                -Breakdown 'SHARED_MBX_CANDIDATE=567.72;INACTIVE_ADDON=145.20')
+                -Breakdown 'SHARED_MBX_CANDIDATE=567.72;INACTIVE_ADDON=145.20'),
+            (New-MockUserRow -UPN 'e@x.com' -AnnualCost 100 -Savings 100 `
+                -Category 'Dormant' -Tags 'DORMANT' -Breakdown 'DORMANT=100.00')
         )
         $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
         $sub = ($result | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -match 'SUBTOTAL' }).'Annual Amount (EUR)'
-        [decimal]$sub | Should -Be ([decimal]588.48) -Because '$tier1Total sums per-user rows by category and must be unaffected by a blanked display cell'
+        [decimal]$sub | Should -Be ([decimal]688.48) -Because '$tier1Total sums per-user rows by category and must be unaffected by a blanked display cell'
+    }
+
+    It 'a NEGATIVE category total is shown, not softened into the count-only wording' {
+        # The condition is -ne 0, not -gt 0. Compliance netting can in principle drive a
+        # category total below zero, and a negative is a real figure the reader must see --
+        # blanking it would report actual money movement as "may be attributed elsewhere".
+        $rows = @(
+            (New-MockUserRow -UPN 'f@x.com' -AnnualCost 100 -Savings -25 `
+                -Category 'Shelfware' -Tags 'INACTIVE_ADDON' -Breakdown 'INACTIVE_ADDON=-25.00')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $addOnRow = $result | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -like 'Unused Premium Add-Ons*' }
+        $addOnRow.'Annual Amount (EUR)' | Should -Not -BeNullOrEmpty -Because 'only an exact zero means nothing was booked under this category'
     }
 }

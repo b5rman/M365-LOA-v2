@@ -339,8 +339,12 @@ function Build-ExecutiveSummary {
     # nothing to $tier1Total (derived independently at :1097), so reconciliation is untouched.
     # The LABEL stays byte-identical -- it is pinned, and the explanatory wording belongs in
     # the .txt zero branch where no pin constrains it.
+    # The test is -ne 0, NOT -gt 0: compliance netting can in principle drive a category
+    # total negative, and a negative is a real figure that must be shown, not softened into
+    # "may be attributed elsewhere". Only an exact zero means "nothing booked under this
+    # category", which is the one case the blank is for.
     $shelfwareSavings = & $catSavings "Shelfware"
-    & $addRow "Tier 1" "Unused Premium Add-Ons (Visio/Project/PBI/Audio Conf)" (& $tagCount @('INACTIVE_ADDON')) $(if ($shelfwareSavings -gt 0) { $shelfwareSavings } else { "" }) ""
+    & $addRow "Tier 1" "Unused Premium Add-Ons (Visio/Project/PBI/Audio Conf)" (& $tagCount @('INACTIVE_ADDON')) $(if ($shelfwareSavings -ne 0) { $shelfwareSavings } else { "" }) ""
     & $addRow "Tier 1" "Copilot Reclaim (zero usage & zero readiness)" (& $catCount "Copilot Reclaim") (& $catSavings "Copilot Reclaim") ""
     & $addRow "Tier 1" "Copilot At Risk (zero usage, active in M365)" (& $catCount "Copilot At Risk") (& $catSavings "Copilot At Risk") ""
     & $addRow "Tier 1" "Shared Mailbox (no license needed under 50 GB)" (& $catCount "Shared Mailbox") (& $catSavings "Shared Mailbox") ""
@@ -1353,7 +1357,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    Dormant accounts (no sign-in >${InactiveSignInDays}d)     : $E$($dormantSav.ToString('N2'))  ($dormantTier1Count flagged, $dormantCount primary)")
     [void]$sb.AppendLine("    Disabled accounts (sign-in blocked)    : $E$($disabledSav.ToString('N2'))  ($disabledPaid paid, $disabledFreeSku free-SKU-only)")
     [void]$sb.AppendLine("    Zero M365 usage (no app activity)      : $E$($noActivitySav.ToString('N2'))  ($noActivityCount flagged)")
-    if ($shelfwareSav -gt 0) {
+    if ($shelfwareSav -ne 0) {
         [void]$sb.AppendLine("    Unused premium add-ons                 : $E$($shelfwareSav.ToString('N2'))  ($shelfwareTagCount flagged)")
     } else {
         # Deliberately hedged: a zero Shelfware category total can also arise from the
@@ -1457,7 +1461,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    Dormant accounts (no sign-in >${InactiveSignInDays}d)     : $E$($dormantSav.ToString('N2'))  ($dormantTier1Count flagged, $dormantCount primary)")
     [void]$sb.AppendLine("    Disabled accounts (sign-in blocked)    : $E$($disabledSav.ToString('N2'))  ($disabledPaid paid, $disabledFreeSku free-SKU-only)")
     [void]$sb.AppendLine("    Zero M365 usage (no app activity)      : $E$($noActivitySav.ToString('N2'))  ($noActivityCount flagged)")
-    if ($shelfwareSav -gt 0) {
+    if ($shelfwareSav -ne 0) {
         [void]$sb.AppendLine("    Unused premium add-ons                 : $E$($shelfwareSav.ToString('N2'))  ($shelfwareTagCount flagged)")
     } else {
         # Deliberately hedged: a zero Shelfware category total can also arise from the

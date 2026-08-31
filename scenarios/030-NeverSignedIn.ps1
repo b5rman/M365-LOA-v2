@@ -75,8 +75,23 @@
         # of ctx (Test-HasHumanTeamsSignal is a single boolean expression over three ints),
         # nothing between here and their old position consumed them, and no other ordering
         # depends on it.
+        # BF-PSTN: hoisted to here, beside the other two branch-selecting flags, because it
+        # has to reach EVERY money-bearing exit in this file -- not just the receive-only
+        # conversion shape. A desk phone, reception line or conference-room account places
+        # real PSTN calls and produces no interactive sign-in and, very often, NO MAIL AT
+        # ALL, so it looks completely inactive to every counter above. Left only on the
+        # conversion shape (which requires EmailReceive -gt 0), the guard never even
+        # evaluated for that account and three Tier-1 full-cost exits stayed open:
+        # the Automation-verdict branch, the service-account-PATTERN branch (whose regex
+        # matches room_ and conf_ -- exactly how such an account is named), and the flat
+        # "genuinely never signed in" branch, which books full AnnualCost at High on the
+        # strongest claim this file makes. Authoritative AND HasUsage: HasUsage alone is
+        # also true on the VoIP-proxy fallback (Helpers.psm1:1965), and a proxy must never
+        # delete a finding.
+        $pstn030 = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+        $hasLivePstn030 = ($pstn030.Authoritative -and $pstn030.HasUsage)
         $hasWorkloadSignal030 = ($ctx.EmailSend -gt 0 -or $ctx.EmailReceive -gt 0 -or [int]$ctx.EmailRead -gt 0 -or $ctx.TeamsTotal -gt 0 -or $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0 -or
-                                 $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or $hasHumanTeamsSignal -or $hasTeamsClientUse030)
+                                 $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or $hasHumanTeamsSignal -or $hasTeamsClientUse030 -or $hasLivePstn030)
 
         # A2 (PR-B): the watch is a NARRATIVE -- "provisioned, not touched yet, give it time"
         # -- and measured workload activity falsifies it outright. On the 20260825 reference
@@ -265,8 +280,6 @@
         # HasUsage is also true on the VoIP-proxy branch (Helpers.psm1:1965), and a proxy
         # must never delete a finding. Conjuncted into the SHAPE so it covers all three
         # exits (blocked, money, prose) with one change.
-        $pstn030 = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
-        $hasLivePstn030 = ($pstn030.Authoritative -and $pstn030.HasUsage)
         $isReceiveOnlyShape = ($ctx.EmailSend -eq 0 -and [int]$ctx.EmailReceive -gt 0 -and
                                -not $hasLivePstn030 -and
                                $ctx.TeamsTotal -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and
@@ -333,7 +346,11 @@
         # (the band returned its watch first) and must not start reaching it now: this arm
         # books the full annual cost at Tier 1, and the grace band's own rationale explicitly
         # covers it ("a weeks-old service account may still be mid-deployment").
-        if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal -and -not $hasTeamsClientUse030 -and -not $onboardingBand030) {
+        # BF-PSTN: -not $hasLivePstn030 is LOAD-BEARING here. This branch runs independently
+        # of $hasWorkloadSignal030, so folding PSTN into that flag alone does not reach it,
+        # and its non-admin arm books full AnnualCost at Tier 1. An account with confirmed
+        # call traffic is not an unused licence whatever the sign-in profiler concluded.
+        if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal -and -not $hasTeamsClientUse030 -and -not $onboardingBand030 -and -not $hasLivePstn030) {
             # RC-F7 (cubic r1): mirror the file's existing $patternSignal idiom below -- a
             # role match (Directory Synchronization Accounts) is not a "naming pattern", so
             # the corroboration sentence must not claim one when the role is what matched.
@@ -384,7 +401,12 @@
 
         # A2 (PR-B): same reason as the verdict branch above -- Tier 1, full annual cost, and
         # the band suppressed it today. See $onboardingBand030's own comment at the top.
-        if ($isServiceAccountByPattern -and $ctx.NiSignatureVerdict -ne 'UserDevice' -and -not $onboardingBand030) {
+        # BF-PSTN: -not $hasLivePstn030 is LOAD-BEARING here too, and this is the likeliest
+        # real-world hit of the three: the pattern regex matches room_ and conf_ (as well as
+        # fax@, printer@, scanner@), which is exactly how a conference-room or reception
+        # phone account is named. Such an account placing real calls was being booked at
+        # full AnnualCost, Tier 1, on the strength of its UPN spelling.
+        if ($isServiceAccountByPattern -and $ctx.NiSignatureVerdict -ne 'UserDevice' -and -not $onboardingBand030 -and -not $hasLivePstn030) {
             $patternSignal = if ($ctx.AdminRoles -match 'Directory Synchronization Accounts') { "Directory Synchronization Accounts role" } else { "service account UPN pattern" }
             # Hold-safety disclosure (adversarial review item 3, 2026-07-19): mirrors the
             # verdict branch above -- migrated onto the shared Get-HoldDisclosure helper
@@ -474,6 +496,11 @@
             # TeamsMeetingsOrganized isn't part of TeamsTotal (cubic P1) -- name it
             # explicitly, since it can be the ONLY activity signal an account has.
             if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$activityDetails.Add("organized Teams meetings") }
+            # BF-PSTN: PSTN is now one of the signals that routes an account into this
+            # branch, and for a phone-only line it is the ONLY one -- so without this the
+            # card would report activity it never identifies, on an account whose every
+            # other counter reads zero.
+            if ($hasLivePstn030) { [void]$activityDetails.Add("PSTN call activity ($(Get-LoaCountPhrase -Count ([int]$pstn030.CallCount) -Singular 'call' -Plural 'calls') recorded)") }
             $activityStr = $activityDetails -join ', '
             # Full workload summary for consultant reference. Fix wave 1 (2026-07-25): the
             # identity-only override that used to sit here was REMOVED, not merely
