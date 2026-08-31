@@ -3072,3 +3072,56 @@ Describe 'BUSINESS 300-SEAT WARNING -- provisioned basis (licensing-expert confi
         Get-CapRow @($center, $trio) | Should -BeNullOrEmpty -Because '250 trio seats are under the bar; only the free SKU pushed it over'
     }
 }
+
+Describe 'Licensing check flags total includes the tag it prints beneath itself' {
+    # The .txt printed "Frontline desktop breach : N" as an INDENTED SUB-LINE of the
+    # "Licensing check flags: N total" figure, while the total omitted that tag. A tenant
+    # whose only compliance finding was frontline breaches read "0 total" with a non-zero
+    # number underneath -- the block breaking the invariant its own neighbouring comment
+    # states, that the sub-lines are the members summing into the total.
+    BeforeAll {
+        function script:Get-FlcLines {
+            param([string[]]$Tags, [string]$Stamp)
+            # UNIQUE UPN PER ROW is load-bearing: $tagCount counts DISTINCT USERS, so deriving
+            # the address from the tag collapsed three frontline rows into one user and the
+            # sub-line read 1. Caught by this Describe's own non-vacuity assertion.
+            $i = 0
+            $rows = @($Tags | ForEach-Object {
+                $i++
+                New-MockUserRow -UPN "u$i@c.com" -Category 'Compliance Gap' -Tags $_
+            })
+            $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+            $out = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $sum -OutputFolder $TestDrive -Timestamp $Stamp
+            ,@(Get-Content -LiteralPath $out -Encoding UTF8)
+        }
+        function script:Get-FlcNum {
+            param([string[]]$Lines, [string]$Label)
+            $hit = @($Lines | Where-Object { $_ -match "^\s*$Label\s*:" })
+            if ($hit.Count -ne 1) { return -1 }
+            if ($hit[0] -match ':\s*(\d+)') { return [int]$Matches[1] }
+            return -1
+        }
+    }
+
+    It 'a frontline-only tenant does not read "0 total" with a number underneath' {
+        $lines = Get-FlcLines -Tags @('FRONTLINE_COMPLIANCE','FRONTLINE_COMPLIANCE','FRONTLINE_COMPLIANCE') -Stamp 'FLC01'
+        $sub   = Get-FlcNum -Lines $lines -Label 'Frontline desktop breach'
+        $total = Get-FlcNum -Lines $lines -Label 'Licensing check flags'
+        $sub | Should -Be 3 -Because 'the fixture must actually produce the sub-line, or this proves nothing'
+        $total | Should -BeGreaterOrEqual $sub -Because 'a total printed above its own sub-line cannot be smaller than it'
+        $total | Should -Be 3
+    }
+
+    It 'the frontline count is ADDED to the other members, not substituted for them' {
+        # A mutation that swapped the tag list for @('FRONTLINE_COMPLIANCE') alone would pass
+        # the test above. Mixing populations is what separates addition from replacement.
+        $lines = Get-FlcLines -Tags @('FRONTLINE_COMPLIANCE','PIM_COMPLIANCE','CA_COMPLIANCE') -Stamp 'FLC02'
+        Get-FlcNum -Lines $lines -Label 'Licensing check flags' | Should -Be 3
+    }
+
+    It 'CONTROL: a tenant with no frontline breach is unchanged' {
+        $lines = Get-FlcLines -Tags @('PIM_COMPLIANCE','CA_COMPLIANCE') -Stamp 'FLC03'
+        Get-FlcNum -Lines $lines -Label 'Licensing check flags' | Should -Be 2
+        Get-FlcNum -Lines $lines -Label 'Frontline desktop breach' | Should -Be 0
+    }
+}

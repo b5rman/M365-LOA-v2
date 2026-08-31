@@ -1160,16 +1160,17 @@ function Export-OptimizationSummaryText {
     # module's history is made of. A tenant whose only compliance finding was unattended use
     # read 'Licensing check flags: 0 total' in the .txt and Word summary while the CSV
     # reported the user.
-    # KNOWN, PRE-EXISTING, DELIBERATELY NOT FIXED HERE: THREE tags in the exec CSV row above
-    # are missing from this total -- COMPLIANCE_GAP (the generic one, and the largest
-    # population of the three), FRONTLINE_COMPLIANCE (which renders as a sub-line below yet
-    # is not counted in the total above it), and CPC_PREREQUISITE (which reaches neither).
-    # A tenant whose only compliance finding is one of those reads "Licensing check flags:
-    # 0 total" here while the CSV reports the user. Changing any of them moves a
-    # customer-visible number on findings unrelated to this change, so they are filed rather
-    # than swept in. (A first draft of this note named only two of the three; the generic tag
-    # was the one it missed, found by cross-vendor review.)
-    $licensingCheck      = & $tagCount @('CA_COMPLIANCE','CA_MDO_COMBINED','MDO_COMPLIANCE','PIM_COMPLIANCE','RISK_CA_COMPLIANCE','UNATTENDED_HUMAN_USE')
+    # FRONTLINE_COMPLIANCE IS NOW IN THIS TOTAL. It renders as an indented sub-line of this
+    # very figure (:1726), so a tenant whose only compliance finding was 3 frontline breaches
+    # read "Licensing check flags: 0 total" with "3" printed underneath it -- the block
+    # violating the invariant its own neighbouring comment states, that the sub-lines are the
+    # members summing into the total.
+    #
+    # TWO tags are still missing and are STILL deliberately left: COMPLIANCE_GAP (the generic
+    # one, and the largest population) and CPC_PREREQUISITE. Neither has a sub-line here, so
+    # adding them moves a customer-visible number with nothing on screen to corroborate it --
+    # a different change, needing its own reasoning about what the total is for. Filed.
+    $licensingCheck      = & $tagCount @('CA_COMPLIANCE','CA_MDO_COMBINED','MDO_COMPLIANCE','PIM_COMPLIANCE','RISK_CA_COMPLIANCE','UNATTENDED_HUMAN_USE','FRONTLINE_COMPLIANCE')
     $licensingCheckCA    = & $tagCount @('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE')
     $licensingCheckMDO   = & $tagCount @('MDO_COMPLIANCE','CA_MDO_COMBINED')
     $licensingCheckPIM   = & $tagCount @('PIM_COMPLIANCE')

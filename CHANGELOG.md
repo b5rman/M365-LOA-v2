@@ -1,10 +1,44 @@
 # Changelog
 
-Current: **v0.9.190**
+Current: **v0.9.191**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.191 -- The 300-seat warning counts the seats the limit is actually on
+
+- **The Business 300-seat warning was measuring the wrong thing.** It counted seats
+  *assigned* to people. Microsoft's limit is on seats *purchased*: an organisation
+  provisioned for 250 seats may provision only 50 more, and the cap is enforced on that
+  figure. The two are different numbers, and the report was quoting the one the contract
+  does not use.
+- **The failure that mattered was silence.** A tenant with 300 seats bought and none yet
+  assigned is at the limit and will be refused the next seat, and the report said nothing at
+  all -- the check skipped any subscription with nobody on it. A tenant 30 seats *under* the
+  limit could meanwhile be warned. Both directions are now correct.
+- **Suspended subscriptions count, and the report says how to get those seats back.** Seats
+  on a suspended subscription keep occupying the tenant's purchasing quota until the
+  subscription is cancelled, so leaving them out would promise headroom the purchase would
+  then refuse. They are counted, named separately, and the card states that cancelling the
+  subscription releases them at no cost -- so 260 live seats plus 50 dead ones reads as a
+  cleanup rather than a reason to move to an enterprise plan.
+- **Trial seats are counted, and now with a real number.** They occupy the limit while they
+  exist and lapse when the trial ends, which the card explains. Where the audit cannot
+  establish how many are trial seats it says so rather than guessing a figure.
+- **A free portal licence no longer counts against the limit.** Microsoft Business Center is
+  free and is not one of the three plans the limit covers, but its seats were being counted,
+  which could push a tenant over the reporting threshold on a licence that costs nothing.
+  **This releases a saving that was being suppressed**: on a tenant holding it, a
+  consolidation opportunity was hidden behind a seat count inflated by a free product.
+- **A compliance count no longer contradicts itself.** The text summary printed the frontline
+  desktop breach count indented beneath a "Licensing check flags" total that did not include
+  it, so a tenant whose only compliance finding was three such breaches read "0 total" with a
+  "3" underneath.
+- **Test coverage**: gated on 6,142 passing Pester tests (13 added, measured against the
+  6,129 on the previous release), including the purchased-but-unassigned tenant that was
+  previously invisible, both suspended-seat directions, and a control proving a genuine
+  breach on live seats is never framed as recoverable inventory.
 
 ### v0.9.190 -- The report says how much Purview is actually configured
 
