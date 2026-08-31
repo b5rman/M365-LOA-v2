@@ -59014,14 +59014,17 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
             $r.Text | Should -Match 'The policies still apply to the account technically'
             $r.ComplianceCost | Should -Be 0
         }
-        It 'DISABLED + CA_MDO_COMBINED: CA half follows 010 (not enforced while blocked), MDO half survives' {
-            $r = Get-Sw1Rec110 -Disabled -Ca 'CA-A' -Mdo -Tag 'CA_MDO_COMBINED'
-            $r | Should -Not -BeNullOrEmpty
-            $r.Text | Should -Match 'not enforced while this account stays disabled'
-            $r.Text | Should -Match 'keeps filtering its inbound mail regardless'
-            $r.Text | Should -Not -Match 'The policies still apply to the account technically'
-            $r.ComplianceCost | Should -Be 0
-            $r.Tier | Should -Be 3
+        It 'DISABLED + CA + MDO: CA is irrelevant (no sign-in), finding is MDO_COMPLIANCE only' {
+            $combined = Get-Sw1Rec110 -Disabled -Ca 'CA-A' -Mdo -Tag 'CA_MDO_COMBINED'
+            $combined | Should -BeNullOrEmpty
+            $mdo = Get-Sw1Rec110 -Disabled -Ca 'CA-A' -Mdo -Tag 'MDO_COMPLIANCE'
+            $mdo | Should -Not -BeNullOrEmpty
+            $mdo.Text | Should -Match 'Defender for Office 365'
+            $mdo.Text | Should -Not -Match 'Conditional Access'
+            $mdo.Text | Should -Not -Match 'Entra ID P1'
+            $mdo.Text | Should -Not -Match 'CA policy 1 of'
+            $mdo.ComplianceCost | Should -Be 0
+            $mdo.Tier | Should -Be 3
         }
         It 'DISABLED + MDO-only: states MDO filters regardless of blocked sign-in, keeps both levers' {
             $r = Get-Sw1Rec110 -Disabled -Mdo -Tag 'MDO_COMPLIANCE'
@@ -59030,11 +59033,29 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
             $r.Text | Should -Match 'excluding it from policy scope or licensing it'
             $r.Text | Should -Not -Match 'The policies still apply'
         }
-        It 'DISABLED + CA-only: drops the licensing lever (enforcement is blocked) and reviews CA scope' {
+        It 'DISABLED + CA-only: no rec -- Conditional Access does not evaluate when sign-in is blocked' {
             $r = Get-Sw1Rec110 -Disabled -Ca 'CA-A' -Tag 'CA_COMPLIANCE'
-            $r | Should -Not -BeNullOrEmpty
-            $r.Text | Should -Match 'review the CA policy scope\.'
-            $r.Text | Should -Not -Match 'or licensing it is the appropriate action'
+            $r | Should -BeNullOrEmpty
+        }
+        It 'ENABLED licensed CA+MDO still emits CA_MDO_COMBINED (control)' {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $true
+            $ctx.IsLicensed = $true
+            $ctx.CaPolicies = 'CA-A'
+            $ctx.MdoPolicyCoverage = 'SafeLinks:Default'
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoSharedDomainOk = $true
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s110) -Context $ctx -TenantContext (New-TestTenantContext)
+            ($results | Where-Object { $_.Tag -eq 'CA_MDO_COMBINED' }) | Should -Not -BeNullOrEmpty
+        }
+        It 'DISABLED unlicensed risk-based CA: no RISK_CA_COMPLIANCE rec' {
+            $ctx = New-BaseUserContext
+            $ctx.IsLicensed = $false; $ctx.SkuList = @(); $ctx.AnnualCost = 0
+            $ctx.IsAccountEnabled = $false
+            $ctx.MatchedScopedRiskPolicy = $true
+            $ctx.RiskPolicies = 'CA-Risk'
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s110) -Context $ctx -TenantContext (New-TestTenantContext)
+            ($results | Where-Object { $_.Tag -eq 'RISK_CA_COMPLIANCE' }) | Should -BeNullOrEmpty
         }
     }
 
