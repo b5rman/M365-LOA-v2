@@ -119,7 +119,15 @@
                 # left exactly those cards advising removal with no caveat (CodeRabbit,
                 # #231). No money moves: the amount was already 0. Tier 1 -> 2 also closes
                 # the D5 trap, where OutputWriter re-inflates such a rec to full cost.
-                if ($hr.Savings -gt 0 -or $hr.Tier -eq 1) {
+                # The predicate is "does this card CONCLUDE removal or conversion", not
+                # "does it book money". Three ways to conclude one: a booked figure, a
+                # Tier-1 removal, or a SHARED_MBX_CANDIDATE conversion. The last one can
+                # sit at Tier 2 / Savings 0 / Confidence HIGH -- the MDO Path A netting
+                # clamps to exactly 0 for a Kiosk-only mailbox in MDO scope (reproduced,
+                # see the netting comment on the Path A/B card) -- and that card still
+                # recommends converting or removing what may be a live phone line
+                # (CodeRabbit, #231).
+                if ($hr.Savings -gt 0 -or $hr.Tier -eq 1 -or $hr.Tag -eq 'SHARED_MBX_CANDIDATE') {
                     $hr.Savings    = 0
                     $hr.Confidence = 'Review'
                     if ($hr.Tier -eq 1) { $hr.Tier = 2 }

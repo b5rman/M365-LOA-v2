@@ -62186,6 +62186,13 @@ Describe 'BF-PSTN-UNMEASURED: a telephony holder is not reclaimed on unmeasured 
         $res.Count | Should -BeGreaterThan 0
         ($res | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
         ($res | Where-Object { $_.Tier -eq 1 }).Count | Should -Be 0
+        # Per-result and EXACT: the aggregate forms above pass on a card that kept
+        # Confidence High, which is how a hedged finding still reads as settled advice.
+        foreach ($r in $res) {
+            $r.Savings | Should -Be 0
+            $r.Tier | Should -Be 2
+            $r.Confidence | Should -Be 'Review' -Because 'an unverifiable line is not a settled finding'
+        }
         (($res | ForEach-Object { $_.Text }) -join ' ') | Should -Match 'holds a telephony license'
     }
 
@@ -62354,6 +62361,31 @@ Describe 'BF-PSTN-UNMEASURED: a hedged card renders no savings BADGE, whatever a
                 $r.Confidence | Should -Be 'Review' -Because "the line's use is unverifiable ($sku)"
                 $r.Text | Should -Match 'holds a telephony license' -Because "the caveat must be present ($sku)"
             }
+        }
+    }
+    It 'a zero-savings CONVERSION card is hedged (MDO Path A nets to exactly 0)' {
+        # The netting clamp is REACHABLE on the real price list -- the Path A/B card's own
+        # comment records it reproduced for a Kiosk-only mailbox in MDO scope. That card
+        # sits at Tier 2 / Savings 0 / Confidence High and still recommends converting or
+        # removing the account, so gating the hedge on money or Tier alone let a possibly
+        # live phone line through with no caveat at all.
+        $c = New-BaseUserContext
+        $c.LastSignIn = ''; $c.DaysSinceSignIn = ''
+        $c.IsDormant = $false; $c.HasAnyActivity = $false
+        $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false
+        $c.AnnualCost = 20.76; $c.MonthlyCost = 1.73      # Kiosk-only: nets to exactly 0
+        $c.EmailSend = 0; $c.EmailReceive = 250; $c.MailboxSizeMB = 3000
+        $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+        $c.MdoCoverageNonBuiltIn = $true
+        $c.SkuList = @('MCOEV','EXCHANGEDESKLESS')
+        $res = @(Invoke-Scenarios -Scenarios @($script:e030) -Context $c -TenantContext (New-TestTenantContext))
+        $res.Count | Should -BeGreaterThan 0 -Because "the conversion card must be retained"
+        $conv = @($res | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' })
+        $conv.Count | Should -BeGreaterThan 0 -Because "the fixture must actually reach the conversion card, or this guard is vacuous"
+        foreach ($r in $conv) {
+            $r.Savings | Should -Be 0
+            $r.Confidence | Should -Be 'Review' -Because "a conversion card on an unverifiable phone line is not High confidence"
+            $r.Text | Should -Match 'holds a telephony license' -Because "the caveat must reach the conversion card too"
         }
     }
     It '040: the card names the SPECIFIC gap, not a generic one' {
