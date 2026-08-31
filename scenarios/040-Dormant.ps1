@@ -91,6 +91,22 @@
         # -- full-cost DORMANT/pattern-matched AUTOMATION_ACCOUNT, bypassing this guard
         # entirely instead of reaching the STALE_SIGNIN path it was meant to redirect to.
         if ($hasHumanTeamsSignal) { $hasInteractiveActivityExclReads = $true }
+        # BF-PSTN: a desk phone or reception line places and receives real PSTN calls and
+        # generates NO interactive sign-in at all, so the sign-in log reads it as dormant.
+        # Run 20260831_081535 booked EUR 588.48 to convert/remove exactly such a mailbox
+        # while another segment of the SAME card printed "84 Direct Routing call records
+        # for this user -- a PSTN route IS configured and in use". Test-HasPstnEvidence
+        # folds Direct Routing into its combined count, which is what catches DR-only
+        # tenants where getPstnCalls itself returns zero rows.
+        # Folded into the SAME flag as the PR #92 Teams signal ON PURPOSE: gating only the
+        # conversion shape below would leave $hasSubTag false and hand the seat to the
+        # generic DORMANT rec at full AnnualCost (:817 / :442 / :453) -- a worse booking,
+        # not a fixed one.
+        # Authoritative AND HasUsage: HasUsage is also true on the VoIP-proxy branch
+        # (Helpers.psm1:1965), and a proxy must never delete a finding.
+        $pstn040 = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+        $hasLivePstn040 = ($pstn040.Authoritative -and $pstn040.HasUsage)
+        if ($hasLivePstn040) { $hasInteractiveActivityExclReads = $true }
         # BF-073: EmailRead is a SEPARATE UserContext field (UserContext.psm1:177) and is not one
         # of EmailTotal's summands (:178 = Send + Receive), so nothing above can see it. The
         # exclusion of passive EmailReceive documented above is deliberate and is NOT breached by
@@ -248,6 +264,10 @@
             # TeamsMeetingsOrganized isn't part of TeamsTotal (cubic P1) -- name it
             # explicitly, since it can be the ONLY activity signal an account has.
             if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$activityDetails.Add("organized Teams meetings") }
+            # BF-PSTN: same reasoning as the two entries around it -- a desk phone or
+            # reception line can be routed into this branch by PSTN activity ALONE, so the
+            # card must be able to name it rather than assert activity it never identifies.
+            if ($hasLivePstn040) { [void]$activityDetails.Add("PSTN call activity ($(Get-LoaCountPhrase -Count ([int]$pstn040.CallCount) -Singular 'call' -Plural 'calls') recorded)") }
             # BF-073: same reasoning one line up -- mail reads are now one of the signals that
             # routes an account into this branch, and they can be the only one it has, so the
             # card must be able to name them rather than assert activity it never identifies.
@@ -271,7 +291,12 @@
             # already names "mailbox read activity" (BF-073 added it above), so the read is
             # both the reason the card changed and visible on the card. $clearlyActive stays
             # read-blind by design, so a read-only account is not suppressed there either.
-            if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal -and -not $hasMailReads040) {
+            # BF-PSTN: -not $hasLivePstn040 is LOAD-BEARING. Before the PSTN fold above, a
+            # receive-only dormant account had $hasInteractiveActivity false and never
+            # reached this branch at all; the fold newly routes it here, and this arm books
+            # full AnnualCost at Tier 1 for a non-admin. Without this conjunct the fix would
+            # simply rebook the seat it just released, under a different tag.
+            if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal -and -not $hasMailReads040 -and -not $hasLivePstn040) {
                 # NI sign-in log evidence says this "working" account is a machine, not a
                 # human riding background token refreshes -- the exact real-tenant case
                 # STALE_SIGNIN was built to describe (interactive-quiet but workload-active)

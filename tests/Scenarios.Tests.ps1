@@ -1049,6 +1049,128 @@ Describe 'Scenario evaluation -- 040-Dormant' {
         ($results | Where-Object { $_.Tag -eq 'DORMANT' }).Count | Should -Be 0
     }
 
+    # --- BF-PSTN: a line with live PSTN telephony is in use, whatever the sign-in log says ---
+    # Run 20260831_081535 booked EUR 588.48 to convert/remove a mailbox whose own card said
+    # "84 Direct Routing call records for this user -- a PSTN route IS configured and in use".
+    # Test-HasPstnEvidence folds Direct Routing into its combined count, so it catches DR-only
+    # tenants where getPstnCalls returns zero rows.
+    It 'BF-PSTN: authoritative PSTN/DR usage stands down BOTH the conversion and the dormant reclaim' {
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 95
+        $ctx.AnnualCost = 588.48
+        $ctx.MailboxType = 'UserMailbox'
+        $ctx.IsSharedMailbox = $false
+        $ctx.IsAdmin = $false
+        $ctx.EmailSend = 0
+        $ctx.EmailReceive = 153
+        $ctx.MailboxSizeMB = 6144.3
+        $ctx.MdoCoverageNonBuiltIn = $false
+        $ctx.HasAnyActivity = $true
+
+        $t = New-AuthoritativePstnTenant
+        $t.PstnCallProfile[$ctx.UPN].DirectRouting = 84
+
+        $results = @(Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $t)
+        ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 0 -Because 'a line placing 84 PSTN calls is not a distribution-shape mailbox'
+        # TAG-AGNOSTIC ON PURPOSE: suppressing the conversion must not hand the same euros to
+        # ANY other branch. An earlier draft checked only DORMANT and would have missed the
+        # AUTOMATION_ACCOUNT path at 040:274.
+        ($results | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
+    }
+
+    It 'BF-PSTN: an Automation NI verdict does not rebook the seat once PSTN is known' {
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 95
+        $ctx.AnnualCost = 588.48
+        $ctx.MailboxType = 'UserMailbox'
+        $ctx.IsAdmin = $false
+        $ctx.EmailSend = 0
+        $ctx.EmailReceive = 10
+        $ctx.TeamsCalls = 0
+        $ctx.MailboxSizeMB = 6144.3
+        $ctx.HasAnyActivity = $true
+        $ctx.NiSignatureVerdict = 'Automation'     # the 040:274 gate
+
+        $t = New-AuthoritativePstnTenant
+        $t.PstnCallProfile[$ctx.UPN].DirectRouting = 84
+
+        $results = @(Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $t)
+        ($results | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0 -Because 'the :93 fold newly routes this shape into the :274 branch, whose non-admin arm books full AnnualCost at :296'
+    }
+
+    It 'BF-PSTN: a low-email line with live PSTN keeps a Savings=0 card that names PSTN' {
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 95
+        $ctx.AnnualCost = 588.48
+        $ctx.MailboxType = 'UserMailbox'
+        $ctx.IsAdmin = $false
+        $ctx.EmailSend = 0
+        $ctx.EmailReceive = 10          # below the >= 50 clearlyActive bar
+        $ctx.TeamsCalls = 0
+        $ctx.MailboxSizeMB = 6144.3
+        $ctx.HasAnyActivity = $true
+
+        $t = New-AuthoritativePstnTenant
+        $t.PstnCallProfile[$ctx.UPN].DirectRouting = 84
+
+        $results = @(Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $t)
+        $stale = $results | Where-Object { $_.Tag -eq 'STALE_SIGNIN' } | Select-Object -First 1
+        $stale | Should -Not -BeNullOrEmpty -Because 'the finding must stay visible -- silence reads as nothing found'
+        $stale.Savings | Should -Be 0
+        $stale.Text | Should -Match 'PSTN call activity' -Because 'a card the reader cannot explain is worse than no card'
+        ($results | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
+    }
+
+    It 'BF-PSTN CONTROL: the identical shape still converts on an authoritative PSTN-silent tenant' {
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 95
+        $ctx.AnnualCost = 588.48
+        $ctx.MailboxType = 'UserMailbox'
+        $ctx.IsSharedMailbox = $false
+        $ctx.IsAdmin = $false
+        $ctx.EmailSend = 0
+        $ctx.EmailReceive = 153
+        $ctx.MailboxSizeMB = 6144.3
+        $ctx.MdoCoverageNonBuiltIn = $false
+        $ctx.HasAnyActivity = $true
+
+        $t = New-AuthoritativePstnTenant           # DirectRouting stays 0 -> confirmed silent
+
+        $results = @(Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $t)
+        ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 1
+    }
+
+    # A truncated-PSTN control is IMPOSSIBLE and must never be added here: Test-HasPstnEvidence
+    # returns Authoritative=$true whenever callCount > 0 REGARDLESS of the completeness flags
+    # (Helpers.psm1:1941 -- "PRESENCE proves presence regardless of any completeness/loaded
+    # flag"). Completeness governs only the ZERO path. The genuine non-authoritative shape is
+    # no PstnData token at all, which is what this control uses. TeamsCalls must stay 0, or
+    # Test-HasHumanTeamsSignal suppresses the conversion via the PR #92 fold instead.
+    It 'BF-PSTN CONTROL: no PSTN data collected at all leaves the conversion live' {
+        $ctx = New-BaseUserContext
+        $ctx.IsDormant = $true
+        $ctx.DaysSinceSignIn = 95
+        $ctx.AnnualCost = 588.48
+        $ctx.MailboxType = 'UserMailbox'
+        $ctx.IsSharedMailbox = $false
+        $ctx.IsAdmin = $false
+        $ctx.EmailSend = 0
+        $ctx.EmailReceive = 153
+        $ctx.MailboxSizeMB = 6144.3
+        $ctx.MdoCoverageNonBuiltIn = $false
+        $ctx.HasAnyActivity = $true
+        $ctx.TeamsCalls = 0
+
+        $t = New-TestTenantContext                 # no 'PstnData' token -> Authoritative = $false
+
+        $results = @(Invoke-Scenarios -Scenarios @($script:scenario040) -Context $ctx -TenantContext $t)
+        ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 1
+    }
+
     It 'Fires SHARED_MBX_CANDIDATE with MDO-aware net savings when mailbox is MDO-covered' {
         # Same pattern as above but with non-builtin MDO coverage on the mailbox.
         # Expected rec: net savings = AnnualCost - ATP_ENTERPRISE annual price (~EUR 20.76)
@@ -5939,6 +6061,40 @@ Describe 'Scenario evaluation -- 030-NeverSignedIn extended' {
             $rec.Text | Should -Match 'no interactive sign-in on record'
             $rec.Text | Should -Match 'candidate for conversion to a shared mailbox'
             ($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 0 -Because 'the specific conversion rec replaces the generic activity-detected rec (mirrors 040''s sub-tag replacement)'
+        }
+
+        # --- BF-PSTN twin of the 040 guard. 030 is NOT the 040:817 class: its conversion
+        # exits return, and the fall-through is Savings=0/Tier 2, so gating the SHAPE is
+        # sufficient here and covers all three exits (blocked, money, prose).
+        It 'BF-PSTN: authoritative PSTN/DR usage stands the conversion offer down' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 114.96
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 250
+            $ctx.MailboxSizeMB = 3000
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $t = New-AuthoritativePstnTenant
+            $t.PstnCallProfile[$ctx.UPN].DirectRouting = 84
+            $results = @(Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $t)
+            ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 0 -Because 'a line placing 84 PSTN calls is not a receive-only distribution endpoint'
+        }
+
+        It 'BF-PSTN CONTROL: the identical shape still converts on an authoritative PSTN-silent tenant' {
+            $ctx = New-BaseUserContext
+            $ctx.LastSignIn = ''; $ctx.DaysSinceSignIn = ''
+            $ctx.IsDormant = $false; $ctx.HasAnyActivity = $false
+            $ctx.MailboxType = 'UserMailbox'
+            $ctx.IsAdmin = $false
+            $ctx.AnnualCost = 114.96
+            $ctx.EmailSend = 0; $ctx.EmailReceive = 250
+            $ctx.MailboxSizeMB = 3000
+            $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            $t = New-AuthoritativePstnTenant   # DirectRouting stays 0
+            $results = @(Invoke-Scenarios -Scenarios @($script:scenario030ext) -Context $ctx -TenantContext $t)
+            ($results | Where-Object { $_.Tag -eq 'SHARED_MBX_CANDIDATE' }).Count | Should -Be 1 -Because 'this control must actually reach the scenario, or the suppression test above proves nothing'
         }
 
         It 'Part B: MDO-covered match books the NETTED figure at Tier 2 (OutputWriter''s Tier-1 override would inflate it to full cost)' {

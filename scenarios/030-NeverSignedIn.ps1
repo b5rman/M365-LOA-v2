@@ -258,7 +258,17 @@
         # a delegate-read shared mailbox produces BY DESIGN, so it must stay out of this gate),
         # a Teams client session means a human signed into THIS account: converting it to an
         # unlicensed shared mailbox would take that Teams client away.
+        # BF-PSTN (twin of 040's guard): a desk phone or reception line places real PSTN
+        # calls and generates no interactive sign-in at all, so it looks never-signed-in.
+        # Test-HasPstnEvidence folds Direct Routing into its combined count, catching
+        # DR-only tenants where getPstnCalls returns zero rows. Authoritative AND HasUsage:
+        # HasUsage is also true on the VoIP-proxy branch (Helpers.psm1:1965), and a proxy
+        # must never delete a finding. Conjuncted into the SHAPE so it covers all three
+        # exits (blocked, money, prose) with one change.
+        $pstn030 = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+        $hasLivePstn030 = ($pstn030.Authoritative -and $pstn030.HasUsage)
         $isReceiveOnlyShape = ($ctx.EmailSend -eq 0 -and [int]$ctx.EmailReceive -gt 0 -and
+                               -not $hasLivePstn030 -and
                                $ctx.TeamsTotal -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and
                                -not $ctx.UsesDesktop -and -not $ctx.UsesWeb -and -not $ctx.UsesMobile -and
                                -not $hasTeamsClientUse030 -and
