@@ -19,6 +19,13 @@ Pester test count the change was gated on. The current release is summarised in
   mail was previously booked at full cost, including when its name matched the
   service-account naming pattern the audit looks for. Every route that could book such an
   account is now closed, not just the shared-mailbox conversion.
+- **Where call records were not collected at all, an account holding a telephone license
+  is no longer reclaimed on the assumption that it is idle.** Absence of call data is not
+  evidence of an unused line. This is deliberately narrowed to accounts that actually hold
+  a telephony license: one without a phone plan cannot have placed a call, so missing call
+  data changes nothing for it. On the reference tenant the narrow rule affects 3 accounts
+  and EUR 896.40, where hedging every account with no call data would have withheld 45
+  accounts and EUR 10,638.12. The card stays visible and states the cause.
 - The finding is corrected rather than silenced. The account keeps a review card that
   now names the call activity as the reason, so a reader can see why no reclaim was
   proposed. Whether a phone-only account still needs its full license is left as a
@@ -44,7 +51,7 @@ Pester test count the change was gated on. The current release is summarised in
   warning move no figure anywhere -- every subtotal, the pool total and the headline
   optimisation figure are derived exactly as before. The telephony fix does move money,
   by design: it withdraws one incorrect claim on the reference tenant.
-- **Test coverage**: gated on 6,065 passing Pester tests (25 added, measured against the
+- **Test coverage**: gated on 6,077 passing Pester tests (37 added, measured against the
   6,040 on the previous release), including both directions of every new guard -- the
   conversion still fires when call records are absent and when they confirm silence, and
   the suppression is pinned tag-agnostically so it cannot hand the same euros to any

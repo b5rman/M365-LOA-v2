@@ -62123,3 +62123,80 @@ Describe 'Scenario evaluation -- 030 BF-PSTN: every money-bearing exit' {
         (($live | ForEach-Object { $_.Text }) -join ' ') | Should -Match 'PSTN call activity' -Because 'a phone-only line has no other counter to explain why no reclaim was proposed'
     }
 }
+
+Describe 'BF-PSTN-UNMEASURED: a telephony holder is not reclaimed on unmeasured call data' {
+    # Test-HasPstnEvidence returns Authoritative=$false both when the PSTN log was never
+    # collected and when a Direct Routing fetch was incomplete. On those runs the live-PSTN
+    # guards cannot fire. Narrowed to telephony HOLDERS: on the reference run that is
+    # 3 accounts / EUR 896.40, versus 45 / EUR 10,638.12 if every unmeasured account hedged.
+    BeforeAll {
+        $script:u040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:u030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        function script:New-DormantPhoneCtx {
+            param([string[]]$Skus = @('MCOEV','SPB'))
+            $c = New-BaseUserContext
+            $c.IsDormant = $true; $c.DaysSinceSignIn = 400; $c.AnnualCost = 588.48
+            $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false
+            $c.EmailSend = 0; $c.EmailReceive = 0; $c.EmailRead = 0
+            $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+            $c.HasAnyActivity = $false; $c.SkuList = $Skus
+            return $c
+        }
+        function script:New-NeverPhoneCtx {
+            param([string[]]$Skus = @('MCOEV','SPB'))
+            $c = New-BaseUserContext
+            $c.LastSignIn = ''; $c.DaysSinceSignIn = ''
+            $c.IsDormant = $false; $c.HasAnyActivity = $false
+            $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false; $c.AnnualCost = 588.48
+            $c.EmailSend = 0; $c.EmailReceive = 0
+            $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+            $c.SkuList = $Skus
+            return $c
+        }
+    }
+
+    It '040: a telephony holder on an unmeasured-PSTN tenant keeps the card but books nothing' {
+        $t = New-TestTenantContext        # no PstnData -> Authoritative = $false
+        $res = @(Invoke-Scenarios -Scenarios @($script:u040) -Context (New-DormantPhoneCtx) -TenantContext $t)
+        $res.Count | Should -BeGreaterThan 0 -Because 'the finding stays visible; only the money is withheld'
+        ($res | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
+        # D5: a Tier-1 rec with Savings 0 is treated by OutputWriter as the full-AnnualCost
+        # fallback, so leaving the tier alone would book MORE, not less.
+        ($res | Where-Object { $_.Tier -eq 1 }).Count | Should -Be 0
+        $res[0].Confidence | Should -Be 'Review'
+        (($res | ForEach-Object { $_.Text }) -join ' ') | Should -Match 'PSTN call records were not available'
+    }
+
+    It '040 CONTROL: the same shape WITHOUT a telephony licence still books in full' {
+        $t = New-TestTenantContext
+        $res = @(Invoke-Scenarios -Scenarios @($script:u040) -Context (New-DormantPhoneCtx -Skus @('SPB')) -TenantContext $t)
+        ($res | Where-Object { $_.Savings -gt 0 }).Count | Should -BeGreaterThan 0 -Because 'an account with no phone plan cannot have placed a PSTN call, so missing call data changes nothing for it'
+    }
+
+    It '040 CONTROL: authoritative PSTN silence still books in full' {
+        $ctx = New-DormantPhoneCtx
+        $t = New-AuthoritativePstnTenant   # DirectRouting 0, all completeness flags true
+        $res = @(Invoke-Scenarios -Scenarios @($script:u040) -Context $ctx -TenantContext $t)
+        ($res | Where-Object { $_.Savings -gt 0 }).Count | Should -BeGreaterThan 0 -Because 'measured silence is a real finding -- only UNMEASURED data is hedged'
+    }
+
+    It '030: a telephony holder on an unmeasured-PSTN tenant keeps the card but books nothing' {
+        $t = New-TestTenantContext
+        $res = @(Invoke-Scenarios -Scenarios @($script:u030) -Context (New-NeverPhoneCtx) -TenantContext $t)
+        $res.Count | Should -BeGreaterThan 0
+        ($res | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
+        ($res | Where-Object { $_.Tier -eq 1 }).Count | Should -Be 0
+        (($res | ForEach-Object { $_.Text }) -join ' ') | Should -Match 'PSTN call records were not available'
+    }
+
+    It '030 CONTROL: the same shape WITHOUT a telephony licence still books in full' {
+        $t = New-TestTenantContext
+        $res = @(Invoke-Scenarios -Scenarios @($script:u030) -Context (New-NeverPhoneCtx -Skus @('SPB')) -TenantContext $t)
+        ($res | Where-Object { $_.Savings -gt 0 }).Count | Should -BeGreaterThan 0
+    }
+
+    It '030 CONTROL: authoritative PSTN silence still books in full' {
+        $res = @(Invoke-Scenarios -Scenarios @($script:u030) -Context (New-NeverPhoneCtx) -TenantContext (New-AuthoritativePstnTenant))
+        ($res | Where-Object { $_.Savings -gt 0 }).Count | Should -BeGreaterThan 0
+    }
+}

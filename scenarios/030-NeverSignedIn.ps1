@@ -90,6 +90,31 @@
         # delete a finding.
         $pstn030 = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
         $hasLivePstn030 = ($pstn030.Authoritative -and $pstn030.HasUsage)
+        # BF-PSTN-UNMEASURED: Authoritative=$false covers BOTH "the PSTN log was never
+        # collected" and "the Direct Routing fetch was incomplete". On those runs the guards
+        # above cannot fire, so a live phone line still reaches a full-cost reclaim. Narrowed
+        # to accounts that actually hold a telephony licence -- one without a phone plan
+        # cannot have placed a PSTN call, so missing call data changes nothing for it.
+        # Hedging every unmeasured account instead would zero 45 accounts / EUR 10,638.12 of
+        # dormancy reclaim on the reference run; this is 3 accounts / EUR 896.40.
+        # Defined once and invoked before EACH of this file's four result returns -- unlike
+        # 040 there is no single exit, and an exit that skipped the hedge would be exactly
+        # the partial-coverage defect this whole change exists to close.
+        # Tier 1 -> 2 is LOAD-BEARING: OutputWriter treats a Tier-1 rec with Savings 0 as the
+        # full-AnnualCost fallback, so leaving the tier alone would book MORE, not less.
+        $pstnUnmeasured030 = ((-not $pstn030.Authoritative) -and (Test-HoldsTelephonyLicence -SkuList $ctx.SkuList))
+        $applyPstnHedge030 = {
+            param($recs)
+            if (-not $pstnUnmeasured030) { return }
+            foreach ($hr in $recs) {
+                if ($hr.Savings -gt 0) {
+                    $hr.Savings    = 0
+                    $hr.Confidence = 'Review'
+                    if ($hr.Tier -eq 1) { $hr.Tier = 2 }
+                    $hr.Text += " NOTE: this account holds a telephony license, and PSTN call records were not available on this run, so whether the line is in active use could not be checked. No saving is claimed until that is confirmed -- review the account's call history before acting."
+                }
+            }
+        }
         $hasWorkloadSignal030 = ($ctx.EmailSend -gt 0 -or $ctx.EmailReceive -gt 0 -or [int]$ctx.EmailRead -gt 0 -or $ctx.TeamsTotal -gt 0 -or $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0 -or
                                  $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or $hasHumanTeamsSignal -or $hasTeamsClientUse030 -or $hasLivePstn030)
 
@@ -396,7 +421,7 @@
             $rec.Confidence = if ($hold030Verdict.Demote) { 'Review' } elseif ($isServiceAccountByPattern) { 'High' } else { 'Medium' }
             $rec.Tier       = 1
             $results.Add($rec)
-            return $results.ToArray()
+            & $applyPstnHedge030 $results; return $results.ToArray()
         }
 
         # A2 (PR-B): same reason as the verdict branch above -- Tier 1, full annual cost, and
@@ -641,7 +666,7 @@
                 $rec.Confidence = 'Review'
                 $rec.Tier       = 2
                 $results.Add($rec)
-                return $results.ToArray()
+                & $applyPstnHedge030 $results; return $results.ToArray()
             }
 
             # A2 (PR-B): the money-bearing twin of the blocked exit above -- see its comment.
@@ -715,7 +740,7 @@
                     $rec.Tier       = 1
                 }
                 $results.Add($rec)
-                return $results.ToArray()
+                & $applyPstnHedge030 $results; return $results.ToArray()
             }
 
             # Below the conversion thresholds (or shape not fully confirmed): keep the
@@ -912,6 +937,6 @@
             }
         }
 
-        return $results.ToArray()
+        & $applyPstnHedge030 $results; return $results.ToArray()
     }
 }

@@ -841,6 +841,28 @@
         # Only add the generic DORMANT base rec if no more specific sub-tag fired
         if (-not $hasSubTag -and $baseRec) { $results.Add($baseRec) }
 
+        # BF-PSTN-UNMEASURED: Test-HasPstnEvidence returns Authoritative=$false both when
+        # the PSTN log was never collected and when a Direct Routing fetch was incomplete.
+        # On those runs "no call evidence" is UNMEASURED, not measured silence -- so the
+        # guards above cannot fire and a live phone line reaches a full-cost reclaim.
+        # Narrowed to accounts that actually hold a telephony licence: one without a phone
+        # plan cannot have placed a PSTN call, so missing call data changes nothing for it.
+        # Hedging every unmeasured account instead would zero 45 accounts / EUR 10,638.12
+        # of dormancy reclaim on the reference run; this is 3 accounts / EUR 896.40.
+        # The finding STAYS VISIBLE -- money off, Confidence to Review, cause named.
+        # Tier 1 -> 2 is LOAD-BEARING: OutputWriter treats a Tier-1 rec with Savings 0 as
+        # the full-AnnualCost fallback, so leaving the tier alone would book MORE, not less.
+        if ((-not $pstn040.Authoritative) -and (Test-HoldsTelephonyLicence -SkuList $ctx.SkuList)) {
+            foreach ($hr in $results) {
+                if ($hr.Savings -gt 0) {
+                    $hr.Savings    = 0
+                    $hr.Confidence = 'Review'
+                    if ($hr.Tier -eq 1) { $hr.Tier = 2 }
+                    $hr.Text += " NOTE: this account holds a telephony license, and PSTN call records were not available on this run, so whether the line is in active use could not be checked. No saving is claimed until that is confirmed -- review the account's call history before acting."
+                }
+            }
+        }
+
         return $results.ToArray()
     }
 }

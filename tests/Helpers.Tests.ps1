@@ -7293,3 +7293,36 @@ Describe 'Task L -- Get-MailboxFlowRecencyNote (mail-flow recency on conversion 
         }
     }
 }
+
+Describe 'Test-HoldsTelephonyLicence' {
+    # Narrows the PSTN-unmeasured hedge to accounts where missing call data could actually
+    # be hiding something. Keyed on the LICENCE, never on UPN naming: a scanner@ or
+    # printer@ account matches the service-account pattern but holds no phone plan, and
+    # hedging it would withhold a real saving for a reason that cannot apply to it.
+    It 'matches every telephony plan family' {
+        foreach ($s in @('MCOEV','MCOPSTN1','MCOPSTN2','MCOPSTN5','MCOCAP','PHONESYSTEM_VIRTUALUSER')) {
+            Test-HoldsTelephonyLicence -SkuList @($s) | Should -BeTrue -Because "$s can place or receive PSTN calls"
+        }
+    }
+    It 'matches when a telephony plan sits beside other licences' {
+        Test-HoldsTelephonyLicence -SkuList @('SPB','POWER_BI_STANDARD','MCOEV') | Should -BeTrue
+    }
+    It 'does NOT match a stack with no phone plan' {
+        Test-HoldsTelephonyLicence -SkuList @('SPB','POWER_BI_PRO','PROJECT_P1') | Should -BeFalse
+        # The exact shape that made UPN-based matching wrong: named like a resource account,
+        # holds no telephony licence, so no missing call record could change its assessment.
+        Test-HoldsTelephonyLicence -SkuList @('ATP_ENTERPRISE','EXCHANGESTANDARD') | Should -BeFalse
+    }
+    It 'is null- and empty-safe' {
+        Test-HoldsTelephonyLicence -SkuList $null | Should -BeFalse
+        Test-HoldsTelephonyLicence -SkuList @() | Should -BeFalse
+        Test-HoldsTelephonyLicence -SkuList @('', '   ') | Should -BeFalse
+    }
+    It 'strips zero-width characters before matching' {
+        Test-HoldsTelephonyLicence -SkuList @("MCOEV$([char]0x200B)") | Should -BeTrue
+        Test-HoldsTelephonyLicence -SkuList @("$([char]0xFEFF)MCOEV") | Should -BeTrue
+    }
+    It 'CONTROL: does not match a merely similar-looking partnumber' {
+        Test-HoldsTelephonyLicence -SkuList @('MCOSTANDARD') | Should -BeFalse -Because 'Skype for Business Online Plan 2 is not a PSTN telephony plan'
+    }
+}

@@ -1965,6 +1965,47 @@ function Test-HasPstnEvidence {
     return @{ Authoritative = $false; HasUsage = ($proxyCount -gt 0); CallCount = $proxyCount; Complete = $true }
 }
 
+function Test-HoldsTelephonyLicence {
+    <#
+    .SYNOPSIS
+        Does this account hold a licence that could place or receive PSTN calls at all?
+    .DESCRIPTION
+        BF-PSTN-UNMEASURED. Test-HasPstnEvidence returns Authoritative=$false both when the
+        PSTN log was never collected (no CallRecords.Read.All) and when a Direct Routing
+        fetch was incomplete. On those runs "no call evidence" is UNMEASURED, not measured
+        silence -- so a live phone line can still reach a Tier-1 full-cost removal.
+
+        Hedging every PSTN-unmeasured account would be wildly disproportionate: on the
+        20260831_081535 reference run that is 45 accounts and EUR 10,638.12, because no
+        account on a permission-less tenant has PSTN evidence. This predicate narrows the
+        hedge to the population where unmeasured data could actually be hiding something:
+        an account with NO telephony licence cannot have placed a PSTN call, so no amount
+        of missing call data changes its assessment. Measured on the same run: 3 accounts,
+        EUR 896.40 -- 8% of the dormancy reclaim rather than 73%.
+
+        Deliberately keyed on the LICENCE, not on UPN naming. A `scanner@` or `printer@`
+        account matches the service-account naming pattern but holds no phone plan, and
+        hedging it would withhold a real saving for a reason that cannot apply to it.
+
+        MCOEV = Teams Phone Standard, MCOPSTN* = Calling Plans, MCOCAP = Teams Shared
+        Devices, PHONESYSTEM_VIRTUALUSER = Resource Account. Zero-width characters are
+        stripped first, matching Test-CpcEnterpriseSku's idiom.
+    .OUTPUTS
+        [bool] -- $true when any held SKU is a telephony plan.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter()][AllowNull()][string[]]$SkuList
+    )
+    if ($null -eq $SkuList -or $SkuList.Count -eq 0) { return $false }
+    foreach ($s in $SkuList) {
+        if ([string]::IsNullOrWhiteSpace($s)) { continue }
+        $clean = ($s -replace [char]0x200B, '' -replace [char]0xFEFF, '').Trim()
+        if ($clean -match '^(MCOEV|MCOPSTN|MCOCAP|PHONESYSTEM)') { return $true }
+    }
+    return $false
+}
+
 function Get-ComplianceNettingAddon {
     <#
     .SYNOPSIS
@@ -4677,6 +4718,7 @@ Export-ModuleMember -Function @(
     'Test-IsPremiumSuite',
     'Test-PbiPremiumCapacitySku',
     'Test-HasPstnEvidence',
+    'Test-HoldsTelephonyLicence',
     'Test-PstnDataComplete',
     'Get-ComplianceNettingAddon',
     'Get-MailboxQuotaGB',
