@@ -62485,3 +62485,99 @@ Describe 'BF-PSTN-UNMEASURED: a hedged card renders no savings BADGE, whatever a
         $txt | Should -Not -Match 'were not collected on this run'
     }
 }
+
+Describe 'BF-190-CAP: a cross-family move must be purchasable, not merely affordable' {
+    # 190's eligibility gates read ASSIGNED seats (CombinedArbitrageSeats -- a deliberately
+    # retained basis). Microsoft's 300 limit is on PROVISIONED seats. So a tenant with 200
+    # assigned and 300 provisioned passed every gate while commerce would refuse the very seat
+    # the card recommends buying. Found by CodeRabbit on PR #233; the gate itself stays
+    # assigned by decision, so the BLOCK is applied to the booking, not to the gate.
+    BeforeAll {
+        $script:cap190 = $script:allScenarios | Where-Object { $_.Priority -eq 190 }
+        function script:New-Cap190Ctx {
+            $c = New-BaseUserContext
+            $c.SkuList = @('STANDARDPACK'); $c.AnnualCost = 120; $c.MonthlyCost = 10
+            $c.MailboxType = 'UserMailbox'
+            $c
+        }
+        function script:New-Cap190Tenant {
+            param($Provisioned)
+            $t = New-TestTenantContext
+            $t.TenantFamily = 'Business'
+            $t.E1ToBasicEligible = $true; $t.E3ToBpEligible = $true; $t.AppsEntToBizEligible = $true
+            $t.BusinessFamilySeatInfo = '200/300'
+            if ($null -ne $Provisioned) { $t['BusinessFamilyProvisioned'] = $Provisioned }
+            $t
+        }
+        function script:Get-Cap190Card {
+            param($Provisioned)
+            $r = @(Invoke-Scenarios -Scenarios @($script:cap190) -Context (New-Cap190Ctx) -TenantContext (New-Cap190Tenant $Provisioned))
+            @($r | Where-Object { $_.Tag -eq 'E1_TO_BASIC' })
+        }
+    }
+
+    It 'books normally when the tenant has real provisioned headroom' {
+        $c = Get-Cap190Card 200
+        $c.Count | Should -Be 1 -Because 'the fixture must produce the card, or every assertion below is vacuous'
+        $c[0].Savings | Should -BeGreaterThan 0
+        $c[0].Confidence | Should -Be 'Medium'
+        $c[0].Text | Should -Not -Match 'cannot be purchased'
+    }
+
+    It 'withdraws the saving at EXACTLY the cap -- the next seat is already refused' {
+        $c = Get-Cap190Card 300
+        $c.Count | Should -Be 1 -Because 'the card stays visible; only the claim is withdrawn'
+        $c[0].Savings | Should -Be 0
+        $c[0].Confidence | Should -Be 'Review'
+        $c[0].Text | Should -Match 'cannot be purchased'
+        $c[0].Text | Should -Match '300 Business-family seats provisioned'
+    }
+
+    It 'withdraws the saving over the cap' {
+        $c = Get-Cap190Card 320
+        $c[0].Savings | Should -Be 0
+        $c[0].Confidence | Should -Be 'Review'
+    }
+
+    It 'an UNMEASURED figure leaves behaviour unchanged -- it does not withdraw cards blindly' {
+        # Absent key = the value was never plumbed (an older TenantContext, a trimmed fixture).
+        # Blocking there would withdraw real savings everywhere the plumbing has not reached,
+        # which is a bigger error than the one being fixed. Only a MEASURED figure blocks.
+        $c = Get-Cap190Card $null
+        $c.Count | Should -Be 1
+        $c[0].Savings | Should -BeGreaterThan 0
+        $c[0].Text | Should -Not -Match 'cannot be purchased'
+    }
+
+    It 'the within-family E3-to-E1 route is NOT blocked -- it provisions no Business seat' {
+        # Scope control. E3_TO_E1 moves inside the Enterprise family, so the Business cap has
+        # no bearing on it; blocking it would withdraw a valid saving for an unrelated reason.
+        $c = New-BaseUserContext
+        $c.SkuList = @('ENTERPRISEPACK'); $c.AnnualCost = 400; $c.MonthlyCost = 33.33
+        $c.MailboxType = 'UserMailbox'; $c.MailboxSizeMB = 1000
+        # UsesWeb + M365App + no desktop is the branch gate (190:291). Without them the fixture
+        # produced ZERO cards and the foreach below passed trivially -- proven vacuous by a
+        # mutation that added E3_TO_E1 to the blocked list and still passed.
+        $c.UsesDesktop = $false; $c.UsesWeb = $true; $c.M365App = 'Outlook'
+        $r = @(Invoke-Scenarios -Scenarios @($script:cap190) -Context $c -TenantContext (New-Cap190Tenant 320))
+        $e3 = @($r | Where-Object { $_.Tag -eq 'E3_TO_E1' })
+        $e3.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually produce an E3_TO_E1 card, or this control proves nothing'
+        foreach ($card in $e3) {
+            $card.Text | Should -Not -Match 'cannot be purchased' -Because 'the Business cap does not gate a move within the Enterprise family'
+            $card.Savings | Should -BeGreaterThan 0 -Because 'the within-family saving must survive a Business-cap block'
+        }
+    }
+
+    It 'an absent seat figure omits the claim rather than printing an empty one' {
+        # $businessFamilyInfo defaults to '', which used to render "the tenant has  Business-family
+        # seats assigned" -- a number-less assertion with a double space.
+        $t = New-TestTenantContext
+        $t.TenantFamily = 'Business'; $t.E1ToBasicEligible = $true
+        $r = @(Invoke-Scenarios -Scenarios @($script:cap190) -Context (New-Cap190Ctx) -TenantContext $t)
+        foreach ($card in $r) {
+            $card.Text | Should -Not -Match 'has\s\s+Business-family seats assigned'
+            $card.Text | Should -Not -Match 'on assigned seats \(\)'
+            $card.Text | Should -Not -Match '\(\s*assigned;'
+        }
+    }
+}

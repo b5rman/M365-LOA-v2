@@ -366,6 +366,11 @@ $Thresholds = @{
 $_tenantFamilyInfo = Get-TenantFamilyInfo -SubscribedSkus $SkuInventoryData.SubscribedSkus -SkuData $SkuData
 $_tenantFamily           = $_tenantFamilyInfo.TenantFamily
 $_bizFamilyConsumed      = $_tenantFamilyInfo.BizFamilyConsumed
+# PROVISIONED trio seats -- what Microsoft's 300 cap is actually counted on. Exposed to
+# scenarios so a cross-family recommendation can tell whether the move it proposes could
+# even be purchased: a tenant at 300 provisioned cannot take another Business seat, however
+# few are currently assigned.
+$_bizFamilyProvisioned   = $_tenantFamilyInfo.BizFamilyProvisioned
 $_stdpackConsumed        = $_tenantFamilyInfo.StdpackConsumed
 $_speE3Consumed          = $_tenantFamilyInfo.SpeE3Consumed
 $_appsEntConsumed        = $_tenantFamilyInfo.AppsEntConsumed
@@ -441,6 +446,7 @@ $TenantContext = @{
     E3ToBpEligible       = ($_speE3Consumed -gt 0 -and $_combinedArbitrageSeats -le 250)
     AppsEntToBizEligible = ($_appsEntConsumed -gt 0 -and $_combinedArbitrageSeats -le 250)
     BusinessFamilySeatInfo = "$($_bizFamilyConsumed)/300"
+    BusinessFamilyProvisioned = $_bizFamilyProvisioned
     BusinessFamilyConsumed = $_bizFamilyConsumed
     # Raw combined cross-family seat count (Business-family seats + every arbitrage source
     # SKU) -- exposed alongside the three pre-derived eligibility booleans above so scenarios

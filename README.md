@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 6,147 tests
+tests/                                   # 29 Pester test files, 6,153 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -449,11 +449,11 @@ Current: **v0.9.191** -- latest change below; the full history (196 entries) is 
 ### v0.9.191 -- The 300-seat warning counts the seats the limit is actually on
 
 - **The Business 300-seat warning was measuring the wrong thing.** It counted seats
-  *assigned* to people. Microsoft's limit is on seats *purchased*: an organisation
+  *assigned* to people. Microsoft's limit is on seats *provisioned*: an organisation
   provisioned for 250 seats may provision only 50 more, and the cap is enforced on that
   figure. The two are different numbers, and the report was quoting the one the contract
   does not use.
-- **The failure that mattered was silence.** A tenant with 300 seats bought and none yet
+- **The failure that mattered was silence.** A tenant with 300 seats provisioned and none yet
   assigned is at the limit and will be refused the next seat, and the report said nothing at
   all -- the check skipped any subscription with nobody on it. A tenant 30 seats *under* the
   limit could meanwhile be warned. Both directions are now correct.
@@ -477,11 +477,17 @@ Current: **v0.9.191** -- latest change below; the full history (196 entries) is 
   Business-family product was Business Center **withdraws** those same recommendations, since
   the tenant is simply an enterprise one. Both directions are correct: a free portal licence
   should never have been shaping either judgement.
+- **A cross-family move is no longer recommended when it cannot be bought.** The eligibility
+  check for moving to a Business plan counts assigned seats, but the limit is on provisioned
+  ones -- so a tenant with 200 assigned and 300 provisioned was being shown a saving for a
+  move that the purchase would refuse. Where the audit can see the tenant is at or over the
+  limit, the card stays and says so instead of quoting an amount. Where it cannot establish
+  the figure, nothing changes.
 - **A compliance count no longer contradicts itself.** The text summary printed the frontline
   desktop breach count indented beneath a "Licensing check flags" total that did not include
   it, so a tenant whose only compliance finding was three such breaches read "0 total" with a
   "3" underneath.
-- **Test coverage**: gated on 6,147 passing Pester tests (18 added, measured against the
-  6,129 on the previous release), including the purchased-but-unassigned tenant that was
+- **Test coverage**: gated on 6,153 passing Pester tests (24 added, measured against the
+  6,129 on the previous release), including the provisioned-but-unassigned tenant that was
   previously invisible, both suspended-seat directions, and a control proving a genuine
   breach on live seats is never framed as recoverable inventory.
