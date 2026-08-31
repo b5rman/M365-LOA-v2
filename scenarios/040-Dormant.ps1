@@ -853,14 +853,10 @@
         # Tier 1 -> 2 is LOAD-BEARING: OutputWriter treats a Tier-1 rec with Savings 0 as
         # the full-AnnualCost fallback, so leaving the tier alone would book MORE, not less.
         if ((-not $pstn040.Authoritative) -and (Test-HoldsTelephonyLicence -SkuList $ctx.SkuList -EffectiveSkuSet $ctx.EffectiveSkuSet)) {
-            # Authoritative=$false has TWO causes and they are not the same fact: the PSTN
-            # log was never collected, or it was collected and the Direct Routing half was
-            # incomplete. Saying "not collected" on the second is untrue.
-            $pstnCause040 = if ($tenant -and $tenant.ContainsKey('AvailableData') -and ($tenant.AvailableData -contains 'PstnData')) {
-                'the Direct Routing call log was incomplete on this run'
-            } else {
-                'PSTN call records were not collected on this run'
-            }
+            # Authoritative=$false has FIVE distinct causes; Get-PstnUnmeasuredCause names
+            # them. Never re-inline a two-way ternary here -- collapsing them is how a card
+            # ends up stating something untrue about the tenant.
+            $pstnCause040 = Get-PstnUnmeasuredCause -Tenant $tenant
             foreach ($hr in $results) {
                 if ($hr.Savings -gt 0) {
                     $hr.Savings    = 0
@@ -870,6 +866,13 @@
                     # renderers turn it into the euro badge, so it may only render when
                     # something is booked. Strip it rather than advertise withheld money.
                     $hr.Text = $hr.Text -replace ' Potential annual savings: \S+', ''
+                    # And EVERY other euro figure on the card. Stripping only the label
+                    # above was the round-3 mistake: the MDO conversion arms and the
+                    # admin spend clause quote euros in their own wording, so a zeroed
+                    # card still advertised money. Removing the AMOUNT leaves the prose
+                    # readable ("potential net savings", "unused license spend").
+                    $euroFigureRx040 = "\s*\(?$([char]0x20AC)[\d.,]+(/yr|/mo)?\)?"
+                    $hr.Text = $hr.Text -replace $euroFigureRx040, ''
                     $hr.Text += " NOTE: this account holds a telephony license and $pstnCause040, so whether the line is in active use could not be checked. No saving is claimed until that is confirmed -- review the account's call history before acting."
                 }
             }

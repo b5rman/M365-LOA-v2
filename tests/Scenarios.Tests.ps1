@@ -62258,6 +62258,70 @@ Describe 'BF-PSTN-UNMEASURED: the hedged card books nothing and advertises nothi
         $c.SkuList = @('SPE_E5')                                   # no raw phone partnumber
         $c.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([string[]]@('MCOSTANDARD','MCOEV','MCOMEETADV'), [StringComparer]::OrdinalIgnoreCase)
         $res = @(Invoke-Scenarios -Scenarios @($script:h040) -Context $c -TenantContext (New-TestTenantContext))
+        # Retention FIRST: without it an empty result set satisfies the savings assertion,
+        # so a regression that deletes the card rather than zeroing it would pass. Every
+        # sibling suppression test in this file carries the same guard.
+        $res.Count | Should -BeGreaterThan 0 -Because 'the hedge withholds the money, never the finding'
         ($res | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0 -Because 'SPE_E5 bundles MCOEV -- a SkuList-only check would have booked this seat in full'
+    }
+}
+
+Describe 'BF-PSTN-UNMEASURED: a hedged card renders NO euro figure, whatever arm produced it' {
+    # CLASS-LEVEL GUARD, not a site pin. Round 3 stripped only the one label a reviewer
+    # named (" Potential annual savings:") and left the MDO conversion arms and the admin
+    # spend clause quoting euros on a card that books nothing. This asserts the property
+    # instead: after the hedge fires, no rec text may contain a currency amount at all.
+    # A future card that adds a new money sentence fails here without anyone remembering.
+    BeforeAll {
+        $script:e030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        $script:e040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
+        $script:euro = [char]0x20AC
+    }
+    It '030: no euro figure survives on any hedged arm (generic and MDO-covered)' {
+        foreach ($mdo in @($false, $true)) {
+            $c = New-BaseUserContext
+            $c.LastSignIn = ''; $c.DaysSinceSignIn = ''
+            $c.IsDormant = $false; $c.HasAnyActivity = $false
+            $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false; $c.AnnualCost = 588.48
+            $c.EmailSend = 0; $c.EmailReceive = 250; $c.MailboxSizeMB = 3000
+            $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+            $c.MdoCoverageNonBuiltIn = $mdo
+            $c.SkuList = @('MCOEV','SPB')
+            $res = @(Invoke-Scenarios -Scenarios @($script:e030) -Context $c -TenantContext (New-TestTenantContext))
+            $res.Count | Should -BeGreaterThan 0 -Because "the finding must survive (MdoCoverageNonBuiltIn=$mdo)"
+            foreach ($r in $res) {
+                $r.Savings | Should -Be 0
+                $r.Text | Should -Not -Match ([regex]::Escape($script:euro)) -Because "a card booking nothing must quote no amount (MdoCoverageNonBuiltIn=$mdo)"
+            }
+        }
+    }
+    It '040: no euro figure survives on any hedged arm (generic and admin)' {
+        foreach ($isAdmin in @($false, $true)) {
+            $c = New-BaseUserContext
+            $c.IsDormant = $true; $c.DaysSinceSignIn = 400; $c.AnnualCost = 588.48
+            $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $isAdmin
+            $c.EmailSend = 0; $c.EmailReceive = 0; $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+            $c.HasAnyActivity = $false; $c.SkuList = @('MCOEV','SPB')
+            $res = @(Invoke-Scenarios -Scenarios @($script:e040) -Context $c -TenantContext (New-TestTenantContext))
+            foreach ($r in $res) {
+                $r.Savings | Should -Be 0
+                $r.Text | Should -Not -Match ([regex]::Escape($script:euro)) -Because "a card booking nothing must quote no amount (IsAdmin=$isAdmin)"
+            }
+        }
+    }
+    It '040: the card names the SPECIFIC gap, not a generic one' {
+        # 040 previously had no cause pin at all -- it would have passed with the cause
+        # hardcoded to one wording for every gap.
+        $c = New-BaseUserContext
+        $c.IsDormant = $true; $c.DaysSinceSignIn = 400; $c.AnnualCost = 588.48
+        $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false
+        $c.EmailSend = 0; $c.EmailReceive = 0; $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+        $c.HasAnyActivity = $false; $c.SkuList = @('MCOEV','SPB')
+        $t = New-AuthoritativePstnTenant
+        $t.PstnDirectRoutingComplete = $false          # a SPECIFIC gap
+        $res = @(Invoke-Scenarios -Scenarios @($script:e040) -Context $c -TenantContext $t)
+        $txt = ($res | ForEach-Object { $_.Text }) -join ' '
+        $txt | Should -Match 'Direct Routing call log was incomplete'
+        $txt | Should -Not -Match 'were not collected on this run'
     }
 }

@@ -3281,12 +3281,12 @@ Describe 'Test-PstnDataComplete (Task B1 -- PR #87 follow-up, consolidates 5 dup
     # 250-AudioConfShelfware.ps1. Zero behavior change from the original inline semantics:
     # an ABSENT PstnDataComplete key is treated as complete (legacy contract).
     It 'Returns true when PstnData is available and PstnDataComplete is explicitly true' {
-        $tenant = @{ AvailableData = @('PstnData'); PstnDataComplete = $true }
+        $tenant = @{ AvailableData = @('PstnData'); PstnCallProfile = @{}; PstnDataComplete = $true }
         Test-PstnDataComplete -Tenant $tenant | Should -BeTrue
     }
 
     It 'Returns false when PstnData is available and PstnDataComplete is explicitly false (truncated)' {
-        $tenant = @{ AvailableData = @('PstnData'); PstnDataComplete = $false }
+        $tenant = @{ AvailableData = @('PstnData'); PstnCallProfile = @{}; PstnDataComplete = $false }
         Test-PstnDataComplete -Tenant $tenant | Should -BeFalse
     }
 
@@ -7351,5 +7351,96 @@ Describe 'Test-HoldsTelephonyLicence -- suite-bundled telephony' {
     It 'CONTROL: an effective set with no telephony plan does not match' {
         Test-HoldsTelephonyLicence -SkuList @('SPB') -EffectiveSkuSet @('MCOSTANDARD','EXCHANGE_S_ENTERPRISE') |
             Should -BeFalse -Because 'MCOSTANDARD is Skype Plan 2, not a PSTN plan'
+    }
+}
+
+Describe 'Get-PstnUnmeasuredCause' {
+    # Test-HasPstnEvidence collapses FOUR distinct gaps into one Authoritative=$false.
+    # A card that names the wrong one states something untrue about the tenant, so each
+    # cause is pinned separately (cubic, PR #231 round 3).
+    It 'names a missing collection when the PstnData token is absent' {
+        Get-PstnUnmeasuredCause -Tenant @{ AvailableData = @('ActivityData') } |
+            Should -Be 'PSTN call records were not collected on this run'
+    }
+    It 'names a truncated CALLING-PLAN log distinctly' {
+        $t = @{ AvailableData = @('PstnData'); PstnCallProfile = @{}; PstnDataComplete = $false
+                PstnDirectRoutingLoaded = $true; PstnDirectRoutingComplete = $true }
+        Get-PstnUnmeasuredCause -Tenant $t | Should -Be 'the calling-plan call log was truncated on this run'
+    }
+    It 'names a Direct Routing fetch that failed outright' {
+        $t = @{ AvailableData = @('PstnData'); PstnCallProfile = @{}; PstnDataComplete = $true
+                PstnDirectRoutingLoaded = $false; PstnDirectRoutingComplete = $true }
+        Get-PstnUnmeasuredCause -Tenant $t | Should -Be 'the Direct Routing call log could not be retrieved on this run'
+    }
+    It 'names a truncated Direct Routing log distinctly' {
+        $t = @{ AvailableData = @('PstnData'); PstnCallProfile = @{}; PstnDataComplete = $true
+                PstnDirectRoutingLoaded = $true; PstnDirectRoutingComplete = $false }
+        Get-PstnUnmeasuredCause -Tenant $t | Should -Be 'the Direct Routing call log was incomplete on this run'
+    }
+    It 'returns empty when the picture is complete -- no caveat is warranted' {
+        $t = @{ AvailableData = @('PstnData'); PstnCallProfile = @{}; PstnDataComplete = $true
+                PstnDirectRoutingLoaded = $true; PstnDirectRoutingComplete = $true }
+        Get-PstnUnmeasuredCause -Tenant $t | Should -BeExactly ''
+    }
+    It 'is null-safe and fails to the most conservative wording' {
+        Get-PstnUnmeasuredCause -Tenant $null | Should -Be 'PSTN call records were not collected on this run'
+    }
+    It 'the five causes are mutually distinct strings' {
+        $seen = @(
+            (Get-PstnUnmeasuredCause -Tenant @{ AvailableData = @() }),
+            (Get-PstnUnmeasuredCause -Tenant @{ AvailableData = @('PstnData') }),
+            (Get-PstnUnmeasuredCause -Tenant @{ AvailableData=@('PstnData'); PstnCallProfile=@{}; PstnDataComplete=$false; PstnDirectRoutingLoaded=$true; PstnDirectRoutingComplete=$true }),
+            (Get-PstnUnmeasuredCause -Tenant @{ AvailableData=@('PstnData'); PstnCallProfile=@{}; PstnDataComplete=$true; PstnDirectRoutingLoaded=$false; PstnDirectRoutingComplete=$true }),
+            (Get-PstnUnmeasuredCause -Tenant @{ AvailableData=@('PstnData'); PstnCallProfile=@{}; PstnDataComplete=$true; PstnDirectRoutingLoaded=$true; PstnDirectRoutingComplete=$false })
+        )
+        ($seen | Select-Object -Unique).Count | Should -Be 5 -Because 'collapsing any two back together is the defect this helper exists to prevent'
+    }
+}
+
+Describe 'Get-PstnUnmeasuredCause mirrors the production gate' {
+    # This helper explains WHY Test-HasPstnEvidence returned Authoritative=$false. Any
+    # divergence makes a card state something the evidence engine does not believe, so
+    # these pin the two defaults a first draft got backwards.
+    It 'a MISSING PstnDirectRoutingLoaded key reads as loaded, exactly as production does' {
+        $t = @{ AvailableData = @('PstnData'); PstnCallProfile = @{}; PstnDataComplete = $true
+                PstnDirectRoutingComplete = $true }   # Loaded key deliberately absent
+        Get-PstnUnmeasuredCause -Tenant $t | Should -BeExactly '' -Because 'Helpers.psm1 computes $drLoaded as (-not ContainsKey) -or (-eq $true) -- a missing key is NOT a gap'
+    }
+    It 'a token with no call profile is named as a profile gap, not as "not collected"' {
+        $t = @{ AvailableData = @('PstnData') }       # token present, profile absent
+        $c = Get-PstnUnmeasuredCause -Tenant $t
+        $c | Should -Be 'the PSTN call log was not attached to this run'
+        # The -Because here was WRONG in a first draft: PstnCallProfile is a TENANT-level
+        # key, so its absence means the map was never attached -- NOT that this user is
+        # missing from a present map. A user absent from a present, complete map is
+        # confirmed silence and must never be hedged.
+        $c | Should -Not -Match 'for this account' -Because 'a tenant-level gap must not be worded as a per-user one'
+    }
+    It 'never returns an empty clause for a shape production calls non-authoritative' {
+        # Every tenant shape that makes Test-HasPstnEvidence non-authoritative on the ZERO
+        # path must yield a nameable cause, or a caller splices "" into its sentence.
+        $shapes = @(
+            @{ AvailableData = @() },
+            @{ AvailableData = @('PstnData') },
+            @{ AvailableData = @('PstnData'); PstnCallProfile=@{}; PstnDataComplete=$false },
+            @{ AvailableData = @('PstnData'); PstnCallProfile=@{}; PstnDirectRoutingLoaded=$false },
+            @{ AvailableData = @('PstnData'); PstnCallProfile=@{}; PstnDirectRoutingComplete=$false }
+        )
+        $nonAuth = 0
+        foreach ($t in $shapes) {
+            $ctx = New-Object psobject -Property @{ UPN = 'u@x.com'; TeamsCalls = 0 }
+            $ev = Test-HasPstnEvidence -Ctx $ctx -Tenant $t
+            if (-not $ev.Authoritative) {
+                $nonAuth++
+                Get-PstnUnmeasuredCause -Tenant $t | Should -Not -BeNullOrEmpty -Because 'a non-authoritative shape with no nameable cause renders "holds a telephony license and , so ..."'
+            }
+        }
+        # WITHOUT this the whole test is vacuous: if every shape came back authoritative
+        # the loop body would never execute and the It would pass having asserted nothing.
+        $nonAuth | Should -Be $shapes.Count -Because 'every shape listed here is chosen BECAUSE production calls it non-authoritative'
+        # And non-emptiness is not the contract -- the helper returning one generic string
+        # for all five would satisfy it. Pin that the shapes map to DISTINCT causes.
+        $causes = $shapes | ForEach-Object { Get-PstnUnmeasuredCause -Tenant $_ }
+        ($causes | Select-Object -Unique).Count | Should -Be $shapes.Count
     }
 }
