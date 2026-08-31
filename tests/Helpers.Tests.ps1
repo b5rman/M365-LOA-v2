@@ -7300,7 +7300,13 @@ Describe 'Test-HoldsTelephonyLicence' {
     # printer@ account matches the service-account pattern but holds no phone plan, and
     # hedging it would withhold a real saving for a reason that cannot apply to it.
     It 'matches every telephony plan family' {
-        foreach ($s in @('MCOEV','MCOPSTN1','MCOPSTN2','MCOPSTN5','MCOCAP','PHONESYSTEM_VIRTUALUSER')) {
+        # DERIVED, not hand-listed: every spelling this module's own $teamsPhoneSkus /
+        # $callingPlanSkus sets (Helpers.psm1:2474-2481) call a phone SKU must match here,
+        # or the hedge has a hole. TEAMS_PHONE_STANDARD shares no prefix with the rest and
+        # was missing until CodeRabbit caught it on PR #231.
+        foreach ($s in @('MCOEV','MCOEV_DOD','MCOEV_GOV','MCOPSTN1','MCOPSTN2','MCOPSTN5',
+                         'MCOPSTN_1_GOV','MCOPSTN_2_GOV','MCOPSTNC','MCOCAP',
+                         'MCOTEAMS_ESSENTIALS','PHONESYSTEM_VIRTUALUSER','TEAMS_PHONE_STANDARD')) {
             Test-HoldsTelephonyLicence -SkuList @($s) | Should -BeTrue -Because "$s can place or receive PSTN calls"
         }
     }

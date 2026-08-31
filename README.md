@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 6,099 tests
+tests/                                   # 29 Pester test files, 6,100 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -492,7 +492,7 @@ Current: **v0.9.189** -- latest change below; the full history (194 entries) is 
   warning move no figure anywhere -- every subtotal, the pool total and the headline
   optimisation figure are derived exactly as before. The telephony fix does move money,
   by design: it withdraws one incorrect claim on the reference tenant.
-- **Test coverage**: gated on 6,099 passing Pester tests (59 added, measured against the
+- **Test coverage**: gated on 6,100 passing Pester tests (60 added, measured against the
   6,040 on the previous release), including both directions of every new guard -- the
   conversion still fires when call records are absent and when they confirm silence, and
   the suppression is pinned tag-agnostically so it cannot hand the same euros to any

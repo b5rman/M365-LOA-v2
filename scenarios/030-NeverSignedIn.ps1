@@ -112,7 +112,14 @@
             param($recs)
             if (-not $pstnUnmeasured030) { return }
             foreach ($hr in $recs) {
-                if ($hr.Savings -gt 0) {
+                # Savings>0 OR Tier 1. A Tier-1 rec is a REMOVAL conclusion, and it can
+                # carry Savings 0 on a zero-cost stack -- PHONESYSTEM_VIRTUALUSER is priced
+                # 0.00 and TEAMS_PHONE_STANDARD has no price row, so a holder of either
+                # reaches a full-cost removal card booking nothing. Gating on Savings alone
+                # left exactly those cards advising removal with no caveat (CodeRabbit,
+                # #231). No money moves: the amount was already 0. Tier 1 -> 2 also closes
+                # the D5 trap, where OutputWriter re-inflates such a rec to full cost.
+                if ($hr.Savings -gt 0 -or $hr.Tier -eq 1) {
                     $hr.Savings    = 0
                     $hr.Confidence = 'Review'
                     if ($hr.Tier -eq 1) { $hr.Tier = 2 }
@@ -122,13 +129,16 @@
                     # Zeroing Savings while leaving the sentence would advertise money the
                     # card no longer claims.
                     $hr.Text = $hr.Text -replace ' Potential annual savings: \S+', ''
-                    # And EVERY other euro figure on the card. Stripping only the label
-                    # above was the round-3 mistake: the MDO conversion arms and the
-                    # admin spend clause quote euros in their own wording, so a zeroed
-                    # card still advertised money. Removing the AMOUNT leaves the prose
-                    # readable ("potential net savings", "unused license spend").
-                    $euroFigureRx030 = "\s*\(?$([char]0x20AC)[\d.,]+(/yr|/mo)?\)?"
-                    $hr.Text = $hr.Text -replace $euroFigureRx030, ''
+                    # Deliberately NOT stripping other euro figures. Only a
+                    # "LABEL: EUR amount" at END of body badges -- all six
+                    # extractAmount patterns are end-anchored (M365-Heatmap.ps1:3000-3014),
+                    # so "potential net savings EUR X/yr" and "unused license spend
+                    # (EUR X/yr)" never chip. Keeping the figure as conditional prose
+                    # IS the repo convention (215/150/080; the pattern-6 comment calls
+                    # it "what keeps a zeroed card's figure unbadged"). A broad strip
+                    # was tried and reverted: it left dangling prose on real cards
+                    # ("conversion would free approximately"), and [\d.,]+ can eat a
+                    # sentence period, merging two bullets (the PR #107 class).
                     $hr.Text += " NOTE: this account holds a telephony license and $pstnCause030, so whether the line is in active use could not be checked. No saving is claimed until that is confirmed -- review the account's call history before acting."
                 }
             }

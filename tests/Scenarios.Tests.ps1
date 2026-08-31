@@ -62266,18 +62266,27 @@ Describe 'BF-PSTN-UNMEASURED: the hedged card books nothing and advertises nothi
     }
 }
 
-Describe 'BF-PSTN-UNMEASURED: a hedged card renders NO euro figure, whatever arm produced it' {
-    # CLASS-LEVEL GUARD, not a site pin. Round 3 stripped only the one label a reviewer
-    # named (" Potential annual savings:") and left the MDO conversion arms and the admin
-    # spend clause quoting euros on a card that books nothing. This asserts the property
-    # instead: after the hedge fires, no rec text may contain a currency amount at all.
-    # A future card that adds a new money sentence fails here without anyone remembering.
+Describe 'BF-PSTN-UNMEASURED: a hedged card renders no savings BADGE, whatever arm produced it' {
+    # CLASS-LEVEL GUARD, not a site pin. The property is the one the CUSTOMER sees: a card
+    # booking nothing must not render a savings badge. All six extractAmount patterns
+    # (M365-Heatmap.ps1:3000-3014) are "LABEL: EUR amount" anchored at END of body, so that
+    # -- not the presence of a euro character -- is what has to be absent.
+    #
+    # An earlier draft asserted "no euro character anywhere" and drove a broad strip that
+    # damaged real prose ("conversion would free approximately", with the amount removed
+    # mid-sentence). Keeping a figure as CONDITIONAL PROSE on a zeroed card is the repo
+    # convention, not a defect: 215/150/080 all do it, and pattern 6's own comment calls the
+    # words-before-the-colon exception "what keeps a zeroed card's figure unbadged".
     BeforeAll {
         $script:e030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
         $script:e040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
         $script:euro = [char]0x20AC
+        # Mirrors the SHAPE every extractAmount savings pattern shares: a savings label,
+        # a colon, an amount, at end of body. Cost/compliance-cost badges are deliberately
+        # NOT covered -- a cost is not a withheld saving.
+        $script:savingsBadgeRx = "(?i)(?:potential |estimated |annual )*savings:\s*$($script:euro)[\d.,]+(?:/yr|/mo)?\)?\.?\s*$"
     }
-    It '030: no euro figure survives on any hedged arm (generic and MDO-covered)' {
+    It '030: no savings badge survives on any hedged arm (generic and MDO-covered)' {
         foreach ($mdo in @($false, $true)) {
             $c = New-BaseUserContext
             $c.LastSignIn = ''; $c.DaysSinceSignIn = ''
@@ -62291,21 +62300,58 @@ Describe 'BF-PSTN-UNMEASURED: a hedged card renders NO euro figure, whatever arm
             $res.Count | Should -BeGreaterThan 0 -Because "the finding must survive (MdoCoverageNonBuiltIn=$mdo)"
             foreach ($r in $res) {
                 $r.Savings | Should -Be 0
-                $r.Text | Should -Not -Match ([regex]::Escape($script:euro)) -Because "a card booking nothing must quote no amount (MdoCoverageNonBuiltIn=$mdo)"
+                $r.Tier | Should -Be 2 -Because "a zeroed card left at Tier 1 is re-inflated by OutputWriter (MdoCoverageNonBuiltIn=$mdo)"
+                $r.Confidence | Should -Be 'Review' -Because "an unverifiable line is not a High-confidence finding (MdoCoverageNonBuiltIn=$mdo)"
+                $r.Text | Should -Not -Match $script:savingsBadgeRx -Because "a card booking nothing must render no savings badge (MdoCoverageNonBuiltIn=$mdo)"
+                $r.Text | Should -Not -Match 'Potential annual savings:' -Because "pattern 6 badges this exact label (MdoCoverageNonBuiltIn=$mdo)"
             }
         }
     }
-    It '040: no euro figure survives on any hedged arm (generic and admin)' {
+    It '040: no savings badge survives on any hedged arm (generic and admin)' {
         foreach ($isAdmin in @($false, $true)) {
             $c = New-BaseUserContext
             $c.IsDormant = $true; $c.DaysSinceSignIn = 400; $c.AnnualCost = 588.48
             $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $isAdmin
-            $c.EmailSend = 0; $c.EmailReceive = 0; $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+            # EmailReceive/MailboxSizeMB are LOAD-BEARING: they put the non-admin case on
+            # the distribution-shape conversion branch, the ONLY 040 branch that emits the
+            # badge label (040:830). With them at 0 this guard passed with the strip
+            # DELETED -- mutation-verified vacuous before this fixture was corrected.
+            $c.EmailSend = 0; $c.EmailReceive = 250; $c.MailboxSizeMB = 3000
+            $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
             $c.HasAnyActivity = $false; $c.SkuList = @('MCOEV','SPB')
             $res = @(Invoke-Scenarios -Scenarios @($script:e040) -Context $c -TenantContext (New-TestTenantContext))
+            # An empty $res would skip the loop and pass -- a regression that DELETED the
+            # retained review card would go unnoticed (CodeRabbit, #231).
+            $res.Count | Should -BeGreaterThan 0 -Because "the hedged card must be retained, not dropped (IsAdmin=$isAdmin)"
             foreach ($r in $res) {
                 $r.Savings | Should -Be 0
-                $r.Text | Should -Not -Match ([regex]::Escape($script:euro)) -Because "a card booking nothing must quote no amount (IsAdmin=$isAdmin)"
+                # Tier is LOAD-BEARING: OutputWriter re-inflates a Tier-1 rec with Savings 0
+                # to full AnnualCost, so zeroing without demoting books MORE, not less.
+                $r.Tier | Should -Be 2 -Because "a zeroed card left at Tier 1 is re-inflated by OutputWriter (IsAdmin=$isAdmin)"
+                $r.Confidence | Should -Be 'Review' -Because "an unverifiable line is not a High-confidence finding (IsAdmin=$isAdmin)"
+                $r.Text | Should -Not -Match $script:savingsBadgeRx -Because "a card booking nothing must render no savings badge (IsAdmin=$isAdmin)"
+                $r.Text | Should -Not -Match 'Potential annual savings:' -Because "pattern 6 badges this exact label (IsAdmin=$isAdmin)"
+            }
+        }
+    }
+    It 'a zero-cost telephony holder is hedged too (the free/unpriced phone SKUs)' {
+        # PHONESYSTEM_VIRTUALUSER is priced 0.00 in M365SkuPricing.csv and
+        # TEAMS_PHONE_STANDARD has no row at all, so both give AnnualCost 0 -> Savings 0.
+        # Gating the hedge on Savings alone left these accounts with an unhedged Tier-1
+        # removal card. Verified reachable against the REAL price list, not a fixture.
+        foreach ($sku in @('PHONESYSTEM_VIRTUALUSER','TEAMS_PHONE_STANDARD')) {
+            $c = New-BaseUserContext
+            $c.IsDormant = $true; $c.DaysSinceSignIn = 400
+            $c.AnnualCost = 0; $c.MonthlyCost = 0
+            $c.MailboxType = 'UserMailbox'; $c.IsAdmin = $false
+            $c.EmailSend = 0; $c.EmailReceive = 0; $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
+            $c.HasAnyActivity = $false; $c.SkuList = @($sku)
+            $res = @(Invoke-Scenarios -Scenarios @($script:e040) -Context $c -TenantContext (New-TestTenantContext))
+            $res.Count | Should -BeGreaterThan 0 -Because "the card must be retained ($sku)"
+            foreach ($r in $res) {
+                $r.Tier | Should -Be 2 -Because "a zero-cost removal card must not stay at Tier 1 ($sku)"
+                $r.Confidence | Should -Be 'Review' -Because "the line's use is unverifiable ($sku)"
+                $r.Text | Should -Match 'holds a telephony license' -Because "the caveat must be present ($sku)"
             }
         }
     }

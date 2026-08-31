@@ -48,11 +48,16 @@ Pester test count the change was gated on. The current release is summarised in
   without buying anything.
 - A console warning that named five standalone products as unmapped suites is silenced.
   Console output only; no report content depended on it.
+- **Every phone-plan spelling reaches the hedge, including the free ones.** Teams Phone
+  Standard shares no name prefix with the other phone plans and was missed, and a resource
+  account holding only a free or unpriced phone licence has no annual cost -- so its
+  removal card carried no caveat at all. Both now get the same review treatment. No figure
+  moves: those accounts were already costing nothing.
 - **What moves and what does not.** The coverage wording, the add-on row and the console
   warning move no figure anywhere -- every subtotal, the pool total and the headline
   optimisation figure are derived exactly as before. The telephony fix does move money,
   by design: it withdraws one incorrect claim on the reference tenant.
-- **Test coverage**: gated on 6,099 passing Pester tests (59 added, measured against the
+- **Test coverage**: gated on 6,100 passing Pester tests (60 added, measured against the
   6,040 on the previous release), including both directions of every new guard -- the
   conversion still fires when call records are absent and when they confirm silence, and
   the suppression is pinned tag-agnostically so it cannot hand the same euros to any

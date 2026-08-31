@@ -18,7 +18,7 @@ section carries the per-area summary. Re-verified row by row against the scenari
 | 7 | **Guest user (free SKU)** | Guest user with only a free license assigned — no financial impact, review whether the assignment is intentional |
 | 8 | **Premium suite on a non-human account** | Shared mailbox, room or equipment account holding a premium user suite (E3/E5/Business Premium) — Exchange Online Plan 2 may be sufficient; the figure assumes the whole account is right-sized |
 | 9 | **Interactive add-on on a non-human account** | Shared mailbox, room or equipment account holding a user-interactive add-on (Copilot, Visio or Project) it can never launch — a near-certain reclaim of the add-on; a co-held Power BI Pro/Premium Per User is flagged separately at lower confidence, since it can reflect a service account's dataset refresh |
-| 10 | **Device-managed account** | Account holding only device-class licenses (per-device Intune, Defender for Endpoint) and no productivity entitlement — categorised as a kiosk/shared terminal so it is not flagged for user-licence upsells; reviewed for policy scope instead |
+| 10 | **Device-managed account** | Account holding only device-class licenses (per-device Intune, Defender for Endpoint) and no productivity entitlement — categorised as a kiosk/shared terminal so it is not flagged for user-license upsells; reviewed for policy scope instead |
 
 ## Tier 1 — Quick Wins
 | # | Check | Description |

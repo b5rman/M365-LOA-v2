@@ -2011,7 +2011,11 @@ function Test-HoldsTelephonyLicence {
         [Parameter()][AllowNull()][string[]]$SkuList,
         [Parameter()][AllowNull()]$EffectiveSkuSet
     )
-    $rx = '^(MCOEV|MCOPSTN|MCOCAP|MCOTEAMS_ESSENTIALS|PHONESYSTEM)'
+    # KEEP IN LOCKSTEP with $teamsPhoneSkus / $callingPlanSkus at :2474-2481 -- that set
+    # is this module's own answer to "is this a phone SKU". TEAMS_PHONE_STANDARD shares
+    # no prefix with the others, so a direct holder of that spelling escaped the hedge
+    # entirely and could still be reclaimed from unmeasured call data (CodeRabbit, #231).
+    $rx = '^(MCOEV|MCOPSTN|MCOCAP|MCOTEAMS_ESSENTIALS|PHONESYSTEM|TEAMS_PHONE_STANDARD)'
     foreach ($s in @($SkuList)) {
         if ([string]::IsNullOrWhiteSpace($s)) { continue }
         $clean = ($s -replace [char]0x200B, '' -replace [char]0xFEFF, '').Trim()
