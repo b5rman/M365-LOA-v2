@@ -463,9 +463,15 @@ Describe 'generate-report.js -- the Purview notice is not framed as a licensing 
         $script:pvJsSrc.Contains('Compliance gaps represent licenses that may need to be added to maintain policy coverage.') | Should -BeTrue
     }
 
-    It 'the file still parses' {
-        $node = Get-Command node -ErrorAction SilentlyContinue
-        if (-not $node) { Set-ItResult -Skipped -Because 'node is not on PATH'; return }
+    # -Skip: at the It, not Set-ItResult inside it, matching tests/HeatmapHtml.Tests.ps1:7-11
+    # where node is documented as an OPTIONAL dependency. A skip is VISIBLE in the Pester
+    # summary; a mid-body Set-ItResult reads as a pass in some reporters.
+    #
+    # Review asked for the node check to be replaced with a PowerShell source assertion so it
+    # could never skip. Declined: a source assertion cannot detect a syntax error at all, so
+    # that trades a skippable real check for an unskippable fake one. The repo already treats
+    # node as optional and guards the two dashboards' emitted JS exactly this way.
+    It 'the file still parses' -Skip:(-not (Get-Command node -ErrorAction SilentlyContinue)) {
         $out = & node --check $script:pvJsPath 2>&1
         $LASTEXITCODE | Should -Be 0 -Because "node --check reported: $out"
     }

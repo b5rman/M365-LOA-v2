@@ -479,7 +479,7 @@ Current: **v0.9.190** -- latest change below; the full history (195 entries) is 
 - **No figure moves anywhere.** The notice carries no amount, enters no subtotal, and every
   total in the report is derived exactly as before.
 - **Test coverage**: gated on 6,129 passing Pester tests (23 added, measured against the
-  6,106 on the previous release), including a nine-state matrix proving the executive-summary
+  6,106 on the previous release), including a 13-state matrix proving the executive-summary
   row and its narrative twin appear under exactly the same conditions, and a check that runs
   the Word generator's own parser over the produced text to prove the line survives into the
   customer document.
