@@ -702,7 +702,11 @@ Describe 'Standalone products do not trip the suite mapping warning' {
         $src = Get-Content "$PSScriptRoot/../modules/SkuInventory.psm1" -Raw
         $src | Should -Match '\$suiteValidationSkipRx\.IsMatch\(\$tenantSku\)' -Because 'the skip decision must still be taken inside the mapping loop'
         # And that the match actually short-circuits the iteration rather than being read
-        # into a variable that nothing consumes.
-        $src | Should -Match 'if \(\$suiteValidationSkipRx\.IsMatch\(\$tenantSku\)\) \{ continue \}'
+        # into a variable nothing consumes. WHITESPACE-TOLERANT on purpose: pinning the
+        # exact single-space `) { continue }` spelling would fail on a perfectly legitimate
+        # reformat (multi-line if, different indentation) while the guarded behaviour is
+        # unchanged -- a false failure. [^}] spans newlines, so this matches the decision
+        # and its continue across any formatting, and fails only if the continue is gone.
+        $src | Should -Match '\$suiteValidationSkipRx\.IsMatch\(\$tenantSku\)[^}]*continue'
     }
 }
