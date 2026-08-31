@@ -1492,7 +1492,7 @@ function Get-TenantFamilyInfo {
     # Single Business-family pattern for BOTH the family flag and the 300-cap seat count.
     # '^MICROSOFT_365_ ?BUSINESS' covers the EEA no-Teams variants including the
     # space-bearing 'Microsoft_365_ Business_...' spelling present in M365SkuData.json.
-    $bizPattern = '^SPB$|^O365_BUSINESS|^SMB_BUSINESS|^MICROSOFT_BUSINESS|^M365_BUSINESS|^MICROSOFT_365_ ?BUSINESS|^Office_365_w/o_Teams_Bundle_Business'
+    $bizPattern = '^SPB$|^O365_BUSINESS|^SMB_BUSINESS|^MICROSOFT_BUSINESS_(BASIC|STANDARD|PREMIUM)|^M365_BUSINESS|^MICROSOFT_365_ ?BUSINESS|^Office_365_w/o_Teams_Bundle_Business'
     # EX-06 (F10): Apps for Business is NOT a trio member -- Microsoft's aggregate 300-seat
     # cap names only Business Basic/Standard/Premium; Apps for Business carries its OWN
     # separate 300 cap. $bizPattern's bare ^O365_BUSINESS/^SMB_BUSINESS prefixes match the
@@ -1503,18 +1503,17 @@ function Get-TenantFamilyInfo {
     # the alias map changes). EXACT by contract: a prefix match here would swallow the
     # suffixed trio spellings out of the 300-cap count (the mutation-magnet, pinned).
     #
-    # KNOWN IMPRECISION, recorded not fixed (review finding, 2026-08-29): $bizPattern's
-    # '^MICROSOFT_BUSINESS' alternative ALSO matches MICROSOFT_BUSINESS_CENTER
-    # (M365SkuData.json:423, "Microsoft Business Center" -- a free portal SKU, carried on
-    # SkuInventory.psm1's and SummaryEngine.psm1's known-free lists, NOT a trio member), so
-    # a tenant with assigned seats on it counts them into BizFamilyConsumed and
-    # MatchedBusinessSkus. That predates EX-06 and is UNCHANGED by this split -- but the
-    # EX-06 note in the docstring above and SummaryEngine's reworded 300-cap sentence now
-    # both name "Business Basic/Standard/Premium", a set this one SKU falsifies. Narrowing
-    # the pattern would MOVE BizFamilyConsumed (and with it 278's <250 gate and the exec
-    # warning) on any tenant holding it -- a behaviour change outside this lane, wanting
-    # its own item. Recorded here so the claim and the code disagree on the record, not
-    # silently; do not "tidy" the pattern as part of an unrelated edit.
+    # SET FIXED (licensing-expert confirmation, 2026-08-31): '^MICROSOFT_BUSINESS' used to
+    # match MICROSOFT_BUSINESS_CENTER (M365SkuData.json:423 -- a FREE portal SKU on both
+    # known-free lists, not a trio member), so its assigned seats counted toward the 300 cap.
+    # The expert confirmed the aggregate names exactly Business Basic/Standard/Premium, which
+    # is the set SummaryEngine's reworded sentence already claims. Narrowed to
+    # '^MICROSOFT_BUSINESS_(BASIC|STANDARD|PREMIUM)'.
+    #
+    # THIS MOVES MONEY, in the releasing direction: a lower BizFamilyConsumed also opens
+    # 278-BundleOpportunity's `-ge 250` gate (278:33), so a tenant holding Business Center was
+    # having a real savings card suppressed by a free SKU. That is the intended consequence,
+    # not a side effect.
     $appsForBizSkus = @('O365_BUSINESS','SMB_BUSINESS')
 
     $hasEnterprise = $false
@@ -1541,17 +1540,51 @@ function Get-TenantFamilyInfo {
     $matchedBizSkus = [System.Collections.Generic.List[string]]::new()
     # EX-06: Apps-for-Business seats, split out of the trio count (see $appsForBizSkus).
     [int]$appsForBizConsumed = 0
+    # Provisioned-basis accumulators for the 300 cap (see the block in the loop below).
+    # DELIBERATELY SEPARATE from $bizConsumed: that value feeds 278-BundleOpportunity's
+    # eligibility gate, which asks a different question (how many seats are in use), and
+    # moving its basis would move a savings card. Whether that gate should also become
+    # provisioned-based is filed, not decided here.
+    [int]$bizActiveProvisioned = 0
+    [int]$bizSuspended = 0
+    $matchedBizProvisionedSkus = [System.Collections.Generic.List[string]]::new()
     $matchedAppsForBizSkus = [System.Collections.Generic.List[string]]::new()
 
     foreach ($sub in @($SubscribedSkus)) {
         if (-not $sub) { continue }
+        $pn = [string]$sub.SkuPartNumber
+        $canonicalPn = if ($aliases.ContainsKey($pn)) { [string]$aliases[$pn] } else { $pn }
+
+        # ---- PROVISIONED trio seats: accumulated BEFORE the ConsumedUnits gate ----
+        # Microsoft's 300 cap is on PROVISIONED licences, not assigned ones: 'if an
+        # organization is provisioned for 250 seats ... eligible to provision only 50 more'
+        # (Business Premium FAQ / office-365-plan-options footnote 1). The gate below skips a
+        # subscription with nothing assigned, which is precisely the 300-purchased /
+        # 0-assigned tenant the cap warning exists for -- so this runs first.
+        #
+        # SUSPENDED IS INCLUDED in the raw figure BY DESIGN. Those seats keep occupying the
+        # tenant's provisioning quota until the subscription is cancelled or tombstoned, so
+        # excluding them reports headroom that commerce will refuse. They are also returned
+        # SEPARATELY so the caller can name the cleanup lever instead of selling an E3 step-up.
+        if (($pn -match $bizPattern -or $canonicalPn -match $bizPattern) -and
+            -not (($appsForBizSkus -contains $pn) -or ($appsForBizSkus -contains $canonicalPn))) {
+            $pre = $sub.PrepaidUnits
+            if ($null -ne $pre) {
+                $en = 0; $wa = 0; $su = 0
+                [void][int]::TryParse([string]$pre.Enabled,   [ref]$en)
+                [void][int]::TryParse([string]$pre.Warning,   [ref]$wa)
+                [void][int]::TryParse([string]$pre.Suspended, [ref]$su)
+                $bizActiveProvisioned += ($en + $wa)
+                $bizSuspended         += $su
+                if (($en + $wa + $su) -gt 0) { [void]$matchedBizProvisionedSkus.Add($pn) }
+            }
+        }
+
         # Tolerate a non-numeric ConsumedUnits (defensive parity with the old code's
         # bare '-gt 0' comparison, which silently skipped a malformed value instead of
         # throwing and aborting the whole run) -- self-review finding.
         $consumed = 0
         if (-not [int]::TryParse([string]$sub.ConsumedUnits, [ref]$consumed) -or $consumed -le 0) { continue }
-        $pn = [string]$sub.SkuPartNumber
-        $canonicalPn = if ($aliases.ContainsKey($pn)) { [string]$aliases[$pn] } else { $pn }
         $isEnterpriseSku = [bool]($pn -match $entPattern -or $canonicalPn -match $entPattern -or
             ($premiumSuites -contains $pn) -or ($premiumSuites -contains $canonicalPn))
         if ($isEnterpriseSku) {
@@ -1590,6 +1623,13 @@ function Get-TenantFamilyInfo {
     return @{
         TenantFamily           = $family
         BizFamilyConsumed      = $bizConsumed
+        # 300-cap figures, provisioned basis. Raw = what commerce counts against the cap;
+        # Active = what remains once dead inventory is deleted; Suspended = the recoverable
+        # difference between them.
+        BizFamilyProvisioned       = ($bizActiveProvisioned + $bizSuspended)
+        BizFamilyActiveProvisioned = $bizActiveProvisioned
+        BizFamilySuspended         = $bizSuspended
+        MatchedBusinessProvisionedSkus = @($matchedBizProvisionedSkus)
         StdpackConsumed        = $stdpackConsumed
         SpeE3Consumed          = $speE3Consumed
         AppsEntConsumed        = $appsEntConsumed
