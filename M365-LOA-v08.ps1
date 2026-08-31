@@ -938,6 +938,14 @@ foreach ($_exSku in @($SkuInventoryData.SubscribedSkus)) {
         if ($_exFree -gt 0) { $exMdoUnassignedUnits += $_exFree }
     }
 }
+# EX-Purview: -1 means the collection did not run or failed, which suppresses that
+# workload's clause on BOTH summary surfaces. A failed fetch must never render as a
+# confirmed zero. ComplianceCollection's $emptyResult sets all three *Loaded flags
+# $false on every early-return path (-SkipCompliance, no connection, failed IPPS),
+# so a -SkipCompliance run correctly emits nothing.
+$_pvDlp       = if ($ComplianceData.DlpPoliciesLoaded)       { [int]$ComplianceData.DlpPolicyCount }       else { -1 }
+$_pvLabels    = if ($ComplianceData.SensitivityLabelsLoaded) { [int]$ComplianceData.SensitivityLabelCount } else { -1 }
+$_pvRetention = if ($ComplianceData.RetentionPoliciesLoaded) { [int]$ComplianceData.RetentionPolicyCount }  else { -1 }
 $summaryRows = Build-ExecutiveSummary -UserRows $userRows -SkuInventoryData $SkuInventoryData `
     -SubscribedSkus @($SkuInventoryData.SubscribedSkus) -TenantDisplayName $tenantDisplayName `
     -InactiveSignInDays $InactiveSignInDays `
@@ -945,7 +953,8 @@ $summaryRows = Build-ExecutiveSummary -UserRows $userRows -SkuInventoryData $Sku
     -AtpPolicyLoaded ($TenantContext.AtpPolicyLoaded -eq $true) `
     -SpoAccessNoMdoCount $exSpoNoMdoCount `
     -MdoScopedSharedCount $exMdoScopedSharedCount `
-    -MdoUnassignedUnits $exMdoUnassignedUnits
+    -MdoUnassignedUnits $exMdoUnassignedUnits `
+    -PurviewDlpCount $_pvDlp -PurviewLabelCount $_pvLabels -PurviewRetentionCount $_pvRetention
 Export-ExecutiveSummaryCsv -SummaryRows $summaryRows -OutputFolder $OutputFolder -Timestamp $ts
 
 # 5f. Optimization Summary Text (narrative for Assessment Doc)
@@ -958,7 +967,8 @@ Export-OptimizationSummaryText -UserRows $userRows -SummaryRows $summaryRows `
     -AtpPolicyLoaded ($TenantContext.AtpPolicyLoaded -eq $true) `
     -SpoAccessNoMdoCount $exSpoNoMdoCount `
     -MdoScopedSharedCount $exMdoScopedSharedCount `
-    -MdoUnassignedUnits $exMdoUnassignedUnits
+    -MdoUnassignedUnits $exMdoUnassignedUnits `
+    -PurviewDlpCount $_pvDlp -PurviewLabelCount $_pvLabels -PurviewRetentionCount $_pvRetention
 
 # ==============================================================================
 # 5g. Delta Report (if prior report specified)

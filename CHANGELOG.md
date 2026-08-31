@@ -1,10 +1,48 @@
 # Changelog
 
-Current: **v0.9.189**
+Current: **v0.9.190**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.190 -- The report says how much Purview is actually configured
+
+- **The audit now reports how many Purview policy objects exist in the tenant.** It counts
+  DLP policies, sensitivity labels and retention policies -- figures the audit has collected
+  whenever the compliance check runs, for as long as that check has existed, and discarded
+  every time. On the reference tenant all three were zero while 263 users were reported as
+  having "Advanced" compliance coverage, and nothing in the report said otherwise.
+- **This sits beside the per-user compliance column, which answers a different question.**
+  That column reports what each account's licence entitles it to. This notice reports what is
+  configured. The two can disagree completely, and until now only one of them was visible.
+- **It is a count of what exists, not a verdict on how well Purview is deployed.** A policy
+  that exists may be unscoped, disabled or abandoned; one leftover test policy is enough to
+  keep a workload out of the notice. The wording says what was counted and stops there.
+- **It makes no claim about what the licensing covers**, because nothing in this check looks
+  at licensing. The customer is pointed at the comparison and left to make it. A tenant with
+  no qualifying Purview entitlement must not be told it already owns something it would have
+  to buy, so the notice never says the missing controls are covered, licensed or paid for.
+- **A workload the audit could not measure is not reported as a zero.** If the DLP, label or
+  retention fetch fails or is skipped, that workload is left out of the notice entirely
+  rather than counted as absent -- and a run started with compliance collection switched off
+  produces no notice at all.
+- **The Word document no longer frames this as something to buy.** The licensing-compliance
+  table in the customer report carries a standing note explaining that the rows above it are
+  licences that may need to be added. That note is correct for the gaps it was written for and
+  wrong for this notice, which makes no licensing claim at all -- and on a tenant with no other
+  gap the Purview row would have been the only row beneath it. It is now reported separately,
+  without that note.
+- **Counting is not identical across the three, and the report says so.** Sensitivity labels are
+  counted only when active, while DLP and retention policies are counted whether enabled or not.
+  Claiming the count ignored enforcement was true of two of the three.
+- **No figure moves anywhere.** The notice carries no amount, enters no subtotal, and every
+  total in the report is derived exactly as before.
+- **Test coverage**: gated on 6,129 passing Pester tests (23 added, measured against the
+  6,106 on the previous release), including a 13-state matrix proving the executive-summary
+  row and its narrative twin appear under exactly the same conditions, and a check that runs
+  the Word generator's own parser over the produced text to prove the line survives into the
+  customer document.
 
 ### v0.9.189 -- A phone line in daily use is no longer proposed for removal
 

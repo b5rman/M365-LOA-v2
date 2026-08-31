@@ -419,3 +419,60 @@ Describe 'M365-AssessmentDoc.ps1 -- heatmap-override JSON array reads are null-s
         $script:docSrc.Contains('$subAlerts = $Matches[1] | ConvertFrom-Json') | Should -BeFalse
     }
 }
+
+Describe 'generate-report.js -- the Purview notice is not framed as a licensing gap' {
+    # The Word document is the artifact a customer reads, and it was about to contradict the
+    # notice. The Licensing Compliance table's standing Note DEFINES a licensing gap ("licenses
+    # that may need to be added"). The Purview deployment row is deliberately not one: it counts
+    # what is CONFIGURED and makes no claim about entitlement. On a tenant with no other gap it
+    # would have been the only row under that Note.
+    #
+    # Found independently by the local code-reviewer (HIGH) and grok (MEDIUM #1) on PR 2. The
+    # banned-phrase tests guard the emitted STRINGS in SummaryEngine.psm1 and structurally cannot
+    # see this frame, which lives in the JS renderer.
+    #
+    # Source-invariant per this file's own convention (line 19): generate-report.js is not unit
+    # tested, so its behaviour is pinned by literal substring plus a syntax check.
+    BeforeAll {
+        $script:pvJsPath = "$PSScriptRoot\..\generate-report.js"
+        $script:pvJsSrc  = Get-Content -LiteralPath $script:pvJsPath -Raw
+    }
+
+    It 'splits the Purview row out of the gap table' {
+        $script:pvJsSrc.Contains("const PURVIEW_ROW_LABEL = 'Purview deployment';") | Should -BeTrue
+        $script:pvJsSrc.Contains("const complianceGapRows = compliance.filter(r => String(r[0]).trim() !== PURVIEW_ROW_LABEL);") | Should -BeTrue
+        $script:pvJsSrc.Contains("const purviewRows       = compliance.filter(r => String(r[0]).trim() === PURVIEW_ROW_LABEL);") | Should -BeTrue
+    }
+
+    It 'gates the licensing-gap Note on GAP rows, never on the whole table' {
+        # The defect was `if (compliance.length > 0)` wrapping both the table and the Note.
+        $script:pvJsSrc.Contains('if (complianceGapRows.length > 0) {') | Should -BeTrue
+        $script:pvJsSrc.Contains('coverChildren.push(kvTable(complianceGapRows));') | Should -BeTrue
+        # NEGATIVE: the old unconditional form must be gone, or the fix is cosmetic.
+        $script:pvJsSrc.Contains('if (compliance.length > 0) {') | Should -BeFalse -Because 'the Note must not render on a table whose only row is the Purview notice'
+        $script:pvJsSrc.Contains('coverChildren.push(kvTable(compliance));') | Should -BeFalse
+    }
+
+    It 'still renders the Purview row, in its own table' {
+        # Splitting it out must not DROP it -- that would trade a false frame for a missing row.
+        $script:pvJsSrc.Contains('if (purviewRows.length > 0) {') | Should -BeTrue
+        $script:pvJsSrc.Contains('coverChildren.push(kvTable(purviewRows));') | Should -BeTrue
+    }
+
+    It 'the Note text itself is unchanged -- it is correct for the rows it now describes' {
+        $script:pvJsSrc.Contains('Compliance gaps represent licenses that may need to be added to maintain policy coverage.') | Should -BeTrue
+    }
+
+    # -Skip: at the It, not Set-ItResult inside it, matching tests/HeatmapHtml.Tests.ps1:7-11
+    # where node is documented as an OPTIONAL dependency. A skip is VISIBLE in the Pester
+    # summary; a mid-body Set-ItResult reads as a pass in some reporters.
+    #
+    # Review asked for the node check to be replaced with a PowerShell source assertion so it
+    # could never skip. Declined: a source assertion cannot detect a syntax error at all, so
+    # that trades a skippable real check for an unskippable fake one. The repo already treats
+    # node as optional and guards the two dashboards' emitted JS exactly this way.
+    It 'the file still parses' -Skip:(-not (Get-Command node -ErrorAction SilentlyContinue)) {
+        $out = & node --check $script:pvJsPath 2>&1
+        $LASTEXITCODE | Should -Be 0 -Because "node --check reported: $out"
+    }
+}

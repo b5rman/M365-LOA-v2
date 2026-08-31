@@ -130,6 +130,18 @@ function Get-LoaTagSliceIndex {
     return @{ SliceTotals = $sliceTotals; LegacyTagUsers = $legacyTagUsers }
 }
 
+# Oxford-comma list join, matching the house style set by the PR #201 language sweep
+# (Get-TeamsDependentAddonNote joins with an Oxford 'and', never a bare '; '). One item returns
+# itself, two join with ' and ', three or more take the serial comma.
+function Join-LoaOxford {
+    param([Parameter()][AllowNull()][string[]]$Items)
+    $a = @($Items | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($a.Count -eq 0) { return '' }
+    if ($a.Count -eq 1) { return $a[0] }
+    if ($a.Count -eq 2) { return ($a[0] + ' and ' + $a[1]) }
+    return (($a[0..($a.Count-2)] -join ', ') + ', and ' + $a[-1])
+}
+
 function Build-ExecutiveSummary {
     <#
     .SYNOPSIS
@@ -163,7 +175,16 @@ function Build-ExecutiveSummary {
         [Parameter()][int]$MdoScopedSharedCount = 0,
         # UNASSIGNED MDO-bearing seats, not prepaid totals -- the requirement count and the
         # supply figure must be comparable or the row reads "compliant" on a short tenant.
-        [Parameter()][int]$MdoUnassignedUnits = 0
+        [Parameter()][int]$MdoUnassignedUnits = 0,
+        # EX-Purview tenant-level Purview deployment notice. -1 means NOT MEASURED and
+        # suppresses that workload's clause; 0 is a MEASURED zero. All three default to -1
+        # so every pre-existing caller -- including every test fixture -- renders nothing.
+        # A *Loaded-bool pairing was rejected: a missing key reads as $false, which would
+        # make an unmeasured workload indistinguishable from a measured zero in the WRONG
+        # direction -- accusing a tenant of no Purview on data that was never fetched.
+        [Parameter()][int]$PurviewDlpCount = -1,
+        [Parameter()][int]$PurviewLabelCount = -1,
+        [Parameter()][int]$PurviewRetentionCount = -1
     )
 
     $execRows = [System.Collections.Generic.List[PSCustomObject]]::new()
@@ -665,6 +686,32 @@ function Build-ExecutiveSummary {
         & $addRow "Tenant" "MDO SHARED-MAILBOX NOTICE: $mdoSharedPhrase in scope of Defender for Office 365 policies and carrying no Defender for Office 365 entitlement -- Microsoft's licensing terms require each to hold one in addition to user licensing ($mdoPoolPhrase currently available in the tenant). Options: assign or purchase enough MDO entitlements to cover these mailboxes, or exclude them from the MDO policies." $MdoScopedSharedCount "" ""
     }
 
+    # PURVIEW DEPLOYMENT: these three counts are collected on every run and were, before
+    # this, never surfaced anywhere -- while the per-user Compliance Coverage column reads
+    # "Advanced (entitlement)" off SKU capability alone. Only a workload actually MEASURED
+    # (-1 = unmeasured) is named: a failed collection must never render as a confirmed zero.
+    #
+    # NO LICENSING CLAIM. Emission reads configuration counts only and never touches
+    # entitlement, so this row must not say the named controls are covered, already paid for,
+    # or licensed. On a tenant with no qualifying Purview entitlement that would tell the
+    # customer they own what they would have to buy. A banned-phrase test pins BOTH surfaces.
+    #
+    # It is an INVENTORY, not an assessment: a positive count means a policy object exists.
+    # NOT UNIFORM ACROSS THE THREE, which is why the text names the difference instead of
+    # claiming enforcement is ignored: ComplianceCollection.psm1:454 drops DISABLED labels
+    # before counting, while DLP (:493) and retention (:505) count raw. So one abandoned test
+    # DLP policy suppresses the DLP clause, but five disabled labels do not suppress the label
+    # clause -- they were never counted. A blanket "does not assess enforcement" claim was
+    # 2/3 true and is exactly the kind of small falsehood this notice exists to avoid.
+    $pvParts = @()
+    if ($PurviewDlpCount -eq 0)       { $pvParts += 'no DLP policies' }
+    if ($PurviewLabelCount -eq 0)     { $pvParts += 'no sensitivity labels' }
+    if ($PurviewRetentionCount -eq 0) { $pvParts += 'no retention policies' }
+    if ($pvParts.Count -gt 0) {
+        $pvPhrase = Join-LoaOxford -Items $pvParts
+        & $addRow "Tenant" "PURVIEW DEPLOYMENT NOTICE: $pvPhrase are configured in this tenant. This counts policy objects that exist -- labels only when active, DLP and retention whether enabled or not -- and does not assess how any of them are scoped. The per-user compliance column reports what each license entitles an account to, not what is deployed. Options: compare the two, then decide whether these controls are wanted here, and whether the licensing matches that answer." "" "" ""
+    }
+
     # -- Product-Specific --
     # Decision D7 (2026-07-20, finding #13): every row in this section is DELIBERATELY
     # count-only -- Amount is always "" here, even for rows whose underlying tag books
@@ -831,7 +878,16 @@ function Export-OptimizationSummaryText {
         [Parameter()][bool]$AtpPolicyLoaded = $false,
         [Parameter()][int]$SpoAccessNoMdoCount = 0,
         [Parameter()][int]$MdoScopedSharedCount = 0,
-        [Parameter()][int]$MdoUnassignedUnits = 0
+        [Parameter()][int]$MdoUnassignedUnits = 0,
+        # EX-Purview tenant-level Purview deployment notice. -1 means NOT MEASURED and
+        # suppresses that workload's clause; 0 is a MEASURED zero. All three default to -1
+        # so every pre-existing caller -- including every test fixture -- renders nothing.
+        # A *Loaded-bool pairing was rejected: a missing key reads as $false, which would
+        # make an unmeasured workload indistinguishable from a measured zero in the WRONG
+        # direction -- accusing a tenant of no Purview on data that was never fetched.
+        [Parameter()][int]$PurviewDlpCount = -1,
+        [Parameter()][int]$PurviewLabelCount = -1,
+        [Parameter()][int]$PurviewRetentionCount = -1
     )
 
     $sb = [System.Text.StringBuilder]::new()
@@ -1650,6 +1706,21 @@ function Export-OptimizationSummaryText {
         $txtSharedPhrase = Get-LoaCountPhrase -Count $MdoScopedSharedCount -Singular 'shared mailbox' -Plural 'shared mailboxes'
         $txtPoolPhrase   = Get-LoaCountPhrase -Count $MdoUnassignedUnits -Singular 'unassigned Defender-bearing seat'
         [void]$sb.AppendLine("  MDO shared mailbox scope     : $txtSharedPhrase in scope of Defender for Office 365 policies and carrying no Defender for Office 365 entitlement <- Microsoft's licensing terms require each to hold one in addition to user licensing ($txtPoolPhrase currently available in the tenant). Options: assign or purchase enough MDO entitlements to cover these mailboxes, or exclude them from the MDO policies.")
+    }
+
+    # DIGIT-LEADING BY CONTRACT: M365-AssessmentDoc.ps1:342 captures a COMPLIANCE line only
+    # when it matches ':\s*\d+', and :347 drops it when the value is exactly '0'. Leading
+    # with "no DLP policies..." would be silently dropped -- the exact failure PR #227 fixed.
+    # Gates KEPT IDENTICAL to Build-ExecutiveSummary's; a behavioural parity matrix fails if
+    # either side moves alone. Placement inside LICENSING COMPLIANCE is what routes it into
+    # $result.compliance.
+    $pvTxtParts = @()
+    if ($PurviewDlpCount -eq 0)       { $pvTxtParts += '0 DLP policies' }
+    if ($PurviewLabelCount -eq 0)     { $pvTxtParts += '0 sensitivity labels' }
+    if ($PurviewRetentionCount -eq 0) { $pvTxtParts += '0 retention policies' }
+    if ($pvTxtParts.Count -gt 0) {
+        $pvTxtPhrase = (Join-LoaOxford -Items $pvTxtParts) + ' configured'
+        [void]$sb.AppendLine("  Purview deployment           : $pvTxtPhrase <- a count of policy objects that exist -- labels only when active, DLP and retention whether enabled or not -- and not an assessment of how any of them are scoped. The per-user compliance column reports what each license entitles an account to, not what is deployed. Options: compare the two, then decide whether these controls are wanted here, and whether the licensing matches that answer.")
     }
     [void]$sb.AppendLine("")
 

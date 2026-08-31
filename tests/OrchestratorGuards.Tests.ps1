@@ -1174,3 +1174,52 @@ Describe 'EX-15 / EX-01 predicate logic (inline-replicated against the real cata
         }
     }
 }
+
+Describe 'Purview deployment counts are wired into BOTH summary surfaces' {
+    # Source-scan pin, matching how CaDataLoaded and CombinedArbitrageSeats are pinned here.
+    # Without the orchestrator wiring the feature is dead code on every live run: the counts
+    # are collected, placed on TenantContext, and dropped.
+    BeforeAll {
+        $script:pvOrchSrc = Get-Content -LiteralPath "$PSScriptRoot/../M365-LOA-v08.ps1" -Raw
+    }
+
+    It 'derives each count from its OWN load flag AND its own count field' {
+        # The flag alone is not enough. Pinning only the condition let a SWAPPED count through --
+        # correct flag, wrong source (e.g. $_pvLabels reading DlpPolicyCount inside the
+        # SensitivityLabelsLoaded branch) -- and every Purview test still passed, mutation-proved
+        # by review. These three lines are near-identical, which is exactly where a copy-paste
+        # edit goes wrong. Pin the PAIR.
+        $pairs = @(
+            @{ Var = '_pvDlp';       Flag = 'DlpPoliciesLoaded';       Count = 'DlpPolicyCount' }
+            @{ Var = '_pvLabels';    Flag = 'SensitivityLabelsLoaded'; Count = 'SensitivityLabelCount' }
+            @{ Var = '_pvRetention'; Flag = 'RetentionPoliciesLoaded'; Count = 'RetentionPolicyCount' }
+        )
+        foreach ($p in $pairs) {
+            $rx = [regex]::Escape('$' + $p.Var) + '\s*=\s*if \(\$ComplianceData\.' + $p.Flag +
+                  '\)\s*\{\s*\[int\]\$ComplianceData\.' + $p.Count + '\s*\}'
+            $script:pvOrchSrc | Should -Match $rx -Because "$($p.Var) must pair $($p.Flag) with $($p.Count)"
+        }
+    }
+
+    It 'uses -1 (not 0) as the unmeasured sentinel on every leg' {
+        # A 0 fallback would render a failed fetch as a confirmed zero -- the RC2 defect this
+        # sentinel exists to prevent. One assertion per leg so a single wrong branch is named.
+        foreach ($v in @('_pvDlp', '_pvLabels', '_pvRetention')) {
+            $rx = [regex]::Escape('$' + $v) + '\s*=\s*if \([^
+]*\}\s*else\s*\{\s*-1\s*\}'
+            $script:pvOrchSrc | Should -Match $rx -Because "$v must fall back to -1, never 0"
+        }
+    }
+
+    It 'passes all three into BOTH summary functions' {
+        # TWO occurrences: the exec CSV row and its narrative twin. One alone leaves a surface
+        # silent -- and the narrative is the one the Word report renders.
+        foreach ($p in @('PurviewDlpCount', 'PurviewLabelCount', 'PurviewRetentionCount')) {
+            ([regex]::Matches($script:pvOrchSrc, '-' + $p + '\s')).Count |
+                Should -Be 2 -Because "-$p must feed Build-ExecutiveSummary AND Export-OptimizationSummaryText"
+        }
+        $script:pvOrchSrc | Should -Match '-PurviewDlpCount \$_pvDlp'
+        $script:pvOrchSrc | Should -Match '-PurviewLabelCount \$_pvLabels'
+        $script:pvOrchSrc | Should -Match '-PurviewRetentionCount \$_pvRetention'
+    }
+}
