@@ -1575,7 +1575,7 @@ Describe 'Copilot Watchlist and arbitrage row money attribution (finding #3, nar
 
         [decimal]$e1Row.'Annual Amount (EUR)' | Should -Be ([decimal]90) -Because 'with no slices available the fallback attributes the whole row to E1_TO_BASIC'
         $addOnRow.Users | Should -Be 1 -Because 'tagCount picks up the secondary INACTIVE_ADDON tag'
-        [decimal]$addOnRow.'Annual Amount (EUR)' | Should -Be ([decimal]0) -Because 'catSavings keys on primary category, which is License Arbitrage here, not Shelfware'
+        $addOnRow.'Annual Amount (EUR)' | Should -BeNullOrEmpty -Because 'catSavings keys on primary category (License Arbitrage here, not Shelfware), so the row now renders count-only rather than asserting a zero'
     }
 }
 
@@ -2645,5 +2645,54 @@ Describe 'Posture rows survive the entitlement suffix on coverage cells' {
         $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
         (($result | Where-Object { $_.Tier -eq 'Posture' -and $_.Category -eq 'Security: Advanced' }).Users) | Should -Be 0
         (($result | Where-Object { $_.Tier -eq 'Posture' -and $_.Category -eq 'Security: E5-equivalent' }).Users) | Should -Be 1
+    }
+}
+
+Describe 'Unused Premium Add-Ons is counted, not priced at zero' {
+    # Run 20260831_081535: the sole INACTIVE_ADDON carrier had primary category
+    # 'Shared Mailbox Candidate', so the row's tag-based count said 1 while its
+    # category-based money said 0 -- printing "1 user / EUR 0,00" for a finding whose own
+    # Savings Breakdown reads INACTIVE_ADDON=145.20. A printed zero asserts there is no
+    # money here. Blank says the euros sit elsewhere, which is the treatment the Copilot
+    # Watchlist row already gets. Blank contributes nothing to $tier1Total (derived
+    # independently at :1097), so reconciliation is untouched.
+    It 'renders count-only when the euros are booked under another primary finding' {
+        $rows = @(
+            (New-MockUserRow -UPN 'c@x.com' -AnnualCost 588.48 -Savings 588.48 `
+                -Category 'Shared Mailbox Candidate' -Tags 'SHARED_MBX_CANDIDATE;INACTIVE_ADDON' `
+                -Breakdown 'SHARED_MBX_CANDIDATE=567.72;INACTIVE_ADDON=145.20')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $addOnRow = $result | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -like 'Unused Premium Add-Ons*' }
+        $addOnRow.Users | Should -Be 1
+        $addOnRow.'Annual Amount (EUR)' | Should -BeNullOrEmpty -Because 'a printed 0 claims the finding is worth nothing; it is worth 145.20, booked elsewhere'
+    }
+
+    It 'CONTROL: still prints the amount when the category genuinely books money' {
+        $rows = @(
+            (New-MockUserRow -UPN 'd@x.com' -AnnualCost 145.20 -Savings 145.20 `
+                -Category 'Shelfware' -Tags 'INACTIVE_ADDON' -Breakdown 'INACTIVE_ADDON=145.20')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $addOnRow = $result | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -like 'Unused Premium Add-Ons*' }
+        [decimal]$addOnRow.'Annual Amount (EUR)' | Should -Be ([decimal]145.20)
+    }
+
+    It 'keeps the Category label byte-identical (pinned at SummaryEngine.Tests.ps1:1116)' {
+        $rows = @((New-MockUserRow -UPN 'c@x.com' -Category 'Shared Mailbox Candidate' -Tags 'INACTIVE_ADDON'))
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $addOnRow = $result | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -like 'Unused Premium Add-Ons*' }
+        $addOnRow.Category | Should -Be 'Unused Premium Add-Ons (Visio/Project/PBI/Audio Conf)' -Because 'the explanatory wording belongs in the .txt zero branch, not in a pinned label'
+    }
+
+    It 'does not disturb the Tier 1 subtotal' {
+        $rows = @(
+            (New-MockUserRow -UPN 'c@x.com' -AnnualCost 588.48 -Savings 588.48 `
+                -Category 'Shared Mailbox Candidate' -Tags 'SHARED_MBX_CANDIDATE;INACTIVE_ADDON' `
+                -Breakdown 'SHARED_MBX_CANDIDATE=567.72;INACTIVE_ADDON=145.20')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $sub = ($result | Where-Object { $_.Tier -eq 'Tier 1' -and $_.Category -match 'SUBTOTAL' }).'Annual Amount (EUR)'
+        [decimal]$sub | Should -Be ([decimal]588.48) -Because '$tier1Total sums per-user rows by category and must be unaffected by a blanked display cell'
     }
 }
