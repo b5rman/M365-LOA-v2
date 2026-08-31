@@ -1183,10 +1183,22 @@ Describe 'Purview deployment counts are wired into BOTH summary surfaces' {
         $script:pvOrchSrc = Get-Content -LiteralPath "$PSScriptRoot/../M365-LOA-v08.ps1" -Raw
     }
 
-    It 'derives each count from its OWN load flag, so a failed collection is not a zero' {
-        $script:pvOrchSrc | Should -Match '\$_pvDlp\s*=\s*if \(\$ComplianceData\.DlpPoliciesLoaded\)'
-        $script:pvOrchSrc | Should -Match '\$_pvLabels\s*=\s*if \(\$ComplianceData\.SensitivityLabelsLoaded\)'
-        $script:pvOrchSrc | Should -Match '\$_pvRetention\s*=\s*if \(\$ComplianceData\.RetentionPoliciesLoaded\)'
+    It 'derives each count from its OWN load flag AND its own count field' {
+        # The flag alone is not enough. Pinning only the condition let a SWAPPED count through --
+        # correct flag, wrong source (e.g. $_pvLabels reading DlpPolicyCount inside the
+        # SensitivityLabelsLoaded branch) -- and every Purview test still passed, mutation-proved
+        # by review. These three lines are near-identical, which is exactly where a copy-paste
+        # edit goes wrong. Pin the PAIR.
+        $pairs = @(
+            @{ Var = '_pvDlp';       Flag = 'DlpPoliciesLoaded';       Count = 'DlpPolicyCount' }
+            @{ Var = '_pvLabels';    Flag = 'SensitivityLabelsLoaded'; Count = 'SensitivityLabelCount' }
+            @{ Var = '_pvRetention'; Flag = 'RetentionPoliciesLoaded'; Count = 'RetentionPolicyCount' }
+        )
+        foreach ($p in $pairs) {
+            $rx = [regex]::Escape('$' + $p.Var) + '\s*=\s*if \(\$ComplianceData\.' + $p.Flag +
+                  '\)\s*\{\s*\[int\]\$ComplianceData\.' + $p.Count + '\s*\}'
+            $script:pvOrchSrc | Should -Match $rx -Because "$($p.Var) must pair $($p.Flag) with $($p.Count)"
+        }
     }
 
     It 'uses -1 (not 0) as the unmeasured sentinel on every leg' {

@@ -447,13 +447,27 @@ coverChildren.push(new Paragraph({ children: [new PageBreak()] }));
 // ── COMPLIANCE GAPS ─────────────────────────────────────────────────────────
 coverChildren.push(heading('Licensing Compliance'));
 const compliance = asKvRows(d.compliance);
-if (compliance.length > 0) {
-  coverChildren.push(kvTable(compliance));
+// The Note below DEFINES a licensing gap -- a licence that may need to be added. The Purview
+// deployment row is deliberately not one: it reports how much Purview is CONFIGURED and makes
+// no claim about entitlement (see the PURVIEW DEPLOYMENT NOTICE block in SummaryEngine.psm1).
+// Printing it above that Note tells the customer to buy a licence to close something the row
+// itself says is not a licensing question -- and on a tenant with no other gap it would be the
+// only row under it. So it is split out and rendered without the Note. The banned-phrase tests
+// guard the emitted STRINGS; they cannot see this frame, which lives here.
+const PURVIEW_ROW_LABEL = 'Purview deployment';
+const complianceGapRows = compliance.filter(r => String(r[0]).trim() !== PURVIEW_ROW_LABEL);
+const purviewRows       = compliance.filter(r => String(r[0]).trim() === PURVIEW_ROW_LABEL);
+if (complianceGapRows.length > 0) {
+  coverChildren.push(kvTable(complianceGapRows));
   coverChildren.push(emptyPara());
   coverChildren.push(para([
     txt('Note: ', { bold: true, color: GREY, size: 18 }),
     txt('Compliance gaps represent licenses that may need to be added to maintain policy coverage. Alternatively, exclude affected users from the policy to avoid the compliance cost.', { color: GREY, size: 18 })
   ]));
+}
+if (purviewRows.length > 0) {
+  if (complianceGapRows.length > 0) { coverChildren.push(emptyPara()); }
+  coverChildren.push(kvTable(purviewRows));
 }
 
 coverChildren.push(emptyPara());

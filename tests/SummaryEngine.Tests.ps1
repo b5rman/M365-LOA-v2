@@ -2621,7 +2621,27 @@ Describe 'EX-01 / EX-15 narrative twins in the .txt (LICENSING COMPLIANCE)' {
             $row = @($parsed.compliance | Where-Object { $_[0] -eq 'Purview deployment' })
             $row.Count | Should -Be 1 -Because 'a label carrying a colon, or a value not starting with a digit, drops the row entirely -- M365-AssessmentDoc.ps1:342 requires ":\s*\d+" and :347 skips a bare 0'
             $row[0][1] | Should -BeLike '0 DLP policies*'
-            $row[0][1] | Should -BeLike '*configured policy objects*'
+            $row[0][1] | Should -BeLike '*labels only when active*'
+        }
+
+        It 'a NON-DLP-leading line still reaches the Word payload (labels-only, retention-only)' {
+            # The other parser test uses D=0, so the value always led with '0 DLP policies'.
+            # M365-AssessmentDoc.ps1:342 needs ':\s*\d+' -- if the labels or retention clause
+            # ever stopped leading with a digit, the .txt line would still be PRESENT (so the
+            # parity matrix stays green) while the Word row vanished. Isolate each axis.
+            $cases = @(
+                @{ Stamp = 'PVDOC03'; D = -1; L = 0;  R = -1; Lead = '0 sensitivity labels*' }
+                @{ Stamp = 'PVDOC04'; D = -1; L = -1; R = 0;  Lead = '0 retention policies*' }
+            )
+            foreach ($c in $cases) {
+                $lines = New-ExTxtLines -Stamp $c.Stamp -Extra @{
+                    PurviewDlpCount = $c.D; PurviewLabelCount = $c.L; PurviewRetentionCount = $c.R
+                }
+                $parsed = Invoke-AssessmentDocParse -TxtLines $lines
+                $row = @($parsed.compliance | Where-Object { $_[0] -eq 'Purview deployment' })
+                $row.Count | Should -Be 1 -Because "the $($c.Stamp) shape must survive the real parser, not just appear in the .txt"
+                $row[0][1] | Should -BeLike $c.Lead -Because 'the captured value must lead with a digit'
+            }
         }
 
         It 'a DEPLOYED tenant contributes no Purview row to the Word payload' {
@@ -2812,16 +2832,35 @@ Describe 'PURVIEW DEPLOYMENT NOTICE' {
         $sub = { param($r,$t) ($r | Where-Object { $_.Tier -eq $t -and $_.Category -match 'SUBTOTAL' }).'Annual Amount (EUR)' }
         (& $sub $with 'Tier 1') | Should -BeExactly (& $sub $without 'Tier 1')
         (& $sub $with 'Tier 2') | Should -BeExactly (& $sub $without 'Tier 2')
+        # Pool and Optimization Potential too -- the original pair left two of the four money
+        # figures unchecked. Compare EVERY row carrying an amount, so a new figure added later
+        # is covered without anyone remembering to extend this list.
+        $amounts = { param($r) @($r | Where-Object { $_.'Annual Amount (EUR)' -ne '' -and $null -ne $_.'Annual Amount (EUR)' } |
+                                 ForEach-Object { $_.Category + '||' + $_.'Annual Amount (EUR)' }) }
+        $aWith = & $amounts $with; $aWithout = & $amounts $without
+        $aWith.Count | Should -Be $aWithout.Count -Because 'the notice must add no money-bearing row'
+        ($aWith -join '~')  | Should -BeExactly ($aWithout -join '~') -Because 'no amount anywhere may move'
+        $aWithout.Count | Should -BeGreaterThan 0 -Because 'a fixture with no amounts at all would make this vacuous'
     }
 
     Context 'narrative twin' {
         BeforeAll {
+            # -OmitParams is LOAD-BEARING: without it this helper always BOUND -1, so the
+            # back-compat test exercised the sentinel and never the DEFAULT. A -1 -> 0 default
+            # change on Export-OptimizationSummaryText would then have stayed green while every
+            # pre-existing caller began printing a confirmed zero on unmeasured data.
             function script:New-PvTxt {
-                param($D = -1, $L = -1, $R = -1, [string]$Stamp)
+                param($D = -1, $L = -1, $R = -1, [string]$Stamp, [switch]$OmitParams)
                 $rows = @((New-MockUserRow -UPN 'a@x.com'))
-                $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -PurviewDlpCount $D -PurviewLabelCount $L -PurviewRetentionCount $R
-                $out = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary -OutputFolder $TestDrive -Timestamp $Stamp -PurviewDlpCount $D -PurviewLabelCount $L -PurviewRetentionCount $R
-                ,@(Get-Content -LiteralPath $out -Encoding UTF8)
+                $sum  = @{ UserRows = $rows; SkuInventoryData = @{} }
+                $txt  = @{ UserRows = $rows; OutputFolder = $TestDrive; Timestamp = $Stamp }
+                if (-not $OmitParams) {
+                    foreach ($h in @($sum, $txt)) {
+                        $h['PurviewDlpCount'] = $D; $h['PurviewLabelCount'] = $L; $h['PurviewRetentionCount'] = $R
+                    }
+                }
+                $txt['SummaryRows'] = Build-ExecutiveSummary @sum
+                ,@(Get-Content -LiteralPath (Export-OptimizationSummaryText @txt) -Encoding UTF8)
             }
         }
 
@@ -2832,8 +2871,8 @@ Describe 'PURVIEW DEPLOYMENT NOTICE' {
             $hit[0] | Should -Match ':\s*\d+' -Because 'M365-AssessmentDoc.ps1:342 captures a COMPLIANCE line only when it matches this'
         }
 
-        It 'writes nothing when the counts were not supplied' {
-            $lines = New-PvTxt -Stamp 'PVTXT02'
+        It 'writes nothing when the parameters are OMITTED (the real back-compat path)' {
+            $lines = New-PvTxt -Stamp 'PVTXT02' -OmitParams
             @($lines | Where-Object { $_ -match 'Purview deployment' }).Count | Should -Be 0
         }
 
@@ -2877,6 +2916,8 @@ Describe 'PURVIEW DEPLOYMENT NOTICE' {
                 @{ Name = 'all deployed';            D =  3; L =  5; R =  1; Expect = $false }
                 @{ Name = 'all unmeasured';          D = -1; L = -1; R = -1; Expect = $false }
                 @{ Name = 'deployed + unmeasured';   D =  3; L = -1; R = -1; Expect = $false }
+                @{ Name = 'two measured 0, one unm'; D =  0; L =  0; R = -1; Expect = $true  }
+                @{ Name = 'one measured 0, two unm'; D = -1; L =  0; R = -1; Expect = $true  }
             )
             $rows = @((New-MockUserRow -UPN 'a@x.com'))
             $seen = @()

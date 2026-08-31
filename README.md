@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 6,123 tests
+tests/                                   # 29 Pester test files, 6,129 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -467,9 +467,18 @@ Current: **v0.9.190** -- latest change below; the full history (195 entries) is 
   retention fetch fails or is skipped, that workload is left out of the notice entirely
   rather than counted as absent -- and a run started with compliance collection switched off
   produces no notice at all.
+- **The Word document no longer frames this as something to buy.** The licensing-compliance
+  table in the customer report carries a standing note explaining that the rows above it are
+  licences that may need to be added. That note is correct for the gaps it was written for and
+  wrong for this notice, which makes no licensing claim at all -- and on a tenant with no other
+  gap the Purview row would have been the only row beneath it. It is now reported separately,
+  without that note.
+- **Counting is not identical across the three, and the report says so.** Sensitivity labels are
+  counted only when active, while DLP and retention policies are counted whether enabled or not.
+  Claiming the count ignored enforcement was true of two of the three.
 - **No figure moves anywhere.** The notice carries no amount, enters no subtotal, and every
   total in the report is derived exactly as before.
-- **Test coverage**: gated on 6,123 passing Pester tests (17 added, measured against the
+- **Test coverage**: gated on 6,129 passing Pester tests (23 added, measured against the
   6,106 on the previous release), including a nine-state matrix proving the executive-summary
   row and its narrative twin appear under exactly the same conditions, and a check that runs
   the Word generator's own parser over the produced text to prove the line survives into the

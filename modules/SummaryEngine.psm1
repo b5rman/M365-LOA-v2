@@ -130,6 +130,18 @@ function Get-LoaTagSliceIndex {
     return @{ SliceTotals = $sliceTotals; LegacyTagUsers = $legacyTagUsers }
 }
 
+# Oxford-comma list join, matching the house style set by the PR #201 language sweep
+# (Get-TeamsDependentAddonNote joins with an Oxford 'and', never a bare '; '). One item returns
+# itself, two join with ' and ', three or more take the serial comma.
+function Join-LoaOxford {
+    param([Parameter()][AllowNull()][string[]]$Items)
+    $a = @($Items | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($a.Count -eq 0) { return '' }
+    if ($a.Count -eq 1) { return $a[0] }
+    if ($a.Count -eq 2) { return ($a[0] + ' and ' + $a[1]) }
+    return (($a[0..($a.Count-2)] -join ', ') + ', and ' + $a[-1])
+}
+
 function Build-ExecutiveSummary {
     <#
     .SYNOPSIS
@@ -684,16 +696,20 @@ function Build-ExecutiveSummary {
     # or licensed. On a tenant with no qualifying Purview entitlement that would tell the
     # customer they own what they would have to buy. A banned-phrase test pins BOTH surfaces.
     #
-    # It is an INVENTORY, not an assessment: a positive count means a policy object exists,
-    # not that it is scoped, enabled or enforced. One abandoned test DLP policy suppresses the
-    # DLP clause, which is why the wording describes what was counted and stops there.
+    # It is an INVENTORY, not an assessment: a positive count means a policy object exists.
+    # NOT UNIFORM ACROSS THE THREE, which is why the text names the difference instead of
+    # claiming enforcement is ignored: ComplianceCollection.psm1:454 drops DISABLED labels
+    # before counting, while DLP (:493) and retention (:505) count raw. So one abandoned test
+    # DLP policy suppresses the DLP clause, but five disabled labels do not suppress the label
+    # clause -- they were never counted. A blanket "does not assess enforcement" claim was
+    # 2/3 true and is exactly the kind of small falsehood this notice exists to avoid.
     $pvParts = @()
     if ($PurviewDlpCount -eq 0)       { $pvParts += 'no DLP policies' }
     if ($PurviewLabelCount -eq 0)     { $pvParts += 'no sensitivity labels' }
     if ($PurviewRetentionCount -eq 0) { $pvParts += 'no retention policies' }
     if ($pvParts.Count -gt 0) {
-        $pvPhrase = $pvParts -join ', '
-        & $addRow "Tenant" "PURVIEW DEPLOYMENT NOTICE: $pvPhrase are configured in this tenant. This counts configured policy objects; it does not assess how they are scoped or enforced. The per-user compliance column reports what each license entitles an account to, not what is deployed. Options: compare the two, then decide whether to deploy the missing controls or to revisit the licensing." "" "" ""
+        $pvPhrase = Join-LoaOxford -Items $pvParts
+        & $addRow "Tenant" "PURVIEW DEPLOYMENT NOTICE: $pvPhrase are configured in this tenant. This counts policy objects that exist -- labels only when active, DLP and retention whether enabled or not -- and does not assess how any of them are scoped. The per-user compliance column reports what each license entitles an account to, not what is deployed. Options: compare the two, then decide whether these controls are wanted here, and whether the licensing matches that answer." "" "" ""
     }
 
     # -- Product-Specific --
@@ -1703,8 +1719,8 @@ function Export-OptimizationSummaryText {
     if ($PurviewLabelCount -eq 0)     { $pvTxtParts += '0 sensitivity labels' }
     if ($PurviewRetentionCount -eq 0) { $pvTxtParts += '0 retention policies' }
     if ($pvTxtParts.Count -gt 0) {
-        $pvTxtPhrase = ($pvTxtParts -join ', ') + ' configured'
-        [void]$sb.AppendLine("  Purview deployment           : $pvTxtPhrase <- a count of configured policy objects, not an assessment of how they are scoped or enforced. The per-user compliance column reports what each license entitles an account to, not what is deployed. Options: compare the two, then decide whether to deploy the missing controls or to revisit the licensing.")
+        $pvTxtPhrase = (Join-LoaOxford -Items $pvTxtParts) + ' configured'
+        [void]$sb.AppendLine("  Purview deployment           : $pvTxtPhrase <- a count of policy objects that exist -- labels only when active, DLP and retention whether enabled or not -- and not an assessment of how any of them are scoped. The per-user compliance column reports what each license entitles an account to, not what is deployed. Options: compare the two, then decide whether these controls are wanted here, and whether the licensing matches that answer.")
     }
     [void]$sb.AppendLine("")
 
