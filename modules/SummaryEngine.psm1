@@ -733,18 +733,18 @@ function Build-ExecutiveSummary {
 
     # -- Security Posture --
     $secNone = @($UserRows | Where-Object { $_.'Security Coverage' -eq 'None' -and $_.'Assigned Licenses' -ne '[UNLICENSED]' }).Count
-    $secBasic = @($UserRows | Where-Object { $_.'Security Coverage' -eq 'Basic' }).Count
-    $secAdv = @($UserRows | Where-Object { $_.'Security Coverage' -eq 'Advanced' }).Count
-    $secE5 = @($UserRows | Where-Object { $_.'Security Coverage' -eq 'E5-equivalent' }).Count
+    $secBasic = @($UserRows | Where-Object { $_.'Security Coverage' -like 'Basic*' }).Count
+    $secAdv = @($UserRows | Where-Object { $_.'Security Coverage' -like 'Advanced*' }).Count
+    $secE5 = @($UserRows | Where-Object { $_.'Security Coverage' -like 'E5-equivalent*' }).Count
     & $addRow "Posture" "Security: None" $secNone "" ""
     & $addRow "Posture" "Security: Basic" $secBasic "" ""
     & $addRow "Posture" "Security: Advanced" $secAdv "" ""
     & $addRow "Posture" "Security: E5-equivalent" $secE5 "" ""
 
     $compNone = @($UserRows | Where-Object { $_.'Compliance Coverage' -eq 'None' -and $_.'Assigned Licenses' -ne '[UNLICENSED]' }).Count
-    $compBasic = @($UserRows | Where-Object { $_.'Compliance Coverage' -eq 'Basic' }).Count
-    $compAdv = @($UserRows | Where-Object { $_.'Compliance Coverage' -eq 'Advanced' }).Count
-    $compE5 = @($UserRows | Where-Object { $_.'Compliance Coverage' -eq 'E5-equivalent' }).Count
+    $compBasic = @($UserRows | Where-Object { $_.'Compliance Coverage' -like 'Basic*' }).Count
+    $compAdv = @($UserRows | Where-Object { $_.'Compliance Coverage' -like 'Advanced*' }).Count
+    $compE5 = @($UserRows | Where-Object { $_.'Compliance Coverage' -like 'E5-equivalent*' }).Count
     & $addRow "Posture" "Compliance: None" $compNone "" ""
     & $addRow "Posture" "Compliance: Basic" $compBasic "" ""
     & $addRow "Posture" "Compliance: Advanced" $compAdv "" ""

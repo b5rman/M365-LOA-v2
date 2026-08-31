@@ -493,7 +493,7 @@ Describe 'Build-UserRow' {
                 eDiscoveryPremium = $false; AuditPremium = $false; InsiderRisk = $false; AuditStandard = $false
             }
             $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
-            $row.'Security Coverage' | Should -Be 'Basic'
+            $row.'Security Coverage' | Should -Be 'Basic (entitlement)'
         }
 
         It 'Returns Advanced security when MdoP1 is set' {
@@ -505,7 +505,7 @@ Describe 'Build-UserRow' {
                 eDiscoveryPremium = $false; AuditPremium = $false; InsiderRisk = $false; AuditStandard = $false
             }
             $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
-            $row.'Security Coverage' | Should -Be 'Advanced'
+            $row.'Security Coverage' | Should -Be 'Advanced (entitlement)'
         }
 
         It 'Returns E5-equivalent security when all E5 security caps are set' {
@@ -517,7 +517,7 @@ Describe 'Build-UserRow' {
                 eDiscoveryPremium = $false; AuditPremium = $false; InsiderRisk = $false; AuditStandard = $false
             }
             $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
-            $row.'Security Coverage' | Should -Be 'E5-equivalent'
+            $row.'Security Coverage' | Should -Be 'E5-equivalent (entitlement)'
         }
 
         It 'Returns Basic compliance when AuditStandard is set' {
@@ -529,7 +529,7 @@ Describe 'Build-UserRow' {
                 eDiscoveryPremium = $false; AuditPremium = $false; InsiderRisk = $false; AuditStandard = $true
             }
             $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
-            $row.'Compliance Coverage' | Should -Be 'Basic'
+            $row.'Compliance Coverage' | Should -Be 'Basic (entitlement)'
         }
 
         It 'Returns Advanced compliance when DLP is set' {
@@ -541,7 +541,7 @@ Describe 'Build-UserRow' {
                 eDiscoveryPremium = $false; AuditPremium = $false; InsiderRisk = $false; AuditStandard = $false
             }
             $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
-            $row.'Compliance Coverage' | Should -Be 'Advanced'
+            $row.'Compliance Coverage' | Should -Be 'Advanced (entitlement)'
         }
 
         It 'Returns E5-equivalent compliance when all E5 compliance caps are set' {
@@ -553,7 +553,38 @@ Describe 'Build-UserRow' {
                 eDiscoveryPremium = $true; AuditPremium = $true; InsiderRisk = $true; AuditStandard = $false
             }
             $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
-            $row.'Compliance Coverage' | Should -Be 'E5-equivalent'
+            $row.'Compliance Coverage' | Should -Be 'E5-equivalent (entitlement)'
+        }
+
+        # Run 20260831_081535 had 263 users reading a bare "Advanced" on a tenant with 0 DLP
+        # policies, 0 sensitivity labels and 0 retention policies, and nothing anywhere
+        # contradicted it. These cells report ENTITLEMENT, never deployment; the suffix is
+        # what stops a customer reading them as coverage.
+        It 'never emits a bare coverage level that could be read as deployed coverage' {
+            $ctx = New-MinimalUserContext
+            $ctx.Capabilities = @{
+                DefenderForO365 = $false; IntunePlan1 = $false
+                MdoP1 = $true; MdeP1 = $false; MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false; MdoP2 = $false
+                DLP = $true; AIPPlan1 = $false; eDiscoveryStandard = $false
+                eDiscoveryPremium = $false; AuditPremium = $false; InsiderRisk = $false; AuditStandard = $false
+            }
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.'Security Coverage'   | Should -Not -BeIn @('Basic','Advanced','E5-equivalent')
+            $row.'Compliance Coverage' | Should -Not -BeIn @('Basic','Advanced','E5-equivalent')
+            $row.'Compliance Coverage' | Should -Match '\(entitlement\)$'
+        }
+
+        It 'leaves None unsuffixed -- there is no entitlement to qualify' {
+            $ctx = New-MinimalUserContext
+            $ctx.Capabilities = @{
+                DefenderForO365 = $false; IntunePlan1 = $false
+                MdoP1 = $false; MdeP1 = $false; MdeP2OrBusiness = $false; Mdi = $false; MdcApps = $false; MdoP2 = $false
+                DLP = $false; AIPPlan1 = $false; eDiscoveryStandard = $false
+                eDiscoveryPremium = $false; AuditPremium = $false; InsiderRisk = $false; AuditStandard = $false
+            }
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.'Security Coverage'   | Should -Be 'None'
+            $row.'Compliance Coverage' | Should -Be 'None'
         }
     }
 }

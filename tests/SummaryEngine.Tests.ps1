@@ -2615,3 +2615,35 @@ Describe 'EX-01 / EX-15 narrative twins in the .txt (LICENSING COMPLIANCE)' {
     }
 }
 
+
+Describe 'Posture rows survive the entitlement suffix on coverage cells' {
+    # OutputWriter now emits 'Advanced (entitlement)' rather than a bare 'Advanced'. The six
+    # posture counters at SummaryEngine.psm1:736-738 / :745-747 read those cells; left on
+    # -eq they would all silently drop to zero and six executive-summary rows would read 0.
+    # A grep anchored on "Coverage'] -eq" misses them entirely -- they are written
+    # $_.'Security Coverage' -eq, with no bracket.
+    It 'counts suffixed coverage values' {
+        $rows = @(
+            (New-MockUserRow -UPN 'a@x.com' -SecurityCoverage 'Advanced (entitlement)' -ComplianceCoverage 'Advanced (entitlement)'),
+            (New-MockUserRow -UPN 'b@x.com' -SecurityCoverage 'E5-equivalent (entitlement)' -ComplianceCoverage 'Basic (entitlement)')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        (($result | Where-Object { $_.Tier -eq 'Posture' -and $_.Category -eq 'Security: Advanced' }).Users) | Should -Be 1
+        (($result | Where-Object { $_.Tier -eq 'Posture' -and $_.Category -eq 'Security: E5-equivalent' }).Users) | Should -Be 1
+        (($result | Where-Object { $_.Tier -eq 'Posture' -and $_.Category -eq 'Compliance: Advanced' }).Users) | Should -Be 1
+        (($result | Where-Object { $_.Tier -eq 'Posture' -and $_.Category -eq 'Compliance: Basic' }).Users) | Should -Be 1
+    }
+
+    It 'still counts the legacy unsuffixed form (back-compat for a trimmed or older CSV)' {
+        $rows = @((New-MockUserRow -UPN 'a@x.com' -SecurityCoverage 'Advanced' -ComplianceCoverage 'Advanced'))
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        (($result | Where-Object { $_.Tier -eq 'Posture' -and $_.Category -eq 'Security: Advanced' }).Users) | Should -Be 1
+    }
+
+    It 'does not let Advanced swallow E5-equivalent or vice versa' {
+        $rows = @((New-MockUserRow -UPN 'a@x.com' -SecurityCoverage 'E5-equivalent (entitlement)' -ComplianceCoverage 'None'))
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        (($result | Where-Object { $_.Tier -eq 'Posture' -and $_.Category -eq 'Security: Advanced' }).Users) | Should -Be 0
+        (($result | Where-Object { $_.Tier -eq 'Posture' -and $_.Category -eq 'Security: E5-equivalent' }).Users) | Should -Be 1
+    }
+}

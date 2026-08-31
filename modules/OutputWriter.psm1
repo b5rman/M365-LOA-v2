@@ -179,15 +179,21 @@ function Build-UserRow {
     if ($caps) {
         $hasAdvSec = ($caps.MdoP1 -or $caps.MdeP1 -or $caps.MdeP2OrBusiness -or $caps.Mdi -or $caps.MdcApps)
         $hasE5Sec  = ($caps.MdoP2 -and $caps.MdeP2OrBusiness -and $caps.Mdi -and $caps.MdcApps)
-        if ($hasE5Sec)  { $securityLevel = "E5-equivalent" }
-        elseif ($hasAdvSec) { $securityLevel = "Advanced" }
-        elseif ($caps.DefenderForO365 -or $caps.IntunePlan1) { $securityLevel = "Basic" }
+        # Both levels derive from SKU CAPABILITY -- what the licence entitles the account to
+        # -- and never from deployed configuration. Run 20260831_081535 had 263 users reading
+        # "Advanced" on a tenant with 0 DLP policies, 0 sensitivity labels and 0 retention
+        # policies, with nothing anywhere to contradict it (285 is E5-gated and never fired).
+        # The suffix stops the cell being read as a statement of coverage. 'None' stays
+        # unsuffixed -- there is no entitlement to qualify.
+        if ($hasE5Sec)  { $securityLevel = "E5-equivalent (entitlement)" }
+        elseif ($hasAdvSec) { $securityLevel = "Advanced (entitlement)" }
+        elseif ($caps.DefenderForO365 -or $caps.IntunePlan1) { $securityLevel = "Basic (entitlement)" }
 
         $hasAdvComp = ($caps.DLP -or $caps.AIPPlan1 -or $caps.eDiscoveryStandard)
         $hasE5Comp  = ($caps.eDiscoveryPremium -and $caps.AuditPremium -and $caps.InsiderRisk)
-        if ($hasE5Comp) { $complianceLevel = "E5-equivalent" }
-        elseif ($hasAdvComp) { $complianceLevel = "Advanced" }
-        elseif ($caps.AuditStandard) { $complianceLevel = "Basic" }
+        if ($hasE5Comp) { $complianceLevel = "E5-equivalent (entitlement)" }
+        elseif ($hasAdvComp) { $complianceLevel = "Advanced (entitlement)" }
+        elseif ($caps.AuditStandard) { $complianceLevel = "Basic (entitlement)" }
     }
 
     # -- Last activity dates from ActiveUser report --
