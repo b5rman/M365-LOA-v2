@@ -17,7 +17,7 @@ Pester test count the change was gated on. The current release is summarised in
 - **The remediation engine reads Assessment Category (and the pre-rename
   Recommendation Category column) so formatRec can apply the same heading
   rule.**
-- **Test coverage**: gated on 6,212 passing Pester tests (5 added, measured
+- **Test coverage**: gated on 6,214 passing Pester tests (7 added, measured
   against the 6,207 on v0.9.195).
 
 ### v0.9.195 -- Unlicensed Conditional Access is no longer a P1-buy backlog

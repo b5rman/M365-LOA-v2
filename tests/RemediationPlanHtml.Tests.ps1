@@ -1585,6 +1585,14 @@ Describe 'Shared formatRec render helpers stay byte-identical across heatmap + r
         $script:rpText | Should -Match "scopeCats\[category\] && mapped === gapLabel"
         $script:rpText | Should -Match "'Unlicensed CA Scope':1, 'Shared Mailbox Compliance':1"
     }
+
+    It 'formatRec gap-heading assignment is byte-identical in heatmap and remplan' {
+        $pat = 'const label = \(scopeCats\[category\] && mapped === gapLabel\) \? category : mapped;'
+        $a = [regex]::Match($script:hmText, $pat).Value
+        $b = [regex]::Match($script:rpText, $pat).Value
+        $a | Should -Not -BeNullOrEmpty
+        $a | Should -BeExactly $b
+    }
     It '<fn> is byte-identical in M365-Heatmap.ps1 and M365-RemediationPlan.ps1' -ForEach @(
         @{ fn = 'cleanBody' }, @{ fn = 'extractAmount' }, @{ fn = 'styleNotes' }
         @{ fn = 'getTagLabelStyle' }, @{ fn = 'formatRecBody' }

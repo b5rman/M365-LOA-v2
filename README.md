@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 6,212 tests
+tests/                                   # 29 Pester test files, 6,214 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -457,7 +457,7 @@ Current: **v0.9.196** -- latest change below; the full history (201 entries) is 
 - **The remediation engine reads Assessment Category (and the pre-rename
   Recommendation Category column) so formatRec can apply the same heading
   rule.**
-- **Test coverage**: gated on 6,212 passing Pester tests (5 added, measured
+- **Test coverage**: gated on 6,214 passing Pester tests (7 added, measured
   against the 6,207 on v0.9.195).
 
 ### v0.9.195 -- Unlicensed Conditional Access is no longer a P1-buy backlog

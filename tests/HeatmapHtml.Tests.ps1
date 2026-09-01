@@ -1991,6 +1991,66 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $src | Should -Match "'Unlicensed CA Scope':1, 'Shared Mailbox Compliance':1"
     }
 
+    It 'formatRec heading for a CA rec is the primary on scope cats, gap-label on Dormant' -Skip:(-not $script:hasNode) {
+        function script:Get-FormatRecJs {
+            param([string]$Text)
+            $start = $Text.IndexOf('function formatRec(')
+            if ($start -lt 0) { return $null }
+            $i = $Text.IndexOf('{', $start); if ($i -lt 0) { return $null }
+            $depth = 0; $inS = $null
+            for ($j = $i; $j -lt $Text.Length; $j++) {
+                $c = $Text[$j]
+                if ($inS) { if ($c -eq '\' ) { $j++ } elseif ($c -eq $inS) { $inS = $null }; continue }
+                if ($c -eq "'" -or $c -eq '"' -or $c -eq '`') { $inS = $c; continue }
+                if ($c -eq '{') { $depth++ }
+                elseif ($c -eq '}') { $depth--; if ($depth -eq 0) { return $Text.Substring($start, $j - $start + 1) } }
+            }
+            return $null
+        }
+        $src = Get-Content -LiteralPath $script:scriptPath -Raw
+        $fn = Get-FormatRecJs $src
+        $fn | Should -Not -BeNullOrEmpty -Because 'formatRec must be extractable from M365-Heatmap.ps1'
+        $harness = @"
+const TAG_DISPLAY_LABELS = { CA_COMPLIANCE: 'Licensing Compliance Gap' };
+function escHtml(s){ return String(s); }
+function cleanBody(s){ return s; }
+function extractAmount(body){ return { body: body, amount: '' }; }
+function formatRecBody(body){ return body; }
+function getTagLabelStyle(){ return { border:'#000', bg:'#111', text:'#eee' }; }
+$fn
+function heading(html){
+  const m = String(html).match(/letter-spacing:0.3px">([^<]*)<\/span>/);
+  if (!m) throw new Error('no heading in ' + html);
+  return m[1];
+}
+const rec = 'Account is unlicensed but is targeted by a CA policy.';
+const tags = ['CA_COMPLIANCE'];
+const out = {
+  unlic: heading(formatRec(rec, tags, 'Unlicensed CA Scope')),
+  shared: heading(formatRec(rec, tags, 'Shared Mailbox Compliance')),
+  dormant: heading(formatRec(rec, tags, 'Dormant'))
+};
+if (out.unlic === 'Licensing Compliance Gap') process.exit(2);
+if (out.shared === 'Licensing Compliance Gap') process.exit(3);
+if (out.unlic !== 'Unlicensed CA Scope') process.exit(4);
+if (out.shared !== 'Shared Mailbox Compliance') process.exit(5);
+if (out.dormant !== 'Licensing Compliance Gap') process.exit(6);
+process.stdout.write(JSON.stringify(out));
+"@
+        $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-formatrec-$([guid]::NewGuid().ToString('N')).js")
+        try {
+            [System.IO.File]::WriteAllText($tmp, $harness, [System.Text.Encoding]::UTF8)
+            $raw = & node $tmp 2>&1 | Out-String
+            $LASTEXITCODE | Should -Be 0 -Because "formatRec harness failed:`n$raw"
+            $parsed = $raw | ConvertFrom-Json
+            $parsed.unlic | Should -Be 'Unlicensed CA Scope'
+            $parsed.shared | Should -Be 'Shared Mailbox Compliance'
+            $parsed.dormant | Should -Be 'Licensing Compliance Gap'
+        } finally {
+            Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue
+        }
+    }
+
     It 'showTileModal applies licFilter to CA-family tag matches only, not primary category' {
         $src = Get-Content -LiteralPath $script:scriptPath -Raw
         $xls = Get-Content -LiteralPath "$PSScriptRoot\..\M365-SummaryXLS.ps1" -Raw
