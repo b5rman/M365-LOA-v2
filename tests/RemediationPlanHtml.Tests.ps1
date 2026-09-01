@@ -1577,7 +1577,7 @@ Describe 'Shared formatRec render helpers stay byte-identical across heatmap + r
     # "byte-identical KEEP-IN-SYNC copies" across both post-processors, but the suite only ever
     # checked substring presence -- a one-sided edit could silently diverge the two renderers.
     # This guard fails the moment they drift. formatRec (the wrapper) is deliberately excluded:
-    # its signature legitimately differs -- heatmap formatRec(raw,tags) vs remediation
+    # its signature legitimately differs -- heatmap formatRec(raw,tags,category) vs remediation
     # formatRec(raw,tags,onlyTags).
     It '<fn> is byte-identical in M365-Heatmap.ps1 and M365-RemediationPlan.ps1' -ForEach @(
         @{ fn = 'cleanBody' }, @{ fn = 'extractAmount' }, @{ fn = 'styleNotes' }

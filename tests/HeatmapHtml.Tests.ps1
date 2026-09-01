@@ -1961,6 +1961,33 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $dormTile.users | Should -Be 1
     }
 
+    It 'Unlicensed CA Scope does not chip Licensing Compliance Gap (CA rec stays in RawTags)' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'u@c.com' -Name 'Unlic' -Category 'Unlicensed CA Scope' -AllTags 'CA_COMPLIANCE' -Savings '0' -Tier '3' -Licenses '[UNLICENSED]')
+            (New-HeatmapUserRow -Upn 'm@c.com' -Name 'Combo' -Category 'Unlicensed CA Scope' -AllTags 'CA_MDO_COMBINED' -Savings '0' -Tier '3' -Licenses '[UNLICENSED]')
+            (New-HeatmapUserRow -Upn 'r@c.com' -Name 'Risk' -Category 'Unlicensed CA Scope' -AllTags 'RISK_CA_COMPLIANCE' -Savings '0' -Tier '3' -Licenses '[UNLICENSED]')
+            (New-HeatmapUserRow -Upn 'd@c.com' -Name 'Dorm' -Category 'Dormant' -AllTags 'DORMANT;CA_COMPLIANCE' -Savings '400' -Tier '1' -Licenses 'SPE_E3')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'ca-scope-chip')
+        $users = Get-UsersA3 $html
+        foreach ($upn in @('u@c.com','m@c.com','r@c.com')) {
+            $u = @($users | Where-Object { $_.UPN -eq $upn })[0]
+            @($u.Tags) | Should -Not -Contain 'Licensing Compliance Gap' -Because "$upn primary already names the CA-scope finding; a P1-buy chip restates it wrongly"
+        }
+        @((@($users | Where-Object { $_.UPN -eq 'u@c.com' })[0].RawTags)) | Should -Contain 'CA_COMPLIANCE'
+        @((@($users | Where-Object { $_.UPN -eq 'm@c.com' })[0].RawTags)) | Should -Contain 'CA_MDO_COMBINED'
+        @((@($users | Where-Object { $_.UPN -eq 'r@c.com' })[0].RawTags)) | Should -Contain 'RISK_CA_COMPLIANCE'
+        @((@($users | Where-Object { $_.UPN -eq 'd@c.com' })[0].Tags)) | Should -Contain 'Licensing Compliance Gap' -Because 'licensed CA as a secondary on another primary still chips'
+    }
+
+    It 'formatRec labels CA-family recs Unlicensed CA Scope when that is the primary' {
+        $src = Get-Content -LiteralPath $script:scriptPath -Raw
+        $src | Should -Match 'formatRec\(u\.Rec, u\.RawTags, u\.Category\)'
+        $src | Should -Match "category === 'Unlicensed CA Scope' && caScopeTags\[tag\]"
+        $src | Should -Match "caScopeTags = \{ CA_COMPLIANCE:1, CA_MDO_COMBINED:1, RISK_CA_COMPLIANCE:1 \}"
+        $src | Should -Match "caScopeChipTags = @\('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE'\)"
+    }
+
     It 'showTileModal applies licFilter to CA-family tag matches only, not primary category' {
         $src = Get-Content -LiteralPath $script:scriptPath -Raw
         $xls = Get-Content -LiteralPath "$PSScriptRoot\..\M365-SummaryXLS.ps1" -Raw

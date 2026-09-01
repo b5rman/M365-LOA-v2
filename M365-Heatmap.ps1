@@ -334,7 +334,12 @@ $userData = foreach ($r in $assessableRows) {
     $allTagsRaw = $r.'All Tags'
     if ($allTagsRaw) {
         $tagList = @($allTagsRaw -split '\s*;\s*' | Where-Object { $_ })
+        # Unlicensed CA Scope already is the CA-scope finding. DisplayMap still maps
+        # these tags to 'Licensing Compliance Gap', which would put a P1-buy chip on a
+        # row whose primary says not to buy P1. RawTags stay 1:1 for formatRec.
+        $caScopeChipTags = @('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE')
         foreach ($tag in $tagList) {
+            if ($cat -eq 'Unlicensed CA Scope' -and $caScopeChipTags -contains $tag) { continue }
             $mapped = if ($_tagDisplayMap.ContainsKey($tag)) { $_tagDisplayMap[$tag] } else { $null }
             if ($mapped -and $mapped -ne $cat -and $mapped -ne $_tagDisplayMap['COPILOT_ACTIVE'] -and $mapped -notin $secondaryCats) {
                 $secondaryCats += $mapped
@@ -3169,11 +3174,12 @@ function formatRecBody(body) {
   callouts.forEach(function(s){ out += styleNotes(escHtml(s)); });
   return out;
 }
-function formatRec(raw, tags) {
+function formatRec(raw, tags, category) {
   if (!raw) return '<span style="color:var(--text-dim)">No assessment text available.</span>';
   const parts = raw.split(' | ').filter(p => p.trim());
   const tagArr = Array.isArray(tags) ? tags : (tags ? [tags] : []);
   if (parts.length === 0) return escHtml(raw);
+  const caScopeTags = { CA_COMPLIANCE:1, CA_MDO_COMBINED:1, RISK_CA_COMPLIANCE:1 };
   const items = parts.map((p, i) => {
     const tag = (i < tagArr.length) ? tagArr[i] : null;
     // COPILOT_ACTIVE as a SECONDARY finding renders on the Copilot Adoption tab instead of the
@@ -3191,8 +3197,11 @@ function formatRec(raw, tags) {
       : '';
 
     if (tag) {
-      // Tag-based label rendering
-      const label = TAG_DISPLAY_LABELS[tag] || tag.replace(/_/g, ' ');
+      // Tag-based label rendering. CA-family recs on an Unlicensed CA Scope row
+      // keep the primary name -- DisplayMap still says Licensing Compliance Gap.
+      const label = (category === 'Unlicensed CA Scope' && caScopeTags[tag])
+        ? category
+        : (TAG_DISPLAY_LABELS[tag] || tag.replace(/_/g, ' '));
       const ls = getTagLabelStyle(tag);
       return '<li style="margin-bottom:12px;padding:8px 10px;background:var(--navy-surface);border-radius:6px;border-left:3px solid ' + ls.border + '">'
         + '<span style="display:inline-block;background:' + ls.bg + ';color:' + ls.text + ';font-size:10px;font-weight:700;padding:2px 8px;border-radius:20px;margin-bottom:4px;letter-spacing:0.3px">' + escHtml(label) + '</span>'
@@ -3598,7 +3607,7 @@ function showUserDetail(u) {
     <hr class="modal-divider">
     <div class="modal-field">
       <div class="mf-label">Assessments</div>
-      <div class="modal-rec" style="margin-top:6px">${formatRec(u.Rec, u.RawTags)}</div>
+      <div class="modal-rec" style="margin-top:6px">${formatRec(u.Rec, u.RawTags, u.Category)}</div>
     </div>`;
   if (activeTileIdx >= 0) {
     setTimeout(function() { mb.style.cursor = 'pointer'; mb.dataset.backTile = activeTileIdx; }, 0);
