@@ -41,7 +41,7 @@ Pester test count the change was gated on. The current release is summarised in
   cost, and asks for the mailbox to be licensed or removed. It makes this claim only
   where every licence on the account is one the catalogue actually knows, so an
   unrecognised product is never treated as proof that no mailbox is included.
-- **Test coverage**: gated on 6,225 passing Pester tests (9 added, measured against
+- **Test coverage**: gated on 6,228 passing Pester tests (12 added, measured against
   the 6,216 on the previous release).
 
 ### v0.9.198 -- Tile subtitles read the same way

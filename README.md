@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 6,217 tests
+tests/                                   # 29 Pester test files, 6,228 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -481,7 +481,7 @@ Current: **v0.9.199** -- latest change below; the full history (204 entries) is 
   cost, and asks for the mailbox to be licensed or removed. It makes this claim only
   where every licence on the account is one the catalogue actually knows, so an
   unrecognised product is never treated as proof that no mailbox is included.
-- **Test coverage**: gated on 6,225 passing Pester tests (9 added, measured against
+- **Test coverage**: gated on 6,228 passing Pester tests (12 added, measured against
   the 6,216 on the previous release).
 
 ### v0.9.198 -- Tile subtitles read the same way

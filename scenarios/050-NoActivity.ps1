@@ -461,6 +461,54 @@
         # BF-165: $rightSize050Fired is now assigned ONCE, above the note builders, from this
         # exact condition (see the comment there); the flat-removal branch below still reads
         # it as $false.
+        # HOISTED out of the right-size block (CodeRabbit #241, Major -- CONFIRMED by
+        # reproduction). The suite-less determination and the card built from it were both
+        # inside `if ($rightSize050Fired)`, so they only ever ran for an account that had
+        # signed in within 30 days or held a Cloud PC. The same jolien.lemahieu stack at
+        # DaysSinceSignIn = 45 -- neither "recent" nor dormant, on a tenant configured with a
+        # larger -InactiveSignInDays -- walked past the guard into the flat-removal branch and
+        # booked the FULL EUR 351.60/yr. Verified before and after against the real Evaluate.
+        #
+        # These reads are pure ($tenant / $ctx only, nothing between here and their old site
+        # mutates them), so hoisting changes no right-size behaviour; it only makes the answer
+        # available to the flat-removal branch as well.
+        $noActBaseSku = $null
+        $noActSkuData = if ($tenant) { $tenant.SkuData } else { $null }
+        if ($noActSkuData) {
+            $noActPremiumSet = Get-PremiumSuiteSet -SkuData $noActSkuData -IncludeBusinessFamily
+            $noActBaseSku = $ctx.SkuList | Where-Object { Test-IsPremiumSuite -Sku $_ -Set $noActPremiumSet -SkuData $noActSkuData } | Select-Object -First 1
+        }
+        $noActNoTeams = Test-SkuIsNoTeams -Sku $noActBaseSku -SkuData $noActSkuData
+
+        # Test-IsPremiumSuite is the right question for "which suite do we downgrade", but it
+        # is NOT the right question for "is this stack nothing but add-ons". SPE_E3_RPA1 is
+        # Microsoft 365 E3 - Unattended License at EUR 84.00/mo -- a full E3 suite by price and
+        # by name -- yet it answers False, deliberately: it is off premiumSuites and its
+        # catalogue row is pinned ABSENT by FU-24. Calling it "an add-on" would be plainly
+        # false to any reader of the card. A catalogue-knownness probe cannot separate the two
+        # either (measured: NEITHER Project, Power BI, Visio NOR SPE_E3_RPA1 carries a
+        # suiteIncludes row or a capability profile -- add-ons legitimately have none).
+        #
+        # So the unattended class is excluded by the membership rule 274-UnattendedRpaReview
+        # already vetted (274:135-136), rather than a second private spelling of it. Its
+        # holders keep the behaviour they have today: this scenario's treatment of unattended
+        # RPA licences is its own money question (the repo's position at 255/256/270 is that
+        # their usage is deliberately unobservable), and it is not this PR's to answer.
+        $noActUnattended050 = @($ctx.SkuList | Where-Object {
+            $clean050 = $_ -replace '[\u200B\uFEFF]', ''
+            ($clean050 -notmatch '(?i)^POWERAUTOMATE') -and ($clean050 -match '(?i)(unattended|_RPA1(_|$))')
+        }).Count -gt 0
+        $noActAddonOnly050 = ((-not $noActBaseSku) -and (-not $noActUnattended050))
+
+        # ONE text, TWO emission sites (right-size and flat-removal). Built here rather than
+        # duplicated, because a private second copy is exactly the drift that hid BF-008.
+        $naStack050 = ($ctx.SkuList | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
+        $noActAddonOnlyText050 = if ($noActSkuData) {
+            "No M365 workload activity was measured for this account, and it holds no suite that a cheaper plan could replace -- the licences here are add-ons ($naStack050). Some add-ons, Project and Visio among them, publish no per-user usage report, so an absence of workload activity does not establish that they are unused. Review with the account's owner whether these licences are still needed."
+        } else {
+            "No M365 workload activity was measured for this account. The license catalogue was not available on this run, so whether a cheaper plan could replace what this account holds ($naStack050) could not be established. Review with the account's owner whether these licences are still needed."
+        }
+
         if ($rightSize050Fired) {
             $activityDetail = @()
             if ($hasCloudPc) {
@@ -547,13 +595,6 @@
             # unguarded call here would silently delete the whole NO_ACTIVITY finding rather
             # than fail loudly. No catalogue means no base, which means the with-Teams
             # (dearer) target, which is the conservative answer.
-            $noActBaseSku = $null
-            $noActSkuData = if ($tenant) { $tenant.SkuData } else { $null }
-            if ($noActSkuData) {
-                $noActPremiumSet = Get-PremiumSuiteSet -SkuData $noActSkuData -IncludeBusinessFamily
-                $noActBaseSku = $ctx.SkuList | Where-Object { Test-IsPremiumSuite -Sku $_ -Set $noActPremiumSet -SkuData $noActSkuData } | Select-Object -First 1
-            }
-            $noActNoTeams = Test-SkuIsNoTeams -Sku $noActBaseSku -SkuData $noActSkuData
 
             # Sol review (PR #241): the same defect this PR fixes for add-on-ONLY stacks was
             # live one shape wider. Both right-size legs priced the swap as
@@ -691,25 +732,16 @@
                 # DELIBERATELY NOT on the CPC arm above: a Cloud PC holder with no suite
                 # genuinely needs E3, which carries the Windows/Intune/Entra prerequisites
                 # the Cloud PC depends on, so that swap has a real rationale (BF-132).
-                if (-not $noActBaseSku) {
+                if ($noActAddonOnly050) {
+                    # Text and the two-state catalogue distinction now live above the
+                    # right-size block, shared with the flat-removal arm (CodeRabbit #241).
+                    # The old wording asserted "it signed in recently", which was already
+                    # wrong on this path when $rightSize050Fired was true via $hasCloudPc
+                    # alone -- a Cloud PC holder 400 days idle read as a recent sign-in
+                    # (CodeRabbit #241, minor). The shared text makes no recency claim.
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'NO_ACTIVITY'; $rec.Category = 'No Activity'
-                    $naStack050 = ($ctx.SkuList | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
-                    # Local review, medium: $noActBaseSku is null in TWO different states --
-                    # the account genuinely holds no suite, and the SKU catalogue was not
-                    # available to answer the question at all ($noActSkuData null at :551-556,
-                    # which leaves it null whatever the account holds). Asserting "these are
-                    # add-ons" in the second state calls Microsoft 365 E5 an add-on, which the
-                    # pre-existing SPE_E5-with-null-SkuData fixture reproduces exactly. The
-                    # orchestrator dereferences SkuData.SuiteIncludes.Count right after
-                    # Initialize-SkuData, so a live run aborts before reaching here -- but an
-                    # unreachable-today falsehood is still a falsehood, and this file is invoked
-                    # directly by tests and ad hoc previews. So the two states get two sentences.
-                    $rec.Text = if ($noActSkuData) {
-                        "No M365 workload activity was measured for this account, but it signed in recently and holds no suite that a cheaper plan could replace -- the licences here are add-ons ($naStack050). Some add-ons, Project and Visio among them, publish no per-user usage report, so an absence of workload activity does not establish that they are unused. Review with the account's owner whether these licences are still needed."
-                    } else {
-                        "No M365 workload activity was measured for this account, but it signed in recently. The license catalogue was not available on this run, so whether a cheaper plan could replace what this account holds ($naStack050) could not be established. Review with the account's owner whether these licences are still needed."
-                    }
+                    $rec.Text = $noActAddonOnlyText050
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                     $results.Add($rec)
                     return $results.ToArray()
@@ -1084,7 +1116,18 @@
             # stays exactly as it is. The sibling COLD_STORAGE card further down is deliberately
             # untouched -- it books nothing, and its evidence (mailbox/OneDrive size) is
             # measured independently of this report.
-            if (-not $m365AppMeasured050) {
+            if ($noActAddonOnly050) {
+                # CodeRabbit #241 (Major), CONFIRMED by reproduction: the suite-less guard used
+                # to live only in the right-size block, so this account reached the branch below
+                # and booked its FULL stack whenever the sign-in fell outside the 30-day window
+                # -- the very defect v0.9.199 exists to fix, reached by a different route.
+                # Same three-state shape as the unmeasured-apps arm beside it: keep the card,
+                # book nothing, say why. TIER 2 for the D5 reason documented there.
+                $rec.Text = "$noActAddonOnlyText050$storageWarning$powerPlatNote$copilotNote$complianceNote$holdWarning"
+                $rec.Savings = 0
+                $rec.Confidence = 'Review'
+                $rec.Tier = 2
+            } elseif (-not $m365AppMeasured050) {
                 $rec.Text = "Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), and no email, Teams, OneDrive or SharePoint activity was recorded for this account. The zero-usage reading therefore rests in part on data this run did not collect -- verify app usage before treating the license as a candidate for removal or reassignment. If app usage is confirmed absent, the license would free approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2'))/yr.$storageWarning$powerPlatNote$copilotNote$complianceNote$holdWarning"
                 $rec.Savings = 0
                 $rec.Confidence = 'Review'

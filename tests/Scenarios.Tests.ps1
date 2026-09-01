@@ -41200,7 +41200,19 @@ Describe 'Batch C2 -- BF-091: 050 right-size targets follow the held suite Teams
         $res = Invoke-Scenarios -Scenarios @($script:c2s050) -Context $c -TenantContext $script:c2t050
         $rec = @($res | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Not -Match 'no Teams' -Because 'an unresolvable base keeps the with-Teams (dearer) target'
+        # WHAT THIS CAN ACTUALLY PROVE (CodeRabbit #241 -- the negative match alone was
+        # vacuous, and adding a positive one showed why). With no resolvable premium base the
+        # card names NO target: the add-on carve-out removes every non-Cloud-PC licence from
+        # the delta, so on this arm the figure is MonthlyCost - cpc - (everything else) - E3
+        # price, which is negative by construction, and the no-figure arm renders instead.
+        # The original invariant -- "an unresolvable base keeps the dearer with-Teams target"
+        # -- is therefore unreachable here, and what replaced it is STRONGER in the same
+        # direction: unknown cannot enlarge the figure because no figure is booked at all.
+        # Asserted positively so this cannot pass on an empty or unrelated string.
+        $rec.Savings | Should -Be 0 -Because 'an unresolvable base must not book a right-size saving'
+        $rec.Text | Should -Match 'Review whether the usage pattern justifies' -Because 'the no-figure arm is what renders, and it must actually be this card'
+        $rec.Text | Should -Not -Match ([char]0x20AC) -Because 'no euro figure may be quoted for a downgrade the card cannot justify'
+        $rec.Text | Should -Not -Match 'no Teams' -Because 'an unresolvable base never resolves to the no-Teams (cheaper) target'
     }
 }
 
@@ -62805,9 +62817,31 @@ Describe 'A mailbox the licence does not entitle is named, and not priced as an 
         $c.SkuList = @('SOME_UNKNOWN_SKU_SPELLING'); $c.MailboxType = 'UserMailbox'
         $c.MdoPolicyCoverage = 'SafeAttachments'; $c.MdoCoverageNonBuiltIn = $true
         $r = @(Invoke-Scenarios -Scenarios @($script:mbx110) -Context $c -TenantContext (New-TestTenantContext))
-        foreach ($card in @($r | Where-Object { $_.Tag -eq 'MDO_COMPLIANCE' })) {
+        # The card must EXIST before its text is judged: a foreach over an empty result set
+        # runs zero times and the -Not -Match below would pass on a suppressed card, which is
+        # the vacuity this suite bans (CodeRabbit #241).
+        $cards = @($r | Where-Object { $_.Tag -eq 'MDO_COMPLIANCE' })
+        $cards.Count | Should -BeGreaterThan 0 -Because 'the MDO gap itself is real and must still be reported'
+        foreach ($card in $cards) {
             $card.Text | Should -Not -Match 'entitles no mailbox' -Because 'unknown must never become an accusation'
         }
+    }
+
+    # CodeRabbit #241, Major -- MEASURED against the real catalogue, where exactly two alias
+    # spellings have data only under their canonical: M365_E5_SUITE_COMPONENTS and
+    # SMB_BUSINESS. Both are the documented exceptions to PR #181's drift guard, which is why
+    # a reviewer reasoning from that guard concluded the gap was unreachable. SMB_BUSINESS is
+    # Microsoft 365 Apps for business and grants NO mailbox, so the un-resolved probe was
+    # suppressing this finding on exactly the product it exists to catch.
+    It 'a held alias whose catalogue data lives under its canonical still reaches the finding' {
+        $c = New-BaseUserContext
+        $c.SkuList = @('SMB_BUSINESS'); $c.MailboxType = 'UserMailbox'
+        $c.MdoPolicyCoverage = 'SafeAttachments'; $c.MdoCoverageNonBuiltIn = $true
+        $r = @(Invoke-Scenarios -Scenarios @($script:mbx110) -Context $c -TenantContext (New-TestTenantContext))
+        $cards = @($r | Where-Object { $_.Tag -eq 'MDO_COMPLIANCE' })
+        $cards.Count | Should -BeGreaterThan 0 -Because 'the MDO gap is real for this account'
+        $cards[0].Text | Should -Match 'entitles no mailbox' -Because 'Apps for business grants no mailbox, and the alias hop is what lets the probe see that'
+        $cards[0].ComplianceCost | Should -Be 0 -Because 'buying MDO for a mailbox the licence does not cover is not the remedy'
     }
 }
 
@@ -62931,6 +62965,39 @@ Describe 'A suite swap needs a suite to swap -- add-on-only stacks are not offer
         $card[0].Metadata.ContainsKey('NoActRightsizeSave') | Should -BeTrue -Because 'the D5 trap books full AnnualCost on a Tier-1 rec whose Savings is 0'
         $card[0].Metadata['NoActRightsizeSave'] | Should -Be 0
         $card[0].Text | Should -Not -Match 'Potential savings' -Because 'no figure may be quoted for a swap that does not save'
+    }
+
+    # CodeRabbit #241, Major -- CONFIRMED by reproduction before the fix. The suite-less guard
+    # lived INSIDE the right-size block, which only runs when the account signed in within 30
+    # days or holds a Cloud PC. The same jolien stack at 45 days -- neither recent nor dormant
+    # on a tenant configured with a larger -InactiveSignInDays -- walked past it into the
+    # flat-removal branch and booked the FULL stack at Tier 1 / High. The window is real, not
+    # theoretical, so it is pinned at both ends.
+    It 'the add-on-only determination holds outside the right-size sign-in window' {
+        foreach ($days in @(7, 45, 120)) {
+            $ctx = New-AddonOnlyCtx @('POWER_BI_STANDARD','PROJECTPROFESSIONAL')
+            $ctx.DaysSinceSignIn = $days
+            $t = New-TestTenantContext
+            $t['InactiveSignInDays'] = 180   # so $days is neither "recent" (<30) nor dormant
+            $r = @(Invoke-Scenarios -Scenarios @($script:noSuite050) -Context $ctx -TenantContext $t)
+            $card = @($r | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+            $card.Count | Should -Be 1 -Because "the seat still needs an assessment at $days days"
+            $card[0].Savings | Should -Be 0 -Because "at $days days the stack is still add-ons whose usage is unmeasurable"
+            $card[0].Tier | Should -Be 2 -Because "a Tier-1 rec with Savings 0 books full AnnualCost (D5) -- at $days days"
+            $card[0].Confidence | Should -Be 'Review'
+            $card[0].Text | Should -Match 'no per-user usage report' -Because "the reason must travel with the card at $days days"
+        }
+    }
+
+    It 'the card claims no sign-in recency, since it fires on paths where there is none' {
+        # $rightSize050Fired can be true via $hasCloudPc alone, so the old wording told a
+        # 400-day-idle Cloud PC holder it had "signed in recently" (CodeRabbit #241, minor).
+        $ctx = New-AddonOnlyCtx @('POWER_BI_STANDARD','PROJECTPROFESSIONAL')
+        $ctx.DaysSinceSignIn = 400
+        $r = @(Invoke-Scenarios -Scenarios @($script:noSuite050) -Context $ctx -TenantContext (New-TestTenantContext))
+        $card = @($r | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        $card.Count | Should -Be 1
+        $card[0].Text | Should -Not -Match 'signed in recently' -Because 'the card fires on paths where no recent sign-in exists'
     }
 }
 

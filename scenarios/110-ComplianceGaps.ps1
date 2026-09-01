@@ -230,12 +230,30 @@
         $mbxSkuData110 = if ($tenant) { $tenant.SkuData } else { $null }
         $mbxCaps110 = if ($mbxSkuData110) { $mbxSkuData110.PlanCapabilities } else { $null }
         $mbxSuites110 = if ($mbxSkuData110) { $mbxSkuData110.SuiteIncludes } else { $null }
+        # The knownness probe must resolve aliases exactly as Test-SkuGrantsMailbox does
+        # (Helpers' Get-PlanCapabilities hops PlanCapabilityAliases first), or a held alias
+        # whose data lives only under its canonical reads as "unknown" and silently suppresses
+        # the disclosure. CodeRabbit #241 rated this Major; a local reviewer had rated the same
+        # observation a low-confidence hunch on the grounds that PR #181's drift guard gives
+        # essentially every alias its own SuiteIncludes row. Measured against the real
+        # catalogue, TWO spellings reach it -- and they are the two documented exceptions to
+        # that very guard: M365_E5_SUITE_COMPONENTS (the rowless component SKU on the
+        # allowlist) and SMB_BUSINESS (excused by predicate, its canonical O365_BUSINESS being
+        # rowless too). SMB_BUSINESS is Microsoft 365 Apps for business, which grants NO
+        # mailbox -- exactly the population this finding is for, so the gap was suppressing a
+        # real finding on a real product, not a theoretical one.
         $mbxKnown110 = $true
         foreach ($s110 in @($ctx.SkuList)) {
-            $capKnown = ($null -ne $mbxCaps110 -and $mbxCaps110.ContainsKey($s110) -and
-                         $null -ne $mbxCaps110[$s110].ExchangeTier)
-            $rowKnown = ($null -ne $mbxSuites110 -and $mbxSuites110.ContainsKey($s110))
-            if (-not ($capKnown -or $rowKnown)) { $mbxKnown110 = $false; break }
+            $canon110 = Resolve-SkuCanonicalBase -Sku $s110 -SkuData $mbxSkuData110
+            $known110 = $false
+            foreach ($probe110 in @($s110, $canon110)) {
+                if ([string]::IsNullOrWhiteSpace([string]$probe110)) { continue }
+                $capKnown = ($null -ne $mbxCaps110 -and $mbxCaps110.ContainsKey($probe110) -and
+                             $null -ne $mbxCaps110[$probe110].ExchangeTier)
+                $rowKnown = ($null -ne $mbxSuites110 -and $mbxSuites110.ContainsKey($probe110))
+                if ($capKnown -or $rowKnown) { $known110 = $true; break }
+            }
+            if (-not $known110) { $mbxKnown110 = $false; break }
         }
         $heldGrants110 = @($ctx.SkuList | ForEach-Object { Test-SkuGrantsMailbox -Sku $_ -SkuData $mbxSkuData110 })
         $mailboxUnentitled110 = ($ctx.IsLicensed -and $ctx.MailboxType -eq 'UserMailbox' -and $mbxKnown110 -and
