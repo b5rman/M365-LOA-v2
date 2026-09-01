@@ -1578,7 +1578,13 @@ Describe 'Shared formatRec render helpers stay byte-identical across heatmap + r
     # checked substring presence -- a one-sided edit could silently diverge the two renderers.
     # This guard fails the moment they drift. formatRec (the wrapper) is deliberately excluded:
     # its signature legitimately differs -- heatmap formatRec(raw,tags,category) vs remediation
-    # formatRec(raw,tags,onlyTags).
+    # formatRec(raw,tags,onlyTags,category).
+
+    It 'formatRec relabels Licensing Compliance Gap recs on Unlicensed CA Scope / Shared Mailbox Compliance' {
+        $script:rpText | Should -Match 'formatRec\(u\.Rec, recTags, onlyTags, u\.Category\)'
+        $script:rpText | Should -Match "scopeCats\[category\] && mapped === gapLabel"
+        $script:rpText | Should -Match "'Unlicensed CA Scope':1, 'Shared Mailbox Compliance':1"
+    }
     It '<fn> is byte-identical in M365-Heatmap.ps1 and M365-RemediationPlan.ps1' -ForEach @(
         @{ fn = 'cleanBody' }, @{ fn = 'extractAmount' }, @{ fn = 'styleNotes' }
         @{ fn = 'getTagLabelStyle' }, @{ fn = 'formatRecBody' }

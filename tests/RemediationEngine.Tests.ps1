@@ -321,6 +321,7 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
             'Estimated Compliance Cost (EUR)' = '0'
             'Assigned Licenses' = 'Microsoft 365 E3; Visio Plan 2'
             'Annual License Cost (EUR)' = '662,16'
+            'Assessment Category' = 'Disabled Account'
             'Assessment' = 'Account sign-in is blocked -- review whether the license can be removed.'
         }
         $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:actionData -Config $script:cfg
@@ -329,6 +330,7 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
         $u.AnnualCostEUR | Should -Be 662.16
         $u.Rec | Should -BeLike '*sign-in is blocked*'
         $u.AllTags | Should -Be 'DISABLED_ACCOUNT'
+        $u.Category | Should -Be 'Disabled Account'
     }
 
     It 'reads the legacy Recommendation column from a pre-rename CSV (dual-key)' {

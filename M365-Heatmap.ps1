@@ -334,14 +334,14 @@ $userData = foreach ($r in $assessableRows) {
     $allTagsRaw = $r.'All Tags'
     if ($allTagsRaw) {
         $tagList = @($allTagsRaw -split '\s*;\s*' | Where-Object { $_ })
-        # Unlicensed CA Scope already is the CA-scope finding. DisplayMap still maps
-        # these tags to 'Licensing Compliance Gap', which would put a P1-buy chip on a
-        # row whose primary says not to buy P1. RawTags stay 1:1 for formatRec.
-        $caScopeChipTags = @('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE')
+        # Unlicensed CA Scope / Shared Mailbox Compliance already name the scope
+        # finding. DisplayMap still maps CA/PIM/MDO/risk tags to 'Licensing
+        # Compliance Gap', which would put a P1-buy chip on those rows.
+        $gapLabel = $_tagDisplayMap['CA_COMPLIANCE']
+        $scopeCats = @('Unlicensed CA Scope','Shared Mailbox Compliance')
         foreach ($tag in $tagList) {
-            if ($cat -eq 'Unlicensed CA Scope' -and $caScopeChipTags -contains $tag) { continue }
             $mapped = if ($_tagDisplayMap.ContainsKey($tag)) { $_tagDisplayMap[$tag] } else { $null }
-            if ($mapped -and $mapped -ne $cat -and $mapped -ne $_tagDisplayMap['COPILOT_ACTIVE'] -and $mapped -notin $secondaryCats) {
+            if ($mapped -and $mapped -ne $cat -and $mapped -ne $_tagDisplayMap['COPILOT_ACTIVE'] -and -not ($scopeCats -contains $cat -and $mapped -eq $gapLabel) -and $mapped -notin $secondaryCats) {
                 $secondaryCats += $mapped
             }
         }
@@ -3179,7 +3179,8 @@ function formatRec(raw, tags, category) {
   const parts = raw.split(' | ').filter(p => p.trim());
   const tagArr = Array.isArray(tags) ? tags : (tags ? [tags] : []);
   if (parts.length === 0) return escHtml(raw);
-  const caScopeTags = { CA_COMPLIANCE:1, CA_MDO_COMBINED:1, RISK_CA_COMPLIANCE:1 };
+  const gapLabel = TAG_DISPLAY_LABELS.CA_COMPLIANCE;
+  const scopeCats = { 'Unlicensed CA Scope':1, 'Shared Mailbox Compliance':1 };
   const items = parts.map((p, i) => {
     const tag = (i < tagArr.length) ? tagArr[i] : null;
     // COPILOT_ACTIVE as a SECONDARY finding renders on the Copilot Adoption tab instead of the
@@ -3197,11 +3198,11 @@ function formatRec(raw, tags, category) {
       : '';
 
     if (tag) {
-      // Tag-based label rendering. CA-family recs on an Unlicensed CA Scope row
-      // keep the primary name -- DisplayMap still says Licensing Compliance Gap.
-      const label = (category === 'Unlicensed CA Scope' && caScopeTags[tag])
-        ? category
-        : (TAG_DISPLAY_LABELS[tag] || tag.replace(/_/g, ' '));
+      // Tag-based label rendering. Gap-map recs on Unlicensed CA Scope /
+      // Shared Mailbox Compliance keep the primary name -- DisplayMap still
+      // says Licensing Compliance Gap.
+      const mapped = TAG_DISPLAY_LABELS[tag] || tag.replace(/_/g, ' ');
+      const label = (scopeCats[category] && mapped === gapLabel) ? category : mapped;
       const ls = getTagLabelStyle(tag);
       return '<li style="margin-bottom:12px;padding:8px 10px;background:var(--navy-surface);border-radius:6px;border-left:3px solid ' + ls.border + '">'
         + '<span style="display:inline-block;background:' + ls.bg + ';color:' + ls.text + ';font-size:10px;font-weight:700;padding:2px 8px;border-radius:20px;margin-bottom:4px;letter-spacing:0.3px">' + escHtml(label) + '</span>'
