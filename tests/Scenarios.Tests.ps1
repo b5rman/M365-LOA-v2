@@ -4005,6 +4005,7 @@ Describe 'Scenario evaluation -- 110-ComplianceGaps' {
         $ctx.PimEligibleRoles = 'Global Administrator'
         $ctx.CaPolicies = 'Require MFA for all users'
         $results = @(Invoke-Scenarios -Scenarios @($script:scenario110) -Context $ctx -TenantContext $script:tenant)
+        ($results | Where-Object { $_.Tag -eq 'CA_COMPLIANCE' }) | Should -Not -BeNullOrEmpty
         (Get-WinningRecommendation -Recommendations $results).Tag | Should -Be 'PIM_COMPLIANCE'
         (Get-PrimaryCategory -Results $results) | Should -Be 'Compliance Gap'
     }

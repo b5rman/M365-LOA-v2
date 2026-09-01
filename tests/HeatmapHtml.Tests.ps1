@@ -2303,7 +2303,9 @@ Describe 'M365-Heatmap.ps1 -- Assessment Guide actionMap (guide-refresh Task 2: 
     }
 
     It 'Carries an Unlicensed CA Scope actionMap entry' {
-        $script:actionMapBody | Should -Match "'Unlicensed CA Scope':'"
+        $entry = [regex]::Match($script:actionMapBody, "'Unlicensed CA Scope':'((?:[^'\\]|\\.)*)'")
+        $entry.Success | Should -BeTrue
+        $entry.Groups[1].Value | Should -Not -BeNullOrEmpty
     }
 
     It 'Carries the locked "Intune Compliance Gap" entry verbatim' {
