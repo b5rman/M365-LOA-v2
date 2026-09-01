@@ -62992,11 +62992,22 @@ Describe 'A suite swap needs a suite to swap -- add-on-only stacks are not offer
     It 'the card claims no sign-in recency, since it fires on paths where there is none' {
         # $rightSize050Fired can be true via $hasCloudPc alone, so the old wording told a
         # 400-day-idle Cloud PC holder it had "signed in recently" (CodeRabbit #241, minor).
+        # The fixture must actually REACH the right-size arm, or this passes for the wrong
+        # reason (CodeRabbit #241): with no Cloud PC and a 400-day sign-in, $rightSize050Fired
+        # is false and the card comes from flat removal, never exercising the branch the bug
+        # lived in. $hasCloudPc is (HasCpcEnterprise -or CpcStatus non-empty), and the guard
+        # under test sits in the NON-Cloud-PC-Enterprise arm -- so CpcStatus is the one input
+        # that makes $rightSize050Fired true while $hasRecentSignIn is false AND still lands
+        # here. HasCpcEnterprise would divert to the E3 arm instead.
         $ctx = New-AddonOnlyCtx @('POWER_BI_STANDARD','PROJECTPROFESSIONAL')
         $ctx.DaysSinceSignIn = 400
+        $ctx.CpcStatus = 'provisioned'
+        $ctx.HasCpcEnterprise = $false
         $r = @(Invoke-Scenarios -Scenarios @($script:noSuite050) -Context $ctx -TenantContext (New-TestTenantContext))
         $card = @($r | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
         $card.Count | Should -Be 1
+        $card[0].Savings | Should -Be 0 -Because 'reaching the right-size arm must still not book a figure for an add-on-only stack'
+        $card[0].Text | Should -Match 'no per-user usage report' -Because 'this must be the add-on-only card, i.e. the right-size arm was genuinely reached'
         $card[0].Text | Should -Not -Match 'signed in recently' -Because 'the card fires on paths where no recent sign-in exists'
     }
 }
