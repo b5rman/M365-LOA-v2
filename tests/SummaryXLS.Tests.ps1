@@ -354,8 +354,24 @@ Describe 'M365-SummaryXLS.ps1 -- BF-142 category-split lockstep (source invarian
         $script:sxlsSrc | Should -Match "'Background Sync Only'\s*=\s*\[System\.Drawing\.Color\]"
     }
 
-    It 'Test-LoaTabRowMatch rejects Unlicensed CA Scope before the Compliance Gap tag union' {
-        $script:sxlsSrc.Contains("if (`$Category -eq 'Unlicensed CA Scope') { return `$false }") | Should -BeTrue
+    It 'Test-LoaTabRowMatch skips CA-family tags on Unlicensed CA Scope rather than rejecting the whole row' {
+        $start = $script:sxlsSrc.IndexOf('function Test-LoaTabRowMatch')
+        $end = $script:sxlsSrc.IndexOf('$tabColors', $start)
+        $start | Should -BeGreaterThan -1
+        $end | Should -BeGreaterThan $start
+        $fn = $script:sxlsSrc.Substring($start, $end - $start)
+        $fn | Should -Not -Match "if \(`\$Category -eq 'Unlicensed CA Scope'\) \{ return `$false \}"
+        $fn | Should -Match 'CA_COMPLIANCE'
+        $fn | Should -Match 'CA_MDO_COMBINED'
+        $fn | Should -Match 'RISK_CA_COMPLIANCE'
+        $skipIdx = $fn.IndexOf('CA_COMPLIANCE')
+        $skipApplyIdx = $fn.IndexOf('$skipTags -contains')
+        $unionIdx = $fn.IndexOf('$MatchTags -contains')
+        $skipIdx | Should -BeGreaterThan -1
+        $skipApplyIdx | Should -BeGreaterThan -1
+        $unionIdx | Should -BeGreaterThan -1
+        $skipIdx | Should -BeLessThan $unionIdx
+        $skipApplyIdx | Should -BeLessThan $unionIdx -Because 'the CA-family continue must run before the tag-union contains check, or CA_COMPLIANCE on an Unlicensed CA Scope row rejoins the P1-buy tab'
         $script:sxlsSrc | Should -Match "'Unlicensed CA Scope'\s*=\s*@\('Unlicensed CA Scope'\)"
     }
 }
@@ -376,16 +392,31 @@ Describe 'M365-SummaryXLS.ps1 -- Unlicensed CA Scope stays off the Compliance Ga
                 'Assessment Category' = 'Unlicensed CA Scope'; 'All Tags' = 'CA_COMPLIANCE'
                 'Annual License Cost (EUR)' = 0
             }
+            [PSCustomObject]@{
+                'User Principal Name' = 'pim@c.com'; 'Display Name' = 'Unlicensed PIM+CA'
+                'Assessment Category' = 'Unlicensed CA Scope'; 'All Tags' = 'PIM_COMPLIANCE;CA_COMPLIANCE'
+                'Annual License Cost (EUR)' = 0
+            }
+            [PSCustomObject]@{
+                'User Principal Name' = 'd@c.com'; 'Display Name' = 'Unlicensed CA + Dormant tag'
+                'Assessment Category' = 'Unlicensed CA Scope'; 'All Tags' = 'DORMANT;CA_COMPLIANCE'
+                'Annual License Cost (EUR)' = 0
+            }
         )
         $userRows | Export-Excel -Path $src -WorksheetName 'User Report'
         @(
             [PSCustomObject]@{ 'User Principal Name' = 'stale-cg@c.com' }
             [PSCustomObject]@{ 'User Principal Name' = 'stale-cg2@c.com' }
+            [PSCustomObject]@{ 'User Principal Name' = 'stale-cg3@c.com' }
         ) | Export-Excel -Path $src -WorksheetName 'Compliance Gap'
         @(
             [PSCustomObject]@{ 'User Principal Name' = 'stale-ucs@c.com' }
             [PSCustomObject]@{ 'User Principal Name' = 'stale-ucs2@c.com' }
         ) | Export-Excel -Path $src -WorksheetName 'Unlicensed CA Scope'
+        @(
+            [PSCustomObject]@{ 'User Principal Name' = 'stale-dorm@c.com' }
+            [PSCustomObject]@{ 'User Principal Name' = 'stale-dorm2@c.com' }
+        ) | Export-Excel -Path $src -WorksheetName 'Dormant'
         & $script:scriptPath -OutputFolder $script:caSplitFolder *> $null
         $script:caSplitOut = (Get-ChildItem $script:caSplitFolder -Filter 'M365_LicenseAssessment_*.xlsx' | Select-Object -First 1).FullName
     }
@@ -398,11 +429,27 @@ Describe 'M365-SummaryXLS.ps1 -- Unlicensed CA Scope stays off the Compliance Ga
         $tab = @(Import-Excel -Path $script:caSplitOut -WorksheetName 'Compliance Gap')
         @($tab | Where-Object { $_.'User Principal Name' -eq 'lic@c.com' }).Count | Should -Be 1
         @($tab | Where-Object { $_.'User Principal Name' -eq 'u@c.com' }).Count | Should -Be 0
+        @($tab | Where-Object { $_.'User Principal Name' -eq 'd@c.com' }).Count | Should -Be 0
+    }
+
+    It 'PIM_COMPLIANCE on an Unlicensed CA Scope row still joins the Compliance Gap tab' {
+        $tab = @(Import-Excel -Path $script:caSplitOut -WorksheetName 'Compliance Gap')
+        @($tab | Where-Object { $_.'User Principal Name' -eq 'pim@c.com' }).Count | Should -Be 1 -Because 'the CA-family skip must not drop non-CA tags from tag union'
     }
 
     It 'Unlicensed CA Scope tab is category-primary only' {
         $tab = @(Import-Excel -Path $script:caSplitOut -WorksheetName 'Unlicensed CA Scope')
         @($tab | Where-Object { $_.'User Principal Name' -eq 'u@c.com' }).Count | Should -Be 1
+        @($tab | Where-Object { $_.'User Principal Name' -eq 'pim@c.com' }).Count | Should -Be 1
+        @($tab | Where-Object { $_.'User Principal Name' -eq 'd@c.com' }).Count | Should -Be 1
         @($tab | Where-Object { $_.'User Principal Name' -eq 'lic@c.com' }).Count | Should -Be 0
+    }
+
+    It 'DORMANT on an Unlicensed CA Scope row still joins the Dormant tab' {
+        $sheets = @(Get-ExcelSheetInfo -Path $script:caSplitOut)
+        @($sheets | Where-Object { $_.Name -eq 'Dormant' }).Count | Should -Be 1 -Because 'a Dormant tab must be rebuilt when an Unlicensed CA Scope row carries DORMANT'
+        $tab = @(Import-Excel -Path $script:caSplitOut -WorksheetName 'Dormant')
+        @($tab | Where-Object { $_.'User Principal Name' -eq 'd@c.com' }).Count | Should -Be 1
+        @($tab | Where-Object { $_.'User Principal Name' -eq 'u@c.com' }).Count | Should -Be 0
     }
 }

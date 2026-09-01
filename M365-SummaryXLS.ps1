@@ -181,11 +181,18 @@ function Test-LoaTabRowMatch {
         [string[]]$MatchTags
     )
     if ($MatchCats.Contains($Category)) { return $true }
-    # Tag union must not pull Unlicensed CA Scope onto the Compliance Gap (P1-buy) tab.
-    if ($Category -eq 'Unlicensed CA Scope') { return $false }
+    # CA-family tags on an Unlicensed CA Scope row must not join the Compliance Gap
+    # (P1-buy) tab. Other tags on the same row (PIM, DORMANT, ...) still union.
+    $skipTags = if ($Category -eq 'Unlicensed CA Scope') {
+        @('CA_COMPLIANCE', 'CA_MDO_COMBINED', 'RISK_CA_COMPLIANCE')
+    } else {
+        @()
+    }
     if (-not $AllTags -or -not $MatchTags -or $MatchTags.Count -eq 0) { return $false }
     foreach ($t in ($AllTags -split ';\s*')) {
-        if ($MatchTags -contains $t.Trim()) { return $true }
+        $tt = $t.Trim()
+        if ($skipTags -contains $tt) { continue }
+        if ($MatchTags -contains $tt) { return $true }
     }
     return $false
 }

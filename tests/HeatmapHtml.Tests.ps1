@@ -1916,19 +1916,62 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
     It 'Unlicensed CA as a secondary tag does not pad the Licensing Compliance tile' {
         $rows = @(
             (New-HeatmapUserRow -Upn 'd@c.com' -Name 'Dorm' -Category 'Dormant' -AllTags 'DORMANT;CA_COMPLIANCE' -Savings '400' -Tier '1' -Licenses '[UNLICENSED]')
+            (New-HeatmapUserRow -Upn 'c@c.com' -Name 'Comb' -Category 'Dormant' -AllTags 'DORMANT;CA_MDO_COMBINED' -Savings '400' -Tier '1' -Licenses '[UNLICENSED]')
+            (New-HeatmapUserRow -Upn 'r@c.com' -Name 'Risk' -Category 'Dormant' -AllTags 'DORMANT;RISK_CA_COMPLIANCE' -Savings '400' -Tier '1' -Licenses '[UNLICENSED]')
         )
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'ca-split-secondary')
         $tiles = Get-TilesA3 $html
         $licTile = $tiles | Where-Object { $_.label -eq 'Licensing Compliance' }
         $dormTile = $tiles | Where-Object { $_.label -eq 'Dormant Accounts' }
         $licTile.users | Should -Be 0
+        $dormTile.users | Should -Be 3
+    }
+
+    It 'Unlicensed PIM secondary on an Unlicensed CA Scope primary still lands on Licensing Compliance' {
+        # LicenseFilter='licensed' used to skip every TagKey, so PIM_COMPLIANCE on an
+        # unlicensed CA-primary row vanished from the tile while SummaryEngine still
+        # counted the user in PIM (no P2).
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'p@c.com' -Name 'PimCa' -Category 'Unlicensed CA Scope' -AllTags 'PIM_COMPLIANCE;CA_COMPLIANCE' -Savings '0' -Tier '3' -Licenses '[UNLICENSED]')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'ca-split-pim-secondary')
+        $tiles = Get-TilesA3 $html
+        $licTile = $tiles | Where-Object { $_.label -eq 'Licensing Compliance' }
+        $unlicTile = $tiles | Where-Object { $_.label -eq 'Unlicensed CA Scope' }
+        $unlicTile.users | Should -Be 1
+        $licTile.users | Should -Be 1 -Because 'PIM_COMPLIANCE is not a CA-family filter tag'
+        $filterTags = @($licTile.licFilterTags)
+        $filterTags.Count | Should -Be 3
+        $filterTags | Should -Contain 'CA_COMPLIANCE'
+        $filterTags | Should -Contain 'CA_MDO_COMBINED'
+        $filterTags | Should -Contain 'RISK_CA_COMPLIANCE'
+        $filterTags | Should -Not -Contain 'PIM_COMPLIANCE'
+        $filterTags | Should -Not -Contain 'MDO_COMPLIANCE'
+    }
+
+    It 'Unlicensed MDO secondary still lands on Licensing Compliance' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'm@c.com' -Name 'MdoDorm' -Category 'Dormant' -AllTags 'DORMANT;MDO_COMPLIANCE' -Savings '400' -Tier '1' -Licenses '[UNLICENSED]')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'ca-split-mdo-secondary')
+        $tiles = Get-TilesA3 $html
+        $licTile = $tiles | Where-Object { $_.label -eq 'Licensing Compliance' }
+        $dormTile = $tiles | Where-Object { $_.label -eq 'Dormant Accounts' }
+        $licTile.users | Should -Be 1 -Because 'unlicensed MDO still belongs on Licensing Compliance -- mail still flows'
         $dormTile.users | Should -Be 1
     }
 
-    It 'showTileModal applies licFilter to tag matches only, not primary category' {
+    It 'showTileModal applies licFilter to CA-family tag matches only, not primary category' {
         $src = Get-Content -LiteralPath $script:scriptPath -Raw
-        $src | Should -Match '(?s)const matched = USERS\.filter\(u => \{\s*if \(isPrimaryMatch\(u\)\) return true;\s*if \(!licOk\(u\)\) return false;'
+        $xls = Get-Content -LiteralPath "$PSScriptRoot\..\M365-SummaryXLS.ps1" -Raw
+        $src | Should -Match '(?s)if \(isPrimaryMatch\(u\)\) return true;'
+        $src | Should -Match 'licFilterTags'
+        $src | Should -Match 'tagLicOk\(u, tag\)'
         $src | Should -Not -Match '(?s)const matched = USERS\.filter\(u => \{\s*if \(!licOk\(u\)\) return false;\s*if \(isPrimaryMatch'
+        $src | Should -Not -Match '(?s)if \(isPrimaryMatch\(u\)\) return true;\s*if \(!licOk\(u\)\) return false;\s*if \(!tileTags\)'
+        $src | Should -Not -Match '(?s)if \(!tileTags\) return false;\s*if \(!licOk\(u\)\) return false;'
+        $src | Should -Match "LicenseFilterTags=@\('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE'\)"
+        $xls | Should -Match "@\('CA_COMPLIANCE', 'CA_MDO_COMBINED', 'RISK_CA_COMPLIANCE'\)"
     }
 
     It 'A Copilot At Risk primary row keeps its figure but is flagged advisory, not countOnly (PR #31/#113 precedent carve-out)' {

@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 6,202 tests
+tests/                                   # 29 Pester test files, 6,206 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -465,11 +465,13 @@ Current: **v0.9.195** -- latest change below; the full history (200 entries) is 
   `Unlicensed in CA scope`. The licensing-check total still unions every
   CA-family tag.
 - **Heatmap, Excel, and the customer XLSX keep Unlicensed CA Scope off the
-  P1-buy views.** Licensing Compliance counts licensed CA/MDO/PIM/risk-CA
-  tags; unlicensed CA primaries land on their own tile. Unlicensed MDO
-  primaries still land on Licensing Compliance. CA tags on an Unlicensed CA
-  Scope row cannot join the Compliance Gap workbook tab.
-- **Test coverage**: gated on 6,202 passing Pester tests (19 added, measured
+  P1-buy views.** Licensing Compliance's licensed filter applies only to
+  CA-family tags, so unlicensed PIM and MDO secondaries still surface.
+  Unlicensed CA primaries land on their own tile. Unlicensed MDO primaries
+  still land on Licensing Compliance. CA-family tags on an Unlicensed CA
+  Scope row cannot join the Compliance Gap workbook tab; PIM and other
+  non-CA tags on that row still can.
+- **Test coverage**: gated on 6,206 passing Pester tests (23 added, measured
   against the 6,183 on the previous release).
 
 ### v0.9.194 -- DATA QUALITY says what a non-zero missing-sources count is

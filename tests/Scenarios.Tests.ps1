@@ -3954,8 +3954,8 @@ Describe 'Scenario evaluation -- 110-ComplianceGaps' {
         $ctx = New-BaseUserContext
         $ctx.IsLicensed = $false
         $ctx.SkuList = @()
-        $ctx.AnnualCost = 0
-        $ctx.MonthlyCost = 0
+        $ctx.AnnualCost = 1200
+        $ctx.MonthlyCost = 100
         $ctx.CaPolicies = ''
         $ctx.MatchedScopedRiskPolicy = $true
         $ctx.RiskPolicies = 'Sign-in risk policy'
