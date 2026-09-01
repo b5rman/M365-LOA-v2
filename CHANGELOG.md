@@ -1,10 +1,80 @@
 # Changelog
 
-Current: **v0.9.190**
+Current: **v0.9.191**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.191 -- The 300-seat warning counts the seats the limit is actually on
+
+- **The Business 300-seat warning was measuring the wrong thing.** It counted seats
+  *assigned* to people. Microsoft's limit is on seats *provisioned*: an organisation
+  provisioned for 250 seats may provision only 50 more, and the cap is enforced on that
+  figure. The two are different numbers, and the report was quoting the one the contract
+  does not use.
+- **The failure that mattered was silence.** A tenant with 300 seats provisioned and none yet
+  assigned is at the limit and will be refused the next seat, and the report said nothing at
+  all -- the check skipped any subscription with nobody on it. A tenant 30 seats *under* the
+  limit could meanwhile be warned. Both directions are now correct.
+- **Suspended subscriptions count, and the report says how to get those seats back.** Seats
+  on a suspended subscription keep occupying the tenant's purchasing quota until the
+  subscription is cancelled, so leaving them out would promise headroom the purchase would
+  then refuse. They are counted, named separately, and the card states that cancelling the
+  subscription releases them at no cost -- so 260 live seats plus 50 dead ones reads as a
+  cleanup rather than a reason to move to an enterprise plan.
+- **Trial seats are counted, and now with a real number.** They occupy the limit while they
+  exist and lapse when the trial ends, which the card explains. Where the audit cannot
+  establish how many are trial seats it says so rather than guessing a figure.
+- **A free portal licence no longer counts against the limit.** Microsoft Business Center is
+  free and is not one of the three plans the limit covers, but its seats were being counted,
+  which could push a tenant over the reporting threshold on a licence that costs nothing.
+- **That one correction moves three things, in two directions.** On a tenant holding Business
+  Center seats it lowers the Business seat count, which can **release** two kinds of finding
+  that were being suppressed by a free product -- a consolidation opportunity, and the
+  cross-family move recommendations that share the same seat budget. It also stops that free
+  licence from classifying the tenant as part-Business at all, which for a tenant whose only
+  Business-family product was Business Center **withdraws** those same recommendations, since
+  the tenant is simply an enterprise one. Both directions are correct: a free portal licence
+  should never have been shaping either judgement.
+- **A cross-family move is no longer recommended when it cannot be bought.** The eligibility
+  check for moving to a Business plan counts assigned seats, but the limit is on provisioned
+  ones -- so a tenant with 200 assigned and 300 provisioned was being shown a saving for a
+  move that the purchase would refuse. Where the audit can see the tenant is at or over the
+  limit, the card stays and says so instead of quoting an amount. Where it cannot establish
+  the figure at all, the card also claims no saving -- see below. This check is
+  tenant-wide: it stops these moves being recommended once the limit is reached, but
+  it does not divide the remaining seats between users, so where several people
+  qualify the seats needed can still exceed what is left. Read the total as the value
+  of the opportunity, not as a set of purchases that can all be made at once.
+- **The consolidation card respects the same limit.** Withdrawing the cross-family
+  saving had an unintended consequence: a separate card that proposes consolidating
+  a la carte licences into Business Standard stood down only while the cross-family
+  card was claiming money, so withdrawing that claim let it through -- on a tenant
+  that had just been told it cannot buy Business seats. It now reads the same
+  provisioned figure and stays silent at the limit, so the two cards can no longer
+  disagree in the same report.
+- **An unconfirmable seat count is treated as a reason to hold back, not to proceed.**
+  Where the audit cannot establish how many Business seats the tenant has provisioned,
+  the cross-family cards state that plainly and claim no saving, and the consolidation
+  card stays silent. A withheld figure can be recovered on the next run; a purchase the
+  customer cannot make cannot be. The card says which of the two situations it is in --
+  seats genuinely exhausted, or a count that could not be read -- and never quotes a
+  seat number it did not measure.
+- **A blocked card no longer opens by claiming capacity it then says cannot be bought.**
+  Two of the cross-family cards led with "spare Business-tier capacity" and closed by
+  saying no further Business seat can be purchased. The seat figure still appears; the
+  claim about headroom stands down, since headroom is exactly what is in question.
+- **A compliance count no longer contradicts itself.** The text summary printed the frontline
+  desktop breach count indented beneath a "Licensing check flags" total that did not include
+  it, so a tenant whose only compliance finding was three such breaches read "0 total" with a
+  "3" underneath.
+- **Test coverage**: gated on 6,167 passing Pester tests (38 added, measured against the
+  6,129 on the previous release), including the provisioned-but-unassigned tenant that was
+  previously invisible, both suspended-seat directions, a control proving a genuine breach
+  on live seats is never framed as recoverable inventory, and a culture-pinned check that
+  the withheld amount is printed whole, and is still printed at all on hosts that group
+  thousands with a space or an apostrophe rather than a comma.
 
 ### v0.9.190 -- The report says how much Purview is actually configured
 

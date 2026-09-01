@@ -41,12 +41,19 @@ function Add-SubscriptionToLifecycleMap {
             }
         }
         $existing.TotalLicenses += [int]($Subscription['totalLicenses'])
+        # EX-22 CLOSED: trial seats accumulated SEPARATELY. The blocker was never the API --
+        # /directory/subscriptions carries totalLicenses and isTrial per SUBSCRIPTION, and this
+        # aggregator merged every subscription of a partnumber into one TotalLicenses with a
+        # sticky IsTrial. subscribedSkus cannot separate them (one aggregate row per SKU); this
+        # map can, and the 300-cap row needs the split to state a trial figure at all.
+        if ($subIsTrial) { $existing.TrialLicenses += [int]($Subscription['totalLicenses']) }
         if ($subIsTrial) { $existing.IsTrial = $true }
     } else {
         $Map[$sku] = @{
             Status         = $subStatus
             NextLifecycle  = if ($isActiveStatus) { $subLifecycle } else { $null }
             TotalLicenses  = [int]($Subscription['totalLicenses'])
+            TrialLicenses  = if ($subIsTrial) { [int]($Subscription['totalLicenses']) } else { 0 }
             SubscriptionId = $Subscription['id']
             IsTrial        = $subIsTrial
         }

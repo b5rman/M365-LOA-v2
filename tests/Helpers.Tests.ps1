@@ -7483,3 +7483,93 @@ Describe 'Get-PstnUnmeasuredCause mirrors the production gate' {
         ($causes | Select-Object -Unique).Count | Should -Be $shapes.Count
     }
 }
+
+Describe 'Business Center removal -- the FULL blast radius, in both directions' {
+    # The pattern narrowing was disclosed as affecting one consumer (278's eligibility gate).
+    # Review found two more, and they pull in OPPOSITE directions. Both reproduced by direct
+    # invocation before being pinned here; neither had any coverage.
+    #
+    # $bizPattern drives the seat COUNT and the family CLASSIFICATION from the same match, so
+    # dropping a free portal SKU from it changes three things at once.
+    BeforeAll {
+        $script:bcSkuData = Initialize-SkuData -ScriptRoot (Split-Path $PSScriptRoot -Parent)
+        function script:New-BcSku {
+            param([string]$Pn, [int]$Consumed, [int]$Enabled = 0, [int]$Warning = 0, [int]$Suspended = 0)
+            if ($Enabled -eq 0) { $Enabled = $Consumed }
+            [PSCustomObject]@{
+                SkuPartNumber = $Pn
+                ConsumedUnits = $Consumed
+                PrepaidUnits  = [PSCustomObject]@{ Enabled = $Enabled; Warning = $Warning; Suspended = $Suspended }
+            }
+        }
+    }
+
+    It 'CONSUMER 1 (disclosed): Business Center seats no longer inflate the trio seat count' {
+        $r = Get-TenantFamilyInfo -SkuData $script:bcSkuData -SubscribedSkus @(
+            (New-BcSku -Pn 'SPB' -Consumed 240), (New-BcSku -Pn 'MICROSOFT_BUSINESS_CENTER' -Consumed 20))
+        $r.BizFamilyConsumed | Should -Be 240 -Because 'a free portal SKU is not one of the three plans the 300 limit covers'
+        $r.MatchedBusinessSkus | Should -Not -Contain 'MICROSOFT_BUSINESS_CENTER'
+    }
+
+    It 'CONSUMER 1b: the exclusion also holds on the PROVISIONED axis, which is what the cap counts' {
+        # CONSUMER 1 proves the exclusion only for CONSUMED seats. The provisioned accumulator
+        # runs BEFORE the ConsumedUnits gate and off the same $bizPattern, so it needs its own
+        # proof -- and it is the axis Microsoft's 300 limit is actually on, so a leak here
+        # inflates the customer-facing cap warning directly.
+        #
+        # Asserted as EXACT SPB-only figures rather than 'stays zero': a zero also passes when
+        # the accumulator never ran at all, which would make the guard vacuous. These numbers
+        # can only be produced by counting SPB and skipping Business Center.
+        $r = Get-TenantFamilyInfo -SkuData $script:bcSkuData -SubscribedSkus @(
+            (New-BcSku -Pn 'SPB' -Consumed 240 -Enabled 250 -Warning 10 -Suspended 5),
+            (New-BcSku -Pn 'MICROSOFT_BUSINESS_CENTER' -Consumed 20 -Enabled 400 -Warning 30 -Suspended 70))
+
+        $r.BizFamilyActiveProvisioned | Should -Be 260 -Because 'SPB Enabled 250 + Warning 10, and nothing from the free portal SKU'
+        $r.BizFamilySuspended         | Should -Be 5   -Because "SPB's 5, not Business Center's 70"
+        $r.BizFamilyProvisioned       | Should -Be 265 -Because 'active + suspended, both SPB-only'
+        $r.MatchedBusinessProvisionedSkus | Should -Not -Contain 'MICROSOFT_BUSINESS_CENTER'
+        $r.MatchedBusinessProvisionedSkus | Should -Contain 'SPB' -Because 'the real trio SKU must still be counted -- otherwise this test passes by counting nothing'
+    }
+
+    It 'CONSUMER 2 (was undisclosed): it also moves CombinedArbitrageSeats, which gates 190/195/080/279' {
+        # $bizConsumed feeds CombinedArbitrageSeats, not just BizFamilyConsumed. At 245 + 10 the
+        # pre-fix total was 255 -- over the 250 bar -- so the arbitrage gates were CLOSED by ten
+        # seats of a free product. This is the boundary where cards newly fire.
+        $r = Get-TenantFamilyInfo -SkuData $script:bcSkuData -SubscribedSkus @(
+            (New-BcSku -Pn 'STANDARDPACK' -Consumed 245), (New-BcSku -Pn 'MICROSOFT_BUSINESS_CENTER' -Consumed 10))
+        $r.CombinedArbitrageSeats | Should -Be 245 -Because 'the free SKU must not consume cross-family arbitrage headroom either'
+        $r.CombinedArbitrageSeats | Should -BeLessOrEqual 250 -Because 'this is the gate 190/195/080/279 read; at 255 they stayed shut'
+    }
+
+    It 'CONSUMER 3 (was undisclosed, OPPOSITE direction): a Center-only match no longer makes a tenant Mixed' {
+        # The same match sets $hasBusiness. An Enterprise tenant whose ONLY Business-family
+        # match was assigned Business Center used to classify as Mixed; it is now Enterprise,
+        # which CLOSES 278 and 190's Apps path. That is the reverse of consumers 1 and 2, and
+        # the changelog originally claimed the change only ever releases savings.
+        $r = Get-TenantFamilyInfo -SkuData $script:bcSkuData -SubscribedSkus @(
+            (New-BcSku -Pn 'SPE_E3' -Consumed 400), (New-BcSku -Pn 'MICROSOFT_BUSINESS_CENTER' -Consumed 5))
+        $r.TenantFamily | Should -Be 'Enterprise' -Because 'a free portal SKU should never have been classifying the tenant licensing family'
+    }
+
+    It 'CONTROL: a genuine trio holding still classifies as Business-family and still counts' {
+        # The narrowing must drop ONLY the free SKU. If it had eaten a real spelling, a
+        # compliance figure would silently understate -- the failure direction that matters.
+        $r = Get-TenantFamilyInfo -SkuData $script:bcSkuData -SubscribedSkus @(
+            (New-BcSku -Pn 'SPE_E3' -Consumed 400), (New-BcSku -Pn 'SPB' -Consumed 5))
+        $r.TenantFamily | Should -Be 'Mixed'
+        $r.BizFamilyConsumed | Should -Be 5
+    }
+
+    It 'CONTROL: every real trio spelling in the catalogue still matches' {
+        # Derived from the catalogue, not a hand-list: the guard is that the narrowing dropped
+        # nothing real. A dropped spelling understates the cap figure on a live tenant.
+        $trio = @('SPB','M365_BUSINESS_BASIC','M365_BUSINESS_STANDARD','O365_BUSINESS_ESSENTIALS',
+                  'O365_BUSINESS_PREMIUM','SMB_BUSINESS_ESSENTIALS','SMB_BUSINESS_PREMIUM',
+                  'Microsoft_365_Business_Basic_EEA_(no_Teams)','Microsoft_365_Business_Standard_EEA_(no_Teams)',
+                  'Microsoft_365_Business_Premium_(no_Teams)','Office_365_w/o_Teams_Bundle_Business_Standard')
+        foreach ($pn in $trio) {
+            $r = Get-TenantFamilyInfo -SkuData $script:bcSkuData -SubscribedSkus @((New-BcSku -Pn $pn -Consumed 7))
+            $r.BizFamilyConsumed | Should -Be 7 -Because "$pn is a real Business-family spelling and must still count"
+        }
+    }
+}

@@ -114,6 +114,14 @@ BeforeAll {
             ReportPeriod         = 'D90'
             InactiveSignInDays   = 30
             MdoCoverageChecked   = $true
+            # PR #233: 190/278 now BLOCK on an unmeasured provisioned-seat figure (unknown
+            # must not be what lets a saving through). The orchestrator sets this key
+            # unconditionally (M365-LOA-v08.ps1:449), so the default fixture mirrors
+            # production and every pre-existing test keeps its behaviour -- same reasoning
+            # as the RC2 and BF-109 tokens above. A MEASURED 0 is real headroom, distinct
+            # from 'no answer'; tests targeting the blocked or unmeasured states set their
+            # own value or remove the key.
+            BusinessFamilyProvisioned = 0
             UserDisabledPlansMap = @{}
             Lookups              = @{ Activations = @{} }
         }
@@ -19838,7 +19846,79 @@ Describe 'Scenario evaluation -- 278-BundleOpportunity price fallback' {
         $tenant = New-TestTenantContext
         $tenant.TenantFamily = 'Business'
         $tenant.BusinessFamilyConsumed = 10
+        # The orchestrator sets this unconditionally (M365-LOA-v08.ps1:449), so the default
+        # fixture mirrors production. 278 SUPPRESSES when it is missing or unreadable, so a
+        # fixture without it would silently kill every other test in this Describe rather
+        # than exercising them.
+        $tenant.BusinessFamilyProvisioned = 10
         return $tenant
+    }
+
+    It 'a tenant provisioned at the cap gets no consolidation card -- it cannot buy the seat' {
+        # THE CONTRADICTION THIS GATE EXISTS TO PREVENT, found by grok on PR #233.
+        # 190-Arbitrage withdraws its cap-blocked cards by zeroing Savings. The
+        # APPS_ARBITRAGE defer in 278 is SAVINGS-AWARE, so that zeroing stops the defer
+        # firing and hands the user to this scenario -- whose own gate reads ASSIGNED
+        # seats and so cannot see a tenant provisioned at the cap with seats unassigned.
+        # The report would then carry 190 saying the Business seats cannot be purchased
+        # beside 278 booking a saving that requires purchasing one.
+        $tenant = New-Bundle278Tenant          # 10 seats ASSIGNED -- passes the old gate
+        $tenant.BusinessFamilyProvisioned = 300 # ...but provisioned AT the cap
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.SkuList = @('EXCHANGEDESKLESS', 'OFFICESUBSCRIPTION')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario278) -Context $ctx -TenantContext $tenant
+        @($results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }).Count | Should -Be 0 -Because 'a card telling the customer to buy Business Standard must not fire when commerce would refuse the seat'
+    }
+
+    It 'CONTROL: real provisioned headroom still produces the consolidation card' {
+        # Without this the gate above could pass by suppressing everything.
+        $tenant = New-Bundle278Tenant
+        $tenant.BusinessFamilyProvisioned = 120
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.SkuList = @('EXCHANGEDESKLESS', 'OFFICESUBSCRIPTION')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario278) -Context $ctx -TenantContext $tenant
+        @($results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }).Count | Should -Be 1
+    }
+
+    It 'an UNMEASURED provisioned figure SUPPRESSES -- matching this scenario own 999 sentinel' {
+        # 278 already suppresses when BusinessFamilyConsumed is missing (its 999 sentinel at
+        # 278:27-33). A draft of the provisioned gate used a -1 that fell through instead,
+        # contradicting its own neighbour three lines up. This card's entire content is 'buy
+        # Business Standard', so an unconfirmable cap is not something to book through.
+        $tenant = New-Bundle278Tenant
+        $tenant.Remove('BusinessFamilyProvisioned')
+        $tenant.ContainsKey('BusinessFamilyProvisioned') | Should -BeFalse -Because 'this test is only meaningful while the key is genuinely absent'
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.SkuList = @('EXCHANGEDESKLESS', 'OFFICESUBSCRIPTION')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario278) -Context $ctx -TenantContext $tenant
+        @($results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }).Count | Should -Be 0
+    }
+
+    It 'a PRESENT BUT EMPTY provisioned figure is unmeasured too, not zero seats' {
+        # ContainsKey is TRUE for a key set to $null or '', and [int] casts both to 0 -- which
+        # would read as maximum headroom on a figure nobody measured.
+        foreach ($empty in @($null, '', '   ', 'not-a-number')) {
+            $tenant = New-Bundle278Tenant
+            $tenant['BusinessFamilyProvisioned'] = $empty
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $true
+            $ctx.SkuList = @('EXCHANGEDESKLESS', 'OFFICESUBSCRIPTION')
+            $results = Invoke-Scenarios -Scenarios @($script:scenario278) -Context $ctx -TenantContext $tenant
+            @($results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }).Count | Should -Be 0 -Because "an empty or unparseable value ('$empty') must not read as zero seats provisioned"
+        }
+    }
+
+    It 'CONTROL: a MEASURED zero is real headroom and still produces the card' {
+        $tenant = New-Bundle278Tenant
+        $tenant.BusinessFamilyProvisioned = 0
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.SkuList = @('EXCHANGEDESKLESS', 'OFFICESUBSCRIPTION')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario278) -Context $ctx -TenantContext $tenant
+        @($results | Where-Object { $_.Tag -eq 'BUNDLE_OPPORTUNITY' }).Count | Should -Be 1 -Because 'a measured 0 is not the same as no answer'
     }
 
     It 'Rec text credits the consolidation target with the 100 GB mailbox (packaging 2026)' {
@@ -62483,5 +62563,282 @@ Describe 'BF-PSTN-UNMEASURED: a hedged card renders no savings BADGE, whatever a
         $txt = ($res | ForEach-Object { $_.Text }) -join ' '
         $txt | Should -Match 'Direct Routing call log was incomplete'
         $txt | Should -Not -Match 'were not collected on this run'
+    }
+}
+
+Describe 'BF-190-CAP: a cross-family move must be purchasable, not merely affordable' {
+    # 190's eligibility gates read ASSIGNED seats (CombinedArbitrageSeats -- a deliberately
+    # retained basis). Microsoft's 300 limit is on PROVISIONED seats. So a tenant with 200
+    # assigned and 300 provisioned passed every gate while commerce would refuse the very seat
+    # the card recommends buying. Found by CodeRabbit on PR #233; the gate itself stays
+    # assigned by decision, so the BLOCK is applied to the booking, not to the gate.
+    BeforeAll {
+        $script:cap190 = $script:allScenarios | Where-Object { $_.Priority -eq 190 }
+        function script:New-Cap190Ctx {
+            $c = New-BaseUserContext
+            $c.SkuList = @('STANDARDPACK'); $c.AnnualCost = 120; $c.MonthlyCost = 10
+            $c.MailboxType = 'UserMailbox'
+            $c
+        }
+        function script:New-Cap190Tenant {
+            param($Provisioned)
+            $t = New-TestTenantContext
+            $t.TenantFamily = 'Business'
+            $t.E1ToBasicEligible = $true; $t.E3ToBpEligible = $true; $t.AppsEntToBizEligible = $true
+            $t.BusinessFamilySeatInfo = '200/300'
+            # $null means GENUINELY ABSENT. The shared fixture now supplies this key (it
+            # mirrors the orchestrator), so leaving it alone would silently test a measured
+            # 0 instead of the unmeasured state.
+            if ($null -ne $Provisioned) { $t['BusinessFamilyProvisioned'] = $Provisioned }
+            else { $t.Remove('BusinessFamilyProvisioned') }
+            $t
+        }
+        function script:Get-Cap190Card {
+            param($Provisioned)
+            $r = @(Invoke-Scenarios -Scenarios @($script:cap190) -Context (New-Cap190Ctx) -TenantContext (New-Cap190Tenant $Provisioned))
+            @($r | Where-Object { $_.Tag -eq 'E1_TO_BASIC' })
+        }
+    }
+
+    It 'books normally when the tenant has real provisioned headroom' {
+        $c = Get-Cap190Card 200
+        $c.Count | Should -Be 1 -Because 'the fixture must produce the card, or every assertion below is vacuous'
+        $c[0].Savings | Should -BeGreaterThan 0
+        $c[0].Confidence | Should -Be 'Medium'
+        $c[0].Text | Should -Not -Match 'cannot be purchased'
+    }
+
+    It 'withdraws the saving at EXACTLY the cap -- the next seat is already refused' {
+        $c = Get-Cap190Card 300
+        $c.Count | Should -Be 1 -Because 'the card stays visible; only the claim is withdrawn'
+        $c[0].Savings | Should -Be 0
+        $c[0].Confidence | Should -Be 'Review'
+        $c[0].Text | Should -Match 'cannot be purchased'
+        $c[0].Text | Should -Match '300 Business-family seats provisioned'
+    }
+
+    It 'the withdrawn figure survives the rewrite intact -- decimals and all' {
+        # THE REGRESSION THIS DESCRIBE MISSED FIRST TIME ROUND, and it is CULTURE-DEPENDENT,
+        # which is why it hid. The zero-fork rewrite used 'Potential savings: ([^.]+)\.' and
+        # [^.]+ stops at the first period. All four money sentences are built with
+        # ToString('N2'), which follows the CURRENT CULTURE:
+        #
+        #   comma-decimal host (nl-NL, de-DE ...) -> 'EUR 2,33/mo' -- no period, no bug
+        #   period-decimal host (en-US, en-GB ...) -> 'EUR 2.33/mo' -- capture stops at the
+        #     DECIMAL POINT and the card reads 'worth EUR 2 -- shown for comparison only and
+        #     not booked here.33/mo (EUR 27.96/yr).' : a wrong figure and a torn sentence, on
+        #     EVERY blocked card.
+        #
+        # So the culture is PINNED here rather than inherited -- on a European dev box the
+        # guard would pass while the defect shipped to any en-US consultant. Restored in
+        # finally so no later test inherits it.
+        $prev = [System.Threading.Thread]::CurrentThread.CurrentCulture
+        try {
+            [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::new('en-US')
+            $c = Get-Cap190Card 300
+            $c.Count | Should -Be 1 -Because 'no assertion below means anything without a card'
+            $t = $c[0].Text
+
+            # Non-vacuity: the fixture really did render a period-decimal amount, so the
+            # assertions below are exercising the shape that breaks.
+            $t | Should -Match '\d+\.\d{2}/yr' -Because 'the pinned culture must actually produce a period decimal, or this test proves nothing'
+
+            # The figure survives whole: amount, then the clause, then the period.
+            $t | Should -Match 'worth [^ ]+/mo \([^ ]*\d+\.\d{2}/yr\) -- shown for comparison only and not booked here\.'
+
+            # And the tell-tale wreckage is absent: no orphaned decimal tail after the clause.
+            $t | Should -Not -Match 'not booked here\.\d'
+
+            # The booking voice is gone -- the contract this rewrite exists to keep.
+            $t | Should -Not -Match 'Potential savings:'
+
+            # And the rewrite is not cosmetic: the figure is genuinely withheld.
+            $c[0].Savings | Should -Be 0
+
+            # THE PRECONDITION THE REGEX RESTS ON, pinned rather than assumed. The anchor
+            # '\.\s*$' is only correct while the money sentence is LAST -- the repo's
+            # money-last contract, which extractAmount also depends on. If a later edit
+            # ever appends prose after it on a cap-bound route, greedy .+ would swallow
+            # that prose into the withheld amount. Proved on the UNBLOCKED card, where
+            # the money sentence is still present and untouched.
+            $u = Get-Cap190Card 200
+            $u.Count | Should -Be 1
+            $u[0].Text | Should -Match 'Potential savings: [^ ]+/mo \([^ ]*\d+\.\d{2}/yr\)\.\s*$' -Because 'the money sentence must be the last thing in the card, or the anchored rewrite captures prose'
+        } finally {
+            [System.Threading.Thread]::CurrentThread.CurrentCulture = $prev
+        }
+    }
+
+    It 'the rewrite pattern is culture-proof -- N2 grouping is not just comma and period' {
+        # A draft of this fix matched the amount with [\d,.]+ and it was WRONG. ToString('N2')
+        # follows the host culture, and grouping separators outside ',' and '.' exist and are
+        # ordinary: fr-FR uses U+202F (narrow no-break space), de-CH uses U+2019 (apostrophe).
+        # On those hosts a character-class pattern silently fails to match, the text is left
+        # UNEDITED, and a card booking EUR 0 keeps saying 'Potential savings: ...' -- strictly
+        # worse than the bug being fixed, because the dashboard then badges it as real money.
+        #
+        # Tested against the pattern READ FROM THE SOURCE, not a copy: a copy would keep
+        # passing after someone 'tidied' the real one back to a character class.
+        $src = Get-Content (Join-Path (Split-Path $PSScriptRoot -Parent) 'scenarios/190-Arbitrage.ps1') -Raw
+        $m = [regex]::Match($src, "(?m)^\s+'(Potential savings: .+?)',\s*$")
+        $m.Success | Should -BeTrue -Because 'the rewrite pattern must be locatable in 190, or this test guards a copy'
+        $pattern = $m.Groups[1].Value
+
+        $eur = [char]0x20AC
+        foreach ($cultureName in @('en-US','nl-NL','fr-FR','de-CH')) {
+            $ci = [System.Globalization.CultureInfo]::new($cultureName)
+            # Four figures, deliberately over 1000 so the GROUPING separator is exercised.
+            $mo = (1234.56).ToString('N2', $ci)
+            $yr = (14814.72).ToString('N2', $ci)
+            $card = "Some prose. Potential savings: $eur$mo/mo ($eur$yr/yr)."
+            $card | Should -Match $pattern -Because "a legitimate card formatted under $cultureName must still be rewritten, or its booking voice survives on a zero-savings card"
+        }
+
+        # And the loud-failure contract still holds: prose after the money sentence must NOT
+        # match, so the text is left alone and the zero-fork assertion above catches it.
+        $violation = "Some prose. Potential savings: $eur`8.70/mo ($eur`104.40/yr). Trailing note."
+        $violation | Should -Not -Match $pattern -Because 'prose after the money sentence must refuse to match rather than be swallowed into the amount'
+    }
+
+    It 'withdraws the saving over the cap' {
+        $c = Get-Cap190Card 320
+        $c.Count | Should -Be 1
+        $c[0].Savings | Should -Be 0
+        $c[0].Confidence | Should -Be 'Review'
+    }
+
+    It 'ZERO FORK: a withdrawn card does not keep the booking voice' {
+        # The repo's standing contract (195/210/232 render the same way): a card booking 0 must
+        # not read as though it books. Zeroing Savings while leaving 'Potential savings: EUR X'
+        # in the prose is the defect -- the figure has to become an explicit comparison.
+        $c = Get-Cap190Card 320
+        $c.Count | Should -Be 1
+        $c[0].Savings | Should -Be 0
+        $c[0].Text | Should -Not -Match 'Potential savings:' -Because 'that label is the booking voice, and nothing is booked here'
+        $c[0].Text | Should -Match 'shown for comparison only and not booked here'
+    }
+
+    It 'CONTROL: the booking voice IS used when the saving is real' {
+        # Pins the fork both ways -- a mutation that stripped the label unconditionally would
+        # otherwise pass the test above.
+        $c = Get-Cap190Card 200
+        $c.Count | Should -Be 1
+        $c[0].Savings | Should -BeGreaterThan 0
+        $c[0].Text | Should -Match 'Potential savings:'
+        $c[0].Text | Should -Not -Match 'shown for comparison only'
+    }
+
+    It 'an UNMEASURED figure BLOCKS -- unknown must never be what lets a saving through' {
+        # A first draft had this the other way round, on a rule invented in this PR. It is
+        # backwards for this repo, and 278's own missing-seat sentinel (278:27-33) already
+        # suppresses rather than books. A withheld saving is recoverable on the next run; a
+        # purchase commerce refuses is not.
+        $c = Get-Cap190Card $null   # no BusinessFamilyProvisioned key at all
+        $c.Count | Should -Be 1 -Because 'the card stays visible; only the claim is withdrawn'
+        $c[0].Savings | Should -Be 0
+        $c[0].Confidence | Should -Be 'Review'
+        # The unmeasured card must NOT print the measured wording -- that would assert a seat
+        # count this run never established.
+        $c[0].Text | Should -Match 'could not be established on this run'
+        $c[0].Text | Should -Not -Match 'already has \d+ Business-family seats provisioned'
+    }
+
+    It 'a PRESENT BUT EMPTY figure is unmeasured too -- [int]$null and [int]'' both cast to 0' {
+        # The trap CodeRabbit caught: ContainsKey returns TRUE for a key set to $null or '',
+        # and [int] turns both into 0 -- which would read as ZERO SEATS PROVISIONED, the most
+        # permissive answer there is, on a figure nobody measured. Only TryParse separates a
+        # measured 0 from no answer.
+        foreach ($empty in @($null, '', '   ', 'not-a-number')) {
+            $t = New-Cap190Tenant $null
+            $t['BusinessFamilyProvisioned'] = $empty
+            $r = @(Invoke-Scenarios -Scenarios @($script:cap190) -Context (New-Cap190Ctx) -TenantContext $t)
+            $card = @($r | Where-Object { $_.Tag -eq 'E1_TO_BASIC' })
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -Be 0 -Because "an empty or unparseable value ('$empty') is unmeasured, not zero seats provisioned"
+            $card[0].Text | Should -Match 'could not be established on this run'
+        }
+    }
+
+    It 'a MEASURED zero is real headroom and still books -- it is not confused with unmeasured' {
+        # The other half of the TryParse contract: 0 provisioned seats is a legitimate measured
+        # answer and must behave exactly like any other figure below the cap.
+        $c = Get-Cap190Card 0
+        $c.Count | Should -Be 1
+        $c[0].Savings | Should -BeGreaterThan 0
+        $c[0].Text | Should -Not -Match 'could not be established on this run'
+        $c[0].Text | Should -Not -Match 'cannot be purchased'
+    }
+
+    It 'a blocked card does not open by claiming spare capacity it just said cannot be bought' {
+        # Self-contradiction inside one card: the APPS_ARBITRAGE and E3_TO_BP texts led with
+        # 'Tenant has spare Business-tier capacity' while the appended note said no Business
+        # seat can be purchased. The seat FIGURE still renders; only the headroom CLAIM stands
+        # down, because headroom is precisely what is in doubt.
+        #
+        # ASSERTED ON THE RENDERED CARD, not on source text. A source scan passes when the
+        # phrase variable is declared but never interpolated -- the documented blind spot where
+        # a feature is computed and then not spliced in. So this invokes the route.
+        $t = New-Cap190Tenant 300
+        $t.AppsEntToBizEligible = $true
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('OFFICESUBSCRIPTION'); $ctx.AnnualCost = 200; $ctx.MonthlyCost = 16.67
+        $ctx.MailboxType = 'UserMailbox'
+        $r = @(Invoke-Scenarios -Scenarios @($script:cap190) -Context $ctx -TenantContext $t)
+        $card = @($r | Where-Object { $_.Tag -eq 'APPS_ARBITRAGE' })
+        $card.Count | Should -Be 1 -Because 'without a rendered card every assertion below is vacuous'
+
+        $card[0].Text | Should -Not -Match 'spare Business-tier capacity' -Because 'the card must not claim headroom in the same breath as saying no seat can be bought'
+        $card[0].Text | Should -Match 'Tenant has Business-tier seats assigned' -Because 'the seat figure is a fact either way -- only the headroom claim stands down'
+        $card[0].Text | Should -Match 'cannot be purchased'
+        $card[0].Savings | Should -Be 0
+    }
+
+    It 'CONTROL: with real headroom the same card DOES claim spare capacity' {
+        # Otherwise the assertion above could pass by the phrase never rendering at all.
+        $t = New-Cap190Tenant 100
+        $t.AppsEntToBizEligible = $true
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('OFFICESUBSCRIPTION'); $ctx.AnnualCost = 200; $ctx.MonthlyCost = 16.67
+        $ctx.MailboxType = 'UserMailbox'
+        $r = @(Invoke-Scenarios -Scenarios @($script:cap190) -Context $ctx -TenantContext $t)
+        $card = @($r | Where-Object { $_.Tag -eq 'APPS_ARBITRAGE' })
+        $card.Count | Should -Be 1
+        $card[0].Text | Should -Match 'spare Business-tier capacity'
+        $card[0].Savings | Should -BeGreaterThan 0
+    }
+
+    It 'the within-family E3-to-E1 route is NOT blocked -- it provisions no Business seat' {
+        # Scope control. E3_TO_E1 moves inside the Enterprise family, so the Business cap has
+        # no bearing on it; blocking it would withdraw a valid saving for an unrelated reason.
+        $c = New-BaseUserContext
+        $c.SkuList = @('ENTERPRISEPACK'); $c.AnnualCost = 400; $c.MonthlyCost = 33.33
+        $c.MailboxType = 'UserMailbox'; $c.MailboxSizeMB = 1000
+        # UsesWeb + M365App + no desktop is the branch gate (190:291). Without them the fixture
+        # produced ZERO cards and the foreach below passed trivially -- proven vacuous by a
+        # mutation that added E3_TO_E1 to the blocked list and still passed.
+        $c.UsesDesktop = $false; $c.UsesWeb = $true; $c.M365App = 'Outlook'
+        $r = @(Invoke-Scenarios -Scenarios @($script:cap190) -Context $c -TenantContext (New-Cap190Tenant 320))
+        $e3 = @($r | Where-Object { $_.Tag -eq 'E3_TO_E1' })
+        $e3.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually produce an E3_TO_E1 card, or this control proves nothing'
+        foreach ($card in $e3) {
+            $card.Text | Should -Not -Match 'cannot be purchased' -Because 'the Business cap does not gate a move within the Enterprise family'
+            $card.Savings | Should -BeGreaterThan 0 -Because 'the within-family saving must survive a Business-cap block'
+        }
+    }
+
+    It 'an absent seat figure omits the claim rather than printing an empty one' {
+        # $businessFamilyInfo defaults to '', which used to render "the tenant has  Business-family
+        # seats assigned" -- a number-less assertion with a double space.
+        $t = New-TestTenantContext
+        $t.TenantFamily = 'Business'; $t.E1ToBasicEligible = $true
+        $r = @(Invoke-Scenarios -Scenarios @($script:cap190) -Context (New-Cap190Ctx) -TenantContext $t)
+        # The five siblings in this Describe carry this line; this one did not, and review
+        # caught it. A foreach over an empty set asserts nothing.
+        $r.Count | Should -BeGreaterThan 0 -Because 'the fixture must produce a card, or the loop below proves nothing'
+        foreach ($card in $r) {
+            $card.Text | Should -Not -Match 'has\s\s+Business-family seats assigned'
+            $card.Text | Should -Not -Match 'on assigned seats \(\)'
+            $card.Text | Should -Not -Match '\(\s*assigned;'
+        }
     }
 }
