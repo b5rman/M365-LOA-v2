@@ -9853,6 +9853,98 @@ Describe 'Scenario evaluation -- 105-TeamsPhone' {
         $r | Should -Not -BeNullOrEmpty
         $r.Text | Should -Not -BeLike '*also carries an activity-status finding*'
     }
+
+    It 'Kenny-shaped: 16 Direct Routing calls, no Calling Plan, not dormant -> no TEAMS_PHONE rec' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV', 'SPB', 'POWER_BI_PRO')
+        $ctx.LicenseGroups = 'LICP_O365_Business_Premium_And_Teams_Phone_Std; LICP_PowerBI_Pro'
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0; DirectRouting = 16 } }
+        $tenant.PstnWindowDays = 90
+        $tenant.PstnDirectRoutingLoaded = $true
+        $tenant.PstnDirectRoutingComplete = $true
+        $s105 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
+        $results = Invoke-Scenarios -Scenarios @($s105) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }) | Should -BeNullOrEmpty
+    }
+
+    It 'Live DR route + NEVER_SIGNED_IN still emits TEAMS_PHONE as a reclaim safety gate' {
+        $scenario030 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }
+        $s105 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $ctx.LastSignIn = ''
+        $ctx.DaysSinceAccountCreated = 200
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 0; Conference = 0; DirectRouting = 16 } }
+        $tenant.PstnWindowDays = 90
+        $tenant.PstnDirectRoutingLoaded = $true
+        $results = Invoke-Scenarios -Scenarios @($scenario030, $s105) -Context $ctx -TenantContext $tenant
+        ($results | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' }).Count | Should -Be 1
+        $r = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Match 'Direct Routing'
+        $r.Text | Should -Match 'also carries an activity-status finding'
+        $r.Savings | Should -Be 0
+        $r.Tier | Should -Be 2
+    }
+
+    It 'Conference-only PSTN rows do not stand TEAMS_PHONE down' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 5; Conference = 5; DirectRouting = 0 } }
+        $tenant.PstnWindowDays = 90
+        $tenant.PstnDirectRoutingLoaded = $true
+        $s105 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
+        $results = Invoke-Scenarios -Scenarios @($s105) -Context $ctx -TenantContext $tenant
+        $r = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Match 'on their own do not prove a phone route'
+        $r.Text | Should -Not -Match 'If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid'
+        $r.Tier | Should -Be 2
+        $r.Savings | Should -Be 0
+    }
+
+    It 'Conference-only PSTN rows with DR log not loaded keep the route-confirmation hedge' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 5; Conference = 5; DirectRouting = 0 } }
+        $tenant.PstnWindowDays = 90
+        $tenant.PstnDirectRoutingLoaded = $false
+        $s105 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
+        $results = Invoke-Scenarios -Scenarios @($s105) -Context $ctx -TenantContext $tenant
+        $r = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Match 'on their own do not prove a phone route'
+        $r.Text | Should -Match 'If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid'
+        $r.Tier | Should -Be 2
+        $r.Savings | Should -Be 0
+    }
+
+    It 'Conference-only PSTN rows with truncated DR log keep the route-confirmation hedge' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 5; Conference = 5; DirectRouting = 0 } }
+        $tenant.PstnWindowDays = 90
+        $tenant.PstnDirectRoutingLoaded = $true
+        $tenant.PstnDirectRoutingComplete = $false
+        $s105 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
+        $results = Invoke-Scenarios -Scenarios @($s105) -Context $ctx -TenantContext $tenant
+        $r = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Match 'on their own do not prove a phone route'
+        $r.Text | Should -Match 'If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid'
+        $r.Tier | Should -Be 2
+        $r.Savings | Should -Be 0
+    }
 }
 
 # ============================================================
@@ -25111,7 +25203,7 @@ Describe 'Task 1 -- 105-TeamsPhone partial-data guard' {
         $rec.Text | Should -Match 'If no PSTN route is configured, review with the Teams administrator'
     }
 
-    It 'PSTN route check: still states presence when the truncated log has rows for this user (partial data proves presence)' {
+    It 'PSTN route check: truncated log with rows for this user (not dormant) stands TEAMS_PHONE down -- partial data still proves a live route' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('MCOEV')
         $tenant = New-TestTenantContext
@@ -25120,10 +25212,7 @@ Describe 'Task 1 -- 105-TeamsPhone partial-data guard' {
         $tenant.PstnWindowDays = 30
         $tenant.PstnDataComplete = $false
         $results = Invoke-Scenarios -Scenarios @($script:s105t1) -Context $ctx -TenantContext $tenant
-        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
-        $rec.Text | Should -Match 'PSTN route check: 3 PSTN call records for this user'
-        # 2026-07-27 review compression: 'demonstrably present' -> 'present'.
-        $rec.Text | Should -Match 'PSTN usage is present'
+        ($results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }) | Should -BeNullOrEmpty
     }
 
     It 'CALLING_PLAN_SHELFWARE: falls back to the Teams-calls hedged path when the PSTN log is truncated and shows zero for this user' {
@@ -25918,7 +26007,7 @@ Describe 'Batch 3 -- 105-TeamsPhone PSTN route self-answer (Item 3)' {
         $script:b3s105 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
     }
 
-    It 'States the PSTN route is demonstrably in use when the profile shows calls' {
+    It 'Stands TEAMS_PHONE down when the profile shows a live non-conference PSTN route (not dormant)' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('MCOEV')
         $tenant = New-TestTenantContext
@@ -25926,14 +26015,7 @@ Describe 'Batch 3 -- 105-TeamsPhone PSTN route self-answer (Item 3)' {
         $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 7; Conference = 0 } }
         $tenant.PstnWindowDays = 90
         $results = Invoke-Scenarios -Scenarios @($script:b3s105) -Context $ctx -TenantContext $tenant
-        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
-        $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match 'PSTN route check: 7 PSTN call records for this user in the last 90 days'
-        # 2026-07-27 review compression: 'demonstrably present' -> 'present'; the
-        # conferencing caveat compressed but its claim survives verbatim enough to pin.
-        $rec.Text | Should -Match 'PSTN usage is present'
-        $rec.Text | Should -Match 'on their own do not prove a phone route'
-        $rec.Text | Should -Match 'Direct Routing calls are logged separately'
+        ($results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }) | Should -BeNullOrEmpty
     }
 
     It 'States no evidence of a route when the profile shows zero (user absent from map)' {
@@ -28351,7 +28433,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $rec.Text | Should -Match 'PSTN'
     }
 
-    It '105: a Teams-Phone-without-calling-plan user with Direct Routing calls gets a definitive route-in-use note' {
+    It '105: a Teams-Phone-without-calling-plan user with Direct Routing calls (not dormant) stands TEAMS_PHONE down -- Phone without Calling Plan is the intended DR design' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('MCOEV')
         $tenant = New-TestTenantContext
@@ -28360,11 +28442,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $tenant.PstnWindowDays = 90
         $tenant.PstnDirectRoutingLoaded = $true
         $results = Invoke-Scenarios -Scenarios @($script:t1s105) -Context $ctx -TenantContext $tenant
-        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
-        $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match '4 Direct Routing call record'
-        $rec.Text | Should -Match 'PSTN route IS configured and in use'
-        $rec.Text | Should -Not -Match 'confirm with the Teams administrator'
+        ($results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }) | Should -BeNullOrEmpty
     }
 
     It '105: when Direct Routing WAS collected and both logs are zero, the note states DR was checked (no more "confirm with the admin")' {
@@ -28476,7 +28554,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $rec.Text | Should -Not -Match '0 Direct Routing call records'
     }
 
-    It '105 Finding 2: DR loaded-but-truncated on a CP-positive user marks the DR tail as truncated (not a confident none-recorded)' {
+    It '105 Finding 2: DR loaded-but-truncated on a CP-positive (non-conference) user stands TEAMS_PHONE down -- live PSTN route, not dormant' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('MCOEV')
         $tenant = New-TestTenantContext
@@ -28486,10 +28564,7 @@ Describe 'T1 -- Direct Routing evidence chain' {
         $tenant.PstnDirectRoutingLoaded = $true
         $tenant.PstnDirectRoutingComplete = $false
         $results = Invoke-Scenarios -Scenarios @($script:t1s105) -Context $ctx -TenantContext $tenant
-        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
-        $rec.Text | Should -Match '3 PSTN call records for this user'
-        $rec.Text | Should -Match 'truncated'
-        $rec.Text | Should -Not -Match 'none were recorded for this user'
+        ($results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }) | Should -BeNullOrEmpty
     }
 
     It '105 Finding 2b: CP complete + DR truncated keeps the authoritative calling-plan-shelfware path at full confidence' {
@@ -28519,7 +28594,7 @@ Describe 'Item 1 -- 105-TeamsPhone route-hedge preamble collapse on authoritativ
         $script:g105s = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
     }
 
-    It 'Branch A (DR calls present): collapses the stale "ask the Teams administrator" hedge, keeps the route-in-use note, money unchanged' {
+    It 'Branch A (DR calls present, not dormant): emits nothing -- Phone without Calling Plan is the intended DR design' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('MCOEV')
         $tenant = New-TestTenantContext
@@ -28528,16 +28603,7 @@ Describe 'Item 1 -- 105-TeamsPhone route-hedge preamble collapse on authoritativ
         $tenant.PstnWindowDays = 90
         $tenant.PstnDirectRoutingLoaded = $true
         $results = Invoke-Scenarios -Scenarios @($script:g105s) -Context $ctx -TenantContext $tenant
-        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
-        $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match '4 Direct Routing call record'
-        $rec.Text | Should -Match 'PSTN route IS configured and in use'
-        $rec.Text | Should -Match 'no Microsoft Calling Plan detected'
-        $rec.Text | Should -Not -Match 'If no PSTN route is configured, review with the Teams administrator'
-        $rec.Text | Should -Not -Match 'If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid'
-        $rec.Savings | Should -Be 0
-        $rec.Tier | Should -Be 2
-        $rec.Confidence | Should -Be 'Review'
+        ($results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }) | Should -BeNullOrEmpty
     }
 
     It 'Branch C (both-zero, DR loaded+complete): collapses the stale hedge, keeps the confident-absence note, money unchanged' {
@@ -28560,7 +28626,7 @@ Describe 'Item 1 -- 105-TeamsPhone route-hedge preamble collapse on authoritativ
         $rec.Confidence | Should -Be 'Review'
     }
 
-    It 'Branch B (CP/OC/TPM calls present -- usage demonstrably present): collapses the stale hedge, keeps the presence note, money unchanged' {
+    It 'Branch B (CP/OC/TPM calls present, not dormant): emits nothing -- Phone without Calling Plan is the intended live PSTN design' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('MCOEV')
         $tenant = New-TestTenantContext
@@ -28568,16 +28634,7 @@ Describe 'Item 1 -- 105-TeamsPhone route-hedge preamble collapse on authoritativ
         $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 7; Conference = 0 } }
         $tenant.PstnWindowDays = 90
         $results = Invoke-Scenarios -Scenarios @($script:g105s) -Context $ctx -TenantContext $tenant
-        $rec = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
-        $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match 'PSTN route check: 7 PSTN call records for this user in the last 90 days'
-        $rec.Text | Should -Match 'PSTN usage is present'
-        $rec.Text | Should -Match 'no Microsoft Calling Plan detected'
-        $rec.Text | Should -Not -Match 'If no PSTN route is configured, review with the Teams administrator'
-        $rec.Text | Should -Not -Match 'If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid'
-        $rec.Savings | Should -Be 0
-        $rec.Tier | Should -Be 2
-        $rec.Confidence | Should -Be 'Review'
+        ($results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }) | Should -BeNullOrEmpty
     }
 
     It 'Branch D1 (both-zero, DR loaded-but-truncated): keeps the full "ask the Teams administrator" hedge preamble, money unchanged' {
@@ -59078,14 +59135,17 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
             $r.Text | Should -Match 'The policies still apply to the account technically'
             $r.ComplianceCost | Should -Be 0
         }
-        It 'DISABLED + CA_MDO_COMBINED: CA half follows 010 (not enforced while blocked), MDO half survives' {
-            $r = Get-Sw1Rec110 -Disabled -Ca 'CA-A' -Mdo -Tag 'CA_MDO_COMBINED'
-            $r | Should -Not -BeNullOrEmpty
-            $r.Text | Should -Match 'not enforced while this account stays disabled'
-            $r.Text | Should -Match 'keeps filtering its inbound mail regardless'
-            $r.Text | Should -Not -Match 'The policies still apply to the account technically'
-            $r.ComplianceCost | Should -Be 0
-            $r.Tier | Should -Be 3
+        It 'DISABLED + CA + MDO: CA is irrelevant (no sign-in), finding is MDO_COMPLIANCE only' {
+            $combined = Get-Sw1Rec110 -Disabled -Ca 'CA-A' -Mdo -Tag 'CA_MDO_COMBINED'
+            $combined | Should -BeNullOrEmpty
+            $mdo = Get-Sw1Rec110 -Disabled -Ca 'CA-A' -Mdo -Tag 'MDO_COMPLIANCE'
+            $mdo | Should -Not -BeNullOrEmpty
+            $mdo.Text | Should -Match 'Defender for Office 365'
+            $mdo.Text | Should -Not -Match 'Conditional Access'
+            $mdo.Text | Should -Not -Match 'Entra ID P1'
+            $mdo.Text | Should -Not -Match 'CA policy 1 of'
+            $mdo.ComplianceCost | Should -Be 0
+            $mdo.Tier | Should -Be 3
         }
         It 'DISABLED + MDO-only: states MDO filters regardless of blocked sign-in, keeps both levers' {
             $r = Get-Sw1Rec110 -Disabled -Mdo -Tag 'MDO_COMPLIANCE'
@@ -59094,11 +59154,29 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
             $r.Text | Should -Match 'excluding it from policy scope or licensing it'
             $r.Text | Should -Not -Match 'The policies still apply'
         }
-        It 'DISABLED + CA-only: drops the licensing lever (enforcement is blocked) and reviews CA scope' {
+        It 'DISABLED + CA-only: no rec -- Conditional Access does not evaluate when sign-in is blocked' {
             $r = Get-Sw1Rec110 -Disabled -Ca 'CA-A' -Tag 'CA_COMPLIANCE'
-            $r | Should -Not -BeNullOrEmpty
-            $r.Text | Should -Match 'review the CA policy scope\.'
-            $r.Text | Should -Not -Match 'or licensing it is the appropriate action'
+            $r | Should -BeNullOrEmpty
+        }
+        It 'ENABLED licensed CA+MDO still emits CA_MDO_COMBINED (control)' {
+            $ctx = New-BaseUserContext
+            $ctx.IsAccountEnabled = $true
+            $ctx.IsLicensed = $true
+            $ctx.CaPolicies = 'CA-A'
+            $ctx.MdoPolicyCoverage = 'SafeLinks:Default'
+            $ctx.MdoCoverageNonBuiltIn = $true
+            $ctx.MdoSharedDomainOk = $true
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s110) -Context $ctx -TenantContext (New-TestTenantContext)
+            ($results | Where-Object { $_.Tag -eq 'CA_MDO_COMBINED' }) | Should -Not -BeNullOrEmpty
+        }
+        It 'DISABLED unlicensed risk-based CA: no RISK_CA_COMPLIANCE rec' {
+            $ctx = New-BaseUserContext
+            $ctx.IsLicensed = $false; $ctx.SkuList = @(); $ctx.AnnualCost = 0
+            $ctx.IsAccountEnabled = $false
+            $ctx.MatchedScopedRiskPolicy = $true
+            $ctx.RiskPolicies = 'CA-Risk'
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s110) -Context $ctx -TenantContext (New-TestTenantContext)
+            ($results | Where-Object { $_.Tag -eq 'RISK_CA_COMPLIANCE' }) | Should -BeNullOrEmpty
         }
     }
 

@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 6,167 tests
+tests/                                   # 29 Pester test files, 6,174 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,8 +443,21 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.191** -- latest change below; the full history (196 entries) is in
+Current: **v0.9.192** -- latest change below; the full history (197 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
+
+### v0.9.192 -- Live phone routes and blocked sign-in stand Conditional Access down
+
+- **Teams Phone Review no longer lists people whose Direct Routing or non-conference
+  PSTN call log already proves a live route.** Those seats were confirmed-keep and were
+  becoming the primary category. Phone with no route evidence is still listed, including
+  conference-only PSTN rows. A dormant or never-signed-in account that still shows
+  call-log use still gets the card so Phone is not reclaimed with the rest of the licence.
+- **Conditional Access (and risk-based CA) findings are no longer raised on accounts
+  with sign-in blocked.** CA does not evaluate if nobody can sign in. Defender for
+  Office 365 on those mailboxes is still reported, because mail still flows.
+- **Test coverage**: gated on 6,174 passing Pester tests (7 added, measured against the
+  6,167 on the previous release).
 
 ### v0.9.191 -- The 300-seat warning counts the seats the limit is actually on
 

@@ -81,7 +81,7 @@
 
         # C2: Risk-based CA without P2/Suite (Identity Protection requires P2 or Suite -- NOT Governance)
         # Only fire for scoped risk policies (not tenant-wide) to avoid noise
-        if ($ctx.MatchedScopedRiskPolicy -and $ctx.RiskPolicies -and -not $hasIdProtection) {
+        if ($ctx.IsAccountEnabled -and $ctx.MatchedScopedRiskPolicy -and $ctx.RiskPolicies -and -not $hasIdProtection) {
             # NOTE: do NOT suppress this on "PIM already recommends P2" -- PIM_COMPLIANCE's
             # own remediation text offers Entra ID Governance as an equally valid alternative
             # to P2, and Governance does not cover Identity Protection. Suppressing here would
@@ -117,6 +117,11 @@
         # gets CA coverage for free. Charging P1 again on top is double-counting.
         $riskCaAlreadyNeedsP2 = ($ctx.MatchedScopedRiskPolicy -and $ctx.RiskPolicies -and -not $hasIdProtection)
         $_hasCaGap = ($ctx.CaPolicies -and -not $hasEntraP1 -and -not $guestCoveredByRatio -and -not $riskCaAlreadyNeedsP2)
+        # Sign-in blocked: Conditional Access never evaluates, so a CA (or combined CA+MDO)
+        # finding is noise -- Entra P1 cannot be enforced. MDO still filters inbound mail
+        # on a disabled mailbox and stays. Disabled+licensed is already skipped at the
+        # top of Evaluate; this closes the disabled+unlicensed hole (planting.results).
+        if (-not $ctx.IsAccountEnabled) { $_hasCaGap = $false }
 
         # C3: Suppress MDO gap when shared mailbox scenarios (010/020) already handled MDO
         # guidance. SHARED_MAILBOX_RETAIN (DR-016/D3) keeps the pre-split suppression

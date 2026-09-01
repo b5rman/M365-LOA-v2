@@ -1,10 +1,23 @@
 # Changelog
 
-Current: **v0.9.191**
+Current: **v0.9.192**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.192 -- Live phone routes and blocked sign-in stand Conditional Access down
+
+- **Teams Phone Review no longer lists people whose Direct Routing or non-conference
+  PSTN call log already proves a live route.** Those seats were confirmed-keep and were
+  becoming the primary category. Phone with no route evidence is still listed, including
+  conference-only PSTN rows. A dormant or never-signed-in account that still shows
+  call-log use still gets the card so Phone is not reclaimed with the rest of the licence.
+- **Conditional Access (and risk-based CA) findings are no longer raised on accounts
+  with sign-in blocked.** CA does not evaluate if nobody can sign in. Defender for
+  Office 365 on those mailboxes is still reported, because mail still flows.
+- **Test coverage**: gated on 6,174 passing Pester tests (7 added, measured against the
+  6,167 on the previous release).
 
 ### v0.9.191 -- The 300-seat warning counts the seats the limit is actually on
 

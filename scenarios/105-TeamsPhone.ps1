@@ -111,6 +111,7 @@
             $tpPstnAvailable = $tenant -and ($tenant.AvailableData -contains 'PstnData') -and $tenant.ContainsKey('PstnCallProfile')
             $tpRouteNote = ""
             $tpRouteAuthoritative = $false
+            $tpCpCount = 0; $tpDrCount = 0; $tpConfCount = 0
             if ($tpPstnAvailable) {
                 $tpProfile = if ($tenant.PstnCallProfile.ContainsKey($ctx.UPN)) { $tenant.PstnCallProfile[$ctx.UPN] } else { $null }
                 $tpCpCount = if ($tpProfile) { [int]$tpProfile.Total } else { 0 }
@@ -161,51 +162,65 @@
                 }
             }
 
-            $rec = [Recommendation]::new()
-            # When an authoritative PSTN/DR determination was made (a nonzero call log on
-            # either side, or a both-zero conclusion with the Direct Routing log loaded AND
-            # complete) the route note below already carries that determination: the nonzero
-            # arms state it outright, and the fully-authoritative both-zero arm presents the
-            # two authoritative zero counts and lets them speak -- its explicit determination
-            # sentence was deliberately trimmed (2026-07-28 card review). Either way the
-            # pre-DR-collection hedge ("If using Direct Routing ... review with the
-            # Teams administrator") is stale and contradicts it -- collapse the preamble to
-            # the factual opener. Keep the full hedge verbatim on the PstnData-unavailable /
-            # DR-not-loaded / truncated paths where asking the Teams administrator is still
-            # genuinely the right next step. Savings/Tier/Confidence are unchanged below --
-            # 0 calls is not proof of no route; the note keeps its own safety framing.
-            $tpPreamble = if ($tpRouteAuthoritative) {
-                "Teams Phone SKU assigned but no Microsoft Calling Plan detected."
+            # Live PSTN route (Direct Routing, or non-conference Calling Plan / Operator Connect
+            # / Teams Phone Mobile rows) means "Phone without a Microsoft Calling Plan SKU" is
+            # the intended design. Emitting TEAMS_PHONE here made confirmed-OK DR users the
+            # primary category on otherwise-healthy seats (Labeau: 28 DR users = 28 primary
+            # Teams Phone Review). Conference-only rows still do not prove a phone route
+            # (PR #221) -- those keep the rec. A co-fired dormancy/reclaim tag keeps the rec
+            # as a safety gate so 030/040/050 do not strip Phone off a working number.
+            $tpLiveRoute = $tpRouteAuthoritative -and (
+                $tpDrCount -gt 0 -or
+                ($tpCpCount -gt $tpConfCount)
+            )
+            if ($tpLiveRoute -and -not $dormancyCoFired) {
+                # do not add the TEAMS_PHONE rec; CALLING_PLAN_SHELFWARE below is independent
             } else {
-                "Teams Phone SKU assigned but no Microsoft Calling Plan detected. If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid. If no PSTN route is configured, review with the Teams administrator."
-            }
-            # SIG-59 four-arm dormancy note (see the comment above the route block):
-            # NON-CONFERENCE authoritative usage (a Direct Routing call, or CP rows beyond
-            # the Conference count) => the log already shows a live line on a dormant
-            # account (the resource-line pattern the ask exists to catch) -- state it;
-            # authoritative CONF-ONLY rows (PR #221 CodeRabbit: conf rows do not prove a
-            # phone route, :143's own caveat) => state what the rows are and KEEP the
-            # number-assignment ask; authoritative both-zero => the window recorded no use,
-            # but a number can still be assigned unused, so THAT half stays the ask; not
-            # authoritative => today's ask verbatim. $tpCpCount/$tpDrCount/$tpConfCount only
-            # exist when the route block ran; $tpRouteAuthoritative can only be true on that
-            # path, so the -and short-circuit keeps this safe.
-            $dormancyNote = ""
-            if ($dormancyCoFired) {
-                $tpNonConfUsage = ($tpRouteAuthoritative -and (($tpDrCount -gt 0) -or ($tpCpCount -gt $tpConfCount)))
-                $dormancyNote = if ($tpNonConfUsage) {
-                    " This account also carries an activity-status finding, yet the call log above shows the line in use -- the shared or resource-line pattern -- so review what the line serves before any license reclaim."
-                } elseif ($tpRouteAuthoritative -and $tpCpCount -gt 0) {
-                    " This account also carries an activity-status finding, and the call log above holds only conferencing dial-in/out rows -- not proof of a phone route. Confirm whether a Teams Phone number is assigned and serves a shared or resource line before any license reclaim."
-                } elseif ($tpRouteAuthoritative) {
-                    " This account also carries an activity-status finding -- the call log above recorded no use in its window, though a Teams Phone number could still be assigned; confirm before any license reclaim."
+                $rec = [Recommendation]::new()
+                # Collapse the stale "If using Direct Routing ... this is valid" hedge only
+                # when the route note already carries a complete Direct Routing determination
+                # (live route proved, or an authoritative log with DR loaded AND complete).
+                # Conference-only PSTN rows set $tpRouteAuthoritative via the CP path even
+                # when DR was never loaded or was truncated -- those still need the hedge,
+                # because conference rows do not prove a phone route and the DR tail then
+                # says the DR log was not counted. Savings/Tier/Confidence are unchanged --
+                # 0 calls is not proof of no route; the note keeps its own safety framing.
+                $tpPreamble = if (
+                    $tpLiveRoute -or
+                    ($tpRouteAuthoritative -and $tpDrLoaded -and $tpDrComplete)
+                ) {
+                    "Teams Phone SKU assigned but no Microsoft Calling Plan detected."
                 } else {
-                    " This account also carries an activity-status finding -- before any license reclaim, confirm whether a Teams Phone number is assigned and serves a shared or resource line."
+                    "Teams Phone SKU assigned but no Microsoft Calling Plan detected. If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid. If no PSTN route is configured, review with the Teams administrator."
                 }
+                # SIG-59 four-arm dormancy note (see the comment above the route block):
+                # NON-CONFERENCE authoritative usage (a Direct Routing call, or CP rows beyond
+                # the Conference count) => the log already shows a live line on a dormant
+                # account (the resource-line pattern the ask exists to catch) -- state it;
+                # authoritative CONF-ONLY rows (PR #221 CodeRabbit: conf rows do not prove a
+                # phone route, :143's own caveat) => state what the rows are and KEEP the
+                # number-assignment ask; authoritative both-zero => the window recorded no use,
+                # but a number can still be assigned unused, so THAT half stays the ask; not
+                # authoritative => today's ask verbatim. $tpCpCount/$tpDrCount/$tpConfCount are
+                # initialised to 0 above the route block; $tpRouteAuthoritative can only be true
+                # when that block ran, so the -and short-circuit keeps this safe.
+                $dormancyNote = ""
+                if ($dormancyCoFired) {
+                    $tpNonConfUsage = ($tpRouteAuthoritative -and (($tpDrCount -gt 0) -or ($tpCpCount -gt $tpConfCount)))
+                    $dormancyNote = if ($tpNonConfUsage) {
+                        " This account also carries an activity-status finding, yet the call log above shows the line in use -- the shared or resource-line pattern -- so review what the line serves before any license reclaim."
+                    } elseif ($tpRouteAuthoritative -and $tpCpCount -gt 0) {
+                        " This account also carries an activity-status finding, and the call log above holds only conferencing dial-in/out rows -- not proof of a phone route. Confirm whether a Teams Phone number is assigned and serves a shared or resource line before any license reclaim."
+                    } elseif ($tpRouteAuthoritative) {
+                        " This account also carries an activity-status finding -- the call log above recorded no use in its window, though a Teams Phone number could still be assigned; confirm before any license reclaim."
+                    } else {
+                        " This account also carries an activity-status finding -- before any license reclaim, confirm whether a Teams Phone number is assigned and serves a shared or resource line."
+                    }
+                }
+                $rec.Text = "$tpPreamble$tpRouteNote$dormancyNote"
+                $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                $results.Add($rec)
             }
-            $rec.Text = "$tpPreamble$tpRouteNote$dormancyNote"
-            $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
-            $results.Add($rec)
         }
 
         # Calling Plan shelfware (0 calls)
