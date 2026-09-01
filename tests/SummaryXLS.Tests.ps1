@@ -26,16 +26,19 @@ BeforeAll {
             [PSCustomObject]@{
                 'User Principal Name' = 'cg1@c.com'; 'Display Name' = 'Direct Member'
                 $CategoryHeader = 'Compliance Gap'; 'All Tags' = 'RISK_CA_COMPLIANCE'
+                'Assigned Licenses' = 'SPE_E3'
                 'Annual License Cost (EUR)' = 96
             }
             [PSCustomObject]@{
                 'User Principal Name' = 'cg2@c.com'; 'Display Name' = 'Demoted Member'
                 $CategoryHeader = 'Security Gap'; 'All Tags' = 'SECURITY_GAP; RISK_CA_COMPLIANCE'
+                'Assigned Licenses' = 'SPE_E3'
                 'Annual License Cost (EUR)' = 96
             }
             [PSCustomObject]@{
                 'User Principal Name' = 'ok@c.com'; 'Display Name' = 'Clean User'
                 $CategoryHeader = 'No Findings'; 'All Tags' = ''
+                'Assigned Licenses' = 'SPE_E3'
                 'Annual License Cost (EUR)' = 400
             }
         )
@@ -375,6 +378,7 @@ Describe 'M365-SummaryXLS.ps1 -- BF-142 category-split lockstep (source invarian
         $fn | Should -Match 'AssignedLicenses'
         $fn | Should -Match '\[UNLICENSED\]'
         $fn | Should -Match '\[NOT IN DIRECTORY\]'
+        $fn | Should -Match 'IsNullOrWhiteSpace\(\$AssignedLicenses\)'
         ([regex]::Matches($script:sxlsSrc, '-AssignedLicenses')).Count | Should -Be 2 -Because 'Pass 1 (cells) and Pass 2 (Import-Excel) must both pass license status, or a Dormant-primary unlicensed CA row rejoins Compliance Gap on one pass'
         $script:sxlsSrc | Should -Match "'Unlicensed CA Scope'\s*=\s*@\('Unlicensed CA Scope'\)"
     }
@@ -428,6 +432,12 @@ Describe 'M365-SummaryXLS.ps1 -- Unlicensed CA Scope stays off the Compliance Ga
                 'Assigned Licenses' = 'SPE_E3'
                 'Annual License Cost (EUR)' = 96
             }
+            [PSCustomObject]@{
+                'User Principal Name' = 'unkca@c.com'; 'Display Name' = 'Dormant primary unmeasured CA'
+                'Assessment Category' = 'Dormant'; 'All Tags' = 'DORMANT;CA_COMPLIANCE'
+                'Assigned Licenses' = ''
+                'Annual License Cost (EUR)' = 96
+            }
         )
         $userRows | Export-Excel -Path $src -WorksheetName 'User Report'
         @(
@@ -435,6 +445,7 @@ Describe 'M365-SummaryXLS.ps1 -- Unlicensed CA Scope stays off the Compliance Ga
             [PSCustomObject]@{ 'User Principal Name' = 'stale-cg2@c.com' }
             [PSCustomObject]@{ 'User Principal Name' = 'stale-cg3@c.com' }
             [PSCustomObject]@{ 'User Principal Name' = 'stale-cg4@c.com' }
+            [PSCustomObject]@{ 'User Principal Name' = 'stale-cg5@c.com' }
         ) | Export-Excel -Path $src -WorksheetName 'Compliance Gap'
         @(
             [PSCustomObject]@{ 'User Principal Name' = 'stale-ucs@c.com' }
@@ -464,6 +475,7 @@ Describe 'M365-SummaryXLS.ps1 -- Unlicensed CA Scope stays off the Compliance Ga
         @($tab | Where-Object { $_.'User Principal Name' -eq 'dormca@c.com' }).Count | Should -Be 0 -Because 'Dormant (38) beats Unlicensed CA (109), so the skip must key on license status, not only on category Unlicensed CA Scope'
         @($tab | Where-Object { $_.'User Principal Name' -eq 'nidca@c.com' }).Count | Should -Be 0
         @($tab | Where-Object { $_.'User Principal Name' -eq 'dormlic@c.com' }).Count | Should -Be 1 -Because 'licensed Dormant+CA must still union onto Compliance Gap'
+        @($tab | Where-Object { $_.'User Principal Name' -eq 'unkca@c.com' }).Count | Should -Be 0 -Because 'an unmeasured Assigned Licenses cell must not be treated as licensed for CA-family tag union'
     }
 
     It 'PIM_COMPLIANCE on an Unlicensed CA Scope row still joins the Compliance Gap tab' {
@@ -487,6 +499,7 @@ Describe 'M365-SummaryXLS.ps1 -- Unlicensed CA Scope stays off the Compliance Ga
         @($tab | Where-Object { $_.'User Principal Name' -eq 'dormca@c.com' }).Count | Should -Be 1
         @($tab | Where-Object { $_.'User Principal Name' -eq 'nidca@c.com' }).Count | Should -Be 1
         @($tab | Where-Object { $_.'User Principal Name' -eq 'dormlic@c.com' }).Count | Should -Be 1
+        @($tab | Where-Object { $_.'User Principal Name' -eq 'unkca@c.com' }).Count | Should -Be 1
         @($tab | Where-Object { $_.'User Principal Name' -eq 'u@c.com' }).Count | Should -Be 0
     }
 }

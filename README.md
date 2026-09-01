@@ -470,7 +470,8 @@ Current: **v0.9.195** -- latest change below; the full history (200 entries) is 
   Unlicensed CA primaries land on their own tile. Unlicensed MDO primaries
   still land on Licensing Compliance. CA-family tags on an unlicensed row
   cannot join the Compliance Gap workbook tab, including when a higher-priority
-  finding (Dormant) won primary; PIM and other non-CA tags on that row still can.
+  finding (Dormant) won primary, or when Assigned Licenses is unmeasured; PIM
+  and other non-CA tags on that row still can.
 - **Test coverage**: gated on 6,207 passing Pester tests (24 added, measured
   against the 6,183 on the previous release).
 

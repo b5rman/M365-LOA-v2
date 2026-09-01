@@ -182,11 +182,11 @@ function Test-LoaTabRowMatch {
         [string]$AssignedLicenses = ''
     )
     if ($MatchCats.Contains($Category)) { return $true }
-    # CA-family tags on an unlicensed row must not join the Compliance Gap (P1-buy)
-    # tab. Dormant (priority 38) beats Unlicensed CA Scope (109), so category alone
-    # is not enough -- heatmap LicenseFilter already keys on license status.
+    # CA-family tags must not join the Compliance Gap (P1-buy) tab unless the row
+    # is measured licensed. Empty/missing Assigned Licenses is unmeasured, not licensed.
+    $licenseKnown = -not [string]::IsNullOrWhiteSpace($AssignedLicenses)
     $unlicensed = ($AssignedLicenses -eq '[UNLICENSED]' -or $AssignedLicenses -eq '[NOT IN DIRECTORY]')
-    $skipTags = if ($unlicensed -or $Category -eq 'Unlicensed CA Scope') {
+    $skipTags = if (-not $licenseKnown -or $unlicensed -or $Category -eq 'Unlicensed CA Scope') {
         @('CA_COMPLIANCE', 'CA_MDO_COMBINED', 'RISK_CA_COMPLIANCE')
     } else {
         @()
