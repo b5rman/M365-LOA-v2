@@ -178,12 +178,15 @@ function Test-LoaTabRowMatch {
         [string]$Category,
         [string]$AllTags,
         [System.Collections.Generic.HashSet[string]]$MatchCats,
-        [string[]]$MatchTags
+        [string[]]$MatchTags,
+        [string]$AssignedLicenses = ''
     )
     if ($MatchCats.Contains($Category)) { return $true }
-    # CA-family tags on an Unlicensed CA Scope row must not join the Compliance Gap
-    # (P1-buy) tab. Other tags on the same row (PIM, DORMANT, ...) still union.
-    $skipTags = if ($Category -eq 'Unlicensed CA Scope') {
+    # CA-family tags on an unlicensed row must not join the Compliance Gap (P1-buy)
+    # tab. Dormant (priority 38) beats Unlicensed CA Scope (109), so category alone
+    # is not enough -- heatmap LicenseFilter already keys on license status.
+    $unlicensed = ($AssignedLicenses -eq '[UNLICENSED]' -or $AssignedLicenses -eq '[NOT IN DIRECTORY]')
+    $skipTags = if ($unlicensed -or $Category -eq 'Unlicensed CA Scope') {
         @('CA_COMPLIANCE', 'CA_MDO_COMBINED', 'RISK_CA_COMPLIANCE')
     } else {
         @()
@@ -342,11 +345,12 @@ $userReport = $pkg.Workbook.Worksheets['User Report']
 if ($userReport -and $userReport.Dimension) {
     $urLastRow = $userReport.Dimension.End.Row
     $urLastCol = $userReport.Dimension.End.Column
-    $urCatCol = -1; $urTagsCol = -1
+    $urCatCol = -1; $urTagsCol = -1; $urLicCol = -1
     for ($c = 1; $c -le $urLastCol; $c++) {
         $h = $userReport.Cells[1, $c].Text
         if ($h -eq 'Assessment Category') { $urCatCol = $c }
         if ($h -eq 'All Tags') { $urTagsCol = $c }
+        if ($h -eq 'Assigned Licenses') { $urLicCol = $c }
     }
 
     if ($urCatCol -gt 0) {
@@ -361,7 +365,8 @@ if ($userReport -and $userReport.Dimension) {
             $matchCount = 0
             for ($r = 2; $r -le $urLastRow; $r++) {
                 $rowTags = if ($urTagsCol -gt 0) { $userReport.Cells[$r, $urTagsCol].Text } else { '' }
-                if (Test-LoaTabRowMatch -Category $userReport.Cells[$r, $urCatCol].Text -AllTags $rowTags -MatchCats $matchCats -MatchTags $matchTags) { $matchCount++ }
+                $rowLic = if ($urLicCol -gt 0) { $userReport.Cells[$r, $urLicCol].Text } else { '' }
+                if (Test-LoaTabRowMatch -Category $userReport.Cells[$r, $urCatCol].Text -AllTags $rowTags -MatchCats $matchCats -MatchTags $matchTags -AssignedLicenses $rowLic) { $matchCount++ }
             }
 
             $oldCount = if ($existingTab.Dimension) { $existingTab.Dimension.End.Row - 1 } else { 0 }
@@ -523,7 +528,8 @@ if ($tabRebuildData.Count -gt 0) {
         $matchTags = [string[]]$(if ($tabTagMap.Contains($tabName)) { $tabTagMap[$tabName] } else { @() })
 
         $filtered = @($allUsers | Where-Object {
-            Test-LoaTabRowMatch -Category "$($_.'Assessment Category')" -AllTags "$($_.'All Tags')" -MatchCats $matchCats -MatchTags $matchTags
+            $rowLic = if ($_.PSObject.Properties['Assigned Licenses']) { "$($_.'Assigned Licenses')" } else { '' }
+            Test-LoaTabRowMatch -Category "$($_.'Assessment Category')" -AllTags "$($_.'All Tags')" -MatchCats $matchCats -MatchTags $matchTags -AssignedLicenses $rowLic
         })
 
         if ($filtered.Count -eq 0) { continue }

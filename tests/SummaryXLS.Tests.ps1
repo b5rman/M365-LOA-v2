@@ -372,6 +372,10 @@ Describe 'M365-SummaryXLS.ps1 -- BF-142 category-split lockstep (source invarian
         $unionIdx | Should -BeGreaterThan -1
         $skipIdx | Should -BeLessThan $unionIdx
         $skipApplyIdx | Should -BeLessThan $unionIdx -Because 'the CA-family continue must run before the tag-union contains check, or CA_COMPLIANCE on an Unlicensed CA Scope row rejoins the P1-buy tab'
+        $fn | Should -Match 'AssignedLicenses'
+        $fn | Should -Match '\[UNLICENSED\]'
+        $fn | Should -Match '\[NOT IN DIRECTORY\]'
+        ([regex]::Matches($script:sxlsSrc, '-AssignedLicenses')).Count | Should -Be 2 -Because 'Pass 1 (cells) and Pass 2 (Import-Excel) must both pass license status, or a Dormant-primary unlicensed CA row rejoins Compliance Gap on one pass'
         $script:sxlsSrc | Should -Match "'Unlicensed CA Scope'\s*=\s*@\('Unlicensed CA Scope'\)"
     }
 }
@@ -385,22 +389,44 @@ Describe 'M365-SummaryXLS.ps1 -- Unlicensed CA Scope stays off the Compliance Ga
             [PSCustomObject]@{
                 'User Principal Name' = 'lic@c.com'; 'Display Name' = 'Licensed CA'
                 'Assessment Category' = 'Compliance Gap'; 'All Tags' = 'CA_COMPLIANCE'
+                'Assigned Licenses' = 'SPE_E3'
                 'Annual License Cost (EUR)' = 96
             }
             [PSCustomObject]@{
                 'User Principal Name' = 'u@c.com'; 'Display Name' = 'Unlicensed CA'
                 'Assessment Category' = 'Unlicensed CA Scope'; 'All Tags' = 'CA_COMPLIANCE'
+                'Assigned Licenses' = '[UNLICENSED]'
                 'Annual License Cost (EUR)' = 0
             }
             [PSCustomObject]@{
                 'User Principal Name' = 'pim@c.com'; 'Display Name' = 'Unlicensed PIM+CA'
                 'Assessment Category' = 'Unlicensed CA Scope'; 'All Tags' = 'PIM_COMPLIANCE;CA_COMPLIANCE'
+                'Assigned Licenses' = '[UNLICENSED]'
                 'Annual License Cost (EUR)' = 0
             }
             [PSCustomObject]@{
                 'User Principal Name' = 'd@c.com'; 'Display Name' = 'Unlicensed CA + Dormant tag'
                 'Assessment Category' = 'Unlicensed CA Scope'; 'All Tags' = 'DORMANT;CA_COMPLIANCE'
+                'Assigned Licenses' = '[UNLICENSED]'
                 'Annual License Cost (EUR)' = 0
+            }
+            [PSCustomObject]@{
+                'User Principal Name' = 'dormca@c.com'; 'Display Name' = 'Dormant primary unlicensed CA'
+                'Assessment Category' = 'Dormant'; 'All Tags' = 'DORMANT;CA_COMPLIANCE'
+                'Assigned Licenses' = '[UNLICENSED]'
+                'Annual License Cost (EUR)' = 0
+            }
+            [PSCustomObject]@{
+                'User Principal Name' = 'nidca@c.com'; 'Display Name' = 'Dormant primary not-in-directory CA'
+                'Assessment Category' = 'Dormant'; 'All Tags' = 'DORMANT;CA_COMPLIANCE'
+                'Assigned Licenses' = '[NOT IN DIRECTORY]'
+                'Annual License Cost (EUR)' = 0
+            }
+            [PSCustomObject]@{
+                'User Principal Name' = 'dormlic@c.com'; 'Display Name' = 'Dormant primary licensed CA'
+                'Assessment Category' = 'Dormant'; 'All Tags' = 'DORMANT;CA_COMPLIANCE'
+                'Assigned Licenses' = 'SPE_E3'
+                'Annual License Cost (EUR)' = 96
             }
         )
         $userRows | Export-Excel -Path $src -WorksheetName 'User Report'
@@ -408,6 +434,7 @@ Describe 'M365-SummaryXLS.ps1 -- Unlicensed CA Scope stays off the Compliance Ga
             [PSCustomObject]@{ 'User Principal Name' = 'stale-cg@c.com' }
             [PSCustomObject]@{ 'User Principal Name' = 'stale-cg2@c.com' }
             [PSCustomObject]@{ 'User Principal Name' = 'stale-cg3@c.com' }
+            [PSCustomObject]@{ 'User Principal Name' = 'stale-cg4@c.com' }
         ) | Export-Excel -Path $src -WorksheetName 'Compliance Gap'
         @(
             [PSCustomObject]@{ 'User Principal Name' = 'stale-ucs@c.com' }
@@ -432,6 +459,13 @@ Describe 'M365-SummaryXLS.ps1 -- Unlicensed CA Scope stays off the Compliance Ga
         @($tab | Where-Object { $_.'User Principal Name' -eq 'd@c.com' }).Count | Should -Be 0
     }
 
+    It 'Unlicensed Dormant primary with CA_COMPLIANCE does not join the Compliance Gap tab' {
+        $tab = @(Import-Excel -Path $script:caSplitOut -WorksheetName 'Compliance Gap')
+        @($tab | Where-Object { $_.'User Principal Name' -eq 'dormca@c.com' }).Count | Should -Be 0 -Because 'Dormant (38) beats Unlicensed CA (109), so the skip must key on license status, not only on category Unlicensed CA Scope'
+        @($tab | Where-Object { $_.'User Principal Name' -eq 'nidca@c.com' }).Count | Should -Be 0
+        @($tab | Where-Object { $_.'User Principal Name' -eq 'dormlic@c.com' }).Count | Should -Be 1 -Because 'licensed Dormant+CA must still union onto Compliance Gap'
+    }
+
     It 'PIM_COMPLIANCE on an Unlicensed CA Scope row still joins the Compliance Gap tab' {
         $tab = @(Import-Excel -Path $script:caSplitOut -WorksheetName 'Compliance Gap')
         @($tab | Where-Object { $_.'User Principal Name' -eq 'pim@c.com' }).Count | Should -Be 1 -Because 'the CA-family skip must not drop non-CA tags from tag union'
@@ -450,6 +484,9 @@ Describe 'M365-SummaryXLS.ps1 -- Unlicensed CA Scope stays off the Compliance Ga
         @($sheets | Where-Object { $_.Name -eq 'Dormant' }).Count | Should -Be 1 -Because 'a Dormant tab must be rebuilt when an Unlicensed CA Scope row carries DORMANT'
         $tab = @(Import-Excel -Path $script:caSplitOut -WorksheetName 'Dormant')
         @($tab | Where-Object { $_.'User Principal Name' -eq 'd@c.com' }).Count | Should -Be 1
+        @($tab | Where-Object { $_.'User Principal Name' -eq 'dormca@c.com' }).Count | Should -Be 1
+        @($tab | Where-Object { $_.'User Principal Name' -eq 'nidca@c.com' }).Count | Should -Be 1
+        @($tab | Where-Object { $_.'User Principal Name' -eq 'dormlic@c.com' }).Count | Should -Be 1
         @($tab | Where-Object { $_.'User Principal Name' -eq 'u@c.com' }).Count | Should -Be 0
     }
 }

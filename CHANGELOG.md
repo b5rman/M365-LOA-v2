@@ -28,10 +28,10 @@ Pester test count the change was gated on. The current release is summarised in
   P1-buy views.** Licensing Compliance's licensed filter applies only to
   CA-family tags, so unlicensed PIM and MDO secondaries still surface.
   Unlicensed CA primaries land on their own tile. Unlicensed MDO primaries
-  still land on Licensing Compliance. CA-family tags on an Unlicensed CA
-  Scope row cannot join the Compliance Gap workbook tab; PIM and other
-  non-CA tags on that row still can.
-- **Test coverage**: gated on 6,206 passing Pester tests (23 added, measured
+  still land on Licensing Compliance. CA-family tags on an unlicensed row
+  cannot join the Compliance Gap workbook tab, including when a higher-priority
+  finding (Dormant) won primary; PIM and other non-CA tags on that row still can.
+- **Test coverage**: gated on 6,207 passing Pester tests (24 added, measured
   against the 6,183 on the previous release).
 
 ### v0.9.194 -- DATA QUALITY says what a non-zero missing-sources count is
