@@ -317,6 +317,15 @@
                 continue
             }
 
+            # Task 5 (Power BI activity log): when the Power BI Admin activity events were
+            # collected this run, 176-PowerBiActivityRightsize measures Power BI use directly
+            # (author/viewer/none over the real window). The Office-app + SharePoint proxy
+            # below is then strictly worse evidence for the Power BI SKUs -- skip them here
+            # so the same seat is not both "no Office activity" (095) and "viewer on
+            # capacity" (176). Without the token the proxy card stays exactly as before.
+            $pbiActivityMeasured095 = $tenant -and $tenant.ContainsKey('AvailableData') -and (@($tenant.AvailableData) -contains 'PbiActivityData')
+            if ($pbiActivityMeasured095 -and $sku -in @('POWER_BI_PRO', 'POWER_BI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER')) { continue }
+
             # Other expensive SKUs (Power BI Pro / Premium Per User, Project Online
             # Essentials): generic Office desktop/web/mobile + SharePoint activity check.
             # This tool collects NO Power BI usage report, so a heavy Power BI Service user

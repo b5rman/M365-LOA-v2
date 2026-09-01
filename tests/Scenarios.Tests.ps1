@@ -63676,3 +63676,96 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         }
     }
 }
+
+# ============================================================
+# Task 5 -- 095/175 stand down when Power BI activity is measured
+# ------------------------------------------------------------
+# Once 176-PowerBiActivityRightsize can classify a Power BI Pro holder directly from
+# measured activity events (author/viewer/none over the real 28-day window), the
+# Office-app + SharePoint proxy 095 uses for Pro/PPU and the "consider the role"
+# review 175 Path 1 renders on the same SKU are both strictly worse evidence -- they
+# stay silent for the Power BI SKUs when 'PbiActivityData' is in $tenant.AvailableData,
+# and are unchanged (byte-identical behaviour) when it is absent.
+# ============================================================
+Describe 'Task 5 -- 095/175 stand down when Power BI activity is measured' {
+    BeforeAll {
+        $script:t5s095 = $script:allScenarios | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' }
+        $script:t5s175 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_REVIEW' }
+    }
+
+    Context '095-Shelfware -- Power BI Pro proxy stands down when PbiActivityData is present' {
+        It 'Fires no INACTIVE_ADDON at all for a Pro-only holder when the activity log was measured' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false; $ctx.SPTotal = 0
+            $tenant = New-TestTenantContext
+            $tenant.AvailableData = @($tenant.AvailableData) + 'PbiActivityData'
+            $results = @(Invoke-Scenarios -Scenarios @($script:t5s095) -Context $ctx -TenantContext $tenant)
+            $results.Count | Should -Be 0
+            @($results | Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus') -and $_.Metadata.FlaggedSkus -contains 'POWER_BI_PRO' }).Count | Should -Be 0
+        }
+
+        It 'Control: the same holder WITHOUT the token still gets the Review proxy card' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false; $ctx.SPTotal = 0
+            $tenant = New-TestTenantContext
+            $results = @(Invoke-Scenarios -Scenarios @($script:t5s095) -Context $ctx -TenantContext $tenant)
+            $r = $results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' } | Select-Object -First 1
+            $r | Should -Not -BeNullOrEmpty
+            $r.Confidence | Should -Be 'Review'
+            $r.Metadata.FlaggedSkus | Should -Contain 'POWER_BI_PRO'
+            $r.Text | Should -Match 'Power BI Service usage is not captured'
+        }
+
+        It 'Control: the skip is SKU-precise -- a co-held non-PBI expensive SKU still fires with the token present' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO', 'VISIOONLINE_PLAN1')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false; $ctx.SPTotal = 0
+            $tenant = New-TestTenantContext
+            $tenant.AvailableData = @($tenant.AvailableData) + 'PbiActivityData'
+            $results = @(Invoke-Scenarios -Scenarios @($script:t5s095) -Context $ctx -TenantContext $tenant)
+            @($results | Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus') -and $_.Metadata.FlaggedSkus -contains 'POWER_BI_PRO' }).Count | Should -Be 0
+            $visioRec = $results | Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus') -and $_.Metadata.FlaggedSkus -contains 'VISIOONLINE_PLAN1' } | Select-Object -First 1
+            $visioRec | Should -Not -BeNullOrEmpty
+            $visioRec.Text | Should -Match 'Visio web app usage is not captured'
+        }
+    }
+
+    Context '175-PowerBIReview Path 1 -- stands down when PbiActivityData is present' {
+        It 'Renders no PBI_REVIEW for a Pro holder in a capacity tenant when the activity log was measured' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO')
+            $tenant = New-TestTenantContext
+            $tenant.HasPbiPremiumCapacity = $true
+            $tenant.AvailableData = @($tenant.AvailableData) + 'PbiActivityData'
+            $results = @(Invoke-Scenarios -Scenarios @($script:t5s175) -Context $ctx -TenantContext $tenant)
+            @($results | Where-Object { $_.Tag -eq 'PBI_REVIEW' }).Count | Should -Be 0
+        }
+
+        It 'Control: the same holder WITHOUT the token still gets the Path 1 savings-0 card' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO')
+            $tenant = New-TestTenantContext
+            $tenant.HasPbiPremiumCapacity = $true
+            $results = @(Invoke-Scenarios -Scenarios @($script:t5s175) -Context $ctx -TenantContext $tenant)
+            $r = $results | Where-Object { $_.Tag -eq 'PBI_REVIEW' } | Select-Object -First 1
+            $r | Should -Not -BeNullOrEmpty
+            $r.Savings | Should -Be 0
+            $r.Text | Should -Match 'Consider this user''s role before deciding'
+        }
+
+        It 'Path 4 still fires for a PPU-only holder in a capacity tenant even with the token present' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'PBI_PREMIUM_PER_USER')
+            $tenant = New-TestTenantContext
+            $tenant.HasPbiPremiumCapacity = $true
+            $tenant.AvailableData = @($tenant.AvailableData) + 'PbiActivityData'
+            $results = @(Invoke-Scenarios -Scenarios @($script:t5s175) -Context $ctx -TenantContext $tenant)
+            $r = $results | Where-Object { $_.Tag -eq 'PBI_REVIEW' } | Select-Object -First 1
+            $r | Should -Not -BeNullOrEmpty
+            $r.Savings | Should -Be 0
+            $r.Text | Should -Match 'Premium Per User'
+        }
+    }
+}
