@@ -464,7 +464,7 @@ $tileDefs = @(
     # category the CatKey matched nothing and 'Cloud PC Review' below primary-matched the
     # dormant rows instead, booking a 0-hour full reclaim under "Under 10 connected hours
     # recorded" while this tile listed the same users with no money at all.
-    [PSCustomObject]@{ Label='Dormant Cloud PC';       Desc='0 hours in the connection report window'; CatKey='^dormant.cloud.pc$';        TagKey=@('CPC_DORMANT','CPC_NEVER_SIGNED_IN'); Color='#ffd166'; Tier=2 }
+    [PSCustomObject]@{ Label='Dormant Cloud PC';       Desc='No connection hours recorded'; CatKey='^dormant.cloud.pc$';        TagKey=@('CPC_DORMANT','CPC_NEVER_SIGNED_IN'); Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Cloud PC Review';        Desc='Under 10 connected hours recorded';    CatKey='^cloud.pc.review$';           TagKey=@('CPC_LOW_USAGE');          Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Unused Add-Ons';           Desc='No activation detected';          CatKey='^shelfware$';                     TagKey=@('INACTIVE_ADDON');         Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Copilot Reclaim';        Desc='Zero usage & zero readiness';      CatKey='^copilot.reclaim$';               TagKey=@('COPILOT_RECLAIM');        Color='#3ddad7'; Tier=1 }
@@ -505,7 +505,7 @@ $tileDefs = @(
     # Shares 110's tags with 'Licensing Compliance' -- category-only on purpose (the
     # category override is the only thing distinguishing the shared-mailbox variant).
     [PSCustomObject]@{ Label='Shared Mailbox Gap'; Desc='Unlicensed; policy gap';      CatKey='^shared.mailbox.compliance$';       TagKey=@();                         Color='#ff9f80'; Tier=3 }
-    [PSCustomObject]@{ Label='Data Gap';               Desc='Cloud PC usage could not be collected'; CatKey='data.gap';                         TagKey=@('DATA_GAP');               Color='#ff9f80'; Tier=3 }
+    [PSCustomObject]@{ Label='Data Gap';               Desc='Cloud PC usage not collected'; CatKey='data.gap';                         TagKey=@('DATA_GAP');               Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Mailbox Storage Warning'; Desc='Mailbox near capacity limit';     CatKey='mailbox.storage';                  TagKey=@('MAILBOX_STORAGE');        Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Unlicensed With Data';   Desc='No license but has mailbox data';  CatKey='^unlicensed.data.risk$|^inactive.mailbox$'; TagKey=@('UNLICENSED_DATA','UNLICENSED_OD_DATA','INACTIVE_MAILBOX_FREE'); Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Free License Overlap';    Desc='Self-service trial/free licenses'; CatKey='^viral.cleanup$';                 TagKey=@('VIRAL_CLEANUP');          Color='#ff9f80'; Tier=3 }
@@ -642,7 +642,7 @@ $_autoTileDesc = @{
     'Cloud PC Prerequisite'            = 'Cloud PC missing base license'
     'Cloud PC Review'                  = 'Low Cloud PC connection activity'
     'Copilot Security'                 = 'Security Copilot license holder'
-    'Dormant Cloud PC'                 = '0 hours in the connection report window'
+    'Dormant Cloud PC'                 = 'No connection hours recorded'
     # E5_CONSOLIDATION fires from TWO 085 branches: priced delta<=0 (non-exceeding
     # confirmed) AND the price-guard (unpriced -- comparison never computed), so the
     # subtitle must not assert the comparison's outcome.
@@ -1579,7 +1579,7 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 .dash-tile.dt-active{box-shadow:0 8px 32px rgba(0,0,0,.4)}
 .dash-tile.dt-zero{opacity:.35}
 .dash-tile .dt-label{font-size:13px;font-weight:600;margin-bottom:3px;color:var(--text-primary)}
-.dash-tile .dt-desc{font-size:11px;color:var(--text-dim);margin-bottom:14px;line-height:1.4}
+.dash-tile .dt-desc{font-size:11px;color:var(--text-dim);margin-bottom:14px;line-height:1.4;min-height:2.8em}
 .dash-tile .dt-count{font-family:'JetBrains Mono',monospace;font-size:32px;font-weight:700;line-height:1}
 .dash-tile .dt-savings{font-family:'JetBrains Mono',monospace;font-size:13px;font-weight:600;margin-top:5px}
 .dash-tile .dt-bar{height:3px;border-radius:2px;margin-top:14px;opacity:.35}
@@ -2341,8 +2341,21 @@ function renderSubAlerts() {
     const isWarn   = s.status === 'Warning';
     const isTrial  = !!s.trial;
     const isInfo   = isInfoRow(s);
-    const color    = isInfo ? 'var(--text-dim)' : isLocked ? '#e63946' : isExp ? '#ef6ea7' : isWarn ? '#ff9f80' : '#3ddad7';
-    const bgColor  = isInfo ? 'rgba(106,106,142,.08)' : isLocked ? 'rgba(230,57,70,.10)' : isExp ? 'rgba(239,110,167,.10)' : isWarn ? 'rgba(255,159,128,.10)' : 'rgba(61,218,215,.08)';
+    // Renewal urgency, on the EXISTING palette only. A renewal is a DEADLINE, not a
+    // fault, so red (#e63946 LockedOut) and pink (#ef6ea7 Expired) are deliberately not
+    // reused here -- an auto-renewing healthy subscription must never read as broken.
+    // Both bands use DECLARED palette tokens, not loose hexes: --p-peach is this file's
+    // 'needs attention soon' colour and --p-steel is its review/planning colour, which is
+    // exactly what the two bands mean. (#ffd166 was rejected here -- it appears throughout
+    // this file but is NOT a declared token, and it measures 1.4:1 on the light theme.)
+    // Over 30 days keeps the existing dim grey: still a planning cue, no urgency implied.
+    // Bands follow the section's own advice to plan seat reductions BEFORE the date:
+    // inside a week there is no planning room left; inside a month there is.
+    const infoUrg  = !isInfo ? '' : (s.days <= 7 ? 'now' : s.days <= 30 ? 'soon' : 'later');
+    const infoCol  = infoUrg === 'now' ? 'var(--p-peach)' : infoUrg === 'soon' ? 'var(--p-steel)' : 'var(--text-dim)';
+    const infoBg   = infoUrg === 'now' ? 'var(--peach-dim)' : infoUrg === 'soon' ? 'var(--steel-dim)' : 'rgba(106,106,142,.08)';
+    const color    = isInfo ? infoCol : isLocked ? '#e63946' : isExp ? '#ef6ea7' : isWarn ? '#ff9f80' : '#3ddad7';
+    const bgColor  = isInfo ? infoBg : isLocked ? 'rgba(230,57,70,.10)' : isExp ? 'rgba(239,110,167,.10)' : isWarn ? 'rgba(255,159,128,.10)' : 'rgba(61,218,215,.08)';
     const badge    = isInfo ? 'Renewal' : isLocked ? 'Locked Out' : isExp ? (hasDate && s.days < 0 ? 'Expired' : 'Suspended') : isWarn ? 'Warning' : isTrial ? 'Trial' : 'Expiring';
     const daysAbs  = Math.abs(s.days || 0);
     // No known lifecycle date (LockedOut/Suspended never carry one): show the actionable

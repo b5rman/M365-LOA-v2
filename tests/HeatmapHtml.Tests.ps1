@@ -2460,7 +2460,18 @@ Describe 'M365-Heatmap.ps1 -- $_autoTileDesc / tileDefs subtitles (guide-refresh
     It "Cloud PC tileDefs Desc strings drop the false 'in 90 days' window claim (TotalUsageInHour has no date-range parameter)" {
         $script:heatmapSrc3 | Should -Not -Match ([regex]::Escape("Desc='0 hours connected in 90 days'"))
         $script:heatmapSrc3 | Should -Not -Match ([regex]::Escape("Desc='< 10 hrs connected in 90 days'"))
-        $script:heatmapSrc3 | Should -Match ([regex]::Escape("Desc='0 hours in the connection report window'"))
+        $script:heatmapSrc3 | Should -Match ([regex]::Escape("Desc='No connection hours recorded'"))
+        # Shortened for tile alignment (it was the longest of the 36 descriptions at 39
+        # chars and wrapped to two lines beside its neighbours). The BAN is what matters
+        # and is unchanged: no Cloud PC subtitle may claim a time window, because
+        # TotalUsageInHour takes no date-range parameter. Assert the property, not just
+        # the two historical spellings above.
+        $cpcDescs = [regex]::Matches($script:heatmapSrc3, "Desc='([^']*(?:connect|Cloud PC)[^']*)'") | ForEach-Object { $_.Groups[1].Value }
+        $cpcDescs.Count | Should -BeGreaterThan 0 -Because 'the Cloud PC subtitles must be found, or this guard checks nothing'
+        foreach ($cd in $cpcDescs) {
+            $cd | Should -Not -Match '\d+\s*(day|d)\b' -Because "no Cloud PC subtitle may claim a day window -- got: $cd"
+            $cd | Should -Not -Match '(?i)\b(last|past)\b' -Because "no Cloud PC subtitle may imply a period -- got: $cd"
+        }
         $script:heatmapSrc3 | Should -Match ([regex]::Escape("Desc='Under 10 connected hours recorded'"))
     }
 
@@ -2642,6 +2653,37 @@ Describe 'M365-Heatmap.ps1 -- tab/section intro copy sweep (guide-refresh Task 5
         $fnBody = [regex]::Match($html, 'function renderSubAlerts\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
         $fnBody | Should -Match 'consider planning seat reductions before these dates' -Because 'the auto-renewal line must match the "Consider reducing..." advisory convention already used by the pool-SKU modal'
         $fnBody | Should -Not -BeLike '*-- plan seat reductions before these dates*' -Because 'the bare-imperative wording it replaces must not survive'
+    }
+
+    It 'Auto-renewal badges carry an urgency colour from the EXISTING palette, and never a fault colour' {
+        # Bruno's ask: keep the word 'Renewal', colour it by how soon it renews. The bands
+        # must come off the palette already in this file -- peach = act, gold = plan, dim =
+        # note -- and must NOT reuse #e63946 (Locked Out) or #ef6ea7 (Expired): a healthy
+        # auto-renewing subscription is a DEADLINE, not a fault, and must never render as
+        # broken. On the reference tenant this lights 2 rows peach and leaves 8 gold.
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '0')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'sub-alert-urgency')
+        $fnBody = [regex]::Match($html, 'function renderSubAlerts\(\)\s*\{(.*?)
+\}', 'Singleline').Groups[1].Value
+        $fnBody | Should -Not -BeNullOrEmpty
+
+        # The three bands, keyed off days, in the order they are evaluated.
+        $fnBody | Should -Match "s\.days <= 7 \? 'now' : s\.days <= 30 \? 'soon' : 'later'" -Because 'inside a week there is no planning room left; inside a month there is'
+        $fnBody | Should -Match "infoUrg === 'now' \? 'var\(--p-peach\)'"  -Because '--p-peach is a DECLARED palette token, unlike #ffd166'
+        $fnBody | Should -Match "infoUrg === 'soon' \? 'var\(--p-steel\)'" -Because '--p-steel is the declared review/planning token'
+        $fnBody | Should -Match "'var\(--text-dim\)'"            -Because 'beyond 30 days keeps the existing dim grey'
+
+        # THE RESERVATION: the renewal branch must not reach for a fault colour. Both
+        # hexes still appear in this function for the genuine LockedOut/Expired rows, so
+        # assert on the infoCol ASSIGNMENT specifically, not on the whole body.
+        $infoColLine = [regex]::Match($fnBody, 'const infoCol[^
+]*').Value
+        $infoColLine | Should -Not -BeNullOrEmpty
+        $infoColLine | Should -Not -Match '#e63946' -Because 'a renewal must never render in the Locked Out colour'
+        $infoColLine | Should -Not -Match '#ef6ea7' -Because 'a renewal must never render in the Expired colour'
+
+        # The badge word is unchanged -- only the colour carries the urgency.
+        $fnBody | Should -Match "isInfo \? 'Renewal'"
     }
 
     It 'Pool-SKU modal intro stays advisory ("Consider reducing...") -- unchanged, verified not rewritten' {
