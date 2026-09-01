@@ -443,8 +443,17 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.193** -- latest change below; the full history (198 entries) is in
+Current: **v0.9.194** -- latest change below; the full history (199 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
+
+### v0.9.194 -- DATA QUALITY says what a non-zero missing-sources count is
+
+- **A non-zero "Users with missing sources" line now reads "per-user report rows
+  absent".** v0.9.193 correctly dropped the false "report sources unavailable"
+  claim; the remaining licensed count then had no explanation. Zero stays a bare
+  number, matching the other DATA QUALITY lines.
+- **Test coverage**: gated on 6,183 passing Pester tests (same count as the
+  previous release; assertions updated).
 
 ### v0.9.193 -- Customer CSV money, data-quality wording, and Excel euro signs
 

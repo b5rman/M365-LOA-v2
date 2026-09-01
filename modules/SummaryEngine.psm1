@@ -1825,7 +1825,7 @@ function Export-OptimizationSummaryText {
 
     # ── DATA QUALITY ──
     [void]$sb.AppendLine("DATA QUALITY:")
-    [void]$sb.AppendLine("  Users with missing sources  : $missingSourceUsers")
+    [void]$sb.AppendLine("  Users with missing sources  : $missingSourceUsers$(if ($missingSourceUsers -gt 0) { ' <- per-user report rows absent' } else { '' })")
     # DATA_GAP is the Cloud PC usage-collection gap, not an unrecognised SKU: the licence is
     # named and priced, the usage API is what did not answer. The old label had never been seen
     # by a customer because the card could not fire until the collection failure became

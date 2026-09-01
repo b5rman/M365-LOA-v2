@@ -3189,8 +3189,9 @@ Describe 'DATA QUALITY missing-sources count excludes expected unlicensed gaps' 
         $txt = Get-Content (Export-OptimizationSummaryText -UserRows $rows `
             -SummaryRows (Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}) `
             -OutputFolder $TestDrive -Timestamp 'DQ01') -Raw
-        $txt | Should -Match 'Users with missing sources\s*:\s*0'
+        $txt | Should -Match 'Users with missing sources\s*:\s*0(?!\s*<-)'
         $txt | Should -Not -Match 'one or more report sources unavailable'
+        $txt | Should -Not -Match 'per-user report rows absent'
     }
 
     It 'a licensed user with a missing usage-report row is still counted' {
@@ -3201,7 +3202,7 @@ Describe 'DATA QUALITY missing-sources count excludes expected unlicensed gaps' 
         $txt = Get-Content (Export-OptimizationSummaryText -UserRows $rows `
             -SummaryRows (Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}) `
             -OutputFolder $TestDrive -Timestamp 'DQ02') -Raw
-        $txt | Should -Match 'Users with missing sources\s*:\s*1'
+        $txt | Should -Match 'Users with missing sources\s*:\s*1 <- per-user report rows absent'
         $txt | Should -Not -Match 'one or more report sources unavailable'
     }
 
@@ -3213,8 +3214,9 @@ Describe 'DATA QUALITY missing-sources count excludes expected unlicensed gaps' 
         $txt = Get-Content (Export-OptimizationSummaryText -UserRows $rows `
             -SummaryRows (Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}) `
             -OutputFolder $TestDrive -Timestamp 'DQ03') -Raw
-        $txt | Should -Match 'Users with missing sources\s*:\s*0'
+        $txt | Should -Match 'Users with missing sources\s*:\s*0(?!\s*<-)'
         $txt | Should -Not -Match 'one or more report sources unavailable'
+        $txt | Should -Not -Match 'per-user report rows absent'
     }
 }
 
