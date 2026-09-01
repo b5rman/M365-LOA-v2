@@ -58,13 +58,16 @@ BeforeAll {
             [string]$SkuPartNumber = 'SPE_E3',
             [int]$Enabled = 100,
             [int]$Warning = 0,
+            # Real subscribedSkus carries Suspended alongside Enabled/Warning. It was absent
+            # here while nothing read it; the 300-cap row counts it, so the mock must have it.
+            [int]$Suspended = 0,
             [int]$Consumed = 80,
             [string]$CapabilityStatus = 'Enabled',
             [string]$AppliesTo = 'User'
         )
         [PSCustomObject]@{
             SkuPartNumber    = $SkuPartNumber
-            PrepaidUnits     = [PSCustomObject]@{ Enabled = $Enabled; Warning = $Warning }
+            PrepaidUnits     = [PSCustomObject]@{ Enabled = $Enabled; Warning = $Warning; Suspended = $Suspended }
             ConsumedUnits    = $Consumed
             CapabilityStatus = $CapabilityStatus
             AppliesTo        = $AppliesTo
@@ -162,12 +165,15 @@ Describe 'Build-ExecutiveSummary' {
         # no-Teams Business variants) -- a stale mirror here would let this warning
         # silently disagree with the arbitrage-eligibility seat count for the same tenant.
         $rows = @((New-MockUserRow -UPN 'a@c.com' -AnnualCost 400 -Category 'No Findings'))
-        $sku1 = New-MockSubscribedSku -SkuPartNumber 'M365_BUSINESS_STANDARD' -Enabled 300 -Consumed 200
+        # Provisioned basis: Enabled is what the cap counts. Consumed is deliberately LOWER
+        # and deliberately IGNORED -- if the count ever slips back to assignment this reads
+        # 260 instead of 360 and the test fails, which is the point.
+        $sku1 = New-MockSubscribedSku -SkuPartNumber 'M365_BUSINESS_STANDARD' -Enabled 260 -Consumed 200
         $sku2 = New-MockSubscribedSku -SkuPartNumber 'Microsoft_365_Business_Standard_EEA_(no_Teams)' -Enabled 100 -Consumed 60
         $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus @($sku1, $sku2)
         $warnRow = $result | Where-Object { $_.Category -match 'BUSINESS 300-SEAT WARNING' }
         $warnRow | Should -Not -BeNullOrEmpty
-        $warnRow.Users | Should -Be 260
+        $warnRow.Users | Should -Be 360
     }
 
     Context 'BUSINESS 300-SEAT WARNING -- EX-06 trio-only count + F6/F10 wording (spec-lane-E-bizcap 4.5)' {
@@ -181,19 +187,22 @@ Describe 'Build-ExecutiveSummary' {
             # EXACTLY the boundary (CodeRabbit on #229): at 260 a mutation of the gate from
             # -ge 255 to -ge 260 still fires and this test still passes, so the number it
             # names is not the number it proves. 255 is the first value that must fire.
-            $sku = New-MockSubscribedSku -SkuPartNumber 'M365_BUSINESS_STANDARD' -Enabled 300 -Consumed 255
+            # Enabled IS the boundary now. Consumed is far below it on purpose: a revert to
+            # the assignment basis reads 10 and does not fire at all.
+            $sku = New-MockSubscribedSku -SkuPartNumber 'M365_BUSINESS_STANDARD' -Enabled 255 -Consumed 10
             $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus @($sku)
             $warnRow = $result | Where-Object { $_.Category -match 'BUSINESS 300-SEAT WARNING' }
             $warnRow | Should -Not -BeNullOrEmpty
             $warnRow.Users | Should -Be 255
             $warnRow.Category | Should -Match 'contractual across Business Basic/Standard/Premium combined'
             $warnRow.Category | Should -Match 'reserves the right to enforce'
-            $warnRow.Category | Should -Match 'licensing exposure even where purchases still go through'
-            # The headline label must name the BASIS actually summed: ConsumedUnits =
-            # seats ASSIGNED, not prepaid/provisioned (review finding on this branch --
-            # F6's own "provisioned" phrasing named a quantity this row never computes).
-            $warnRow.Category | Should -Match '255/300 assigned'
-            $warnRow.Category | Should -Not -Match 'provisioned'
+            $warnRow.Category | Should -Match 'a further purchase may well succeed'
+            # BASIS PIN, inverted by the 2026-08-31 licensing-expert confirmation: the cap is
+            # on PROVISIONED seats ('provisioned for 250 seats ... eligible to provision only
+            # 50 more'), so the label must say provisioned and must NOT say assigned. The old
+            # pin asserted the opposite and was correct for the old arithmetic.
+            $warnRow.Category | Should -Match '255/300 seats provisioned'
+            $warnRow.Category | Should -Not -Match '/300 assigned'
             # F6 negative pin: the whole exec summary, not just this row.
             foreach ($r in $result) { $r.Category | Should -Not -Match 'purchases will fail' }
         }
@@ -202,7 +211,9 @@ Describe 'Build-ExecutiveSummary' {
             # Pre-split behavior: 250 trio + 60 Apps = 310 -> warning fired. Apps seats do
             # not consume trio headroom (F10), so the trio-only 250 stays under the 255 bar.
             $rows = @((New-MockUserRow -UPN 'a@c.com' -AnnualCost 400 -Category 'No Findings'))
-            $trio = New-MockSubscribedSku -SkuPartNumber 'M365_BUSINESS_STANDARD' -Enabled 300 -Consumed 250
+            # Trio PROVISIONED = 250, under the 255 bar. Apps provisioned = 100: if Apps ever
+            # leaked into the trio count this reads 350 and fires, which is mutant M1.
+            $trio = New-MockSubscribedSku -SkuPartNumber 'M365_BUSINESS_STANDARD' -Enabled 250 -Consumed 250
             $apps = New-MockSubscribedSku -SkuPartNumber 'O365_BUSINESS' -Enabled 100 -Consumed 60
             $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus @($trio, $apps)
             $warnRow = $result | Where-Object { $_.Category -match 'BUSINESS 300-SEAT WARNING' }
@@ -250,7 +261,11 @@ Describe 'Build-ExecutiveSummary' {
 
         It 'Names Apps-for-Business seats as outside the trio cap in one neutral clause, never a separate warning row' {
             $rows = @((New-MockUserRow -UPN 'a@c.com' -AnnualCost 400 -Category 'No Findings'))
-            $trio = New-MockSubscribedSku -SkuPartNumber 'M365_BUSINESS_STANDARD' -Enabled 300 -Consumed 260
+            # Trio PROVISIONED = 260 (the figure asserted below). Apps provisioned = 100:
+            # if Apps leaked into the trio count the Users cell reads 360.
+            $trio = New-MockSubscribedSku -SkuPartNumber 'M365_BUSINESS_STANDARD' -Enabled 260 -Consumed 260
+            # The Apps CLAUSE still quotes assigned seats -- Apps has its own separate cap
+            # and its basis was not in scope for this change (filed).
             $apps = New-MockSubscribedSku -SkuPartNumber 'O365_BUSINESS' -Enabled 100 -Consumed 40
             $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus @($trio, $apps)
             $warnRows = @($result | Where-Object { $_.Category -match 'BUSINESS 300-SEAT WARNING' })
@@ -2938,5 +2953,175 @@ Describe 'PURVIEW DEPLOYMENT NOTICE' {
             ($seen | Where-Object { $_ }).Count      | Should -BeGreaterThan 0
             ($seen | Where-Object { -not $_ }).Count | Should -BeGreaterThan 0
         }
+    }
+}
+
+Describe 'BUSINESS 300-SEAT WARNING -- provisioned basis (licensing-expert confirmation 2026-08-31)' {
+    # The cap is on PROVISIONED licences, not assigned ones: "if an organization is
+    # provisioned for 250 seats ... eligible to provision only 50 more seats ... tenant limit
+    # of 300 provisioned licenses" (Business Premium FAQ; office-365-plan-options footnote 1).
+    # Summing ConsumedUnits measured a different quantity and failed in BOTH directions.
+    BeforeAll {
+        $script:capRows = @((New-MockUserRow -UPN 'a@c.com' -AnnualCost 400 -Category 'No Findings'))
+        function script:Get-CapRow {
+            param($Skus, $Lkp = @{})
+            $r = Build-ExecutiveSummary -UserRows $script:capRows -SkuInventoryData @{ LkpSubscription = $Lkp } -SubscribedSkus $Skus
+            @($r | Where-Object { $_.Category -match 'BUSINESS 300-SEAT WARNING' })
+        }
+    }
+
+    It 'THE SILENT BREACH: 300 purchased / 0 assigned now fires (it was structurally invisible)' {
+        # The defect that motivated the change. The old loop gated on ConsumedUnits -gt 0, so a
+        # fully-purchased, nothing-assigned tenant -- at the cap, next seat refused -- produced
+        # no row at all. An audit missing a real breach is worse than one raising a false alarm.
+        $sku = New-MockSubscribedSku -SkuPartNumber 'SPB' -Enabled 300 -Consumed 0
+        $row = Get-CapRow @($sku)
+        $row.Count | Should -Be 1 -Because 'the cap counts purchased seats; nothing being assigned yet is irrelevant to it'
+        $row[0].Users | Should -Be 300
+        $row[0].Category | Should -Match 'at the 300-seat limit'
+    }
+
+    It 'THE FALSE ALARM DIRECTION: assignment alone no longer triggers it' {
+        # 260 assigned but only 200 provisioned cannot be a cap problem -- you cannot exceed a
+        # purchase limit by assigning. (Over-assignment is a different finding entirely.)
+        $sku = New-MockSubscribedSku -SkuPartNumber 'SPB' -Enabled 200 -Consumed 260
+        Get-CapRow @($sku) | Should -BeNullOrEmpty
+    }
+
+    It 'counts grace/warning seats as provisioned' {
+        # Expert answer 2: users keep full access in grace, the seats stay attached, and both
+        # commerce and auditors treat them as live provisioned licences.
+        $sku = New-MockSubscribedSku -SkuPartNumber 'SPB' -Enabled 200 -Warning 60 -Consumed 200
+        $row = Get-CapRow @($sku)
+        $row.Count | Should -Be 1
+        $row[0].Users | Should -Be 260 -Because 'grace-state seats still occupy the cap'
+    }
+
+    Context 'ghost inventory -- suspended seats' {
+        It 'counts suspended seats toward the cap and names the cleanup lever' {
+            # Excluding them reports headroom commerce will refuse: a customer reading 260/300
+            # who buys 30 is blocked at seat 291 by seats nobody is using.
+            $sku = New-MockSubscribedSku -SkuPartNumber 'SPB' -Enabled 260 -Suspended 50 -Consumed 260
+            $row = Get-CapRow @($sku)
+            $row.Count | Should -Be 1
+            $row[0].Users | Should -Be 310 -Because 'suspended seats keep occupying provisioning quota until the subscription is deleted'
+            $row[0].Category | Should -Match 'over the 300-seat limit'
+            $row[0].Category | Should -Match '50 of these seats sit on a suspended subscription'
+            $row[0].Category | Should -Match 'releases them at no cost'
+        }
+
+        It 'does NOT sell an Enterprise move when dead inventory alone breaches the cap' {
+            # The misdiagnosis this branch exists to prevent: 260 live + 50 dead is a deletion,
+            # not a business case for E3.
+            $sku = New-MockSubscribedSku -SkuPartNumber 'SPB' -Enabled 260 -Suspended 50 -Consumed 260
+            $row = Get-CapRow @($sku)
+            $row[0].Category | Should -Match 'Without them the tenant stands at 260/300'
+            $row[0].Category | Should -Match 'recoverable inventory rather than a reason to move to an Enterprise plan'
+        }
+
+        It 'CONTROL: a genuine breach on LIVE seats gets no recoverable-inventory framing' {
+            # 310 live seats is a real cap problem. Offering a free cleanup there would be false
+            # reassurance -- the clause must be absent, not merely reworded.
+            $sku = New-MockSubscribedSku -SkuPartNumber 'SPB' -Enabled 310 -Consumed 310
+            $row = Get-CapRow @($sku)
+            $row.Count | Should -Be 1
+            $row[0].Users | Should -Be 310
+            $row[0].Category | Should -Not -Match 'suspended subscription'
+            $row[0].Category | Should -Not -Match 'recoverable inventory'
+        }
+    }
+
+    Context 'trial seats (EX-22 closed)' {
+        It 'quotes a real trial figure when the lifecycle map carries one' {
+            # subscribedSkus returns ONE aggregate row per SKU and cannot separate trial from
+            # paid; /directory/subscriptions carries totalLicenses and isTrial per SUBSCRIPTION,
+            # which is what Add-SubscriptionToLifecycleMap's TrialLicenses now accumulates.
+            $sku = New-MockSubscribedSku -SkuPartNumber 'SPB' -Enabled 280 -Consumed 280
+            $row = Get-CapRow @($sku) @{ 'SPB' = @{ IsTrial = $true; TrialLicenses = 25 } }
+            $row.Count | Should -Be 1
+            $row[0].Category | Should -Match '25 seats are on a trial subscription and count toward the limit while provisioned'
+            $row[0].Category | Should -Match 'lapse when the trial expires'
+        }
+
+        It 'falls back to the no-figure sentence when the map carries no trial seat count' {
+            # A pre-EX-22 lifecycle map or a trimmed fixture. Name the fact, never invent a
+            # number -- the historical defect was quoting ConsumedUnits as if it were trial seats.
+            $sku = New-MockSubscribedSku -SkuPartNumber 'SPB' -Enabled 280 -Consumed 280
+            $row = Get-CapRow @($sku) @{ 'SPB' = @{ IsTrial = $true } }
+            $row.Count | Should -Be 1
+            $row[0].Category | Should -Match 'At least one of these subscriptions is a trial'
+            $row[0].Category | Should -Not -Match 'seats are on a trial subscription'
+        }
+    }
+
+    It 'the per-SKU breakdown uses the SAME basis as the headline' {
+        # If the parts are assigned seats while the headline is provisioned, the breakdown does
+        # not sum to the figure above it and the card reads as arithmetic nonsense.
+        $sku = New-MockSubscribedSku -SkuPartNumber 'SPB' -Enabled 300 -Consumed 12
+        $row = Get-CapRow @($sku)
+        $row[0].Category | Should -Match 'Microsoft 365 Business Premium: 300'
+        $row[0].Category | Should -Not -Match 'Microsoft 365 Business Premium: 12'
+    }
+
+    It 'the free Business Center portal SKU no longer counts toward the cap' {
+        # $bizPattern's bare '^MICROSOFT_BUSINESS' matched MICROSOFT_BUSINESS_CENTER, a free
+        # portal SKU on both known-free lists. The expert confirmed the family is exactly
+        # Basic/Standard/Premium, which is the set the sentence already claimed.
+        $center = New-MockSubscribedSku -SkuPartNumber 'MICROSOFT_BUSINESS_CENTER' -Enabled 60 -Consumed 60
+        $trio   = New-MockSubscribedSku -SkuPartNumber 'SPB' -Enabled 250 -Consumed 250
+        Get-CapRow @($center, $trio) | Should -BeNullOrEmpty -Because '250 trio seats are under the bar; only the free SKU pushed it over'
+    }
+}
+
+Describe 'Licensing check flags total includes the tag it prints beneath itself' {
+    # The .txt printed "Frontline desktop breach : N" as an INDENTED SUB-LINE of the
+    # "Licensing check flags: N total" figure, while the total omitted that tag. A tenant
+    # whose only compliance finding was frontline breaches read "0 total" with a non-zero
+    # number underneath -- the block breaking the invariant its own neighbouring comment
+    # states, that the sub-lines are the members summing into the total.
+    BeforeAll {
+        function script:Get-FlcLines {
+            param([string[]]$Tags, [string]$Stamp)
+            # UNIQUE UPN PER ROW is load-bearing: $tagCount counts DISTINCT USERS, so deriving
+            # the address from the tag collapsed three frontline rows into one user and the
+            # sub-line read 1. Caught by this Describe's own non-vacuity assertion.
+            $i = 0
+            $rows = @($Tags | ForEach-Object {
+                $i++
+                New-MockUserRow -UPN "u$i@c.com" -Category 'Compliance Gap' -Tags $_
+            })
+            $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+            $out = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $sum -OutputFolder $TestDrive -Timestamp $Stamp
+            ,@(Get-Content -LiteralPath $out -Encoding UTF8)
+        }
+        function script:Get-FlcNum {
+            param([string[]]$Lines, [string]$Label)
+            $hit = @($Lines | Where-Object { $_ -match "^\s*$Label\s*:" })
+            if ($hit.Count -ne 1) { return -1 }
+            if ($hit[0] -match ':\s*(\d+)') { return [int]$Matches[1] }
+            return -1
+        }
+    }
+
+    It 'a frontline-only tenant does not read "0 total" with a number underneath' {
+        $lines = Get-FlcLines -Tags @('FRONTLINE_COMPLIANCE','FRONTLINE_COMPLIANCE','FRONTLINE_COMPLIANCE') -Stamp 'FLC01'
+        $sub   = Get-FlcNum -Lines $lines -Label 'Frontline desktop breach'
+        $total = Get-FlcNum -Lines $lines -Label 'Licensing check flags'
+        $sub | Should -Be 3 -Because 'the fixture must actually produce the sub-line, or this proves nothing'
+        $total | Should -BeGreaterOrEqual $sub -Because 'a total printed above its own sub-line cannot be smaller than it'
+        $total | Should -Be 3
+    }
+
+    It 'the frontline count is ADDED to the other members, not substituted for them' {
+        # A mutation that swapped the tag list for @('FRONTLINE_COMPLIANCE') alone would pass
+        # the test above. Mixing populations is what separates addition from replacement.
+        $lines = Get-FlcLines -Tags @('FRONTLINE_COMPLIANCE','PIM_COMPLIANCE','CA_COMPLIANCE') -Stamp 'FLC02'
+        Get-FlcNum -Lines $lines -Label 'Licensing check flags' | Should -Be 3
+    }
+
+    It 'CONTROL: a tenant with no frontline breach is unchanged' {
+        $lines = Get-FlcLines -Tags @('PIM_COMPLIANCE','CA_COMPLIANCE') -Stamp 'FLC03'
+        Get-FlcNum -Lines $lines -Label 'Licensing check flags' | Should -Be 2
+        Get-FlcNum -Lines $lines -Label 'Frontline desktop breach' | Should -Be 0
     }
 }

@@ -37,6 +37,48 @@
         $e3ToBpEligible = if ($tenant.ContainsKey('E3ToBpEligible')) { $tenant.E3ToBpEligible } else { $false }
         $appsEntToBizEligible = if ($tenant.ContainsKey('AppsEntToBizEligible')) { $tenant.AppsEntToBizEligible } else { $false }
         $businessFamilyInfo = if ($tenant.ContainsKey('BusinessFamilySeatInfo')) { $tenant.BusinessFamilySeatInfo } else { "" }
+        # An ABSENT seat figure must omit the claim, not print an empty one: the clause used to
+        # render "the tenant has  Business-family seats assigned" / "on assigned seats ()" on any
+        # TenantContext without the key -- a number-less assertion with nothing behind it.
+        $bizSeatClause190 = if ([string]::IsNullOrWhiteSpace([string]$businessFamilyInfo)) { '' }
+                            else { " ($businessFamilyInfo assigned; the 300-seat limit counts provisioned seats)" }
+
+        # THE MOVE MUST BE PURCHASABLE, not merely affordable. The eligibility gates above read
+        # ASSIGNED seats (CombinedArbitrageSeats, a deliberately-retained basis), but Microsoft's
+        # 300 cap is on PROVISIONED seats -- so a tenant with 200 assigned and 300 provisioned
+        # passes every gate here while commerce would refuse the very seat this card recommends
+        # buying.
+        #
+        # UNMEASURED BLOCKS TOO, and the parse is what decides that. ContainsKey is TRUE for a
+        # key explicitly set to $null or '', and [int] casts BOTH to 0 -- so an empty value
+        # would read as ZERO SEATS PROVISIONED, the most permissive answer there is, on data
+        # that was never measured. TryParse on a non-negative integer is the only form that
+        # separates 'measured 0' from 'no answer'.
+        #
+        # A draft of this blocked only on a MEASURED figure and let 'unmeasured' through. That
+        # is backwards for this repo: the standing rule is that unknown must never be the
+        # value that lets a saving through, and 278's own missing-seat idiom (its 999 sentinel,
+        # 278:27-33) already suppresses rather than books. Under-commit is the safe direction:
+        # a withheld saving is recoverable on the next run, a purchase commerce refuses is not.
+        $bizProvisioned190 = -1
+        $bizProvMeasured190 = ($tenant.ContainsKey('BusinessFamilyProvisioned') -and
+            [int]::TryParse([string]$tenant.BusinessFamilyProvisioned, [ref]$bizProvisioned190) -and
+            $bizProvisioned190 -ge 0)
+        $bizCapBlocks190   = ((-not $bizProvMeasured190) -or $bizProvisioned190 -ge 300)
+        # The two blocking states are DIFFERENT FACTS and must not share a sentence: one says
+        # the seats are gone, the other says nobody counted them. Printing the measured wording
+        # on unmeasured data would assert a seat count this run never established.
+        $bizCapNote190     = if (-not $bizProvMeasured190) {
+            " NOTE: the number of Business-family seats already provisioned in this tenant could not be established on this run, so it cannot be confirmed that additional Business seats can be purchased -- the 300-seat limit applies to seats provisioned, not seats assigned. No saving is claimed here until that is checked."
+        } elseif ($bizCapBlocks190) {
+            " NOTE: the tenant already has $bizProvisioned190 Business-family seats provisioned, which is at or over the 300-seat limit, so additional Business seats cannot be purchased until that is resolved -- see the tenant-level cap check. No saving is claimed here while that stands."
+        } else { '' }
+        # A blocked card must not open by asserting SPARE capacity and close by saying no
+        # seat can be bought -- the same card contradicting itself in two sentences. The
+        # seat figure still renders (it is a fact either way); only the CLAIM ABOUT
+        # HEADROOM stands down, since headroom is exactly what is in doubt.
+        $bizCapacityPhrase190 = if ($bizCapBlocks190) { 'Tenant has Business-tier seats assigned' }
+                                else { 'Tenant has spare Business-tier capacity' }
 
         # Single-claimant vs 070-DuplicateDetection (Priority 70, runs first): each
         # branch's subject SKU may already be claimed as suite-covered by a prior
@@ -170,7 +212,7 @@
                     # bar the carve-out outright. Placed BEFORE the closing price-guard sentence
                     # (this branch has no chipping money sentence -- Savings is 0/unpriced -- so
                     # there is no badge position to protect; the closing sentence is kept last).
-                    $rec.Text = "Holds $e1Name and the tenant is under the 300-seat Business cap ($businessFamilyInfo), so a move to $bbName may be worth reviewing -- it offers the same web and mobile capabilities. This cross-family move assumes a CSP or Microsoft Customer Agreement purchasing vehicle. Under an Enterprise Agreement with an Enterprise Commitment, Business-family seats for qualified users can breach the enrollment terms -- confirm the agreement type before proceeding. No saving is stated here because $unpricedName is not in the current price list; confirm the current rates before treating this as a cost reduction."
+                    $rec.Text = "Holds $e1Name and the tenant has Business-family seats assigned$bizSeatClause190, so a move to $bbName may be worth reviewing -- it offers the same web and mobile capabilities. This cross-family move assumes a CSP or Microsoft Customer Agreement purchasing vehicle. Under an Enterprise Agreement with an Enterprise Commitment, Business-family seats for qualified users can breach the enrollment terms -- confirm the agreement type before proceeding. No saving is stated here because $unpricedName is not in the current price list; confirm the current rates before treating this as a cost reduction."
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                     $results.Add($rec)
                 } else {
@@ -181,7 +223,7 @@
                         $rec.Tag = 'E1_TO_BASIC'
                         # EX-07(a): disclosure inserted BEFORE the trailing money sentence so
                         # "Potential savings: ..." stays last and keeps chipping its euro badge.
-                        $rec.Text = "Has $e1Name ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) but tenant is under the 300-seat Business cap ($businessFamilyInfo). $bbName ($([char]0x20AC)$($bbPrice.ToString('N2'))/mo) offers identical web/mobile capabilities at a lower price. This cross-family move assumes a CSP or Microsoft Customer Agreement purchasing vehicle. Under an Enterprise Agreement with an Enterprise Commitment, Business-family seats for qualified users can breach the enrollment terms -- confirm the agreement type before proceeding. Potential savings: $([char]0x20AC)$($e1Savings.ToString('N2'))/mo ($([char]0x20AC)$($e1AnnSave.ToString('N2'))/yr)."
+                        $rec.Text = "Has $e1Name ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) and the tenant has Business-family seats assigned$bizSeatClause190. $bbName ($([char]0x20AC)$($bbPrice.ToString('N2'))/mo) offers identical web/mobile capabilities at a lower price. This cross-family move assumes a CSP or Microsoft Customer Agreement purchasing vehicle. Under an Enterprise Agreement with an Enterprise Commitment, Business-family seats for qualified users can breach the enrollment terms -- confirm the agreement type before proceeding. Potential savings: $([char]0x20AC)$($e1Savings.ToString('N2'))/mo ($([char]0x20AC)$($e1AnnSave.ToString('N2'))/yr)."
                         $rec.Savings = $e1AnnSave; $rec.Confidence = 'Medium'; $rec.Tier = 2
                         # BF-146 producer stamp (batch-B class (b)), inside the positive-delta
                         # guard so only a booked card carries it. $e1Sku is the HELD spelling
@@ -629,7 +671,7 @@
                     # sweep's OnPremises evidence -- TenantContext carries no tenant-level on-prem
                     # flag today, and wiring one is out of scope for this text-only pass; see
                     # BUGS/expert-answers-2026-08-29.md EX-08 for the follow-up.
-                    $rec.Text = "Holds $e3SrcName ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). Tenant has spare Business-tier capacity ($businessFamilyInfo) and mailbox is well within Business Premium's mailbox capacity. $bpName ($([char]0x20AC)$($bpPrice.ToString('N2'))/mo) includes the same core desktop applications and adds Defender for Business endpoint protection at a lower price -- Business Premium is the one Business-tier plan that retains Shared Computer Activation support, though it provides Apps for Business rather than Apps for Enterprise (a few advanced Excel features may still differ), drops SharePoint from Plan 2 to Plan 1, and does not include the Intune Plan 2 / Remote Help / Advanced Analytics components bundled with E3 -- review whether any of these are in use before downgrading.$bpTeamsNote$bpUnverifiedNote This cross-family move assumes a CSP or Microsoft Customer Agreement purchasing vehicle. Under an Enterprise Agreement with an Enterprise Commitment, Business-family seats for qualified users can breach the enrollment terms -- confirm the agreement type before proceeding. Defender for Business (included in Business Premium) does not natively coexist with Defender for Endpoint P1/P2 policy structures in a mixed tenant -- review endpoint policy ownership before moving users. Business suites carry no on-premises CAL equivalency rights -- if the organization still runs on-premises Exchange or Windows servers, moved users need separate CALs.$bpMoneySentence190"
+                    $rec.Text = "Holds $e3SrcName ($([char]0x20AC)$($e3Price.ToString('N2'))/mo). ${bizCapacityPhrase190}$bizSeatClause190 and mailbox is well within Business Premium's mailbox capacity. $bpName ($([char]0x20AC)$($bpPrice.ToString('N2'))/mo) includes the same core desktop applications and adds Defender for Business endpoint protection at a lower price -- Business Premium is the one Business-tier plan that retains Shared Computer Activation support, though it provides Apps for Business rather than Apps for Enterprise (a few advanced Excel features may still differ), drops SharePoint from Plan 2 to Plan 1, and does not include the Intune Plan 2 / Remote Help / Advanced Analytics components bundled with E3 -- review whether any of these are in use before downgrading.$bpTeamsNote$bpUnverifiedNote This cross-family move assumes a CSP or Microsoft Customer Agreement purchasing vehicle. Under an Enterprise Agreement with an Enterprise Commitment, Business-family seats for qualified users can breach the enrollment terms -- confirm the agreement type before proceeding. Defender for Business (included in Business Premium) does not natively coexist with Defender for Endpoint P1/P2 policy structures in a mixed tenant -- review endpoint policy ownership before moving users. Business suites carry no on-premises CAL equivalency rights -- if the organization still runs on-premises Exchange or Windows servers, moved users need separate CALs.$bpMoneySentence190"
                     $rec.Savings = if ($bpHoldMeasured) { $e3AnnSave } else { 0 }
                     $rec.Confidence = if ($bpHoldMeasured) { 'Medium' } else { 'Review' }
                     $rec.Tier = 2
@@ -664,7 +706,7 @@
                 $rec.Tag = 'APPS_ARBITRAGE'
                 # EX-07(a): disclosure inserted BEFORE the trailing money sentence so
                 # "Potential savings: ..." stays last and keeps chipping its euro badge.
-                $rec.Text = "Holds Apps for Enterprise ($([char]0x20AC)$($entAppPrice.ToString('N2'))/mo). Tenant has spare Business-tier capacity ($businessFamilyInfo). Apps for Business ($([char]0x20AC)$($bizAppPrice.ToString('N2'))/mo) includes the same core desktop applications at a lower price, though $(Get-AppsForBusinessScaNote) This cross-family move assumes a CSP or Microsoft Customer Agreement purchasing vehicle. Under an Enterprise Agreement with an Enterprise Commitment, Business-family seats for qualified users can breach the enrollment terms -- confirm the agreement type before proceeding. Potential savings: $([char]0x20AC)$(([math]::Round($entAppPrice - $bizAppPrice, 2)).ToString('N2'))/mo ($([char]0x20AC)$($appArbSavings.ToString('N2'))/yr)."
+                $rec.Text = "Holds Apps for Enterprise ($([char]0x20AC)$($entAppPrice.ToString('N2'))/mo). ${bizCapacityPhrase190}$bizSeatClause190. Apps for Business ($([char]0x20AC)$($bizAppPrice.ToString('N2'))/mo) includes the same core desktop applications at a lower price, though $(Get-AppsForBusinessScaNote) This cross-family move assumes a CSP or Microsoft Customer Agreement purchasing vehicle. Under an Enterprise Agreement with an Enterprise Commitment, Business-family seats for qualified users can breach the enrollment terms -- confirm the agreement type before proceeding. Potential savings: $([char]0x20AC)$(([math]::Round($entAppPrice - $bizAppPrice, 2)).ToString('N2'))/mo ($([char]0x20AC)$($appArbSavings.ToString('N2'))/yr)."
                 $rec.Savings = $appArbSavings; $rec.Confidence = 'Medium'; $rec.Tier = 2
                 # BF-146 producer stamp (batch-B class (b)), inside the positive-delta guard.
                 # Fixed subject SKU, matching this branch's own gate at :530-531 -- and the same
@@ -676,6 +718,58 @@
         }
 
         if ($results.Count -eq 0) { return $null }
+
+        # A measured at-or-over-cap tenant cannot buy the Business seats these routes require,
+        # so the saving is withdrawn and the reason stated. CROSS-FAMILY TAGS ONLY -- E3_TO_E1
+        # moves within the Enterprise family and provisions no Business seat, so it is
+        # deliberately untouched. Applied at the single exit rather than in four branches so
+        # the rewrite itself lives in ONE place -- but note the gate is the explicit tag list
+        # below, NOT the single exit: A NEW CROSS-FAMILY ROUTE MUST BE ADDED TO
+        # $capBoundTags190 OR IT KEEPS BOOKING A SAVING THE TENANT CANNOT BUY. The list is
+        # explicit on purpose (E3_TO_E1 must stay out), so it cannot be derived.
+        if ($bizCapBlocks190) {
+            $capBoundTags190 = @('E1_TO_BASIC','E3_TO_BP','APPS_ARBITRAGE')
+            foreach ($r190 in $results) {
+                if ($r190.Tag -in $capBoundTags190) {
+                    $r190.Savings    = 0
+                    $r190.Confidence = 'Review'
+                    if ($r190.Tier -eq 1) { $r190.Tier = 2 }
+                    # ZERO FORK: a card booking nothing must not keep the booking voice. Rewrite
+                    # the money sentence as an explicit comparison rather than leaving
+                    # 'Potential savings:' beside a withdrawn figure (the repo's standing
+                    # zero-fork contract; 195/210/232 all render the same way).
+                    $r190.Text = [regex]::Replace($r190.Text,
+                        # SHAPE-ANCHORED, and both halves of that matter.
+                        #
+                        # NOT '([^.]+)\.': [^.]+ stops at the first period, which in an N2
+                        # amount is the DECIMAL POINT. That rendered "worth EUR 104 -- shown
+                        # for comparison only and not booked here.40/yr." -- a wrong figure
+                        # and a torn sentence. It was invisible on a comma-decimal host and
+                        # broke EVERY card on a period-decimal one.
+                        #
+                        # NOT '(.+)\.\s*$' either, though that fixes the figure: a bare .+
+                        # would SILENTLY swallow any prose appended after the money sentence
+                        # into the withheld amount. Matching the amount's SHAPE means a
+                        # future money-last violation fails to match at all, leaving the
+                        # text unedited with its booking voice intact -- which the zero-fork
+                        # test catches loudly. Loud beats silently-mangled prose.
+                        #
+                        # ANCHORED ON STRUCTURE, NOT ON A CHARACTER CLASS. A draft used
+                        # [\d,.]+ for the amount; that is WRONG, because N2 grouping is not
+                        # limited to ',' and '.'  -- fr-FR renders 1 234,56 with U+202F
+                        # (narrow no-break space) and de-CH renders 1'234.56 with U+2019.
+                        # On those hosts the amount would not match, the text would be left
+                        # unedited, and a card booking EUR 0 would KEEP its booking voice --
+                        # the very defect this rewrite exists to prevent. The lazy .*? pair
+                        # is bounded by the literal '/mo (' and '/yr)' suffixes, so it is
+                        # culture-proof while still refusing a trailing prose sentence
+                        # (which would put text between '/yr)' and the terminal period).
+                        'Potential savings: (.*?/mo \(.*?/yr\))\.\s*$',
+                        'That move would otherwise be worth $1 -- shown for comparison only and not booked here.')
+                    $r190.Text = $r190.Text + $bizCapNote190
+                }
+            }
+        }
         return $results.ToArray()
     }
 }

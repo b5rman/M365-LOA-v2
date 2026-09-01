@@ -586,8 +586,14 @@ function Build-ExecutiveSummary {
     # EX-06 (rulings F6/F10, 2026-08-29): MatchedBusinessSkus is TRIO-ONLY (Business
     # Basic/Standard/Premium) since the Get-TenantFamilyInfo split -- Apps for Business
     # has its own separate, commerce-blocked 300 cap and no longer inflates this count.
-    $tfWarnInfo = Get-TenantFamilyInfo -SubscribedSkus $SubscribedSkus
-    $businessFamilySkus = $tfWarnInfo.MatchedBusinessSkus
+    # -SkuData matches M365-LOA-v08.ps1's contract: without it $aliases is empty, so only the
+    # HELD spelling is tested and a partnumber that matches only through PlanCapabilityAliases
+    # would be counted by the orchestrator and missed here. Latent today (all 18 catalogue trio
+    # spellings match on the held form) -- passed so the two copies cannot diverge later.
+    $tfSkuData = if ($SkuInventoryData -is [hashtable] -and $SkuInventoryData.ContainsKey('SkuData')) { $SkuInventoryData.SkuData } else { $null }
+    $tfWarnInfo = if ($null -ne $tfSkuData) { Get-TenantFamilyInfo -SubscribedSkus $SubscribedSkus -SkuData $tfSkuData }
+                  else { Get-TenantFamilyInfo -SubscribedSkus $SubscribedSkus }
+    # (MatchedBusinessSkus is the CONSUMED-basis list; the cap row reads the provisioned one.)
     # Trial contribution (F10): assigned trial seats are already inside ConsumedUnits, so
     # the arithmetic needs nothing -- but the warning names them, because commerce happily
     # provisions trials past the aggregate and they lapse at trial expiry. Trial flags come
@@ -605,39 +611,111 @@ function Build-ExecutiveSummary {
     # states. A real count needs a trial-only seat field on the lifecycle map (EX-22,
     # filed separately) -- do NOT reintroduce a figure derived from ConsumedUnits.
     $lkpSubForWarn = if ($SkuInventoryData.ContainsKey('LkpSubscription') -and $SkuInventoryData.LkpSubscription -is [hashtable]) { $SkuInventoryData.LkpSubscription } else { @{} }
-    $bizFamilyConsumed = 0; $bizHasTrialSub = $false
+    # The per-SKU breakdown follows the SAME basis as the headline, or the parts do not sum
+    # to the whole on screen. It therefore iterates the PROVISIONED match list -- the
+    # consumed list omits a subscription with nothing assigned, which is exactly the shape
+    # this warning now exists to catch.
+    $bizHasTrialSub = $false
     $bizFamilyDetails = [System.Collections.Generic.List[string]]::new()
+    $bizProvisionedSkus = @($tfWarnInfo.MatchedBusinessProvisionedSkus)
     foreach ($sku in $SubscribedSkus) {
-        if ($sku.SkuPartNumber -in $businessFamilySkus -and $sku.ConsumedUnits -gt 0) {
-            $bizFamilyConsumed += $sku.ConsumedUnits
-            $bizFamilyDetails.Add("$(Resolve-SkuFriendlyName $sku.SkuPartNumber): $($sku.ConsumedUnits)")
+        if ($sku.SkuPartNumber -in $bizProvisionedSkus) {
+            $pre = $sku.PrepaidUnits
+            # SAME defensive parse as the collector (Helpers.psm1's TryParse block). A raw
+            # [int] cast on a non-numeric value throws and aborts the WHOLE executive summary,
+            # where Get-TenantFamilyInfo -- computing this identical figure -- tolerates it as 0.
+            $seats = 0
+            if ($null -ne $pre) {
+                $pEn = 0; $pWa = 0; $pSu = 0
+                [void][int]::TryParse([string]$pre.Enabled,   [ref]$pEn)
+                [void][int]::TryParse([string]$pre.Warning,   [ref]$pWa)
+                [void][int]::TryParse([string]$pre.Suspended, [ref]$pSu)
+                $seats = $pEn + $pWa + $pSu
+            }
+            if ($seats -le 0) { continue }
+            $bizFamilyDetails.Add("$(Resolve-SkuFriendlyName $sku.SkuPartNumber): $seats")
             $subEntry = if ($lkpSubForWarn.ContainsKey([string]$sku.SkuPartNumber)) { $lkpSubForWarn[[string]$sku.SkuPartNumber] } else { $null }
             if ($subEntry -is [hashtable] -and $subEntry.ContainsKey('IsTrial') -and $subEntry.IsTrial -eq $true) {
                 $bizHasTrialSub = $true
             }
         }
     }
-    if ($bizFamilyConsumed -ge 255) {
-        $familyPct = [math]::Round(($bizFamilyConsumed / 300) * 100)
+    # ---- BUSINESS 300-SEAT WARNING: provisioned basis ----
+    # Microsoft's cap is on PROVISIONED licences, confirmed in the Business Premium FAQ and
+    # the office-365-plan-options footnote: "if an organization is provisioned for 250 seats
+    # ... eligible to provision only 50 more seats ... tenant limit of 300 provisioned
+    # licenses". Summing ConsumedUnits measured ASSIGNMENT, which is a different quantity --
+    # it warned a tenant at 260 assigned / 270 purchased (30 under the cap) and stayed SILENT
+    # at 300 purchased / 200 assigned, where the exposure is real and commerce will refuse
+    # the next seat. Silence on a real breach is the failure that matters in a compliance
+    # tool, so the basis moved.
+    #
+    # SUSPENDED SEATS COUNT toward the raw figure and are ALSO named separately. They keep
+    # occupying the tenant's provisioning quota until the subscription is cancelled or
+    # tombstoned, so excluding them reports headroom commerce will refuse -- a customer who
+    # reads "260/300" and tries to buy 30 gets blocked at seat 291. But they are recoverable
+    # for free by deleting the subscription, so the card must offer that lever rather than
+    # let the tenant conclude it needs an Enterprise step-up.
+    #
+    # Trial seats count too (the contractual term is "may not provision more than 300 user
+    # subscription licenses" -- no carve-out for trials), and are disclosed because they
+    # lapse. The figure comes from the lifecycle map's TrialLicenses, which EX-22 added:
+    # subscribedSkus returns ONE aggregate row per SKU and cannot separate trial from paid,
+    # but /directory/subscriptions carries totalLicenses and isTrial per SUBSCRIPTION.
+    $bizProvisioned       = [int]$tfWarnInfo.BizFamilyProvisioned
+    $bizActiveProvisioned = [int]$tfWarnInfo.BizFamilyActiveProvisioned
+    $bizSuspendedSeats    = [int]$tfWarnInfo.BizFamilySuspended
+    $bizTrialSeats = 0
+    foreach ($pn in @($tfWarnInfo.MatchedBusinessProvisionedSkus)) {
+        $subEntry = if ($lkpSubForWarn.ContainsKey([string]$pn)) { $lkpSubForWarn[[string]$pn] } else { $null }
+        if ($subEntry -is [hashtable] -and $subEntry.ContainsKey('TrialLicenses')) {
+            $bizTrialSeats += [int]$subEntry.TrialLicenses
+        }
+    }
+
+    if ($bizProvisioned -ge 255) {
+        $familyPct    = [math]::Round(($bizProvisioned / 300) * 100)
         $bizDetailStr = $bizFamilyDetails -join '; '
-        # F6: the aggregate cap has a purchase-time enforcement gap (checkout evaluates
-        # per-offer), so this is COMPLIANCE EXPOSURE wording -- never a claim that further
-        # purchases will fail. The purchase may well succeed; that is exactly the trap.
-        #
-        # "assigned", not "provisioned": $bizFamilyConsumed sums ConsumedUnits (seats
-        # ASSIGNED to users), not PrepaidUnits. F6's own phrasing said "provisioned", which
-        # names a quantity this row does not compute and understates it (300 purchased /
-        # 200 assigned reads as no exposure). Moving the BASIS to prepaid seats is an owner
-        # call, not a wording fix -- until then the label must match what is summed.
-        #
-        # KNOWN SET IMPRECISION (review finding, this branch): $bizPattern's
-        # '^MICROSOFT_BUSINESS' alternative in Helpers.psm1 also matches
-        # MICROSOFT_BUSINESS_CENTER (a free portal SKU, not a trio member), so a tenant with
-        # assigned seats on it would have them counted here while this sentence names only
-        # Basic/Standard/Premium. Pre-existing and unchanged by EX-06 -- narrowing the
-        # pattern is a behaviour change outside this lane. See Helpers.psm1's $bizPattern.
-        $bizWarnText = "BUSINESS 300-SEAT WARNING: $bizFamilyConsumed/300 assigned (${familyPct}%) -- $bizDetailStr. The 300-seat limit is contractual across Business Basic/Standard/Premium combined and Microsoft reserves the right to enforce it -- exceeding it is licensing exposure even where purchases still go through."
-        if ($bizHasTrialSub) {
+
+        # GHOST INVENTORY: dead seats alone push the tenant to or past the cap. Diagnosing
+        # that as a genuine need for Enterprise would sell an upgrade to fix a deletion.
+        # THE TEST IS WHETHER CLEANUP ACTUALLY HELPS: the anti-upsell sentence is true iff
+        # deleting the dead subscription leaves the tenant UNDER the cap. Three reviewers each
+        # found a different boundary defect in the previous form
+        # (suspended>0 -and provisioned -gt 300 -and active -le 300), all reproduced:
+        #   active 300 + 50 susp -> it FIRED, promising recoverable headroom that cleanup does
+        #     not give (300/300 afterwards is still at the cap);
+        #   260 active + 40 susp (provisioned exactly 300) -> it did NOT fire, withholding the
+        #     reassurance in precisely the case it was written for;
+        #   active 301 + 50 susp -> neither clause fired, yet the card still said the seats are
+        #     released 'at no cost', inviting the reader to think a deletion resolves a breach
+        #     that survives it.
+        $bizCleanupResolves = ($bizSuspendedSeats -gt 0 -and $bizProvisioned -ge 300 -and $bizActiveProvisioned -lt 300)
+
+        # THREE states, not two: at exactly 300 the tenant is AT the cap and the next seat is
+        # refused, which 'approaching' invites them to try.
+        $capState = if ($bizProvisioned -gt 300) { 'over the 300-seat limit' }
+                    elseif ($bizProvisioned -eq 300) { 'at the 300-seat limit, with no room to provision another Business seat' }
+                    else { 'approaching the 300-seat limit' }
+        $bizWarnText = "BUSINESS 300-SEAT WARNING: $bizProvisioned/300 seats provisioned (${familyPct}%) -- $bizDetailStr. This tenant is $capState. The limit is contractual across Business Basic/Standard/Premium combined, counted on seats PROVISIONED rather than assigned, and Microsoft reserves the right to enforce it. Purchasing is checked per subscription rather than across the family, so a further purchase may well succeed -- that is the exposure, not a safeguard."
+
+        if ($bizSuspendedSeats -gt 0) {
+            $bizWarnText += " $(Get-LoaCountPhrase -Count $bizSuspendedSeats -Singular 'of these seats sits' -Plural 'of these seats sit') on a suspended subscription. Those seats still occupy provisioned inventory until the subscription is cancelled or deleted, and cancelling it releases them at no cost."
+            if ($bizCleanupResolves) {
+                $bizWarnText += " Without them the tenant stands at $bizActiveProvisioned/300, so this is recoverable inventory rather than a reason to move to an Enterprise plan."
+            } elseif ($bizActiveProvisioned -ge 300) {
+                # Cleanup helps but does not resolve. Saying only 'releases them at no cost'
+                # here reads as a fix for a breach that survives the deletion.
+                $bizWarnText += " Live seats alone are already $bizActiveProvisioned/300, so cancelling it recovers inventory but does not on its own bring the tenant back under the limit."
+            } else {
+                $bizWarnText += " Live seats alone are $bizActiveProvisioned/300."
+            }
+        }
+        if ($bizTrialSeats -gt 0) {
+            $bizWarnText += " $(Get-LoaCountPhrase -Count $bizTrialSeats -Singular 'seat is' -Plural 'seats are') on a trial subscription and count toward the limit while provisioned; they lapse when the trial expires unless it is converted to a paid subscription."
+        } elseif ($bizHasTrialSub) {
+            # The map answered "at least one trial" but carried no seat figure (a pre-EX-22
+            # lifecycle map, or a trimmed fixture). Name the fact, never invent a number.
             $bizWarnText += " At least one of these subscriptions is a trial; its seats lapse when the trial expires unless it is converted to a paid subscription."
         }
         if ($tfWarnInfo.AppsForBusinessConsumed -gt 0) {
@@ -645,7 +723,7 @@ function Build-ExecutiveSummary {
             # its per-SKU 300 cap is commerce-blocked, so no separate warning row exists.
             $bizWarnText += " $(Get-LoaCountPhrase -Count $tfWarnInfo.AppsForBusinessConsumed -Singular 'Microsoft 365 Apps for Business seat sits' -Plural 'Microsoft 365 Apps for Business seats sit') outside this cap under a separate 300-seat limit."
         }
-        & $addRow "Tenant" $bizWarnText $bizFamilyConsumed "" ""
+        & $addRow "Tenant" $bizWarnText $bizProvisioned "" ""
     }
 
     # -- MDO tenant-level compliance notices (EX-15 / EX-01) --
@@ -1112,16 +1190,17 @@ function Export-OptimizationSummaryText {
     # module's history is made of. A tenant whose only compliance finding was unattended use
     # read 'Licensing check flags: 0 total' in the .txt and Word summary while the CSV
     # reported the user.
-    # KNOWN, PRE-EXISTING, DELIBERATELY NOT FIXED HERE: THREE tags in the exec CSV row above
-    # are missing from this total -- COMPLIANCE_GAP (the generic one, and the largest
-    # population of the three), FRONTLINE_COMPLIANCE (which renders as a sub-line below yet
-    # is not counted in the total above it), and CPC_PREREQUISITE (which reaches neither).
-    # A tenant whose only compliance finding is one of those reads "Licensing check flags:
-    # 0 total" here while the CSV reports the user. Changing any of them moves a
-    # customer-visible number on findings unrelated to this change, so they are filed rather
-    # than swept in. (A first draft of this note named only two of the three; the generic tag
-    # was the one it missed, found by cross-vendor review.)
-    $licensingCheck      = & $tagCount @('CA_COMPLIANCE','CA_MDO_COMBINED','MDO_COMPLIANCE','PIM_COMPLIANCE','RISK_CA_COMPLIANCE','UNATTENDED_HUMAN_USE')
+    # FRONTLINE_COMPLIANCE IS NOW IN THIS TOTAL. It renders as an indented sub-line of this
+    # very figure (:1726), so a tenant whose only compliance finding was 3 frontline breaches
+    # read "Licensing check flags: 0 total" with "3" printed underneath it -- the block
+    # violating the invariant its own neighbouring comment states, that the sub-lines are the
+    # members summing into the total.
+    #
+    # TWO tags are still missing and are STILL deliberately left: COMPLIANCE_GAP (the generic
+    # one, and the largest population) and CPC_PREREQUISITE. Neither has a sub-line here, so
+    # adding them moves a customer-visible number with nothing on screen to corroborate it --
+    # a different change, needing its own reasoning about what the total is for. Filed.
+    $licensingCheck      = & $tagCount @('CA_COMPLIANCE','CA_MDO_COMBINED','MDO_COMPLIANCE','PIM_COMPLIANCE','RISK_CA_COMPLIANCE','UNATTENDED_HUMAN_USE','FRONTLINE_COMPLIANCE')
     $licensingCheckCA    = & $tagCount @('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE')
     $licensingCheckMDO   = & $tagCount @('MDO_COMPLIANCE','CA_MDO_COMBINED')
     $licensingCheckPIM   = & $tagCount @('PIM_COMPLIANCE')
@@ -1867,7 +1946,9 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    exist only to relay mail and can be replaced by a free Mail Contact, shared mailbox,")
     [void]$sb.AppendLine("    or Exchange transport rule -- eliminating the license cost entirely.")
     [void]$sb.AppendLine("  - Business 300-Seat Limit: Business-family SKUs (Business Basic/Standard/Premium)")
-    [void]$sb.AppendLine("    have a hard cap of 300 seats. When usage exceeds 85%, plan migration to Enterprise.")
+    [void]$sb.AppendLine("    share a contractual 300-seat limit, counted on seats PROVISIONED rather than")
+    [void]$sb.AppendLine("    assigned -- suspended and trial seats occupy it too. Purchasing is checked per")
+    [void]$sb.AppendLine("    subscription, so a further purchase may still succeed; that is the exposure.")
     [void]$sb.AppendLine("  - Subscription lifecycle data (expiry, status) is fetched from /v1.0/directory/subscriptions.")
     [void]$sb.AppendLine("    SKUs in Warning/Suspended/LockedOut status are flagged in the summary.")
     [void]$sb.AppendLine("  - Cloud Licensing API (beta) provides trial subscription detection, assignment error")

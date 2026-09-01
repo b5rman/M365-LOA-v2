@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 6,134 tests
+tests/                                   # 29 Pester test files, 6,172 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,10 +443,10 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.191** -- latest change below; the full history (196 entries) is in
+Current: **v0.9.192** -- latest change below; the full history (197 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
 
-### v0.9.191 -- Live phone routes and blocked sign-in stand Conditional Access down
+### v0.9.192 -- Live phone routes and blocked sign-in stand Conditional Access down
 
 - **Teams Phone Review no longer lists people whose Direct Routing or non-conference
   PSTN call log already proves a live route.** Those seats were confirmed-keep and were
@@ -456,43 +456,75 @@ Current: **v0.9.191** -- latest change below; the full history (196 entries) is 
 - **Conditional Access (and risk-based CA) findings are no longer raised on accounts
   with sign-in blocked.** CA does not evaluate if nobody can sign in. Defender for
   Office 365 on those mailboxes is still reported, because mail still flows.
-- **Test coverage**: gated on 6,134 passing Pester tests (5 added, measured against the
-  6,129 on the previous release).
+- **Test coverage**: gated on 6,172 passing Pester tests (5 added, measured against the
+  6,167 on the previous release).
 
-### v0.9.190 -- The report says how much Purview is actually configured
+### v0.9.191 -- The 300-seat warning counts the seats the limit is actually on
 
-- **The audit now reports how many Purview policy objects exist in the tenant.** It counts
-  DLP policies, sensitivity labels and retention policies -- figures the audit has collected
-  whenever the compliance check runs, for as long as that check has existed, and discarded
-  every time. On the reference tenant all three were zero while 263 users were reported as
-  having "Advanced" compliance coverage, and nothing in the report said otherwise.
-- **This sits beside the per-user compliance column, which answers a different question.**
-  That column reports what each account's licence entitles it to. This notice reports what is
-  configured. The two can disagree completely, and until now only one of them was visible.
-- **It is a count of what exists, not a verdict on how well Purview is deployed.** A policy
-  that exists may be unscoped, disabled or abandoned; one leftover test policy is enough to
-  keep a workload out of the notice. The wording says what was counted and stops there.
-- **It makes no claim about what the licensing covers**, because nothing in this check looks
-  at licensing. The customer is pointed at the comparison and left to make it. A tenant with
-  no qualifying Purview entitlement must not be told it already owns something it would have
-  to buy, so the notice never says the missing controls are covered, licensed or paid for.
-- **A workload the audit could not measure is not reported as a zero.** If the DLP, label or
-  retention fetch fails or is skipped, that workload is left out of the notice entirely
-  rather than counted as absent -- and a run started with compliance collection switched off
-  produces no notice at all.
-- **The Word document no longer frames this as something to buy.** The licensing-compliance
-  table in the customer report carries a standing note explaining that the rows above it are
-  licences that may need to be added. That note is correct for the gaps it was written for and
-  wrong for this notice, which makes no licensing claim at all -- and on a tenant with no other
-  gap the Purview row would have been the only row beneath it. It is now reported separately,
-  without that note.
-- **Counting is not identical across the three, and the report says so.** Sensitivity labels are
-  counted only when active, while DLP and retention policies are counted whether enabled or not.
-  Claiming the count ignored enforcement was true of two of the three.
-- **No figure moves anywhere.** The notice carries no amount, enters no subtotal, and every
-  total in the report is derived exactly as before.
-- **Test coverage**: gated on 6,129 passing Pester tests (23 added, measured against the
-  6,106 on the previous release), including a 13-state matrix proving the executive-summary
-  row and its narrative twin appear under exactly the same conditions, and a check that runs
-  the Word generator's own parser over the produced text to prove the line survives into the
-  customer document.
+- **The Business 300-seat warning was measuring the wrong thing.** It counted seats
+  *assigned* to people. Microsoft's limit is on seats *provisioned*: an organisation
+  provisioned for 250 seats may provision only 50 more, and the cap is enforced on that
+  figure. The two are different numbers, and the report was quoting the one the contract
+  does not use.
+- **The failure that mattered was silence.** A tenant with 300 seats provisioned and none yet
+  assigned is at the limit and will be refused the next seat, and the report said nothing at
+  all -- the check skipped any subscription with nobody on it. A tenant 30 seats *under* the
+  limit could meanwhile be warned. Both directions are now correct.
+- **Suspended subscriptions count, and the report says how to get those seats back.** Seats
+  on a suspended subscription keep occupying the tenant's purchasing quota until the
+  subscription is cancelled, so leaving them out would promise headroom the purchase would
+  then refuse. They are counted, named separately, and the card states that cancelling the
+  subscription releases them at no cost -- so 260 live seats plus 50 dead ones reads as a
+  cleanup rather than a reason to move to an enterprise plan.
+- **Trial seats are counted, and now with a real number.** They occupy the limit while they
+  exist and lapse when the trial ends, which the card explains. Where the audit cannot
+  establish how many are trial seats it says so rather than guessing a figure.
+- **A free portal licence no longer counts against the limit.** Microsoft Business Center is
+  free and is not one of the three plans the limit covers, but its seats were being counted,
+  which could push a tenant over the reporting threshold on a licence that costs nothing.
+- **That one correction moves three things, in two directions.** On a tenant holding Business
+  Center seats it lowers the Business seat count, which can **release** two kinds of finding
+  that were being suppressed by a free product -- a consolidation opportunity, and the
+  cross-family move recommendations that share the same seat budget. It also stops that free
+  licence from classifying the tenant as part-Business at all, which for a tenant whose only
+  Business-family product was Business Center **withdraws** those same recommendations, since
+  the tenant is simply an enterprise one. Both directions are correct: a free portal licence
+  should never have been shaping either judgement.
+- **A cross-family move is no longer recommended when it cannot be bought.** The eligibility
+  check for moving to a Business plan counts assigned seats, but the limit is on provisioned
+  ones -- so a tenant with 200 assigned and 300 provisioned was being shown a saving for a
+  move that the purchase would refuse. Where the audit can see the tenant is at or over the
+  limit, the card stays and says so instead of quoting an amount. Where it cannot establish
+  the figure at all, the card also claims no saving -- see below. This check is
+  tenant-wide: it stops these moves being recommended once the limit is reached, but
+  it does not divide the remaining seats between users, so where several people
+  qualify the seats needed can still exceed what is left. Read the total as the value
+  of the opportunity, not as a set of purchases that can all be made at once.
+- **The consolidation card respects the same limit.** Withdrawing the cross-family
+  saving had an unintended consequence: a separate card that proposes consolidating
+  a la carte licences into Business Standard stood down only while the cross-family
+  card was claiming money, so withdrawing that claim let it through -- on a tenant
+  that had just been told it cannot buy Business seats. It now reads the same
+  provisioned figure and stays silent at the limit, so the two cards can no longer
+  disagree in the same report.
+- **An unconfirmable seat count is treated as a reason to hold back, not to proceed.**
+  Where the audit cannot establish how many Business seats the tenant has provisioned,
+  the cross-family cards state that plainly and claim no saving, and the consolidation
+  card stays silent. A withheld figure can be recovered on the next run; a purchase the
+  customer cannot make cannot be. The card says which of the two situations it is in --
+  seats genuinely exhausted, or a count that could not be read -- and never quotes a
+  seat number it did not measure.
+- **A blocked card no longer opens by claiming capacity it then says cannot be bought.**
+  Two of the cross-family cards led with "spare Business-tier capacity" and closed by
+  saying no further Business seat can be purchased. The seat figure still appears; the
+  claim about headroom stands down, since headroom is exactly what is in question.
+- **A compliance count no longer contradicts itself.** The text summary printed the frontline
+  desktop breach count indented beneath a "Licensing check flags" total that did not include
+  it, so a tenant whose only compliance finding was three such breaches read "0 total" with a
+  "3" underneath.
+- **Test coverage**: gated on 6,167 passing Pester tests (38 added, measured against the
+  6,129 on the previous release), including the provisioned-but-unassigned tenant that was
+  previously invisible, both suspended-seat directions, a control proving a genuine breach
+  on live seats is never framed as recoverable inventory, and a culture-pinned check that
+  the withheld amount is printed whole, and is still printed at all on hosts that group
+  thousands with a space or an apostrophe rather than a comma.

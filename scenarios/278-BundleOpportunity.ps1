@@ -32,6 +32,33 @@
         }
         if ($bizFamilyConsumed -ge 250) { return $null }
 
+        # THE CAP IS ON PROVISIONED SEATS, and the gate above cannot see them. A tenant
+        # provisioned at/over 300 with seats still unassigned passes the assigned check
+        # while commerce refuses the very Business Standard seat this card tells the
+        # customer to buy -- the same correction made in 190-Arbitrage.
+        #
+        # This became REACHABLE when 190 started withdrawing its cap-blocked cards: the
+        # APPS_ARBITRAGE defer below is SAVINGS-AWARE, so zeroing 190's card stops that
+        # defer firing and hands the user straight to this scenario. Without this gate the
+        # report would carry 190 saying the seats cannot be purchased and 278 booking a
+        # saving that requires purchasing them.
+        #
+        # UNMEASURED SUPPRESSES, exactly like the BusinessFamilyConsumed sentinel above --
+        # a draft of this used a -1 that fell through instead, contradicting its own
+        # neighbour three lines up. ContainsKey is TRUE for a key set to $null or '', and
+        # [int] casts both to 0, which would read as zero seats provisioned: the most
+        # permissive answer possible, on a figure nobody measured. TryParse is what
+        # separates a measured 0 from no answer at all.
+        $bizProvisioned278 = 0
+        $bizProvMeasured278 = ($tenant.ContainsKey('BusinessFamilyProvisioned') -and
+            [int]::TryParse([string]$tenant.BusinessFamilyProvisioned, [ref]$bizProvisioned278) -and
+            $bizProvisioned278 -ge 0)
+        if (-not $bizProvMeasured278) {
+            Write-Log "BusinessFamilyProvisioned missing or unreadable in TenantContext -- BUNDLE_OPPORTUNITY suppressed (the 300-seat limit counts provisioned seats and cannot be confirmed)" -Level WARN
+            return $null
+        }
+        if ($bizProvisioned278 -ge 300) { return $null }
+
         # Check for standalone app SKUs
         $standaloneAppSkus = Get-StandaloneAppsSkus
         $appSku = $ctx.SkuList | Where-Object { $_ -in $standaloneAppSkus } | Select-Object -First 1
