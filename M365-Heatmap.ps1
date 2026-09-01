@@ -1866,8 +1866,8 @@ $(if ($kpiCompCost -gt 0) {
 <div class="tabs">
   <button class="tab-btn active" onclick="showTab(0)">&#9733; Overview</button>
   <button class="tab-btn"        onclick="showTab(1)">&#128202; Assessments by Category</button>
-  <button class="tab-btn"        onclick="showTab(2)">&#128176; Assessments by User</button>
-  <button class="tab-btn"        onclick="showTab(3)">&#128230; Assessments by SKU</button>
+  <button class="tab-btn"        onclick="showTab(2)">&#128230; Assessments by SKU</button>
+  <button class="tab-btn"        onclick="showTab(3)">&#128176; Assessments by User</button>
   <button class="tab-btn"        onclick="showTab(4)">&#128274; License Groups</button>
   <button class="tab-btn"        onclick="showTab(5)"><span style="color:inherit">&#9776;</span> Workload Usage Matrix</button>
   <button class="tab-btn"        onclick="showTab(6)" id="sub-alerts-tab-btn" style="display:none">&#128179; Licenses &amp; Subscriptions</button>
@@ -1894,8 +1894,17 @@ $copilotTabBtnHtml
   </div>
 </div>
 
-<!-- TAB 2: SAVINGS BY USER -->
+<!-- TAB 2: SAVINGS BY SKU -->
 <div class="panel" id="panel-2">
+  <div class="card">
+    <h3>License Optimization Opportunities by SKU</h3>
+    <p class="section-desc">Estimated optimization potential attributed to each license type. Hover a bar for category breakdown.</p>
+    <div id="sku-chart"></div>
+  </div>
+</div>
+
+<!-- TAB 3: SAVINGS BY USER -->
+<div class="panel" id="panel-3">
   <div class="card">
     <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px">
       <h3 style="margin:0">Users with Actionable Findings <span class="badge-count" id="user-count"></span></h3>
@@ -1921,15 +1930,6 @@ $copilotTabBtnHtml
         <tbody id="user-tbody"></tbody>
       </table>
     </div>
-  </div>
-</div>
-
-<!-- TAB 3: SAVINGS BY SKU -->
-<div class="panel" id="panel-3">
-  <div class="card">
-    <h3>License Optimization Opportunities by SKU</h3>
-    <p class="section-desc">Estimated optimization potential attributed to each license type. Hover a bar for category breakdown.</p>
-    <div id="sku-chart"></div>
   </div>
 </div>
 

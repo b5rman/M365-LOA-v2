@@ -26,7 +26,9 @@ Pester test count the change was gated on. The current release is summarised in
   suspended or expired subscription, and an auto-renewing one is a deadline, not a
   fault. On the reference tenant this marks two subscriptions renewing within five
   days, both of which carry findings elsewhere in the same report.
-- **Test coverage**: gated on 6,215 passing Pester tests (2 added, measured against
+- **The by-SKU and by-user tabs swapped places.** By-SKU now sits directly after
+  Assessments by Category, so the report moves from category to license to person.
+- **Test coverage**: gated on 6,216 passing Pester tests (3 added, measured against
   the 6,213 on the previous release). The light theme carries darker values of the
   same two hues for the renewal badge, because at that size the badge is body text.
 

@@ -2655,6 +2655,24 @@ Describe 'M365-Heatmap.ps1 -- tab/section intro copy sweep (guide-refresh Task 5
         $fnBody | Should -Not -BeLike '*-- plan seat reductions before these dates*' -Because 'the bare-imperative wording it replaces must not survive'
     }
 
+    It 'Tab buttons and panels stay positionally aligned -- showTab keys on DOM position' {
+        # showTab(idx) does: querySelectorAll('.panel')[i].toggle(i===idx) and the same for
+        # '.tab-btn'. Both are keyed on DOM POSITION, not on the onclick value or the id.
+        # So reordering tabs means moving the buttons AND the panels together -- move one
+        # alone and the right panel opens under the wrong highlighted tab, which looks like
+        # a rendering glitch rather than a wiring bug.
+        $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '120')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'tab-align')
+        $btns   = [regex]::Matches($html, '<button class="tab-btn[^"]*"\s*onclick="showTab\((\d+)\)"') | ForEach-Object { [int]$_.Groups[1].Value }
+        $panels = [regex]::Matches($html, '<div class="panel[^"]*" id="panel-(\d+)"')          | ForEach-Object { [int]$_.Groups[1].Value }
+        $btns.Count   | Should -BeGreaterThan 4 -Because 'the tab buttons must be found, or this guard checks nothing'
+        $panels.Count | Should -Be $btns.Count  -Because 'every tab needs exactly one panel'
+        for ($i = 0; $i -lt $btns.Count; $i++) {
+            $btns[$i]   | Should -Be $i -Because "the button at DOM position $i must call showTab($i)"
+            $panels[$i] | Should -Be $i -Because "the panel at DOM position $i must be panel-$i"
+        }
+    }
+
     It 'Every tile subtitle stays inside the two-line reservation that keeps tiles aligned' {
         # .dt-desc reserves min-height:2.8em == 2 lines. A subtitle that wraps to THREE
         # lines makes its tile taller than its neighbours and reopens the misalignment the
