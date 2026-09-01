@@ -356,6 +356,7 @@ $userData = foreach ($r in $assessableRows) {
         Tags     = $secondaryCats
         RawTags  = $rawTagArr
         Licenses = $r.'License Friendly Names'
+        Unlicensed = ("$($r.'Assigned Licenses')" -eq '[UNLICENSED]' -or "$($r.'Assigned Licenses')" -eq '[NOT IN DIRECTORY]')
         Rec      = $rec
         AdminPriv = if ($r.'Admin Privilege Level') { $r.'Admin Privilege Level' } else { '' }
         CpApps   = if ($r.'Copilot Active Apps') { $r.'Copilot Active Apps' } else { '' }
@@ -493,7 +494,8 @@ $tileDefs = @(
     [PSCustomObject]@{ Label='Copilot At Risk';        Desc='Zero usage, active in M365';       CatKey='^copilot.at.risk$';            TagKey=@('COPILOT_WATCHLIST');      Color='#ffd166'; Tier=2 }
 
     # ── Tier 3: Compliance & review (no direct savings) ──────────────────────
-    [PSCustomObject]@{ Label='Licensing Compliance';      Desc='Missing CA/MDO entitlement';        CatKey='licensing.compliance|compliance.gap'; TagKey=@('COMPLIANCE_GAP','PIM_COMPLIANCE','CA_COMPLIANCE','MDO_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE'); Color='#ff9f80'; Tier=3 }
+    [PSCustomObject]@{ Label='Licensing Compliance';      Desc='Missing CA/MDO entitlement';        CatKey='licensing.compliance|compliance.gap'; TagKey=@('COMPLIANCE_GAP','PIM_COMPLIANCE','CA_COMPLIANCE','MDO_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE'); Color='#ff9f80'; Tier=3; LicenseFilter='licensed'; LicenseFilterTags=@('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE') }
+    [PSCustomObject]@{ Label='Unlicensed CA Scope'; Desc='No licence; CA policy scope'; CatKey='^unlicensed.ca.scope$'; TagKey=@(); Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Compliance Posture Review'; Desc='E5 Purview underutilized';         CatKey='^compliance.posture';               TagKey=@('PURVIEW_UNDERUTILIZED','PURVIEW_DLP_OVERLAP','PURVIEW_DLP_SCOPE','PURVIEW_DLP_EXCLUDED'); Color='#ff9f80'; Tier=3 }
     # Shares 110's tags with 'Licensing Compliance' -- category-only on purpose (the
     # category override is the only thing distinguishing the shared-mailbox variant).
@@ -806,6 +808,18 @@ $tileData = @($tileDefs | ForEach-Object {
     # $assessableRows, not $rows: the JS drill-down (showTileModal) filters the USERS embed,
     # which is built from the same set -- counting a wider population here would let the badge
     # advertise users the modal cannot list.
+    $licenseFilter = if ($def.PSObject.Properties['LicenseFilter']) { [string]$def.LicenseFilter } else { '' }
+    $licenseFilterTags = @(if ($def.PSObject.Properties['LicenseFilterTags']) { $def.LicenseFilterTags })
+    $rowIsUnlicensed = {
+        param($r)
+        $l = "$($r.'Assigned Licenses')"
+        return ($l -eq '[UNLICENSED]' -or $l -eq '[NOT IN DIRECTORY]')
+    }
+    # LicenseFilter applies to TagKey (secondary) matches only. Primary category
+    # already splits Unlicensed CA Scope off Compliance Gap; filtering primaries
+    # too would hide unlicensed MDO (still Compliance Gap -- mail still flows)
+    # from the Licensing Compliance tile. LicenseFilterTags narrows that filter
+    # to CA-family tags so unlicensed PIM/MDO secondaries still surface.
     $primaryMatched = @($assessableRows | Where-Object {
         $cat = $_.'Assessment Category'
         if ($_skipCats.Contains($cat)) { return $false }
@@ -821,6 +835,9 @@ $tileData = @($tileDefs | ForEach-Object {
         $secondaryMatched = @(foreach ($_t in $defTags) {
             if (-not $_tagToRows.ContainsKey($_t)) { continue }
             foreach ($_r in $_tagToRows[$_t]) {
+                $filterThisTag = ($licenseFilterTags.Count -eq 0) -or ($licenseFilterTags -contains $_t)
+                if ($filterThisTag -and $licenseFilter -eq 'licensed' -and (& $rowIsUnlicensed $_r)) { continue }
+                if ($filterThisTag -and $licenseFilter -eq 'unlicensed' -and -not (& $rowIsUnlicensed $_r)) { continue }
                 $_u = $_r.'User Principal Name'
                 if ($primaryUpns.Contains($_u)) { continue }
                 if (-not $secondarySeen.Add($_u)) { continue }
@@ -877,6 +894,8 @@ $tileData = @($tileDefs | ForEach-Object {
         color     = $def.Color
         key       = $def.CatKey
         tags      = $defTags
+        licFilter = $licenseFilter
+        licFilterTags = @($licenseFilterTags)
         users     = $matched.Count
         savings   = [math]::Round($tileAmount + $advAmount, 0)
         advisory  = [bool]($advAmount -gt 0 -and $tileAmount -eq 0)
@@ -1023,7 +1042,7 @@ function To-JsonString([object]$obj) {
 
 # ── Prepare JS data ───────────────────────────────────────────────────────────
 $topUsers = @($userData | Sort-Object Savings -Descending |
-    Select-Object Name, UPN, Dept, Cost, Savings, CompCost, Category, Tags, RawTags, Licenses, Rec, AdminPriv, CpApps, Conf)
+    Select-Object Name, UPN, Dept, Cost, Savings, CompCost, Category, Tags, RawTags, Licenses, Unlicensed, Rec, AdminPriv, CpApps, Conf)
 
 $skuJs = @($skuData | ForEach-Object {
     $catArr = @($_.Categories.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 5 |
@@ -3259,6 +3278,23 @@ function showTileModal(idx) {
   const t = TILES[idx];
   const tileRx   = t.key ? new RegExp(t.key, 'i') : null;
   const tileTags = (t.tags && t.tags.length) ? t.tags : null;
+  const licFilter = t.licFilter || '';
+  const licFilterTags = (t.licFilterTags && t.licFilterTags.length) ? t.licFilterTags : null;
+  // Tag-union only (mirrors PS $licenseFilter). Primary category already separates
+  // Unlicensed CA Scope from Compliance Gap; filtering primaries would hide
+  // unlicensed MDO rows that still belong on Licensing Compliance. licFilterTags
+  // limits the filter to CA-family tags so unlicensed PIM/MDO secondaries remain.
+  const licOk = u => {
+    if (!licFilter) return true;
+    if (licFilter === 'licensed') return !u.Unlicensed;
+    if (licFilter === 'unlicensed') return !!u.Unlicensed;
+    return true;
+  };
+  const tagLicOk = (u, tag) => {
+    if (!licFilter) return true;
+    if (licFilterTags && licFilterTags.indexOf(tag) < 0) return true;
+    return licOk(u);
+  };
   const isPrimaryMatch = u => !!(tileRx && tileRx.test(u.Category));
   // Category match (primary members) OR structured-tag match (carriers whose primary
   // went to another tile) -- mirrors the PS-side tile counting, replaces the retired
@@ -3267,7 +3303,10 @@ function showTileModal(idx) {
     if (isPrimaryMatch(u)) return true;
     if (!tileTags) return false;
     const uTags = Array.isArray(u.RawTags) ? u.RawTags : (u.RawTags ? [u.RawTags] : []);
-    return uTags.some(x => tileTags.indexOf(String(x).trim()) >= 0);
+    return uTags.some(x => {
+      const tag = String(x).trim();
+      return tileTags.indexOf(tag) >= 0 && tagLicOk(u, tag);
+    });
   }).sort((a,b) => b.Savings - a.Savings);
   tileModalUsers = matched;
   // Savings: only sum from primary-category members (mirrors the PS-side tile card,
@@ -3631,6 +3670,7 @@ const CAT_COLORS = {
   'mailbox storage':      '#ffb380',       // light peach
   'viral license':        '#d94070',       // deep pink
   'windows license':      '#ffd166',       // soft purple
+  'unlicensed ca':        '#d94070',       // deep pink (scope review, not a P1 buy)
   'unlicensed with data': '#ef6ea7',       // pink
   // EX-10 (274): 'Unattended License Review' matches no other key and would fall through
   // to the muted default; 'Unattended License Compliance' rides the 'compliance' key below.
@@ -4022,6 +4062,7 @@ function showTileGuide() {
     'Forwarding Mailbox Review':'All inbound email is forwarded. Consider whether a Mail Contact or shared mailbox would suffice.',
     'Copilot At Risk':'Zero Copilot usage but the user is active in M365. Enablement or training may drive adoption.',
     'Licensing Compliance':'User is targeted by security policies but lacks the required license entitlement. Either add the entitlement or exclude the user from the policies.',
+    'Unlicensed CA Scope':'Account has no licence and is in Conditional Access scope. Buying Entra ID P1 for a license-less account is rarely realistic -- exclude it from the policies, or license the account first.',
     'Data Gap':'Incomplete data available for this user. Assessment findings may not reflect full usage.',
     'Mailbox Storage Warning':'Mailbox is approaching its plan ceiling (50 GB on Plan 1, 100 GB on Plan 2, 2 GB on Kiosk). Mail flow stops at the limit. Adding Exchange Online Archiving, upgrading to Plan 2, or content cleanup may apply.',
     'OneDrive Storage Warning':'OneDrive is approaching the 1 TB ceiling for Business and E1 plans. Sync stops at capacity. OneDrive Plan 2 or an E3/E5 suite upgrade may apply.',

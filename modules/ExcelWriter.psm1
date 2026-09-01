@@ -262,6 +262,7 @@ function Export-LicenseOptimizationXlsx {
         @{ Name = "Automation Account";   Category = "Automation Account";   Color = [System.Drawing.Color]::FromArgb(217,217,217) }
         @{ Name = "Never Signed In";      Category = "Never Signed In";      Color = [System.Drawing.Color]::FromArgb(255,199,206) }
         @{ Name = "Compliance Gap";       Category = "Compliance Gap";       Color = [System.Drawing.Color]::FromArgb(255,220,200) }
+        @{ Name = "Unlicensed CA Scope";  Category = "Unlicensed CA Scope";  Color = [System.Drawing.Color]::FromArgb(255,220,200) }
     )
 
     foreach ($catTab in $categoryTabs) {

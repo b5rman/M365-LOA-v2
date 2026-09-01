@@ -3126,6 +3126,50 @@ Describe 'Licensing check flags total includes the tag it prints beneath itself'
     }
 }
 
+Describe 'Licensing check Conditional Access line is licensed-only' {
+    # Labeau 20260901_104006: 149 CA flags, 115 unlicensed. The "no P1" line read as a
+    # buy-P1 backlog. 110 already zeroes ComplianceCost on unlicensed and tells the
+    # reader not to buy P1 -- the total must not add those into the same number.
+    It 'unlicensed CA does not inflate Conditional Access (no P1)' {
+        $rows = @(
+            (New-MockUserRow -UPN 'lic@c.com' -Licenses 'SPE_E3' -Category 'Compliance Gap' -Tags 'CA_COMPLIANCE')
+            (New-MockUserRow -UPN 'u1@c.com' -Licenses '[UNLICENSED]' -Category 'Unlicensed CA Scope' -Tags 'CA_COMPLIANCE')
+            (New-MockUserRow -UPN 'u2@c.com' -Licenses '[UNLICENSED]' -Category 'Unlicensed CA Scope' -Tags 'CA_MDO_COMBINED')
+        )
+        $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $txt = Get-Content (Export-OptimizationSummaryText -UserRows $rows `
+            -SummaryRows $sum `
+            -OutputFolder $TestDrive -Timestamp 'CASPLIT01') -Encoding UTF8
+        $caLine = @($txt | Where-Object { $_ -match '^\s*Conditional Access \(no P1\)\s*:' })
+        $caLine.Count | Should -Be 1
+        $caLine[0] | Should -Match ':\s*1\s*<-'
+        $unlicLine = @($txt | Where-Object { $_ -match '^\s*Unlicensed in CA scope\s*:' })
+        $unlicLine.Count | Should -Be 1
+        $unlicLine[0] | Should -Match ':\s*2\s*<-'
+        $total = @($txt | Where-Object { $_ -match '^\s*Licensing check flags\s*:' })[0]
+        $total | Should -Match ':\s*3 total'
+        $caCsv = @($sum | Where-Object { $_.Category -eq 'Conditional Access without P1 (licensed)' })
+        $unlicCsv = @($sum | Where-Object { $_.Category -eq 'Unlicensed in CA scope' })
+        $caCsv.Count | Should -Be 1
+        [int]$caCsv[0].Users | Should -Be 1
+        $unlicCsv.Count | Should -Be 1
+        [int]$unlicCsv[0].Users | Should -Be 2
+    }
+
+    It 'a licensed-only CA tenant does not print a non-zero unlicensed-in-CA line' {
+        $rows = @(
+            (New-MockUserRow -UPN 'lic@c.com' -Licenses 'SPE_E3' -Category 'Compliance Gap' -Tags 'CA_COMPLIANCE')
+        )
+        $txt = Get-Content (Export-OptimizationSummaryText -UserRows $rows `
+            -SummaryRows (Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}) `
+            -OutputFolder $TestDrive -Timestamp 'CASPLIT02') -Encoding UTF8
+        $unlicLine = @($txt | Where-Object { $_ -match '^\s*Unlicensed in CA scope\s*:' })[0]
+        $unlicLine | Should -Match ':\s*0'
+        $caLine = @($txt | Where-Object { $_ -match '^\s*Conditional Access \(no P1\)\s*:' })[0]
+        $caLine | Should -Match ':\s*1\s*<-'
+    }
+}
+
 Describe 'Executive summary CSV amounts are rounded, not binary floats' {
     It 'Duplicate Licenses amount is a 2-decimal decimal, not a binary float' {
         # Adding two category sums as [double] is how the Labeau exec CSV printed

@@ -240,10 +240,14 @@ function Build-ExecutiveSummary {
     # the 'All Tags' column (the same source the heatmap uses) -- multi-tag rows union
     # without double-counting a user.
     $tagUsers = @{}
+    $tagUsersLicensed = @{}
+    $tagUsersUnlicensed = @{}
     foreach ($_u in $UserRows) {
         $_at = $_u.'All Tags'
         if (-not $_at) { continue }
         $_upn = $_u.'User Principal Name'
+        $_lic = "$($_u.'Assigned Licenses')"
+        $_isLic = ($_lic -ne '[UNLICENSED]' -and $_lic -ne '[NOT IN DIRECTORY]')
         foreach ($_t in ($_at -split ';\s*')) {
             $_tt = $_t.Trim()
             if (-not $_tt) { continue }
@@ -251,6 +255,11 @@ function Build-ExecutiveSummary {
                 $tagUsers[$_tt] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
             }
             [void]$tagUsers[$_tt].Add($_upn)
+            $_dest = if ($_isLic) { $tagUsersLicensed } else { $tagUsersUnlicensed }
+            if (-not $_dest.ContainsKey($_tt)) {
+                $_dest[$_tt] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            }
+            [void]$_dest[$_tt].Add($_upn)
         }
     }
     $tagCount = {
@@ -258,6 +267,22 @@ function Build-ExecutiveSummary {
         $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         foreach ($t in $tags) {
             if ($tagUsers.ContainsKey($t)) { foreach ($x in $tagUsers[$t]) { [void]$set.Add($x) } }
+        }
+        $set.Count
+    }
+    $tagCountLicensed = {
+        param([string[]]$tags)
+        $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($t in $tags) {
+            if ($tagUsersLicensed.ContainsKey($t)) { foreach ($x in $tagUsersLicensed[$t]) { [void]$set.Add($x) } }
+        }
+        $set.Count
+    }
+    $tagCountUnlicensed = {
+        param([string[]]$tags)
+        $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($t in $tags) {
+            if ($tagUsersUnlicensed.ContainsKey($t)) { foreach ($x in $tagUsersUnlicensed[$t]) { [void]$set.Add($x) } }
         }
         $set.Count
     }
@@ -520,7 +545,7 @@ function Build-ExecutiveSummary {
     # inclusion list above.
     $tier2Savings = ($UserRows | Where-Object {
         $_.'Estimated Annual Savings (EUR)' -gt 0 -and
-        $_.'Assessment Category' -notin @('Dormant','Disabled Account','No Activity','Background Sync Only','Shelfware','Copilot Reclaim','Copilot At Risk','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','No Findings','Unlicensed','Copilot Active','Non-Human Account Review','Guest Account Review','Compliance Gap','Teams Standalone Shelfware')
+        $_.'Assessment Category' -notin @('Dormant','Disabled Account','No Activity','Background Sync Only','Shelfware','Copilot Reclaim','Copilot At Risk','Shared Mailbox','Shared Mailbox Candidate','Automation Account','Duplicate Coverage','Overlapping License','Never Signed In','Exchange Shelfware','No Findings','Unlicensed','Copilot Active','Non-Human Account Review','Guest Account Review','Compliance Gap','Unlicensed CA Scope','Teams Standalone Shelfware')
     } | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $tier2Savings) { $tier2Savings = 0 }
     $tier2Pct = if ($totalAnnualSpendWithPool -gt 0) { [math]::Round($tier2Savings / $totalAnnualSpendWithPool * 100, 1) } else { 0 }
@@ -877,6 +902,8 @@ function Build-ExecutiveSummary {
     # books ComplianceCost 0 by design (pricing the proper user subscription would be an
     # invented figure), so it adds users here and no money anywhere.
     & $addRow "Admin" "Licensing Compliance Gap (Total)" (& $tagCount @('COMPLIANCE_GAP','PIM_COMPLIANCE','RISK_CA_COMPLIANCE','CA_COMPLIANCE','MDO_COMPLIANCE','CA_MDO_COMBINED','FRONTLINE_COMPLIANCE','CPC_PREREQUISITE','UNATTENDED_HUMAN_USE')) "" ""
+    & $addRow "Admin" "Conditional Access without P1 (licensed)" (& $tagCountLicensed @('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE')) "" ""
+    & $addRow "Admin" "Unlicensed in CA scope" (& $tagCountUnlicensed @('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE')) "" ""
     & $addRow "Admin" "License Assignment Errors" (& $tagCount @('LICENSE_ERROR')) "" ""
     & $addRow "Admin" "Admin Review (productivity SKU on admin-only)" (& $tagCount @('ADMIN_REVIEW')) "" ""
 
@@ -996,10 +1023,14 @@ function Export-OptimizationSummaryText {
     # maps each tag to the set of UPNs that carry it; counts/savings union over a tag list
     # without double-counting a user.
     $tagUserSet = @{}
+    $tagUserSetLicensed = @{}
+    $tagUserSetUnlicensed = @{}
     foreach ($_u in $UserRows) {
         $_at = $_u.'All Tags'
         if (-not $_at) { continue }
         $_upn = $_u.'User Principal Name'
+        $_lic = "$($_u.'Assigned Licenses')"
+        $_isLic = ($_lic -ne '[UNLICENSED]' -and $_lic -ne '[NOT IN DIRECTORY]')
         foreach ($_t in ($_at -split ';\s*')) {
             $_tt = $_t.Trim()
             if (-not $_tt) { continue }
@@ -1007,6 +1038,11 @@ function Export-OptimizationSummaryText {
                 $tagUserSet[$_tt] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
             }
             [void]$tagUserSet[$_tt].Add($_upn)
+            $_dest = if ($_isLic) { $tagUserSetLicensed } else { $tagUserSetUnlicensed }
+            if (-not $_dest.ContainsKey($_tt)) {
+                $_dest[$_tt] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            }
+            [void]$_dest[$_tt].Add($_upn)
         }
     }
     # Count of distinct users carrying ANY of the given structured tags. The union is built
@@ -1017,6 +1053,22 @@ function Export-OptimizationSummaryText {
         $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         foreach ($t in $tags) {
             if ($tagUserSet.ContainsKey($t)) { foreach ($x in $tagUserSet[$t]) { [void]$set.Add($x) } }
+        }
+        $set.Count
+    }
+    $tagCountLicensed = {
+        param([string[]]$tags)
+        $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($t in $tags) {
+            if ($tagUserSetLicensed.ContainsKey($t)) { foreach ($x in $tagUserSetLicensed[$t]) { [void]$set.Add($x) } }
+        }
+        $set.Count
+    }
+    $tagCountUnlicensed = {
+        param([string[]]$tags)
+        $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($t in $tags) {
+            if ($tagUserSetUnlicensed.ContainsKey($t)) { foreach ($x in $tagUserSetUnlicensed[$t]) { [void]$set.Add($x) } }
         }
         $set.Count
     }
@@ -1211,7 +1263,8 @@ function Export-OptimizationSummaryText {
     # adding them moves a customer-visible number with nothing on screen to corroborate it --
     # a different change, needing its own reasoning about what the total is for. Filed.
     $licensingCheck      = & $tagCount @('CA_COMPLIANCE','CA_MDO_COMBINED','MDO_COMPLIANCE','PIM_COMPLIANCE','RISK_CA_COMPLIANCE','UNATTENDED_HUMAN_USE','FRONTLINE_COMPLIANCE')
-    $licensingCheckCA    = & $tagCount @('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE')
+    $licensingCheckCA    = & $tagCountLicensed @('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE')
+    $licensingCheckCAUnlicensed = & $tagCountUnlicensed @('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE')
     $licensingCheckMDO   = & $tagCount @('MDO_COMPLIANCE','CA_MDO_COMBINED')
     $licensingCheckPIM   = & $tagCount @('PIM_COMPLIANCE')
     $licensingCheckFrontline = & $tagCount @('FRONTLINE_COMPLIANCE')
@@ -1278,7 +1331,7 @@ function Export-OptimizationSummaryText {
     # secondary recs and would inflate Tier 2 without a matching display line.
     $tier2Total = ($UserRows | Where-Object {
         $_.'Estimated Annual Savings (EUR)' -gt 0 -and
-        $_.'Assessment Category' -notin ($tier1Cats + @('No Findings','Unlicensed','Copilot Active','Copilot At Risk','Compliance Gap'))
+        $_.'Assessment Category' -notin ($tier1Cats + @('No Findings','Unlicensed','Copilot Active','Copilot At Risk','Compliance Gap','Unlicensed CA Scope'))
     } | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum
     if (-not $tier2Total) { $tier2Total = 0 }
     $tier2Total = [math]::Round($tier2Total, 2)
@@ -1771,7 +1824,8 @@ function Export-OptimizationSummaryText {
     # ── LICENSING COMPLIANCE ──
     [void]$sb.AppendLine("LICENSING COMPLIANCE (evidence-driven):")
     [void]$sb.AppendLine("  Licensing check flags        : $licensingCheck total")
-    [void]$sb.AppendLine("    Conditional Access (no P1) : $licensingCheckCA <- users in CA policy scope without Entra ID P1")
+    [void]$sb.AppendLine("    Conditional Access (no P1) : $licensingCheckCA <- licensed users in CA policy scope without Entra ID P1")
+    [void]$sb.AppendLine("    Unlicensed in CA scope     : $licensingCheckCAUnlicensed$(if ($licensingCheckCAUnlicensed -gt 0) { ' <- no licence to buy P1 against; exclude from policy or license the account' } else { '' })")
     [void]$sb.AppendLine("    MDO (no entitlement)       : $licensingCheckMDO <- users in MDO policy scope without Defender for Office 365")
     [void]$sb.AppendLine("    PIM (no P2)                : $licensingCheckPIM <- users with PIM roles without Entra ID P2")
     [void]$sb.AppendLine("    Frontline desktop breach   : $licensingCheckFrontline <- F1/F3 users with desktop Office activations (audit risk)")

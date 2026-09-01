@@ -1,10 +1,39 @@
 # Changelog
 
-Current: **v0.9.194**
+Current: **v0.9.195**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.195 -- Unlicensed Conditional Access is no longer a P1-buy backlog
+
+- **Unlicensed accounts in Conditional Access scope no longer win primary
+  Compliance Gap.** Labeau had 85 of 97 Compliance Gap primaries with no
+  licence, so the category read as a buy-P1 list. Those rows are now
+  **Unlicensed CA Scope**. Shared-mailbox unlicensed stays Shared Mailbox
+  Compliance. MDO-only unlicensed stays Compliance Gap -- mail still flows.
+  Risk-based CA on an unlicensed account follows the same Unlicensed CA Scope
+  split (buying P2 for a license-less account is the same trap). An unlicensed
+  account that also has a PIM gap still gets Unlicensed CA Scope as primary --
+  PIM was emitted first at the same priority and would otherwise keep
+  Compliance Gap. The unlicensed risk-CA card no longer prices a P2 add-on.
+- **The licensing-check "Conditional Access (no P1)" line is licensed users
+  only.** A new "Unlicensed in CA scope" line carries the rest, with a suffix
+  when the count is not zero: exclude from policy or license the account. The
+  exec-CSV Admin rows match: `Conditional Access without P1 (licensed)` and
+  `Unlicensed in CA scope`. The licensing-check total still unions every
+  CA-family tag.
+- **Heatmap, Excel, and the customer XLSX keep Unlicensed CA Scope off the
+  P1-buy views.** Licensing Compliance's licensed filter applies only to
+  CA-family tags, so unlicensed PIM and MDO secondaries still surface.
+  Unlicensed CA primaries land on their own tile. Unlicensed MDO primaries
+  still land on Licensing Compliance. CA-family tags on an unlicensed row
+  cannot join the Compliance Gap workbook tab, including when a higher-priority
+  finding (Dormant) won primary, or when Assigned Licenses is unmeasured; PIM
+  and other non-CA tags on that row still can.
+- **Test coverage**: gated on 6,207 passing Pester tests (24 added, measured
+  against the 6,183 on the previous release).
 
 ### v0.9.194 -- DATA QUALITY says what a non-zero missing-sources count is
 

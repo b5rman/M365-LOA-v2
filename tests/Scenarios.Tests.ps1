@@ -3896,6 +3896,120 @@ Describe 'Scenario evaluation -- 110-ComplianceGaps' {
         foreach ($r in $results) { $r.ComplianceCost | Should -Be 0 }
     }
 
+    It 'Unlicensed CA-only rec is Unlicensed CA Scope, not Compliance Gap (Labeau 85/97 primary)' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $ctx.SkuList = @()
+        $ctx.AnnualCost = 0
+        $ctx.MonthlyCost = 0
+        $ctx.CaPolicies = 'All Users CA'
+        $results = Invoke-Scenarios -Scenarios @($script:scenario110) -Context $ctx -TenantContext $script:tenant
+        $ca = $results | Where-Object { $_.Tag -eq 'CA_COMPLIANCE' }
+        $ca | Should -Not -BeNullOrEmpty
+        $ca.Category | Should -Be 'Unlicensed CA Scope'
+    }
+
+    It 'Licensed CA rec stays Compliance Gap' {
+        $ctx = New-BaseUserContext
+        $ctx.CaPolicies = 'Require MFA for all users'
+        $ctx.MatchedScopedCaPolicy = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario110) -Context $ctx -TenantContext $script:tenant
+        $ca = $results | Where-Object { $_.Tag -eq 'CA_COMPLIANCE' -or $_.Tag -eq 'CA_MDO_COMBINED' }
+        $ca | Should -Not -BeNullOrEmpty
+        $ca[0].Category | Should -Be 'Compliance Gap'
+    }
+
+    It 'Unlicensed shared mailbox CA rec stays Shared Mailbox Compliance' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $ctx.IsSharedMailbox = $true
+        $ctx.SkuList = @()
+        $ctx.AnnualCost = 0
+        $ctx.MonthlyCost = 0
+        $ctx.CaPolicies = 'All Users CA'
+        $results = Invoke-Scenarios -Scenarios @($script:scenario110) -Context $ctx -TenantContext $script:tenant
+        $ca = $results | Where-Object { $_.Tag -eq 'CA_COMPLIANCE' }
+        $ca | Should -Not -BeNullOrEmpty
+        $ca.Category | Should -Be 'Shared Mailbox Compliance'
+    }
+
+    It 'Unlicensed MDO-only rec is not Unlicensed CA Scope' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $ctx.SkuList = @()
+        $ctx.AnnualCost = 0
+        $ctx.MonthlyCost = 0
+        $ctx.CaPolicies = ''
+        $ctx.MdoPolicyCoverage = 'Strict Preset'
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoSharedDomainOk = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario110) -Context $ctx -TenantContext $script:tenant
+        $mdo = $results | Where-Object { $_.Tag -eq 'MDO_COMPLIANCE' }
+        $mdo | Should -Not -BeNullOrEmpty
+        $mdo.Category | Should -Be 'Compliance Gap'
+        $mdo.Category | Should -Not -Be 'Unlicensed CA Scope'
+    }
+
+    It 'Unlicensed risk-CA rec is Unlicensed CA Scope, not Compliance Gap' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $ctx.SkuList = @()
+        $ctx.AnnualCost = 1200
+        $ctx.MonthlyCost = 100
+        $ctx.CaPolicies = ''
+        $ctx.MatchedScopedRiskPolicy = $true
+        $ctx.RiskPolicies = 'Sign-in risk policy'
+        $results = Invoke-Scenarios -Scenarios @($script:scenario110) -Context $ctx -TenantContext $script:tenant
+        $risk = $results | Where-Object { $_.Tag -eq 'RISK_CA_COMPLIANCE' }
+        $risk | Should -Not -BeNullOrEmpty
+        $risk.Category | Should -Be 'Unlicensed CA Scope'
+        $risk.ComplianceCost | Should -Be 0
+        $risk.Text | Should -Not -Match 'requires Entra ID P2'
+        $risk.Text | Should -Match 'license-less'
+        $risk.Text | Should -Match 'review whether'
+    }
+
+    It 'Unlicensed combined CA+MDO rec is Unlicensed CA Scope' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $ctx.SkuList = @()
+        $ctx.AnnualCost = 0
+        $ctx.MonthlyCost = 0
+        $ctx.CaPolicies = 'All Users CA'
+        $ctx.MdoPolicyCoverage = 'Strict Preset'
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $ctx.MdoSharedDomainOk = $true
+        $results = Invoke-Scenarios -Scenarios @($script:scenario110) -Context $ctx -TenantContext $script:tenant
+        $combined = $results | Where-Object { $_.Tag -eq 'CA_MDO_COMBINED' }
+        $combined | Should -Not -BeNullOrEmpty
+        $combined.Category | Should -Be 'Unlicensed CA Scope'
+    }
+
+    It 'Unlicensed PIM+CA primary is Unlicensed CA Scope, not PIM Compliance Gap' {
+        $ctx = New-BaseUserContext
+        $ctx.IsLicensed = $false
+        $ctx.SkuList = @()
+        $ctx.AnnualCost = 0
+        $ctx.MonthlyCost = 0
+        $ctx.PimEligibleRoles = 'Global Administrator'
+        $ctx.CaPolicies = 'All Users CA'
+        $results = @(Invoke-Scenarios -Scenarios @($script:scenario110) -Context $ctx -TenantContext $script:tenant)
+        ($results | Where-Object { $_.Tag -eq 'PIM_COMPLIANCE' }) | Should -Not -BeNullOrEmpty
+        ($results | Where-Object { $_.Tag -eq 'CA_COMPLIANCE' }).Category | Should -Be 'Unlicensed CA Scope'
+        (Get-PrimaryCategory -Results $results) | Should -Be 'Unlicensed CA Scope'
+        (Get-WinningRecommendation -Recommendations $results).Tag | Should -Be 'CA_COMPLIANCE'
+    }
+
+    It 'Licensed PIM+CA still lets PIM win the 110 tie' {
+        $ctx = New-BaseUserContext
+        $ctx.PimEligibleRoles = 'Global Administrator'
+        $ctx.CaPolicies = 'Require MFA for all users'
+        $results = @(Invoke-Scenarios -Scenarios @($script:scenario110) -Context $ctx -TenantContext $script:tenant)
+        ($results | Where-Object { $_.Tag -eq 'CA_COMPLIANCE' }) | Should -Not -BeNullOrEmpty
+        (Get-WinningRecommendation -Recommendations $results).Tag | Should -Be 'PIM_COMPLIANCE'
+        (Get-PrimaryCategory -Results $results) | Should -Be 'Compliance Gap'
+    }
+
     Context 'RC7 (ordinal 41) -- unlicensed-user CA/MDO text drops the false enforcement premise and directive tone' {
         It 'Does not claim the account "carries no licenses to enforce policies on" and uses advisory tone' {
             $ctx = New-BaseUserContext
