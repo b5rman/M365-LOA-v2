@@ -1028,7 +1028,11 @@ Describe 'Get-AvailableDataTokens (AvailableData scenario gating)' {
     It 'Logs the withheld WARN exactly once when activity lookups are empty' {
         Mock Write-Log {} -ModuleName Helpers
         $lookups = @{ Email = @{}; Teams = @{}; OneDrive = @{}; SharePoint = @{} }
-        Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $true | Out-Null
+        # -PbiActivityLoaded $true keeps this SUT-scoped to the ActivityData WARN: the
+        # default-false PbiActivityData WARN text ends in "...ActivityData withheld..."
+        # too (it's a substring of "PbiActivityData withheld"), which would otherwise
+        # double the match count for the wildcard filter below.
+        Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $true -PbiActivityLoaded $true | Out-Null
         Should -Invoke Write-Log -ModuleName Helpers -Times 1 -Exactly -ParameterFilter {
             $Level -eq 'WARN' -and $Message -like '*ActivityData withheld*'
         }
@@ -1036,7 +1040,9 @@ Describe 'Get-AvailableDataTokens (AvailableData scenario gating)' {
     It 'Does not log the WARN when activity data is present' {
         Mock Write-Log {} -ModuleName Helpers
         $lookups = @{ Email = @{ a = 1 }; Teams = @{}; OneDrive = @{}; SharePoint = @{}; Activations = @{ a = 1 } }
-        Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $true -SignInLogLoaded $true | Out-Null
+        # -PbiActivityLoaded $true suppresses the new default-false PbiActivityData WARN,
+        # same idiom as the pre-existing -SignInLogLoaded $true on this call.
+        Get-AvailableDataTokens -Lookups $lookups -SignInDataLoaded $true -SignInLogLoaded $true -PbiActivityLoaded $true | Out-Null
         Should -Invoke Write-Log -ModuleName Helpers -Times 0 -Exactly -ParameterFilter { $Level -eq 'WARN' }
     }
     It 'Advertises ActivityData when only one of the four reports has rows' {
@@ -1315,6 +1321,55 @@ Describe 'Get-AvailableDataTokens with ReportLoadStatus (T1 partial-report gate)
         $tokens | Should -Contain 'TeamsDeviceData'
         (Get-AvailableDataTokens -Lookups @{ TeamsDevice = @{} } -SignInDataLoaded $false -ReportLoadStatus @{}) |
             Should -Not -Contain 'TeamsDeviceData'
+    }
+}
+
+Describe 'Get-AvailableDataTokens -- PbiActivityData token (Task 3)' {
+    # PbiActivityData comes from PbiActivityCollection.Get-PbiData (Power BI Admin
+    # activity events + capacity/workspace inventory), NOT Get-GraphReports -- same
+    # standalone-flag shape as PstnData/SignInLogDetail. Gates 176-PowerBiActivityRightsize;
+    # 095/175 read its presence to stand down their SKU-only Power BI proxy paths.
+    BeforeAll {
+        $script:allLoaded = @{
+            emailActivity = $true; teamsActivity = $true
+            oneDriveActivity = $true; sharePointActivity = $true
+            activations = $true
+        }
+    }
+
+    It 'Advertises PbiActivityData when PbiActivityLoaded is true' {
+        $tokens = Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $false -ReportLoadStatus $script:allLoaded -PbiActivityLoaded $true
+        $tokens | Should -Contain 'PbiActivityData'
+        # control: the new branch did not disturb the pre-existing report-derived token
+        $tokens | Should -Contain 'ActivityData'
+    }
+
+    It 'Withholds PbiActivityData when PbiActivityLoaded is false' {
+        $tokens = Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $false -ReportLoadStatus $script:allLoaded -PbiActivityLoaded $false
+        $tokens | Should -Not -Contain 'PbiActivityData'
+        $tokens | Should -Contain 'ActivityData'
+    }
+
+    It 'Withholds PbiActivityData when the parameter is omitted (default false)' {
+        $tokens = Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $false -ReportLoadStatus $script:allLoaded
+        $tokens | Should -Not -Contain 'PbiActivityData'
+        $tokens | Should -Contain 'ActivityData'
+    }
+
+    It 'Logs a WARN naming PbiActivityData withheld when PbiActivityLoaded is false' {
+        Mock Write-Log {} -ModuleName Helpers
+        Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $false -ReportLoadStatus $script:allLoaded -PbiActivityLoaded $false | Out-Null
+        Should -Invoke Write-Log -ModuleName Helpers -Times 1 -Exactly -ParameterFilter {
+            $Level -eq 'WARN' -and $Message -like '*PbiActivityData withheld*'
+        }
+    }
+
+    It 'Does not log the PbiActivityData WARN when PbiActivityLoaded is true' {
+        Mock Write-Log {} -ModuleName Helpers
+        Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $false -ReportLoadStatus $script:allLoaded -PbiActivityLoaded $true | Out-Null
+        Should -Invoke Write-Log -ModuleName Helpers -Times 0 -Exactly -ParameterFilter {
+            $Level -eq 'WARN' -and $Message -like '*PbiActivityData*'
+        }
     }
 }
 

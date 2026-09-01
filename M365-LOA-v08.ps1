@@ -29,6 +29,9 @@ using module .\modules\Classes.psm1
     Days without sign-in to flag as dormant. Default: 30.
 .PARAMETER SkipEXO
     Skip Exchange Online data collection (no mailbox types, MDO, etc.).
+.PARAMETER SkipPbiActivity
+    Skip the Power BI Admin activity-events collection (Fabric read-only admin APIs).
+    Without it, 176 is skipped and the SKU-only Power BI checks (095/175) remain.
 .PARAMETER SkipCompliance
     Skip Security & Compliance posture collection (DLP, sensitivity labels, retention). Defaults to the value of -SkipEXO if not specified.
 .PARAMETER VerboseLog
@@ -67,6 +70,7 @@ param(
     [ValidateRange(1, 8)]
     [int]$SignInMaxConcurrency = 4,
     [switch]$SkipEXO,
+    [switch]$SkipPbiActivity,
     [switch]$SkipCompliance,
     [switch]$VerboseLog,
     [switch]$NoHeatmap,
@@ -160,6 +164,7 @@ Import-Module "$PSScriptRoot\modules\Helpers.psm1" -Force -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\Connection.psm1" -Force -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\GraphCollection.psm1" -Force -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\PstnCollection.psm1" -Force -DisableNameChecking
+Import-Module "$PSScriptRoot\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\SignInLogCollection.psm1" -Force -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\SkuInventory.psm1" -Force -DisableNameChecking
 Import-Module "$PSScriptRoot\modules\ExoCollection.psm1" -Force -DisableNameChecking
@@ -209,7 +214,7 @@ if ($_missing.Count -gt 0) {
 # ==============================================================================
 $ts = Get-Date -Format 'yyyyMMdd_HHmmss'
 $logFile = Initialize-LogFile -OutputFolder $OutputFolder -VerboseLog:$VerboseLog
-Write-Log "Parameters: ReportPeriod=$ReportPeriod, InactiveSignInDays=$InactiveSignInDays, SkipEXO=$SkipEXO, VerboseLog=$VerboseLog"
+Write-Log "Parameters: ReportPeriod=$ReportPeriod, InactiveSignInDays=$InactiveSignInDays, SkipEXO=$SkipEXO, SkipPbiActivity=$SkipPbiActivity, VerboseLog=$VerboseLog"
 
 Write-Host "`nM365-LOA v0.8 - License Optimization Audit" -ForegroundColor Cyan
 Write-Host "===========================================" -ForegroundColor DarkGray
@@ -293,6 +298,22 @@ $ComplianceData = Get-CompliancePosture -ConnectionState $ConnectionState -SkipC
 # or any download failure returns PstnDataLoaded=$false, so the 'PstnData' token is
 # withheld and 106 is skipped rather than reading missing data as zero international calls.
 $PstnData = Get-PstnData -ReportPeriod $ReportPeriod -SkippedWarnings $SkippedWarnings
+
+# 3f-bis. Power BI Admin activity events + capacity/workspace inventory (Fabric read-only
+# admin APIs, cert app-only). Non-fatal: HTTP 401 when the tenant setting 'Service
+# principals can access read-only admin APIs' is off, or any failure, returns
+# PbiActivityLoaded=$false so the 'PbiActivityData' token is withheld, 176 is skipped and
+# 095/175 keep their SKU-only Power BI behaviour. -SkipPbiActivity short-circuits the call.
+$PbiData = @{
+    PbiActivityLoaded = $false; PbiActivityComplete = $true; PbiActivityWindowDays = 0
+    PbiActivityProfile = @{}; WorkspaceMap = @{}; Capacities = @(); HasQualifyingPbiCapacity = $false
+    ActivityRowCount = 0; DayCount = 0; SkipReason = 'SkipPbiActivity'
+}
+if (-not $SkipPbiActivity) {
+    $PbiData = Get-PbiData -ReportPeriod $ReportPeriod -ConnectionState $ConnectionState -SkippedWarnings $SkippedWarnings
+} else {
+    Write-Log "Power BI activity collection skipped (-SkipPbiActivity)" -Level WARN
+}
 
 # 3g. Non-interactive sign-in log profiling (auditLogs/signIns, beta) -- per-candidate
 # NI signature so 030/040 can tell unattended automation from a user's device refreshing
@@ -406,7 +427,7 @@ $TenantContext = @{
     # Must be a real [string[]] -- a $()+$() expression here once collapsed to the
     # concatenated string 'ActivityDataSignInData' and silently skipped all 29
     # ActivityData-gated scenarios (zero DORMANT/NEVER_ACTIVATED/etc. in the output).
-    AvailableData   = Get-AvailableDataTokens -Lookups $Lookups -SignInDataLoaded ($SkuInventoryData.SignInDataLoaded -eq $true) -ReportLoadStatus $Reports['ReportLoadStatus'] -PstnDataLoaded ($PstnData.PstnDataLoaded -eq $true) -SignInLogLoaded ($SignInLogData.SignInLogLoaded -eq $true)
+    AvailableData   = Get-AvailableDataTokens -Lookups $Lookups -SignInDataLoaded ($SkuInventoryData.SignInDataLoaded -eq $true) -ReportLoadStatus $Reports['ReportLoadStatus'] -PstnDataLoaded ($PstnData.PstnDataLoaded -eq $true) -SignInLogLoaded ($SignInLogData.SignInLogLoaded -eq $true) -PbiActivityLoaded ($PbiData.PbiActivityLoaded -eq $true)
     InactiveSignInDays = $InactiveSignInDays
     MdoCoverageChecked = ($ExoData.MdoCoverageChecked -eq $true)
     # EX-15: the tenant-wide Safe Attachments SPO/OneDrive/Teams toggle, read during
@@ -440,6 +461,18 @@ $TenantContext = @{
     # Real queried PSTN window (RC6 ord 38/39/81) -- min(requested, 90), never the raw
     # unclamped -ReportPeriod day count. Consumed by 106 and 250 for window wording.
     PstnWindowDays  = $PstnData.PstnWindowDays
+    # Power BI Admin activity events + capacity/workspace inventory (PbiActivityCollection.psm1,
+    # Fabric read-only admin APIs). API-derived, separate from the SKU-inventory
+    # HasPbiPremiumCapacity flag below -- 175 Path 1 still keys on the SKU flag when this
+    # activity data is absent. PbiActivityComplete follows the PstnDirectRoutingComplete
+    # idiom (defaults true; false only when the collector's own day-loop backstop tripped
+    # with days still pending, i.e. absence cannot be proven from a truncated log).
+    PbiActivityProfile       = $PbiData.PbiActivityProfile
+    PbiActivityLoaded        = ($PbiData.PbiActivityLoaded -eq $true)
+    PbiActivityComplete      = ($PbiData.PbiActivityComplete -ne $false)
+    PbiActivityWindowDays    = $PbiData.PbiActivityWindowDays
+    PbiWorkspaceMap          = $PbiData.WorkspaceMap
+    HasQualifyingPbiCapacity = ($PbiData.HasQualifyingPbiCapacity -eq $true)
     # Tenant family & cross-family gates
     TenantFamily    = $_tenantFamily
     E1ToBasicEligible    = ($_stdpackConsumed -gt 0 -and $_combinedArbitrageSeats -le 250)

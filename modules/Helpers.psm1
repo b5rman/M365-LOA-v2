@@ -2931,6 +2931,13 @@ function Get-AvailableDataTokens {
           "nothing but email", which requires knowing the Teams clients were absent)
           and by 090-TeamsUnbundling/091-TeamsStandaloneShelfware (text hedge on
           their "0 Teams activity" claim). Not a DependsOn gate.
+        - 'PbiActivityData' comes from PbiActivityCollection.Get-PbiData (Power BI
+          Admin activity events + capacity/workspace inventory), NOT Get-GraphReports,
+          so it is passed as a standalone flag rather than read from ReportLoadStatus.
+          Gates 176-PowerBiActivityRightsize; withheld when the Fabric tenant setting
+          is off / the token call fails / -SkipPbiActivity, so the scenario is skipped
+          rather than reading missing data as tenant-wide zero Power BI usage. 095/175
+          read its presence to stand down their SKU-only Power BI proxy paths.
         Without -ReportLoadStatus (legacy callers/tests), falls back to the old
         rows-present heuristic on the lookups. A WARN is logged whenever a token
         is withheld. Always returns a [string[]] array (never a scalar string) --
@@ -2943,7 +2950,8 @@ function Get-AvailableDataTokens {
         [bool]$SignInDataLoaded,
         [hashtable]$ReportLoadStatus,
         [bool]$PstnDataLoaded,
-        [bool]$SignInLogLoaded
+        [bool]$SignInLogLoaded,
+        [bool]$PbiActivityLoaded
     )
     $tokens = [System.Collections.Generic.List[string]]::new()
 
@@ -3039,6 +3047,16 @@ function Get-AvailableDataTokens {
     # 106-PstnCallingPlanRightsize; withheld when CallRecords.Read.All is absent / the call
     # failed, so the scenario is skipped rather than reading missing data as zero calls.
     if ($PstnDataLoaded) { [void]$tokens.Add('PstnData') }
+    # PbiActivityData: Power BI Admin activity events + capacity/workspace inventory
+    # (PbiActivityCollection.psm1). A DependsOn gate for 176-PowerBiActivityRightsize
+    # (like PstnData for 106); 095/175 read it as "measured" and stand their SKU-only
+    # Power BI paths down. Withheld whenever the collector soft-failed (Fabric tenant
+    # setting off, token failure, -SkipPbiActivity) -- never read as tenant-wide zero.
+    if ($PbiActivityLoaded) {
+        [void]$tokens.Add('PbiActivityData')
+    } else {
+        Write-Log "Power BI activity collection unavailable -- PbiActivityData withheld from scenario gating (176 skipped; 095/175 keep their SKU-only Power BI paths)" -Level WARN
+    }
     # SignInLogDetail comes from SignInLogCollection.Get-SignInLogData (auditLogs/signIns),
     # NOT Get-GraphReports, so it is passed as a standalone flag rather than read from
     # ReportLoadStatus. NOT a DependsOn gate (mirrors CopilotData) -- 030-NeverSignedIn and
