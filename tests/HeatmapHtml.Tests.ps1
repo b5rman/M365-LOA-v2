@@ -2655,6 +2655,31 @@ Describe 'M365-Heatmap.ps1 -- tab/section intro copy sweep (guide-refresh Task 5
         $fnBody | Should -Not -BeLike '*-- plan seat reductions before these dates*' -Because 'the bare-imperative wording it replaces must not survive'
     }
 
+    It 'Every tile subtitle stays inside the two-line reservation that keeps tiles aligned' {
+        # .dt-desc reserves min-height:2.8em == 2 lines. A subtitle that wraps to THREE
+        # lines makes its tile taller than its neighbours and reopens the misalignment the
+        # reservation exists to close. Rendered measurement (headless Chromium, 220px grid
+        # floor, the declared font stack) puts the 2-to-3 line break at ~68 characters;
+        # 55 leaves a margin for a narrower font or a longer word.
+        #
+        # BOTH maps, deliberately: the manual '36 characters' rule was only ever applied to
+        # $tileDefs (36 entries), but $_autoTileDesc (117 and growing) feeds the SAME
+        # .dt-desc element for any category without a predefined tile.
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $tileDescs = [regex]::Matches($src, "Label='[^']+';\s*Desc='([^']+)'") | ForEach-Object { $_.Groups[1].Value }
+        $autoStart = $src.IndexOf('$_autoTileDesc')
+        $autoEnd   = $src.IndexOf("`n}", $autoStart)
+        $autoBlock = $src.Substring($autoStart, $autoEnd - $autoStart)
+        $autoDescs = [regex]::Matches($autoBlock, "(?m)^\s*'[^']+'\s*=\s*'([^']+)'") | ForEach-Object { $_.Groups[1].Value }
+
+        $tileDescs.Count | Should -BeGreaterThan 30 -Because 'the tileDefs subtitles must be found, or this guard checks nothing'
+        $autoDescs.Count | Should -BeGreaterThan 90 -Because 'the autoTileDesc subtitles must be found too -- they were missed by the original 36-string survey'
+
+        foreach ($t in (@($tileDescs) + @($autoDescs))) {
+            $t.Length | Should -BeLessOrEqual 55 -Because "a subtitle over ~68 chars wraps to a third line and breaks tile alignment -- got $($t.Length): $t"
+        }
+    }
+
     It 'Auto-renewal badges carry an urgency colour from the EXISTING palette, and never a fault colour' {
         # Bruno's ask: keep the word 'Renewal', colour it by how soon it renews. The bands
         # must come off the palette already in this file -- peach = act, gold = plan, dim =
@@ -2669,8 +2694,8 @@ Describe 'M365-Heatmap.ps1 -- tab/section intro copy sweep (guide-refresh Task 5
 
         # The three bands, keyed off days, in the order they are evaluated.
         $fnBody | Should -Match "s\.days <= 7 \? 'now' : s\.days <= 30 \? 'soon' : 'later'" -Because 'inside a week there is no planning room left; inside a month there is'
-        $fnBody | Should -Match "infoUrg === 'now' \? 'var\(--p-peach\)'"  -Because '--p-peach is a DECLARED palette token, unlike #ffd166'
-        $fnBody | Should -Match "infoUrg === 'soon' \? 'var\(--p-steel\)'" -Because '--p-steel is the declared review/planning token'
+        $fnBody | Should -Match "infoUrg === 'now' \? 'var\(--renew-now\)'"  -Because '--p-peach is a DECLARED palette token, unlike #ffd166'
+        $fnBody | Should -Match "infoUrg === 'soon' \? 'var\(--renew-soon\)'" -Because '--p-steel is the declared review/planning token'
         $fnBody | Should -Match "'var\(--text-dim\)'"            -Because 'beyond 30 days keeps the existing dim grey'
 
         # THE RESERVATION: the renewal branch must not reach for a fault colour. Both

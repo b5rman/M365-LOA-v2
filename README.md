@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 6,213 tests
+tests/                                   # 29 Pester test files, 6,215 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -466,8 +466,9 @@ Current: **v0.9.197** -- latest change below; the full history (202 entries) is 
   suspended or expired subscription, and an auto-renewing one is a deadline, not a
   fault. On the reference tenant this marks two subscriptions renewing within five
   days, both of which carry findings elsewhere in the same report.
-- **Test coverage**: gated on 6,214 passing Pester tests (1 added, measured against
-  the 6,213 on the previous release).
+- **Test coverage**: gated on 6,215 passing Pester tests (2 added, measured against
+  the 6,213 on the previous release). The light theme carries darker values of the
+  same two hues for the renewal badge, because at that size the badge is body text.
 
 ### v0.9.196 -- Unlicensed CA and shared-mailbox rows no longer chip as a P1-buy
 

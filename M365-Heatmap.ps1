@@ -1507,12 +1507,23 @@ $_fontBlock
      the indigo this rule has always painted; light gets a tint of the same hue that
      --text-secondary clears WCAG AA against (5.4:1). */
   --th-hover:#362878;
+  /* Renewal-urgency badges. These ALIAS the palette tokens, so the dark theme renders
+     exactly as --p-peach / --p-steel do. They exist only so the LIGHT theme can carry a
+     darker value of the SAME HUE: at 11px/600 the badge is body text, so it needs 4.5:1,
+     and on white --p-peach manages 2.00:1 and --p-steel 3.69:1. The light values keep
+     their hues (17deg and 210deg) so neither drifts toward the LockedOut red (355deg) or
+     the Expired pink (333deg) -- a renewal must never read as a fault. Scoped to these
+     two tokens rather than redefining --p-peach globally, which would restyle every
+     other peach consumer in the file. */
+  --renew-now:var(--p-peach);--renew-soon:var(--p-steel);
 }
 /* Light theme: viewer toggles data-theme on <html>; overrides the dark tokens above */
 :root[data-theme="light"]{
   color-scheme:light;
   --p-dark-navy:#eef0f7;--navy-surface:#ffffff;--navy-card:#ffffff;--navy-border:#e1e4ef;
   --text-primary:#1b1d2b;--text-secondary:#54586e;--text-dim:#8a8ea6;
+  /* 5.18:1 and 4.51:1 on the white card -- same hues as the dark-theme peach/steel. */
+  --renew-now:#c2410c;--renew-soon:#4b7aa9;
   --p-teal:#0e9c99;--purple-glow:rgba(72,52,154,.12);--teal-dim:rgba(14,156,153,.10);
   --overlay-hover:rgba(20,22,45,.03);--overlay-row:rgba(20,22,45,.06);
   --overlay-soft:rgba(20,22,45,.05);--overlay-grid:rgba(20,22,45,.10);
@@ -2352,7 +2363,7 @@ function renderSubAlerts() {
     // Bands follow the section's own advice to plan seat reductions BEFORE the date:
     // inside a week there is no planning room left; inside a month there is.
     const infoUrg  = !isInfo ? '' : (s.days <= 7 ? 'now' : s.days <= 30 ? 'soon' : 'later');
-    const infoCol  = infoUrg === 'now' ? 'var(--p-peach)' : infoUrg === 'soon' ? 'var(--p-steel)' : 'var(--text-dim)';
+    const infoCol  = infoUrg === 'now' ? 'var(--renew-now)' : infoUrg === 'soon' ? 'var(--renew-soon)' : 'var(--text-dim)';
     const infoBg   = infoUrg === 'now' ? 'var(--peach-dim)' : infoUrg === 'soon' ? 'var(--steel-dim)' : 'rgba(106,106,142,.08)';
     const color    = isInfo ? infoCol : isLocked ? '#e63946' : isExp ? '#ef6ea7' : isWarn ? '#ff9f80' : '#3ddad7';
     const bgColor  = isInfo ? infoBg : isLocked ? 'rgba(230,57,70,.10)' : isExp ? 'rgba(239,110,167,.10)' : isWarn ? 'rgba(255,159,128,.10)' : 'rgba(61,218,215,.08)';
