@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 6,183 tests
+tests/                                   # 29 Pester test files, 6,202 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,8 +443,34 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.194** -- latest change below; the full history (199 entries) is in
+Current: **v0.9.195** -- latest change below; the full history (200 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
+
+### v0.9.195 -- Unlicensed Conditional Access is no longer a P1-buy backlog
+
+- **Unlicensed accounts in Conditional Access scope no longer win primary
+  Compliance Gap.** Labeau had 85 of 97 Compliance Gap primaries with no
+  licence, so the category read as a buy-P1 list. Those rows are now
+  **Unlicensed CA Scope**. Shared-mailbox unlicensed stays Shared Mailbox
+  Compliance. MDO-only unlicensed stays Compliance Gap -- mail still flows.
+  Risk-based CA on an unlicensed account follows the same Unlicensed CA Scope
+  split (buying P2 for a license-less account is the same trap). An unlicensed
+  account that also has a PIM gap still gets Unlicensed CA Scope as primary --
+  PIM was emitted first at the same priority and would otherwise keep
+  Compliance Gap. The unlicensed risk-CA card no longer prices a P2 add-on.
+- **The licensing-check "Conditional Access (no P1)" line is licensed users
+  only.** A new "Unlicensed in CA scope" line carries the rest, with a suffix
+  when the count is not zero: exclude from policy or license the account. The
+  exec-CSV Admin rows match: `Conditional Access without P1 (licensed)` and
+  `Unlicensed in CA scope`. The licensing-check total still unions every
+  CA-family tag.
+- **Heatmap, Excel, and the customer XLSX keep Unlicensed CA Scope off the
+  P1-buy views.** Licensing Compliance counts licensed CA/MDO/PIM/risk-CA
+  tags; unlicensed CA primaries land on their own tile. Unlicensed MDO
+  primaries still land on Licensing Compliance. CA tags on an Unlicensed CA
+  Scope row cannot join the Compliance Gap workbook tab.
+- **Test coverage**: gated on 6,202 passing Pester tests (19 added, measured
+  against the 6,183 on the previous release).
 
 ### v0.9.194 -- DATA QUALITY says what a non-zero missing-sources count is
 

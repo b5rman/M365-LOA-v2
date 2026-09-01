@@ -353,4 +353,56 @@ Describe 'M365-SummaryXLS.ps1 -- BF-142 category-split lockstep (source invarian
         $script:sxlsSrc | Should -Match "'Dormant Cloud PC'\s*=\s*\[System\.Drawing\.Color\]"
         $script:sxlsSrc | Should -Match "'Background Sync Only'\s*=\s*\[System\.Drawing\.Color\]"
     }
+
+    It 'Test-LoaTabRowMatch rejects Unlicensed CA Scope before the Compliance Gap tag union' {
+        $script:sxlsSrc.Contains("if (`$Category -eq 'Unlicensed CA Scope') { return `$false }") | Should -BeTrue
+        $script:sxlsSrc | Should -Match "'Unlicensed CA Scope'\s*=\s*@\('Unlicensed CA Scope'\)"
+    }
+}
+
+Describe 'M365-SummaryXLS.ps1 -- Unlicensed CA Scope stays off the Compliance Gap tab' -Skip:(-not $script:hasImportExcel) {
+    BeforeAll {
+        $script:caSplitFolder = Join-Path $TestDrive 'sxls-ca-split'
+        New-Item -ItemType Directory -Path $script:caSplitFolder -Force | Out-Null
+        $src = Join-Path $script:caSplitFolder 'M365_LicenseOptimization_20990101_000000.xlsx'
+        $userRows = @(
+            [PSCustomObject]@{
+                'User Principal Name' = 'lic@c.com'; 'Display Name' = 'Licensed CA'
+                'Assessment Category' = 'Compliance Gap'; 'All Tags' = 'CA_COMPLIANCE'
+                'Annual License Cost (EUR)' = 96
+            }
+            [PSCustomObject]@{
+                'User Principal Name' = 'u@c.com'; 'Display Name' = 'Unlicensed CA'
+                'Assessment Category' = 'Unlicensed CA Scope'; 'All Tags' = 'CA_COMPLIANCE'
+                'Annual License Cost (EUR)' = 0
+            }
+        )
+        $userRows | Export-Excel -Path $src -WorksheetName 'User Report'
+        @(
+            [PSCustomObject]@{ 'User Principal Name' = 'stale-cg@c.com' }
+            [PSCustomObject]@{ 'User Principal Name' = 'stale-cg2@c.com' }
+        ) | Export-Excel -Path $src -WorksheetName 'Compliance Gap'
+        @(
+            [PSCustomObject]@{ 'User Principal Name' = 'stale-ucs@c.com' }
+            [PSCustomObject]@{ 'User Principal Name' = 'stale-ucs2@c.com' }
+        ) | Export-Excel -Path $src -WorksheetName 'Unlicensed CA Scope'
+        & $script:scriptPath -OutputFolder $script:caSplitFolder *> $null
+        $script:caSplitOut = (Get-ChildItem $script:caSplitFolder -Filter 'M365_LicenseAssessment_*.xlsx' | Select-Object -First 1).FullName
+    }
+
+    It 'Produces the customer-facing assessment copy' {
+        $script:caSplitOut | Should -Not -BeNullOrEmpty
+    }
+
+    It 'Compliance Gap tab is licensed CA only -- CA_COMPLIANCE on an Unlicensed CA Scope row does not land here' {
+        $tab = @(Import-Excel -Path $script:caSplitOut -WorksheetName 'Compliance Gap')
+        @($tab | Where-Object { $_.'User Principal Name' -eq 'lic@c.com' }).Count | Should -Be 1
+        @($tab | Where-Object { $_.'User Principal Name' -eq 'u@c.com' }).Count | Should -Be 0
+    }
+
+    It 'Unlicensed CA Scope tab is category-primary only' {
+        $tab = @(Import-Excel -Path $script:caSplitOut -WorksheetName 'Unlicensed CA Scope')
+        @($tab | Where-Object { $_.'User Principal Name' -eq 'u@c.com' }).Count | Should -Be 1
+        @($tab | Where-Object { $_.'User Principal Name' -eq 'lic@c.com' }).Count | Should -Be 0
+    }
 }

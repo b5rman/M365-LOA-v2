@@ -140,6 +140,7 @@ $tabCategoryMap = [ordered]@{
     'Automation Account' = @('Automation Account')
     'Never Signed In'    = @('Never Signed In')
     'Compliance Gap'     = @('Compliance Gap')
+    'Unlicensed CA Scope' = @('Unlicensed CA Scope')
     'Stale Sign-In'      = @('Stale Sign-In')
 }
 
@@ -166,6 +167,7 @@ $tabTagMap = @{
     'Automation Account' = @('AUTOMATION_ACCOUNT')
     'Never Signed In'    = @('NEVER_SIGNED_IN')
     'Compliance Gap'     = @('COMPLIANCE_GAP', 'PIM_COMPLIANCE', 'RISK_CA_COMPLIANCE', 'CA_COMPLIANCE', 'MDO_COMPLIANCE', 'CA_MDO_COMBINED')
+    'Unlicensed CA Scope' = @()
     'Stale Sign-In'      = @('STALE_SIGNIN')
 }
 
@@ -179,6 +181,8 @@ function Test-LoaTabRowMatch {
         [string[]]$MatchTags
     )
     if ($MatchCats.Contains($Category)) { return $true }
+    # Tag union must not pull Unlicensed CA Scope onto the Compliance Gap (P1-buy) tab.
+    if ($Category -eq 'Unlicensed CA Scope') { return $false }
     if (-not $AllTags -or -not $MatchTags -or $MatchTags.Count -eq 0) { return $false }
     foreach ($t in ($AllTags -split ';\s*')) {
         if ($MatchTags -contains $t.Trim()) { return $true }
@@ -194,6 +198,7 @@ $tabColors = @{
     'Automation Account' = [System.Drawing.Color]::FromArgb(217, 217, 217)
     'Never Signed In'    = [System.Drawing.Color]::FromArgb(255, 199, 206)
     'Compliance Gap'     = [System.Drawing.Color]::FromArgb(255, 220, 200)
+    'Unlicensed CA Scope' = [System.Drawing.Color]::FromArgb(255, 220, 200)
     'Stale Sign-In'      = [System.Drawing.Color]::FromArgb(255, 230, 220)
 }
 
@@ -257,6 +262,7 @@ $catCellColors = @{
     'Dormant Cloud PC'         = [System.Drawing.Color]::FromArgb(245, 205, 220)
     'Licensing Compliance Gap' = [System.Drawing.Color]::FromArgb(245, 205, 220)
     'Compliance Gap'           = [System.Drawing.Color]::FromArgb(245, 205, 220)
+    'Unlicensed CA Scope'      = [System.Drawing.Color]::FromArgb(245, 205, 220)
     'Mailbox Storage Warning'  = [System.Drawing.Color]::FromArgb(245, 205, 220)
     'OneDrive Storage Warning' = [System.Drawing.Color]::FromArgb(245, 205, 220)
     'License Error'            = [System.Drawing.Color]::FromArgb(245, 205, 220)

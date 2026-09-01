@@ -37,7 +37,17 @@
         # Unlicensed regular users still get assessed for compliance gaps -- the customer
         # needs to know if an unlicensed user is in CA/MDO/PIM scope (informational, savings=0)
         # Unlicensed shared mailboxes get a distinct category so customers see the mailbox context
-        $categoryOverride = if ($ctx.IsSharedMailbox -and -not $ctx.IsLicensed) { 'Shared Mailbox Compliance' } else { $null }
+        # Unlicensed CA on a regular account must not win primary 'Compliance Gap' --
+        # Labeau 20260901_104006 had 85 of 97 Compliance Gap primaries with no licence,
+        # so the category read as a P1-buy backlog. Shared-mailbox unlicensed stays on
+        # its own category. MDO-only unlicensed stays Compliance Gap (mail still flows).
+        # RISK_CA is the same buy-P2-for-a-license-less-account trap as CA/P1.
+        $categoryFor = {
+            param([string]$tag)
+            if ($ctx.IsSharedMailbox -and -not $ctx.IsLicensed) { return 'Shared Mailbox Compliance' }
+            if (-not $ctx.IsLicensed -and $tag -in @('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE')) { return 'Unlicensed CA Scope' }
+            return 'Compliance Gap'
+        }
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
         $hasEntraP1 = ($ctx.EffectiveSkuSet.Contains("AAD_PREMIUM") -or $ctx.EffectiveSkuSet.Contains("AAD_PREMIUM_P2"))
@@ -54,7 +64,7 @@
             $p2Cost = Get-SkuMonthlyPrice "AAD_PREMIUM_P2"
             $p2Annual = [math]::Round($p2Cost * 12, 2)
             $rec = [Recommendation]::new()
-            $rec.Tag = 'PIM_COMPLIANCE'; $rec.Category = if ($categoryOverride) { $categoryOverride } else { 'Compliance Gap' }
+            $rec.Tag = 'PIM_COMPLIANCE'; $rec.Category = & $categoryFor 'PIM_COMPLIANCE'
             $pimEligRoles = @($ctx.PimEligibleRoles -split ';\s*' | Where-Object { $_.Trim() })
             $pimActRoles  = @($ctx.PimActiveRoles  -split ';\s*' | Where-Object { $_.Trim() })
             $pimEligCount = $pimEligRoles.Count
@@ -90,7 +100,7 @@
             $p2Cost = Get-SkuMonthlyPrice "AAD_PREMIUM_P2"
             $p2Annual = [math]::Round($p2Cost * 12, 2)
             $rec = [Recommendation]::new()
-            $rec.Tag = 'RISK_CA_COMPLIANCE'; $rec.Category = if ($categoryOverride) { $categoryOverride } else { 'Compliance Gap' }
+            $rec.Tag = 'RISK_CA_COMPLIANCE'; $rec.Category = & $categoryFor 'RISK_CA_COMPLIANCE'
             # PR S6: the headline carries the COUNT (bounded whatever the tenant's policy
             # names look like) and the names get their own sentence. Task F (2026-08-28)
             # replaced S6's single packed name sentence with the shared bullet formatter:
@@ -164,7 +174,7 @@
             $mdoP1Cost = Get-SkuMonthlyPrice "ATP_ENTERPRISE"; $mdoP1Annual = [math]::Round($mdoP1Cost * 12, 2)
             $combinedAnnual = [math]::Round($p1Annual + $mdoP1Annual, 2)
             $rec = [Recommendation]::new()
-            $rec.Tag = 'CA_MDO_COMBINED'; $rec.Category = if ($categoryOverride) { $categoryOverride } else { 'Compliance Gap' }
+            $rec.Tag = 'CA_MDO_COMBINED'; $rec.Category = & $categoryFor 'CA_MDO_COMBINED'
             $caCount = @($ctx.CaPolicies -split ';\s*' | Where-Object { $_ }).Count
             # RC6 ord 40: BuiltInProtection is Microsoft's free, automatic preset applied to
             # every mailbox -- it creates no MDO P1 licensing requirement, so it must not
@@ -177,7 +187,7 @@
         } elseif ($_hasCaGap) {
             $p1Cost = Get-SkuMonthlyPrice "AAD_PREMIUM"; $p1Annual = [math]::Round($p1Cost * 12, 2)
             $rec = [Recommendation]::new()
-            $rec.Tag = 'CA_COMPLIANCE'; $rec.Category = if ($categoryOverride) { $categoryOverride } else { 'Compliance Gap' }
+            $rec.Tag = 'CA_COMPLIANCE'; $rec.Category = & $categoryFor 'CA_COMPLIANCE'
             $caCount = @($ctx.CaPolicies -split ';\s*' | Where-Object { $_ }).Count
             $rec.Text = "User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) but has no Entra ID P1 entitlement. ${caNameSentences}Conditional Access requires Entra ID P1 ($([char]0x20AC)$($p1Cost.ToString('N2'))/mo, $([char]0x20AC)$($p1Annual.ToString('N2'))/yr). Review whether assigning Entra ID P1 or excluding this user from the CA policies is the appropriate action."
             $rec.ComplianceCost = $p1Annual; $rec.Confidence = 'High'; $rec.Tier = 3
@@ -185,7 +195,7 @@
         } elseif ($_hasMdoGap) {
             $mdoP1Cost = Get-SkuMonthlyPrice "ATP_ENTERPRISE"; $mdoP1Annual = [math]::Round($mdoP1Cost * 12, 2)
             $rec = [Recommendation]::new()
-            $rec.Tag = 'MDO_COMPLIANCE'; $rec.Category = if ($categoryOverride) { $categoryOverride } else { 'Compliance Gap' }
+            $rec.Tag = 'MDO_COMPLIANCE'; $rec.Category = & $categoryFor 'MDO_COMPLIANCE'
             # RC6 ord 40: see the CA_MDO_COMBINED branch above -- BuiltInProtection excluded.
             $mdoCount = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
             $rec.Text = "Mailbox is covered by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })$mdoSummaryNote but has no MDO P1 entitlement. MDO P1 is required ($([char]0x20AC)$($mdoP1Cost.ToString('N2'))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2'))/yr) -- note that M365 E3/E5, Office 365 E3/E5, and Business Premium already include MDO P1 (the E3 suites as of Microsoft's summer 2026 packaging update). Review whether assigning MDO P1 or excluding this mailbox from policy scope is the appropriate action.$($ctx.MdoUpnNote)"
@@ -206,6 +216,17 @@
             $caMdoTags = @('CA_COMPLIANCE', 'MDO_COMPLIANCE', 'CA_MDO_COMBINED')
             foreach ($r in $results) {
                 $r.ComplianceCost = 0
+                # PIM is emitted first at Priority 110. Get-WinningRecommendation is
+                # lowest-Priority, then first-encountered -- without this, unlicensed
+                # PIM+CA keeps primary Compliance Gap and lands on the P1-buy tile.
+                if ($r.Category -eq 'Unlicensed CA Scope') { $r.Priority = 109 }
+                if ($r.Tag -eq 'RISK_CA_COMPLIANCE') {
+                    $riskNamesU = @($ctx.RiskPolicies -split ';\s*' | Where-Object { $_.Trim() })
+                    $riskWordU  = if ($riskNamesU.Count -eq 1) { 'policy' } else { 'policies' }
+                    $riskSentU  = Format-PolicyNameBulletSentences -Names $riskNamesU -PolicyKind 'risk-based CA'
+                    $r.Text = "Account is unlicensed but is targeted by $($riskNamesU.Count) risk-based Conditional Access $riskWordU. ${riskSentU}Purchasing Entra ID P2 for a license-less account is rarely realistic -- review whether excluding it from the risk-based CA policy or licensing the account is the appropriate action."
+                    continue
+                }
                 if ($caMdoTags -notcontains $r.Tag) { continue }
                 $caCount  = if ($ctx.CaPolicies)        { @($ctx.CaPolicies        -split ';\s*' | Where-Object { $_.Trim() }).Count } else { 0 }
                 $mdoCount = if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
