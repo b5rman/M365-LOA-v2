@@ -435,7 +435,675 @@ function Resolve-PbiViewerEligibility {
     return $result
 }
 
-# Get-PbiData: Task 2 (token acquisition, admin/activityevents paging, admin/capacities,
-# admin/groups, and the PbiActivityComplete soft-fail contract) lands in this module.
+# ---------------------------------------------------------------------------------------
+# Task 2: the network layer -- token acquisition, admin/capacities, admin/groups,
+# admin/activityevents paging, and the soft-fail contract.
+#
+# Shape is deliberately Get-PstnData's (PstnCollection.psm1): the window is computed before
+# any network call so the reported window survives a failure, progress is re-enabled for
+# this function's scope only and -Completed on every exit path, the whole body sits in one
+# try/catch that returns the FULL result hashtable with ...Loaded=$false, and every
+# $SkippedWarnings write is guarded with `if ($null -ne $SkippedWarnings)` (the bare
+# truthiness form drops the FIRST entry, because an empty List coerces to $false).
+#
+# Why a hand-rolled RS256 client assertion instead of MSAL: the MSAL assembly that ships
+# with Microsoft.Graph.Authentication 2.36.1 loads, but its dependency
+# Microsoft.IdentityModel.Abstractions 8.14.0.0 is absent from this process, so the
+# confidential-client builder throws. Measured 2026-09-01 -- do not retry it.
+#
+# Why not Invoke-MgGraphRequest / Invoke-GraphWithRetry: both carry a Microsoft Graph
+# token. The Power BI admin REST surface is a different audience
+# (https://analysis.windows.net/powerbi/api/.default) and rejects a Graph token outright.
+#
+# A service principal receives HTTP 401 on every /admin/ route until the Fabric tenant
+# setting "Service principals can access read-only admin APIs" is enabled for a security
+# group containing it. That is a tenant CONFIGURATION STATE, not a bug in this collector,
+# so 401/403 soft-fails with an actionable message rather than failing the audit.
+# ---------------------------------------------------------------------------------------
 
-Export-ModuleMember -Function Get-PbiActivityWindow, Get-PbiAuthorOperations, Get-PbiViewerOperations, Test-PbiCapacityAllowsFreeViewers, ConvertTo-PbiUserProfile, Resolve-PbiViewerEligibility
+# Documented rate limits (Learn, 2026-09-01): activityevents 200 requests/hour;
+# admin/capacities 200/hour; admin/groups 50/hour and 15/minute. The retry ladder below
+# honours Retry-After first and only falls back to exponential backoff.
+$script:PbiTokenScope = 'https://analysis.windows.net/powerbi/api/.default'
+$script:PbiApiRoot = 'https://api.powerbi.com/v1.0/myorg/admin'
+$script:PbiGroupsPageSize = 5000      # $top is MANDATORY on admin/groups and caps at 5000
+$script:PbiMaxGroupPages = 40         # backstop: 200k workspaces is far past any real tenant
+$script:PbiTokenCache = $null
+
+function ConvertTo-PbiBase64Url {
+    <#
+    .SYNOPSIS
+        Base64url encoding (RFC 7515) of a byte array, for JWT header/payload/signature.
+    .DESCRIPTION
+        Standard base64 with the two URL-unsafe characters swapped and the padding removed.
+        Entra rejects an assertion whose segments carry '+', '/' or '=' padding.
+    #>
+    param([Parameter(Mandatory)][byte[]]$Bytes)
+    return [Convert]::ToBase64String($Bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+}
+
+function New-PbiClientAssertion {
+    <#
+    .SYNOPSIS
+        Builds the RS256-signed JWT client assertion that authenticates the LOA certificate
+        to the Entra token endpoint for the Power BI API audience.
+    .DESCRIPTION
+        Header carries x5t -- the base64url of the certificate's SHA-1 thumbprint bytes --
+        which is how Entra selects which registered credential to verify the signature
+        against. Claims follow the client-credentials-with-certificate contract: aud is the
+        TOKEN ENDPOINT (not the resource), iss and sub are both the application id, jti is a
+        fresh guid so the assertion cannot be replayed, and the nbf/exp pair gives a short
+        11-minute validity (60s of clock skew behind, 600s ahead).
+
+        $Now is injectable so the claim set is deterministic under test.
+
+        The assertion is a bearer credential in its own right: it is never logged, never
+        written to the result hashtable, and never included in an error message.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][System.Security.Cryptography.X509Certificates.X509Certificate2]$Certificate,
+        [Parameter(Mandatory)][string]$ClientId,
+        [Parameter(Mandatory)][string]$TenantId,
+        [datetime]$Now = [datetime]::UtcNow
+    )
+
+    $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($Certificate)
+    if ($null -eq $rsa) {
+        throw "the Power BI client assertion cannot be signed: certificate $($Certificate.Thumbprint) has no accessible RSA private key"
+    }
+
+    $nowUtc = $Now.ToUniversalTime()
+    $epoch = [datetime]::new(1970, 1, 1, 0, 0, 0, [System.DateTimeKind]::Utc)
+    $nbf = [long][math]::Floor(($nowUtc.AddSeconds(-60) - $epoch).TotalSeconds)
+    $exp = [long][math]::Floor(($nowUtc.AddSeconds(600) - $epoch).TotalSeconds)
+
+    $header = @{
+        alg = 'RS256'
+        typ = 'JWT'
+        x5t = ConvertTo-PbiBase64Url -Bytes $Certificate.GetCertHash()
+    }
+    $claims = @{
+        aud = "https://login.microsoftonline.com/$TenantId/oauth2/v2.0/token"
+        iss = $ClientId
+        sub = $ClientId
+        jti = [guid]::NewGuid().ToString()
+        nbf = $nbf
+        exp = $exp
+    }
+
+    $headerPart = ConvertTo-PbiBase64Url -Bytes ([System.Text.Encoding]::UTF8.GetBytes(($header | ConvertTo-Json -Compress)))
+    $claimsPart = ConvertTo-PbiBase64Url -Bytes ([System.Text.Encoding]::UTF8.GetBytes(($claims | ConvertTo-Json -Compress)))
+    $signingInput = "$headerPart.$claimsPart"
+    $signature = $rsa.SignData(
+        [System.Text.Encoding]::UTF8.GetBytes($signingInput),
+        [System.Security.Cryptography.HashAlgorithmName]::SHA256,
+        [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+
+    return "$signingInput.$(ConvertTo-PbiBase64Url -Bytes $signature)"
+}
+
+function Get-PbiSigningCertificate {
+    <#
+    .SYNOPSIS
+        Resolves the LOA authentication certificate from the Windows certificate stores.
+    .DESCRIPTION
+        CurrentUser\My first (where the LOA setup script installs it for an interactive
+        consultant run), then LocalMachine\My (a service-account or scheduled run). Factored
+        out of Get-PbiAccessToken purely so the token path can be tested against an
+        in-memory certificate without touching a store.
+
+        The thumbprint is normalised to hex characters only: a value copied out of certmgr
+        carries spaces and, on some locales, a leading left-to-right mark, and the store
+        lookup fails silently on those.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Thumbprint)
+
+    $thumb = ("$Thumbprint" -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
+    foreach ($store in @('Cert:\CurrentUser\My', 'Cert:\LocalMachine\My')) {
+        $path = Join-Path $store $thumb
+        if (Test-Path -LiteralPath $path) { return (Get-Item -LiteralPath $path) }
+    }
+    throw "certificate $thumb not found in CurrentUser\My or LocalMachine\My"
+}
+
+function Clear-PbiTokenCache {
+    <#
+    .SYNOPSIS
+        Drops the cached Power BI access token. Test hook, and a safety valve if a run ever
+        needs to force a fresh credential.
+    #>
+    [CmdletBinding()]
+    param()
+    $script:PbiTokenCache = $null
+}
+
+function Get-PbiAccessToken {
+    <#
+    .SYNOPSIS
+        Acquires (and caches for the run) an app-only access token for the Power BI REST API.
+    .DESCRIPTION
+        OAuth2 client-credentials against the tenant's v2.0 token endpoint, authenticated by
+        the certificate-signed JWT assertion from New-PbiClientAssertion, for the
+        https://analysis.windows.net/powerbi/api/.default scope.
+
+        The token is cached per ClientId|TenantId and reused while more than five minutes of
+        life remain, so a 28-day activity pull does not re-authenticate on every request. A
+        token is a bearer credential: neither it nor the assertion nor the request body is
+        ever passed to Write-Log or Write-Host.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$ClientId,
+        [Parameter(Mandatory)][string]$TenantId,
+        [Parameter(Mandatory)][string]$CertificateThumbprint,
+        [datetime]$Now = [datetime]::UtcNow
+    )
+
+    $nowUtc = $Now.ToUniversalTime()
+    $key = "$ClientId|$TenantId"
+    $cache = $script:PbiTokenCache
+    if ($null -ne $cache -and
+        "$($cache.Key)" -eq $key -and
+        $null -ne $cache.ExpiresUtc -and
+        $cache.ExpiresUtc -gt $nowUtc.AddMinutes(5)) {
+        return "$($cache.Token)"
+    }
+
+    $cert = Get-PbiSigningCertificate -Thumbprint $CertificateThumbprint
+    $assertion = New-PbiClientAssertion -Certificate $cert -ClientId $ClientId -TenantId $TenantId -Now $nowUtc
+
+    $body = @{
+        client_id             = $ClientId
+        scope                 = $script:PbiTokenScope
+        client_assertion_type = 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer'
+        client_assertion      = $assertion
+        grant_type            = 'client_credentials'
+    }
+    $resp = Invoke-RestMethod -Method Post `
+        -Uri "https://login.microsoftonline.com/$TenantId/oauth2/v2.0/token" `
+        -Body $body -ContentType 'application/x-www-form-urlencoded' -ErrorAction Stop
+
+    $token = "$(Get-PbiMapEntryValue -Entry $resp -Name 'access_token' -Default '')"
+    if ([string]::IsNullOrWhiteSpace($token)) {
+        throw 'the Entra token endpoint returned no access_token for the Power BI API scope'
+    }
+
+    # A missing or unparseable expires_in falls back to the Entra default of one hour; the
+    # five-minute safety margin above absorbs the difference either way.
+    $expiresIn = 3600
+    $rawExpires = Get-PbiMapEntryValue -Entry $resp -Name 'expires_in' -Default $null
+    $parsedExpires = 0
+    if ($null -ne $rawExpires -and [int]::TryParse("$rawExpires", [ref]$parsedExpires) -and $parsedExpires -gt 0) {
+        $expiresIn = $parsedExpires
+    }
+    $script:PbiTokenCache = @{ Key = $key; Token = $token; ExpiresUtc = $nowUtc.AddSeconds($expiresIn) }
+    return $token
+}
+
+function Get-PbiHttpStatusCode {
+    <#
+    .SYNOPSIS
+        Reads the HTTP status code off a failed Invoke-RestMethod error record, or 0.
+    .DESCRIPTION
+        PowerShell 7 raises Microsoft.PowerShell.Commands.HttpResponseException, whose
+        Response is an HttpResponseMessage carrying a StatusCode enum. Returns 0 when the
+        failure was not an HTTP response at all (DNS, TLS, socket) -- callers treat 0 as
+        NOT retryable, so a transport failure soft-fails the collector rather than spinning
+        through a retry ladder that cannot help.
+    #>
+    param($ErrorRecord)
+
+    if ($null -eq $ErrorRecord) { return 0 }
+    $ex = $ErrorRecord.Exception
+    if ($null -eq $ex) { return 0 }
+    $respProp = $ex.PSObject.Properties['Response']
+    if ($null -eq $respProp -or $null -eq $respProp.Value) { return 0 }
+    $statusProp = $respProp.Value.PSObject.Properties['StatusCode']
+    if ($null -eq $statusProp -or $null -eq $statusProp.Value) { return 0 }
+    try { return [int]$statusProp.Value } catch { return 0 }
+}
+
+function Get-PbiRetryDelaySeconds {
+    <#
+    .SYNOPSIS
+        How long to wait before retrying a throttled or failed Power BI admin request.
+    .DESCRIPTION
+        Retry-After is the server telling us exactly when it will serve again, so it wins
+        whenever it is present and parses as a non-negative integer (a zero is honoured as a
+        zero -- the server said "now"). Otherwise 2^attempt seconds. Either way capped at 60
+        so one pathological header cannot stall a whole audit.
+    #>
+    param($ErrorRecord, [int]$Attempt = 1)
+
+    $seconds = -1
+    if ($null -ne $ErrorRecord -and $null -ne $ErrorRecord.Exception) {
+        $respProp = $ErrorRecord.Exception.PSObject.Properties['Response']
+        if ($null -ne $respProp -and $null -ne $respProp.Value) {
+            try {
+                $values = $null
+                if ($respProp.Value.Headers.TryGetValues('Retry-After', [ref]$values)) {
+                    foreach ($v in @($values)) {
+                        $parsed = 0
+                        if ([int]::TryParse("$v", [ref]$parsed) -and $parsed -ge 0) { $seconds = $parsed; break }
+                    }
+                }
+            } catch {
+                $seconds = -1   # a header collection that cannot be read is simply no header
+            }
+        }
+    }
+    if ($seconds -lt 0) { $seconds = [int][math]::Pow(2, [math]::Max(1, $Attempt)) }
+    if ($seconds -gt 60) { $seconds = 60 }
+    return $seconds
+}
+
+function Get-PbiSafeUri {
+    <#
+    .SYNOPSIS
+        A logging-safe form of an admin REST uri.
+    .DESCRIPTION
+        activityevents continuation uris embed an opaque continuation token. It is not a
+        credential, but it is long, noisy and pointless in a log line, so it is redacted.
+        Access tokens never appear in a uri and are never logged anywhere.
+    #>
+    param([string]$Uri)
+    return ("$Uri" -replace "(?i)(continuationToken=)[^&]*", '$1<redacted>')
+}
+
+function Invoke-PbiAdminRest {
+    <#
+    .SYNOPSIS
+        GETs a Power BI admin REST uri with the bearer token, retrying only what retrying
+        can fix.
+    .DESCRIPTION
+        429 and 5xx are transient: they are retried up to MaxRetries, waiting Retry-After
+        when the server supplied it. Everything else -- 400, 401, 403, 404 -- is rethrown on
+        the FIRST failure, because the caller has to distinguish them: a 401/403 here means
+        the Fabric tenant setting is off and the collector must soft-fail with an actionable
+        message, not sit in a retry loop for a minute per request.
+
+        When the retry budget is exhausted the thrown message is prefixed
+        PBI_RATE_LIMIT_EXHAUSTED: so Get-PbiData can recognise its own throttle case and mark
+        the activity log incomplete (a truncated log proves presence but never absence)
+        instead of soft-failing the whole collection.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$AccessToken,
+        [Parameter(Mandatory)][string]$Uri,
+        [int]$MaxRetries = 4
+    )
+
+    $attempt = 0
+    while ($true) {
+        try {
+            return Invoke-RestMethod -Method Get -Uri $Uri -Headers @{ Authorization = "Bearer $AccessToken" } -ErrorAction Stop
+        } catch {
+            $status = Get-PbiHttpStatusCode -ErrorRecord $_
+            $isRetryable = ($status -eq 429) -or ($status -ge 500 -and $status -le 599)
+            if (-not $isRetryable) { throw }
+
+            $attempt++
+            if ($attempt -gt $MaxRetries) {
+                throw "PBI_RATE_LIMIT_EXHAUSTED: Power BI admin API still returning HTTP $status after $MaxRetries retry attempt(s) -- $(Get-PbiSafeUri -Uri $Uri)"
+            }
+            $delay = Get-PbiRetryDelaySeconds -ErrorRecord $_ -Attempt $attempt
+            # No token, no assertion and no request body in this line -- only the redacted uri.
+            Write-Log "Power BI admin API returned HTTP $status; retry $attempt of $MaxRetries in $delay second(s) -- $(Get-PbiSafeUri -Uri $Uri)" -Level WARN
+            Start-Sleep -Seconds $delay
+        }
+    }
+}
+
+function Get-PbiActivityDayUri {
+    <#
+    .SYNOPSIS
+        The admin/activityevents uri for one whole UTC calendar day.
+    .DESCRIPTION
+        The API requires startDateTime and endDateTime to fall on the SAME UTC day, and both
+        are quoted literals in the query string. Hence one outer request per day rather than
+        one per window.
+    #>
+    param([Parameter(Mandatory)][datetime]$Day)
+    $d = $Day.ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
+    return "$($script:PbiApiRoot)/activityevents?startDateTime='${d}T00:00:00.000Z'&endDateTime='${d}T23:59:59.999Z'"
+}
+
+function Set-PbiAdminUnavailable {
+    <#
+    .SYNOPSIS
+        Records the one tenant-configuration failure this collector expects: the Fabric
+        admin-API tenant setting is off, so every /admin/ route answers 401 (or 403).
+    .DESCRIPTION
+        Mutates the caller's result hashtable in place (SkipReason = the actual status code)
+        and emits the actionable message. The wording names both the exact tenant setting and
+        the security group the LOA setup script creates, because "HTTP 401" on its own sends
+        a consultant hunting for an app-registration permission that must NOT be granted --
+        an admin-consented Power BI application permission is itself a documented cause of
+        this 401.
+    #>
+    param(
+        [Parameter(Mandatory)][hashtable]$Result,
+        [Parameter(Mandatory)][int]$StatusCode,
+        [System.Collections.Generic.List[string]]$SkippedWarnings
+    )
+
+    $message = "Power BI admin APIs unavailable (HTTP $StatusCode). Enable the Fabric tenant setting 'Service principals can access read-only admin APIs' for the 'M365-LOA Fabric Admin API' security group. Power BI activity rightsizing skipped."
+    $Result.SkipReason = "$StatusCode"
+    $Result.PbiActivityLoaded = $false
+    Write-Log $message -Level WARN
+    Write-Host "    $message" -ForegroundColor Yellow
+    if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add($message) }
+}
+
+function Get-PbiData {
+    <#
+    .SYNOPSIS
+        Collects the Power BI admin inventory (capacities, workspaces) and the activity-log
+        events behind scenario 176's Pro right-sizing, soft-failing on every foreseeable
+        tenant configuration.
+    .DESCRIPTION
+        Order of work is deliberate. The query window is computed FIRST, before any network
+        call, so PbiActivityWindowDays is truthful even when nothing else succeeds -- a card
+        must never print a window the collector did not actually use. Capacities come next
+        because they are the cheapest probe of the Fabric tenant setting: if the service
+        principal is not permitted on the admin surface, one request finds out, and the
+        activity pull (up to 28 requests) is never attempted. Workspaces follow, then the
+        per-day activity pages.
+
+        Failure is never fatal. This collector is optional in exactly the sense Get-PstnData
+        is: the orchestrator withholds the PbiActivityData token, 176 is DependsOn-gated off,
+        and the SKU-only behaviour of 095/175/240 is unchanged. Three distinct outcomes are
+        kept apart:
+
+          Loaded=$false  nothing was collected (no connection details, no token, tenant
+                         setting off, hard error). Consumers must not read absence of events
+                         as absence of activity.
+          Loaded=$true, Complete=$false
+                         SOME events were collected and the pull then stopped (throttled or
+                         backstopped). Presence is proven for whoever appears; absence is
+                         proven for nobody, so 176 books no money off a silent user.
+          Loaded=$true, Complete=$true
+                         the whole window was read.
+
+        Every $SkippedWarnings write uses the $null -ne guard: an empty List coerces to
+        $false, so the bare truthiness form drops the very first warning -- which, on a
+        collector whose only failure is the one being recorded, is every warning.
+    #>
+    [CmdletBinding()]
+    param(
+        [string]$ReportPeriod = 'D90',
+
+        [AllowNull()]
+        [hashtable]$ConnectionState,
+
+        [System.Collections.Generic.List[string]]$SkippedWarnings,
+
+        [datetime]$Now = [datetime]::UtcNow,
+
+        # Per-DAY continuation backstop. The documented activityevents limit is 200
+        # requests/hour, so 200 pages for a single day is already past anything real.
+        [int]$MaxPagesPerDay = 200
+    )
+
+    # Progress is suppressed globally by the orchestrator (the Graph SDK never sends
+    # -Completed); this function owns a real multi-request bar, so it re-enables progress
+    # for its own scope only, exactly as Get-PstnData and Get-SignInLogData do.
+    $ProgressPreference = 'Continue'
+    $progressActivity = 'Downloading Power BI activity events'
+
+    $result = @{
+        PbiActivityLoaded        = $false
+        PbiActivityComplete      = $true
+        PbiActivityWindowDays    = 28
+        PbiActivityProfile       = [hashtable]::new([StringComparer]::OrdinalIgnoreCase)
+        WorkspaceMap             = [hashtable]::new([StringComparer]::OrdinalIgnoreCase)
+        Capacities               = @()
+        HasQualifyingPbiCapacity = $false
+        ActivityRowCount         = 0
+        DayCount                 = 0
+        SkipReason               = ''
+    }
+
+    try {
+        # -- 1. window (pure, non-throwing) before anything can fail --------------------
+        $window = Get-PbiActivityWindow -ReportPeriod $ReportPeriod -Now $Now
+        $result.PbiActivityWindowDays = $window.Days
+
+        # -- 2. connection state --------------------------------------------------------
+        $clientId = "$(Get-PbiMapEntryValue -Entry $ConnectionState -Name 'ClientId' -Default '')".Trim()
+        $tenantId = "$(Get-PbiMapEntryValue -Entry $ConnectionState -Name 'TenantId' -Default '')".Trim()
+        $thumb    = "$(Get-PbiMapEntryValue -Entry $ConnectionState -Name 'CertificateThumbprint' -Default '')".Trim()
+        if ([string]::IsNullOrWhiteSpace($clientId) -or [string]::IsNullOrWhiteSpace($tenantId) -or [string]::IsNullOrWhiteSpace($thumb)) {
+            $result.SkipReason = 'connection'
+            Write-Log 'Power BI activity collection skipped: the connection state carries no ClientId/TenantId/CertificateThumbprint' -Level WARN
+            Write-Host '    Power BI activity events skipped: certificate connection details unavailable' -ForegroundColor Yellow
+            if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add('Power BI activity events - certificate connection details (ClientId/TenantId/CertificateThumbprint) unavailable; Power BI activity rightsizing skipped') }
+            return $result
+        }
+
+        # -- 3. token --------------------------------------------------------------------
+        $token = $null
+        try {
+            $token = Get-PbiAccessToken -ClientId $clientId -TenantId $tenantId -CertificateThumbprint $thumb -Now $Now
+        } catch {
+            $result.SkipReason = 'token'
+            Write-Log 'Power BI access token could not be acquired -- Power BI activity rightsizing will be skipped' -Level WARN -ErrorRecord $_
+            Write-Host "    Power BI access token unavailable: $($_.Exception.Message)" -ForegroundColor Yellow
+            if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Power BI activity events - access token could not be acquired: $($_.Exception.Message)") }
+            return $result
+        }
+
+        Write-Host "  Downloading Power BI admin inventory and activity events ($($window.Days)-day window) ..." -ForegroundColor DarkGreen
+
+        # -- 4. capacities: the cheapest probe of the Fabric admin-API tenant setting -----
+        $capResp = $null
+        try {
+            $capResp = Invoke-PbiAdminRest -AccessToken $token -Uri "$($script:PbiApiRoot)/capacities"
+        } catch {
+            $code = Get-PbiHttpStatusCode -ErrorRecord $_
+            if ($code -eq 401 -or $code -eq 403) {
+                Set-PbiAdminUnavailable -Result $result -StatusCode $code -SkippedWarnings $SkippedWarnings
+                return $result
+            }
+            throw
+        }
+
+        $capacityList = @()
+        $capacityIndex = [hashtable]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($c in @(Get-PbiMapEntryValue -Entry $capResp -Name 'value' -Default @())) {
+            if ($null -eq $c) { continue }
+            $capId    = "$(Get-PbiMapEntryValue -Entry $c -Name 'id' -Default '')".Trim()
+            $capSku   = "$(Get-PbiMapEntryValue -Entry $c -Name 'sku' -Default '')".Trim()
+            $capState = "$(Get-PbiMapEntryValue -Entry $c -Name 'state' -Default '')".Trim()
+            $capEntry = @{
+                Id                = $capId
+                DisplayName       = "$(Get-PbiMapEntryValue -Entry $c -Name 'displayName' -Default '')"
+                Sku               = $capSku
+                State             = $capState
+                AllowsFreeViewers = [bool](Test-PbiCapacityAllowsFreeViewers -Sku $capSku)
+                # A Fabric trial is provisioned as F4 or F64 and expires after 60 days, at
+                # which point its workspaces fall back to Pro. Tracked separately from
+                # AllowsFreeViewers so a card can name the trial as the specific cause.
+                IsTrial           = [bool]($capSku -match '^(FT\d*|TRIAL)$')
+            }
+            $capacityList += $capEntry
+            if (-not [string]::IsNullOrWhiteSpace($capId)) { $capacityIndex[$capId] = $capEntry }
+            # A capacity that is not Active cannot be serving free viewers today. State is
+            # property-guarded: an ABSENT state is treated as Active, because refusing to
+            # credit a capacity the API simply did not describe would silently withdraw a
+            # real free-viewer entitlement.
+            if ($capEntry.AllowsFreeViewers -and ([string]::IsNullOrWhiteSpace($capState) -or $capState -ieq 'Active')) {
+                $result.HasQualifyingPbiCapacity = $true
+            }
+        }
+        $result.Capacities = @($capacityList)
+
+        # -- 5. workspaces ----------------------------------------------------------------
+        $skip = 0
+        $groupPage = 0
+        while ($groupPage -lt $script:PbiMaxGroupPages) {
+            $groupPage++
+            $groupsUri = "$($script:PbiApiRoot)/groups?`$top=$($script:PbiGroupsPageSize)"
+            if ($skip -gt 0) { $groupsUri = "$groupsUri&`$skip=$skip" }
+            $groupsResp = $null
+            try {
+                $groupsResp = Invoke-PbiAdminRest -AccessToken $token -Uri $groupsUri
+            } catch {
+                $code = Get-PbiHttpStatusCode -ErrorRecord $_
+                if ($code -eq 401 -or $code -eq 403) {
+                    Set-PbiAdminUnavailable -Result $result -StatusCode $code -SkippedWarnings $SkippedWarnings
+                    return $result
+                }
+                throw
+            }
+
+            $groupRows = @(Get-PbiMapEntryValue -Entry $groupsResp -Name 'value' -Default @())
+            foreach ($ws in $groupRows) {
+                if ($null -eq $ws) { continue }
+                $wsId = "$(Get-PbiMapEntryValue -Entry $ws -Name 'id' -Default '')".Trim()
+                if ([string]::IsNullOrWhiteSpace($wsId)) { continue }
+                $wsCapId = "$(Get-PbiMapEntryValue -Entry $ws -Name 'capacityId' -Default '')".Trim()
+                $onDedicated = [bool](Get-PbiMapEntryValue -Entry $ws -Name 'isOnDedicatedCapacity' -Default $false)
+
+                $wsSku = ''
+                $wsAllowsFree = $false
+                $wsIsTrial = $false
+                $wsIsPpu = $false
+                if ($onDedicated) {
+                    $cap = $null
+                    if (-not [string]::IsNullOrWhiteSpace($wsCapId) -and $capacityIndex.ContainsKey($wsCapId)) { $cap = $capacityIndex[$wsCapId] }
+                    if ($null -ne $cap) {
+                        $wsSku        = "$($cap.Sku)"
+                        $wsAllowsFree = [bool]$cap.AllowsFreeViewers
+                        $wsIsTrial    = [bool]$cap.IsTrial
+                        $wsIsPpu      = [bool]($wsSku -match '^(PPU|PP\d+)$')
+                    } else {
+                        # Dedicated, but the capacity is absent from the admin capacity list:
+                        # that is the shape a Premium-Per-User workspace takes, and it is also
+                        # the shape of a capacity that cannot be resolved. Either way a free
+                        # viewer cannot consume there, so it reads as PPU -- the conservative
+                        # direction, which keeps the Pro licence.
+                        $wsIsPpu = $true
+                    }
+                }
+                # A personal "My workspace" (type PersonalGroup) is mapped like any other
+                # workspace. It is never on shared capacity, so a view there blocks the free
+                # licence -- conservative and correct: the user keeps Pro.
+                $result.WorkspaceMap[$wsId] = @{
+                    Name              = "$(Get-PbiMapEntryValue -Entry $ws -Name 'name' -Default '')"
+                    CapacityId        = $wsCapId
+                    Sku               = $wsSku
+                    AllowsFreeViewers = $wsAllowsFree
+                    IsPpu             = $wsIsPpu
+                    IsTrial           = $wsIsTrial
+                }
+            }
+
+            if ($groupRows.Count -lt $script:PbiGroupsPageSize) { break }
+            $skip += $script:PbiGroupsPageSize
+        }
+
+        # -- 6. activity events, one whole UTC calendar day per outer request -------------
+        # The window's last Days calendar days, ending on the run date. DayCount is pinned to
+        # the requested window (a D2 run makes exactly 2 day requests); also covering the
+        # partial calendar day the window opens in would make DayCount one larger than the
+        # window the cards print, which is the misread this collector exists to avoid.
+        $lastDay = $Now.ToUniversalTime().Date
+        $days = @()
+        for ($offset = $window.Days - 1; $offset -ge 0; $offset--) { $days += $lastDay.AddDays(-$offset) }
+
+        $allRows = [System.Collections.Generic.List[object]]::new()
+        $requestCount = 0
+        $dayIndex = 0
+        $truncationReason = ''
+        foreach ($day in $days) {
+            $dayIndex++
+            $result.DayCount = $dayIndex
+            $uri = Get-PbiActivityDayUri -Day $day
+            $pagesThisDay = 0
+            $pendingToken = $null
+
+            while ($uri -and $pagesThisDay -lt $MaxPagesPerDay) {
+                $pagesThisDay++
+                Write-Progress -Activity $progressActivity -Status "day $dayIndex of $($days.Count) -- $($allRows.Count) event(s)"
+                $resp = $null
+                try {
+                    $resp = Invoke-PbiAdminRest -AccessToken $token -Uri $uri
+                    $requestCount++
+                } catch {
+                    $code = Get-PbiHttpStatusCode -ErrorRecord $_
+                    if (($code -eq 401 -or $code -eq 403) -and $dayIndex -eq 1 -and $pagesThisDay -eq 1) {
+                        # The tenant setting was flipped between the capacity probe and here.
+                        Write-Progress -Activity $progressActivity -Completed
+                        Set-PbiAdminUnavailable -Result $result -StatusCode $code -SkippedWarnings $SkippedWarnings
+                        return $result
+                    }
+                    if ("$($_.Exception.Message)" -like 'PBI_RATE_LIMIT_EXHAUSTED:*') {
+                        $truncationReason = "the Power BI admin API kept throttling on day $dayIndex of $($days.Count)"
+                        break
+                    }
+                    throw
+                }
+
+                foreach ($e in @(Get-PbiMapEntryValue -Entry $resp -Name 'activityEventEntities' -Default @())) {
+                    if ($null -ne $e) { [void]$allRows.Add($e) }
+                }
+
+                $pendingToken = Get-PbiMapEntryValue -Entry $resp -Name 'continuationToken' -Default $null
+                if ($null -eq $pendingToken -or [string]::IsNullOrWhiteSpace("$pendingToken")) {
+                    $pendingToken = $null
+                    $uri = $null
+                    break
+                }
+                # continuationUri is what Microsoft asks callers to follow; rebuilding it from
+                # the raw token is the documented fallback when the response omits it.
+                $nextUri = "$(Get-PbiMapEntryValue -Entry $resp -Name 'continuationUri' -Default '')".Trim()
+                if ([string]::IsNullOrWhiteSpace($nextUri)) {
+                    $nextUri = "$($script:PbiApiRoot)/activityevents?continuationToken='$([uri]::EscapeDataString("$pendingToken"))'"
+                }
+                $uri = $nextUri
+            }
+
+            if ($truncationReason) { break }
+            if ($null -ne $pendingToken -and $pagesThisDay -ge $MaxPagesPerDay) {
+                $truncationReason = "day $dayIndex of $($days.Count) exceeded the $MaxPagesPerDay-page backstop with more pages pending"
+                break
+            }
+        }
+        Write-Progress -Activity $progressActivity -Completed
+
+        if ($truncationReason) {
+            # Partial data proves PRESENCE (whoever appears really did that) but never
+            # ABSENCE (a silent user's events may sit in the pages never read), which is why
+            # 176 books no money off silence when this flag is false.
+            $result.PbiActivityComplete = $false
+            Write-Log "Power BI activity events truncated -- $truncationReason; the activity log is PARTIAL and absence of activity cannot be proved" -Level WARN
+            Write-Host "    WARNING: Power BI activity log truncated -- $truncationReason" -ForegroundColor Yellow
+            if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Power BI activity events - truncated: $truncationReason; the activity profile is partial") }
+        }
+
+        $result.PbiActivityProfile = ConvertTo-PbiUserProfile -Rows $allRows.ToArray()
+        $result.ActivityRowCount = $allRows.Count
+        $result.PbiActivityLoaded = $true
+
+        Write-Host "    Power BI activity: $($allRows.Count) event(s) over $($result.DayCount) day(s), $($result.PbiActivityProfile.Count) user(s), $($result.WorkspaceMap.Count) workspace(s)" -ForegroundColor DarkGreen
+        # INFO, not DEBUG: a 3,000-user tenant is exactly the run nobody starts with
+        # -VerboseLog, and this line is the evidence that the collector actually ran.
+        Write-Log "Power BI activity: $($allRows.Count) events over $($result.DayCount) day(s) ($requestCount request(s)), $($result.PbiActivityProfile.Count) user(s), $($result.WorkspaceMap.Count) workspace(s), qualifying capacity=$($result.HasQualifyingPbiCapacity), complete=$($result.PbiActivityComplete)"
+    } catch {
+        Write-Progress -Activity $progressActivity -Completed
+        Write-Log 'Power BI activity collection failed -- Power BI activity rightsizing (176) will be skipped' -Level WARN -ErrorRecord $_
+        Write-Host "    Power BI activity events unavailable: $($_.Exception.Message)" -ForegroundColor Yellow
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Power BI activity events - $($_.Exception.Message)") }
+        $result.SkipReason = 'error'
+        $result.PbiActivityLoaded = $false
+        $result.PbiActivityProfile = [hashtable]::new([StringComparer]::OrdinalIgnoreCase)
+    }
+
+    return $result
+}
+
+Export-ModuleMember -Function Get-PbiActivityWindow, Get-PbiAuthorOperations, Get-PbiViewerOperations, Test-PbiCapacityAllowsFreeViewers, ConvertTo-PbiUserProfile, Resolve-PbiViewerEligibility, Get-PbiData

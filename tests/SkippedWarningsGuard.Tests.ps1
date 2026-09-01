@@ -32,6 +32,7 @@ BeforeAll {
         'SkuInventory.psm1'
         'PstnCollection.psm1'
         'ComplianceCollection.psm1'   # DR-024 (PR-2 Task 19): gained -SkippedWarnings
+        'PbiActivityCollection.psm1'  # Task 2: the Power BI collector soft-fails through the same accumulator
     )
     $script:presentCollectionModules = $script:knownCollectionModules |
         Where-Object { Test-Path (Join-Path $script:modulesDir $_) }
