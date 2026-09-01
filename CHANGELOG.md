@@ -42,7 +42,11 @@ Pester test count the change was gated on. The current release is summarised in
   ones -- so a tenant with 200 assigned and 300 provisioned was being shown a saving for a
   move that the purchase would refuse. Where the audit can see the tenant is at or over the
   limit, the card stays and says so instead of quoting an amount. Where it cannot establish
-  the figure at all, the card also claims no saving -- see below.
+  the figure at all, the card also claims no saving -- see below. This check is
+  tenant-wide: it stops these moves being recommended once the limit is reached, but
+  it does not divide the remaining seats between users, so where several people
+  qualify the seats needed can still exceed what is left. Read the total as the value
+  of the opportunity, not as a set of purchases that can all be made at once.
 - **The consolidation card respects the same limit.** Withdrawing the cross-family
   saving had an unintended consequence: a separate card that proposes consolidating
   a la carte licences into Business Standard stood down only while the cross-family
