@@ -42,7 +42,7 @@ Pester test count the change was gated on. The current release is summarised in
   ones -- so a tenant with 200 assigned and 300 provisioned was being shown a saving for a
   move that the purchase would refuse. Where the audit can see the tenant is at or over the
   limit, the card stays and says so instead of quoting an amount. Where it cannot establish
-  the figure, nothing changes.
+  the figure at all, the card also claims no saving -- see below.
 - **The consolidation card respects the same limit.** Withdrawing the cross-family
   saving had an unintended consequence: a separate card that proposes consolidating
   a la carte licences into Business Standard stood down only while the cross-family
@@ -65,7 +65,7 @@ Pester test count the change was gated on. The current release is summarised in
   desktop breach count indented beneath a "Licensing check flags" total that did not include
   it, so a tenant whose only compliance finding was three such breaches read "0 total" with a
   "3" underneath.
-- **Test coverage**: gated on 6,166 passing Pester tests (37 added, measured against the
+- **Test coverage**: gated on 6,167 passing Pester tests (38 added, measured against the
   6,129 on the previous release), including the provisioned-but-unassigned tenant that was
   previously invisible, both suspended-seat directions, a control proving a genuine breach
   on live seats is never framed as recoverable inventory, and a culture-pinned check that

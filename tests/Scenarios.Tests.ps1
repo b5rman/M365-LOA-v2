@@ -62770,13 +62770,41 @@ Describe 'BF-190-CAP: a cross-family move must be purchasable, not merely afford
     }
 
     It 'a blocked card does not open by claiming spare capacity it just said cannot be bought' {
-        # Self-contradiction inside one card: the E3_TO_BP and APPS_ARBITRAGE texts led with
+        # Self-contradiction inside one card: the APPS_ARBITRAGE and E3_TO_BP texts led with
         # 'Tenant has spare Business-tier capacity' while the appended note said no Business
         # seat can be purchased. The seat FIGURE still renders; only the headroom CLAIM stands
         # down, because headroom is precisely what is in doubt.
-        $src = Get-Content (Join-Path (Split-Path $PSScriptRoot -Parent) 'scenarios/190-Arbitrage.ps1') -Raw
-        $src | Should -Not -Match '\. Tenant has spare Business-tier capacity\$bizSeatClause190' -Because 'the spare-capacity claim must be routed through the blocked-aware phrase, not hardcoded into the card text'
-        $src | Should -Match '\$bizCapacityPhrase190 = if \(\$bizCapBlocks190\)' -Because 'the phrase must key off the same flag that withdraws the saving, so the two can never disagree'
+        #
+        # ASSERTED ON THE RENDERED CARD, not on source text. A source scan passes when the
+        # phrase variable is declared but never interpolated -- the documented blind spot where
+        # a feature is computed and then not spliced in. So this invokes the route.
+        $t = New-Cap190Tenant 300
+        $t.AppsEntToBizEligible = $true
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('OFFICESUBSCRIPTION'); $ctx.AnnualCost = 200; $ctx.MonthlyCost = 16.67
+        $ctx.MailboxType = 'UserMailbox'
+        $r = @(Invoke-Scenarios -Scenarios @($script:cap190) -Context $ctx -TenantContext $t)
+        $card = @($r | Where-Object { $_.Tag -eq 'APPS_ARBITRAGE' })
+        $card.Count | Should -Be 1 -Because 'without a rendered card every assertion below is vacuous'
+
+        $card[0].Text | Should -Not -Match 'spare Business-tier capacity' -Because 'the card must not claim headroom in the same breath as saying no seat can be bought'
+        $card[0].Text | Should -Match 'Tenant has Business-tier seats assigned' -Because 'the seat figure is a fact either way -- only the headroom claim stands down'
+        $card[0].Text | Should -Match 'cannot be purchased'
+        $card[0].Savings | Should -Be 0
+    }
+
+    It 'CONTROL: with real headroom the same card DOES claim spare capacity' {
+        # Otherwise the assertion above could pass by the phrase never rendering at all.
+        $t = New-Cap190Tenant 100
+        $t.AppsEntToBizEligible = $true
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('OFFICESUBSCRIPTION'); $ctx.AnnualCost = 200; $ctx.MonthlyCost = 16.67
+        $ctx.MailboxType = 'UserMailbox'
+        $r = @(Invoke-Scenarios -Scenarios @($script:cap190) -Context $ctx -TenantContext $t)
+        $card = @($r | Where-Object { $_.Tag -eq 'APPS_ARBITRAGE' })
+        $card.Count | Should -Be 1
+        $card[0].Text | Should -Match 'spare Business-tier capacity'
+        $card[0].Savings | Should -BeGreaterThan 0
     }
 
     It 'the within-family E3-to-E1 route is NOT blocked -- it provisions no Business seat' {

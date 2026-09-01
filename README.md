@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 6,166 tests
+tests/                                   # 29 Pester test files, 6,167 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -482,7 +482,7 @@ Current: **v0.9.191** -- latest change below; the full history (196 entries) is 
   ones -- so a tenant with 200 assigned and 300 provisioned was being shown a saving for a
   move that the purchase would refuse. Where the audit can see the tenant is at or over the
   limit, the card stays and says so instead of quoting an amount. Where it cannot establish
-  the figure, nothing changes.
+  the figure at all, the card also claims no saving -- see below.
 - **The consolidation card respects the same limit.** Withdrawing the cross-family
   saving had an unintended consequence: a separate card that proposes consolidating
   a la carte licences into Business Standard stood down only while the cross-family
@@ -505,7 +505,7 @@ Current: **v0.9.191** -- latest change below; the full history (196 entries) is 
   desktop breach count indented beneath a "Licensing check flags" total that did not include
   it, so a tenant whose only compliance finding was three such breaches read "0 total" with a
   "3" underneath.
-- **Test coverage**: gated on 6,166 passing Pester tests (37 added, measured against the
+- **Test coverage**: gated on 6,167 passing Pester tests (38 added, measured against the
   6,129 on the previous release), including the provisioned-but-unassigned tenant that was
   previously invisible, both suspended-seat directions, a control proving a genuine breach
   on live seats is never framed as recoverable inventory, and a culture-pinned check that
