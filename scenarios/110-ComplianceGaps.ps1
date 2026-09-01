@@ -205,6 +205,51 @@
 
         if ($results.Count -eq 0) { return $null }
 
+        # AN UNENTITLED MAILBOX IS THE BIGGER FINDING, and buying MDO for it is not the
+        # action. Live case (Labeau 20260901_172423): two M365_F1_COMM accounts hold a real
+        # cloud mailbox -- Exchange reports UserMailbox / Cloud / 3.8 MB and 14.2 MB, and
+        # they are genuinely in MDO policy scope, so the MDO sentence is NOT false and is
+        # deliberately left standing. But M365_F1_COMM carries ExchangeTier 'None' and no
+        # EXCHANGE* token at all: the licence entitles NO mailbox. The card named only the
+        # smallest consequence ('assign MDO P1, EUR 20.76') while the mailbox's own
+        # existence is unlicensed -- so the reader was being asked to pay to protect a
+        # mailbox that the licence does not cover.
+        #
+        # ComplianceCost is zeroed for the same reason B1 zeroes it for unlicensed users
+        # (below): pricing an add-on is not a realistic remedy when the underlying object
+        # should not be there. The CARD STAYS -- the policy scope is real today -- and the
+        # sentence is APPENDED, never a rewrite, so PIM/CA text is untouched.
+        #
+        # UNKNOWN IS NOT A 'NO'. Test-SkuGrantsMailbox is mailbox-assumed only where token
+        # evidence EXISTS -- a spelling the catalogue has never seen carries no tokens and
+        # so comes back $false, which is absence of evidence, not evidence of absence. This
+        # accuses an account of holding an unlicensed mailbox, so it must fire only on a
+        # DETERMINED answer: every held licence needs a catalogue entry that positively
+        # says no mailbox. One unrecognised spelling in the stack and the claim stands down.
+        # (My own guard test caught this: SOME_UNKNOWN_SKU_SPELLING produced the accusation.)
+        $mbxSkuData110 = if ($tenant) { $tenant.SkuData } else { $null }
+        $mbxCaps110 = if ($mbxSkuData110) { $mbxSkuData110.PlanCapabilities } else { $null }
+        $mbxSuites110 = if ($mbxSkuData110) { $mbxSkuData110.SuiteIncludes } else { $null }
+        $mbxKnown110 = $true
+        foreach ($s110 in @($ctx.SkuList)) {
+            $capKnown = ($null -ne $mbxCaps110 -and $mbxCaps110.ContainsKey($s110) -and
+                         $null -ne $mbxCaps110[$s110].ExchangeTier)
+            $rowKnown = ($null -ne $mbxSuites110 -and $mbxSuites110.ContainsKey($s110))
+            if (-not ($capKnown -or $rowKnown)) { $mbxKnown110 = $false; break }
+        }
+        $heldGrants110 = @($ctx.SkuList | ForEach-Object { Test-SkuGrantsMailbox -Sku $_ -SkuData $mbxSkuData110 })
+        $mailboxUnentitled110 = ($ctx.IsLicensed -and $ctx.MailboxType -eq 'UserMailbox' -and $mbxKnown110 -and
+            $heldGrants110.Count -gt 0 -and -not ($heldGrants110 -contains $true))
+        if ($mailboxUnentitled110) {
+            $mbxNames110 = ($ctx.SkuList | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
+            foreach ($r in $results) {
+                if ($r.Tag -notin @('MDO_COMPLIANCE','CA_MDO_COMBINED')) { continue }
+                $r.ComplianceCost = 0
+                $r.Confidence = 'Review'
+                $r.Text += " NOTE: this account has an Exchange Online mailbox, but the license it holds ($mbxNames110) entitles no mailbox. The mailbox itself is therefore unlicensed. Buying Defender for Office 365 would pay to protect an object the license does not cover. Establish why the mailbox exists, then either license it or remove it."
+            }
+        }
+
         # B1: For unlicensed users, the realistic remediation is to exclude them from
         # the policy scope, not buy them P1/MDO P1 add-ons. Zero out the ComplianceCost
         # for every fired rec (a license-less account shouldn't carry a compliance cost

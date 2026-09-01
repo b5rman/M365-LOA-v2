@@ -554,6 +554,43 @@
                 $noActBaseSku = $ctx.SkuList | Where-Object { Test-IsPremiumSuite -Sku $_ -Set $noActPremiumSet -SkuData $noActSkuData } | Select-Object -First 1
             }
             $noActNoTeams = Test-SkuIsNoTeams -Sku $noActBaseSku -SkuData $noActSkuData
+
+            # Sol review (PR #241): the same defect this PR fixes for add-on-ONLY stacks was
+            # live one shape wider. Both right-size legs priced the swap as
+            # (MonthlyCost - cpcMonthly050) - targetPrice, and MonthlyCost is the WHOLE stack --
+            # so an ENTERPRISEPACK + PROJECTPROFESSIONAL holder had Project Plan 3's price booked
+            # as savings for a move to Office 365 E1, which contains no Project. The suite is the
+            # only licence the target replaces; every other held licence survives the swap and
+            # its cost was never this swap's to claim. Exactly the reasoning BF-132 already
+            # applied to the Cloud PC subtotal, generalised to the rest of the stack.
+            #
+            # Gated on $noActBaseSku being non-null ON PURPOSE. With no base suite there is
+            # nothing to carve the add-ons away FROM, and the Cloud-PC-with-no-suite path is
+            # exactly the population BF-132 protects -- so that path stays byte-identical and
+            # this stays additive: a plain single-suite holder carves out nothing and every
+            # figure it already booked is unchanged.
+            #
+            # Deliberately carves out an add-on the TARGET may itself subsume (a standalone the
+            # target bundles), which under-claims rather than over-claims. That is the repo's
+            # standing direction, and the redundant-hold question belongs to 070-DuplicateDetection.
+            $addonMonthly050 = [decimal]0
+            $addonSkus050 = @()
+            if ($noActBaseSku) {
+                $addonSkus050 = @($ctx.SkuList | Where-Object {
+                    $_ -ne $noActBaseSku -and
+                    ($_ -replace '[\u200B\uFEFF]', '') -notmatch '^(CPC_|Windows_365_)'
+                })
+                foreach ($addonSku050 in $addonSkus050) { $addonMonthly050 += Get-SkuMonthlyPrice $addonSku050 }
+            }
+            # Disclosure follows the amount ACTUALLY subtracted, never the presence of an add-on
+            # (the $cpcRetainedNote050 rule directly above): an unpriced add-on moves no money and
+            # narrating "EUR 0.00/mo excluded" would be false precision.
+            $addonRetainedNote050 = ""
+            if ($addonMonthly050 -gt 0) {
+                $addonNames050 = ($addonSkus050 | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
+                $addonCostWord050 = if ($addonSkus050.Count -gt 1) { 'their combined cost' } else { 'its cost' }
+                $addonRetainedNote050 = " Note: the account also holds $addonNames050, which a suite swap does not replace -- $addonCostWord050 ($([char]0x20AC)$($addonMonthly050.ToString('N2'))/mo) is excluded from the savings figure."
+            }
             if ($ctx.HasCpcEnterprise) {
                 # CPC Enterprise: recommend E3 (minimum suite with all CPC prerequisites).
                 # Microsoft_365_E3_(no_Teams) carries INTUNE_A + AAD_PREMIUM + ATP_ENTERPRISE,
@@ -566,7 +603,7 @@
                 # BF-132: the Cloud PC subtotal comes off the stack BEFORE the target price --
                 # this leg's own sentence says the target meets the Cloud PC prerequisites, so
                 # the Cloud PC is retained and its price was never this suite swap's to claim.
-                $netSave = if ($e3Price -gt 0) { [math]::Round((($ctx.MonthlyCost - $cpcMonthly050) - $e3Price) * 12, 2) } else { [decimal]0 }
+                $netSave = if ($e3Price -gt 0) { [math]::Round((($ctx.MonthlyCost - $cpcMonthly050 - $addonMonthly050) - $e3Price) * 12, 2) } else { [decimal]0 }
                 if ($netSave -gt 0 -and -not $m365AppMeasured050) {
                     # FU-15: PR #187 closed the two FULL-COST claims in this file on a run where
                     # the m365AppDetail report never downloaded; this delta was left booked. The
@@ -580,12 +617,12 @@
                     # NoActRightsizeSave -- OutputWriter's first-priority hatch. A bare Savings 0
                     # on this Tier-1 rec would read as UNSET and fall back to the FULL AnnualCost
                     # (the D5 trap), which is the opposite of what this arm is for.
-                    $rec.Text = "No email, Teams, OneDrive or SharePoint activity was recorded, but $noActEvidenceClause050. Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so whether the current suite is oversized for this account cannot be established -- no saving is claimed on this evidence. If app usage is confirmed absent, $e3TargetName ($([char]0x20AC)$($e3Price.ToString('N2'))/mo, meets Cloud PC prerequisites) would free approximately $([char]0x20AC)$($netSave.ToString('N2'))/yr.$cpcRetainedNote050$storageWarning$powerPlatNote$copilotNote"
+                    $rec.Text = "No email, Teams, OneDrive or SharePoint activity was recorded, but $noActEvidenceClause050. Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so whether the current suite is oversized for this account cannot be established -- no saving is claimed on this evidence. If app usage is confirmed absent, $e3TargetName ($([char]0x20AC)$($e3Price.ToString('N2'))/mo, meets Cloud PC prerequisites) would free approximately $([char]0x20AC)$($netSave.ToString('N2'))/yr.$cpcRetainedNote050$addonRetainedNote050$storageWarning$powerPlatNote$copilotNote"
                     $rec.Savings = 0
                     $rec.Metadata['NoActRightsizeSave'] = [decimal]0
                     $rsAppsUnmeasured050 = $true
                 } elseif ($netSave -gt 0) {
-                    $rec.Text = "No M365 workload activity detected, but $noActEvidenceClause050. Current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider $e3TargetName ($([char]0x20AC)$($e3Price.ToString('N2'))/mo, meets Cloud PC prerequisites).$cpcRetainedNote050$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$($netSave.ToString('N2'))/yr."
+                    $rec.Text = "No M365 workload activity detected, but $noActEvidenceClause050. Current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider $e3TargetName ($([char]0x20AC)$($e3Price.ToString('N2'))/mo, meets Cloud PC prerequisites).$cpcRetainedNote050$addonRetainedNote050$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$($netSave.ToString('N2'))/yr."
                     $rec.Savings = $netSave
                     $rec.Metadata['NoActRightsizeSave'] = $netSave
                 } else {
@@ -635,6 +672,28 @@
                 # numerically identical today, since neither E1 spelling has a
                 # mailboxQuotaOverrideGB entry, but a divergence must not be able to appear
                 # silently between the quota this branch tests and the plan it names.
+                # A SUITE SWAP NEEDS A SUITE TO SWAP. This arm proposes Office 365 E1 as a
+                # replacement for the whole stack, and was gated only on :281 (Cloud PC OR
+                # recent sign-in) -- never on whether the account holds anything E1 could
+                # replace. $noActBaseSku was resolved above but its only reader picked a
+                # SENTENCE, so an add-on-only stack still got offered a productivity suite.
+                # Live case: POWER_BI_STANDARD + PROJECTPROFESSIONAL, no mailbox, offered
+                # E1 at EUR 170.28/yr -- E1 contains no Project, so the swap would have
+                # removed the entitlement and substituted an unrelated product, while the
+                # same card's next sentence said the account has no mailbox.
+                #
+                # DELIBERATELY NOT on the CPC arm above: a Cloud PC holder with no suite
+                # genuinely needs E3, which carries the Windows/Intune/Entra prerequisites
+                # the Cloud PC depends on, so that swap has a real rationale (BF-132).
+                if (-not $noActBaseSku) {
+                    $rec = [Recommendation]::new()
+                    $rec.Tag = 'NO_ACTIVITY'; $rec.Category = 'No Activity'
+                    $naStack050 = ($ctx.SkuList | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
+                    $rec.Text = "No M365 workload activity was measured for this account, but it signed in recently and holds no suite that a cheaper plan could replace -- the licences here are add-ons ($naStack050). Some add-ons, Project and Visio among them, publish no per-user usage report, so an absence of workload activity does not establish that they are unused. Review with the account's owner whether these licences are still needed."
+                    $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                    $results.Add($rec)
+                    return $results.ToArray()
+                }
                 $e1TargetSku = if ($noActNoTeams) { 'Office_365_E1_(no_Teams)' } else { 'STANDARDPACK' }
                 $e1TargetName = Resolve-SkuFriendlyName $e1TargetSku
                 $hasArchive = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active')
@@ -863,7 +922,7 @@
                     # Cloud PC reaches THIS arm (HasCpcEnterprise is false for it), and E1 is no
                     # more a Cloud PC replacement than E3 is -- the Cloud PC stays either way,
                     # so its price is not part of the suite delta being proposed here.
-                    $netSave = if ($e1Price -gt 0) { [math]::Round((($ctx.MonthlyCost - $cpcMonthly050) - $e1Price - $compAddon) * 12, 2) } else { [decimal]0 }
+                    $netSave = if ($e1Price -gt 0) { [math]::Round((($ctx.MonthlyCost - $cpcMonthly050 - $addonMonthly050) - $e1Price - $compAddon) * 12, 2) } else { [decimal]0 }
                     # Task B3 parity review (2026-07-20): NOT consolidated onto the shared
                     # Get-HoldDisclosure helper -- this E1-downgrade sub-path ZEROES Savings
                     # on an unverified EXO connection (RC2/finding #43 twin, below), unlike
@@ -894,7 +953,7 @@
                         # two ways of stating a downgrade, and this one is about whether the
                         # downgrade can be proposed at all. $holdUnverifiedNote is still rendered
                         # so a determined or unverified hold state is disclosed either way.
-                        $rec.Text = "No email, Teams, OneDrive or SharePoint activity was recorded, but $noActEvidenceClause050. Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so whether basic web/mobile access would cover this account cannot be established -- no saving is claimed on this evidence. If app usage is confirmed absent, replacing the current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) with $e1TargetName ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) would free approximately $([char]0x20AC)$($netSave.ToString('N2'))/yr.$noActCompNote$holdUnverifiedNote$cpcRetainedNote050$storageWarning$powerPlatNote$copilotNote"
+                        $rec.Text = "No email, Teams, OneDrive or SharePoint activity was recorded, but $noActEvidenceClause050. Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so whether basic web/mobile access would cover this account cannot be established -- no saving is claimed on this evidence. If app usage is confirmed absent, replacing the current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) with $e1TargetName ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) would free approximately $([char]0x20AC)$($netSave.ToString('N2'))/yr.$noActCompNote$holdUnverifiedNote$cpcRetainedNote050$addonRetainedNote050$storageWarning$powerPlatNote$copilotNote"
                         $rec.Savings = 0
                         $rec.Metadata['NoActRightsizeSave'] = [decimal]0
                         $rsAppsUnmeasured050 = $true
@@ -914,14 +973,14 @@
                             # BF-132: the inline /mo figure is derived independently of $netSave,
                             # so it carries the same Cloud PC subtraction -- otherwise one
                             # sentence quotes two amounts that do not divide by 12.
-                            $rec.Text = "No M365 workload activity detected, but $noActEvidenceClause050. The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider replacing with $e1TargetName ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$holdUnverifiedNote$cpcRetainedNote050$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$([math]::Round(($ctx.MonthlyCost - $cpcMonthly050) - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
+                            $rec.Text = "No M365 workload activity detected, but $noActEvidenceClause050. The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider replacing with $e1TargetName ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$holdUnverifiedNote$cpcRetainedNote050$addonRetainedNote050$storageWarning$powerPlatNote$copilotNote Potential savings: $([char]0x20AC)$([math]::Round(($ctx.MonthlyCost - $cpcMonthly050 - $addonMonthly050) - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
                             $rec.Savings = $netSave
                         } else {
                             # RC2 (finding #43 twin): hold status unconfirmed -- keep the euro
                             # figure in prose as a conditional, zero the actual Savings (matches
                             # 120-ExoRightSizing's RC2 fix for the identical EXO-not-connected gap).
                             $e1ReviewOnly = $true
-                            $rec.Text = "No M365 workload activity detected, but $noActEvidenceClause050. The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider replacing with $e1TargetName ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$holdUnverifiedNote$cpcRetainedNote050$storageWarning$powerPlatNote$copilotNote If clear, would free approximately $([char]0x20AC)$([math]::Round(($ctx.MonthlyCost - $cpcMonthly050) - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
+                            $rec.Text = "No M365 workload activity detected, but $noActEvidenceClause050. The current license ($([char]0x20AC)$($ctx.MonthlyCost.ToString('N2'))/mo) may be oversized -- consider replacing with $e1TargetName ($([char]0x20AC)$($e1Price.ToString('N2'))/mo) for basic web/mobile access.$noActCompNote$holdUnverifiedNote$cpcRetainedNote050$addonRetainedNote050$storageWarning$powerPlatNote$copilotNote If clear, would free approximately $([char]0x20AC)$([math]::Round(($ctx.MonthlyCost - $cpcMonthly050 - $addonMonthly050) - $e1Price - $compAddon, 2).ToString('N2'))/mo ($([char]0x20AC)$($netSave.ToString('N2'))/yr)."
                             $rec.Savings = 0
                         }
                         $rec.Metadata['NoActRightsizeSave'] = $rec.Savings
