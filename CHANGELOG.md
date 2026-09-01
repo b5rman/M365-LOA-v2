@@ -1,10 +1,30 @@
 # Changelog
 
-Current: **v0.9.192**
+Current: **v0.9.193**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.193 -- Customer CSV money, data-quality wording, and Excel euro signs
+
+- **The executive-summary CSV no longer prints an unrounded binary float.** The
+  `Duplicate Licenses` row on the Labeau run read `413,15999999999997` because `$addRow` wrote the
+  summed `[double]` as-is. Money amounts are now rounded to two decimal places at that
+  single choke point. Subscription-alert rows still pass `LockedOut` / `Enabled (Trial)`
+  through as text -- those are status strings, not currency. The `.txt`, heatmap and
+  remediation plan already formatted correctly; only this CSV was wrong.
+- **DATA QUALITY no longer reports a collection failure that did not happen.** Unlicensed
+  and not-in-directory accounts have no Graph usage-report row; that is the expected
+  state. Counting them produced "290 users -- one or more report sources unavailable"
+  on a clean run (235 of those 290 were unlicensed). The count now covers licensed
+  users only, and the "report sources unavailable" suffix is gone. A licensed user
+  whose usage-report row is actually missing is still counted.
+- **Customer CSVs now start with a UTF-8 BOM.** Excel on a Windows/Belgian locale was
+  rendering the euro sign as `â‚¬` because the files were UTF-8 without a BOM. The
+  XLSX was unaffected. The `.txt` summary is unchanged (no BOM).
+- **Test coverage**: gated on 6,183 passing Pester tests (9 added, measured against the
+  6,174 on the previous release).
 
 ### v0.9.192 -- Live phone routes and blocked sign-in stand Conditional Access down
 

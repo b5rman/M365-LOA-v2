@@ -386,7 +386,7 @@ function Export-LicenseOptimizationCsv {
     # Use streaming writer for performance on large tenants
     $csvColumns = $Rows[0].PSObject.Properties.Name
     $headerLine = ($csvColumns | ForEach-Object { "`"$_`"" }) -join ','
-    $writer = [System.IO.StreamWriter]::new($csvPath, $false, [System.Text.UTF8Encoding]::new($false))
+    $writer = [System.IO.StreamWriter]::new($csvPath, $false, [System.Text.UTF8Encoding]::new($true))
     try {
         $writer.WriteLine($headerLine)
         foreach ($row in $Rows) {
@@ -456,7 +456,7 @@ function Export-SkuInventoryCsv {
         }
     }
 
-    (ConvertTo-CsvSafeRows -Rows $rows) | Export-Csv -Path $csvPath -NoTypeInformation -Encoding utf8NoBOM
+    (ConvertTo-CsvSafeRows -Rows $rows) | Export-Csv -Path $csvPath -NoTypeInformation -Encoding utf8BOM
     Write-Log "M365_SkuInventory CSV written: $($rows.Count) SKUs -> $csvPath"
     Write-Host "  M365_SkuInventory: $($rows.Count) SKUs -> $csvPath" -ForegroundColor Green
     return $csvPath
@@ -481,7 +481,7 @@ function Export-LicenseGroupsCsv {
     )
 
     $csvPath = Join-Path $OutputFolder "M365_LicenseGroups_$Timestamp.csv"
-    (ConvertTo-CsvSafeRows -Rows $GroupInventory) | Export-Csv -Path $csvPath -NoTypeInformation -Encoding utf8NoBOM
+    (ConvertTo-CsvSafeRows -Rows $GroupInventory) | Export-Csv -Path $csvPath -NoTypeInformation -Encoding utf8BOM
     Write-Log "M365_LicenseGroups CSV written: $($GroupInventory.Count) groups -> $csvPath"
     Write-Host "  M365_LicenseGroups: $($GroupInventory.Count) groups -> $csvPath" -ForegroundColor Green
     return $csvPath
@@ -549,7 +549,7 @@ function Export-ServicePlanDetailCsv {
         }
     }
 
-    (ConvertTo-CsvSafeRows -Rows $rows) | Export-Csv -Path $csvPath -NoTypeInformation -Encoding utf8NoBOM
+    (ConvertTo-CsvSafeRows -Rows $rows) | Export-Csv -Path $csvPath -NoTypeInformation -Encoding utf8BOM
     Write-Log "M365_ServicePlanDetail CSV written: $($rows.Count) rows -> $csvPath"
     Write-Host "  M365_ServicePlanDetail: $($rows.Count) rows -> $csvPath" -ForegroundColor Green
     return $csvPath
@@ -588,7 +588,7 @@ function Export-CopilotTrendCsv {
     }
 
     $csvPath = Join-Path $OutputFolder "M365_CopilotTrend_$Timestamp.csv"
-    (ConvertTo-CsvSafeRows -Rows $TrendRows) | Export-Csv -Path $csvPath -NoTypeInformation -Encoding utf8NoBOM
+    (ConvertTo-CsvSafeRows -Rows $TrendRows) | Export-Csv -Path $csvPath -NoTypeInformation -Encoding utf8BOM
     Write-Log "M365_CopilotTrend CSV written: $($TrendRows.Count) day(s) -> $csvPath"
     Write-Host "  M365_CopilotTrend: $($TrendRows.Count) day(s) -> $csvPath" -ForegroundColor Green
     return $csvPath

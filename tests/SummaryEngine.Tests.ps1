@@ -3125,3 +3125,106 @@ Describe 'Licensing check flags total includes the tag it prints beneath itself'
         Get-FlcNum -Lines $lines -Label 'Frontline desktop breach' | Should -Be 0
     }
 }
+
+Describe 'Executive summary CSV amounts are rounded, not binary floats' {
+    It 'Duplicate Licenses amount is a 2-decimal decimal, not a binary float' {
+        # Adding two category sums as [double] is how the Labeau exec CSV printed
+        # 413,15999999999997. $addRow must store a rounded decimal before write.
+        $rows = @(
+            (New-MockUserRow -UPN 'dup@c.com' -Category 'Duplicate Coverage' -Savings ([double]206.58) -AnnualCost 300 -Tags 'DUPLICATE')
+            (New-MockUserRow -UPN 'ovl@c.com' -Category 'Overlapping License' -Savings ([double]206.58) -AnnualCost 300 -Tags 'OVERLAPPING')
+        )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $dup = $result | Where-Object { $_.Category -like 'Duplicate Licenses*' }
+        $dup.'Annual Amount (EUR)' | Should -BeOfType [decimal]
+        $dup.'Annual Amount (EUR)' | Should -Be ([decimal]413.16)
+        $csv = Export-ExecutiveSummaryCsv -SummaryRows $result -OutputFolder $TestDrive -Timestamp 'FLOAT01'
+        $raw = Get-Content -LiteralPath $csv -Raw
+        $raw | Should -Not -Match '99999'
+    }
+
+    It 'a blank amount stays blank (informational rows are not coerced to 0.00)' {
+        $rows = @( (New-MockUserRow -UPN 'd@c.com' -Category 'Dormant' -Savings 104 -AnnualCost 104 -Tags 'DORMANT') )
+        $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
+        $shelf = $result | Where-Object { $_.Category -like 'Unused Premium Add-Ons*' }
+        # [decimal]0 -eq '' is $true in PowerShell, so -Be '' would not catch a 0-coercion.
+        $shelf.'Annual Amount (EUR)' | Should -BeOfType [string]
+        $shelf.'Annual Amount (EUR)' | Should -BeExactly ''
+    }
+
+    It 'Sub-tier StatusDisplay strings pass through -- LockedOut is not a money amount' {
+        $skuData = @{
+            LkpSubscription = @{
+                'SPE_E3' = @{ Status = 'LockedOut'; NextLifecycle = $null; IsTrial = $false }
+            }
+        }
+        $subscribedSkus = @(New-MockSubscribedSku -SkuPartNumber 'SPE_E3' -Enabled 0 -Warning 0 -Consumed 22)
+        $result = Build-ExecutiveSummary -UserRows @(New-MockUserRow -Category 'No Findings') `
+            -SkuInventoryData $skuData -SubscribedSkus $subscribedSkus
+        $subRow = $result | Where-Object { $_.Tier -eq 'Sub' }
+        $subRow.'Annual Amount (EUR)' | Should -Be 'LockedOut'
+    }
+
+    It 'Sub-tier trial suffix stays text -- Enabled (Trial) is not cast to decimal' {
+        $skuData = @{
+            LkpSubscription = @{
+                'FLOW_PER_USER' = @{ Status = 'Enabled'; NextLifecycle = (Get-Date).AddDays(11).ToString('o'); IsTrial = $true }
+            }
+        }
+        $subscribedSkus = @(New-MockSubscribedSku -SkuPartNumber 'FLOW_PER_USER' -Enabled 4 -Warning 0 -Consumed 4)
+        $result = Build-ExecutiveSummary -UserRows @(New-MockUserRow -Category 'No Findings') `
+            -SkuInventoryData $skuData -SubscribedSkus $subscribedSkus
+        $subRow = $result | Where-Object { $_.Tier -eq 'Sub' }
+        $subRow.'Annual Amount (EUR)' | Should -Be 'Enabled (Trial)'
+    }
+}
+
+Describe 'DATA QUALITY missing-sources count excludes expected unlicensed gaps' {
+    It 'unlicensed users with no usage-report row are not counted as a collection failure' {
+        $rows = @(
+            (New-MockUserRow -UPN 'u1@c.com' -Licenses '[UNLICENSED]' -MissingSources 'ActiveUserDetail; EmailActivity' -Category 'Unlicensed')
+            (New-MockUserRow -UPN 'u2@c.com' -Licenses '[UNLICENSED]' -MissingSources 'ActiveUserDetail; M365AppPlatform' -Category 'Unlicensed')
+            (New-MockUserRow -UPN 'lic@c.com' -Licenses 'SPE_E3' -AnnualCost 96 -Category 'Dormant' -Tags 'DORMANT')
+        )
+        $txt = Get-Content (Export-OptimizationSummaryText -UserRows $rows `
+            -SummaryRows (Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}) `
+            -OutputFolder $TestDrive -Timestamp 'DQ01') -Raw
+        $txt | Should -Match 'Users with missing sources\s*:\s*0'
+        $txt | Should -Not -Match 'one or more report sources unavailable'
+    }
+
+    It 'a licensed user with a missing usage-report row is still counted' {
+        $rows = @(
+            (New-MockUserRow -UPN 'u1@c.com' -Licenses '[UNLICENSED]' -MissingSources 'ActiveUserDetail' -Category 'Unlicensed')
+            (New-MockUserRow -UPN 'lic@c.com' -Licenses 'SPE_E3' -AnnualCost 96 -MissingSources 'OneDriveUsage' -Category 'Dormant' -Tags 'DORMANT')
+        )
+        $txt = Get-Content (Export-OptimizationSummaryText -UserRows $rows `
+            -SummaryRows (Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}) `
+            -OutputFolder $TestDrive -Timestamp 'DQ02') -Raw
+        $txt | Should -Match 'Users with missing sources\s*:\s*1'
+        $txt | Should -Not -Match 'one or more report sources unavailable'
+    }
+
+    It 'not-in-directory users with no usage-report row are not counted as a collection failure' {
+        $rows = @(
+            (New-MockUserRow -UPN 'ghost@c.com' -Licenses '[NOT IN DIRECTORY]' -MissingSources 'ActiveUserDetail' -Category 'Unlicensed')
+            (New-MockUserRow -UPN 'lic@c.com' -Licenses 'SPE_E3' -AnnualCost 96 -Category 'Dormant' -Tags 'DORMANT')
+        )
+        $txt = Get-Content (Export-OptimizationSummaryText -UserRows $rows `
+            -SummaryRows (Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}) `
+            -OutputFolder $TestDrive -Timestamp 'DQ03') -Raw
+        $txt | Should -Match 'Users with missing sources\s*:\s*0'
+        $txt | Should -Not -Match 'one or more report sources unavailable'
+    }
+}
+
+Describe 'Export-ExecutiveSummaryCsv writes a UTF-8 BOM for Excel' {
+    It 'starts with EF BB BF so Windows Excel keeps the euro sign' {
+        $rows = @(
+            [PSCustomObject]@{ Tier = 'Overview'; Category = 'Tenant'; Users = 'Contoso'; 'Annual Amount (EUR)' = [decimal]12.34; 'Pct of Spend' = '' }
+        )
+        $path = Export-ExecutiveSummaryCsv -SummaryRows $rows -OutputFolder $TestDrive -Timestamp 'BOM-EXEC'
+        $bytes = [System.IO.File]::ReadAllBytes($path)
+        @($bytes[0], $bytes[1], $bytes[2]) | Should -Be @(0xEF, 0xBB, 0xBF)
+    }
+}

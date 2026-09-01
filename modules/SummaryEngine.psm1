@@ -191,9 +191,19 @@ function Build-ExecutiveSummary {
 
     # -- Helper to add a row --
     $addRow = { param($tier, $category, $users, $amount, $pct)
+        # Round numeric amounts here, not at each caller: adding two already-rounded
+        # [double] category sums (Duplicate Coverage + Overlapping License) produced
+        # 413.15999999999997 in the customer exec CSV. Blank stays blank so
+        # informational rows are not coerced to 0.00. Sub-tier rows pass
+        # StatusDisplay ("LockedOut", "Enabled (Trial)") through this column --
+        # those strings must not be cast to decimal.
+        $amtOut = $amount
+        if ($null -ne $amount -and $amount -isnot [string]) {
+            $amtOut = [math]::Round([decimal]$amount, 2)
+        }
         $execRows.Add([PSCustomObject]@{
             Tier = $tier; Category = $category; Users = $users
-            'Annual Amount (EUR)' = $amount; 'Pct of Spend' = $pct
+            'Annual Amount (EUR)' = $amtOut; 'Pct of Spend' = $pct
         })
     }
 
@@ -920,7 +930,7 @@ function Export-ExecutiveSummaryCsv {
     # DR-019a: TenantDisplayName (Entra/customer-supplied free text) reaches this CSV's
     # "Overview"/"Tenant" row verbatim -- sanitize the same way SkuInventory/LicenseGroups/
     # ServicePlanDetail already do (ConvertTo-CsvSafeRows, Helpers.psm1).
-    (ConvertTo-CsvSafeRows -Rows $SummaryRows) | Export-Csv -Path $csvPath -NoTypeInformation -Encoding utf8NoBOM
+    (ConvertTo-CsvSafeRows -Rows $SummaryRows) | Export-Csv -Path $csvPath -NoTypeInformation -Encoding utf8BOM
     Write-Log "M365_ExecutiveSummary CSV written: $($SummaryRows.Count) rows -> $csvPath"
     Write-Host "  M365_ExecutiveSummary: $($SummaryRows.Count) rows -> $csvPath" -ForegroundColor Green
     return $csvPath
@@ -1207,7 +1217,17 @@ function Export-OptimizationSummaryText {
     $licensingCheckFrontline = & $tagCount @('FRONTLINE_COMPLIANCE')
     $licensingCheckUnattended = & $tagCount @('UNATTENDED_HUMAN_USE')
     $licenseErrors       = & $tagCount @('LICENSE_ERROR')
-    $missingSourceUsers  = @($UserRows | Where-Object { $_.'Missing Data Sources' -and $_.'Missing Data Sources' -ne '' }).Count
+    # Unlicensed / not-in-directory users have no Graph usage-report row. That is
+    # the expected state, not a collection failure -- counting them here made a
+    # clean Labeau run read "290 users -- one or more report sources unavailable"
+    # when 235 of those were unlicensed. Licensed rows with a missing source still
+    # count. The suffix that claimed a fetch failure is gone: a missing per-user
+    # row is not the same as a report that did not download.
+    $missingSourceUsers  = @($UserRows | Where-Object {
+        $_.'Missing Data Sources' -and $_.'Missing Data Sources' -ne '' -and
+        $_.'Assigned Licenses' -ne '[UNLICENSED]' -and
+        $_.'Assigned Licenses' -ne '[NOT IN DIRECTORY]'
+    }).Count
     $dataGapUsers        = & $tagCount @('DATA_GAP')
 
     # ── Unassigned license pool (must precede tier subtotals that reference $totalAnnualSpendWithPool) ──
@@ -1805,7 +1825,7 @@ function Export-OptimizationSummaryText {
 
     # ── DATA QUALITY ──
     [void]$sb.AppendLine("DATA QUALITY:")
-    [void]$sb.AppendLine("  Users with missing sources  : $missingSourceUsers$(if ($missingSourceUsers -gt 0) { ' <- one or more report sources unavailable' } else { '' })")
+    [void]$sb.AppendLine("  Users with missing sources  : $missingSourceUsers")
     # DATA_GAP is the Cloud PC usage-collection gap, not an unrecognised SKU: the licence is
     # named and priced, the usage API is what did not answer. The old label had never been seen
     # by a customer because the card could not fire until the collection failure became
@@ -2177,7 +2197,7 @@ function Export-DeltaReport {
     # DR-019a: 'Display Name' (and other string columns) carry Entra-sourced, untrusted
     # free text from both the prior CSV and the caller's CurrentRows -- sanitize the same
     # way SkuInventory/LicenseGroups/ServicePlanDetail already do (ConvertTo-CsvSafeRows).
-    (ConvertTo-CsvSafeRows -Rows $deltaRows) | Export-Csv -Path $deltaFile -NoTypeInformation -Encoding UTF8
+    (ConvertTo-CsvSafeRows -Rows $deltaRows) | Export-Csv -Path $deltaFile -NoTypeInformation -Encoding utf8BOM
     Write-Log "M365_LicenseDelta CSV written: $($deltaRows.Count) rows -> $deltaFile"
     Write-Host "  M365_LicenseDelta: $($deltaRows.Count) comparison rows -> $deltaFile" -ForegroundColor Green
     return $deltaFile
