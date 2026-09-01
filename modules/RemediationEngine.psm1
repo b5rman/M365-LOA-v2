@@ -286,6 +286,13 @@ function Build-RemediationPlan {
             # pre-rename CSVs re-runnable through the remediation post-processors.
             Rec           = if ($row.PSObject.Properties['Assessment']) { "$($row.'Assessment')" }
                             elseif ($row.PSObject.Properties['Recommendation']) { "$($row.'Recommendation')" } else { '' }
+            # Dual-key with Rec: post-rename 'Assessment Category', pre-rename
+            # 'Recommendation Category'. formatRec uses this to keep CA/PIM/MDO
+            # headings off the P1-buy label on Unlicensed CA Scope / Shared Mailbox
+            # Compliance rows.
+            Category      = if ($row.PSObject.Properties['Assessment Category'] -and "$($row.'Assessment Category')".Trim()) { "$($row.'Assessment Category')" }
+                            elseif ($row.PSObject.Properties['Recommendation Category'] -and "$($row.'Recommendation Category')".Trim()) { "$($row.'Recommendation Category')" }
+                            else { '' }
             # Raw semicolon-joined tags, 1:1 with the ' | ' segments of Rec --
             # the renderer's formatRec() maps each segment to its tag bubble.
             AllTags       = "$($row.'All Tags')"

@@ -1577,8 +1577,24 @@ Describe 'Shared formatRec render helpers stay byte-identical across heatmap + r
     # "byte-identical KEEP-IN-SYNC copies" across both post-processors, but the suite only ever
     # checked substring presence -- a one-sided edit could silently diverge the two renderers.
     # This guard fails the moment they drift. formatRec (the wrapper) is deliberately excluded:
-    # its signature legitimately differs -- heatmap formatRec(raw,tags) vs remediation
-    # formatRec(raw,tags,onlyTags).
+    # its signature legitimately differs -- heatmap formatRec(raw,tags,category) vs remediation
+    # formatRec(raw,tags,onlyTags,category).
+
+    It 'formatRec relabels Licensing Compliance Gap recs on Unlicensed CA Scope / Shared Mailbox Compliance' {
+        $script:rpText | Should -Match 'formatRec\(u\.Rec, recTags, onlyTags, u\.Category\)'
+        $fn = Get-JsFunction $script:rpText 'formatRec'
+        $fn | Should -Not -BeNullOrEmpty
+        $fn | Should -Match "const label = \(scopeCats\[category\] && mapped === gapLabel\) \? category : mapped;"
+        $fn | Should -Match "'Unlicensed CA Scope':1, 'Shared Mailbox Compliance':1"
+    }
+
+    It 'formatRec gap-heading assignment is byte-identical in heatmap and remplan' {
+        $pat = 'const label = \(scopeCats\[category\] && mapped === gapLabel\) \? category : mapped;'
+        $a = [regex]::Match($script:hmText, $pat).Value
+        $b = [regex]::Match($script:rpText, $pat).Value
+        $a | Should -Not -BeNullOrEmpty
+        $a | Should -BeExactly $b
+    }
     It '<fn> is byte-identical in M365-Heatmap.ps1 and M365-RemediationPlan.ps1' -ForEach @(
         @{ fn = 'cleanBody' }, @{ fn = 'extractAmount' }, @{ fn = 'styleNotes' }
         @{ fn = 'getTagLabelStyle' }, @{ fn = 'formatRecBody' }

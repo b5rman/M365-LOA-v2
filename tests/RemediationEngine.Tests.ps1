@@ -321,6 +321,7 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
             'Estimated Compliance Cost (EUR)' = '0'
             'Assigned Licenses' = 'Microsoft 365 E3; Visio Plan 2'
             'Annual License Cost (EUR)' = '662,16'
+            'Assessment Category' = 'Disabled Account'
             'Assessment' = 'Account sign-in is blocked -- review whether the license can be removed.'
         }
         $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:actionData -Config $script:cfg
@@ -329,6 +330,32 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
         $u.AnnualCostEUR | Should -Be 662.16
         $u.Rec | Should -BeLike '*sign-in is blocked*'
         $u.AllTags | Should -Be 'DISABLED_ACCOUNT'
+        $u.Category | Should -Be 'Disabled Account'
+    }
+
+    It 'reads the legacy Recommendation Category column from a pre-rename CSV (dual-key)' {
+        $row = [PSCustomObject]@{
+            'User Principal Name' = 'a@c.com'; 'Display Name' = 'A'; 'Department' = 'IT'
+            'All Tags' = 'DISABLED_ACCOUNT'
+            'Estimated Annual Savings (EUR)' = '500'
+            'Estimated Compliance Cost (EUR)' = '0'
+            'Recommendation Category' = 'Unlicensed CA Scope'
+        }
+        $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:actionData -Config $script:cfg
+        $u = ($plan.Phases | Where-Object Number -eq 1).Packages[0].Users[0]
+        $u.Category | Should -Be 'Unlicensed CA Scope'
+    }
+
+    It 'Category is empty when neither Assessment Category nor Recommendation Category is present' {
+        $row = [PSCustomObject]@{
+            'User Principal Name' = 'a@c.com'; 'Display Name' = 'A'; 'Department' = 'IT'
+            'All Tags' = 'DISABLED_ACCOUNT'
+            'Estimated Annual Savings (EUR)' = '500'
+            'Estimated Compliance Cost (EUR)' = '0'
+        }
+        $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:actionData -Config $script:cfg
+        $u = ($plan.Phases | Where-Object Number -eq 1).Packages[0].Users[0]
+        $u.Category | Should -Be ''
     }
 
     It 'reads the legacy Recommendation column from a pre-rename CSV (dual-key)' {

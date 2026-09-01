@@ -2315,11 +2315,13 @@ function formatRecBody(body) {
 // list -- used by the compliance user modal to show just the compliance-gap
 // finding, not the user's unrelated savings findings. Falls back to all segments
 // if the filter would leave nothing.
-function formatRec(raw, tags, onlyTags) {
+function formatRec(raw, tags, onlyTags, category) {
   if (!raw) return '<span style="color:var(--text-dim)">No assessment text available.</span>';
   const parts = raw.split(' | ').filter(p => p.trim());
   const tagArr = Array.isArray(tags) ? tags : (tags ? [tags] : []);
   if (parts.length === 0) return escHtml(raw);
+  const gapLabel = TAG_DISPLAY_LABELS.CA_COMPLIANCE;
+  const scopeCats = { 'Unlicensed CA Scope':1, 'Shared Mailbox Compliance':1 };
   var filter = (onlyTags && onlyTags.length) ? onlyTags : null;
   if (filter && !parts.some(function(p, i){ return filter.indexOf(tagArr[i]) >= 0; })) {
     filter = null;  // nothing matched -- don't blank the assessment, show all
@@ -2345,8 +2347,10 @@ function formatRec(raw, tags, onlyTags) {
       : '';
 
     if (tag) {
-      // Tag-based label rendering
-      const label = TAG_DISPLAY_LABELS[tag] || tag.replace(/_/g, ' ');
+      // KEEP-IN-SYNC with heatmap formatRec: gap-map recs on Unlicensed CA Scope /
+      // Shared Mailbox Compliance keep the primary name.
+      const mapped = TAG_DISPLAY_LABELS[tag] || tag.replace(/_/g, ' ');
+      const label = (scopeCats[category] && mapped === gapLabel) ? category : mapped;
       const ls = getTagLabelStyle(tag);
       return '<li style="margin-bottom:12px;padding:8px 10px;background:var(--navy-surface);border-radius:6px;border-left:3px solid ' + ls.border + '">'
         + '<span style="display:inline-block;background:' + ls.bg + ';color:' + ls.text + ';font-size:10px;font-weight:700;padding:2px 8px;border-radius:20px;margin-bottom:4px;letter-spacing:0.3px">' + escHtml(label) + '</span>'
@@ -2389,7 +2393,7 @@ function renderUserModal(u) {
     // package's tags as the filter so unrelated savings findings are hidden.
     var recTags = String(u.AllTags || '').split(';').map(function(t){ return t.trim(); }).filter(function(t){ return t; });
     var onlyTags = (_modalIsComp && _modalPkg) ? asArray(_modalPkg.Tags) : null;
-    h += '<div class="modal-section"><div class="m-label">Assessment</div>' + formatRec(u.Rec, recTags, onlyTags) + '</div>';
+    h += '<div class="modal-section"><div class="m-label">Assessment</div>' + formatRec(u.Rec, recTags, onlyTags, u.Category) + '</div>';
   }
   h += '<div class="modal-section"><a href="#" class="back-link" data-back="1">&#8592; Back to package</a></div>';
   document.getElementById('modal-content').innerHTML = h;

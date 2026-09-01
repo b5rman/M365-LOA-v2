@@ -1,10 +1,24 @@
 # Changelog
 
-Current: **v0.9.195**
+Current: **v0.9.196**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.196 -- Unlicensed CA and shared-mailbox rows no longer chip as a P1-buy
+
+- **Heatmap and remediation-plan chips no longer restated Unlicensed CA Scope
+  or Shared Mailbox Compliance as Licensing Compliance Gap.** DisplayMap still
+  maps CA/PIM/MDO/risk-CA tags to that P1-buy label; those chips are withheld
+  on those two primaries. Rec headings use the primary category instead.
+  Licensed CA as a secondary on another primary still chips. RawTags stay 1:1
+  with the rec.
+- **The remediation engine reads Assessment Category (and the pre-rename
+  Recommendation Category column) so formatRec can apply the same heading
+  rule.**
+- **Test coverage**: gated on 6,213 passing Pester tests (6 added, measured
+  against the 6,207 on v0.9.195).
 
 ### v0.9.195 -- Unlicensed Conditional Access is no longer a P1-buy backlog
 

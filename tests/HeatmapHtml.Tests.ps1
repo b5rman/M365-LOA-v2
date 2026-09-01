@@ -1961,6 +1961,48 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $dormTile.users | Should -Be 1
     }
 
+    It 'Unlicensed CA Scope does not chip Licensing Compliance Gap (CA rec stays in RawTags)' {
+        $rows = @(
+            (New-HeatmapUserRow -Upn 'u@c.com' -Name 'Unlic' -Category 'Unlicensed CA Scope' -AllTags 'CA_COMPLIANCE' -Savings '0' -Tier '3' -Licenses '[UNLICENSED]')
+            (New-HeatmapUserRow -Upn 'm@c.com' -Name 'Combo' -Category 'Unlicensed CA Scope' -AllTags 'CA_MDO_COMBINED' -Savings '0' -Tier '3' -Licenses '[UNLICENSED]')
+            (New-HeatmapUserRow -Upn 'r@c.com' -Name 'Risk' -Category 'Unlicensed CA Scope' -AllTags 'RISK_CA_COMPLIANCE' -Savings '0' -Tier '3' -Licenses '[UNLICENSED]')
+            (New-HeatmapUserRow -Upn 'p@c.com' -Name 'Pim' -Category 'Unlicensed CA Scope' -AllTags 'CA_COMPLIANCE;PIM_COMPLIANCE' -Savings '0' -Tier '3' -Licenses '[UNLICENSED]')
+            (New-HeatmapUserRow -Upn 's@c.com' -Name 'Shared' -Category 'Shared Mailbox Compliance' -AllTags 'CA_COMPLIANCE' -Savings '0' -Tier '3' -Licenses '[UNLICENSED]')
+            (New-HeatmapUserRow -Upn 'd@c.com' -Name 'Dorm' -Category 'Dormant' -AllTags 'DORMANT;CA_COMPLIANCE' -Savings '400' -Tier '1' -Licenses 'SPE_E3')
+        )
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'ca-scope-chip')
+        $users = Get-UsersA3 $html
+        foreach ($upn in @('u@c.com','m@c.com','r@c.com','p@c.com','s@c.com')) {
+            $u = @($users | Where-Object { $_.UPN -eq $upn })[0]
+            @($u.Tags) | Should -Not -Contain 'Licensing Compliance Gap' -Because "$upn primary already names the scope finding; a P1-buy chip restates it wrongly"
+        }
+        @((@($users | Where-Object { $_.UPN -eq 'u@c.com' })[0].RawTags)) | Should -Contain 'CA_COMPLIANCE'
+        @((@($users | Where-Object { $_.UPN -eq 'm@c.com' })[0].RawTags)) | Should -Contain 'CA_MDO_COMBINED'
+        @((@($users | Where-Object { $_.UPN -eq 'r@c.com' })[0].RawTags)) | Should -Contain 'RISK_CA_COMPLIANCE'
+        @((@($users | Where-Object { $_.UPN -eq 'p@c.com' })[0].RawTags)) | Should -Contain 'PIM_COMPLIANCE'
+        @((@($users | Where-Object { $_.UPN -eq 's@c.com' })[0].RawTags)) | Should -Contain 'CA_COMPLIANCE'
+        @((@($users | Where-Object { $_.UPN -eq 'd@c.com' })[0].Tags)) | Should -Contain 'Licensing Compliance Gap' -Because 'licensed CA as a secondary on another primary still chips'
+    }
+
+    It 'formatRec labels gap-map recs with the primary scope category' {
+        $src = Get-Content -LiteralPath $script:scriptPath -Raw
+        $src | Should -Match 'formatRec\(u\.Rec, u\.RawTags, u\.Category\)'
+        $start = $src.IndexOf('function formatRec(')
+        $start | Should -BeGreaterThan -1
+        $i = $src.IndexOf('{', $start)
+        $depth = 0; $inS = $null; $end = -1
+        for ($j = $i; $j -lt $src.Length; $j++) {
+            $c = $src[$j]
+            if ($inS) { if ($c -eq '\' ) { $j++ } elseif ($c -eq $inS) { $inS = $null }; continue }
+            if ($c -eq "'" -or $c -eq '"' -or $c -eq '`') { $inS = $c; continue }
+            if ($c -eq '{') { $depth++ }
+            elseif ($c -eq '}') { $depth--; if ($depth -eq 0) { $end = $j; break } }
+        }
+        $fn = $src.Substring($start, $end - $start + 1)
+        $fn | Should -Match ([regex]::Escape('const label = (scopeCats[category] && mapped === gapLabel) ? category : mapped;'))
+        $fn | Should -Match "'Unlicensed CA Scope':1, 'Shared Mailbox Compliance':1"
+    }
+
     It 'showTileModal applies licFilter to CA-family tag matches only, not primary category' {
         $src = Get-Content -LiteralPath $script:scriptPath -Raw
         $xls = Get-Content -LiteralPath "$PSScriptRoot\..\M365-SummaryXLS.ps1" -Raw
