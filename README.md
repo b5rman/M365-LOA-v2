@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 6,213 tests
+tests/                                   # 29 Pester test files, 6,216 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,8 +443,34 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.196** -- latest change below; the full history (201 entries) is in
+Current: **v0.9.197** -- latest change below; the full history (202 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
+
+### v0.9.197 -- Dashboard tiles line up, and a renewal shows how soon it is
+
+- **Tiles sitting side by side no longer drift out of line.** A tile whose one-line
+  subtitle sat beside one that wrapped to two lines pushed its own count and euro
+  figure down, so neighbouring tiles disagreed about where their numbers belonged.
+  The subtitle now reserves two lines whether or not it uses them, so every tile in
+  a row shares the same baseline at any window width.
+- **Two subtitles were also shortened.** Of the 36 tile subtitles only two ran past
+  36 characters, and both were Cloud PC ones: "0 hours in the connection report
+  window" is now "No connection hours recorded", and "Cloud PC usage could not be
+  collected" is now "Cloud PC usage not collected". Neither may state a time window,
+  because the Cloud PC connection report is not scoped to one -- that rule is now
+  enforced as a property of every Cloud PC subtitle rather than as two spellings.
+- **An upcoming auto-renewal now shows how soon it is.** The renewal list was a flat
+  grey. Renewals inside a week now read in the same colour the report already uses
+  for "needs attention soon", those inside a month in its review colour, and anything
+  beyond that stays grey. The reds and pinks are deliberately left alone: those mean a
+  suspended or expired subscription, and an auto-renewing one is a deadline, not a
+  fault. On the reference tenant this marks two subscriptions renewing within five
+  days, both of which carry findings elsewhere in the same report.
+- **The by-SKU and by-user tabs swapped places.** By-SKU now sits directly after
+  Assessments by Category, so the report moves from category to license to person.
+- **Test coverage**: gated on 6,216 passing Pester tests (3 added, measured against
+  the 6,213 on the previous release). The light theme carries darker values of the
+  same two hues for the renewal badge, because at that size the badge is body text.
 
 ### v0.9.196 -- Unlicensed CA and shared-mailbox rows no longer chip as a P1-buy
 
