@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 6,207 tests
+tests/                                   # 29 Pester test files, 6,212 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,8 +443,22 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.195** -- latest change below; the full history (200 entries) is in
+Current: **v0.9.196** -- latest change below; the full history (201 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
+
+### v0.9.196 -- Unlicensed CA and shared-mailbox rows no longer chip as a P1-buy
+
+- **Heatmap and remediation-plan chips no longer restated Unlicensed CA Scope
+  or Shared Mailbox Compliance as Licensing Compliance Gap.** DisplayMap still
+  maps CA/PIM/MDO/risk-CA tags to that P1-buy label; those chips are withheld
+  on those two primaries. Rec headings use the primary category instead.
+  Licensed CA as a secondary on another primary still chips. RawTags stay 1:1
+  with the rec.
+- **The remediation engine reads Assessment Category (and the pre-rename
+  Recommendation Category column) so formatRec can apply the same heading
+  rule.**
+- **Test coverage**: gated on 6,212 passing Pester tests (5 added, measured
+  against the 6,207 on v0.9.195).
 
 ### v0.9.195 -- Unlicensed Conditional Access is no longer a P1-buy backlog
 
