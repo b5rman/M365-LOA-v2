@@ -605,13 +605,11 @@ Describe 'Export-LicenseOptimizationCsv' {
         $path | Should -BeLike "*M365_LicenseOptimization_${ts}.csv"
     }
 
-    It 'CSV has no BOM (first bytes are NOT EF BB BF)' {
+    It 'CSV starts with a UTF-8 BOM so Windows Excel keeps the euro sign' {
         $outFolder = Join-Path $TestDrive 'bom-test'
         $path = Export-LicenseOptimizationCsv -Rows @($script:testRow) -OutputFolder $outFolder -Timestamp '20260329_120001'
         $bytes = [System.IO.File]::ReadAllBytes($path)
-        # UTF-8 BOM is EF BB BF
-        $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
-        $hasBom | Should -BeFalse
+        @($bytes[0], $bytes[1], $bytes[2]) | Should -Be @(0xEF, 0xBB, 0xBF)
     }
 
     It 'Header row has 99 columns' {
@@ -663,6 +661,14 @@ Describe 'Export-SkuInventoryCsv' {
         $csv = Import-Csv $path
         $colCount = ($csv[0].PSObject.Properties | Measure-Object).Count
         $colCount | Should -Be 19
+    }
+
+    It 'CSV starts with a UTF-8 BOM so Windows Excel keeps the euro sign' {
+        $outFolder = Join-Path $TestDrive 'sku-bom-test'
+        New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
+        $path = Export-SkuInventoryCsv -SubscribedSkus @($script:mockSku) -SkuInventoryData $script:mockSkuInventoryData -OutputFolder $outFolder -Timestamp '20260329_130003'
+        $bytes = [System.IO.File]::ReadAllBytes($path)
+        @($bytes[0], $bytes[1], $bytes[2]) | Should -Be @(0xEF, 0xBB, 0xBF)
     }
 
     It 'Capacity Utilization % calculated correctly (consumed/total * 100)' {
@@ -793,13 +799,12 @@ Describe 'Export-CopilotTrendCsv' {
         @(Import-Csv $path).Count | Should -Be 2
     }
 
-    It 'CSV has no BOM (first bytes are NOT EF BB BF)' {
+    It 'CSV starts with a UTF-8 BOM so Windows Excel keeps the euro sign' {
         $outFolder = Join-Path $TestDrive 'trend-bom-test'
         New-Item -Path $outFolder -ItemType Directory -Force | Out-Null
         $path = Export-CopilotTrendCsv -TrendRows $script:trendRows -OutputFolder $outFolder -Timestamp '20260329_120001'
         $bytes = [System.IO.File]::ReadAllBytes($path)
-        $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
-        $hasBom | Should -BeFalse
+        @($bytes[0], $bytes[1], $bytes[2]) | Should -Be @(0xEF, 0xBB, 0xBF)
     }
 
     It 'Writes nothing and returns $null when TrendRows is empty (failed/unavailable collection)' {

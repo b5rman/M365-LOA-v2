@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 6,174 tests
+tests/                                   # 29 Pester test files, 6,183 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,8 +443,28 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.192** -- latest change below; the full history (197 entries) is in
+Current: **v0.9.193** -- latest change below; the full history (198 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
+
+### v0.9.193 -- Customer CSV money, data-quality wording, and Excel euro signs
+
+- **The executive-summary CSV no longer prints an unrounded binary float.** Duplicate
+  Licenses on the Labeau run read `413,15999999999997` because `$addRow` wrote the
+  summed `[double]` as-is. Money amounts are now rounded to two decimal places at that
+  single choke point. Subscription-alert rows still pass `LockedOut` / `Enabled (Trial)`
+  through as text -- those are status strings, not currency. The `.txt`, heatmap and
+  remediation plan already formatted correctly; only this CSV was wrong.
+- **DATA QUALITY no longer reports a collection failure that did not happen.** Unlicensed
+  and not-in-directory accounts have no Graph usage-report row; that is the expected
+  state. Counting them produced "290 users -- one or more report sources unavailable"
+  on a clean run (235 of those 290 were unlicensed). The count now covers licensed
+  users only, and the "report sources unavailable" suffix is gone. A licensed user
+  whose usage-report row is actually missing is still counted.
+- **Customer CSVs now start with a UTF-8 BOM.** Excel on a Windows/Belgian locale was
+  rendering the euro sign as `â‚¬` because the files were UTF-8 without a BOM. The
+  XLSX was unaffected. The `.txt` summary is unchanged (no BOM).
+- **Test coverage**: gated on 6,183 passing Pester tests (9 added, measured against the
+  6,174 on the previous release).
 
 ### v0.9.192 -- Live phone routes and blocked sign-in stand Conditional Access down
 
