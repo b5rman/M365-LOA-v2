@@ -9908,6 +9908,43 @@ Describe 'Scenario evaluation -- 105-TeamsPhone' {
         $r.Tier | Should -Be 2
         $r.Savings | Should -Be 0
     }
+
+    It 'Conference-only PSTN rows with DR log not loaded keep the route-confirmation hedge' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 5; Conference = 5; DirectRouting = 0 } }
+        $tenant.PstnWindowDays = 90
+        $tenant.PstnDirectRoutingLoaded = $false
+        $s105 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
+        $results = Invoke-Scenarios -Scenarios @($s105) -Context $ctx -TenantContext $tenant
+        $r = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Match 'on their own do not prove a phone route'
+        $r.Text | Should -Match 'If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid'
+        $r.Tier | Should -Be 2
+        $r.Savings | Should -Be 0
+    }
+
+    It 'Conference-only PSTN rows with truncated DR log keep the route-confirmation hedge' {
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = @('MCOEV')
+        $tenant = New-TestTenantContext
+        $tenant.AvailableData = @('SignInData', 'ActivityData', 'PstnData')
+        $tenant.PstnCallProfile = @{ ($ctx.UPN) = @{ Total = 5; Conference = 5; DirectRouting = 0 } }
+        $tenant.PstnWindowDays = 90
+        $tenant.PstnDirectRoutingLoaded = $true
+        $tenant.PstnDirectRoutingComplete = $false
+        $s105 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
+        $results = Invoke-Scenarios -Scenarios @($s105) -Context $ctx -TenantContext $tenant
+        $r = $results | Where-Object { $_.Tag -eq 'TEAMS_PHONE' } | Select-Object -First 1
+        $r | Should -Not -BeNullOrEmpty
+        $r.Text | Should -Match 'on their own do not prove a phone route'
+        $r.Text | Should -Match 'If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid'
+        $r.Tier | Should -Be 2
+        $r.Savings | Should -Be 0
+    }
 }
 
 # ============================================================

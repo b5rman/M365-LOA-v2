@@ -177,19 +177,18 @@
                 # do not add the TEAMS_PHONE rec; CALLING_PLAN_SHELFWARE below is independent
             } else {
                 $rec = [Recommendation]::new()
-                # When an authoritative PSTN/DR determination was made (a nonzero call log on
-                # either side, or a both-zero conclusion with the Direct Routing log loaded AND
-                # complete) the route note below already carries that determination: the nonzero
-                # arms state it outright, and the fully-authoritative both-zero arm presents the
-                # two authoritative zero counts and lets them speak -- its explicit determination
-                # sentence was deliberately trimmed (2026-07-28 card review). Either way the
-                # pre-DR-collection hedge ("If using Direct Routing ... review with the
-                # Teams administrator") is stale and contradicts it -- collapse the preamble to
-                # the factual opener. Keep the full hedge verbatim on the PstnData-unavailable /
-                # DR-not-loaded / truncated paths where asking the Teams administrator is still
-                # genuinely the right next step. Savings/Tier/Confidence are unchanged below --
+                # Collapse the stale "If using Direct Routing ... this is valid" hedge only
+                # when the route note already carries a complete Direct Routing determination
+                # (live route proved, or an authoritative log with DR loaded AND complete).
+                # Conference-only PSTN rows set $tpRouteAuthoritative via the CP path even
+                # when DR was never loaded or was truncated -- those still need the hedge,
+                # because conference rows do not prove a phone route and the DR tail then
+                # says the DR log was not counted. Savings/Tier/Confidence are unchanged --
                 # 0 calls is not proof of no route; the note keeps its own safety framing.
-                $tpPreamble = if ($tpRouteAuthoritative) {
+                $tpPreamble = if (
+                    $tpLiveRoute -or
+                    ($tpRouteAuthoritative -and $tpDrLoaded -and $tpDrComplete)
+                ) {
                     "Teams Phone SKU assigned but no Microsoft Calling Plan detected."
                 } else {
                     "Teams Phone SKU assigned but no Microsoft Calling Plan detected. If using Direct Routing, Operator Connect, or Teams Phone Mobile, this is valid. If no PSTN route is configured, review with the Teams administrator."

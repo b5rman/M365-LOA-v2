@@ -16,7 +16,7 @@ Pester test count the change was gated on. The current release is summarised in
 - **Conditional Access (and risk-based CA) findings are no longer raised on accounts
   with sign-in blocked.** CA does not evaluate if nobody can sign in. Defender for
   Office 365 on those mailboxes is still reported, because mail still flows.
-- **Test coverage**: gated on 6,172 passing Pester tests (5 added, measured against the
+- **Test coverage**: gated on 6,174 passing Pester tests (7 added, measured against the
   6,167 on the previous release).
 
 ### v0.9.191 -- The 300-seat warning counts the seats the limit is actually on
