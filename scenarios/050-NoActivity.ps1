@@ -564,24 +564,30 @@
             # its cost was never this swap's to claim. Exactly the reasoning BF-132 already
             # applied to the Cloud PC subtotal, generalised to the rest of the stack.
             #
-            # Gated on $noActBaseSku being non-null ON PURPOSE. With no base suite there is
-            # nothing to carve the add-ons away FROM, and the Cloud-PC-with-no-suite path is
-            # exactly the population BF-132 protects -- so that path stays byte-identical and
-            # this stays additive: a plain single-suite holder carves out nothing and every
-            # figure it already booked is unchanged.
+            # UNGATED, and the first draft's $noActBaseSku gate was wrong (local review). That
+            # gate reasoned "no base suite means nothing to carve the add-ons away FROM", which
+            # confused BF-132's Cloud PC carve-out ($cpcMonthly050, a separate variable) with
+            # this one. The Cloud-PC-with-no-suite population is precisely the E3 arm below, so
+            # gating on a base suite left that arm holding the whole defect: a
+            # CPC_E_2C_4GB_128GB + PROJECTPREMIUM account was told to "consider Microsoft 365
+            # E3" at EUR 157.56/yr, when E3 does not contain Project and the post-swap stack
+            # (E3 39.67 + Project 52.80 = 92.47/mo) costs MORE than the 86.40/mo it replaces --
+            # a booked saving on a move that raises spend. Reproduced against the real Evaluate.
+            #
+            # Still additive where it should be: a plain single-suite holder and a Cloud-PC-only
+            # holder both carve out nothing, since the filter drops the base suite and every
+            # CPC_/Windows_365_ spelling. With $noActBaseSku null the `-ne` comparison simply
+            # keeps every non-Cloud-PC licence, which is the correct answer for that arm.
             #
             # Deliberately carves out an add-on the TARGET may itself subsume (a standalone the
             # target bundles), which under-claims rather than over-claims. That is the repo's
             # standing direction, and the redundant-hold question belongs to 070-DuplicateDetection.
             $addonMonthly050 = [decimal]0
-            $addonSkus050 = @()
-            if ($noActBaseSku) {
-                $addonSkus050 = @($ctx.SkuList | Where-Object {
-                    $_ -ne $noActBaseSku -and
-                    ($_ -replace '[\u200B\uFEFF]', '') -notmatch '^(CPC_|Windows_365_)'
-                })
-                foreach ($addonSku050 in $addonSkus050) { $addonMonthly050 += Get-SkuMonthlyPrice $addonSku050 }
-            }
+            $addonSkus050 = @($ctx.SkuList | Where-Object {
+                $_ -ne $noActBaseSku -and
+                ($_ -replace '[\u200B\uFEFF]', '') -notmatch '^(CPC_|Windows_365_)'
+            })
+            foreach ($addonSku050 in $addonSkus050) { $addonMonthly050 += Get-SkuMonthlyPrice $addonSku050 }
             # Disclosure follows the amount ACTUALLY subtracted, never the presence of an add-on
             # (the $cpcRetainedNote050 rule directly above): an unpriced add-on moves no money and
             # narrating "EUR 0.00/mo excluded" would be false precision.
@@ -689,7 +695,21 @@
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'NO_ACTIVITY'; $rec.Category = 'No Activity'
                     $naStack050 = ($ctx.SkuList | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
-                    $rec.Text = "No M365 workload activity was measured for this account, but it signed in recently and holds no suite that a cheaper plan could replace -- the licences here are add-ons ($naStack050). Some add-ons, Project and Visio among them, publish no per-user usage report, so an absence of workload activity does not establish that they are unused. Review with the account's owner whether these licences are still needed."
+                    # Local review, medium: $noActBaseSku is null in TWO different states --
+                    # the account genuinely holds no suite, and the SKU catalogue was not
+                    # available to answer the question at all ($noActSkuData null at :551-556,
+                    # which leaves it null whatever the account holds). Asserting "these are
+                    # add-ons" in the second state calls Microsoft 365 E5 an add-on, which the
+                    # pre-existing SPE_E5-with-null-SkuData fixture reproduces exactly. The
+                    # orchestrator dereferences SkuData.SuiteIncludes.Count right after
+                    # Initialize-SkuData, so a live run aborts before reaching here -- but an
+                    # unreachable-today falsehood is still a falsehood, and this file is invoked
+                    # directly by tests and ad hoc previews. So the two states get two sentences.
+                    $rec.Text = if ($noActSkuData) {
+                        "No M365 workload activity was measured for this account, but it signed in recently and holds no suite that a cheaper plan could replace -- the licences here are add-ons ($naStack050). Some add-ons, Project and Visio among them, publish no per-user usage report, so an absence of workload activity does not establish that they are unused. Review with the account's owner whether these licences are still needed."
+                    } else {
+                        "No M365 workload activity was measured for this account, but it signed in recently. The license catalogue was not available on this run, so whether a cheaper plan could replace what this account holds ($naStack050) could not be established. Review with the account's owner whether these licences are still needed."
+                    }
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                     $results.Add($rec)
                     return $results.ToArray()

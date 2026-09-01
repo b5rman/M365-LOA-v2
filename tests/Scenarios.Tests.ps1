@@ -62895,6 +62895,43 @@ Describe 'A suite swap needs a suite to swap -- add-on-only stacks are not offer
         $card[0].Savings | Should -Be ([math]::Round(($suitePrice - $e1Price) * 12, 2))
         $card[0].Text | Should -Not -Match 'excluded from the savings figure' -Because 'nothing is retained, so nothing may be disclosed as excluded'
     }
+
+    # Local review, HIGH: the first draft gated the carve-out on $noActBaseSku, which left the
+    # Cloud PC arm holding the whole defect -- that arm IS the no-suite population. Reproduced
+    # against the real Evaluate before the fix: CPC + Project Premium booked EUR 157.56/yr to
+    # "consider Microsoft 365 E3", when E3 contains no Project and the post-swap stack
+    # (E3 + Project) costs MORE per month than the stack it replaces. A booked saving on a move
+    # that raises spend is the worst shape this card can take, so it is pinned by arithmetic
+    # derived from the catalogue rather than by a literal.
+    It 'a Cloud PC account with an unrelated add-on is not sold a swap that costs more' {
+        $cpcSku = 'CPC_E_2C_4GB_128GB'; $addonSku = 'PROJECTPREMIUM'
+        $cpcPrice = Get-SkuMonthlyPrice $cpcSku
+        $addonPrice = Get-SkuMonthlyPrice $addonSku
+        $e3Price = Get-SkuMonthlyPrice 'SPE_E3'
+        foreach ($pr in @($cpcPrice, $addonPrice, $e3Price)) { $pr | Should -BeGreaterThan 0 -Because 'an unpriced input would make this vacuous' }
+        # The premise, stated plainly: the stack AFTER the proposed swap costs more than the
+        # stack before it. If a price-list edit ever makes the swap genuinely cheaper, this
+        # fails loudly and asks to be revisited rather than passing on a changed meaning.
+        ($e3Price + $addonPrice) | Should -BeGreaterThan ($cpcPrice + $addonPrice) -Because 'buying E3 while keeping the add-on must cost more than the Cloud PC plus add-on it replaces'
+
+        $ctx = New-AddonOnlyCtx @($cpcSku, $addonSku)
+        $ctx.HasCpcEnterprise = $true
+        $ctx.MonthlyCost = $cpcPrice + $addonPrice
+        $ctx.AnnualCost  = $ctx.MonthlyCost * 12
+        $r = @(Invoke-Scenarios -Scenarios @($script:noSuite050) -Context $ctx -TenantContext (New-TestTenantContext))
+        $card = @($r | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        $card.Count | Should -Be 1
+
+        $defectFigure = [math]::Round((($ctx.MonthlyCost - $cpcPrice) - $e3Price) * 12, 2)
+        $card[0].Savings | Should -Not -Be $defectFigure -Because 'this is the exact figure the defect booked'
+        $card[0].Savings | Should -Be 0 -Because 'the add-on survives the swap, so there is no positive delta to book'
+        # A Tier-1 rec with Savings 0 is booked at FULL AnnualCost by OutputWriter unless the
+        # exact-figure hatch is stamped -- without this assertion the fix would swap a EUR 157.56
+        # overstatement for a EUR 1,036.80 one.
+        $card[0].Metadata.ContainsKey('NoActRightsizeSave') | Should -BeTrue -Because 'the D5 trap books full AnnualCost on a Tier-1 rec whose Savings is 0'
+        $card[0].Metadata['NoActRightsizeSave'] | Should -Be 0
+        $card[0].Text | Should -Not -Match 'Potential savings' -Because 'no figure may be quoted for a swap that does not save'
+    }
 }
 
 Describe 'BF-190-CAP: a cross-family move must be purchasable, not merely affordable' {

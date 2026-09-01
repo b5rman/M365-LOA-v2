@@ -246,7 +246,7 @@
                 if ($r.Tag -notin @('MDO_COMPLIANCE','CA_MDO_COMBINED')) { continue }
                 $r.ComplianceCost = 0
                 $r.Confidence = 'Review'
-                $r.Text += " NOTE: this account has an Exchange Online mailbox, but the license it holds ($mbxNames110) entitles no mailbox. The mailbox itself is therefore unlicensed. Buying Defender for Office 365 would pay to protect an object the license does not cover. Establish why the mailbox exists, then either license it or remove it."
+                $r.Text += " NOTE: this account has an Exchange Online mailbox, but the license it holds ($mbxNames110) entitles no mailbox. The mailbox itself is therefore unlicensed. Buying Defender for Office 365 would pay to protect an object the license does not cover. Review whether this mailbox should be licensed for Exchange Online or removed, since the license held today does not cover it."
             }
         }
 

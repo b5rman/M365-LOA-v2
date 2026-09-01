@@ -24,8 +24,14 @@ Pester test count the change was gated on. The current release is summarised in
   cheaper suite included the add-on's price -- even though the cheaper suite does
   not contain it and the add-on stays on the account. The figure now covers the
   suite alone, and the card names the licence that is being kept and left out of the
-  total. On the two tenants on file this changes no published figure; it removes a
-  way for one to be overstated.
+  total.
+- **One version of that could have recommended spending more.** On an account with a
+  Cloud PC and an unrelated add-on, the same arithmetic quoted a saving of EUR 157.56
+  a year for moving to Microsoft 365 E3 -- but E3 does not contain the add-on, so the
+  licences left after the move would have cost more per month than the ones before
+  it. That card no longer quotes a figure, and says instead that the usage pattern
+  should be reviewed against the current stack. On the two tenants on file none of
+  this changes a published figure; it removes ways for one to be wrong.
 - **A mailbox its licence does not cover is now named as such.** Two accounts on
   Microsoft 365 F1 have a real mailbox that is protected by Defender for Office 365
   policies, and the report's only comment was that they lacked the Defender licence
@@ -35,7 +41,7 @@ Pester test count the change was gated on. The current release is summarised in
   cost, and asks for the mailbox to be licensed or removed. It makes this claim only
   where every licence on the account is one the catalogue actually knows, so an
   unrecognised product is never treated as proof that no mailbox is included.
-- **Test coverage**: gated on 6,223 passing Pester tests (7 added, measured against
+- **Test coverage**: gated on 6,225 passing Pester tests (9 added, measured against
   the 6,216 on the previous release).
 
 ### v0.9.198 -- Tile subtitles read the same way
