@@ -257,14 +257,16 @@ BeforeAll {
 }
 
 Describe 'Scenario contract compliance' {
-    It 'All 67 scenario files load successfully' {
+    It 'All 68 scenario files load successfully' {
         # 116-CloudLicensingHealth retired (RC2): its per-user TRIAL_LICENSE claim was
         # structurally unverifiable (Graph does not attribute individual seat assignments
         # to specific subscriptions, so a mixed trial+paid SKU cannot say WHICH user is on
         # the trial seat). The correct, verifiable trial signal already exists at the
         # subscription level (SkuInventory CSV 'Is Trial' column, heatmap SUB_ALERTS tile).
         # 274-UnattendedRpaReview added 2026-08-29 (EX-10): 66 -> 67.
-        $script:allScenarios.Count | Should -Be 67
+        # 176-PowerBiActivityRightsize added 2026-09-01 (Power BI activity-log
+        # right-sizing from the Power BI Admin activity events): 67 -> 68.
+        $script:allScenarios.Count | Should -Be 68
     }
 
     It 'All scenarios have required keys' {
@@ -298,7 +300,7 @@ Describe 'Scenario contract compliance' {
     }
 
     It 'DependsOn contains only valid dependency names' {
-        $validDeps = @('SignInData', 'ActivityData', 'ActivationsData', 'PstnData')
+        $validDeps = @('SignInData', 'ActivityData', 'ActivationsData', 'PstnData', 'PbiActivityData')
         foreach ($s in $script:allScenarios) {
             foreach ($dep in $s.DependsOn) {
                 $dep | Should -BeIn $validDeps -Because "$($s._SourceFile) declares unknown DependsOn: $dep"
@@ -63285,6 +63287,392 @@ Describe 'BF-190-CAP: a cross-family move must be purchasable, not merely afford
             $card.Text | Should -Not -Match 'has\s\s+Business-family seats assigned'
             $card.Text | Should -Not -Match 'on assigned seats \(\)'
             $card.Text | Should -Not -Match '\(\s*assigned;'
+        }
+    }
+}
+
+# ============================================================
+# Task 4 -- 176-PowerBiActivityRightsize
+# ============================================================
+Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-sizing)' {
+    BeforeAll {
+        # The scenario calls Resolve-PbiViewerEligibility, and the fixtures below build their
+        # profiles with the REAL ConvertTo-PbiUserProfile rather than hand-shaping a
+        # hashtable -- a hand-built profile keeps passing after the collector's shape moves.
+        Import-Module "$PSScriptRoot\..\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking
+        $script:s176 = $script:allScenarios | Where-Object { $_.Tag -eq 'PBI_SHELFWARE' }
+        # Read the figure from the live price list, never a hardcoded 145.20: a CSV price
+        # change must move this test's expectation with it, not break it.
+        $script:pbiProMonthly = Get-SkuMonthlyPrice 'POWER_BI_PRO'
+        $script:pbiProAnnual = [math]::Round($script:pbiProMonthly * 12, 2)
+        $script:pbiEur = [char]0x20AC
+    }
+
+    function script:New-Pbi176Ctx {
+        param([string[]]$SkuList = @('POWER_BI_PRO'))
+        $ctx = New-BaseUserContext
+        $ctx.SkuList = $SkuList
+        $ctx.AnnualCost = 145.20
+        $ctx.MonthlyCost = 12.10
+        $ctx.LicenseAssignmentPath = 'Direct'
+        $ctx.LicenseGroups = ''
+        return $ctx
+    }
+
+    function script:New-Pbi176Row {
+        param(
+            [string]$Activity,
+            [string]$WorkspaceId = '',
+            [string]$Upn = 'testuser@contoso.com',
+            [string]$CreationTime = '2026-08-20T10:00:00Z'
+        )
+        $o = [ordered]@{ UserId = $Upn; Activity = $Activity; CreationTime = $CreationTime }
+        if (-not [string]::IsNullOrWhiteSpace($WorkspaceId)) { $o['WorkspaceId'] = $WorkspaceId }
+        return [PSCustomObject]$o
+    }
+
+    function script:New-Pbi176Ws {
+        param([string]$Name, [switch]$Free, [switch]$Ppu, [switch]$Trial)
+        return @{
+            Name              = $Name
+            CapacityId        = 'cap-1'
+            Sku               = $(if ($Free) { 'F64' } elseif ($Trial) { 'FT1' } elseif ($Ppu) { 'PPU' } else { 'Pro' })
+            AllowsFreeViewers = [bool]$Free
+            IsPpu             = [bool]$Ppu
+            IsTrial           = [bool]$Trial
+        }
+    }
+
+    function script:New-Pbi176Tenant {
+        param(
+            [object[]]$Rows = @(),
+            [hashtable]$WorkspaceMap = @{},
+            [bool]$Complete = $true,
+            [int]$Days = 28,
+            [switch]$OmitCompleteKey
+        )
+        $t = New-TestTenantContext
+        $t.AvailableData = @($t.AvailableData) + 'PbiActivityData'
+        $t.PbiActivityProfile = ConvertTo-PbiUserProfile -Rows $Rows
+        $t.PbiWorkspaceMap = $WorkspaceMap
+        $t.PbiActivityWindowDays = $Days
+        $t.PbiActivityLoaded = $true
+        $t.HasQualifyingPbiCapacity = $true
+        # OmitCompleteKey reproduces a context that never carried the completeness answer at
+        # all -- distinct from a measured $false, and it must book exactly as little.
+        if (-not $OmitCompleteKey) { $t.PbiActivityComplete = $Complete }
+        return $t
+    }
+
+    function script:New-Pbi176Prior {
+        param([string]$Tag, [decimal]$Savings = 0, [string]$Sku = '')
+        $r = [Recommendation]::new()
+        $r.Tag = $Tag; $r.Savings = $Savings; $r.Tier = 2; $r.Confidence = 'Medium'; $r.Text = 'prior stub'
+        if (-not [string]::IsNullOrWhiteSpace($Sku)) { $r.Metadata = @{ FlaggedSkus = [string[]]@($Sku) } }
+        $list = [System.Collections.Generic.List[Recommendation]]::new()
+        $list.Add($r)
+        return @{ $Tag = $list }
+    }
+
+    # An all-F64 viewer: the one shape that books the PBI_VIEWER_FREE money.
+    function script:New-Pbi176FreeViewerTenant {
+        param([int]$Days = 28)
+        return New-Pbi176Tenant -Rows @(
+            (New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-f64')
+            (New-Pbi176Row -Activity 'ViewDashboard' -WorkspaceId 'ws-f64')
+        ) -WorkspaceMap @{ 'ws-f64' = (New-Pbi176Ws -Name 'Finance Reporting' -Free) } -Days $Days
+    }
+
+    It 'Scenario is registered with the expected contract' {
+        $script:s176 | Should -Not -BeNullOrEmpty
+        $script:s176.Priority | Should -Be 176
+        $script:s176.Tier | Should -Be 2
+        $script:s176.Confidence | Should -Be 'Review'
+        # Distinct from 175's 'Power BI Review' and 240's 'Power BI Pro Overlap' by design --
+        # the primary-category rollups must not merge SKU overlap with activity right-sizing.
+        $script:s176.Category | Should -Be 'Power BI Activity Review'
+        $script:s176.Category | Should -Not -Be 'Power BI Review'
+        @($script:s176.DependsOn).Count | Should -Be 1
+        $script:s176.DependsOn | Should -Contain 'PbiActivityData'
+    }
+
+    It 'Stays silent for an unlicensed account' {
+        $ctx = New-Pbi176Ctx
+        $ctx.IsLicensed = $false
+        & $script:s176.Evaluate $ctx @{} (New-Pbi176Tenant) | Should -BeNullOrEmpty
+    }
+
+    It 'Stays silent when the account holds no standalone Power BI Pro' {
+        $ctx = New-Pbi176Ctx -SkuList @('SPE_E3')
+        & $script:s176.Evaluate $ctx @{} (New-Pbi176Tenant) | Should -BeNullOrEmpty
+    }
+
+    It 'Defers to a 010 removal claim (DISABLED_ACCOUNT), and fires on the same fixture without it' {
+        $ctx = New-Pbi176Ctx
+        $tenant = New-Pbi176Tenant
+        & $script:s176.Evaluate $ctx (New-Pbi176Prior -Tag 'DISABLED_ACCOUNT') $tenant | Should -BeNullOrEmpty
+        # Control: the deference is what silences it, not the fixture.
+        $rec = & $script:s176.Evaluate $ctx @{} $tenant
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tag | Should -Be 'PBI_SHELFWARE'
+    }
+
+    It 'Defers to 050 NO_ACTIVITY' {
+        $ctx = New-Pbi176Ctx
+        & $script:s176.Evaluate $ctx (New-Pbi176Prior -Tag 'NO_ACTIVITY') (New-Pbi176Tenant) | Should -BeNullOrEmpty
+    }
+
+    It 'Defers to a savings-bearing full-cost removal (DORMANT)' {
+        $ctx = New-Pbi176Ctx
+        & $script:s176.Evaluate $ctx (New-Pbi176Prior -Tag 'DORMANT' -Savings 100) (New-Pbi176Tenant) | Should -BeNullOrEmpty
+    }
+
+    It 'Defers SKU-precisely to a prior claim on POWER_BI_PRO, and not to a claim on another SKU' {
+        $ctx = New-Pbi176Ctx
+        $tenant = New-Pbi176Tenant
+        & $script:s176.Evaluate $ctx (New-Pbi176Prior -Tag 'PBI_OVERLAP' -Savings 145.20 -Sku 'POWER_BI_PRO') $tenant |
+            Should -BeNullOrEmpty
+        # SKU precision: a PBI_OVERLAP claiming a DIFFERENT licence leaves this seat's Pro
+        # unclaimed, so the finding must survive.
+        $rec = & $script:s176.Evaluate $ctx (New-Pbi176Prior -Tag 'PBI_OVERLAP' -Savings 60 -Sku 'PBI_PREMIUM_PER_USER') $tenant
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tag | Should -Be 'PBI_SHELFWARE'
+    }
+
+    It 'Stays silent for a PPU co-hold -- 175 owns every Premium Per User question' {
+        foreach ($ppu in @('PBI_PREMIUM_PER_USER', 'POWER_BI_PREMIUM_PER_USER')) {
+            $ctx = New-Pbi176Ctx -SkuList @('POWER_BI_PRO', $ppu)
+            & $script:s176.Evaluate $ctx @{} (New-Pbi176Tenant) |
+                Should -BeNullOrEmpty -Because "$ppu is 175's seat, and v1 never Frees a PPU holder"
+        }
+    }
+
+    It 'Stays silent next to a Pro-bearing E5 suite (240 owns it), and fires next to E3' {
+        $e5 = New-Pbi176Ctx -SkuList @('SPE_E5', 'POWER_BI_PRO')
+        & $script:s176.Evaluate $e5 @{} (New-Pbi176Tenant) | Should -BeNullOrEmpty
+        # Control: E3 does not bundle Power BI Pro, so nothing else claims this seat.
+        $e3 = New-Pbi176Ctx -SkuList @('SPE_E3', 'POWER_BI_PRO')
+        $rec = & $script:s176.Evaluate $e3 @{} (New-Pbi176Tenant)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tag | Should -Be 'PBI_SHELFWARE'
+    }
+
+    It 'Stays silent for an author -- authoring needs Pro, so there is nothing to propose' {
+        $tenant = New-Pbi176Tenant -Rows @(
+            (New-Pbi176Row -Activity 'EditReport' -WorkspaceId 'ws-f64')
+            (New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-f64')
+        ) -WorkspaceMap @{ 'ws-f64' = (New-Pbi176Ws -Name 'Finance Reporting' -Free) }
+        $tenant.PbiActivityProfile['testuser@contoso.com'].Role | Should -Be 'Author' -Because 'the fixture must really classify as Author'
+        & $script:s176.Evaluate (New-Pbi176Ctx) @{} $tenant | Should -BeNullOrEmpty
+    }
+
+    It 'Stays silent on unclassified operations -- Unknown proves use, never a viewer role' {
+        $tenant = New-Pbi176Tenant -Rows @(
+            (New-Pbi176Row -Activity 'ExploreDataset' -WorkspaceId 'ws-f64')
+        ) -WorkspaceMap @{ 'ws-f64' = (New-Pbi176Ws -Name 'Finance Reporting' -Free) }
+        $tenant.PbiActivityProfile['testuser@contoso.com'].Role | Should -Be 'Unknown' -Because 'the fixture must really classify as Unknown'
+        & $script:s176.Evaluate (New-Pbi176Ctx) @{} $tenant | Should -BeNullOrEmpty
+    }
+
+    It 'Books the Pro reclaim for a viewer whose whole view set is on F64+ capacity' {
+        $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176FreeViewerTenant)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tag | Should -Be 'PBI_VIEWER_FREE'
+        $rec.Tier | Should -Be 2
+        $rec.Savings | Should -Be $script:pbiProAnnual
+        # Never High: v1 checks the report's workspace only, not its semantic model.
+        $rec.Confidence | Should -Be 'Medium'
+        ([string[]]$rec.Metadata['FlaggedSkus']) | Should -Contain 'POWER_BI_PRO'
+        $rec.Text | Should -Match '28 days'
+        $rec.Text | Should -Not -Match '90 days' -Because 'the activity log holds ~28 days -- printing the audit period would overstate the evidence'
+        $rec.Text | Should -Match ([regex]::Escape('Fabric (Free)'))
+        $rec.Text | Should -Match 'semantic model'
+        $rec.Text | Should -Match 'ViewDashboard, ViewReport' -Because 'the card names the viewer operations actually seen'
+        $rec.Text | Should -Match 'All 1 viewed workspace' -Because 'the card states how many qualifying workspaces were checked'
+        $rec.Text | Should -Match ([regex]::Escape("Potential annual savings: $script:pbiEur$($script:pbiProAnnual.ToString('N2'))."))
+    }
+
+    It 'Blocks the downgrade when one viewed workspace is not on qualifying capacity' {
+        $tenant = New-Pbi176Tenant -Rows @(
+            (New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-f64')
+            (New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')
+        ) -WorkspaceMap @{
+            'ws-f64' = (New-Pbi176Ws -Name 'Finance Reporting' -Free)
+            'ws-pro' = (New-Pbi176Ws -Name 'Sales Shared')
+        }
+        $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} $tenant
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
+        $rec.Tier | Should -Be 2
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        # A zero card must never stamp a claim -- it would suppress a later scenario's real one.
+        $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        $rec.Text | Should -Match 'Sales Shared' -Because 'the card names the workspace that blocks the downgrade'
+        $rec.Text | Should -Match 'F64\+ or Premium P capacity'
+        $rec.Text | Should -Match '28 days'
+    }
+
+    It 'Blocks the downgrade on a PPU workspace and names PPU as the cause' {
+        $tenant = New-Pbi176Tenant -Rows @(
+            (New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-ppu')
+        ) -WorkspaceMap @{ 'ws-ppu' = (New-Pbi176Ws -Name 'Exec Analytics' -Ppu) }
+        $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} $tenant
+        $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
+        $rec.Savings | Should -Be 0
+        $rec.Text | Should -Match 'PPU workspace Exec Analytics'
+    }
+
+    It 'Blocks the downgrade on trial capacity and names the trial as the cause' {
+        # A Fabric trial is F4 or F64 for 60 days and then falls back to Pro, so capacity that
+        # is guaranteed to disappear can never justify freeing a viewer.
+        $tenant = New-Pbi176Tenant -Rows @(
+            (New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-trial')
+        ) -WorkspaceMap @{ 'ws-trial' = (New-Pbi176Ws -Name 'Pilot Space' -Trial) }
+        $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} $tenant
+        $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
+        $rec.Savings | Should -Be 0
+        $rec.Text | Should -Match 'trial capacity workspace Pilot Space'
+    }
+
+    It 'Books the Pro reclaim for a measured zero on a COMPLETE activity log' {
+        $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176Tenant -Complete $true)
+        $rec.Tag | Should -Be 'PBI_SHELFWARE'
+        $rec.Tier | Should -Be 2
+        $rec.Savings | Should -Be $script:pbiProAnnual
+        # Review, never High: 28 days is far shorter than the rest of the audit's window.
+        $rec.Confidence | Should -Be 'Review'
+        ([string[]]$rec.Metadata['FlaggedSkus']) | Should -Contain 'POWER_BI_PRO'
+        $rec.Text | Should -Match '28 days'
+        # 095's proxy hedge belongs to a card built on Office/SharePoint activity. 176 measured
+        # Power BI itself, so repeating that sentence here would understate its own evidence.
+        $rec.Text | Should -Not -Match 'Power BI Service usage is not captured'
+    }
+
+    It 'Books NOTHING for a zero on a TRUNCATED activity log -- absence cannot be proven' {
+        $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176Tenant -Complete $false)
+        $rec.Tag | Should -Be 'PBI_SHELFWARE'
+        $rec.Tier | Should -Be 2
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        $rec.Text | Should -Match 'truncated'
+    }
+
+    It 'Books NOTHING when the completeness key is ABSENT -- unmeasured is not measured-complete' {
+        $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176Tenant -OmitCompleteKey)
+        $rec.Tag | Should -Be 'PBI_SHELFWARE'
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        $rec.Text | Should -Match 'truncated'
+    }
+
+    It 'Names the licensing group when the Pro is group-assigned, and stays quiet on a direct assignment' {
+        $ctx = New-Pbi176Ctx
+        $ctx.LicenseAssignmentPath = 'Group'
+        $ctx.LicenseGroups = 'LICP_PowerBI_Pro'
+        $rec = & $script:s176.Evaluate $ctx @{} (New-Pbi176Tenant)
+        $rec.Text | Should -Match 'LICP_PowerBI_Pro'
+        $rec.Text | Should -Match 'change the group membership, not the user'
+        # Control: a directly assigned licence has no group to redirect the admin to.
+        $direct = New-Pbi176Ctx
+        $direct.LicenseGroups = 'LICP_PowerBI_Pro'   # populated but not the assignment path
+        $recD = & $script:s176.Evaluate $direct @{} (New-Pbi176Tenant)
+        $recD.Text | Should -Not -Match 'change the group membership'
+        $recD.Text | Should -Not -Match 'LICP_PowerBI_Pro'
+    }
+
+    It 'Prints the REAL collected window, not a fixed 28' {
+        $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176Tenant -Days 7)
+        $rec.Text | Should -Match 'last 7 days'
+        $rec.Text | Should -Not -Match '28 days'
+        $free = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176FreeViewerTenant -Days 7)
+        $free.Tag | Should -Be 'PBI_VIEWER_FREE'
+        $free.Text | Should -Match 'last 7 days'
+    }
+
+    It 'Books nothing and quotes nothing when Power BI Pro has no price row' {
+        # $script:minimalSkuData is the SAME hashtable Get-SkuMonthlyPrice reads from the
+        # module-scoped $script:SkuData, so mutating .MonthlyPrices here reaches the scenario.
+        $originalPrice = $script:minimalSkuData.MonthlyPrices['POWER_BI_PRO']
+        try {
+            $script:minimalSkuData.MonthlyPrices['POWER_BI_PRO'] = 0
+            $zeroEuro = [regex]::Escape("$script:pbiEur" + '0.00')
+
+            $shelf = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176Tenant)
+            $shelf.Tag | Should -Be 'PBI_SHELFWARE'
+            $shelf.Savings | Should -Be 0
+            $shelf.Confidence | Should -Be 'Review'
+            $shelf.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $shelf.Text | Should -Match 'not in the current price list'
+            $shelf.Text | Should -Not -Match $zeroEuro
+
+            $free = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176FreeViewerTenant)
+            $free.Tag | Should -Be 'PBI_VIEWER_FREE'
+            $free.Savings | Should -Be 0
+            $free.Confidence | Should -Be 'Review'
+            $free.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $free.Text | Should -Match 'not in the current price list'
+            $free.Text | Should -Not -Match $zeroEuro
+        } finally {
+            $script:minimalSkuData.MonthlyPrices['POWER_BI_PRO'] = $originalPrice
+        }
+    }
+
+    It 'Every tag this scenario emits is Tier 2 -- never Tier 1' {
+        # A Tier-1 rec with Savings=0 is booked at the row's FULL AnnualCost by OutputWriter,
+        # which is exactly what the two zero-booking cards here must never trigger.
+        $blockedTenant = New-Pbi176Tenant -Rows @(
+            (New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')
+        ) -WorkspaceMap @{ 'ws-pro' = (New-Pbi176Ws -Name 'Sales Shared') }
+        $emitted = @(
+            (& $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176Tenant))
+            (& $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176FreeViewerTenant))
+            (& $script:s176.Evaluate (New-Pbi176Ctx) @{} $blockedTenant)
+        )
+        @($emitted | ForEach-Object { $_.Tag }) | Should -Be @('PBI_SHELFWARE', 'PBI_VIEWER_FREE', 'PBI_VIEWER_BLOCKED')
+        foreach ($r in $emitted) { $r.Tier | Should -Be 2 -Because "$($r.Tag) must never reach OutputWriter's Tier-1 full-cost rule" }
+    }
+
+    It 'Stays silent on non-human accounts -- 026 owns an add-on on a room, shared or phone identity' {
+        foreach ($flag in @('IsRoomOrEquipment', 'IsPhoneResource', 'IsSharedMailbox')) {
+            $ctx = New-Pbi176Ctx
+            $ctx.$flag = $true
+            & $script:s176.Evaluate $ctx @{} (New-Pbi176Tenant) |
+                Should -BeNullOrEmpty -Because "$flag marks a non-human identity, where an activity-log role verdict means nothing"
+        }
+    }
+
+    It 'DependsOn gate: skipped when PbiActivityData is not advertised, fires when it is' {
+        $ctx = New-Pbi176Ctx
+        $withToken = New-Pbi176Tenant
+        $noToken = New-Pbi176Tenant
+        $noToken.AvailableData = @($noToken.AvailableData | Where-Object { $_ -ne 'PbiActivityData' })
+        @(Invoke-Scenarios -Scenarios @($script:s176) -Context $ctx -TenantContext $noToken |
+            Where-Object { $_.Tag -eq 'PBI_SHELFWARE' }).Count | Should -Be 0
+        $fired = @(Invoke-Scenarios -Scenarios @($script:s176) -Context $ctx -TenantContext $withToken)
+        $fired.Count | Should -Be 1
+        $fired[0].Tag | Should -Be 'PBI_SHELFWARE'
+        # The engine fills Category from the definition, so the rendered card lands on its own
+        # tile rather than merging into 175's.
+        $fired[0].Category | Should -Be 'Power BI Activity Review'
+    }
+
+    It 'Renders inside the assessment-text budget, with the euro figure in the last sentence' {
+        foreach ($rec in @(
+                (& $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176Tenant)),
+                (& $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176FreeViewerTenant))
+            )) {
+            $sentences = @(& $script:atxSentences $rec.Text)
+            $sentences.Count | Should -BeGreaterThan 1 -Because "$($rec.Tag) must render as several bullets, not one run-on"
+            foreach ($s in $sentences) {
+                if ($s -match $script:atxCalloutLead) { continue }
+                (& $script:atxWordCount $s) | Should -BeLessOrEqual 40 -Because "$($rec.Tag) sentence renders as one bullet: $s"
+            }
+            # The euro badge is lifted only from a TRAILING money sentence.
+            $sentences[-1] | Should -BeLike 'Potential annual savings:*'
+            (& $script:atxChip $rec.Text) | Should -Not -BeNullOrEmpty -Because "$($rec.Tag) books money, so the figure must chip"
         }
     }
 }
