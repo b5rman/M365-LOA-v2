@@ -1,10 +1,31 @@
 # Changelog
 
-Current: **v0.9.197**
+Current: **v0.9.198**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.198 -- Tile subtitles read the same way
+
+- **The tile subtitles had drifted into four different grammars.** The one most of
+  them use is a contrast -- what the account has, then what is missing ("Phone
+  license, no calling activity") -- and 32 subtitles follow it. Seventeen did not:
+  some joined two fragments with a semicolon, one used an ampersand, nine used a
+  slash where the word "or" belonged, and three ended with an instruction that only
+  repeated the tile's own name. Those now read like the rest.
+- **One subtitle was also inconsistent about spelling.** "No licence" was the only
+  British spelling in a report that says "license" everywhere else, including its
+  column headings.
+- **One was quietly wrong.** The Business Review tile said "needs review", which is
+  accurate but says nothing; the obvious replacement, naming an unpriced downgrade
+  target, would have been wrong, because that tile also covers the case where app
+  usage data was missing. It now says the amount is unconfirmed, which is true of
+  both.
+- **A guard keeps the form from drifting again.** It covers both subtitle maps --
+  the predefined tiles and the larger auto-generated one that actually grows.
+- **Test coverage**: gated on 6,217 passing Pester tests (1 added, measured against
+  the 6,216 on the previous release).
 
 ### v0.9.197 -- Dashboard tiles line up, and a renewal shows how soon it is
 

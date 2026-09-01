@@ -2655,6 +2655,30 @@ Describe 'M365-Heatmap.ps1 -- tab/section intro copy sweep (guide-refresh Task 5
         $fnBody | Should -Not -BeLike '*-- plan seat reductions before these dates*' -Because 'the bare-imperative wording it replaces must not survive'
     }
 
+    It 'Tile subtitles keep one house form -- no semicolons, ampersands, or slashes meaning or' {
+        # The subtitles had drifted into four different grammars. The house form is the
+        # comma contrast already used 32 times ('Phone license, no calling activity') --
+        # what they have, then what is missing. This bans the forms that broke it, over
+        # BOTH maps. Real abbreviations (E3/E5, CA/MDO, web/mobile) are not slashes
+        # standing in for 'or' and stay allowed.
+        $src = Get-Content -LiteralPath "$PSScriptRoot\..\M365-Heatmap.ps1" -Raw
+        $tileDescs = [regex]::Matches($src, "Label='[^']+';\s*Desc='([^']+)'") | ForEach-Object { $_.Groups[1].Value }
+        $autoStart = $src.IndexOf('$_autoTileDesc')
+        $autoBlock = $src.Substring($autoStart, $src.IndexOf("`n}", $autoStart) - $autoStart)
+        $autoDescs = [regex]::Matches($autoBlock, "(?m)^\s*'[^']+'\s*=\s*'([^']+)'") | ForEach-Object { $_.Groups[1].Value }
+        $all = @($tileDescs) + @($autoDescs)
+        $all.Count | Should -BeGreaterThan 140 -Because 'both subtitle maps must be found, or this guard checks nothing'
+
+        foreach ($t in $all) {
+            $t | Should -Not -Match ';'      -Because "a semicolon joining two fragments breaks the house form -- got: $t"
+            $t | Should -Not -Match '&'      -Because "use 'and', not an ampersand -- got: $t"
+            $t | Should -Not -Match 'licence' -Because "this codebase spells it 'license' (Assigned Licenses, Annual License Cost) -- got: $t"
+            if ($t -notmatch 'E3/E5|CA/MDO|P1/P2|web/mobile|F1/F3|E1/E3') {
+                $t | Should -Not -Match '[a-z]/[a-z]' -Because "a slash standing in for 'or' breaks the house form -- got: $t"
+            }
+        }
+    }
+
     It 'Tab buttons and panels stay positionally aligned -- showTab keys on DOM position' {
         # showTab(idx) does: querySelectorAll('.panel')[i].toggle(i===idx) and the same for
         # '.tab-btn'. Both are keyed on DOM POSITION, not on the onclick value or the id.
