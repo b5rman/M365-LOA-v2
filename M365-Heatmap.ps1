@@ -467,7 +467,7 @@ $tileDefs = @(
     [PSCustomObject]@{ Label='Dormant Cloud PC';       Desc='No connection hours recorded'; CatKey='^dormant.cloud.pc$';        TagKey=@('CPC_DORMANT','CPC_NEVER_SIGNED_IN'); Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Cloud PC Review';        Desc='Under 10 connected hours recorded';    CatKey='^cloud.pc.review$';           TagKey=@('CPC_LOW_USAGE');          Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Unused Add-Ons';           Desc='No activation detected';          CatKey='^shelfware$';                     TagKey=@('INACTIVE_ADDON');         Color='#3ddad7'; Tier=1 }
-    [PSCustomObject]@{ Label='Copilot Reclaim';        Desc='No Copilot usage and no readiness';      CatKey='^copilot.reclaim$';               TagKey=@('COPILOT_RECLAIM');        Color='#3ddad7'; Tier=1 }
+    [PSCustomObject]@{ Label='Copilot Reclaim';        Desc='No recorded Copilot use or readiness';      CatKey='^copilot.reclaim$';               TagKey=@('COPILOT_RECLAIM');        Color='#3ddad7'; Tier=1 }
     # COLD_STORAGE keeps 050's default category 'No Activity' -- tag-driven, and it lives in
     # the Tier-2 section below (see its own note there).
     # BF-142: BACKGROUND_SYNC no longer does. 050 now stamps 'Background Sync Only' on both
@@ -551,8 +551,8 @@ $_autoTileDesc = @{
     'Inactive Mailbox'                 = 'Unlicensed inactive mailbox'
     'Litigation Hold'                  = 'Active hold on mailbox'
     'Room/Equipment'                   = 'Room or equipment mailbox'
-    'Non-Human Account Review'         = 'Shared or room on a premium suite'
-    'Non-Human Add-On'                 = 'Interactive add-on on a room account'
+    'Non-Human Account Review'         = 'Non-human account on a premium suite'
+    'Non-Human Add-On'                 = 'Interactive add-on, non-human account'
     'Device Account Review'            = 'Only device-class SKUs assigned'
     'Legacy Service Account'           = 'Legacy service account pattern'
     'Teams Unbundling'                 = 'Zero Teams usage on suite'

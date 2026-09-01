@@ -2673,9 +2673,11 @@ Describe 'M365-Heatmap.ps1 -- tab/section intro copy sweep (guide-refresh Task 5
             $t | Should -Not -Match ';'      -Because "a semicolon joining two fragments breaks the house form -- got: $t"
             $t | Should -Not -Match '&'      -Because "use 'and', not an ampersand -- got: $t"
             $t | Should -Not -Match 'licence' -Because "this codebase spells it 'license' (Assigned Licenses, Annual License Cost) -- got: $t"
-            if ($t -notmatch 'E3/E5|CA/MDO|P1/P2|web/mobile|F1/F3|E1/E3') {
-                $t | Should -Not -Match '[a-z]/[a-z]' -Because "a slash standing in for 'or' breaks the house form -- got: $t"
-            }
+            # STRIP the approved abbreviations, then check. Skipping the whole subtitle
+            # when one appears let a genuine slash-as-or ride along beside it -- e.g.
+            # 'Web/mobile access, licence/service mismatch' passed the earlier form.
+            $slashChecked = $t -replace 'E3/E5|CA/MDO|P1/P2|web/mobile|F1/F3|E1/E3', ''
+            $slashChecked | Should -Not -Match '[a-z]/[a-z]' -Because "a slash standing in for 'or' breaks the house form -- got: $t"
         }
     }
 
