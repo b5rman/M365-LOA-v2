@@ -8,8 +8,8 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### v0.9.193 -- Customer CSV money, data-quality wording, and Excel euro signs
 
-- **The executive-summary CSV no longer prints an unrounded binary float.** Duplicate
-  Licenses on the Labeau run read `413,15999999999997` because `$addRow` wrote the
+- **The executive-summary CSV no longer prints an unrounded binary float.** The
+  `Duplicate Licenses` row on the Labeau run read `413,15999999999997` because `$addRow` wrote the
   summed `[double]` as-is. Money amounts are now rounded to two decimal places at that
   single choke point. Subscription-alert rows still pass `LockedOut` / `Enabled (Trial)`
   through as text -- those are status strings, not currency. The `.txt`, heatmap and
