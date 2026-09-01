@@ -41183,16 +41183,36 @@ Describe 'Batch C2 -- BF-091: 050 right-size targets follow the held suite Teams
     }
 
     It 'No premium base in the stack keeps the with-Teams target (unknown must not enlarge the figure)' {
-        # An add-on-only paid stack: no member of the premium set, so no Teams position can be
-        # read. The dearer with-Teams target is kept, which is the conservative answer.
-        $mo = Get-SkuMonthlyPrice 'VISIOCLIENT'
-        $c = New-C2NoActCtx 'VISIOCLIENT' $mo
-        $c.MonthlyCost = 40; $c.AnnualCost = 480
+        # RE-POINTED TO THE CLOUD PC ARM. This test is about the TEAMS POSITION rule --
+        # an unresolvable base keeps the dearer with-Teams target, so 'unknown' cannot
+        # enlarge the figure. Its original fixture was VISIOCLIENT alone, which made it
+        # assert a EUR 375.60 right-size from Visio to Office 365 E1 -- and E1 contains no
+        # Visio, so that pinned the very defect a live run surfaced on a Project holder.
+        # The E1 arm now refuses an add-on-only stack, so a null base is no longer
+        # reachable there; it still is on the Cloud PC arm, where E3 carries prerequisites
+        # the Cloud PC genuinely depends on. Same rule, same conservative direction, on the
+        # arm where the premise still holds.
+        $mo = Get-SkuMonthlyPrice 'CPC_E_2C_4GB_128GB'
+        $mo | Should -BeGreaterThan 0 -Because 'an unpriced fixture would make the figure below vacuous'
+        $c = New-C2NoActCtx 'CPC_E_2C_4GB_128GB' $mo
+        $c.HasCpcEnterprise = $true
+        $c.CpcDaysSinceSignIn = 3
         $res = Invoke-Scenarios -Scenarios @($script:c2s050) -Context $c -TenantContext $script:c2t050
         $rec = @($res | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })[0]
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Not -Match 'no Teams'
-        $rec.Savings | Should -Be ([math]::Round((40 - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2))
+        # WHAT THIS CAN ACTUALLY PROVE (CodeRabbit #241 -- the negative match alone was
+        # vacuous, and adding a positive one showed why). With no resolvable premium base the
+        # card names NO target: the add-on carve-out removes every non-Cloud-PC licence from
+        # the delta, so on this arm the figure is MonthlyCost - cpc - (everything else) - E3
+        # price, which is negative by construction, and the no-figure arm renders instead.
+        # The original invariant -- "an unresolvable base keeps the dearer with-Teams target"
+        # -- is therefore unreachable here, and what replaced it is STRONGER in the same
+        # direction: unknown cannot enlarge the figure because no figure is booked at all.
+        # Asserted positively so this cannot pass on an empty or unrelated string.
+        $rec.Savings | Should -Be 0 -Because 'an unresolvable base must not book a right-size saving'
+        $rec.Text | Should -Match 'Review whether the usage pattern justifies' -Because 'the no-figure arm is what renders, and it must actually be this card'
+        $rec.Text | Should -Not -Match ([char]0x20AC) -Because 'no euro figure may be quoted for a downgrade the card cannot justify'
+        $rec.Text | Should -Not -Match 'no Teams' -Because 'an unresolvable base never resolves to the no-Teams (cheaper) target'
     }
 }
 
@@ -62755,6 +62775,240 @@ Describe 'BF-PSTN-UNMEASURED: a hedged card renders no savings BADGE, whatever a
         $txt = ($res | ForEach-Object { $_.Text }) -join ' '
         $txt | Should -Match 'Direct Routing call log was incomplete'
         $txt | Should -Not -Match 'were not collected on this run'
+    }
+}
+
+Describe 'A mailbox the licence does not entitle is named, and not priced as an add-on buy' {
+    # LIVE, Labeau 20260901_172423: two M365_F1_COMM accounts hold a REAL cloud mailbox
+    # (Exchange: UserMailbox / Cloud / 3.8 MB and 14.2 MB) and are genuinely in MDO policy
+    # scope -- so the MDO sentence is NOT false and must keep standing. But M365_F1_COMM
+    # carries ExchangeTier 'None' and no EXCHANGE* token: it entitles NO mailbox. The card
+    # named only 'assign MDO P1, EUR 20.76' while the mailbox's own existence is unlicensed.
+    BeforeAll { $script:mbx110 = $script:allScenarios | Where-Object { $_.Priority -eq 110 } }
+
+    It 'an F1 account with a real mailbox gets the disclosure and no add-on price' {
+        $c = New-BaseUserContext
+        $c.SkuList = @('M365_F1_COMM'); $c.MailboxType = 'UserMailbox'
+        $c.MdoPolicyCoverage = 'SafeAttachments; SafeLinks'; $c.MdoCoverageNonBuiltIn = $true
+        $r = @(Invoke-Scenarios -Scenarios @($script:mbx110) -Context $c -TenantContext (New-TestTenantContext))
+        $card = @($r | Where-Object { $_.Tag -eq 'MDO_COMPLIANCE' })
+        $card.Count | Should -Be 1 -Because 'the policy scope is real, so the card stays'
+        $card[0].Text | Should -Match 'entitles no mailbox'
+        $card[0].Text | Should -Match 'covered by \d+ Defender for Office 365' -Because 'the MDO finding is true and must not be rewritten away'
+        $card[0].ComplianceCost | Should -Be 0 -Because 'pricing an add-on is not a remedy when the object itself is unlicensed'
+        $card[0].Confidence | Should -Be 'Review'
+    }
+
+    It 'CONTROL: a licence that DOES entitle a mailbox keeps its price and its confidence' {
+        $c = New-BaseUserContext
+        $c.SkuList = @('ENTERPRISEPACK'); $c.MailboxType = 'UserMailbox'
+        $c.MdoPolicyCoverage = 'SafeAttachments; SafeLinks'; $c.MdoCoverageNonBuiltIn = $true
+        $r = @(Invoke-Scenarios -Scenarios @($script:mbx110) -Context $c -TenantContext (New-TestTenantContext))
+        $card = @($r | Where-Object { $_.Tag -eq 'MDO_COMPLIANCE' })
+        $card.Count | Should -Be 1
+        $card[0].Text | Should -Not -Match 'entitles no mailbox'
+        $card[0].ComplianceCost | Should -BeGreaterThan 0 -Because 'a genuine MDO gap on an entitled mailbox is still a real buy'
+    }
+
+    It 'an UNKNOWN spelling never produces the accusation -- the helper is mailbox-ASSUMED' {
+        # Test-SkuGrantsMailbox defaults to mailbox-assumed on token evidence, so a spelling
+        # the catalogue does not know must not be read as 'entitles no mailbox'.
+        $c = New-BaseUserContext
+        $c.SkuList = @('SOME_UNKNOWN_SKU_SPELLING'); $c.MailboxType = 'UserMailbox'
+        $c.MdoPolicyCoverage = 'SafeAttachments'; $c.MdoCoverageNonBuiltIn = $true
+        $r = @(Invoke-Scenarios -Scenarios @($script:mbx110) -Context $c -TenantContext (New-TestTenantContext))
+        # The card must EXIST before its text is judged: a foreach over an empty result set
+        # runs zero times and the -Not -Match below would pass on a suppressed card, which is
+        # the vacuity this suite bans (CodeRabbit #241).
+        $cards = @($r | Where-Object { $_.Tag -eq 'MDO_COMPLIANCE' })
+        $cards.Count | Should -BeGreaterThan 0 -Because 'the MDO gap itself is real and must still be reported'
+        foreach ($card in $cards) {
+            $card.Text | Should -Not -Match 'entitles no mailbox' -Because 'unknown must never become an accusation'
+        }
+    }
+
+    # CodeRabbit #241, Major -- MEASURED against the real catalogue, where exactly two alias
+    # spellings have data only under their canonical: M365_E5_SUITE_COMPONENTS and
+    # SMB_BUSINESS. Both are the documented exceptions to PR #181's drift guard, which is why
+    # a reviewer reasoning from that guard concluded the gap was unreachable. SMB_BUSINESS is
+    # Microsoft 365 Apps for business and grants NO mailbox, so the un-resolved probe was
+    # suppressing this finding on exactly the product it exists to catch.
+    It 'a held alias whose catalogue data lives under its canonical still reaches the finding' {
+        $c = New-BaseUserContext
+        $c.SkuList = @('SMB_BUSINESS'); $c.MailboxType = 'UserMailbox'
+        $c.MdoPolicyCoverage = 'SafeAttachments'; $c.MdoCoverageNonBuiltIn = $true
+        $r = @(Invoke-Scenarios -Scenarios @($script:mbx110) -Context $c -TenantContext (New-TestTenantContext))
+        $cards = @($r | Where-Object { $_.Tag -eq 'MDO_COMPLIANCE' })
+        $cards.Count | Should -BeGreaterThan 0 -Because 'the MDO gap is real for this account'
+        $cards[0].Text | Should -Match 'entitles no mailbox' -Because 'Apps for business grants no mailbox, and the alias hop is what lets the probe see that'
+        $cards[0].ComplianceCost | Should -Be 0 -Because 'buying MDO for a mailbox the licence does not cover is not the remedy'
+    }
+}
+
+Describe 'A suite swap needs a suite to swap -- add-on-only stacks are not offered one' {
+    # LIVE DEFECT, Labeau 20260901_172423: jolien.lemahieu held POWER_BI_STANDARD +
+    # PROJECTPROFESSIONAL, no mailbox, and 050 offered Office 365 E1 at EUR 170.28/yr.
+    # E1 contains no Project, so the swap would have removed the entitlement and
+    # substituted an unrelated product -- and the same card's next sentence said the
+    # account has no Exchange mailbox while proposing a mailbox suite.
+    #
+    # The right-size fired on 050:281 (Cloud PC OR recent sign-in) and never checked
+    # whether a suite was held: $noActBaseSku was resolved but its only reader picked a
+    # SENTENCE. The finding (nothing measured on a paid licence) is real; the REMEDY was
+    # what could not be justified, so the stack now takes a Review card at 0.
+    BeforeAll {
+        $script:noSuite050 = $script:allScenarios | Where-Object { $_.Priority -eq 50 }
+        function script:New-AddonOnlyCtx {
+            param([string[]]$Skus)
+            $c = New-BaseUserContext
+            $c.SkuList = $Skus
+            $c.MonthlyCost = 29.30; $c.AnnualCost = 351.60
+            $c.DaysSinceSignIn = 7; $c.LastSignIn = '2026-08-25'; $c.SignInDataLoaded = $true
+            $c.MailboxType = ''
+            $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            $c
+        }
+    }
+
+    It 'an add-on-only stack is never offered Office 365 E1' {
+        $r = @(Invoke-Scenarios -Scenarios @($script:noSuite050) -Context (New-AddonOnlyCtx @('POWER_BI_STANDARD','PROJECTPROFESSIONAL')) -TenantContext (New-TestTenantContext))
+        $card = @($r | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        $card.Count | Should -Be 1 -Because 'the finding is real -- only the remedy was wrong'
+        $card[0].Text | Should -Not -Match 'Office 365 E1' -Because 'E1 contains no Project; the swap would remove the entitlement'
+        $card[0].Text | Should -Not -Match 'Microsoft 365 E3'
+        $card[0].Savings | Should -Be 0 -Because 'no defensible replacement means no booked saving'
+        $card[0].Confidence | Should -Be 'Review'
+        $card[0].Tier | Should -Be 2 -Because 'a Tier-1 rec with Savings 0 is booked at FULL AnnualCost by OutputWriter (the D5 trap)'
+        $card[0].Text | Should -Match 'no per-user usage report' -Because 'Project usage is unmeasurable, so absence of activity is not evidence of non-use'
+    }
+
+    It 'CONTROL: a stack that DOES hold a suite still gets its right-size offer' {
+        # Without this the gate could pass by suppressing every right-size card.
+        $r = @(Invoke-Scenarios -Scenarios @($script:noSuite050) -Context (New-AddonOnlyCtx @('ENTERPRISEPACK')) -TenantContext (New-TestTenantContext))
+        $card = @($r | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        $card.Count | Should -Be 1
+        $card[0].Text | Should -Match 'Office 365 E1' -Because 'a real suite holder must still be offered the cheaper suite'
+    }
+
+    # Sol review (PR #241): the SAME defect one shape wider, and live before this PR.
+    # Both right-size legs priced the swap as (MonthlyCost - cpcMonthly050) - target, and
+    # MonthlyCost is the WHOLE stack -- so a suite-PLUS-add-on holder had the add-on's price
+    # booked as savings for a move to a target that does not contain it. The gate above only
+    # caught stacks with NO suite at all. Figures are derived from the live catalogue, never
+    # hardcoded: a price-list edit must move the expectation with the code, not fail the test.
+    It 'a suite-plus-add-on stack books only the SUITE delta, not the add-on it keeps' {
+        $suitePrice = Get-SkuMonthlyPrice 'ENTERPRISEPACK'
+        $addonPrice = Get-SkuMonthlyPrice 'PROJECTPROFESSIONAL'
+        $e1Price    = Get-SkuMonthlyPrice 'STANDARDPACK'
+        $suitePrice | Should -BeGreaterThan 0 -Because 'a zero here would make the assertion vacuous'
+        $addonPrice | Should -BeGreaterThan 0 -Because 'an unpriced add-on carves nothing out and could not fail'
+
+        $ctx = New-AddonOnlyCtx @('ENTERPRISEPACK','PROJECTPROFESSIONAL')
+        $ctx.MonthlyCost = $suitePrice + $addonPrice
+        $ctx.AnnualCost  = $ctx.MonthlyCost * 12
+        $r = @(Invoke-Scenarios -Scenarios @($script:noSuite050) -Context $ctx -TenantContext (New-TestTenantContext))
+        $card = @($r | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        $card.Count | Should -Be 1
+
+        $expected = [math]::Round(($suitePrice - $e1Price) * 12, 2)
+        $card[0].Savings | Should -Be $expected -Because 'Office 365 E1 replaces the suite only; Project Plan 3 survives the swap and its cost was never this swap to claim'
+        $wholeStack = [math]::Round((($suitePrice + $addonPrice) - $e1Price) * 12, 2)
+        $card[0].Savings | Should -Not -Be $wholeStack -Because 'this is the exact figure the defect booked'
+        $card[0].Text | Should -Match 'excluded from the savings figure' -Because 'the retained add-on must be disclosed, not silently dropped'
+        $card[0].Text | Should -Match 'Project' -Because 'the disclosure names what is kept'
+    }
+
+    It 'CONTROL: a plain single-suite holder carves out nothing and is byte-unaffected' {
+        # Without this the carve-out could pass by subtracting on every stack.
+        $suitePrice = Get-SkuMonthlyPrice 'ENTERPRISEPACK'
+        $e1Price    = Get-SkuMonthlyPrice 'STANDARDPACK'
+        $ctx = New-AddonOnlyCtx @('ENTERPRISEPACK')
+        $ctx.MonthlyCost = $suitePrice; $ctx.AnnualCost = $suitePrice * 12
+        $r = @(Invoke-Scenarios -Scenarios @($script:noSuite050) -Context $ctx -TenantContext (New-TestTenantContext))
+        $card = @($r | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        $card[0].Savings | Should -Be ([math]::Round(($suitePrice - $e1Price) * 12, 2))
+        $card[0].Text | Should -Not -Match 'excluded from the savings figure' -Because 'nothing is retained, so nothing may be disclosed as excluded'
+    }
+
+    # Local review, HIGH: the first draft gated the carve-out on $noActBaseSku, which left the
+    # Cloud PC arm holding the whole defect -- that arm IS the no-suite population. Reproduced
+    # against the real Evaluate before the fix: CPC + Project Premium booked EUR 157.56/yr to
+    # "consider Microsoft 365 E3", when E3 contains no Project and the post-swap stack
+    # (E3 + Project) costs MORE per month than the stack it replaces. A booked saving on a move
+    # that raises spend is the worst shape this card can take, so it is pinned by arithmetic
+    # derived from the catalogue rather than by a literal.
+    It 'a Cloud PC account with an unrelated add-on is not sold a swap that costs more' {
+        $cpcSku = 'CPC_E_2C_4GB_128GB'; $addonSku = 'PROJECTPREMIUM'
+        $cpcPrice = Get-SkuMonthlyPrice $cpcSku
+        $addonPrice = Get-SkuMonthlyPrice $addonSku
+        $e3Price = Get-SkuMonthlyPrice 'SPE_E3'
+        foreach ($pr in @($cpcPrice, $addonPrice, $e3Price)) { $pr | Should -BeGreaterThan 0 -Because 'an unpriced input would make this vacuous' }
+        # The premise, stated plainly: the stack AFTER the proposed swap costs more than the
+        # stack before it. If a price-list edit ever makes the swap genuinely cheaper, this
+        # fails loudly and asks to be revisited rather than passing on a changed meaning.
+        ($e3Price + $addonPrice) | Should -BeGreaterThan ($cpcPrice + $addonPrice) -Because 'buying E3 while keeping the add-on must cost more than the Cloud PC plus add-on it replaces'
+
+        $ctx = New-AddonOnlyCtx @($cpcSku, $addonSku)
+        $ctx.HasCpcEnterprise = $true
+        $ctx.MonthlyCost = $cpcPrice + $addonPrice
+        $ctx.AnnualCost  = $ctx.MonthlyCost * 12
+        $r = @(Invoke-Scenarios -Scenarios @($script:noSuite050) -Context $ctx -TenantContext (New-TestTenantContext))
+        $card = @($r | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        $card.Count | Should -Be 1
+
+        $defectFigure = [math]::Round((($ctx.MonthlyCost - $cpcPrice) - $e3Price) * 12, 2)
+        $card[0].Savings | Should -Not -Be $defectFigure -Because 'this is the exact figure the defect booked'
+        $card[0].Savings | Should -Be 0 -Because 'the add-on survives the swap, so there is no positive delta to book'
+        # A Tier-1 rec with Savings 0 is booked at FULL AnnualCost by OutputWriter unless the
+        # exact-figure hatch is stamped -- without this assertion the fix would swap a EUR 157.56
+        # overstatement for a EUR 1,036.80 one.
+        $card[0].Metadata.ContainsKey('NoActRightsizeSave') | Should -BeTrue -Because 'the D5 trap books full AnnualCost on a Tier-1 rec whose Savings is 0'
+        $card[0].Metadata['NoActRightsizeSave'] | Should -Be 0
+        $card[0].Text | Should -Not -Match 'Potential savings' -Because 'no figure may be quoted for a swap that does not save'
+    }
+
+    # CodeRabbit #241, Major -- CONFIRMED by reproduction before the fix. The suite-less guard
+    # lived INSIDE the right-size block, which only runs when the account signed in within 30
+    # days or holds a Cloud PC. The same jolien stack at 45 days -- neither recent nor dormant
+    # on a tenant configured with a larger -InactiveSignInDays -- walked past it into the
+    # flat-removal branch and booked the FULL stack at Tier 1 / High. The window is real, not
+    # theoretical, so it is pinned at both ends.
+    It 'the add-on-only determination holds outside the right-size sign-in window' {
+        foreach ($days in @(7, 45, 120)) {
+            $ctx = New-AddonOnlyCtx @('POWER_BI_STANDARD','PROJECTPROFESSIONAL')
+            $ctx.DaysSinceSignIn = $days
+            $t = New-TestTenantContext
+            $t['InactiveSignInDays'] = 180   # so $days is neither "recent" (<30) nor dormant
+            $r = @(Invoke-Scenarios -Scenarios @($script:noSuite050) -Context $ctx -TenantContext $t)
+            $card = @($r | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+            $card.Count | Should -Be 1 -Because "the seat still needs an assessment at $days days"
+            $card[0].Savings | Should -Be 0 -Because "at $days days the stack is still add-ons whose usage is unmeasurable"
+            $card[0].Tier | Should -Be 2 -Because "a Tier-1 rec with Savings 0 books full AnnualCost (D5) -- at $days days"
+            $card[0].Confidence | Should -Be 'Review'
+            $card[0].Text | Should -Match 'no per-user usage report' -Because "the reason must travel with the card at $days days"
+        }
+    }
+
+    It 'the card claims no sign-in recency, since it fires on paths where there is none' {
+        # $rightSize050Fired can be true via $hasCloudPc alone, so the old wording told a
+        # 400-day-idle Cloud PC holder it had "signed in recently" (CodeRabbit #241, minor).
+        # The fixture must actually REACH the right-size arm, or this passes for the wrong
+        # reason (CodeRabbit #241): with no Cloud PC and a 400-day sign-in, $rightSize050Fired
+        # is false and the card comes from flat removal, never exercising the branch the bug
+        # lived in. $hasCloudPc is (HasCpcEnterprise -or CpcStatus non-empty), and the guard
+        # under test sits in the NON-Cloud-PC-Enterprise arm -- so CpcStatus is the one input
+        # that makes $rightSize050Fired true while $hasRecentSignIn is false AND still lands
+        # here. HasCpcEnterprise would divert to the E3 arm instead.
+        $ctx = New-AddonOnlyCtx @('POWER_BI_STANDARD','PROJECTPROFESSIONAL')
+        $ctx.DaysSinceSignIn = 400
+        $ctx.CpcStatus = 'provisioned'
+        $ctx.HasCpcEnterprise = $false
+        $r = @(Invoke-Scenarios -Scenarios @($script:noSuite050) -Context $ctx -TenantContext (New-TestTenantContext))
+        $card = @($r | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        $card.Count | Should -Be 1
+        $card[0].Savings | Should -Be 0 -Because 'reaching the right-size arm must still not book a figure for an add-on-only stack'
+        $card[0].Text | Should -Match 'no per-user usage report' -Because 'this must be the add-on-only card, i.e. the right-size arm was genuinely reached'
+        $card[0].Text | Should -Not -Match 'signed in recently' -Because 'the card fires on paths where no recent sign-in exists'
     }
 }
 

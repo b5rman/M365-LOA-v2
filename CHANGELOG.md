@@ -1,10 +1,48 @@
 # Changelog
 
-Current: **v0.9.198**
+Current: **v0.9.199**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.199 -- A licence swap is only offered when there is a licence to swap
+
+- **An account holding no suite is no longer offered one.** A user holding only
+  Power BI and Project Plan 3 was told to replace her licences with Office 365 E1,
+  at a stated saving of EUR 170.28/yr. Office 365 E1 contains no Project, so acting
+  on it would have taken away the product she actually uses and replaced it with an
+  unrelated one -- and the same card said, two sentences later, that the account has
+  no mailbox, while proposing a mailbox suite. The finding behind it was sound
+  (nothing measured on a paid licence); only the proposed remedy was not. Such an
+  account now gets a review card with no figure attached, which says plainly that
+  Project and Visio publish no per-user usage report, so silence in the activity
+  data is the expected reading for them rather than evidence that nobody is using
+  them.
+- **A swap is now priced against the licence it actually replaces.** Where an
+  account held a suite *and* a separate add-on, the saving quoted for moving to a
+  cheaper suite included the add-on's price -- even though the cheaper suite does
+  not contain it and the add-on stays on the account. The figure now covers the
+  suite alone, and the card names the licence that is being kept and left out of the
+  total.
+- **One version of that could have recommended spending more.** On an account with a
+  Cloud PC and an unrelated add-on, the same arithmetic quoted a saving of EUR 157.56
+  a year for moving to Microsoft 365 E3 -- but E3 does not contain the add-on, so the
+  licences left after the move would have cost more per month than the ones before
+  it. That card no longer quotes a figure, and says instead that the usage pattern
+  should be reviewed against the current stack. On the two tenants on file none of
+  this changes a published figure; it removes ways for one to be wrong.
+- **A mailbox its licence does not cover is now named as such.** Two accounts on
+  Microsoft 365 F1 have a real mailbox that is protected by Defender for Office 365
+  policies, and the report's only comment was that they lacked the Defender licence
+  those policies need -- at EUR 20.76 a year. That was true but beside the point:
+  Microsoft 365 F1 grants no mailbox at all, so buying Defender would have paid to
+  protect something the licence does not cover. The report now says so, drops the
+  cost, and asks for the mailbox to be licensed or removed. It makes this claim only
+  where every licence on the account is one the catalogue actually knows, so an
+  unrecognised product is never treated as proof that no mailbox is included.
+- **Test coverage**: gated on 6,228 passing Pester tests (11 added, measured against
+  the 6,217 on the previous release).
 
 ### v0.9.198 -- Tile subtitles read the same way
 
