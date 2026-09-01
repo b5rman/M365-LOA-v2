@@ -1582,8 +1582,10 @@ Describe 'Shared formatRec render helpers stay byte-identical across heatmap + r
 
     It 'formatRec relabels Licensing Compliance Gap recs on Unlicensed CA Scope / Shared Mailbox Compliance' {
         $script:rpText | Should -Match 'formatRec\(u\.Rec, recTags, onlyTags, u\.Category\)'
-        $script:rpText | Should -Match "scopeCats\[category\] && mapped === gapLabel"
-        $script:rpText | Should -Match "'Unlicensed CA Scope':1, 'Shared Mailbox Compliance':1"
+        $fn = Get-JsFunction $script:rpText 'formatRec'
+        $fn | Should -Not -BeNullOrEmpty
+        $fn | Should -Match "const label = \(scopeCats\[category\] && mapped === gapLabel\) \? category : mapped;"
+        $fn | Should -Match "'Unlicensed CA Scope':1, 'Shared Mailbox Compliance':1"
     }
 
     It 'formatRec gap-heading assignment is byte-identical in heatmap and remplan' {
