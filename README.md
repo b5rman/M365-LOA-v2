@@ -380,7 +380,7 @@ scenarios/                               # 66 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 29 Pester test files, 6,216 tests
+tests/                                   # 29 Pester test files, 6,217 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -443,8 +443,29 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.197** -- latest change below; the full history (202 entries) is in
+Current: **v0.9.198** -- latest change below; the full history (203 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
+
+### v0.9.198 -- Tile subtitles read the same way
+
+- **The tile subtitles had drifted into four different grammars.** The one most of
+  them use is a contrast -- what the account has, then what is missing ("Phone
+  license, no calling activity") -- and 32 subtitles follow it. Seventeen did not:
+  some joined two fragments with a semicolon, one used an ampersand, nine used a
+  slash where the word "or" belonged, and three ended with an instruction that only
+  repeated the tile's own name. Those now read like the rest.
+- **One subtitle was also inconsistent about spelling.** "No licence" was the only
+  British spelling in a report that says "license" everywhere else, including its
+  column headings.
+- **One was quietly wrong.** The Business Review tile said "needs review", which is
+  accurate but says nothing; the obvious replacement, naming an unpriced downgrade
+  target, would have been wrong, because that tile also covers the case where app
+  usage data was missing. It now says the amount is unconfirmed, which is true of
+  both.
+- **A guard keeps the form from drifting again.** It covers both subtitle maps --
+  the predefined tiles and the larger auto-generated one that actually grows.
+- **Test coverage**: gated on 6,217 passing Pester tests (1 added, measured against
+  the 6,216 on the previous release).
 
 ### v0.9.197 -- Dashboard tiles line up, and a renewal shows how soon it is
 

@@ -453,11 +453,11 @@ $tileDefs = @(
     [PSCustomObject]@{ Label='Onboarding Watch';       Desc='New account (30-59d), no sign-in yet'; CatKey='^onboarding.watch$';           TagKey=@('ONBOARDING_WATCH');       Color='#5b89b6'; Tier=2 }
     [PSCustomObject]@{ Label='Zero M365 Usage';        Desc='No app activity in period';        CatKey='no.activity|zero.*usage';          TagKey=@('NO_ACTIVITY');            Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Admin Review';           Desc='Admin with productivity license';  CatKey='^admin review$';                   TagKey=@('ADMIN_REVIEW');           Color='#3ddad7'; Tier=1 }
-    [PSCustomObject]@{ Label='Shared Mailbox';         Desc='Licensed shared mailbox, review'; CatKey='^shared.mailbox$';              TagKey=@('SHARED_MAILBOX','SHARED_MAILBOX_HOLD','SHARED_MAILBOX_RETAIN'); Color='#3ddad7'; Tier=1 }
+    [PSCustomObject]@{ Label='Shared Mailbox';         Desc='Shared mailbox holding a license'; CatKey='^shared.mailbox$';              TagKey=@('SHARED_MAILBOX','SHARED_MAILBOX_HOLD','SHARED_MAILBOX_RETAIN'); Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Shared Mailbox Candidate'; Desc='Distribution-style mailbox'; CatKey='^shared.mailbox.candidate$'; TagKey=@('SHARED_MBX_CANDIDATE'); Color='#3ddad7'; Tier=1 }
     [PSCustomObject]@{ Label='Guest w/ Paid Licenses'; Desc='B2B guest holding a paid license'; CatKey='guest';                            TagKey=@('GUEST_REVIEW');           Color='#3ddad7'; Tier=1 }
-    [PSCustomObject]@{ Label='Automation Accounts';    Desc='Service/automation account';       CatKey='^automation.account$';             TagKey=@('AUTOMATION_ACCOUNT');     Color='#3ddad7'; Tier=1 }
-    [PSCustomObject]@{ Label='Dormant Admin Accounts'; Desc='Admin with no sign-in detected';   CatKey='dormant.admin';                    TagKey=@('DORMANT_ADMIN');          Color='#3ddad7'; Tier=1 }
+    [PSCustomObject]@{ Label='Automation Accounts';    Desc='Service or automation account';       CatKey='^automation.account$';             TagKey=@('AUTOMATION_ACCOUNT');     Color='#3ddad7'; Tier=1 }
+    [PSCustomObject]@{ Label='Dormant Admin Accounts'; Desc='Admin with no recent sign-in';   CatKey='dormant.admin';                    TagKey=@('DORMANT_ADMIN');          Color='#3ddad7'; Tier=1 }
     # BF-142: 150-CloudPcUtilization's CPC_DORMANT / CPC_NEVER_SIGNED_IN arms now set their
     # own rec.Category ('Dormant Cloud PC'), so this tile owns those rows by CatKey AND by
     # tag -- exactly the Onboarding Watch tile's shape above. Before the scenario carried a
@@ -467,7 +467,7 @@ $tileDefs = @(
     [PSCustomObject]@{ Label='Dormant Cloud PC';       Desc='No connection hours recorded'; CatKey='^dormant.cloud.pc$';        TagKey=@('CPC_DORMANT','CPC_NEVER_SIGNED_IN'); Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Cloud PC Review';        Desc='Under 10 connected hours recorded';    CatKey='^cloud.pc.review$';           TagKey=@('CPC_LOW_USAGE');          Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Unused Add-Ons';           Desc='No activation detected';          CatKey='^shelfware$';                     TagKey=@('INACTIVE_ADDON');         Color='#3ddad7'; Tier=1 }
-    [PSCustomObject]@{ Label='Copilot Reclaim';        Desc='Zero usage & zero readiness';      CatKey='^copilot.reclaim$';               TagKey=@('COPILOT_RECLAIM');        Color='#3ddad7'; Tier=1 }
+    [PSCustomObject]@{ Label='Copilot Reclaim';        Desc='No recorded Copilot use or readiness';      CatKey='^copilot.reclaim$';               TagKey=@('COPILOT_RECLAIM');        Color='#3ddad7'; Tier=1 }
     # COLD_STORAGE keeps 050's default category 'No Activity' -- tag-driven, and it lives in
     # the Tier-2 section below (see its own note there).
     # BF-142: BACKGROUND_SYNC no longer does. 050 now stamps 'Background Sync Only' on both
@@ -488,11 +488,11 @@ $tileDefs = @(
     [PSCustomObject]@{ Label='Expensive Cold Storage'; Desc='Inactive account, data-heavy';            CatKey='';                          TagKey=@('COLD_STORAGE');           Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Duplicate Coverage';     Desc='Standalone covered by suite';      CatKey='^duplicate.coverage$';             TagKey=@('DUPLICATE');              Color='#ffd166'; Tier=2 }
     # DUPLICATE_REVIEW keeps 070's default category 'Duplicate Coverage' -- tag-driven.
-    [PSCustomObject]@{ Label='Duplicate Review';       Desc='Possible duplicate, needs review'; CatKey='';                                 TagKey=@('DUPLICATE_REVIEW','DUPLICATE_NOTE'); Color='#ffd166'; Tier=2 }
+    [PSCustomObject]@{ Label='Duplicate Review';       Desc='Possible duplicate assignment'; CatKey='';                                 TagKey=@('DUPLICATE_REVIEW','DUPLICATE_NOTE'); Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Duplicate Assignment';    Desc='Same license via multiple paths';  CatKey='^overlapping.license$';           TagKey=@('OVERLAPPING','LICENSE_ERROR'); Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Standalone Licenses';    Desc='Standalone included in suite';     CatKey='standalone';                       TagKey=@('STANDALONE_APPS');        Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Inactive Teams Entitlement';       Desc='Suite bundles Teams, no usage';    CatKey='^teams.unbundling$';      TagKey=@('TEAMS_UNBUNDLING');       Color='#ffd166'; Tier=2 }
-    [PSCustomObject]@{ Label='Inactive Audio Conferencing';         Desc='E5 with no calling/conferencing';  CatKey='inactive.audio.conferencing';  TagKey=@('AUDIO_CONF_SHELFWARE'); Color='#ffd166'; Tier=2 }
+    [PSCustomObject]@{ Label='Inactive Audio Conferencing';         Desc='E5 with no calling or dial-in';  CatKey='inactive.audio.conferencing';  TagKey=@('AUDIO_CONF_SHELFWARE'); Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Bundle Opportunity';      Desc='Standalone apps cheaper as suite'; CatKey='bundle.opportunity';               TagKey=@('BUNDLE_OPPORTUNITY');     Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Web-Only Mailbox'; Desc='Web-only usage, <2 GB mailbox';  CatKey='^exchange.kiosk.candidate$';         TagKey=@('EXO_KIOSK');              Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Forwarding Mailbox Review'; Desc='Mailbox forwarding all mail';    CatKey='^forwarding.mailbox$';            TagKey=@('FORWARDING_MAILBOX');     Color='#ffd166'; Tier=2 }
@@ -500,15 +500,15 @@ $tileDefs = @(
 
     # ── Tier 3: Compliance & review (no direct savings) ──────────────────────
     [PSCustomObject]@{ Label='Licensing Compliance';      Desc='Missing CA/MDO entitlement';        CatKey='licensing.compliance|compliance.gap'; TagKey=@('COMPLIANCE_GAP','PIM_COMPLIANCE','CA_COMPLIANCE','MDO_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE'); Color='#ff9f80'; Tier=3; LicenseFilter='licensed'; LicenseFilterTags=@('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE') }
-    [PSCustomObject]@{ Label='Unlicensed CA Scope'; Desc='No licence; CA policy scope'; CatKey='^unlicensed.ca.scope$'; TagKey=@(); Color='#ff9f80'; Tier=3 }
+    [PSCustomObject]@{ Label='Unlicensed CA Scope'; Desc='In CA scope with no license'; CatKey='^unlicensed.ca.scope$'; TagKey=@(); Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Compliance Posture Review'; Desc='E5 Purview underutilized';         CatKey='^compliance.posture';               TagKey=@('PURVIEW_UNDERUTILIZED','PURVIEW_DLP_OVERLAP','PURVIEW_DLP_SCOPE','PURVIEW_DLP_EXCLUDED'); Color='#ff9f80'; Tier=3 }
     # Shares 110's tags with 'Licensing Compliance' -- category-only on purpose (the
     # category override is the only thing distinguishing the shared-mailbox variant).
-    [PSCustomObject]@{ Label='Shared Mailbox Gap'; Desc='Unlicensed; policy gap';      CatKey='^shared.mailbox.compliance$';       TagKey=@();                         Color='#ff9f80'; Tier=3 }
+    [PSCustomObject]@{ Label='Shared Mailbox Gap'; Desc='Unlicensed mailbox in policy scope';      CatKey='^shared.mailbox.compliance$';       TagKey=@();                         Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Data Gap';               Desc='Cloud PC usage not collected'; CatKey='data.gap';                         TagKey=@('DATA_GAP');               Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Mailbox Storage Warning'; Desc='Mailbox near capacity limit';     CatKey='mailbox.storage';                  TagKey=@('MAILBOX_STORAGE');        Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Unlicensed With Data';   Desc='No license but has mailbox data';  CatKey='^unlicensed.data.risk$|^inactive.mailbox$'; TagKey=@('UNLICENSED_DATA','UNLICENSED_OD_DATA','INACTIVE_MAILBOX_FREE'); Color='#ff9f80'; Tier=3 }
-    [PSCustomObject]@{ Label='Free License Overlap';    Desc='Self-service trial/free licenses'; CatKey='^viral.cleanup$';                 TagKey=@('VIRAL_CLEANUP');          Color='#ff9f80'; Tier=3 }
+    [PSCustomObject]@{ Label='Free License Overlap';    Desc='Self-service trial or free license'; CatKey='^viral.cleanup$';                 TagKey=@('VIRAL_CLEANUP');          Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Windows License Review';  Desc='Windows E3/E5 with no activation';    CatKey='^windows.license.waste$';      TagKey=@('WINDOWS_WASTE');          Color='#ff9f80'; Tier=3 }
 )
 
@@ -532,7 +532,7 @@ $_autoTileDesc = @{
     'E5 Upgrade'                       = 'E3 + add-ons, E5 simplifies'
     'EXO Plan 2 Downgrade'             = 'Plan 2 user under 50 GB'
     'EXO Plan 2 Review'                = 'Plan 2, usage data missing'
-    'Entra P2 Downgrade'               = 'Standalone P2, no PIM/risk-CA usage'
+    'Entra P2 Downgrade'               = 'Standalone P2, no PIM or risk-CA use'
     'Entra Suite Overlap'              = 'Entra add-ons covered by suite'
     'Intune Suite Overlap'             = 'Intune add-ons covered by suite'
     'Intune Review'                    = 'Intune assigned, 0 enrolled devices'
@@ -540,19 +540,19 @@ $_autoTileDesc = @{
     'E3 to Business Premium'           = 'E3 eligible for Business Premium'
     'O365 E3 to E1'                    = 'O365 E3 with no desktop app usage'
     'Business Downgrade'               = 'Premium suite, low feature usage'
-    'Business Review'                  = 'Possible downgrade, needs review'
+    'Business Review'                  = 'Downgrade candidate, amount unconfirmed'
     'Business Premium Inversion'       = 'Business Standard + add-ons exceed Premium'
     'Business Premium Security Review' = 'Premium security features unused'
     'Bundle Consolidation'             = 'Multiple SKUs replaceable by one suite'
     'App Arbitrage'                    = 'Standalone apps cheaper than suite'
-    'F3 to F1 Downgrade'              = 'F3 with zero email/OneDrive usage'
+    'F3 to F1 Downgrade'              = 'F3 with no email or OneDrive use'
     'Inactive Hold With License'       = 'Disabled + hold, license not needed'
     'Inactive Hold'                    = 'Disabled + hold, free SKU sufficient'
     'Inactive Mailbox'                 = 'Unlicensed inactive mailbox'
     'Litigation Hold'                  = 'Active hold on mailbox'
     'Room/Equipment'                   = 'Room or equipment mailbox'
-    'Non-Human Account Review'         = 'Shared/room with premium suite'
-    'Non-Human Add-On'                 = 'Interactive add-on on shared/room account'
+    'Non-Human Account Review'         = 'Non-human account on a premium suite'
+    'Non-Human Add-On'                 = 'Interactive add-on, non-human account'
     'Device Account Review'            = 'Only device-class SKUs assigned'
     'Legacy Service Account'           = 'Legacy service account pattern'
     'Teams Unbundling'                 = 'Zero Teams usage on suite'
@@ -562,8 +562,8 @@ $_autoTileDesc = @{
     'Compliance Posture Review'        = 'E5 Purview underutilized'
     'Never Activated'                  = 'Zero app activations'
     'Overlapping License'              = 'Redundant or duplicate SKU'
-    'Viral Cleanup'                    = 'Viral/trial SKU with paid suite'
-    'Shared Mailbox Gap'               = 'Unlicensed; policy gap'
+    'Viral Cleanup'                    = 'Viral or trial SKU beside a paid suite'
+    'Shared Mailbox Gap'               = 'Unlicensed mailbox in policy scope'
     'Stale Sign-In'                    = 'No sign-in but has M365 activity'
     'No Desktop'                       = 'Web-only Office usage detected'
     'Mobile Only'                      = 'Mobile-only Office usage detected'
@@ -619,15 +619,15 @@ $_autoTileDesc = @{
     'Power BI Review'                  = 'Power BI PPU + Pro overlap'
     'SharePoint Underutilization'      = 'E3/E5 user, zero SharePoint activity'
     'Stale App Activation'             = 'App activated long ago, zero usage'
-    'Unlicensed Data Risk'             = 'Unlicensed user with mailbox/OD data'
+    'Unlicensed Data Risk'             = 'Unlicensed user with mailbox or OneDrive data'
     'Usage Observation'                = 'Per-workload usage observation'
     'Teams Standalone Shelfware'       = 'Standalone Teams SKU, zero Teams usage'
     'Duplicate Person Review'          = 'Display name matches another licensed user'
     # EX-10 (274-UnattendedRpaReview): category keys + TagDisplay label keys -- an
     # uncovered tag auto-tiles under its DisplayMap label, so both spellings need entries.
-    'Unattended License Review'        = 'Unattended/RPA license on a named user account'
+    'Unattended License Review'        = 'Unattended RPA license on a named user account'
     'Unattended License Compliance'    = 'Interactive use on an unattended-only license'
-    'Unattended License'               = 'Unattended/RPA license on a named user account'
+    'Unattended License'               = 'Unattended RPA license on a named user account'
     'Unattended Compliance'            = 'Interactive use on an unattended-only license'
     # guide-refresh Task 3 (2026-07-20): 16 labels the GuideCoverage.Tests.ps1 drift-guard
     # flagged as auto-tiled (via category default or a tag not claimed by a predefined
