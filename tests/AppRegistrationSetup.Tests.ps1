@@ -329,6 +329,32 @@ Describe 'App-Registration setup: Fabric read-only admin API enablement (Task 7)
     It 'CONNECT: Connect-MgGraph requests Group.ReadWrite.All (delegated) -- without it, New-MgGroup / New-MgGroupMember / Get-MgGroupMember in STEP 9d always fail with 403, even for a Global Administrator, and the step silently degrades to the manual-only path' {
         $script:setupSource | Should -Match 'Connect-MgGraph\s+-Scopes\s+"[^"]+"\s*,\s*"[^"]+"\s*,\s*"Group\.ReadWrite\.All"'
     }
+
+    It 'GROUP LOOKUP: the displayName filter is collapsed to a single deterministic match with Select-Object -First 1' {
+        # displayName is not unique in Entra. Without the collapse, $fabricGroup can hold
+        # an ARRAY, and $fabricGroup.Id then yields an array that breaks every later
+        # -GroupId call. Mutation: delete the '| Select-Object -First 1' line -> this It fails.
+        $lookupMatch = [regex]::Match($script:setupSource, '\$fabricGroupMatches\s*=\s*@\(Get-MgGroup\s+-Filter(?<lookup>[^\r\n]*)\)(?<body>[\s\S]*?)if \(-not \$fabricGroup\)')
+        $lookupMatch.Success | Should -BeTrue -Because 'STEP 9d must resolve the group through a collected-then-collapsed lookup'
+        $lookupMatch.Groups['body'].Value | Should -Match '\$fabricGroup\s*=\s*\$fabricGroupMatches\s*\|\s*Select-Object\s+-First\s+1'
+        # And it must SAY when it picked one of several, rather than choosing silently.
+        $lookupMatch.Groups['body'].Value | Should -Match '\$fabricGroupMatches\.Count\s+-gt\s+1'
+        # The lookup itself pages fully, so a duplicate on page 2 is visible to the count.
+        $lookupMatch.Groups['lookup'].Value | Should -Match '\s-All(\s|$)'
+    }
+
+    It 'MEMBERSHIP: every Get-MgGroupMember call in STEP 9d carries -All (a member on a later page must not read as absent)' {
+        # There are exactly two: the pre-add existence probe and the post-add verification
+        # query that is the sole arbiter of $fabricGroupState. Without -All only the first
+        # page is returned, so a service principal already on page 2 reads as absent and the
+        # verification reports Failed on a group it really is in. Mutation: drop -All from
+        # either call -> this It fails.
+        $memberCalls = [regex]::Matches($script:setupSource, 'Get-MgGroupMember\s+-GroupId\s+\$fabricGroup\.Id[^\r\n]*')
+        $memberCalls.Count | Should -Be 2 -Because 'STEP 9d probes membership once and verifies it once'
+        foreach ($c in $memberCalls) {
+            $c.Value | Should -Match '\s-All(\s|$)' -Because "every membership query must page fully: $($c.Value)"
+        }
+    }
 }
 
 Describe 'App-Registration setup: retention collection needs no code change (chain honesty)' {

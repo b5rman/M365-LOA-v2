@@ -95,7 +95,7 @@ function Get-LoaTagDisplay {
         'PBI_OVERLAP'          = 'PBI PPU Overlap'
         'PBI_SHELFWARE'        = 'Power BI Pro Unused'
         'PBI_VIEWER_FREE'      = 'Power BI Viewer on Capacity'
-        'PBI_VIEWER_BLOCKED'   = 'Power BI Viewer Needs Pro'
+        'PBI_VIEWER_BLOCKED'   = 'Power BI Viewer Keeps Pro'
         'E5_VOICE'             = 'Inactive Audio Conferencing'
         'BUNDLE'               = 'Bundle Consolidation'
         'ARBITRAGE'            = 'E1 to Business Basic'

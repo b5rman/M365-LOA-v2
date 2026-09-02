@@ -63367,10 +63367,17 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         # OmitCompleteKey reproduces a context that never carried the completeness answer at
         # all -- distinct from a measured $false, and it must book exactly as little.
         if (-not $OmitCompleteKey) { $t.PbiActivityComplete = $Complete }
-        # DaysRead defaults to "the whole window", matching a complete collection; a truncated
-        # fixture passes the real figure. OmitDaysReadKey is the partial-context shape.
+        # DaysRead defaults to "the whole window" on a COMPLETE collection. On a truncated one
+        # it defaults to a genuinely partial figure instead: a fixture claiming the full window
+        # WAS read while also claiming the collection was cut short is a shape the collector
+        # cannot produce, and it let the "names what it READ" wording pass for the wrong reason.
+        # An explicit -DaysRead always wins. OmitDaysReadKey is the partial-context shape.
         if (-not $OmitDaysReadKey) {
-            $t.PbiActivityDaysRead = $(if ($DaysRead -ge 0) { $DaysRead } else { $Days })
+            $t.PbiActivityDaysRead = $(
+                if ($DaysRead -ge 0) { $DaysRead }
+                elseif ($Complete)   { $Days }
+                else                 { [math]::Min(12, $Days) }
+            )
         }
         return $t
     }
@@ -63589,6 +63596,12 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         $rec.Confidence | Should -Be 'Review'
         $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
         $rec.Text | Should -Match 'truncated'
+        # The truncated fixture's DaysRead default must be a PARTIAL figure: a context saying
+        # the whole 28-day window was read while also saying the collection was cut short is
+        # a shape the collector cannot emit, and the card then quotes a full window it never
+        # had. Mutation: default -Complete $false back to $Days -> this It fails.
+        $rec.Text | Should -Match 'of the Power BI activity log read before the collection was cut short'
+        $rec.Text | Should -Not -Match '28 days of the Power BI activity log'
     }
 
     It 'Books NOTHING when the completeness key is ABSENT -- unmeasured is not measured-complete' {
@@ -63681,8 +63694,11 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         $withToken = New-Pbi176Tenant
         $noToken = New-Pbi176Tenant
         $noToken.AvailableData = @($noToken.AvailableData | Where-Object { $_ -ne 'PbiActivityData' })
-        @(Invoke-Scenarios -Scenarios @($script:s176) -Context $ctx -TenantContext $noToken |
-            Where-Object { $_.Tag -eq 'PBI_SHELFWARE' }).Count | Should -Be 0
+        # Count EVERY result, not just PBI_SHELFWARE: the gate has to suppress the whole
+        # scenario, and a filter on one tag would stay green if the gate leaked a
+        # PBI_VIEWER_FREE or PBI_VIEWER_BLOCKED card instead.
+        @(Invoke-Scenarios -Scenarios @($script:s176) -Context $ctx -TenantContext $noToken).Count |
+            Should -Be 0 -Because 'the DependsOn gate suppresses the scenario entirely, not one of its tags'
         $fired = @(Invoke-Scenarios -Scenarios @($script:s176) -Context $ctx -TenantContext $withToken)
         $fired.Count | Should -Be 1
         $fired[0].Tag | Should -Be 'PBI_SHELFWARE'
@@ -63759,6 +63775,79 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         $rec.Text | Should -Match ([regex]::Escape('workspace Exec Analytics is on a capacity the admin API did not return'))
         $rec.Text | Should -Not -Match 'Premium Per User'
         $rec.Text | Should -Not -Match 'PPU'
+    }
+
+    It 'EVIDENCE GAP: the three unmeasurable blocker causes lead with "cannot be released on this evidence", never a determination' {
+        # NoWorkspaceId / UnknownWorkspace / UnresolvedCapacity all mean the audit could not
+        # CHECK the capacity rule, not that the content failed it. "This account still needs
+        # Power BI Pro" states a determination none of them carries.
+        $cases = @(
+            @{ Name = 'NoWorkspaceId'
+               Tenant = (New-Pbi176Tenant -Rows @((New-Pbi176Row -Activity 'ViewReport')) -WorkspaceMap @{}) }
+            @{ Name = 'UnknownWorkspace'
+               Tenant = (New-Pbi176Tenant -Rows @((New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-absent')) -WorkspaceMap @{}) }
+            @{ Name = 'UnresolvedCapacity'
+               Tenant = (New-Pbi176Tenant -Rows @((New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-unres')) `
+                            -WorkspaceMap @{ 'ws-unres' = (New-Pbi176Ws -Name 'Exec Analytics' -Unresolved) }) }
+        )
+        foreach ($c in $cases) {
+            $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} $c.Tenant
+            $rec | Should -Not -BeNullOrEmpty -Because "$($c.Name) must still produce a visible card"
+            $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
+            $rec.Tier | Should -Be 2
+            $rec.Savings | Should -Be 0
+            $rec.Confidence | Should -Be 'Review'
+            $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $rec.Text | Should -Match 'The Pro license cannot be released on this evidence -- ' -Because "$($c.Name) is an evidence gap"
+            $rec.Text | Should -Not -Match 'This account still needs Power BI Pro' -Because "$($c.Name) was never measured as failing the capacity rule"
+            # And the next step is confirming the workspace, not moving content whose
+            # location is the very thing in question.
+            $rec.Text | Should -Match 'Confirming the workspace and its capacity in the Power BI admin portal'
+            $rec.Text | Should -Not -Match 'Consider whether moving that content'
+        }
+    }
+
+    It 'DETERMINED: the four measured blocker causes keep the settled "still needs Power BI Pro" lead' {
+        # Mutation: route a determined code through the evidence-gap lead (or an evidence-gap
+        # code through this one) and one of these two Its fails.
+        $cases = @(
+            @{ Name = 'Ppu'
+               Tenant = (New-Pbi176Tenant -Rows @((New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-ppu')) `
+                            -WorkspaceMap @{ 'ws-ppu' = (New-Pbi176Ws -Name 'Exec Analytics' -Ppu) }) }
+            @{ Name = 'Trial'
+               Tenant = (New-Pbi176Tenant -Rows @((New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-trial')) `
+                            -WorkspaceMap @{ 'ws-trial' = (New-Pbi176Ws -Name 'Pilot Space' -Trial) }) }
+            @{ Name = 'InactiveCapacity'
+               Tenant = (New-Pbi176Tenant -Rows @((New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-susp')) `
+                            -WorkspaceMap @{ 'ws-susp' = (New-Pbi176Ws -Name 'Paused Space' -Suspended) }) }
+            @{ Name = 'NotOnCapacity'
+               Tenant = (New-Pbi176Tenant -Rows @((New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')) `
+                            -WorkspaceMap @{ 'ws-pro' = (New-Pbi176Ws -Name 'Sales Shared') }) }
+        )
+        foreach ($c in $cases) {
+            $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} $c.Tenant
+            $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
+            $rec.Savings | Should -Be 0
+            $rec.Text | Should -Match 'This account still needs Power BI Pro -- ' -Because "$($c.Name) really was measured"
+            $rec.Text | Should -Not -Match 'cannot be released on this evidence' -Because "$($c.Name) is a determination, not a gap"
+            $rec.Text | Should -Match 'Consider whether moving that content to F64\+ or Premium P capacity'
+        }
+    }
+
+    It 'C5: a $null tenant context never throws (Invoke-Scenarios would swallow it into a MISSING assessment)' {
+        # Every $tenant read in this file is $null-guarded. A raw ContainsKey on $null throws,
+        # and ScenarioEngine catches an Evaluate exception -- so the visible symptom would be
+        # a licensed Pro holder with no Power BI assessment at all, not an error.
+        # A null tenant carries no evidence, so the card that comes back must book NOTHING.
+        # Two calls on purpose: Should -Not -Throw invokes its scriptblock in a CHILD scope,
+        # so an assignment made inside it never reaches this one.
+        { & $script:s176.Evaluate (New-Pbi176Ctx) @{} $null } | Should -Not -Throw
+        $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} $null
+        $rec.Tag | Should -Be 'PBI_SHELFWARE'
+        $rec.Tier | Should -Be 2
+        $rec.Savings | Should -Be 0 -Because 'no tenant evidence can never book a reclaim'
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
     }
 
     It 'Names a suspended qualifying capacity as inactive, not as never-on-capacity' {

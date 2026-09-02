@@ -399,8 +399,23 @@ Describe 'Orchestrator wiring -- Power BI activity collection (Task 3)' {
         # days" would assert a full window and retract it two sentences later. It has to be
         # present on BOTH paths: the default hashtable is what a -SkipPbiActivity run passes
         # on, and an absent key there would reach the scenario as unmeasured.
-        $script:orchestratorSource | Should -Match 'PbiActivityDaysRead\s*=\s*\[int\]\$PbiData\.PbiActivityDaysRead'
-        $script:orchestratorSource | Should -Match 'PbiActivityDaysRead\s*=\s*0'
+        # SCOPED, not whole-file: a whole-file -Match cannot tell WHICH block carries which
+        # form, so moving both assignments into the same hashtable -- or deleting one and
+        # leaving the other -- would still have matched.
+        $pbiDefaultBlock = [regex]::Match($script:orchestratorSource, '(?ms)^\$PbiData\s*=\s*@\{.*?^\}')
+        $pbiDefaultBlock.Success | Should -BeTrue -Because 'the -SkipPbiActivity default hashtable must be findable, or this guard checks nothing'
+        $tenantBlock = [regex]::Match($script:orchestratorSource, '(?ms)^\$TenantContext\s*=\s*@\{.*?^\}')
+        $tenantBlock.Success | Should -BeTrue -Because 'the TenantContext hashtable must be findable, or this guard checks nothing'
+
+        # Mutation: delete the seed from the default hashtable -> a -SkipPbiActivity run
+        # reaches 176 with the key absent, which the scenario reads as unmeasured.
+        $pbiDefaultBlock.Value | Should -Match 'PbiActivityDaysRead\s*=\s*0'
+        # Mutation: drop the TenantContext line (or replace it with a literal 0) -> every
+        # truncated run's card quotes a day count the collector never reported.
+        $tenantBlock.Value | Should -Match 'PbiActivityDaysRead\s*=\s*\[int\]\$PbiData\.PbiActivityDaysRead'
+        # And neither block may carry the OTHER block's form.
+        $pbiDefaultBlock.Value | Should -Not -Match 'PbiActivityDaysRead\s*=\s*\[int\]'
+        $tenantBlock.Value | Should -Not -Match 'PbiActivityDaysRead\s*=\s*0\b'
     }
 }
 

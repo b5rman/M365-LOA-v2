@@ -596,7 +596,7 @@ function Build-ExecutiveSummary {
     # this audit can confirm; those euros are deliberately NOT added to Estimated
     # Optimization Potential (contrast the per-user PBI_VIEWER_FREE reclaim above, which IS
     # booked because the capacity already exists today).
-    & $addRow "Tenant" "Power BI viewers who would be Free on F64+/P capacity (if capacity is added and workspaces moved)" (& $tagCount @('PBI_VIEWER_BLOCKED')) "" ""
+    & $addRow "Tenant" "Power BI viewers whose content is not confirmed on F64+/P capacity (Free candidates if capacity is added and workspaces moved)" (& $tagCount @('PBI_VIEWER_BLOCKED')) "" ""
 
     # -- Teams Rooms Basic vs Pro optimization --
     $teamsRoomsProSkus   = @('Microsoft_Teams_Rooms_Pro','MEETING_ROOM','MTR_PREM')
@@ -848,9 +848,9 @@ function Build-ExecutiveSummary {
     & $addRow "Product" "Teams Phone Without Calling Plan (verify PSTN route)" (& $tagCount @('TEAMS_PHONE','TEAMS_PHONE_RIGHTSIZE','CALLING_PLAN_SHELFWARE')) "" ""
     & $addRow "Product" "Entra P2 to P1 (no admin roles, no PIM, no risk CA)" (& $tagCount @('ENTRA_P2_DOWNGRADE')) "" ""
     & $addRow "Product" "Premium Add-On Unused (no activity detected)" (& $tagCount @('PBI_REVIEW')) "" ""
-    & $addRow "Product" "Power BI Pro Unused (no activity in the log window)" (& $tagCount @('PBI_SHELFWARE')) "" ""
+    & $addRow "Product" "Power BI Pro Unused (no activity recorded in the collected log)" (& $tagCount @('PBI_SHELFWARE')) "" ""
     & $addRow "Product" "Power BI Viewer on F64+/P capacity (Free eligible)" (& $tagCount @('PBI_VIEWER_FREE')) "" ""
-    & $addRow "Product" "Power BI Viewer still needs Pro (content not on F64+/P)" (& $tagCount @('PBI_VIEWER_BLOCKED')) "" ""
+    & $addRow "Product" "Power BI Viewer keeps Pro (content not confirmed on F64+/P capacity)" (& $tagCount @('PBI_VIEWER_BLOCKED')) "" ""
     & $addRow "Product" "Defender Add-On Overlap (redundant with suite)" (& $tagCount @('DEFENDER_OVERLAP')) "" ""
     & $addRow "Product" "Power BI Pro Overlap (included in E5)" (& $tagCount @('PBI_PRO_WASTE','PBI_OVERLAP')) "" ""
     & $addRow "Product" "Stale App Activation (activated, zero usage)" (& $tagCount @('STALE_ACTIVATION')) "" ""
@@ -1820,9 +1820,9 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  Watchlist (at risk)             : $copilotAtRiskTag users  (zero Copilot usage but active in M365 workloads -- enablement candidates)")
     [void]$sb.AppendLine("")
     [void]$sb.AppendLine("  Power BI Pro (Premium Cap.)  : $pbiProReview <- consumers may use Free; creators/publishers still need Pro")
-    [void]$sb.AppendLine("  Power BI Pro unused (activity log) : $pbiActivityUnused <- zero activity in the collected window (up to 28 days)")
+    [void]$sb.AppendLine("  Power BI Pro unused (activity log) : $pbiActivityUnused <- no activity recorded in the collected log (up to 28 days)")
     [void]$sb.AppendLine("  Power BI viewer on capacity (Free) : $pbiViewerFree <- view-only, all viewed workspaces on qualifying F64+/P capacity")
-    [void]$sb.AppendLine("  Power BI viewer needs Pro          : $pbiViewerBlocked <- view-only but content not fully on F64+/P capacity")
+    [void]$sb.AppendLine("  Power BI viewer keeps Pro          : $pbiViewerBlocked <- view-only, content not confirmed on F64+/P capacity")
     [void]$sb.AppendLine("  Mailbox storage warnings     : $mailboxStorageWarn <- Plan 1/Plan 2 mailbox approaching storage limit")
     [void]$sb.AppendLine("  OneDrive storage warnings    : $oneDriveStorageWarn <- Business/E1 OneDrive approaching 1 TB limit")
     [void]$sb.AppendLine("  Unlicensed with data         : $unlicensedWithData <- unlicensed user with mailbox/OneDrive data at risk of deletion")

@@ -51,7 +51,7 @@ Pester test count the change was gated on. The current release is summarised in
   author is never flagged, at any confidence. And a Power BI Pro held next to an E5-family
   suite that already includes it is left entirely to the existing overlap check, which has
   stronger evidence for that exact seat.
-- **Test coverage**: gated on 6424 tests across 30 Pester containers, measured
+- **Test coverage**: gated on 6434 tests across 30 Pester containers, measured
   against the 6,228 passing on the previous release.
 
 ### v0.9.199 -- A licence swap is only offered when there is a licence to swap

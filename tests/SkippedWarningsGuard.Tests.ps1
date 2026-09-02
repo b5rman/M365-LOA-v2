@@ -140,4 +140,16 @@ Describe 'Source invariant: collection modules use the $null-ne guard, never bar
         # drops the count, which this floor catches.
         $totalNullNeGuards | Should -BeGreaterOrEqual 24 -Because 'a guard must not be silently deleted or reverted to bare truthiness'
     }
+
+    It 'PbiActivityCollection.psm1 carries its own floor of $null-ne guards (the shared total cannot see a per-module regression)' {
+        # The tenant-wide floor above is a SUM: deleting a guard from the Power BI collector
+        # while any other module gained one leaves it green. The Power BI collector soft-fails
+        # on the connection state, the token, a 401/403 from the admin API, a truncated
+        # workspace list and a truncated event walk -- each of those has to reach the
+        # end-of-run rollup, or the operator reads a partial collection as a measured zero.
+        # Mutation: delete or bare-truthiness any one guard in that file -> this It fails.
+        $src = Get-Content (Join-Path $script:modulesDir 'PbiActivityCollection.psm1') -Raw
+        ([regex]'\$null\s+-ne\s+\$SkippedWarnings').Matches($src).Count |
+            Should -BeGreaterOrEqual 3 -Because 'the Power BI collector has several independent soft-fail exits, each summarizing through the accumulator'
+    }
 }

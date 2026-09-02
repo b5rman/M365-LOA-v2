@@ -1169,7 +1169,15 @@ $setupFabricGroup = Read-Host "`n  Create/reuse the Fabric admin API security gr
 
 if ($setupFabricGroup.Trim() -match '^[Yy]') {
     try {
-        $fabricGroup = Get-MgGroup -Filter "displayName eq '$fabricGroupName'" -ErrorAction SilentlyContinue
+        # displayName is NOT unique in Entra -- the filter can return several groups, and an
+        # array would then be passed to $fabricGroup.Id (which yields an array, breaking every
+        # later -GroupId call). Take the first match deterministically and say so, rather than
+        # silently picking one of N.
+        $fabricGroupMatches = @(Get-MgGroup -Filter "displayName eq '$fabricGroupName'" -All -ErrorAction SilentlyContinue)
+        if ($fabricGroupMatches.Count -gt 1) {
+            Write-Host "  ! $($fabricGroupMatches.Count) groups are named '$fabricGroupName' -- using the first match ($($fabricGroupMatches[0].Id))" -ForegroundColor Yellow
+        }
+        $fabricGroup = $fabricGroupMatches | Select-Object -First 1
 
         if (-not $fabricGroup) {
             Write-Host "`n  Creating security group '$fabricGroupName'..." -ForegroundColor Yellow
@@ -1179,7 +1187,11 @@ if ($setupFabricGroup.Trim() -match '^[Yy]') {
             Write-Host "  + Security group '$fabricGroupName' already exists" -ForegroundColor Green
         }
 
-        $fabricExistingMember = Get-MgGroupMember -GroupId $fabricGroup.Id -ErrorAction SilentlyContinue |
+        # -All: without it Get-MgGroupMember returns only the first page, so a service
+        # principal already sitting on a later page reads as absent -- the add is retried
+        # every run and, worse, the verification query below would report Failed on a group
+        # the SP really is in.
+        $fabricExistingMember = Get-MgGroupMember -GroupId $fabricGroup.Id -All -ErrorAction SilentlyContinue |
             Where-Object { $_.Id -eq $servicePrincipal.Id }
 
         if (-not $fabricExistingMember) {
@@ -1198,7 +1210,7 @@ if ($setupFabricGroup.Trim() -match '^[Yy]') {
         # Verify membership -- 'Granted' is only ever an OBSERVED state, same as STEP 9c: the
         # New-MgGroupMember catch above deliberately swallows ambiguous already-a-member
         # errors, so this query is the sole arbiter of the final outcome.
-        $fabricVerifyMember = Get-MgGroupMember -GroupId $fabricGroup.Id -ErrorAction SilentlyContinue |
+        $fabricVerifyMember = Get-MgGroupMember -GroupId $fabricGroup.Id -All -ErrorAction SilentlyContinue |
             Where-Object { $_.Id -eq $servicePrincipal.Id }
 
         if ($fabricVerifyMember) {

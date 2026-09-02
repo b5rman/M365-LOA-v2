@@ -1010,24 +1010,31 @@ function Get-PbiData {
             $capSku   = "$(Get-PbiMapEntryValue -Entry $c -Name 'sku' -Default '')".Trim()
             $capState = "$(Get-PbiMapEntryValue -Entry $c -Name 'state' -Default '')".Trim()
             $capName  = "$(Get-PbiMapEntryValue -Entry $c -Name 'displayName' -Default '')"
+            # A Fabric trial is provisioned as F4 or F64 and expires after 60 days, at which
+            # point its workspaces fall back to Pro. Tracked as its own field so a card can
+            # name the trial as the specific cause.
+            #
+            # Belt and braces on the SKU marker: the displayName is also read for a whole-word
+            # "trial", because a trial provisioned as a plain F64 would carry no FT* marker and
+            # would then read as permanent qualifying capacity. The word boundary is what keeps
+            # "Central-Industrial" out of it. The LIVE shape of a trial capacity's displayName
+            # is UNVERIFIED -- no tenant with an active Fabric trial has been run against this
+            # collector -- so this is a conservative extra catch, never the primary signal.
+            #
+            # COMPUTED BEFORE the entry, because AllowsFreeViewers has to subtract it: an
+            # SKU-only read (Test-PbiCapacityAllowsFreeViewers) says $true for a plain F64,
+            # so a displayName-only trial kept crediting free viewers AND set the tenant-wide
+            # HasQualifyingPbiCapacity flag, while the eligibility resolver's own Trial rule
+            # blocked the same workspace -- the two answers contradicted each other, and the
+            # tenant flag is the one 175 reads.
+            $isTrial  = [bool](($capSku -match '^(FT\d*|TRIAL)$') -or ($capName -match '(?i)\btrial\b'))
             $capEntry = @{
                 Id                = $capId
                 DisplayName       = $capName
                 Sku               = $capSku
                 State             = $capState
-                AllowsFreeViewers = [bool](Test-PbiCapacityAllowsFreeViewers -Sku $capSku)
-                # A Fabric trial is provisioned as F4 or F64 and expires after 60 days, at
-                # which point its workspaces fall back to Pro. Tracked separately from
-                # AllowsFreeViewers so a card can name the trial as the specific cause.
-                #
-                # Belt and braces on the SKU marker: the displayName is also read for a
-                # whole-word "trial", because a trial provisioned as a plain F64 would carry
-                # no FT* marker and would then read as permanent qualifying capacity. The
-                # word boundary is what keeps "Central-Industrial" out of it. The LIVE shape
-                # of a trial capacity's displayName is UNVERIFIED -- no tenant with an active
-                # Fabric trial has been run against this collector -- so this is a
-                # conservative extra catch, never the primary signal.
-                IsTrial           = [bool](($capSku -match '^(FT\d*|TRIAL)$') -or ($capName -match '(?i)\btrial\b'))
+                AllowsFreeViewers = [bool](Test-PbiCapacityAllowsFreeViewers -Sku $capSku) -and -not $isTrial
+                IsTrial           = $isTrial
             }
             $capacityList += $capEntry
             if (-not [string]::IsNullOrWhiteSpace($capId)) { $capacityIndex[$capId] = $capEntry }

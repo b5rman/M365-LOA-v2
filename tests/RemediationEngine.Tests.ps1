@@ -250,6 +250,10 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
     }
 
     It 'Task 6 -- a PBI_VIEWER_FREE user with savings lands in a Phase-2 package, a PBI_VIEWER_BLOCKED-only user lands in the Hygiene action' {
+        # Mutation: removing PBI_VIEWER_FREE or PBI_VIEWER_BLOCKED from
+        # remediation/RemediationActions.json must fail this It -- the Free user drops into
+        # the loud Unplanned appendix (with its euros), and the Blocked user loses its
+        # Hygiene action entirely.
         # Mirrors the STALE_SIGNIN idiom above: a Hygiene (savings=0) tag must not absorb a
         # paying user's money, and a genuinely zero-savings Hygiene-only user still groups
         # under its own Hygiene action rather than falling to Unplanned.

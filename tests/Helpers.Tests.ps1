@@ -1364,6 +1364,17 @@ Describe 'Get-AvailableDataTokens -- PbiActivityData token (Task 3)' {
         }
     }
 
+    It 'Advertises PbiActivityData with NO report data at all -- the two tokens are independent' {
+        # Every It above passes a fully-loaded ReportLoadStatus, so all of them would still
+        # pass if PbiActivityData were (wrongly) gated on the report-derived ActivityData.
+        # This is the positive half: the Power BI collector is a separate flag, and 176 must
+        # be reachable on a tenant whose usage reports all failed.
+        Mock Write-Log {} -ModuleName Helpers
+        $tokens = Get-AvailableDataTokens -Lookups @{} -ReportLoadStatus @{} -PbiActivityLoaded $true
+        $tokens | Should -Contain 'PbiActivityData'
+        $tokens | Should -Not -Contain 'ActivityData' -Because 'no activity report downloaded -- the control that makes the line above non-vacuous'
+    }
+
     It 'Does not log the PbiActivityData WARN when PbiActivityLoaded is true' {
         Mock Write-Log {} -ModuleName Helpers
         Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $false -ReportLoadStatus $script:allLoaded -PbiActivityLoaded $true | Out-Null

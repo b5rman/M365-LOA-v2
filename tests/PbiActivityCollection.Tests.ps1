@@ -1195,9 +1195,43 @@ Describe 'Get-PbiData -- Fabric trial capacity' {
         $res = Get-PbiData -ReportPeriod 'D1' -ConnectionState (Get-PbiTestConnection) -Now (Get-PbiTestNow)
         @($res.Capacities)[0].IsTrial | Should -BeTrue
         $res.WorkspaceMap['ws-t'].IsTrial | Should -BeTrue
+        # AllowsFreeViewers SUBTRACTS the trial, on the entry AND on the tenant-wide flag.
+        # The SKU here is a plain F64, so an SKU-only read says "free viewers welcome" and
+        # HasQualifyingPbiCapacity went true -- which contradicted this same collector's own
+        # Trial blocker below, and the tenant flag is the one 175 Path 1 reads.
+        # Mutation: drop "-and -not $isTrial" from the capacity entry -> all three fail.
+        $res.HasQualifyingPbiCapacity | Should -BeFalse
+        @($res.Capacities)[0].AllowsFreeViewers | Should -BeFalse
+        $res.WorkspaceMap['ws-t'].AllowsFreeViewers | Should -BeFalse
         $e = Resolve-PbiViewerEligibility -UserProfile @{ Role='Viewer'; ViewedWorkspaceIds=@('ws-t') } -WorkspaceMap $res.WorkspaceMap
         $e.BlockerCode | Should -Be 'Trial'
         $e.Blocker | Should -Be 'workspace Pilot Space is on trial capacity, which lapses to Pro when the trial ends'
+    }
+
+    It 'Control: a plain F64 with an ordinary displayName keeps its free-viewer credit (the trial subtraction is targeted)' {
+        # The positive half of the pin above: without this control, hardcoding
+        # AllowsFreeViewers to $false would pass the trial assertions.
+        Mock Write-Log      -ModuleName PbiActivityCollection {}
+        Mock Write-Host     -ModuleName PbiActivityCollection {}
+        Mock Write-Progress -ModuleName PbiActivityCollection {}
+        Mock Get-PbiAccessToken -ModuleName PbiActivityCollection { 'tok-1' }
+        Mock Invoke-PbiAdminRest -ModuleName PbiActivityCollection {
+            param($AccessToken, $Uri, $MaxRetries)
+            if ($Uri -match 'capacities') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'cap-t'; displayName = 'Finance'; sku = 'F64'; state = 'Active' }) }
+            }
+            if ($Uri -match 'groups') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'ws-t'; name = 'Pilot Space'; isOnDedicatedCapacity = $true; capacityId = 'cap-t' }) }
+            }
+            return [pscustomobject]@{ activityEventEntities = @(); continuationToken = $null }
+        }
+        $res = Get-PbiData -ReportPeriod 'D1' -ConnectionState (Get-PbiTestConnection) -Now (Get-PbiTestNow)
+        @($res.Capacities)[0].IsTrial | Should -BeFalse
+        $res.HasQualifyingPbiCapacity | Should -BeTrue
+        @($res.Capacities)[0].AllowsFreeViewers | Should -BeTrue
+        $res.WorkspaceMap['ws-t'].AllowsFreeViewers | Should -BeTrue
+        $e = Resolve-PbiViewerEligibility -UserProfile @{ Role='Viewer'; ViewedWorkspaceIds=@('ws-t') } -WorkspaceMap $res.WorkspaceMap
+        $e.CanUseFree | Should -BeTrue
     }
 
     It 'Control: a displayName that merely CONTAINS the letters of trial is not a trial' {

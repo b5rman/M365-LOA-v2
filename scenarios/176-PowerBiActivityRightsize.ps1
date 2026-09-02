@@ -100,7 +100,7 @@
         # The REAL collected window, never the -ReportPeriod token (106's PstnWindowDays
         # idiom): activityevents is hard-capped at 28 days, so a D90 run still saw 28.
         $days = 28
-        if ($tenant.ContainsKey('PbiActivityWindowDays')) {
+        if ($null -ne $tenant -and $tenant.ContainsKey('PbiActivityWindowDays')) {
             $parsedDays = 0
             if ([int]::TryParse("$($tenant.PbiActivityWindowDays)", [ref]$parsedDays) -and $parsedDays -ge 1) {
                 $days = $parsedDays
@@ -111,7 +111,7 @@
         # completeness must never book money (absence of use cannot be proved from a
         # truncated -- or unknown -- page set). The orchestrator always sets this key, so the
         # absent state is a fixture / partial-context shape, and it fails closed.
-        $complete = $tenant.ContainsKey('PbiActivityComplete') -and ($tenant.PbiActivityComplete -eq $true)
+        $complete = $null -ne $tenant -and $tenant.ContainsKey('PbiActivityComplete') -and ($tenant.PbiActivityComplete -eq $true)
 
         # How much of that window was actually read. Only consulted when $complete is false:
         # a truncated card that says "in the last 28 days of the activity log" asserts a full
@@ -119,7 +119,7 @@
         # instead. Property-guarded, default 0 -- an absent key means the collector never
         # reported it, and 0 renders the weakest (fewest-days-read) wording.
         $daysRead = 0
-        if ($tenant.ContainsKey('PbiActivityDaysRead')) {
+        if ($null -ne $tenant -and $tenant.ContainsKey('PbiActivityDaysRead')) {
             $parsedRead = 0
             if ([int]::TryParse("$($tenant.PbiActivityDaysRead)", [ref]$parsedRead) -and $parsedRead -ge 0) {
                 $daysRead = $parsedRead
@@ -134,13 +134,13 @@
         # case folding here. Named $pbiProfile, never $profile: $PROFILE is an automatic
         # variable and assigning it inside a scenario would be a live-session side effect.
         $pbiProfile = $null
-        if ($tenant.ContainsKey('PbiActivityProfile') -and $tenant.PbiActivityProfile -and
+        if ($null -ne $tenant -and $tenant.ContainsKey('PbiActivityProfile') -and $tenant.PbiActivityProfile -and
             $tenant.PbiActivityProfile.ContainsKey($ctx.UPN)) {
             $pbiProfile = $tenant.PbiActivityProfile[$ctx.UPN]
         }
 
         $wsMap = @{}
-        if ($tenant.ContainsKey('PbiWorkspaceMap') -and $tenant.PbiWorkspaceMap) { $wsMap = $tenant.PbiWorkspaceMap }
+        if ($null -ne $tenant -and $tenant.ContainsKey('PbiWorkspaceMap') -and $tenant.PbiWorkspaceMap) { $wsMap = $tenant.PbiWorkspaceMap }
 
         $proMonthly = Get-SkuMonthlyPrice 'POWER_BI_PRO'
         $proAnnual = [math]::Round($proMonthly * 12, 2)
@@ -292,12 +292,29 @@
             $rec.Savings = 0
             $rec.Confidence = 'Review'
             $blocker = "$($e.Blocker)"
+            # Three of the resolver's blocker codes are EVIDENCE GAPS, not determinations:
+            # the events carried no workspace id, the workspace is absent from the tenant
+            # inventory, or its capacity was not returned by the admin API. In none of those
+            # does the audit know the content fails the capacity rule -- it knows it could
+            # not check. "This account still needs Power BI Pro" asserts the determination,
+            # so the evidence-gap class gets its own lead (and its own next step: confirm the
+            # workspace, rather than move content whose location is the thing in question).
+            # The four determined codes -- Ppu, Trial, InactiveCapacity, NotOnCapacity --
+            # keep the settled wording, because there the answer really was measured.
+            $evidenceGapCodes = @('NoWorkspaceId', 'UnknownWorkspace', 'UnresolvedCapacity')
+            $isEvidenceGap = ("$($e.BlockerCode)" -in $evidenceGapCodes)
             $reason = if ([string]::IsNullOrWhiteSpace($blocker)) {
                 " This account still needs Power BI Pro -- the viewed content is not on qualifying capacity."
+            } elseif ($isEvidenceGap) {
+                " The Pro license cannot be released on this evidence -- $blocker."
             } else {
                 " This account still needs Power BI Pro -- $blocker."
             }
-            $option = " Consider whether moving that content to F64+ or Premium P capacity would let view-only users work on Fabric (Free)."
+            $option = if ($isEvidenceGap) {
+                " Confirming the workspace and its capacity in the Power BI admin portal would settle whether this account could move to Fabric (Free)."
+            } else {
+                " Consider whether moving that content to F64+ or Premium P capacity would let view-only users work on Fabric (Free)."
+            }
             # The blocker itself survives a partial read (a workspace that failed the check
             # really did fail it), but the ROLE behind the card does not, so the retraction
             # travels with this card too rather than letting it read as a settled verdict.
