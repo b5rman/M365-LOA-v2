@@ -451,8 +451,8 @@ Current: **v0.9.200** -- latest change below; the full history (205 entries) is 
 
 ### v0.9.200 -- Power BI Pro is right-sized from the activity log, not guessed from Office usage
 
-- **A new collection reads what a Power BI Pro holder actually does in Power BI.** Every
-  prior check could only infer Power BI use from Office and SharePoint activity, which says
+- **A new collection reads what a Power BI Pro holder actually does in Power BI.** The prior
+  usage checks could only infer Power BI use from Office and SharePoint activity, which says
   nothing about the product itself. A new collector pulls the Power BI Admin activity log
   (author vs. viewer, per user, over the real collected window) plus the tenant's capacity
   and workspace inventory, and classifies every Power BI Pro holder by role. It needs one
