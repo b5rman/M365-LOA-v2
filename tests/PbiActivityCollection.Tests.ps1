@@ -76,17 +76,17 @@ BeforeAll {
 }
 
 Describe 'Get-PbiActivityWindow' {
-    It 'Caps D90 at 28 days (activity log retains 28 days)' {
+    It 'Caps D90 at 27 days (28 days retained, judged at request time, less a day of head-room)' {
         $now = [datetime]::new(2026, 8, 31, 12, 0, 0, [System.DateTimeKind]::Utc)
         $w = Get-PbiActivityWindow -ReportPeriod 'D90' -Now $now
-        $w.Days | Should -Be 28
-        $w.FromUtc | Should -Be '2026-08-03T12:00:00Z'
+        $w.Days | Should -Be 27
+        $w.FromUtc | Should -Be '2026-08-04T12:00:00Z'
         $w.ToUtc   | Should -Be '2026-08-31T12:00:00Z'
     }
 
-    It 'Caps D180 at 28 days' {
+    It 'Caps D180 at 27 days' {
         $now = [datetime]::new(2026, 8, 31, 0, 0, 0, [System.DateTimeKind]::Utc)
-        (Get-PbiActivityWindow -ReportPeriod 'D180' -Now $now).Days | Should -Be 28
+        (Get-PbiActivityWindow -ReportPeriod 'D180' -Now $now).Days | Should -Be 27
     }
 
     It 'Keeps D7 at 7 days (shorter windows are honored)' {
@@ -94,15 +94,22 @@ Describe 'Get-PbiActivityWindow' {
         (Get-PbiActivityWindow -ReportPeriod 'D7' -Now $now).Days | Should -Be 7
     }
 
-    It 'Keeps D28 at 28 days (exactly at the cap)' {
+    It 'Clamps D28 to 27 -- the retained span is not the requestable span' {
+        # 28 days is what Microsoft retains, and the boundary is evaluated when the request
+        # arrives, so asking for exactly 28 is asking to be refused.
         $now = [datetime]::new(2026, 8, 31, 0, 0, 0, [System.DateTimeKind]::Utc)
-        (Get-PbiActivityWindow -ReportPeriod 'D28' -Now $now).Days | Should -Be 28
+        (Get-PbiActivityWindow -ReportPeriod 'D28' -Now $now).Days | Should -Be 27
     }
 
-    It 'Falls back to the 90-day default on garbage and D0, which then clamps to 28' {
+    It 'Keeps D27 at 27 (exactly at the cap)' {
         $now = [datetime]::new(2026, 8, 31, 0, 0, 0, [System.DateTimeKind]::Utc)
-        (Get-PbiActivityWindow -ReportPeriod 'garbage' -Now $now).Days | Should -Be 28
-        (Get-PbiActivityWindow -ReportPeriod 'D0'      -Now $now).Days | Should -Be 28
+        (Get-PbiActivityWindow -ReportPeriod 'D27' -Now $now).Days | Should -Be 27
+    }
+
+    It 'Falls back to the 90-day default on garbage and D0, which then clamps to 27' {
+        $now = [datetime]::new(2026, 8, 31, 0, 0, 0, [System.DateTimeKind]::Utc)
+        (Get-PbiActivityWindow -ReportPeriod 'garbage' -Now $now).Days | Should -Be 27
+        (Get-PbiActivityWindow -ReportPeriod 'D0'      -Now $now).Days | Should -Be 27
     }
 
     It 'FromUtc parses back to exactly Days days before ToUtc' {
@@ -800,7 +807,7 @@ Describe 'Get-PbiData -- the access token cannot be acquired' {
     }
 
     It 'Still reports the clamped window days it would have queried' {
-        $script:PbiTokenRes.PbiActivityWindowDays | Should -Be 28
+        $script:PbiTokenRes.PbiActivityWindowDays | Should -Be 27
     }
 
     It 'Records exactly one skipped-data warning naming the token failure' {
@@ -1335,10 +1342,12 @@ Describe 'Get-PbiData -- the day requests cover the rolling window, not N calend
         }
     }
 
-    It 'Honours the 28-day retention limit: the oldest start is exactly Now minus 28 days' {
+    It 'Stays one day inside the 28-day retention limit: the oldest start is exactly Now minus 27 days' {
+        # Asking for the full retained 28 days is asking to be refused, because the API
+        # judges the boundary when the request arrives and not when the window was computed.
         $w = Get-PbiActivityWindow -ReportPeriod 'D90' -Now (Get-PbiTestNow)
-        $w.Days | Should -Be 28
-        $w.FromUtc | Should -Be '2026-08-04T12:00:00Z'
+        $w.Days | Should -Be 27
+        $w.FromUtc | Should -Be '2026-08-05T12:00:00Z'
     }
 
     It 'Falls back to midnight when a -StartUtc lands on a different UTC day than -Day' {
@@ -1352,6 +1361,106 @@ Describe 'Get-PbiData -- the day requests cover the rolling window, not N calend
             $right = [datetime]::new(2026, 9, 1, 7, 30, 15, [System.DateTimeKind]::Utc)
             (Get-PbiActivityDayUri -Day $day -StartUtc $right) | Should -BeLike "*startDateTime='2026-09-01T07:30:15.000Z'*"
         }
+    }
+}
+
+Describe 'Get-PbiData -- the clock is re-read immediately before the activity requests' {
+    # THE ROOT-CAUSE PIN for the first live failure. The window used to be computed at
+    # function entry and then reused verbatim; the token call, the capacity probe and the
+    # workspace pages ran in between, so by the time the oldest date's request arrived its
+    # start time was older than the window claimed -- and the API judges the retention
+    # boundary on arrival, so it answered 400 and the whole collection soft-failed.
+    #
+    # Get-PbiUtcNow exists so that "time passed in between" can be made to happen in a test:
+    # the first call (the advertised window) sees T, every later call (the day list, built
+    # immediately before the requests) sees T + 5 minutes. -Now is deliberately NOT bound,
+    # because the production path is the one that has to be pinned.
+    BeforeAll {
+        Mock Write-Log      -ModuleName PbiActivityCollection {}
+        Mock Write-Host     -ModuleName PbiActivityCollection {}
+        Mock Write-Progress -ModuleName PbiActivityCollection {}
+        Mock Get-PbiAccessToken -ModuleName PbiActivityCollection { 'tok-1' }
+        # A Mock body keeps THIS file's session state, so $script: reaches the counter.
+        # $script:PbiClockEvents records clock reads AND requests in the order they happen,
+        # so the tests can pin WHERE the second read sits, not merely that it happened.
+        $script:PbiClockCalls = 0
+        $script:PbiClockEvents = [System.Collections.Generic.List[string]]::new()
+        Mock Get-PbiUtcNow -ModuleName PbiActivityCollection {
+            $script:PbiClockCalls++
+            $script:PbiClockEvents.Add('clock')
+            if ($script:PbiClockCalls -eq 1) { return [datetime]::new(2026, 9, 1, 12, 0, 0, [System.DateTimeKind]::Utc) }
+            return [datetime]::new(2026, 9, 1, 12, 5, 0, [System.DateTimeKind]::Utc)
+        }
+        $script:PbiClockUris = [System.Collections.Generic.List[string]]::new()
+        Mock Invoke-PbiAdminRest -ModuleName PbiActivityCollection {
+            param($AccessToken, $Uri, $MaxRetries)
+            if ($Uri -match 'capacities') { $script:PbiClockEvents.Add('capacities'); return [pscustomobject]@{ value = @() } }
+            if ($Uri -match 'groups')     { $script:PbiClockEvents.Add('groups');     return [pscustomobject]@{ value = @() } }
+            $script:PbiClockEvents.Add('activity')
+            $script:PbiClockUris.Add("$Uri")
+            return [pscustomobject]@{ activityEventEntities = @(); continuationToken = $null }
+        }
+        $script:PbiClockRes = Get-PbiData -ReportPeriod 'D90' -ConnectionState (Get-PbiTestConnection)
+    }
+
+    It 'Anchors the oldest request on the LATER clock read, not the one the window was built from' {
+        # T + 5 min minus 27 days. The stale shape -- T minus 27 days, which is what shipped
+        # before and what failed live -- is pinned as explicitly absent.
+        $script:PbiClockUris[0] | Should -BeLike "*startDateTime='2026-08-05T12:05:00.000Z'*"
+        $script:PbiClockUris[0] | Should -Not -BeLike "*startDateTime='2026-08-05T12:00:00.000Z'*"
+    }
+
+    It 'Read the clock through the seam at least twice (control: the mock is really in play)' {
+        $script:PbiClockCalls | Should -BeGreaterOrEqual 2
+    }
+
+    It 'Takes the LAST clock read after the workspace pages and before the first activity request' {
+        # A second read taken right after the first and then cached through the token,
+        # capacity and workspace calls would pass the two tests above and still go stale
+        # on a slow tenant. The order of events is what proves the anchor is fresh.
+        $ev = @($script:PbiClockEvents)
+        $lastClock    = [array]::LastIndexOf($ev, 'clock')
+        $lastGroups   = [array]::LastIndexOf($ev, 'groups')
+        $firstActivity = [array]::IndexOf($ev, 'activity')
+        $lastGroups | Should -BeGreaterOrEqual 0 -Because 'the workspace list must have been requested'
+        $firstActivity | Should -BeGreaterThan $lastGroups
+        $lastClock | Should -BeGreaterThan $lastGroups -Because 'the anchor must be read AFTER the inventory calls that take the time'
+        $lastClock | Should -BeLessThan $firstActivity -Because 'and BEFORE the request that carries it'
+    }
+
+    It 'Still advertises the clamped 27-day window and requests every date it spans' {
+        $script:PbiClockRes.PbiActivityWindowDays | Should -Be 27
+        @($script:PbiClockUris).Count | Should -Be 28
+        $script:PbiClockUris[27] | Should -BeLike "*startDateTime='2026-09-01T00:00:00.000Z'*"
+    }
+}
+
+Describe 'Get-PbiData -- a refused activity request stays a visible failure' {
+    It 'Soft-fails on a 400 for the OLDEST date -- there is no boundary salvage to hide it' {
+        # Day 1 is the only date built with a custom start time, so a malformed-request bug
+        # lands there and nowhere else. Classifying a day-1 400 as "outside retention" would
+        # therefore hide exactly that bug, report a complete window over a dropped date, and
+        # let 176 book a reclaim for an account whose disqualifying event sat on it. The
+        # 27-day clamp keeps the real boundary out of reach; the 400 stays loud.
+        Mock Write-Log      -ModuleName PbiActivityCollection {}
+        Mock Write-Host     -ModuleName PbiActivityCollection {}
+        Mock Write-Progress -ModuleName PbiActivityCollection {}
+        Mock Get-PbiAccessToken -ModuleName PbiActivityCollection { 'tok-1' }
+        Mock Invoke-PbiAdminRest -ModuleName PbiActivityCollection {
+            param($AccessToken, $Uri, $MaxRetries)
+            if ($Uri -match 'capacities') { return [pscustomobject]@{ value = @() } }
+            if ($Uri -match 'groups')     { return [pscustomobject]@{ value = @() } }
+            if ($Uri -match '2026-08-05') { throw (New-PbiTestHttpError -StatusCode 400) }
+            return [pscustomobject]@{ activityEventEntities = @(); continuationToken = $null }
+        }
+        $warn = [System.Collections.Generic.List[string]]::new()
+        # D90 on the fixture clock clamps to 27 days, so 2026-08-05 is the oldest date.
+        $res = Get-PbiData -ReportPeriod 'D90' -ConnectionState (Get-PbiTestConnection) `
+            -SkippedWarnings $warn -Now (Get-PbiTestNow)
+        $res.PbiActivityLoaded | Should -BeFalse
+        $res.SkipReason | Should -Be 'error'
+        $res.PbiActivityWindowDays | Should -Be 27 -Because 'the advertised window is the clamped window on every path'
+        @($warn).Count | Should -Be 1
     }
 }
 

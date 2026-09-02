@@ -1,10 +1,36 @@
 # Changelog
 
-Current: **v0.9.200**
+Current: **v0.9.201**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.201 -- The Power BI activity window stays inside Microsoft's 28-day retention
+
+- **The first live Power BI activity collection failed on its very first request.** With
+  the Fabric tenant setting switched on, the capacity and workspace inventory came back
+  fine and the oldest day of events was then refused outright. Microsoft keeps 28 days of
+  Power BI activity and checks that boundary at the moment a request arrives, while the
+  audit had worked its 28-day window out a few seconds earlier -- before the sign-in, the
+  capacity probe and the workspace list. By the time the oldest day was asked for, its
+  start time was 28 days and a few seconds old, which put it outside retention. That one
+  refused day stood down the entire collection, so the Power BI right-sizing check never
+  ran at all.
+- **The window is now worked out immediately before the events are requested, and it asks
+  for 27 days rather than 28.** Reading the clock again at the last moment is the actual
+  fix; stopping a full day inside the retention boundary is what keeps it robust against a
+  slow tenant, a long retry or a clock a few minutes out. The number the cards print is
+  now exactly the span that was requested and read, so "the last 27 days" means 27 days.
+  Shorter reporting periods are unaffected -- a 7-day window was never near the boundary.
+- **Any refused request stays a visible failure.** The audit does not quietly drop a day
+  the service refuses and carry on, because a refused first request cannot be told apart
+  from a request the audit built wrongly, and a complete-looking window over a silently
+  dropped day is the kind of absence a Power BI Pro reclaim is booked on. Nor does it
+  shave minutes off the oldest day to stay clear of the boundary while still reporting
+  28 days. A full day of head-room removes the problem outright.
+- **Test coverage**: gated on 6449 tests across 30 Pester containers, measured
+  against the 6443 passing on the previous release.
 
 ### v0.9.200 -- Power BI Pro is right-sized from the activity log, not guessed from Office usage
 

@@ -474,7 +474,7 @@ $TenantContext = @{
     PbiActivityComplete      = ($PbiData.PbiActivityComplete -ne $false)
     PbiActivityWindowDays    = $PbiData.PbiActivityWindowDays
     # How much of that window the collector actually drained. 176 reads it ONLY on a
-    # truncated run, where a card that still said "the last 28 days" would assert a full
+    # truncated run, where a card that still said "the last 27 days" would assert a full
     # window and retract it two sentences later.
     PbiActivityDaysRead      = [int]$PbiData.PbiActivityDaysRead
     PbiWorkspaceMap          = $PbiData.WorkspaceMap
