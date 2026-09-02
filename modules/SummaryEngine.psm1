@@ -184,7 +184,17 @@ function Build-ExecutiveSummary {
         # direction -- accusing a tenant of no Purview on data that was never fetched.
         [Parameter()][int]$PurviewDlpCount = -1,
         [Parameter()][int]$PurviewLabelCount = -1,
-        [Parameter()][int]$PurviewRetentionCount = -1
+        [Parameter()][int]$PurviewRetentionCount = -1,
+        # A4 / Q2: guest accounts that acted on shared-capacity Power BI content. 177 does
+        # NOT card them -- a guest's Power BI Pro can come from their home tenant, which is
+        # invisible to this audit -- so they surface here as one count-only tenant row where
+        # the caveat can be stated. -1 means NOT MEASURED (the Power BI activity log was not
+        # collected, or the caller predates this parameter) and suppresses the row, exactly
+        # like the three Purview counts above; a MEASURED 0 suppresses it too, because a
+        # count-only notice reading "0 guest accounts" is noise, not information. The
+        # ORCHESTRATOR owns the computation (guest UPNs intersected with profiles whose
+        # shared-workspace count is positive) -- this function only receives the result.
+        [Parameter()][int]$PbiGuestConsumerCount = -1
     )
 
     $execRows = [System.Collections.Generic.List[PSCustomObject]]::new()
@@ -837,6 +847,17 @@ function Build-ExecutiveSummary {
         & $addRow "Tenant" "PURVIEW DEPLOYMENT NOTICE: $pvPhrase are configured in this tenant. This counts policy objects that exist -- labels only when active, DLP and retention whether enabled or not -- and does not assess how any of them are scoped. The per-user compliance column reports what each license entitles an account to, not what is deployed. Options: compare the two, then decide whether these controls are wanted here, and whether the licensing matches that answer." "" "" ""
     }
 
+    # POWER BI GUEST CONSUMERS (A4 / Q2). 177 excludes guests from its per-user card because
+    # a guest's Power BI Pro can be assigned by their HOME tenant, which this audit cannot
+    # see -- so the population is reported as a count with that caveat stated, and no cost is
+    # priced against it. Suppressed at -1 (the activity log was not collected, or a caller
+    # that predates the parameter) AND at a measured 0: a notice reading "0 guest accounts"
+    # tells the reader nothing they did not already assume.
+    if ($PbiGuestConsumerCount -gt 0) {
+        $pbiGuestPhrase = Get-LoaCountPhrase -Count $PbiGuestConsumerCount -Singular 'guest account'
+        & $addRow "Tenant" "POWER BI GUEST NOTICE: $pbiGuestPhrase acted on Power BI content in workspaces on shared capacity, which a free license cannot consume -- and none of them holds a Power BI Pro or Premium Per User license in this tenant. A guest's Power BI license can be assigned by their home tenant instead, which this audit cannot see, so this is a population to confirm rather than a measured gap. Options: confirm licensing with the guest's home organisation, assign Power BI Pro here, move that content to F64+ or Premium capacity, or remove the guest's access to it." $PbiGuestConsumerCount "" ""
+    }
+
     # -- Product-Specific --
     # Decision D7 (2026-07-20, finding #13): every row in this section is DELIBERATELY
     # count-only -- Amount is always "" here, even for rows whose underlying tag books
@@ -916,7 +937,13 @@ function Build-ExecutiveSummary {
     # finding was invisible in the exec summary. Count-only like its siblings -- the tag
     # books ComplianceCost 0 by design (pricing the proper user subscription would be an
     # invented figure), so it adds users here and no money anywhere.
-    & $addRow "Admin" "Licensing Compliance Gap (Total)" (& $tagCount @('COMPLIANCE_GAP','PIM_COMPLIANCE','RISK_CA_COMPLIANCE','CA_COMPLIANCE','MDO_COMPLIANCE','CA_MDO_COMBINED','FRONTLINE_COMPLIANCE','CPC_PREREQUISITE','UNATTENDED_HUMAN_USE')) "" ""
+    # PBI_UNLICENSED_CONSUMER (177, A4) joins the list for the same reason UNATTENDED_HUMAN_USE
+    # did: it is a compliance-lane finding under this very category, and a tag that reaches one
+    # surface but not the other is the divergence this module's history is made of. Count-only
+    # like its siblings -- the ComplianceCost it books is an investment ask, not savings, and
+    # this whole section is count-only by decision D7.
+    & $addRow "Admin" "Licensing Compliance Gap (Total)" (& $tagCount @('COMPLIANCE_GAP','PIM_COMPLIANCE','RISK_CA_COMPLIANCE','CA_COMPLIANCE','MDO_COMPLIANCE','CA_MDO_COMBINED','FRONTLINE_COMPLIANCE','CPC_PREREQUISITE','UNATTENDED_HUMAN_USE','PBI_UNLICENSED_CONSUMER')) "" ""
+    & $addRow "Admin" "Power BI consumers without a Pro license (shared capacity)" (& $tagCount @('PBI_UNLICENSED_CONSUMER')) "" ""
     & $addRow "Admin" "Conditional Access without P1 (licensed)" (& $tagCountLicensed @('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE')) "" ""
     & $addRow "Admin" "Unlicensed in CA scope" (& $tagCountUnlicensed @('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE')) "" ""
     & $addRow "Admin" "License Assignment Errors" (& $tagCount @('LICENSE_ERROR')) "" ""
@@ -1017,7 +1044,11 @@ function Export-OptimizationSummaryText {
         # direction -- accusing a tenant of no Purview on data that was never fetched.
         [Parameter()][int]$PurviewDlpCount = -1,
         [Parameter()][int]$PurviewLabelCount = -1,
-        [Parameter()][int]$PurviewRetentionCount = -1
+        [Parameter()][int]$PurviewRetentionCount = -1,
+        # A4 / Q2 narrative twin of Build-ExecutiveSummary's guest tenant row. Same name,
+        # same type, same -1 default, and the same two suppression states (-1 unmeasured,
+        # 0 measured-and-empty) -- the parity matrix fails if either side moves alone.
+        [Parameter()][int]$PbiGuestConsumerCount = -1
     )
 
     $sb = [System.Text.StringBuilder]::new()
@@ -1283,13 +1314,19 @@ function Export-OptimizationSummaryText {
     # one, and the largest population) and CPC_PREREQUISITE. Neither has a sub-line here, so
     # adding them moves a customer-visible number with nothing on screen to corroborate it --
     # a different change, needing its own reasoning about what the total is for. Filed.
-    $licensingCheck      = & $tagCount @('CA_COMPLIANCE','CA_MDO_COMBINED','MDO_COMPLIANCE','PIM_COMPLIANCE','RISK_CA_COMPLIANCE','UNATTENDED_HUMAN_USE','FRONTLINE_COMPLIANCE')
+    # PBI_UNLICENSED_CONSUMER (177, A4) is counted in the TOTAL as well as on its own
+    # sub-line below, for the reason the two tags above it were added: this figure's
+    # neighbouring comment states the invariant that the sub-lines are the members summing
+    # into it, and a tenant whose only compliance finding was Power BI consumption would
+    # otherwise read "Licensing check flags: 0 total" with a positive figure underneath.
+    $licensingCheck      = & $tagCount @('CA_COMPLIANCE','CA_MDO_COMBINED','MDO_COMPLIANCE','PIM_COMPLIANCE','RISK_CA_COMPLIANCE','UNATTENDED_HUMAN_USE','FRONTLINE_COMPLIANCE','PBI_UNLICENSED_CONSUMER')
     $licensingCheckCA    = & $tagCountLicensed @('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE')
     $licensingCheckCAUnlicensed = & $tagCountUnlicensed @('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE')
     $licensingCheckMDO   = & $tagCount @('MDO_COMPLIANCE','CA_MDO_COMBINED')
     $licensingCheckPIM   = & $tagCount @('PIM_COMPLIANCE')
     $licensingCheckFrontline = & $tagCount @('FRONTLINE_COMPLIANCE')
     $licensingCheckUnattended = & $tagCount @('UNATTENDED_HUMAN_USE')
+    $licensingCheckPbiConsumer = & $tagCount @('PBI_UNLICENSED_CONSUMER')
     $licenseErrors       = & $tagCount @('LICENSE_ERROR')
     # Unlicensed / not-in-directory users have no Graph usage-report row. That is
     # the expected state, not a collection failure -- counting them here made a
@@ -1860,6 +1897,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    PIM (no P2)                : $licensingCheckPIM <- users with PIM roles without Entra ID P2")
     [void]$sb.AppendLine("    Frontline desktop breach   : $licensingCheckFrontline <- F1/F3 users with desktop Office activations (audit risk)")
     [void]$sb.AppendLine("    Unattended license in use  : $licensingCheckUnattended <- unattended/RPA-only accounts showing a person's own use")
+    [void]$sb.AppendLine("    Power BI without Pro       : $licensingCheckPbiConsumer <- accounts acting on shared-capacity Power BI content with no Power BI license")
     [void]$sb.AppendLine("  License assignment errors    : $licenseErrors <- group-based licensing failures (insufficient seats, conflicts)")
     # -- EX-15 / EX-01 tenant-level MDO notices: the narrative twins of the two exec-CSV
     # "Tenant" rows in Build-ExecutiveSummary (same file). They live HERE, in LICENSING
@@ -1889,6 +1927,17 @@ function Export-OptimizationSummaryText {
         $txtSharedPhrase = Get-LoaCountPhrase -Count $MdoScopedSharedCount -Singular 'shared mailbox' -Plural 'shared mailboxes'
         $txtPoolPhrase   = Get-LoaCountPhrase -Count $MdoUnassignedUnits -Singular 'unassigned Defender-bearing seat'
         [void]$sb.AppendLine("  MDO shared mailbox scope     : $txtSharedPhrase in scope of Defender for Office 365 policies and carrying no Defender for Office 365 entitlement <- Microsoft's licensing terms require each to hold one in addition to user licensing ($txtPoolPhrase currently available in the tenant). Options: assign or purchase enough MDO entitlements to cover these mailboxes, or exclude them from the MDO policies.")
+    }
+
+    # A4 / Q2 twin of Build-ExecutiveSummary's POWER BI GUEST NOTICE row. Tenant-level, so
+    # it sits at the section's own 2-space indent rather than under the 4-space "Licensing
+    # check flags" group whose members sum into that total -- a guest is deliberately NOT in
+    # that total, since 177 emits no tag for one. Same shape contract as the two MDO notices
+    # above: no colon in the label, a digit immediately after the colon, no section-header
+    # token in the lead, and no ':\s*EUR' anywhere so the money parsers cannot see it.
+    if ($PbiGuestConsumerCount -gt 0) {
+        $txtPbiGuestPhrase = Get-LoaCountPhrase -Count $PbiGuestConsumerCount -Singular 'guest account'
+        [void]$sb.AppendLine("  Power BI guest consumers     : $txtPbiGuestPhrase on Power BI content in workspaces on shared capacity, with no Power BI license in this tenant <- a free license cannot consume shared-capacity content, but a guest's Power BI license can come from their home tenant, which this audit cannot see. Options: confirm licensing with the guest's home organisation, assign Power BI Pro here, move that content to F64+ or Premium capacity, or remove the guest's access to it.")
     }
 
     # DIGIT-LEADING BY CONTRACT: M365-AssessmentDoc.ps1:342 captures a COMPLIANCE line only

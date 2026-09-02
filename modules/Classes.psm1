@@ -47,6 +47,13 @@ class UserContext {
     [string]$OverlappingSkus                  # Friendly names of overlapping SKUs
     [System.Collections.Generic.List[string]]$OverlappingPartNums
     [string]$LicenseGroups                    # Group names
+    # Partnumber -> the group name(s) assigning THAT licence, sorted, an unresolved group id
+    # kept verbatim when GroupNameCache could not name it. LicenseGroups above is the
+    # STACK-WIDE list, which 115 and 165 read deliberately (direct+group overlap, viral
+    # cleanup): a card proposing a change to ONE licence must name only the group(s) holding
+    # that one, and printing all of them -- five, one an unresolved id, on the run that
+    # surfaced this -- reads as five groups to change. Empty for a direct-only account.
+    [hashtable]$LicenseGroupsBySku = @{}
     [string]$LicenseErrors                    # Assignment errors
     [string]$LastLicenseChange                # yyyy-MM-dd
     [bool]$HasUnknownSku
@@ -208,6 +215,36 @@ class UserContext {
     # â”€â”€ Copilot â”€â”€
     [object]$CopilotUsage
     [string]$CopilotActiveApps
+
+    # -- Power BI activity (admin/activityevents) --
+    # Stamped by M365-LOA-v08.ps1's per-user loop from TenantContext.PbiActivityProfile,
+    # never by Build-UserContext (which receives no Power BI data). Three states, and the
+    # difference between the last two is load-bearing: UNMEASURED (the PbiActivityData token
+    # is absent -- the Fabric admin setting is off, the tenant has no Power BI, or the
+    # collection failed) is NOT the same fact as MEASURED ZERO (the log loaded and this
+    # account has no row in it), and a card that read one as the other would either accuse a
+    # user on data nobody collected or credit activity that was never seen.
+    #
+    # Role: 'Unmeasured' (default) | 'None' | 'Viewer' | 'Author' | 'Unknown'. Defaults to
+    # 'Unmeasured' -- NOT '' and never 'None' -- so a directly-constructed context (every
+    # fixture, and every -SkipPbiActivity run) can never read as a measured absence.
+    [string]$PbiRole = 'Unmeasured'
+    # [int] when measured (0 is a MEASURED zero), '' when unmeasured -- the DaysSinceSignIn
+    # idiom. Consumers MUST test it with [string]::IsNullOrWhiteSpace and never with
+    # `-ne ''`: PowerShell coerces the empty string to the left operand's type, so
+    # `0 -ne ''` is $false and a measured zero would read as unmeasured (PR #208's class).
+    # The '' default is EXPLICIT, unlike DaysSinceSignIn's: Build-UserContext always assigns
+    # that one, whereas this field is only assigned when the Power BI collection actually
+    # loaded -- so on a -SkipPbiActivity run the default is what every consumer sees, and a
+    # bare [object] would leave it $null and make the sentinel two different values.
+    [object]$PbiEventCount = ''
+    # Newest activity-log timestamp for this account, ISO-8601 'yyyy-MM-ddTHH:mm:ssZ'
+    # (InvariantCulture, UTC), or '' when unmeasured or when the account has no events.
+    [string]$PbiLastActivityUtc = ''
+    # Distinct ConsumptionMethod values seen ('Power BI Web', 'Power BI Mobile', 'Teams',
+    # ...), '; '-joined and sorted ordinal-ignore-case. Microsoft documents no closed set,
+    # so the values are carried verbatim and never parsed into a category.
+    [string]$PbiClients = ''
 
     # â”€â”€ Missing data â”€â”€
     [string[]]$MissingDataSources

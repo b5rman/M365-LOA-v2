@@ -193,7 +193,12 @@ $_requiredCtxProps = @(
     'NiSignatureVerdict',
     'NiEvidence',
     'MailboxLocation',
-    'HasCrossPremisesArchive'
+    'HasCrossPremisesArchive',
+    'PbiRole',
+    'PbiEventCount',
+    'PbiLastActivityUtc',
+    'PbiClients',
+    'LicenseGroupsBySku'
 )
 $_probe = [UserContext]::new()
 $_missing = @($_requiredCtxProps | Where-Object { -not $_probe.PSObject.Properties[$_] })
@@ -771,6 +776,85 @@ foreach ($upn in $allUPNs) {
             $ctx.NiEvidence         = $SignInLogData.UserNiAssessment[$upn].Evidence
         }
 
+        # -- Power BI activity evidence (pre-computed, Stage 3f-bis) --
+        # Assigned HERE and not in Build-UserContext, which receives no Power BI data: adding
+        # a parameter to that signature is the catastrophic-failure class (a renamed/extra
+        # param made every user throw), so this follows the ctx.CaPolicies pattern above.
+        #
+        # THREE states, and the class defaults carry the first one. PbiActivityLoaded is false
+        # -- and the 'PbiActivityData' token withheld -- whenever the collection did not
+        # happen at all: -SkipPbiActivity, Fabric's read-only-admin-API tenant setting off, no
+        # Power BI in the tenant, or a token/rate-limit failure. On those runs every field
+        # stays at 'Unmeasured'/'' so nothing downstream can read an absent collection as a
+        # measured absence.
+        #
+        # Loaded WITH a profile row  -> the measured facts.
+        # Loaded WITHOUT a profile row -> a MEASURED zero: the log was read and this account
+        # appears nowhere in it. That is exactly the evidence 176's shelfware card books on,
+        # so 'None' / 0 is the truthful answer here and NOT the unmeasured sentinel.
+        #
+        # Statement form throughout, never an $()-inline hashtable expression: $() unwraps a
+        # one-element array (the 2026-06-11 AvailableData bug), and the sort below has to be
+        # ordinal-ignore-case rather than Sort-Object's culture-aware default so the joined
+        # string is byte-stable across hosts.
+        if ($TenantContext.PbiActivityLoaded) {
+            $_pbiEntry = $null
+            if ($TenantContext.PbiActivityProfile -and $TenantContext.PbiActivityProfile.ContainsKey($upn)) {
+                $_pbiEntry = $TenantContext.PbiActivityProfile[$upn]
+            }
+            if ($null -eq $_pbiEntry) {
+                $ctx.PbiRole            = 'None'
+                $ctx.PbiEventCount      = 0
+                $ctx.PbiLastActivityUtc = ''
+                $ctx.PbiClients         = ''
+            }
+            else {
+                # A row exists, so the account HAS events -- 'Unknown' (the collector's own
+                # word for "did something the operation vocabulary does not recognise") is the
+                # only safe fallback for a missing Role. 'None' would claim a measured absence
+                # for an account the log actually recorded.
+                $_pbiRole = 'Unknown'
+                if ($_pbiEntry.ContainsKey('Role') -and -not [string]::IsNullOrWhiteSpace([string]$_pbiEntry['Role'])) {
+                    $_pbiRole = [string]$_pbiEntry['Role']
+                }
+                $ctx.PbiRole = $_pbiRole
+
+                # Left at the '' default when the key is absent or unparseable: the ROLE can be
+                # known while the count is not, and a fabricated 0 beside a real row would be
+                # a false measured zero.
+                if ($_pbiEntry.ContainsKey('EventCount')) {
+                    $_pbiEvents = 0
+                    if ([int]::TryParse("$($_pbiEntry['EventCount'])", [ref]$_pbiEvents) -and $_pbiEvents -ge 0) {
+                        $ctx.PbiEventCount = $_pbiEvents
+                    }
+                }
+
+                # The collector stores a [datetime] already normalised to UTC. A string form
+                # is re-parsed with InvariantCulture/RoundtripKind (271's idiom) rather than
+                # the machine culture, which can read an ISO date day-for-month.
+                if ($_pbiEntry.ContainsKey('LastActivityUtc') -and $null -ne $_pbiEntry['LastActivityUtc']) {
+                    $_pbiLast = $_pbiEntry['LastActivityUtc']
+                    if ($_pbiLast -is [datetime]) {
+                        $ctx.PbiLastActivityUtc = $_pbiLast.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [System.Globalization.CultureInfo]::InvariantCulture)
+                    }
+                    else {
+                        $_pbiParsed = [datetime]::MinValue
+                        if ([datetime]::TryParse("$_pbiLast", [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$_pbiParsed)) {
+                            $ctx.PbiLastActivityUtc = $_pbiParsed.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [System.Globalization.CultureInfo]::InvariantCulture)
+                        }
+                    }
+                }
+
+                if ($_pbiEntry.ContainsKey('ConsumptionMethods') -and $null -ne $_pbiEntry['ConsumptionMethods']) {
+                    $_pbiMethods = [string[]]@(@($_pbiEntry['ConsumptionMethods']) | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") } | ForEach-Object { "$_".Trim() })
+                    if ($_pbiMethods.Count -gt 0) {
+                        [array]::Sort($_pbiMethods, [StringComparer]::OrdinalIgnoreCase)
+                        $ctx.PbiClients = ($_pbiMethods -join '; ')
+                    }
+                }
+            }
+        }
+
         # Shared mailbox domain validation for MDO
         if ($ctx.IsSharedMailbox -and $ctx.MdoCoverageNonBuiltIn -and $ExoData.MdoPolicyDomains) {
             $userPrimarySmtp = if ($SkuInventoryData.LkpMailboxPrimarySmtp -and $SkuInventoryData.LkpMailboxPrimarySmtp.ContainsKey($upn)) { $SkuInventoryData.LkpMailboxPrimarySmtp[$upn] } else { $upn }
@@ -991,6 +1075,26 @@ foreach ($_exSku in @($SkuInventoryData.SubscribedSkus)) {
 $_pvDlp       = if ($ComplianceData.DlpPoliciesLoaded)       { [int]$ComplianceData.DlpPolicyCount }       else { -1 }
 $_pvLabels    = if ($ComplianceData.SensitivityLabelsLoaded) { [int]$ComplianceData.SensitivityLabelCount } else { -1 }
 $_pvRetention = if ($ComplianceData.RetentionPoliciesLoaded) { [int]$ComplianceData.RetentionPolicyCount }  else { -1 }
+# A4 / Q2 -- guest accounts that acted on shared-capacity Power BI content. 177 excludes
+# guests from its per-user card (a guest's Power BI Pro can be assigned by their HOME tenant,
+# invisible here), so the population reaches the customer as one count-only tenant row.
+# Computed HERE and passed in: the count needs the activity profile AND the workspace map,
+# neither of which Build-ExecutiveSummary receives, and the $_guestUpns set above is already
+# the file's single source for "who is a guest" (LkpUserObj UserType).
+# -1 means NOT MEASURED and suppresses the row -- distinct from a measured 0.
+$_pbiGuestConsumers = -1
+if ($TenantContext.PbiActivityLoaded -and $TenantContext.PbiActivityProfile) {
+    $_pbiGuestConsumers = 0
+    $_pbiGuestMap = if ($TenantContext.PbiWorkspaceMap) { $TenantContext.PbiWorkspaceMap } else { @{} }
+    foreach ($_pbiGuestUpn in $_guestUpns) {
+        if (-not $TenantContext.PbiActivityProfile.ContainsKey($_pbiGuestUpn)) { continue }
+        # The SAME rule 177 applies, through the SAME collector helper -- never a second copy
+        # of the shared/free/unresolved test, which is exactly the drift the helper exists to
+        # prevent (a tenant row and a per-user card disagreeing about the same population).
+        $_pbiGuestFacts = Get-PbiSharedConsumptionFacts -UserProfile $TenantContext.PbiActivityProfile[$_pbiGuestUpn] -WorkspaceMap $_pbiGuestMap
+        if ([int]$_pbiGuestFacts.SharedWorkspaceCount -gt 0) { $_pbiGuestConsumers++ }
+    }
+}
 $summaryRows = Build-ExecutiveSummary -UserRows $userRows -SkuInventoryData $SkuInventoryData `
     -SubscribedSkus @($SkuInventoryData.SubscribedSkus) -TenantDisplayName $tenantDisplayName `
     -InactiveSignInDays $InactiveSignInDays `
@@ -999,7 +1103,8 @@ $summaryRows = Build-ExecutiveSummary -UserRows $userRows -SkuInventoryData $Sku
     -SpoAccessNoMdoCount $exSpoNoMdoCount `
     -MdoScopedSharedCount $exMdoScopedSharedCount `
     -MdoUnassignedUnits $exMdoUnassignedUnits `
-    -PurviewDlpCount $_pvDlp -PurviewLabelCount $_pvLabels -PurviewRetentionCount $_pvRetention
+    -PurviewDlpCount $_pvDlp -PurviewLabelCount $_pvLabels -PurviewRetentionCount $_pvRetention `
+    -PbiGuestConsumerCount $_pbiGuestConsumers
 Export-ExecutiveSummaryCsv -SummaryRows $summaryRows -OutputFolder $OutputFolder -Timestamp $ts
 
 # 5f. Optimization Summary Text (narrative for Assessment Doc)
@@ -1013,7 +1118,8 @@ Export-OptimizationSummaryText -UserRows $userRows -SummaryRows $summaryRows `
     -SpoAccessNoMdoCount $exSpoNoMdoCount `
     -MdoScopedSharedCount $exMdoScopedSharedCount `
     -MdoUnassignedUnits $exMdoUnassignedUnits `
-    -PurviewDlpCount $_pvDlp -PurviewLabelCount $_pvLabels -PurviewRetentionCount $_pvRetention
+    -PurviewDlpCount $_pvDlp -PurviewLabelCount $_pvLabels -PurviewRetentionCount $_pvRetention `
+    -PbiGuestConsumerCount $_pbiGuestConsumers
 
 # ==============================================================================
 # 5g. Delta Report (if prior report specified)

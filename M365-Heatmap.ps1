@@ -366,6 +366,19 @@ $userData = foreach ($r in $assessableRows) {
         AdminPriv = if ($r.'Admin Privilege Level') { $r.'Admin Privilege Level' } else { '' }
         CpApps   = if ($r.'Copilot Active Apps') { $r.'Copilot Active Apps' } else { '' }
         Conf     = if ($r.'Assessment Confidence') { $r.'Assessment Confidence' } else { '' }
+        # CSV columns 100-103 (Power BI activity evidence). Property-guarded exactly like
+        # MbxLoc below: a pre-PR-A CSV carries none of these columns and StrictMode 2 would
+        # throw on a bare read. THREE states reach the modal and only one of them may render:
+        # '' (the columns are absent) and 'Unmeasured' (the Power BI activity log was never
+        # collected) are NOT the measured 'None'/0 verdict -- the modal section hides itself
+        # on both, so an absent collection can never read as "no activity recorded".
+        PbiRole    = if ($r.PSObject.Properties['Power BI Role'] -and $r.'Power BI Role') { $r.'Power BI Role' } else { '' }
+        # IsNullOrWhiteSpace, not truthiness: this cell carries a MEASURED ZERO ('0') on an
+        # account the log was read for and has no row in, and that zero is the evidence --
+        # dropping it would leave the section stating a role with no count behind it.
+        PbiEvents  = if ($r.PSObject.Properties['Power BI Events'] -and -not [string]::IsNullOrWhiteSpace([string]$r.'Power BI Events')) { "$($r.'Power BI Events')" } else { '' }
+        PbiLast    = if ($r.PSObject.Properties['Power BI Last Activity'] -and $r.'Power BI Last Activity') { $r.'Power BI Last Activity' } else { '' }
+        PbiClients = if ($r.PSObject.Properties['Power BI Clients'] -and $r.'Power BI Clients') { $r.'Power BI Clients' } else { '' }
     }
 }
 $userData = @($userData)
@@ -585,6 +598,9 @@ $_autoTileDesc = @{
     'Power BI Pro Unused'              = 'Pro assigned, no activity recorded in the collected log'
     'Power BI Viewer on Capacity'      = 'View-only on F64+/P, Free if semantic model confirmed'
     'Power BI Viewer Not Free-Eligible' = 'View-only, content not confirmed on F64+/P capacity'
+    # A4 (177-PowerBiUnlicensedConsumer): the inverse finding -- Power BI use with no Power
+    # BI license at all, which is a licensing compliance gap rather than a right-sizing one.
+    'Power BI Unlicensed Consumer'     = 'Shared-capacity Power BI use, no Pro license'
     'OneDrive Plan 2 Review'           = 'OD Plan 2, under 1 TB usage'
     'OneDrive Storage Warning'         = 'OneDrive approaching capacity'
     'Over-Licensed Archive'            = 'Archive on plan exceeding needs'
@@ -1053,8 +1069,12 @@ function To-JsonString([object]$obj) {
 }
 
 # ── Prepare JS data ───────────────────────────────────────────────────────────
+# EXPLICIT field list, so a field added to the $userData projection above does NOT reach the
+# USERS embed until it is named here as well -- which is why the four Power BI columns appear
+# in both places. The modal reads only what this Select-Object emits.
 $topUsers = @($userData | Sort-Object Savings -Descending |
-    Select-Object Name, UPN, Dept, Cost, Savings, CompCost, Category, Tags, RawTags, Licenses, Unlicensed, Rec, AdminPriv, CpApps, Conf)
+    Select-Object Name, UPN, Dept, Cost, Savings, CompCost, Category, Tags, RawTags, Licenses, Unlicensed, Rec, AdminPriv, CpApps, Conf,
+                  PbiRole, PbiEvents, PbiLast, PbiClients)
 
 $skuJs = @($skuData | ForEach-Object {
     $catArr = @($_.Categories.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 5 |
@@ -3595,7 +3615,43 @@ function showUserModal(idx) {
   showUserDetail(u);
 }
 
+// Power BI activity evidence (CSV cols 100-103). Customer prose for the collector's own
+// role vocabulary; an unrecognised value falls through verbatim (and is escaped at the
+// splice site) rather than being renamed into a verdict nobody measured.
+function pbiRoleLabel(role) {
+  if (role === 'None')    return 'no activity recorded';
+  if (role === 'Viewer')  return 'view-only';
+  if (role === 'Author')  return 'author';
+  if (role === 'Unknown') return 'activity recorded (role not classified)';
+  return role;
+}
+
+// Returns '' unless this row is MEASURED. PbiRole is '' when the CSV predates the columns
+// and 'Unmeasured' when the Power BI activity log was never collected (the Fabric admin
+// setting off, -SkipPbiActivity, a token/rate-limit failure); neither is the measured
+// 'None' this section states as a finding, so both hide the whole section. The date is
+// SLICED out of the ISO string the CSV already carries -- no day arithmetic here, so the
+// page never re-derives an age from the reader's own clock.
+function pbiActivitySection(u) {
+  const role = (u && u.PbiRole != null) ? String(u.PbiRole) : '';
+  if (!role || role === 'Unmeasured') return '';
+  const ev      = (u && u.PbiEvents != null) ? String(u.PbiEvents) : '';
+  const iso     = (u && u.PbiLast != null) ? String(u.PbiLast) : '';
+  const clients = (u && u.PbiClients != null) ? String(u.PbiClients) : '';
+  const dm = /^(\d{4}-\d{2}-\d{2})/.exec(iso);
+  let items = `<li>Role: ${escHtml(pbiRoleLabel(role))}</li>`;
+  if (ev !== '')  items += `<li>Events recorded: ${escHtml(ev)}</li>`;
+  if (dm)         items += `<li>Last activity: ${escHtml(dm[1])}</li>`;
+  if (clients)    items += `<li>Clients: ${escHtml(clients)}</li>`;
+  return `<hr class="modal-divider">
+    <div class="modal-field">
+      <div class="mf-label">Power BI activity</div>
+      <div class="mf-value" style="margin-top:4px"><ul style="padding-left:16px;margin:0">${items}</ul></div>
+    </div>`;
+}
+
 function showUserDetail(u) {
+  const pbiHtml = pbiActivitySection(u);
   const licenses = (u.Licenses||'').split(';').map(l => l.trim()).filter(l => l);
   const licHtml = licenses.length
     ? '<ul style="padding-left:16px;margin:0">' + licenses.map(l => `<li>${escHtml(l)}</li>`).join('') + '</ul>'
@@ -3636,6 +3692,7 @@ function showUserDetail(u) {
       <div class="mf-label">Assigned Licenses</div>
       <div class="mf-value" style="margin-top:4px">${licHtml}</div>
     </div>
+    ${pbiHtml}
     <hr class="modal-divider">
     <div class="modal-field">
       <div class="mf-label">Assessments</div>
@@ -4191,8 +4248,9 @@ function showTileGuide() {
     'Power BI Activity Review':'Author/viewer classification for Power BI Pro holders, based on the tenant\'s Power BI activity log -- available for the last 27 days (Microsoft retains 28 days of that log; the audit stays one day inside it), a much shorter window than the rest of this audit\'s reporting period. An author is never flagged here. A view-only user whose entire view set sits on Fabric F64+ or Premium P capacity may be a candidate for the free Fabric license; a view-only user touching any other content, or holding Premium Per User, cannot move to Fabric (Free) on that evidence.',
     'Power BI Pro Unused':'No Power BI activity was recorded for this account in the collected activity log, which covers the last 27 days (Microsoft retains 28 days of that log; the audit stays one day inside it) -- a shorter window than the rest of this audit, since Power BI activity events are only retained for about that long. Consider whether the license is still needed, or verify recent use in the Power BI admin usage metrics before treating it as unused.',
     'Power BI Viewer on Capacity':'In the collected activity log (the last 27 days; Microsoft retains 28 days of that log and the audit stays one day inside it) this account only viewed Power BI content, and every workspace it viewed sits on Fabric F64+ or Premium P capacity, where view-only users do not need Power BI Pro. This also requires each report\'s underlying semantic model to be hosted on that same capacity, which the activity log cannot show -- confirm that before changing the license. Consider whether this account could move to Fabric (Free).',
-    'Power BI Viewer Not Free-Eligible':'This account only viewed Power BI content in the collected activity log (the last 27 days; Microsoft retains 28 days of that log and the audit stays one day inside it), but at least one viewed workspace could not be confirmed as Fabric F64+ or Premium P capacity, so the free license cannot be offered on this evidence. This view never states which paid license the seat keeps, because the two determined causes are different questions. A Premium Per User workspace requires a PPU license for every viewer, so the answer there is PPU rather than Pro and no capacity move changes it while the content stays on PPU. Shared, trial or inactive capacity means Fabric (Free) cannot consume the content at all, and moving that content to qualifying F64+ or Premium P capacity would settle it. The cause is sometimes an evidence gap instead -- the workspace is missing from the tenant workspace inventory, its capacity was not returned by the Power BI admin API, or the view events carried no workspace id at all. The card names the measured cause for this account. Where it is a capacity one, consider whether moving that content to qualifying capacity would let this account move to Fabric (Free). Where it is an evidence gap, the workspace or capacity is worth confirming in the Power BI admin portal before the license question can be settled.',
+    'Power BI Viewer Not Free-Eligible':'This account only viewed Power BI content in the collected activity log (the last 27 days; Microsoft retains 28 days of that log and the audit stays one day inside it), but at least one viewed workspace could not be confirmed as Fabric F64+ or Premium P capacity, so the free license cannot be offered on this evidence. Which paid license the seat keeps depends on the cause, so the card names it per account rather than assuming Power BI Pro. A Premium Per User workspace requires a PPU license for every viewer, so the answer there is PPU rather than Pro and no capacity move changes it while the content stays on PPU. Shared, trial or inactive capacity means Fabric (Free) cannot consume the content at all, and moving that content to qualifying F64+ or Premium P capacity would settle it. The cause is sometimes an evidence gap instead -- the workspace is missing from the tenant workspace inventory, its capacity was not returned by the Power BI admin API, or the view events carried no workspace id at all. The card names the measured cause for this account. Where it is a capacity one, consider whether moving that content to qualifying capacity would let this account move to Fabric (Free). Where it is an evidence gap, the workspace or capacity is worth confirming in the Power BI admin portal before the license question can be settled.',
     'Power BI Pro Overlap':'Standalone Power BI Pro is assigned alongside an E5 suite that already includes Power BI Pro natively. The standalone license appears redundant and may be a candidate for removal.',
+    'Power BI Unlicensed Consumer':'This account acted on Power BI content in one or more workspaces that sit on shared capacity, and it holds no Power BI Pro or Premium Per User license. Microsoft\'s rule is that a free license may consume shared content only from a workspace backed by Fabric F64 or higher, or Premium P capacity, so consuming it without a paid license is a licensing compliance gap rather than a savings opportunity. Authoring -- publishing, sharing or editing -- needs a paid license on any capacity, which is why an authoring account is named as such on its card. Workspaces the tenant inventory could not answer for, personal workspaces, and workspaces already on qualifying capacity are all excluded from the count, so the figure is a floor rather than an estimate. Consider assigning Power BI Pro to the accounts that keep the access, or moving that content to qualifying capacity so view-only users can consume it on Fabric (Free). Guest accounts are deliberately absent from this view and reported as a tenant-level count instead, because a guest\'s Power BI license can be assigned by their home organisation, which this audit cannot see.',
     'Power BI Pro Review':'User holds Power BI Pro (or Premium Per User) in a tenant with Power BI Premium capacity. Report viewers can use the Free license on capacity-backed workspaces, but creators, publishers, and PPU-type workspace users still need Pro or PPU -- review the role this user plays before deciding whether the license is required.',
     'Purview Add-On Review':'Purview Suite for Business (or a Business Premium security add-on) is assigned; whether it earns its cost depends on whether DLP, sensitivity labels, or retention policies are actually deployed tenant-wide -- confirmed-unused, partially measured, and unmeasured runs are each called out separately, since a failed data collection must not be read as a confirmed zero.',
     'Redundant Archive':'Mailbox has both Exchange Online Plan 2 and a standalone Exchange Online Archiving add-on. Plan 2 already includes an auto-expanding archive natively (1.5 TB for user mailboxes), so the standalone add-on may be removable.',

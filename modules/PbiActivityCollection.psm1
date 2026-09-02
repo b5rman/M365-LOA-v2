@@ -196,6 +196,41 @@ function Get-PbiPropertyValue {
     return $value
 }
 
+function Test-PbiRowFailed {
+    <#
+    .SYNOPSIS
+        Reads an activity-log row's IsSuccess value and answers "did this attempt FAIL".
+    .DESCRIPTION
+        Learn's get-activity-events reference documents IsSuccess per row, but not one fixed
+        serialisation: the JSON the admin API returns has been seen carrying a real boolean,
+        the strings 'true'/'false' in either casing, and 0/1. All three are recognised.
+
+        Only a value that POSITIVELY reads as false answers $true here. Absent, blank and
+        unrecognised all answer $false, so the row keeps counting -- an event with no readable
+        status is still an event, and reading an unfamiliar serialisation as a failure would
+        silently delete real evidence from every count in the profile. That is the opposite
+        direction from the accusing gates elsewhere in this feature, and deliberately so: here
+        the unknown state keeps evidence rather than manufacturing it.
+
+        Takes the value, never the row: the caller already reads it through
+        Get-PbiPropertyValue, which is the module's Set-StrictMode guard for absent
+        properties, and a second read here would be a second chance to get that guard wrong.
+    #>
+    param(
+        [AllowNull()]
+        $Value
+    )
+
+    if ($null -eq $Value) { return $false }
+    if ($Value -is [bool]) { return (-not $Value) }
+    if ($Value -is [int] -or $Value -is [long] -or $Value -is [double] -or $Value -is [decimal]) { return ($Value -eq 0) }
+
+    $text = "$Value".Trim()
+    if ([string]::IsNullOrWhiteSpace($text)) { return $false }
+    if ($text -ieq 'false' -or $text -eq '0') { return $true }
+    return $false
+}
+
 function ConvertTo-PbiUserProfile {
     <#
     .SYNOPSIS
@@ -203,15 +238,59 @@ function ConvertTo-PbiUserProfile {
     .DESCRIPTION
         Returns a case-insensitive hashtable keyed by the row's UserId (the activity log's
         UPN field). Rows with a null or blank UserId are service/refresh rows and are
-        skipped. Each value is:
+        skipped. So are rows whose UserId carries no '@': the log records a service
+        principal's or app's object id there, and an app id is not an account anyone can be
+        told to license, so counting one as a user would invent a person. Those rows are
+        tallied into the optional -SkippedPrincipalRows [ref] (see below) so the collector
+        can report how many were dropped instead of dropping them silently.
+
+        Each value is:
 
             Role               Author | Viewer | Unknown | None
             AuthorOps          HashSet of matched author operations
             ViewerOps          HashSet of matched viewer operations
             OtherOps           HashSet of everything else
             ViewedWorkspaceIds HashSet of workspace ids seen on VIEWER operations only
-            EventCount         rows attributed to this user
+            ViewerWorkspaceIds the SAME OBJECT as ViewedWorkspaceIds, under the name the
+                               consumption helper reads (see below)
+            AuthorWorkspaceIds HashSet of workspace ids seen on AUTHOR operations only
+            AllWorkspaceIds    HashSet of workspace ids seen on ANY operation
+            ConsumptionMethods HashSet of distinct ConsumptionMethod values seen
+            EventCount         SUCCESSFUL (or status-absent) rows attributed to this user
+            ViewerEventCount   of those, the ones carrying a viewer operation
+            AuthorEventCount   of those, the ones carrying an author operation
+            FailedEventCount   rows whose IsSuccess said the attempt FAILED, which count
+                               towards nothing else at all
             LastActivityUtc    the newest parseable CreationTime, or $null
+
+        EventCount COUNTS ONLY SUCCESSFUL-OR-STATUS-ABSENT ROWS. Learn's get-activity-events
+        reference documents IsSuccess per row, and a denied or failed attempt is not use of
+        the product: counting one would let a refused view justify a PPU seat (176) or accuse
+        an account of consuming content it never saw (177). A row whose IsSuccess is present
+        and reads false is tallied in FailedEventCount and contributes to NOTHING else -- not
+        the ops, not any workspace set, not the Role, not LastActivityUtc. An ABSENT or
+        unrecognised status still counts: an event with no status is still an event, and that
+        direction only ever keeps evidence the log itself did not qualify. The count therefore
+        stays "rows attributed to this user" in the sense the CSV's 'Power BI Events' column
+        reports, minus the ones the log says did not happen.
+
+        ViewedWorkspaceIds, AuthorWorkspaceIds and AllWorkspaceIds are separate on purpose
+        and none is a superset the others can be derived from cheaply at the call site.
+        Viewer eligibility asks "is every workspace this account VIEWED free-capable", so an
+        authored workspace must never enter that set; the shared-consumption question asks
+        "which workspaces did this account CONSUME", which is the viewer set UNION the author
+        set -- an author op on an unlicensed shared workspace is the same evidence as a view,
+        while a workspace-administration or unrecognised op is no consumption evidence at all
+        and must never carry an accusation. AllWorkspaceIds keeps every class, for a caller
+        that genuinely wants "touched at all". Collapsing any of them moves money.
+
+        ViewerWorkspaceIds is the SAME HashSet instance as ViewedWorkspaceIds, not a copy:
+        Resolve-PbiViewerEligibility and 176 read the older name, the consumption helper reads
+        the newer one, and two independently-filled sets would be free to drift apart.
+
+        ConsumptionMethod values are free text ("Power BI Web", "Power BI Mobile", "Teams",
+        "Embed for your organization", ...). Microsoft documents no closed set, so they are
+        stored verbatim and never parsed into a category.
 
         The role rule is deliberately strict: Author wins whenever any author operation
         exists; Viewer requires at least one viewer operation AND zero other operations;
@@ -230,11 +309,23 @@ function ConvertTo-PbiUserProfile {
     [CmdletBinding()]
     param(
         [AllowNull()]
-        [object[]]$Rows
+        [object[]]$Rows,
+
+        # Opt-in tally of the service-principal rows dropped above. Declared with NO default
+        # expression on purpose (the PR #191 rule): a [ref] parameter's default goes through
+        # the same type-transformation pipeline as a supplied argument, and $null cannot
+        # transform into a [ref], so "= $null" would throw for every caller that omits it.
+        # Every write is $PSBoundParameters-guarded, and it is an ASSIGNMENT, not an
+        # increment -- one call answers for one row set.
+        [ref]$SkippedPrincipalRows
     )
 
+    $principalRowsSkipped = 0
     $profiles = [hashtable]::new([StringComparer]::OrdinalIgnoreCase)
-    if (-not $Rows) { return $profiles }
+    if (-not $Rows) {
+        if ($PSBoundParameters.ContainsKey('SkippedPrincipalRows')) { $SkippedPrincipalRows.Value = $principalRowsSkipped }
+        return $profiles
+    }
 
     $authorSet = [System.Collections.Generic.HashSet[string]]::new([string[]]$script:PbiAuthorOperations, [StringComparer]::OrdinalIgnoreCase)
     $viewerSet = [System.Collections.Generic.HashSet[string]]::new([string[]]$script:PbiViewerOperations, [StringComparer]::OrdinalIgnoreCase)
@@ -246,19 +337,41 @@ function ConvertTo-PbiUserProfile {
         if ($null -eq $upn) { continue }
         $upn = "$upn".Trim()
         if ([string]::IsNullOrWhiteSpace($upn)) { continue }
+        # No '@' means an object id, not an account: a service principal or app registration.
+        if ($upn -notlike '*@*') { $principalRowsSkipped++; continue }
 
         if (-not $profiles.ContainsKey($upn)) {
+            # Built as a local first so ViewedWorkspaceIds and ViewerWorkspaceIds can be the
+            # SAME instance. Two `[HashSet]::new(...)` expressions would be two sets, and the
+            # alias would silently stop tracking the moment either name was filled alone.
+            $viewedSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
             $profiles[$upn] = @{
                 Role               = 'None'
                 AuthorOps          = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
                 ViewerOps          = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
                 OtherOps           = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-                ViewedWorkspaceIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                ViewedWorkspaceIds = $viewedSet
+                ViewerWorkspaceIds = $viewedSet
+                AuthorWorkspaceIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                AllWorkspaceIds    = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                ConsumptionMethods = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
                 EventCount         = 0
+                ViewerEventCount   = 0
+                AuthorEventCount   = 0
+                FailedEventCount   = 0
                 LastActivityUtc    = $null
             }
         }
         $entry = $profiles[$upn]
+
+        # The IsSuccess gate sits BEFORE every other read, so a failed attempt cannot reach
+        # the ops, the workspace sets, the Role or LastActivityUtc. The profile entry itself
+        # is still created above -- FailedEventCount has to live somewhere, and an account
+        # whose every attempt failed is a real thing to be able to see.
+        if (Test-PbiRowFailed -Value (Get-PbiPropertyValue -Row $row -Name 'IsSuccess')) {
+            $entry.FailedEventCount++
+            continue
+        }
         $entry.EventCount++
 
         $op = Get-PbiPropertyValue -Row $row -Name 'Activity'
@@ -268,23 +381,40 @@ function ConvertTo-PbiUserProfile {
         if ([string]::IsNullOrWhiteSpace($op)) { $op = '(unknown)' }
 
         $isViewerOp = $false
+        $isAuthorOp = $false
         if ($authorSet.Contains($op)) {
             [void]$entry.AuthorOps.Add($op)
+            $isAuthorOp = $true
+            $entry.AuthorEventCount++
         }
         elseif ($viewerSet.Contains($op)) {
             [void]$entry.ViewerOps.Add($op)
             $isViewerOp = $true
+            $entry.ViewerEventCount++
         }
         else {
             [void]$entry.OtherOps.Add($op)
         }
 
-        if ($isViewerOp) {
-            $wsId = Get-PbiPropertyValue -Row $row -Name 'WorkspaceId'
-            if ($null -ne $wsId) {
-                $wsId = "$wsId".Trim()
-                if (-not [string]::IsNullOrWhiteSpace($wsId)) { [void]$entry.ViewedWorkspaceIds.Add($wsId) }
+        # Read ONCE for all three sets. AllWorkspaceIds takes the id off every operation
+        # class; ViewedWorkspaceIds keeps its viewer-only contract, which viewer eligibility
+        # depends on -- an authored workspace in that set would block a free move that is
+        # available; AuthorWorkspaceIds is its author-only twin, so the consumption helper can
+        # union the two without ever admitting an admin or unrecognised op.
+        $wsId = Get-PbiPropertyValue -Row $row -Name 'WorkspaceId'
+        if ($null -ne $wsId) {
+            $wsId = "$wsId".Trim()
+            if (-not [string]::IsNullOrWhiteSpace($wsId)) {
+                [void]$entry.AllWorkspaceIds.Add($wsId)
+                if ($isViewerOp) { [void]$entry.ViewedWorkspaceIds.Add($wsId) }
+                elseif ($isAuthorOp) { [void]$entry.AuthorWorkspaceIds.Add($wsId) }
             }
+        }
+
+        $method = Get-PbiPropertyValue -Row $row -Name 'ConsumptionMethod'
+        if ($null -ne $method) {
+            $method = "$method".Trim()
+            if (-not [string]::IsNullOrWhiteSpace($method)) { [void]$entry.ConsumptionMethods.Add($method) }
         }
 
         $created = Get-PbiPropertyValue -Row $row -Name 'CreationTime'
@@ -312,6 +442,7 @@ function ConvertTo-PbiUserProfile {
         else { $entry.Role = 'None' }
     }
 
+    if ($PSBoundParameters.ContainsKey('SkippedPrincipalRows')) { $SkippedPrincipalRows.Value = $principalRowsSkipped }
     return $profiles
 }
 
@@ -343,6 +474,32 @@ function Get-PbiMapEntryValue {
     return $prop.Value
 }
 
+function Get-PbiProfileCount {
+    <#
+    .SYNOPSIS
+        Property-guarded, non-negative integer read of one counter off a user profile.
+    .DESCRIPTION
+        A profile built by an older ConvertTo-PbiUserProfile, or hand-shaped by a caller,
+        carries no ViewerEventCount / AuthorEventCount key. An absent or unparseable counter
+        reads as 0 rather than throwing inside a scenario Evaluate block, where a throw is
+        swallowed and the whole assessment silently disappears. A negative value is also 0:
+        nothing in this module can produce one, and a caller must never be handed a count it
+        could print.
+    #>
+    param(
+        [AllowNull()]
+        [hashtable]$UserProfile,
+        [string]$Name
+    )
+
+    if ($null -eq $UserProfile) { return 0 }
+    if (-not $UserProfile.ContainsKey($Name)) { return 0 }
+    $parsed = 0
+    if (-not [int]::TryParse("$($UserProfile[$Name])", [ref]$parsed)) { return 0 }
+    if ($parsed -lt 0) { return 0 }
+    return $parsed
+}
+
 function Resolve-PbiViewerEligibility {
     <#
     .SYNOPSIS
@@ -350,7 +507,8 @@ function Resolve-PbiViewerEligibility {
     .DESCRIPTION
         Takes a profile from ConvertTo-PbiUserProfile (Role plus ViewedWorkspaceIds) and a
         workspace map (workspaceId -> @{ Name; CapacityId; Sku; CapacityState;
-        AllowsFreeViewers; IsPpu; IsTrial; IsUnresolvedCapacity }) and returns:
+        AllowsFreeViewers; IsPpu; IsTrial; IsUnresolvedCapacity; Type; IsShared }) and
+        returns:
 
             CanUseFree               $true only when every viewed workspace qualifies
             Blocker                  CUSTOMER PROSE for the first reason free consumption is
@@ -387,6 +545,13 @@ function Resolve-PbiViewerEligibility {
         Capacity is read from the MAP only, never from an event's own CapacityId -- that
         field is null for app-distributed views, so trusting it would silently downgrade a
         blocked viewer into an unknown one.
+
+        The map's Type/IsShared pair is deliberately NOT read here. This question is "can the
+        licence be released", and a view in a personal workspace blocks that just as firmly as
+        one in a shared workspace on the wrong capacity -- rules 3-8 already answer it
+        correctly for every workspace type. Type only matters to the opposite question, "does
+        this account consume SHARED content it is not licensed for", which is what
+        Get-PbiSharedConsumptionFacts answers.
     #>
     [CmdletBinding()]
     param(
@@ -508,6 +673,204 @@ function Resolve-PbiViewerEligibility {
     }
 
     $result.CanUseFree = $true
+    return $result
+}
+
+function Get-PbiSharedConsumptionFacts {
+    <#
+    .SYNOPSIS
+        Counts the workspaces an account touched that carry shared content a free licence
+        cannot legitimately consume.
+    .DESCRIPTION
+        Takes a profile from ConvertTo-PbiUserProfile (ViewerWorkspaceIds and
+        AuthorWorkspaceIds) and a workspace map from Get-PbiData, and returns:
+
+            SharedWorkspaceCount       workspaces that need a paid licence to consume
+            SharedWorkspaceNames       up to 3 of their names, sorted ordinal-ignore-case,
+                                       an id standing in for a blank name
+            UnmappedWorkspaceCount     ids the workspace inventory could not answer for
+            PersonalWorkspaceCount     personal / admin workspaces (never shared content)
+            FreeCapacityWorkspaceCount VIEWER workspaces excluded because Free suffices
+            ConsumptionEventCount      successful viewer + author events for this account
+            HasViewerConsumption       a VIEWED workspace landed in the Shared bucket
+            HasAuthorConsumption       an AUTHORED workspace landed in the Shared bucket
+            HasPpuConsumption          a counted workspace is a Premium Per User workspace
+            AuthorOnFreeCapacityCount  counted workspaces the AUTHOR rule alone admitted
+
+        The four counts partition the CONSUMPTION set -- ViewerWorkspaceIds UNION
+        AuthorWorkspaceIds, de-duplicated case-insensitively -- exactly: every id lands in
+        exactly one of them, so they always sum to the number of workspaces the account
+        viewed or authored in.
+
+        It is that union, and NOT AllWorkspaceIds, because this helper's answer is an
+        accusation. AllWorkspaceIds carries the workspace of every operation class, workspace
+        administration and unrecognised ops included, and neither is evidence that shared
+        content was consumed. Counting them let a single admin event in a shared workspace
+        stand up a licensing breach, and let the event figure printed beside it (which is now
+        ConsumptionEventCount, never the profile's whole EventCount) describe activity that
+        was never consumption. Failed attempts are already absent from both sets and from the
+        counters -- ConvertTo-PbiUserProfile drops them at the row.
+
+        HasViewerConsumption and HasAuthorConsumption are about the SHARED bucket only, not
+        about the sets: an account that authors in its personal workspace and views shared
+        content is a viewer as far as this finding is concerned, and the card must not tell it
+        that authoring needs a licence on any capacity. Both can be true at once.
+
+        There are TWO admission rules, evaluated separately, because Microsoft's free rights
+        are VIEW rights only.
+
+          VIEWER rule -- id IS in the map, IsShared, NOT AllowsFreeViewers, NOT
+          IsUnresolvedCapacity. This is the Free-viewer rule (Learn: end-user-license,
+          service-features-license-type, premium-per-user FAQ): a Free user may view shared
+          content only in a Premium P or Fabric F64+ capacity workspace, and PPU content
+          requires PPU from EVERY consumer. A PPU workspace therefore DOES count -- it is
+          not free-viewable by anyone, which is the whole point of the licence.
+
+          AUTHOR rule -- id IS in the map, IsShared, NOT IsUnresolvedCapacity.
+          AllowsFreeViewers is IGNORED here, deliberately. Learn's
+          service-features-license-type table gives Fabric (Free) no create, publish, share
+          or edit right in a shared workspace on ANY capacity: F64+ and Premium P buy free
+          CONSUMPTION for the readers, never authoring for the writer. So an unlicensed
+          account publishing into an F64 workspace is a real gap, and before this split it
+          was silently compliant.
+
+        AuthorOnFreeCapacityCount is exactly that population -- counted workspaces the
+        author rule alone admitted, i.e. AllowsFreeViewers workspaces this account authored
+        in. It lets the caller say "already on capacity" instead of offering a move to
+        capacity that has already happened. FreeCapacityWorkspaceCount keeps its old
+        meaning, now stated precisely: VIEWER workspaces excluded because Free suffices. A
+        workspace the account authored in never lands there.
+
+        HasPpuConsumption is $true when ANY counted workspace (viewer or author) carries
+        IsPpu. PPU content needs PPU from every consumer, so a caller must not prescribe Pro
+        for it -- pricing Pro there both understates the cost and names the wrong licence.
+
+        The four counts still partition the consumption set exactly, and the partition is
+        what makes that possible: a shared, resolved workspace with AllowsFreeViewers goes to
+        Shared when the account AUTHORED in it and to FreeCapacity when it only viewed, so no
+        id can land in two buckets.
+
+        Every term that is not simply true fails in the SAME direction: away from the
+        accusation. An id absent from the map and an id on a capacity the admin API never
+        returned are both evidence GAPS, so they go to Unmapped and the caller may not
+        accuse on them (274's lesson: an accusing gate whose unknown state reads as "guilty"
+        convicts on missing data). A personal or admin workspace is not a licensing question
+        at all. Only a shared workspace whose capacity was RESOLVED carries a positive fact
+        about a licence gap -- for a viewer, when the capacity does not qualify; for an
+        author, whatever the capacity is, because no capacity grants a free account the right
+        to write.
+
+        Pure and side-effect free: no network, no logging, no module state. A null or
+        profile-less input returns the all-zero shape rather than throwing, because it is
+        called per user from a scenario Evaluate block, where a throw is swallowed and the
+        whole assessment silently disappears.
+    #>
+    [CmdletBinding()]
+    param(
+        # -UserProfile, never -Profile: $PROFILE is a PowerShell automatic variable (see
+        # Resolve-PbiViewerEligibility's own note).
+        [AllowNull()]
+        [hashtable]$UserProfile,
+
+        [AllowNull()]
+        [hashtable]$WorkspaceMap
+    )
+
+    $result = @{
+        SharedWorkspaceCount       = 0
+        SharedWorkspaceNames       = [string[]]@()
+        UnmappedWorkspaceCount     = 0
+        PersonalWorkspaceCount     = 0
+        FreeCapacityWorkspaceCount = 0
+        ConsumptionEventCount      = 0
+        HasViewerConsumption       = $false
+        HasAuthorConsumption       = $false
+        HasPpuConsumption          = $false
+        AuthorOnFreeCapacityCount  = 0
+    }
+
+    if ($null -eq $UserProfile) { return $result }
+
+    # Set BEFORE the id checks below, so an account with consumption events but no readable
+    # workspace id still reports the count it really had rather than a fabricated zero.
+    $result.ConsumptionEventCount = (Get-PbiProfileCount -UserProfile $UserProfile -Name 'ViewerEventCount') +
+                                    (Get-PbiProfileCount -UserProfile $UserProfile -Name 'AuthorEventCount')
+
+    # The consumption set: viewer ids UNION author ids, de-duplicated on the TRIMMED id
+    # case-insensitively. The de-duplication is load-bearing, not tidiness -- a workspace this
+    # account both viewed and authored in is ONE workspace, and counting it twice would break
+    # the partition invariant the card's "N workspaces" figure rests on.
+    $consumption = [System.Collections.Generic.Dictionary[string, hashtable]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($pair in @(@{ Key = 'ViewerWorkspaceIds'; Flag = 'Viewer' }, @{ Key = 'AuthorWorkspaceIds'; Flag = 'Author' })) {
+        if (-not $UserProfile.ContainsKey($pair.Key) -or $null -eq $UserProfile[$pair.Key]) { continue }
+        foreach ($raw in @($UserProfile[$pair.Key])) {
+            $key = "$raw".Trim()
+            if ([string]::IsNullOrWhiteSpace($key)) { continue }
+            if (-not $consumption.ContainsKey($key)) { $consumption[$key] = @{ Viewer = $false; Author = $false } }
+            $consumption[$key][$pair.Flag] = $true
+        }
+    }
+    if ($consumption.Count -eq 0) { return $result }
+
+    $map = $WorkspaceMap
+    if ($null -eq $map) { $map = @{} }
+
+    $names = [System.Collections.Generic.List[string]]::new()
+    foreach ($key in @($consumption.Keys)) {
+        $origin = $consumption[$key]
+        if (-not $map.ContainsKey($key)) { $result.UnmappedWorkspaceCount++; continue }
+
+        $entry = $map[$key]
+        # Unresolved is tested FIRST and lands in Unmapped: it is the same class of ignorance
+        # as an id the inventory never listed, and the two must not report differently.
+        if ([bool](Get-PbiMapEntryValue -Entry $entry -Name 'IsUnresolvedCapacity' -Default $false)) {
+            $result.UnmappedWorkspaceCount++
+            continue
+        }
+        if (-not [bool](Get-PbiMapEntryValue -Entry $entry -Name 'IsShared' -Default $false)) {
+            $result.PersonalWorkspaceCount++
+            continue
+        }
+
+        # The two rules, evaluated SEPARATELY (see .DESCRIPTION). Free capacity buys free
+        # CONSUMPTION for readers and nothing at all for writers, so AllowsFreeViewers is a
+        # term of the viewer rule only.
+        $allowsFree = [bool](Get-PbiMapEntryValue -Entry $entry -Name 'AllowsFreeViewers' -Default $false)
+        $viewerOwed = $origin.Viewer -and (-not $allowsFree)
+        $authorOwed = [bool]$origin.Author
+        if (-not ($viewerOwed -or $authorOwed)) {
+            # Reached only by a viewer-only touch of a free-viewable workspace, which is
+            # exactly what this counter has always meant.
+            $result.FreeCapacityWorkspaceCount++
+            continue
+        }
+
+        $result.SharedWorkspaceCount++
+        # Set only HERE, past every fail-open term above: the flags say which CLASS of
+        # consumption reached the accusation, so a viewed personal workspace or a viewed
+        # F64 workspace must never raise one.
+        if ($viewerOwed) { $result.HasViewerConsumption = $true }
+        if ($authorOwed) { $result.HasAuthorConsumption = $true }
+        # PPU is read from the map, never inferred from AllowsFreeViewers: the collector sets
+        # both, and a PPU workspace is free-viewable by nobody.
+        if ([bool](Get-PbiMapEntryValue -Entry $entry -Name 'IsPpu' -Default $false)) { $result.HasPpuConsumption = $true }
+        # Admitted by the author rule ALONE: the viewer rule refused it because Free covers
+        # viewing there. The caller uses this to avoid offering a move to capacity that has
+        # already happened.
+        if ($authorOwed -and $allowsFree) { $result.AuthorOnFreeCapacityCount++ }
+        $name = "$(Get-PbiMapEntryValue -Entry $entry -Name 'Name' -Default '')".Trim()
+        if ([string]::IsNullOrWhiteSpace($name)) { $name = $key }
+        [void]$names.Add($name)
+    }
+
+    if ($names.Count -gt 0) {
+        # Sorted through StringComparer, not Sort-Object: Sort-Object compares strings by the
+        # current culture, so the three names a card prints would depend on the operator's
+        # locale. Ordinal-ignore-case is stable across every host.
+        $names.Sort([StringComparer]::OrdinalIgnoreCase)
+        $result.SharedWorkspaceNames = [string[]]@($names | Select-Object -First 3)
+    }
+
     return $result
 }
 
@@ -1110,6 +1473,15 @@ function Get-PbiData {
                 if ([string]::IsNullOrWhiteSpace($wsId)) { continue }
                 $wsCapId = "$(Get-PbiMapEntryValue -Entry $ws -Name 'capacityId' -Default '')".Trim()
                 $onDedicated = [bool](Get-PbiMapEntryValue -Entry $ws -Name 'isOnDedicatedCapacity' -Default $false)
+                # GroupType, per Learn's Admin - Groups GetGroupsAsAdmin: AdminWorkspace |
+                # PersonalGroup ("My workspace") | Personal (SharePoint/OneDrive integration) |
+                # Group (v1 shared) | Workspace (shared). Only the last two are workspaces
+                # content is SHARED through, so only they can carry the "this account consumes
+                # content that needs a paid licence" fact. An ABSENT or blank type reads as NOT
+                # shared: the consumer of this flag is an accusing one, so the unknown state
+                # has to fail closed or a workspace the API did not describe would convict.
+                $wsType = "$(Get-PbiMapEntryValue -Entry $ws -Name 'type' -Default '')".Trim()
+                $wsIsShared = ($wsType -in @('Workspace', 'Group'))
 
                 $wsSku = ''
                 $wsCapState = ''
@@ -1158,6 +1530,8 @@ function Get-PbiData {
                     IsPpu                = $wsIsPpu
                     IsTrial              = $wsIsTrial
                     IsUnresolvedCapacity = $wsIsUnresolved
+                    Type                 = $wsType
+                    IsShared             = $wsIsShared
                 }
             }
 
@@ -1294,14 +1668,25 @@ function Get-PbiData {
             if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Power BI activity events - truncated: $truncationReason; the activity profile is partial") }
         }
 
-        $result.PbiActivityProfile = ConvertTo-PbiUserProfile -Rows $allRows.ToArray()
+        $principalRowsSkipped = 0
+        $result.PbiActivityProfile = ConvertTo-PbiUserProfile -Rows $allRows.ToArray() -SkippedPrincipalRows ([ref]$principalRowsSkipped)
         $result.ActivityRowCount = $allRows.Count
         $result.PbiActivityLoaded = $true
+
+        # Reported, not silent: a tenant driving most of its refreshes and embeds through a
+        # service principal will see the user count sit well below the row count, and without
+        # this line the difference looks like a collector bug. It is not a warning -- dropping
+        # an app id is the correct behaviour, so it stays out of the SkippedWarnings rollup.
+        $principalNote = ''
+        if ($principalRowsSkipped -gt 0) {
+            Write-Log "Power BI activity: $principalRowsSkipped event row(s) skipped -- the UserId is a service principal or app object id, not a user account" -Level DEBUG
+            $principalNote = ", $principalRowsSkipped service-principal row(s) skipped"
+        }
 
         Write-Host "    Power BI activity: $($allRows.Count) event(s) over $($result.DayCount) day(s), $($result.PbiActivityProfile.Count) user(s), $($result.WorkspaceMap.Count) workspace(s)" -ForegroundColor DarkGreen
         # INFO, not DEBUG: a 3,000-user tenant is exactly the run nobody starts with
         # -VerboseLog, and this line is the evidence that the collector actually ran.
-        Write-Log "Power BI activity: $($allRows.Count) events over $($result.DayCount) day(s) ($requestCount request(s), $($result.PbiActivityDaysRead) fully read), $($result.PbiActivityProfile.Count) user(s), $($result.WorkspaceMap.Count) workspace(s), qualifying capacity=$($result.HasQualifyingPbiCapacity), complete=$($result.PbiActivityComplete), workspace map complete=$($result.WorkspaceMapComplete)"
+        Write-Log "Power BI activity: $($allRows.Count) events over $($result.DayCount) day(s) ($requestCount request(s), $($result.PbiActivityDaysRead) fully read), $($result.PbiActivityProfile.Count) user(s), $($result.WorkspaceMap.Count) workspace(s), qualifying capacity=$($result.HasQualifyingPbiCapacity), complete=$($result.PbiActivityComplete), workspace map complete=$($result.WorkspaceMapComplete)$principalNote"
     } catch {
         Write-Progress -Activity $progressActivity -Completed
         Write-Log 'Power BI activity collection failed -- Power BI activity rightsizing (176) will be skipped' -Level WARN -ErrorRecord $_
@@ -1315,4 +1700,4 @@ function Get-PbiData {
     return $result
 }
 
-Export-ModuleMember -Function Get-PbiActivityWindow, Get-PbiAuthorOperations, Get-PbiViewerOperations, Test-PbiCapacityAllowsFreeViewers, ConvertTo-PbiUserProfile, Resolve-PbiViewerEligibility, Get-PbiData
+Export-ModuleMember -Function Get-PbiActivityWindow, Get-PbiAuthorOperations, Get-PbiViewerOperations, Test-PbiCapacityAllowsFreeViewers, ConvertTo-PbiUserProfile, Resolve-PbiViewerEligibility, Get-PbiSharedConsumptionFacts, Get-PbiData

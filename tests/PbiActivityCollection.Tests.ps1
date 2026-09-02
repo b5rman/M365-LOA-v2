@@ -287,6 +287,206 @@ Describe 'ConvertTo-PbiUserProfile' {
         @($p['w@t.com'].ViewedWorkspaceIds).Count | Should -Be 1
         $p['w@t.com'].ViewedWorkspaceIds | Should -Contain 'ws-viewed'
     }
+
+    It 'Collects AllWorkspaceIds from author, viewer AND other ops while ViewedWorkspaceIds stays viewer-only' {
+        # The two sets answer opposite questions and must not be collapsed into one another:
+        # eligibility asks about workspaces VIEWED (an authored one there would block a free
+        # move that is genuinely available), shared consumption asks about workspaces
+        # TOUCHED (an author op on unlicensed shared content is the same evidence as a view).
+        # Mutation: fill ViewedWorkspaceIds on every op -> the second half of this fails.
+        $rows = @(
+            [pscustomobject]@{ UserId='all@t.com'; Activity='EditReport';     WorkspaceId='ws-authored' }
+            [pscustomobject]@{ UserId='all@t.com'; Activity='ViewReport';     WorkspaceId='ws-viewed' }
+            [pscustomobject]@{ UserId='all@t.com'; Activity='ExploreDataset'; WorkspaceId='ws-other' }
+        )
+        $p = ConvertTo-PbiUserProfile -Rows $rows
+        @($p['all@t.com'].AllWorkspaceIds).Count | Should -Be 3
+        $p['all@t.com'].AllWorkspaceIds | Should -Contain 'ws-authored'
+        $p['all@t.com'].AllWorkspaceIds | Should -Contain 'ws-viewed'
+        $p['all@t.com'].AllWorkspaceIds | Should -Contain 'ws-other'
+
+        @($p['all@t.com'].ViewedWorkspaceIds).Count | Should -Be 1
+        $p['all@t.com'].ViewedWorkspaceIds | Should -Contain 'ws-viewed'
+    }
+
+    It 'Merges AllWorkspaceIds case-insensitively and adds nothing for a row without the property' {
+        $rows = @(
+            [pscustomobject]@{ UserId='c@t.com'; Activity='ViewReport'; WorkspaceId='WS-1' }
+            [pscustomobject]@{ UserId='c@t.com'; Activity='ViewReport'; WorkspaceId='ws-1' }
+            [pscustomobject]@{ UserId='c@t.com'; Activity='ViewReport' }
+            [pscustomobject]@{ UserId='c@t.com'; Activity='ViewReport'; WorkspaceId='   ' }
+        )
+        $p = ConvertTo-PbiUserProfile -Rows $rows
+        @($p['c@t.com'].AllWorkspaceIds).Count | Should -Be 1
+        $p['c@t.com'].EventCount | Should -Be 4
+    }
+
+    It 'Collects distinct ConsumptionMethod values case-insensitively, verbatim and unparsed' {
+        $rows = @(
+            [pscustomobject]@{ UserId='cm@t.com'; Activity='ViewReport'; WorkspaceId='ws1'; ConsumptionMethod='Power BI Web' }
+            [pscustomobject]@{ UserId='cm@t.com'; Activity='ViewReport'; WorkspaceId='ws1'; ConsumptionMethod='power bi web' }
+            [pscustomobject]@{ UserId='cm@t.com'; Activity='ViewReport'; WorkspaceId='ws1'; ConsumptionMethod='Teams' }
+            [pscustomobject]@{ UserId='cm@t.com'; Activity='ViewReport'; WorkspaceId='ws1' }
+            [pscustomobject]@{ UserId='cm@t.com'; Activity='ViewReport'; WorkspaceId='ws1'; ConsumptionMethod='  ' }
+        )
+        $p = ConvertTo-PbiUserProfile -Rows $rows
+        @($p['cm@t.com'].ConsumptionMethods).Count | Should -Be 2
+        $p['cm@t.com'].ConsumptionMethods | Should -Contain 'Power BI Web'
+        $p['cm@t.com'].ConsumptionMethods | Should -Contain 'Teams'
+    }
+
+    It 'Starts every profile with empty AllWorkspaceIds and ConsumptionMethods sets rather than absent keys' {
+        # A consumer reads these with ContainsKey; an absent key on a user who happened to
+        # produce no workspace id would read as "no evidence" rather than "measured none".
+        $p = ConvertTo-PbiUserProfile -Rows @([pscustomobject]@{ UserId='e@t.com'; Activity='ViewReport' })
+        $p['e@t.com'].ContainsKey('AllWorkspaceIds') | Should -BeTrue
+        $p['e@t.com'].ContainsKey('ConsumptionMethods') | Should -BeTrue
+        @($p['e@t.com'].AllWorkspaceIds).Count | Should -Be 0
+        @($p['e@t.com'].ConsumptionMethods).Count | Should -Be 0
+    }
+
+    It 'Skips a service-principal row (UserId with no @) and tallies it into the optional [ref]' {
+        # The activity log records an app registration's OBJECT ID in UserId. Profiling one
+        # would invent a person nobody can be told to license.
+        $rows = @(
+            [pscustomobject]@{ UserId='real@t.com'; Activity='ViewReport'; WorkspaceId='ws1' }
+            [pscustomobject]@{ UserId='3f2a1b4c-9d8e-4f10-b1a2-0123456789ab'; Activity='ViewReport'; WorkspaceId='ws1' }
+            [pscustomobject]@{ UserId='b7c6d5e4-1111-2222-3333-444455556666'; Activity='EditReport'; WorkspaceId='ws1' }
+        )
+        $skipped = -1
+        $p = ConvertTo-PbiUserProfile -Rows $rows -SkippedPrincipalRows ([ref]$skipped)
+        $p.Count | Should -Be 1
+        $p.ContainsKey('real@t.com') | Should -BeTrue
+        $skipped | Should -Be 2
+    }
+
+    It 'Reports zero skipped principal rows when every UserId is an account' {
+        # The positive control for the tally: a counter that only ever reports a non-zero
+        # value could be counting the wrong thing entirely.
+        $skipped = -1
+        $null = ConvertTo-PbiUserProfile -Rows @([pscustomobject]@{ UserId='real@t.com'; Activity='ViewReport' }) -SkippedPrincipalRows ([ref]$skipped)
+        $skipped | Should -Be 0
+    }
+
+    It 'Never requires the [ref] tally: the plain call is unchanged' {
+        # The PR #191 [ref] contract. The parameter carries NO default expression, because
+        # "= $null" cannot transform into a [ref] and would throw for every caller that
+        # omits it -- which is every existing caller of this function.
+        { ConvertTo-PbiUserProfile -Rows @([pscustomobject]@{ UserId='p@t.com'; Activity='ViewReport' }) } | Should -Not -Throw
+        { ConvertTo-PbiUserProfile -Rows $null } | Should -Not -Throw
+    }
+
+    It 'Writes the tally on the empty-row-set path too' {
+        $skipped = -1
+        $null = ConvertTo-PbiUserProfile -Rows $null -SkippedPrincipalRows ([ref]$skipped)
+        $skipped | Should -Be 0
+    }
+
+    It 'Excludes a FAILED row from EventCount, the ops, the workspace sets and the Role' {
+        # Defect (a): IsSuccess was never read, so a denied or failed attempt counted as
+        # activity -- which can justify a PPU seat (176) or accuse an unlicensed consumer
+        # (177) on a view that never happened.
+        # MUTANT m5: drop the IsSuccess gate -> EventCount reads 2, the failed op joins
+        # AuthorOps, ws-failed joins both workspace sets and the Role flips to Author.
+        $rows = @(
+            [pscustomobject]@{ UserId = 'f@t.com'; Activity = 'ViewReport'; WorkspaceId = 'ws-ok';     IsSuccess = $true;  CreationTime = '2026-08-20T09:00:00Z' }
+            [pscustomobject]@{ UserId = 'f@t.com'; Activity = 'EditReport'; WorkspaceId = 'ws-failed'; IsSuccess = $false; CreationTime = '2030-01-01T00:00:00Z' }
+        )
+        $e = (ConvertTo-PbiUserProfile -Rows $rows)['f@t.com']
+        $e.EventCount | Should -Be 1
+        $e.FailedEventCount | Should -Be 1
+        $e.Role | Should -Be 'Viewer' -Because 'a failed author op must not make the account an author'
+        @($e.AuthorOps).Count | Should -Be 0
+        @($e.AllWorkspaceIds).Count | Should -Be 1
+        $e.AllWorkspaceIds | Should -Not -Contain 'ws-failed'
+        @($e.AuthorWorkspaceIds).Count | Should -Be 0
+        $e.ViewerEventCount | Should -Be 1
+        $e.AuthorEventCount | Should -Be 0
+        # LastActivityUtc too: the failed row carries a FUTURE timestamp, so if it reached the
+        # comparison it would win outright and the card would date activity that failed.
+        $e.LastActivityUtc.ToString('yyyy-MM-dd') | Should -Be '2026-08-20'
+    }
+
+    It 'Reads every documented IsSuccess spelling of failure, and counts every other value' {
+        # Learn documents IsSuccess but not one serialisation: the API has been seen returning
+        # a real boolean, 'true'/'false' in either casing, and 0/1. All are recognised. An
+        # ABSENT or unrecognised value still COUNTS -- an event with no readable status is
+        # still an event, and reading an unfamiliar spelling as failure would silently delete
+        # real evidence from every count in the profile.
+        $failing = @($false, 'false', 'False', 'FALSE', 0, '0')
+        foreach ($v in $failing) {
+            $e = (ConvertTo-PbiUserProfile -Rows @([pscustomobject]@{ UserId = 'v@t.com'; Activity = 'ViewReport'; WorkspaceId = 'ws1'; IsSuccess = $v }))['v@t.com']
+            $e.EventCount | Should -Be 0 -Because "IsSuccess '$v' says the attempt failed"
+            $e.FailedEventCount | Should -Be 1 -Because "IsSuccess '$v' must be tallied, never dropped silently"
+            @($e.ViewedWorkspaceIds).Count | Should -Be 0
+        }
+        $counting = @($true, 'true', 'True', 1, '1', '', '   ', 'Maybe')
+        foreach ($v in $counting) {
+            $e = (ConvertTo-PbiUserProfile -Rows @([pscustomobject]@{ UserId = 'c@t.com'; Activity = 'ViewReport'; WorkspaceId = 'ws1'; IsSuccess = $v }))['c@t.com']
+            $e.EventCount | Should -Be 1 -Because "IsSuccess '$v' is not a readable failure"
+            $e.FailedEventCount | Should -Be 0
+        }
+        # And the row with no IsSuccess property at all, which is the shape most operations
+        # return: unchanged from before this gate existed.
+        $absent = (ConvertTo-PbiUserProfile -Rows @([pscustomobject]@{ UserId = 'n@t.com'; Activity = 'ViewReport'; WorkspaceId = 'ws1' }))['n@t.com']
+        $absent.EventCount | Should -Be 1
+        $absent.FailedEventCount | Should -Be 0
+    }
+
+    It 'Keeps a failed-only account visible as a profile row with zero events' {
+        # The entry is still created, because FailedEventCount has to live somewhere and an
+        # account whose every attempt was refused is a real thing to be able to see. Its
+        # EventCount is a MEASURED zero, which is what 177's pre-filter reads.
+        $e = (ConvertTo-PbiUserProfile -Rows @(
+            [pscustomobject]@{ UserId = 'x@t.com'; Activity = 'ViewReport'; WorkspaceId = 'ws1'; IsSuccess = $false }
+        ))['x@t.com']
+        $e | Should -Not -BeNullOrEmpty
+        $e.EventCount | Should -Be 0
+        $e.FailedEventCount | Should -Be 1
+        $e.Role | Should -Be 'None'
+        $e.LastActivityUtc | Should -BeNullOrEmpty
+    }
+
+    It 'Splits the workspace sets three ways: viewer, author and everything else' {
+        # MUTANT m6: fill AuthorWorkspaceIds on every op -> ws-other joins it and the
+        # consumption helper accuses on a workspace-administration event.
+        $rows = @(
+            [pscustomobject]@{ UserId = 's@t.com'; Activity = 'ViewReport';            WorkspaceId = 'ws-viewed' }
+            [pscustomobject]@{ UserId = 's@t.com'; Activity = 'EditReport';            WorkspaceId = 'ws-authored' }
+            [pscustomobject]@{ UserId = 's@t.com'; Activity = 'SomeWorkspaceAdminOp';  WorkspaceId = 'ws-other' }
+        )
+        $e = (ConvertTo-PbiUserProfile -Rows $rows)['s@t.com']
+        @($e.AllWorkspaceIds).Count | Should -Be 3
+        $e.AllWorkspaceIds | Should -Contain 'ws-other'
+        (@($e.ViewerWorkspaceIds) -join ',') | Should -BeExactly 'ws-viewed'
+        (@($e.AuthorWorkspaceIds) -join ',') | Should -BeExactly 'ws-authored'
+        $e.ViewerEventCount | Should -Be 1
+        $e.AuthorEventCount | Should -Be 1
+        $e.EventCount | Should -Be 3 -Because 'the other-class row is still an event attributed to the account'
+    }
+
+    It 'Carries ViewerWorkspaceIds as the SAME OBJECT as ViewedWorkspaceIds' {
+        # Not a copy: the eligibility resolver and 176 read the older name while the
+        # consumption helper reads the newer one, and two independently-filled sets would be
+        # free to drift apart. Asserted by REFERENCE, then proven live by mutating one and
+        # reading the other -- an equal-contents assertion would pass on two copies.
+        $e = (ConvertTo-PbiUserProfile -Rows @([pscustomobject]@{ UserId = 'al@t.com'; Activity = 'ViewReport'; WorkspaceId = 'ws1' }))['al@t.com']
+        [object]::ReferenceEquals($e.ViewedWorkspaceIds, $e.ViewerWorkspaceIds) | Should -BeTrue
+        [void]$e.ViewedWorkspaceIds.Add('ws-added-through-the-old-name')
+        $e.ViewerWorkspaceIds | Should -Contain 'ws-added-through-the-old-name'
+    }
+
+    It 'Starts every profile with the new sets and counters present rather than absent keys' {
+        # Consumers read these with ContainsKey; an absent key on a user who happened to
+        # produce none would read as "no evidence" rather than "measured none".
+        $e = (ConvertTo-PbiUserProfile -Rows @([pscustomobject]@{ UserId = 'k@t.com'; Activity = 'ViewReport' }))['k@t.com']
+        foreach ($k in @('ViewerWorkspaceIds', 'AuthorWorkspaceIds', 'ViewerEventCount', 'AuthorEventCount', 'FailedEventCount')) {
+            $e.ContainsKey($k) | Should -BeTrue -Because "$k must be present on every profile"
+        }
+        @($e.AuthorWorkspaceIds).Count | Should -Be 0
+        $e.AuthorEventCount | Should -Be 0
+        $e.FailedEventCount | Should -Be 0
+    }
 }
 
 Describe 'Resolve-PbiViewerEligibility' {
@@ -1671,5 +1871,490 @@ Describe 'Get-PbiData -- workspace list paging' {
     It 'Sends the mandatory $top and offsets the second page with $skip=5000' {
         Should -Invoke Invoke-PbiAdminRest -ModuleName PbiActivityCollection -Times 1 -Exactly -ParameterFilter { $Uri -match '\$top=5000' -and $Uri -match '\$skip=5000' } -Scope Describe
         Should -Invoke Invoke-PbiAdminRest -ModuleName PbiActivityCollection -Times 1 -Exactly -ParameterFilter { $Uri -match '\$top=5000' -and $Uri -notmatch '\$skip' } -Scope Describe
+    }
+}
+
+Describe 'Get-PbiData -- the workspace map records the group TYPE' {
+    # Learn, Admin - Groups GetGroupsAsAdmin (GroupType): AdminWorkspace | PersonalGroup
+    # ("My workspace") | Personal (SharePoint/OneDrive integration) | Group (v1 shared) |
+    # Workspace (shared). Only the last two carry content shared with other people, which is
+    # the only kind that can prove an unlicensed-consumption fact.
+    BeforeAll {
+        Mock Write-Log      -ModuleName PbiActivityCollection {}
+        Mock Write-Host     -ModuleName PbiActivityCollection {}
+        Mock Write-Progress -ModuleName PbiActivityCollection {}
+        Mock Get-PbiAccessToken -ModuleName PbiActivityCollection { 'tok-1' }
+        Mock Invoke-PbiAdminRest -ModuleName PbiActivityCollection {
+            param($AccessToken, $Uri, $MaxRetries)
+            if ($Uri -match 'capacities') { return [pscustomobject]@{ value = @() } }
+            if ($Uri -match 'groups') {
+                return [pscustomobject]@{ value = @(
+                    [pscustomobject]@{ id = 'ws-shared';   name = 'Shared';   type = 'Workspace';      isOnDedicatedCapacity = $false }
+                    [pscustomobject]@{ id = 'ws-v1';       name = 'V1Group';  type = 'Group';          isOnDedicatedCapacity = $false }
+                    [pscustomobject]@{ id = 'ws-personal'; name = 'Mine';     type = 'PersonalGroup';  isOnDedicatedCapacity = $false }
+                    [pscustomobject]@{ id = 'ws-sp';       name = 'SpSite';   type = 'Personal';       isOnDedicatedCapacity = $false }
+                    [pscustomobject]@{ id = 'ws-admin';    name = 'AdminWs';  type = 'AdminWorkspace'; isOnDedicatedCapacity = $false }
+                    [pscustomobject]@{ id = 'ws-blank';    name = 'Blank';    type = '';               isOnDedicatedCapacity = $false }
+                    [pscustomobject]@{ id = 'ws-absent';   name = 'NoType';                            isOnDedicatedCapacity = $false }
+                    [pscustomobject]@{ id = 'ws-lower';    name = 'Lower';    type = 'workspace';      isOnDedicatedCapacity = $false }
+                ) }
+            }
+            return [pscustomobject]@{ activityEventEntities = @(); continuationToken = $null }
+        }
+        $script:PbiTypeMap = (Get-PbiData -ReportPeriod 'D1' -ConnectionState (Get-PbiTestConnection) -Now (Get-PbiTestNow)).WorkspaceMap
+    }
+
+    It 'Stores the type verbatim' {
+        $script:PbiTypeMap['ws-shared'].Type   | Should -BeExactly 'Workspace'
+        $script:PbiTypeMap['ws-personal'].Type | Should -BeExactly 'PersonalGroup'
+        $script:PbiTypeMap['ws-blank'].Type    | Should -BeExactly ''
+        $script:PbiTypeMap['ws-absent'].Type   | Should -BeExactly ''
+    }
+
+    It 'Marks Workspace and Group as shared' {
+        $script:PbiTypeMap['ws-shared'].IsShared | Should -BeTrue
+        $script:PbiTypeMap['ws-v1'].IsShared     | Should -BeTrue
+    }
+
+    It 'Matches the type case-insensitively' {
+        $script:PbiTypeMap['ws-lower'].IsShared | Should -BeTrue
+    }
+
+    It 'Marks personal, SharePoint-integration and admin workspaces as NOT shared' {
+        $script:PbiTypeMap['ws-personal'].IsShared | Should -BeFalse
+        $script:PbiTypeMap['ws-sp'].IsShared       | Should -BeFalse
+        $script:PbiTypeMap['ws-admin'].IsShared    | Should -BeFalse
+    }
+
+    It 'Fails CLOSED on a blank or absent type' {
+        # IsShared feeds an ACCUSING consumer, so a workspace the API did not describe must
+        # read as not-shared. The opposite default would convict on missing data (274).
+        $script:PbiTypeMap['ws-blank'].IsShared  | Should -BeFalse
+        $script:PbiTypeMap['ws-absent'].IsShared | Should -BeFalse
+    }
+
+    It 'Leaves every pre-existing map key in place' {
+        $ws = $script:PbiTypeMap['ws-shared']
+        foreach ($k in @('Name','CapacityId','Sku','CapacityState','AllowsFreeViewers','IsPpu','IsTrial','IsUnresolvedCapacity')) {
+            $ws.ContainsKey($k) | Should -BeTrue -Because "the map contract is additive, $k must survive"
+        }
+    }
+}
+
+Describe 'Get-PbiSharedConsumptionFacts' {
+    BeforeAll {
+        # One workspace per outcome the rule has to distinguish.
+        $script:PbiFactsMap = @{
+            'ws-shared'   = @{ Name = 'Finance';  Type = 'Workspace';     IsShared = $true;  AllowsFreeViewers = $false; IsUnresolvedCapacity = $false; IsPpu = $false }
+            'ws-f64'      = @{ Name = 'BigCap';   Type = 'Workspace';     IsShared = $true;  AllowsFreeViewers = $true;  IsUnresolvedCapacity = $false; IsPpu = $false }
+            'ws-ppu'      = @{ Name = 'PpuSpace'; Type = 'Workspace';     IsShared = $true;  AllowsFreeViewers = $false; IsUnresolvedCapacity = $false; IsPpu = $true }
+            'ws-personal' = @{ Name = 'Mine';     Type = 'PersonalGroup'; IsShared = $false; AllowsFreeViewers = $false; IsUnresolvedCapacity = $false; IsPpu = $false }
+            'ws-unres'    = @{ Name = 'Unknown';  Type = 'Workspace';     IsShared = $true;  AllowsFreeViewers = $false; IsUnresolvedCapacity = $true;  IsPpu = $false }
+        }
+        # -Ids are the VIEWED workspaces, -AuthorIds the authored ones and -OtherIds the ones
+        # seen only on a workspace-administration or unrecognised operation. AllWorkspaceIds
+        # carries all three, exactly as the collector fills it, so a test that asserts the
+        # helper ignores the other-class ids has a set to prove it from.
+        function script:New-PbiFactsProfile {
+            param(
+                [string[]]$Ids,
+                [string[]]$AuthorIds = @(),
+                [string[]]$OtherIds = @(),
+                [int]$ViewerEvents = 0,
+                [int]$AuthorEvents = 0
+            )
+            # Three explicit constructors, never a shared scriptblock: a scriptblock defined
+            # in a Pester BeforeAll and invoked inside a script: function resolves variables
+            # unreliably (the repo's own note in SummaryEngine.psm1), and here it returned
+            # $null for every set.
+            $viewed   = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            $authored = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            $all      = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            foreach ($i in $Ids)       { [void]$viewed.Add($i);   [void]$all.Add("$i".Trim()) }
+            foreach ($i in $AuthorIds) { [void]$authored.Add($i); [void]$all.Add("$i".Trim()) }
+            foreach ($i in $OtherIds)  { [void]$all.Add("$i".Trim()) }
+            return @{
+                ViewedWorkspaceIds = $viewed
+                ViewerWorkspaceIds = $viewed
+                AuthorWorkspaceIds = $authored
+                AllWorkspaceIds    = $all
+                ViewerEventCount   = $ViewerEvents
+                AuthorEventCount   = $AuthorEvents
+            }
+        }
+    }
+
+    It 'Partitions every touched workspace into exactly one bucket' {
+        $p = New-PbiFactsProfile -Ids @('ws-shared', 'ws-f64', 'ws-ppu', 'ws-personal', 'ws-unres', 'ws-never-seen')
+        $f = Get-PbiSharedConsumptionFacts -UserProfile $p -WorkspaceMap $script:PbiFactsMap
+
+        # Shared + non-free + resolved: the only positive licensing fact. PPU counts, because
+        # PPU content requires a PPU licence from EVERY consumer -- it is not free-viewable.
+        $f.SharedWorkspaceCount | Should -Be 2
+        # MUTANT m1: drop the "-not AllowsFreeViewers" term -> ws-f64 joins Shared and this
+        # count reads 3 while FreeCapacityWorkspaceCount reads 0.
+        $f.FreeCapacityWorkspaceCount | Should -Be 1
+        # MUTANT m2: drop the IsShared term -> ws-personal joins Shared and this reads 0.
+        $f.PersonalWorkspaceCount | Should -Be 1
+        # MUTANT m3: count an unresolved capacity as shared -> this reads 1, Shared reads 3.
+        # An id the inventory never listed and a capacity the admin API did not return are
+        # the same class of ignorance and must never carry an accusation.
+        $f.UnmappedWorkspaceCount | Should -Be 2
+
+        $sum = $f.SharedWorkspaceCount + $f.FreeCapacityWorkspaceCount + $f.PersonalWorkspaceCount + $f.UnmappedWorkspaceCount
+        $sum | Should -Be 6 -Because 'the four buckets partition the consumption set exactly'
+    }
+
+    It 'Partitions the VIEWER-union-AUTHOR set, counting a both-viewed-and-authored workspace once' {
+        # The union is de-duplicated on the trimmed id case-insensitively. Without that, a
+        # workspace this account both viewed and authored in would be counted twice and the
+        # card's "N workspaces" figure would overstate the breach.
+        $p = New-PbiFactsProfile -Ids @('ws-shared', 'ws-f64') -AuthorIds @('WS-SHARED', 'ws-ppu')
+        $f = Get-PbiSharedConsumptionFacts -UserProfile $p -WorkspaceMap $script:PbiFactsMap
+        $f.SharedWorkspaceCount | Should -Be 2 -Because 'ws-shared and ws-ppu, with ws-shared counted once'
+        $f.FreeCapacityWorkspaceCount | Should -Be 1
+        ($f.SharedWorkspaceCount + $f.FreeCapacityWorkspaceCount + $f.PersonalWorkspaceCount + $f.UnmappedWorkspaceCount) |
+            Should -Be 3 -Because 'three DISTINCT workspaces were consumed'
+        $f.HasViewerConsumption | Should -BeTrue
+        $f.HasAuthorConsumption | Should -BeTrue
+    }
+
+    It 'Never accuses on a workspace seen only through an admin or unrecognised operation' {
+        # Defect (b): AllWorkspaceIds carries the workspace of EVERY operation class, so a
+        # single workspace-administration event in a shared workspace used to stand up a
+        # licensing breach on its own.
+        # MUTANT m4: compute over AllWorkspaceIds instead of the viewer/author union -> the
+        # shared count reads 1 and the whole finding fires on non-consumption evidence.
+        $p = New-PbiFactsProfile -Ids @() -OtherIds @('ws-shared')
+        $f = Get-PbiSharedConsumptionFacts -UserProfile $p -WorkspaceMap $script:PbiFactsMap
+        @($p.AllWorkspaceIds).Count | Should -Be 1 -Because 'the id IS in the touched-everything set, or this proves nothing'
+        $f.SharedWorkspaceCount | Should -Be 0
+        @($f.SharedWorkspaceNames).Count | Should -Be 0
+        $f.HasViewerConsumption | Should -BeFalse
+        $f.HasAuthorConsumption | Should -BeFalse
+        # CONTROL: the SAME id reached through a view is the accusation it always was.
+        (Get-PbiSharedConsumptionFacts -UserProfile (New-PbiFactsProfile -Ids @('ws-shared')) -WorkspaceMap $script:PbiFactsMap).SharedWorkspaceCount |
+            Should -Be 1
+    }
+
+    It 'Reports ConsumptionEventCount as viewer plus author events, not every row' {
+        $p = New-PbiFactsProfile -Ids @('ws-shared') -ViewerEvents 3 -AuthorEvents 2
+        (Get-PbiSharedConsumptionFacts -UserProfile $p -WorkspaceMap $script:PbiFactsMap).ConsumptionEventCount |
+            Should -Be 5
+        # An absent counter reads 0 rather than throwing: a profile from an older collector,
+        # or one a caller hand-shaped, must not take the whole assessment down with it.
+        { $script:PbiFactsNoCounters = Get-PbiSharedConsumptionFacts -UserProfile @{ ViewerWorkspaceIds = @('ws-shared') } -WorkspaceMap $script:PbiFactsMap } |
+            Should -Not -Throw
+        $script:PbiFactsNoCounters.ConsumptionEventCount | Should -Be 0
+        $script:PbiFactsNoCounters.SharedWorkspaceCount | Should -Be 1 -Because 'the workspace rule does not depend on the counters'
+    }
+
+    It 'Reports the consumption count even when no workspace id was readable' {
+        # Set before the id checks, so an account with real viewer events whose rows carried
+        # no WorkspaceId reports the count it had rather than a fabricated zero.
+        $f = Get-PbiSharedConsumptionFacts -UserProfile (New-PbiFactsProfile -Ids @() -ViewerEvents 4) -WorkspaceMap $script:PbiFactsMap
+        $f.ConsumptionEventCount | Should -Be 4
+        $f.SharedWorkspaceCount | Should -Be 0
+    }
+
+    It 'Applies the AUTHOR rule to authored workspaces and the VIEWER rule to viewed ones' {
+        # A8 finding 2. Learn's service-features-license-type table gives Fabric (Free) no
+        # create, publish, share or edit right in a shared workspace on ANY capacity: F64+
+        # and Premium P buy free CONSUMPTION for the readers, never authoring for the writer.
+        # So AllowsFreeViewers is a term of the viewer rule ONLY. Before the split, an
+        # unlicensed account publishing into an F64 workspace was silently compliant.
+        # MUTANT m5: apply the viewer rule to authors (put AllowsFreeViewers back in front of
+        # the author leg) -> the author case reads SharedWorkspaceCount 0,
+        # AuthorOnFreeCapacityCount 0 and FreeCapacityWorkspaceCount 1.
+        $author = Get-PbiSharedConsumptionFacts -UserProfile (New-PbiFactsProfile -Ids @() -AuthorIds @('ws-f64')) -WorkspaceMap $script:PbiFactsMap
+        $author.SharedWorkspaceCount | Should -Be 1
+        $author.AuthorOnFreeCapacityCount | Should -Be 1 -Because 'the author rule alone admitted it'
+        $author.FreeCapacityWorkspaceCount | Should -Be 0 -Because 'that counter is VIEWER workspaces excluded because Free suffices'
+        $author.HasAuthorConsumption | Should -BeTrue
+        $author.HasViewerConsumption | Should -BeFalse
+        $author.SharedWorkspaceNames | Should -Contain 'BigCap'
+
+        # CONTROL, and the whole reason the two rules are separate: the SAME workspace
+        # reached by a VIEW is exactly what a free licence is allowed to do.
+        $viewer = Get-PbiSharedConsumptionFacts -UserProfile (New-PbiFactsProfile -Ids @('ws-f64')) -WorkspaceMap $script:PbiFactsMap
+        $viewer.SharedWorkspaceCount | Should -Be 0
+        $viewer.AuthorOnFreeCapacityCount | Should -Be 0
+        $viewer.FreeCapacityWorkspaceCount | Should -Be 1
+        @($viewer.SharedWorkspaceNames).Count | Should -Be 0
+    }
+
+    It 'Partitions exactly, per set, with the author rule in play' {
+        # The four buckets still sum to the distinct workspaces consumed. That only holds
+        # because the two rules cannot both claim one id: a free-viewable shared workspace
+        # goes to Shared when the account authored in it and to FreeCapacity when it only
+        # viewed, never to both.
+        $p = New-PbiFactsProfile -Ids @('ws-f64', 'ws-shared', 'ws-personal', 'ws-unres', 'ws-nowhere') -AuthorIds @('ws-ppu', 'ws-f64b')
+        $map = @{} + $script:PbiFactsMap
+        $map['ws-f64b'] = @{ Name = 'BigCap2'; Type = 'Workspace'; IsShared = $true; AllowsFreeViewers = $true; IsUnresolvedCapacity = $false; IsPpu = $false }
+        $f = Get-PbiSharedConsumptionFacts -UserProfile $p -WorkspaceMap $map
+
+        # ws-shared (viewer, not free), ws-ppu (author) and ws-f64b (author on free capacity).
+        $f.SharedWorkspaceCount | Should -Be 3
+        $f.AuthorOnFreeCapacityCount | Should -Be 1 -Because 'only ws-f64b needed the author rule to get in'
+        $f.FreeCapacityWorkspaceCount | Should -Be 1 -Because 'ws-f64 was only viewed'
+        $f.PersonalWorkspaceCount | Should -Be 1
+        $f.UnmappedWorkspaceCount | Should -Be 2 -Because 'ws-unres and ws-nowhere are the same class of ignorance'
+        ($f.SharedWorkspaceCount + $f.FreeCapacityWorkspaceCount + $f.PersonalWorkspaceCount + $f.UnmappedWorkspaceCount) |
+            Should -Be 7 -Because 'seven distinct workspaces were consumed and each lands in exactly one bucket'
+        # AuthorOnFreeCapacityCount is a QUALIFIER on the Shared bucket, never a fifth
+        # bucket -- so it must never be added into the partition sum above.
+        $f.AuthorOnFreeCapacityCount | Should -BeLessOrEqual $f.SharedWorkspaceCount
+    }
+
+    It 'Raises HasPpuConsumption for a PPU workspace reached as a viewer OR as an author' {
+        # A8 finding 1. PPU content requires a PPU licence from EVERY consumer (Learn,
+        # service-premium-per-user-faq), so the caller must be able to tell that shape apart
+        # and cost it at PPU -- prescribing Pro there names the wrong product and understates
+        # the bill. Both roles raise it, because both are consumers.
+        # MUTANT m6: read IsPpu from the map only on the viewer leg -> the author case reads
+        # HasPpuConsumption false and 177 quotes Pro for PPU content.
+        foreach ($case in @(@{ V = @('ws-ppu'); A = @() }, @{ V = @(); A = @('ws-ppu') })) {
+            $f = Get-PbiSharedConsumptionFacts -UserProfile (New-PbiFactsProfile -Ids $case.V -AuthorIds $case.A) -WorkspaceMap $script:PbiFactsMap
+            $f.SharedWorkspaceCount | Should -Be 1
+            $f.HasPpuConsumption | Should -BeTrue -Because 'a PPU workspace is free-viewable by nobody, whichever way it was reached'
+        }
+        # CONTROLS: every other counted shape leaves the flag alone, so the caller's PPU
+        # branch cannot fire on a plain shared or free-capacity-author workspace.
+        (Get-PbiSharedConsumptionFacts -UserProfile (New-PbiFactsProfile -Ids @('ws-shared')) -WorkspaceMap $script:PbiFactsMap).HasPpuConsumption |
+            Should -BeFalse
+        (Get-PbiSharedConsumptionFacts -UserProfile (New-PbiFactsProfile -Ids @() -AuthorIds @('ws-f64')) -WorkspaceMap $script:PbiFactsMap).HasPpuConsumption |
+            Should -BeFalse
+        # An UNRESOLVED PPU workspace is still an evidence gap first: the flag must not leak
+        # out of a bucket the accusation never reached.
+        $map = @{ 'ws-x' = @{ Name = 'X'; Type = 'Workspace'; IsShared = $true; AllowsFreeViewers = $false; IsUnresolvedCapacity = $true; IsPpu = $true } }
+        $gap = Get-PbiSharedConsumptionFacts -UserProfile (New-PbiFactsProfile -Ids @('ws-x')) -WorkspaceMap $map
+        $gap.HasPpuConsumption | Should -BeFalse
+        $gap.UnmappedWorkspaceCount | Should -Be 1
+    }
+
+    It 'Raises HasViewer / HasAuthor only for a workspace that reached the SHARED bucket' {
+        # The flags are about the accusation, not about the sets: an authored personal
+        # workspace and a viewed F64 workspace are both fine, and neither may make the card
+        # say a licence is owed for that class of use.
+        $viewerOnly = Get-PbiSharedConsumptionFacts -UserProfile (New-PbiFactsProfile -Ids @('ws-shared') -AuthorIds @('ws-personal')) -WorkspaceMap $script:PbiFactsMap
+        $viewerOnly.SharedWorkspaceCount | Should -Be 1
+        $viewerOnly.HasViewerConsumption | Should -BeTrue
+        $viewerOnly.HasAuthorConsumption | Should -BeFalse -Because 'the authored workspace is personal, which is no licensing question at all'
+
+        $authorOnly = Get-PbiSharedConsumptionFacts -UserProfile (New-PbiFactsProfile -Ids @('ws-f64') -AuthorIds @('ws-shared')) -WorkspaceMap $script:PbiFactsMap
+        $authorOnly.SharedWorkspaceCount | Should -Be 1
+        $authorOnly.HasAuthorConsumption | Should -BeTrue
+        $authorOnly.HasViewerConsumption | Should -BeFalse -Because 'the viewed workspace is on qualifying capacity, which a free licence may consume'
+    }
+
+    It 'Always returns all ten contract keys, on every early-exit path too' {
+        $expected = @('AuthorOnFreeCapacityCount', 'ConsumptionEventCount', 'FreeCapacityWorkspaceCount',
+                      'HasAuthorConsumption', 'HasPpuConsumption', 'HasViewerConsumption',
+                      'PersonalWorkspaceCount', 'SharedWorkspaceCount', 'SharedWorkspaceNames', 'UnmappedWorkspaceCount')
+        foreach ($f in @(
+                (Get-PbiSharedConsumptionFacts -UserProfile $null -WorkspaceMap $script:PbiFactsMap),
+                (Get-PbiSharedConsumptionFacts -UserProfile @{} -WorkspaceMap $script:PbiFactsMap),
+                (Get-PbiSharedConsumptionFacts -UserProfile (New-PbiFactsProfile -Ids @()) -WorkspaceMap $script:PbiFactsMap),
+                (Get-PbiSharedConsumptionFacts -UserProfile (New-PbiFactsProfile -Ids @('ws-shared')) -WorkspaceMap $null),
+                (Get-PbiSharedConsumptionFacts -UserProfile (New-PbiFactsProfile -Ids @('ws-shared')) -WorkspaceMap $script:PbiFactsMap))) {
+            (@($f.Keys) | Sort-Object) -join ',' | Should -BeExactly ($expected -join ',')
+        }
+    }
+
+    It 'Names the shared workspaces it counted, and only those' {
+        $p = New-PbiFactsProfile -Ids @('ws-shared', 'ws-f64', 'ws-ppu', 'ws-personal')
+        $f = Get-PbiSharedConsumptionFacts -UserProfile $p -WorkspaceMap $script:PbiFactsMap
+        @($f.SharedWorkspaceNames).Count | Should -Be 2
+        $f.SharedWorkspaceNames | Should -Contain 'Finance'
+        $f.SharedWorkspaceNames | Should -Contain 'PpuSpace'
+        $f.SharedWorkspaceNames | Should -Not -Contain 'BigCap'
+        $f.SharedWorkspaceNames | Should -Not -Contain 'Mine'
+    }
+
+    It 'Caps the names at three and sorts them ordinal-ignore-case' {
+        # Sorted through StringComparer rather than Sort-Object: a culture-sensitive sort
+        # would print a different three names on a different operator's machine.
+        $map = @{}
+        foreach ($n in @('delta', 'Alpha', 'charlie', 'Bravo', 'echo')) {
+            $map["ws-$n"] = @{ Name = $n; Type = 'Workspace'; IsShared = $true; AllowsFreeViewers = $false; IsUnresolvedCapacity = $false }
+        }
+        $p = New-PbiFactsProfile -Ids @('ws-delta', 'ws-Alpha', 'ws-charlie', 'ws-Bravo', 'ws-echo')
+        $f = Get-PbiSharedConsumptionFacts -UserProfile $p -WorkspaceMap $map
+        $f.SharedWorkspaceCount | Should -Be 5 -Because 'the cap is on the NAMES shown, never on the count reported'
+        @($f.SharedWorkspaceNames).Count | Should -Be 3
+        ($f.SharedWorkspaceNames -join ',') | Should -BeExactly 'Alpha,Bravo,charlie'
+    }
+
+    It 'Renders a blank workspace name as its id rather than an empty string' {
+        $map = @{ 'ws-noname' = @{ Name = '   '; Type = 'Workspace'; IsShared = $true; AllowsFreeViewers = $false; IsUnresolvedCapacity = $false } }
+        $f = Get-PbiSharedConsumptionFacts -UserProfile (New-PbiFactsProfile -Ids @('ws-noname')) -WorkspaceMap $map
+        $f.SharedWorkspaceNames | Should -Contain 'ws-noname'
+    }
+
+    It 'Reads map entries through the property guard, so a partial entry never throws' {
+        # An entry built by an older or partial map build carries no IsShared key. Absent
+        # reads as $false -- not shared, no accusation.
+        $map = @{ 'ws-old' = @{ Name = 'Legacy' } }
+        { $script:PbiFactsPartial = Get-PbiSharedConsumptionFacts -UserProfile (New-PbiFactsProfile -Ids @('ws-old')) -WorkspaceMap $map } | Should -Not -Throw
+        $f = $script:PbiFactsPartial
+        $f.SharedWorkspaceCount | Should -Be 0
+        $f.PersonalWorkspaceCount | Should -Be 1
+    }
+
+    It 'Returns the all-zero shape for a null profile, a null map and a profile with no ids' {
+        # Called per user from a scenario Evaluate block, where a throw is swallowed and the
+        # whole assessment silently disappears.
+        foreach ($f in @(
+                (Get-PbiSharedConsumptionFacts -UserProfile $null -WorkspaceMap $script:PbiFactsMap),
+                (Get-PbiSharedConsumptionFacts -UserProfile (New-PbiFactsProfile -Ids @()) -WorkspaceMap $script:PbiFactsMap),
+                (Get-PbiSharedConsumptionFacts -UserProfile (New-PbiFactsProfile -Ids @('ws-shared')) -WorkspaceMap $null),
+                (Get-PbiSharedConsumptionFacts -UserProfile @{} -WorkspaceMap $script:PbiFactsMap))) {
+            $f.SharedWorkspaceCount | Should -Be 0
+            $f.PersonalWorkspaceCount | Should -Be 0
+            $f.FreeCapacityWorkspaceCount | Should -Be 0
+            @($f.SharedWorkspaceNames).Count | Should -Be 0
+        }
+        # The null-map case is still EVIDENCE-GAP territory, not a clean sheet.
+        (Get-PbiSharedConsumptionFacts -UserProfile (New-PbiFactsProfile -Ids @('ws-shared')) -WorkspaceMap $null).UnmappedWorkspaceCount |
+            Should -Be 1
+    }
+
+    It 'Matches workspace ids case-insensitively and tolerates surrounding whitespace' {
+        $f = Get-PbiSharedConsumptionFacts -UserProfile (New-PbiFactsProfile -Ids @('  WS-SHARED  ')) -WorkspaceMap $script:PbiFactsMap
+        $f.SharedWorkspaceCount | Should -Be 1
+        $f.UnmappedWorkspaceCount | Should -Be 0
+    }
+
+    It 'Can never report a shared workspace with a zero consumption count, on a real profile' {
+        # 177 prints ConsumptionEventCount in the same breath as "N workspaces on shared
+        # capacity", so a positive workspace count beside a zero event count would render a
+        # card that contradicts itself ("recorded 0 Power BI events" under a licence
+        # accusation). The invariant that prevents it is the collector's: an id only reaches
+        # a workspace set from a row that also incremented the matching counter. Pinned over
+        # every op class and both statuses, through the REAL producer -- a hand-shaped profile
+        # is exactly what could break it, and 177 never sees one.
+        $shapes = @(
+            @('ViewReport'),
+            @('EditReport'),
+            @('ViewReport', 'EditReport'),
+            @('ViewReport', 'SomeOpThisModuleHasNotLearned'),
+            @('EditReport', 'SomeOpThisModuleHasNotLearned'),
+            @('SomeOpThisModuleHasNotLearned')
+        )
+        $map = @{ 'ws-shared' = @{ Name = 'Finance'; Type = 'Workspace'; IsShared = $true; AllowsFreeViewers = $false; IsUnresolvedCapacity = $false } }
+        $checked = 0
+        foreach ($ops in $shapes) {
+            foreach ($status in @($true, $false)) {
+                $rows = @($ops | ForEach-Object {
+                    [pscustomobject]@{ UserId = 'inv@t.com'; Activity = $_; WorkspaceId = 'ws-shared'; IsSuccess = $status }
+                })
+                $prof = (ConvertTo-PbiUserProfile -Rows $rows)['inv@t.com']
+                $f = Get-PbiSharedConsumptionFacts -UserProfile $prof -WorkspaceMap $map
+                if ($f.SharedWorkspaceCount -gt 0) {
+                    $f.ConsumptionEventCount | Should -BeGreaterThan 0 -Because "ops=$($ops -join '+') IsSuccess=$status reported a shared workspace"
+                }
+                $checked++
+            }
+        }
+        $checked | Should -Be 12 -Because 'every op-class / status combination was actually exercised'
+        # NON-VACUITY: at least one shape really did report a shared workspace, or the
+        # conditional above never ran and this test proves nothing.
+        $live = Get-PbiSharedConsumptionFacts -UserProfile (ConvertTo-PbiUserProfile -Rows @(
+            [pscustomobject]@{ UserId = 'inv@t.com'; Activity = 'ViewReport'; WorkspaceId = 'ws-shared' }))['inv@t.com'] -WorkspaceMap $map
+        $live.SharedWorkspaceCount | Should -Be 1
+        $live.ConsumptionEventCount | Should -Be 1
+    }
+
+    It 'Runs end to end on a profile and map the collector actually produced' {
+        # Real objects, not hand-built shapes: the map's IsShared/AllowsFreeViewers keys and
+        # the profile's AllWorkspaceIds set have to line up across both producers.
+        $rows = @(
+            [pscustomobject]@{ UserId = 'u@t.com'; Activity = 'EditReport'; WorkspaceId = 'ws-a' }
+            [pscustomobject]@{ UserId = 'u@t.com'; Activity = 'ViewReport'; WorkspaceId = 'ws-b' }
+        )
+        $prof = ConvertTo-PbiUserProfile -Rows $rows
+        $map = @{
+            'ws-a' = @{ Name = 'Alpha'; Type = 'Workspace'; IsShared = $true; AllowsFreeViewers = $false; IsUnresolvedCapacity = $false }
+            'ws-b' = @{ Name = 'Beta';  Type = 'Workspace'; IsShared = $true; AllowsFreeViewers = $false; IsUnresolvedCapacity = $false }
+        }
+        $f = Get-PbiSharedConsumptionFacts -UserProfile $prof['u@t.com'] -WorkspaceMap $map
+        $f.SharedWorkspaceCount | Should -Be 2 -Because 'an author op is the same consumption evidence as a view'
+        ($f.SharedWorkspaceNames -join ',') | Should -BeExactly 'Alpha,Beta'
+    }
+}
+
+Describe 'Get-PbiData -- service-principal rows are dropped and reported' {
+    BeforeAll {
+        function script:Get-PbiPrincipalRunLog {
+            param([switch]$WithPrincipal)
+            $script:PbiPrincipalLogged = [System.Collections.Generic.List[string]]::new()
+            $script:PbiPrincipalDebug = [System.Collections.Generic.List[string]]::new()
+            Mock Write-Host     -ModuleName PbiActivityCollection {}
+            Mock Write-Progress -ModuleName PbiActivityCollection {}
+            Mock Get-PbiAccessToken -ModuleName PbiActivityCollection { 'tok-1' }
+            Mock Write-Log -ModuleName PbiActivityCollection {
+                param($Message, $Level, $ErrorRecord)
+                if ("$Level" -eq 'DEBUG') { [void]$script:PbiPrincipalDebug.Add("$Message") }
+                else { [void]$script:PbiPrincipalLogged.Add("$Message") }
+            }
+            $extra = $WithPrincipal.IsPresent
+            Mock Invoke-PbiAdminRest -ModuleName PbiActivityCollection {
+                param($AccessToken, $Uri, $MaxRetries)
+                if ($Uri -match 'capacities') { return [pscustomobject]@{ value = @() } }
+                if ($Uri -match 'groups')     { return [pscustomobject]@{ value = @() } }
+                $rows = @([pscustomobject]@{ UserId = 'real@t.com'; Activity = 'ViewReport'; WorkspaceId = 'ws1'; CreationTime = '2026-09-01T09:00:00Z' })
+                if ($extra) {
+                    $rows += [pscustomobject]@{ UserId = '3f2a1b4c-9d8e-4f10-b1a2-0123456789ab'; Activity = 'ViewReport'; WorkspaceId = 'ws1'; CreationTime = '2026-09-01T09:05:00Z' }
+                }
+                return [pscustomobject]@{ activityEventEntities = $rows; continuationToken = $null }
+            }
+            return (Get-PbiData -ReportPeriod 'D1' -ConnectionState (Get-PbiTestConnection) -Now (Get-PbiTestNow))
+        }
+    }
+
+    It 'Leaves the completion line byte-identical when no principal row was seen' {
+        $r = Get-PbiPrincipalRunLog
+        $r.PbiActivityProfile.Count | Should -Be 1
+        $line = @($script:PbiPrincipalLogged | Where-Object { $_ -like 'Power BI activity: *events over*' })[0]
+        $line | Should -BeExactly "Power BI activity: $($r.ActivityRowCount) events over $($r.DayCount) day(s) (2 request(s), $($r.PbiActivityDaysRead) fully read), 1 user(s), 0 workspace(s), qualifying capacity=False, complete=True, workspace map complete=True"
+        @($script:PbiPrincipalDebug).Count | Should -Be 0 -Because 'there is nothing to report when no row was dropped'
+    }
+
+    It 'Appends the skipped count to the completion line and logs the detail at DEBUG when one was' {
+        $r = Get-PbiPrincipalRunLog -WithPrincipal
+        # The row was collected but NOT profiled: rows counted, users unchanged.
+        $r.ActivityRowCount | Should -Be 4
+        $r.PbiActivityProfile.Count | Should -Be 1
+        $r.PbiActivityProfile.ContainsKey('real@t.com') | Should -BeTrue
+
+        $line = @($script:PbiPrincipalLogged | Where-Object { $_ -like 'Power BI activity: *events over*' })[0]
+        $line | Should -BeExactly "Power BI activity: $($r.ActivityRowCount) events over $($r.DayCount) day(s) (2 request(s), $($r.PbiActivityDaysRead) fully read), 1 user(s), 0 workspace(s), qualifying capacity=False, complete=True, workspace map complete=True, 2 service-principal row(s) skipped"
+        ($script:PbiPrincipalDebug -join ' ') | Should -Match 'service principal or app object id'
+    }
+
+    It 'Never routes a dropped principal row into the SkippedWarnings rollup' {
+        # Dropping an app id is the CORRECT behaviour, not a degraded collection: it must not
+        # reach the operator's end-of-run warning list. tests/SkippedWarningsGuard.Tests.ps1
+        # pins this module at exactly 6 guarded soft-fail exits, and this is not a seventh.
+        $warn = [System.Collections.Generic.List[string]]::new()
+        $script:PbiPrincipalLogged = [System.Collections.Generic.List[string]]::new()
+        Mock Write-Log      -ModuleName PbiActivityCollection {}
+        Mock Write-Host     -ModuleName PbiActivityCollection {}
+        Mock Write-Progress -ModuleName PbiActivityCollection {}
+        Mock Get-PbiAccessToken -ModuleName PbiActivityCollection { 'tok-1' }
+        Mock Invoke-PbiAdminRest -ModuleName PbiActivityCollection {
+            param($AccessToken, $Uri, $MaxRetries)
+            if ($Uri -match 'capacities') { return [pscustomobject]@{ value = @() } }
+            if ($Uri -match 'groups')     { return [pscustomobject]@{ value = @() } }
+            return [pscustomobject]@{
+                activityEventEntities = @([pscustomobject]@{ UserId = '3f2a1b4c-9d8e-4f10-b1a2-0123456789ab'; Activity = 'ViewReport'; WorkspaceId = 'ws1' })
+                continuationToken = $null
+            }
+        }
+        $r = Get-PbiData -ReportPeriod 'D1' -ConnectionState (Get-PbiTestConnection) -SkippedWarnings $warn -Now (Get-PbiTestNow)
+        @($warn).Count | Should -Be 0
+        $r.PbiActivityLoaded | Should -BeTrue
+        $r.PbiActivityProfile.Count | Should -Be 0
+        $r.ActivityRowCount | Should -Be 2 -Because 'the rows were read; only the profiling drops them'
     }
 }

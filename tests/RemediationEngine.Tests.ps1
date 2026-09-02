@@ -394,6 +394,59 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
         $u.Category | Should -Be ''
     }
 
+    It 'Carries the four Power BI activity fields onto the user entry (CSV cols 100-103)' {
+        $row = [PSCustomObject]@{
+            'User Principal Name' = 'a@c.com'; 'Display Name' = 'A'; 'Department' = 'IT'
+            'All Tags' = 'DISABLED_ACCOUNT'
+            'Estimated Annual Savings (EUR)' = '500'
+            'Estimated Compliance Cost (EUR)' = '0'
+            'Power BI Role' = 'Viewer'
+            'Power BI Events' = '12'
+            'Power BI Last Activity' = '2026-08-20T10:00:00Z'
+            'Power BI Clients' = 'Power BI Web; Teams'
+        }
+        $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:actionData -Config $script:cfg
+        $u = ($plan.Phases | Where-Object Number -eq 1).Packages[0].Users[0]
+        $u.PbiRole    | Should -Be 'Viewer'
+        $u.PbiEvents  | Should -Be '12'
+        $u.PbiLast    | Should -Be '2026-08-20T10:00:00Z'
+        $u.PbiClients | Should -Be 'Power BI Web; Teams'
+    }
+
+    It 'Keeps a MEASURED ZERO event count rather than reading it as unmeasured' {
+        # '0' beside role 'None' is the whole finding: the activity log WAS read and this
+        # account has no row in it. A truthiness or `-ne ''` guard would drop it (PR #208's
+        # class), leaving the detail view stating a role with no count behind it.
+        $row = [PSCustomObject]@{
+            'User Principal Name' = 'a@c.com'; 'Display Name' = 'A'; 'Department' = 'IT'
+            'All Tags' = 'DISABLED_ACCOUNT'
+            'Estimated Annual Savings (EUR)' = '500'
+            'Estimated Compliance Cost (EUR)' = '0'
+            'Power BI Role' = 'None'
+            'Power BI Events' = '0'
+            'Power BI Last Activity' = ''
+            'Power BI Clients' = ''
+        }
+        $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:actionData -Config $script:cfg
+        $u = ($plan.Phases | Where-Object Number -eq 1).Packages[0].Users[0]
+        $u.PbiRole   | Should -Be 'None'
+        $u.PbiEvents | Should -Be '0'
+    }
+
+    It 'Defaults the four Power BI fields to empty on a CSV that predates the columns' {
+        # The engine runs on trimmed and pre-PR-A exports, so the property guard is what keeps
+        # the fields present-but-empty (the renderer hides the section on '') instead of
+        # throwing or inventing an 'Unmeasured'/'None' verdict of its own.
+        $row = New-Row 'a@c.com' 'DISABLED_ACCOUNT' '500'
+        @($row.PSObject.Properties.Name) | Should -Not -Contain 'Power BI Role' -Because 'the fixture must really be a pre-PR-A row for this test to mean anything'
+        $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:actionData -Config $script:cfg
+        $u = ($plan.Phases | Where-Object Number -eq 1).Packages[0].Users[0]
+        $u.PbiRole    | Should -Be ''
+        $u.PbiEvents  | Should -Be ''
+        $u.PbiLast    | Should -Be ''
+        $u.PbiClients | Should -Be ''
+    }
+
     It 'reads the legacy Recommendation column from a pre-rename CSV (dual-key)' {
         $row = [PSCustomObject]@{
             'User Principal Name' = 'a@c.com'; 'Display Name' = 'A'; 'Department' = 'IT'
@@ -1867,7 +1920,9 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
         # strict for everything NOT named, which is the point.
         # PBI_SHELFWARE/PBI_VIEWER_FREE/PBI_VIEWER_BLOCKED are the same kind of genuine addition,
         # from feat/pbi-activity-rightsize (Task 6) -- also absent from the immutable baseline.
-        $sweepExpectedAdditions = @('UNATTENDED_HUMAN_USE', 'PBI_SHELFWARE', 'PBI_VIEWER_FREE', 'PBI_VIEWER_BLOCKED')
+        # PBI_UNLICENSED_CONSUMER joins them from feat/pbi-evidence-columns (A4): 177's
+        # compliance-lane entry, likewise a genuine addition the immutable baseline cannot carry.
+        $sweepExpectedAdditions = @('UNATTENDED_HUMAN_USE', 'PBI_SHELFWARE', 'PBI_VIEWER_FREE', 'PBI_VIEWER_BLOCKED', 'PBI_UNLICENSED_CONSUMER')
         $masterKeys = @($script:sweepMasterRaw.Actions.PSObject.Properties.Name)
         $liveKeys   = @($script:sweepRaw.Actions.PSObject.Properties.Name)
         $unexpectedAdds = @($liveKeys | Where-Object { $_ -notin $masterKeys -and $_ -notin $sweepExpectedAdditions })

@@ -40,7 +40,7 @@ function Build-UserRow {
         nor any window this tool chooses, and a period-derived label asserted otherwise.
         Optional -- defaults to 'D90'.
     .OUTPUTS
-        PSCustomObject with all 99 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope', column 98 is 'Savings Breakdown', column 99 is 'Mailbox Location').
+        PSCustomObject with all 103 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope', column 98 is 'Savings Breakdown', column 99 is 'Mailbox Location', columns 100-103 are 'Power BI Role' / 'Power BI Events' / 'Power BI Last Activity' / 'Power BI Clients').
     #>
     [CmdletBinding()]
     param(
@@ -348,6 +348,21 @@ function Build-UserRow {
         # Needs no Missing-Data token: the unmeasured state is carried IN the value ('Unknown'),
         # unlike the empty-cell columns 96/97 which cannot express it.
         'Mailbox Location'                 = $ctx.MailboxLocation
+        # Power BI activity evidence, columns 100-103 (PbiActivityCollection.psm1 ->
+        # M365-LOA-v08.ps1's per-user loop -> ctx). Emitted UNCONDITIONALLY for the same
+        # reason as 'Mailbox Location' above: the header comes from row ZERO only, so a
+        # conditional property would vanish from the whole CSV depending on which row sorted
+        # first. Needs no Missing-Data token either -- the unmeasured state is carried IN the
+        # values ('Unmeasured' for the role, '' for the count/date), and the distinction is
+        # load-bearing: 'None' with an event count of 0 means the activity log WAS read and
+        # this account did nothing in it, which is a finding, while 'Unmeasured' means nobody
+        # looked. The count is SUCCESSFUL events only -- the collector drops a row whose
+        # IsSuccess says the attempt failed -- so a 0 here is "nothing this account actually
+        # did", which an account whose every attempt was REFUSED also reads as.
+        'Power BI Role'                    = $ctx.PbiRole
+        'Power BI Events'                  = $ctx.PbiEventCount
+        'Power BI Last Activity'           = $ctx.PbiLastActivityUtc
+        'Power BI Clients'                 = $ctx.PbiClients
     }
 }
 

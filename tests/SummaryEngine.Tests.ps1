@@ -3398,3 +3398,120 @@ Describe 'Task 6 -- Power BI activity rows' {
         $tier2Line | Should -Not -Match '\(4 users\)'
     }
 }
+
+Describe 'A4 -- PBI_UNLICENSED_CONSUMER reaches both summary surfaces' {
+    BeforeAll {
+        $script:a4Rows = @(
+            (New-MockUserRow -UPN 'consumer@c.com' -Category 'Licensing Compliance Gap' -AnnualCost 400 -Savings 0 `
+                -Tags 'PBI_UNLICENSED_CONSUMER')
+            (New-MockUserRow -UPN 'clean@c.com' -Category 'No Findings' -AnnualCost 400 -Savings 0)
+        )
+        $script:a4Exec = Build-ExecutiveSummary -UserRows $script:a4Rows -SkuInventoryData @{}
+    }
+
+    It 'the tag joins the Licensing Compliance Gap TOTAL row' {
+        # MUTATION: drop 'PBI_UNLICENSED_CONSUMER' from the union at the total row and this
+        # reads 0 -- the exact divergence that let UNATTENDED_HUMAN_USE reach the CSV while
+        # the .txt reported "0 total".
+        $total = $script:a4Exec | Where-Object { $_.Category -eq 'Licensing Compliance Gap (Total)' } | Select-Object -First 1
+        $total | Should -Not -BeNullOrEmpty
+        [int]$total.Users | Should -Be 1
+    }
+
+    It 'the tag gets its own Admin row, count-only' {
+        $own = $script:a4Exec | Where-Object { $_.Category -eq 'Power BI consumers without a Pro license (shared capacity)' } | Select-Object -First 1
+        $own | Should -Not -BeNullOrEmpty
+        $own.Tier | Should -Be 'Admin'
+        [int]$own.Users | Should -Be 1
+        $own.'Annual Amount (EUR)' | Should -Be '' -Because 'the Admin/Compliance section is count-only by decision D7'
+    }
+
+    It 'the .txt licensing-check total and its own sub-line both count the tag' {
+        $txtPath = Export-OptimizationSummaryText -UserRows $script:a4Rows -SummaryRows $script:a4Exec `
+            -OutputFolder $TestDrive -Timestamp 'A4PBITXT'
+        $lines = Get-Content $txtPath
+        $totalLine = @($lines | Where-Object { $_ -match 'Licensing check flags' }) | Select-Object -First 1
+        $totalLine | Should -Match ': 1 total' -Because 'the sub-lines are the members summing into this figure'
+        $subLine = @($lines | Where-Object { $_ -match 'Power BI without Pro' }) | Select-Object -First 1
+        $subLine | Should -Not -BeNullOrEmpty
+        $subLine | Should -Match ':\s*1' -Because 'the AssessmentDoc parser captures a compliance line only on a digit after the colon'
+        $subLine | Should -Match 'shared-capacity Power BI content with no Power BI license'
+    }
+
+    It 'CONTROL: with no such tag both surfaces read zero rather than omitting the lines' {
+        $noneRows = @((New-MockUserRow -UPN 'clean@c.com' -Category 'No Findings' -AnnualCost 400 -Savings 0))
+        $exec = Build-ExecutiveSummary -UserRows $noneRows -SkuInventoryData @{}
+        $own = $exec | Where-Object { $_.Category -eq 'Power BI consumers without a Pro license (shared capacity)' } | Select-Object -First 1
+        $own | Should -Not -BeNullOrEmpty
+        [int]$own.Users | Should -Be 0
+        $txtPath = Export-OptimizationSummaryText -UserRows $noneRows -SummaryRows $exec `
+            -OutputFolder $TestDrive -Timestamp 'A4PBINONE'
+        @(Get-Content $txtPath | Where-Object { $_ -match 'Power BI without Pro' }) | Select-Object -First 1 | Should -Match ':\s*0'
+    }
+}
+
+Describe 'A4 -- the Power BI guest tenant notice (Q2)' {
+    BeforeAll {
+        $script:a4gRows = @((New-MockUserRow -UPN 'clean@c.com' -Category 'No Findings' -AnnualCost 400 -Savings 0))
+    }
+
+    It 'renders on both surfaces at a positive count, with the home-tenant caveat and no euro figure' {
+        $exec = Build-ExecutiveSummary -UserRows $script:a4gRows -SkuInventoryData @{} -PbiGuestConsumerCount 3
+        $row = $exec | Where-Object { $_.Category -like 'POWER BI GUEST NOTICE:*' } | Select-Object -First 1
+        $row | Should -Not -BeNullOrEmpty
+        $row.Tier | Should -Be 'Tenant'
+        [int]$row.Users | Should -Be 3
+        $row.Category | Should -Match '3 guest accounts'
+        $row.Category | Should -Match 'can be assigned by their home tenant'
+        $row.Category | Should -Not -Match ':\s*EUR' -Because 'a count-only tenant row must stay invisible to the money parsers'
+        $txtPath = Export-OptimizationSummaryText -UserRows $script:a4gRows -SummaryRows $exec `
+            -OutputFolder $TestDrive -Timestamp 'A4GUEST3' -PbiGuestConsumerCount 3
+        $line = @(Get-Content $txtPath | Where-Object { $_ -match 'Power BI guest consumers' }) | Select-Object -First 1
+        $line | Should -Not -BeNullOrEmpty
+        $line | Should -Match ':\s*3 guest accounts' -Because 'a digit must follow the colon or the AssessmentDoc parser drops the line'
+        $line | Should -Match 'can come from their home tenant'
+    }
+
+    It 'agrees at a count of one (Get-LoaCountPhrase, no "1 guest accounts")' {
+        $exec = Build-ExecutiveSummary -UserRows $script:a4gRows -SkuInventoryData @{} -PbiGuestConsumerCount 1
+        $row = $exec | Where-Object { $_.Category -like 'POWER BI GUEST NOTICE:*' } | Select-Object -First 1
+        $row.Category | Should -Match '1 guest account acted'
+        $row.Category | Should -Not -Match '1 guest accounts'
+    }
+
+    It 'is absent at the -1 unmeasured default AND at a measured 0 (pinned decision)' {
+        # -1 is "the Power BI activity log was not collected"; 0 is measured-and-empty. Both
+        # suppress: a notice reading "0 guest accounts" is noise, not information.
+        foreach ($n in @(-1, 0)) {
+            $exec = Build-ExecutiveSummary -UserRows $script:a4gRows -SkuInventoryData @{} -PbiGuestConsumerCount $n
+            @($exec | Where-Object { $_.Category -like 'POWER BI GUEST NOTICE:*' }) |
+                Should -BeNullOrEmpty -Because "count $n must render no row"
+            $txtPath = Export-OptimizationSummaryText -UserRows $script:a4gRows -SummaryRows $exec `
+                -OutputFolder $TestDrive -Timestamp "A4GUEST$([math]::Abs($n))X" -PbiGuestConsumerCount $n
+            @(Get-Content $txtPath | Where-Object { $_ -match 'Power BI guest consumers' }) |
+                Should -BeNullOrEmpty -Because "count $n must render no .txt twin either"
+        }
+    }
+
+    It 'BACK-COMPAT: a caller that passes nothing renders no row on either surface' {
+        $exec = Build-ExecutiveSummary -UserRows $script:a4gRows -SkuInventoryData @{}
+        @($exec | Where-Object { $_.Category -like 'POWER BI GUEST NOTICE:*' }) | Should -BeNullOrEmpty
+        $txtPath = Export-OptimizationSummaryText -UserRows $script:a4gRows -SummaryRows $exec `
+            -OutputFolder $TestDrive -Timestamp 'A4GUESTDEF'
+        @(Get-Content $txtPath | Where-Object { $_ -match 'Power BI guest consumers' }) | Should -BeNullOrEmpty
+    }
+
+    It 'the two surfaces gate IDENTICALLY across the whole count range (parity matrix)' {
+        # The house rule for every tenant notice in this module: if either side moves alone,
+        # the customer Word document and the exec CSV disagree about the same tenant.
+        foreach ($n in @(-5, -1, 0, 1, 2, 50)) {
+            $exec = Build-ExecutiveSummary -UserRows $script:a4gRows -SkuInventoryData @{} -PbiGuestConsumerCount $n
+            $csvHas = @($exec | Where-Object { $_.Category -like 'POWER BI GUEST NOTICE:*' }).Count -gt 0
+            $txtPath = Export-OptimizationSummaryText -UserRows $script:a4gRows -SummaryRows $exec `
+                -OutputFolder $TestDrive -Timestamp "A4PARITY$([math]::Abs($n))" -PbiGuestConsumerCount $n
+            $txtHas = @(Get-Content $txtPath | Where-Object { $_ -match 'Power BI guest consumers' }).Count -gt 0
+            $txtHas | Should -Be $csvHas -Because "count $n must render on both surfaces or neither"
+            $csvHas | Should -Be ($n -gt 0) -Because "count $n renders only when positive"
+        }
+    }
+}

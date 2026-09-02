@@ -6978,6 +6978,109 @@ Describe 'Get-LoaCountPhrase (PR-A pluralization)' {
 }
 
 # ============================================================================
+# Get-LicenseGroupNote (A6, Bruno's card review 2026-09-02)
+#
+# The defect it fixes: 176's Power BI card printed ctx.LicenseGroups, which is EVERY group
+# assigning ANY licence to the account. On run 20260902_201750 that was five groups -- a
+# Business Premium + Teams Phone group, Project Plan 3, Visio, the Pro group, and one
+# unresolved group id -- on a card about one Power BI licence. 115 and 165 ask stack-wide
+# questions and keep reading the stack-wide string; a per-licence card needs a per-licence
+# answer, which is what ctx.LicenseGroupsBySku carries and this helper renders.
+# ============================================================================
+Describe 'Get-LicenseGroupNote (A6 -- SKU-precise group-assignment note)' {
+    BeforeAll {
+        # Resolve-SkuFriendlyName reads the module-scoped $script:SkuData, so the catalogue
+        # has to be loaded for the friendly-name half of the sentence to be real.
+        Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue | Out-Null
+    }
+
+    function script:New-GroupNoteCtx {
+        param([hashtable]$Map)
+        return [PSCustomObject]@{ LicenseGroupsBySku = $Map }
+    }
+
+    It 'Renders one group as the singular "group"' {
+        $n = Get-LicenseGroupNote -Ctx (New-GroupNoteCtx @{ 'POWER_BI_PRO' = [string[]]@('LICP_PowerBI_Pro') }) -Sku 'POWER_BI_PRO'
+        $n | Should -BeExactly ' The Power BI Pro license is assigned through the group LICP_PowerBI_Pro; change the group membership, not the user.'
+    }
+
+    It 'Renders two groups with a plain conjunction' {
+        $n = Get-LicenseGroupNote -Ctx (New-GroupNoteCtx @{ 'POWER_BI_PRO' = [string[]]@('Grp_A', 'Grp_B') }) -Sku 'POWER_BI_PRO'
+        $n | Should -BeExactly ' The Power BI Pro license is assigned through the groups Grp_A and Grp_B; change the group membership, not the user.'
+    }
+
+    It 'Renders three groups in the Oxford form, never "A and B and C"' {
+        # Get-TeamsDependentAddonNote's rule (PR-A): a flat -join ' and ' renders
+        # "X and Y and Z" from three, in a sweep whose subject is grammar.
+        $n = Get-LicenseGroupNote -Ctx (New-GroupNoteCtx @{ 'POWER_BI_PRO' = [string[]]@('Grp_A', 'Grp_B', 'Grp_C') }) -Sku 'POWER_BI_PRO'
+        $n | Should -BeExactly ' The Power BI Pro license is assigned through the groups Grp_A, Grp_B, and Grp_C; change the group membership, not the user.'
+        $n | Should -Not -Match 'Grp_A and Grp_B and Grp_C'
+    }
+
+    It 'Says the lookup failed instead of printing a bare group id' {
+        # UserContext carries the raw object id when GroupNameCache had no name for it. A bare
+        # GUID on a customer card reads as a group NAMED that, so the note says what happened.
+        $n = Get-LicenseGroupNote -Ctx (New-GroupNoteCtx @{ 'POWER_BI_PRO' = [string[]]@('efc62fa7-a028-4819-b519-73dbd720ee84') }) -Sku 'POWER_BI_PRO'
+        $n | Should -BeExactly ' The Power BI Pro license is assigned through the group an unnamed group (id efc62fa7-a028-4819-b519-73dbd720ee84); change the group membership, not the user.'
+    }
+
+    It 'Mixes a named group and an unresolved id in the same sentence' {
+        $n = Get-LicenseGroupNote -Ctx (New-GroupNoteCtx @{ 'POWER_BI_PRO' = [string[]]@('LICP_PowerBI_Pro', 'efc62fa7-a028-4819-b519-73dbd720ee84') }) -Sku 'POWER_BI_PRO'
+        $n | Should -BeExactly ' The Power BI Pro license is assigned through the groups LICP_PowerBI_Pro and an unnamed group (id efc62fa7-a028-4819-b519-73dbd720ee84); change the group membership, not the user.'
+    }
+
+    It 'Leaves a name that merely CONTAINS a guid alone -- only a whole-string id is unresolved' {
+        # An admin may legitimately name a group after a project id. Only a value that IS a
+        # bare GUID can be UserContext's "the cache had no name" state.
+        $n = Get-LicenseGroupNote -Ctx (New-GroupNoteCtx @{ 'POWER_BI_PRO' = [string[]]@('Proj-efc62fa7-a028-4819-b519-73dbd720ee84-Pro') }) -Sku 'POWER_BI_PRO'
+        $n | Should -Match ([regex]::Escape('the group Proj-efc62fa7-a028-4819-b519-73dbd720ee84-Pro;'))
+        $n | Should -Not -Match 'an unnamed group'
+    }
+
+    It 'Names the licence from the catalogue, not the raw partnumber' {
+        $n = Get-LicenseGroupNote -Ctx (New-GroupNoteCtx @{ 'VISIOCLIENT' = [string[]]@('Grp_V') }) -Sku 'VISIOCLIENT'
+        $n | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'VISIOCLIENT')))
+        $n | Should -Not -Match 'VISIOCLIENT'
+    }
+
+    It 'Returns EMPTY for a SKU that is not group-assigned, and for every unusable context' {
+        # Every caller splices the result unconditionally, so the absent states must return ''
+        # rather than $null -- and none of them may throw inside a scenario Evaluate, where
+        # ScenarioEngine would swallow the exception into a missing assessment.
+        $map = @{ 'POWER_BI_PRO' = [string[]]@('LICP_PowerBI_Pro') }
+        (Get-LicenseGroupNote -Ctx (New-GroupNoteCtx $map) -Sku 'VISIOCLIENT') | Should -BeExactly ''
+        (Get-LicenseGroupNote -Ctx (New-GroupNoteCtx @{}) -Sku 'POWER_BI_PRO') | Should -BeExactly ''
+        (Get-LicenseGroupNote -Ctx (New-GroupNoteCtx $null) -Sku 'POWER_BI_PRO') | Should -BeExactly ''
+        (Get-LicenseGroupNote -Ctx $null -Sku 'POWER_BI_PRO') | Should -BeExactly ''
+        # A context built by an older [UserContext] has no such property at all.
+        (Get-LicenseGroupNote -Ctx ([PSCustomObject]@{ LicenseGroups = 'LICP_PowerBI_Pro' }) -Sku 'POWER_BI_PRO') | Should -BeExactly ''
+        # A present entry holding nothing usable is the same answer as an absent one.
+        (Get-LicenseGroupNote -Ctx (New-GroupNoteCtx @{ 'POWER_BI_PRO' = [string[]]@('', '   ') }) -Sku 'POWER_BI_PRO') | Should -BeExactly ''
+        { Get-LicenseGroupNote -Ctx $null -Sku 'POWER_BI_PRO' } | Should -Not -Throw
+    }
+
+    It 'Matches the SKU key case-insensitively, like every other partnumber read' {
+        $n = Get-LicenseGroupNote -Ctx (New-GroupNoteCtx @{ 'POWER_BI_PRO' = [string[]]@('LICP_PowerBI_Pro') }) -Sku 'power_bi_pro'
+        $n | Should -Match 'LICP_PowerBI_Pro'
+    }
+
+    It 'Opens with a space and a capital, and closes with a period -- the renderers bullet it' {
+        # Both dashboards split a body on (?<=[.!?])\s+(?=[A-Z0-9]) case-SENSITIVELY, so a
+        # lowercase-initial sentence GLUES onto the previous bullet (the PR #107 class).
+        $n = Get-LicenseGroupNote -Ctx (New-GroupNoteCtx @{ 'POWER_BI_PRO' = [string[]]@('LICP_PowerBI_Pro') }) -Sku 'POWER_BI_PRO'
+        $n | Should -MatchExactly '^ [A-Z]'
+        $n | Should -Match '\.$'
+        # One sentence, so exactly one bullet after the renderers' own separator rewrites.
+        $body = ($n.Trim() -replace '\s*--\s*', ', ') -replace ';\s*', ', '
+        @($body -csplit '(?<=[.!?])\s+(?=[A-Z0-9])').Count | Should -Be 1
+    }
+
+    It 'Rejects a blank SKU rather than silently answering for nothing' {
+        { Get-LicenseGroupNote -Ctx (New-GroupNoteCtx @{}) -Sku '' } | Should -Throw
+    }
+}
+
+# ============================================================================
 # Format-PolicyNameBulletSentences (Task F, owner request 2026-08-28)
 #
 # The whole point of this helper is that its output SPLITS -- one bullet per policy in
@@ -7636,6 +7739,172 @@ Describe 'Business Center removal -- the FULL blast radius, in both directions' 
         foreach ($pn in $trio) {
             $r = Get-TenantFamilyInfo -SkuData $script:bcSkuData -SubscribedSkus @((New-BcSku -Pn $pn -Consumed 7))
             $r.BizFamilyConsumed | Should -Be 7 -Because "$pn is a real Business-family spelling and must still count"
+        }
+    }
+}
+
+# ============================================================
+# A4 -- Test-SkuGrantsPowerBiPro + the derived PbiProBearingSuites set
+# ============================================================
+Describe 'A4 -- Test-SkuGrantsPowerBiPro (three-state Power BI entitlement)' {
+    BeforeAll {
+        # REAL catalogue, never a fixture: every claim below is a claim about
+        # M365SkuData.json / M365SkuPricing.csv, and a hand-built SkuData would keep
+        # passing after the catalogue moved underneath it.
+        $script:pbSkuData = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
+    }
+
+    It 'the catalogue actually carries POWER_BI_PRO rows (non-vacuity on the input side)' {
+        $rows = @($script:pbSkuData.SuiteIncludes.Keys | Where-Object { @($script:pbSkuData.SuiteIncludes[$_]) -contains 'POWER_BI_PRO' })
+        $rows.Count | Should -BeGreaterThan 10 -Because 'a mistyped token would make every assertion below vacuous'
+    }
+
+    It 'a Power BI user licence answers Yes' {
+        foreach ($sku in @('POWER_BI_PRO', 'PBI_PREMIUM_PER_USER', 'POWER_BI_PREMIUM_PER_USER', 'POWER_BI_INDIVIDUAL_USER')) {
+            Test-SkuGrantsPowerBiPro -Sku $sku -SkuData $script:pbSkuData | Should -Be 'Yes' -Because "$sku IS a Power BI licence"
+        }
+    }
+
+    It 'POWER_BI_INDIVIDUAL_USER is the self-service trial SKU and clears the account (Q1)' {
+        # Bruno's answer: a self-service Pro/PPU trial is visible in Graph as an assigned
+        # licence, so a trial holder is licensed today and must never be accused. Pinned
+        # separately from the loop above because it is a DECISION, not a naming fact.
+        Test-SkuGrantsPowerBiPro -Sku 'POWER_BI_INDIVIDUAL_USER' -SkuData $script:pbSkuData | Should -Be 'Yes'
+    }
+
+    It 'an E5-family suite answers Yes off its own suiteIncludes row' {
+        foreach ($sku in @('SPE_E5', 'MICROSOFT365_E5', 'ENTERPRISEPREMIUM', 'Microsoft_365_E5_(no_Teams)')) {
+            Test-SkuGrantsPowerBiPro -Sku $sku -SkuData $script:pbSkuData | Should -Be 'Yes' -Because "$sku bundles Power BI Pro"
+        }
+    }
+
+    It 'the three spellings the old literal list MISSED answer Yes (the widening this change exists for)' {
+        foreach ($sku in @('DEVELOPERPACK_E5', 'M365EDU_A5_FACULTY', 'M365EDU_A5_STUDENT')) {
+            Test-SkuGrantsPowerBiPro -Sku $sku -SkuData $script:pbSkuData | Should -Be 'Yes' -Because "$sku carries POWER_BI_PRO in the catalogue"
+        }
+    }
+
+    It 'a suite whose row does not carry the token answers No' {
+        foreach ($sku in @('SPE_E3', 'ENTERPRISEPACK', 'SPB', 'STANDARDPACK')) {
+            Test-SkuGrantsPowerBiPro -Sku $sku -SkuData $script:pbSkuData | Should -Be 'No' -Because "$sku has a row and it carries no Power BI Pro"
+        }
+    }
+
+    It 'a FreeSkuSet member answers No' {
+        # Derived, not hand-named: a free SKU grants no paid Power BI rights, and the set is
+        # built from explicit 0.00 price rows.
+        $free = @($script:pbSkuData.FreeSkuSet | Where-Object { -not $script:pbSkuData.SuiteIncludes.ContainsKey($_) })
+        $free.Count | Should -BeGreaterThan 0 -Because 'the free set must contain a rowless member for this assertion to bite'
+        Test-SkuGrantsPowerBiPro -Sku $free[0] -SkuData $script:pbSkuData | Should -Be 'No' -Because "$($free[0]) is a free SKU"
+    }
+
+    It 'ENTERPRISEPREMIUM_NOPBIPBX_GOV answers No -- the explicit strip (Q5)' {
+        # It has NO suiteIncludes row, so without the literal it would read Unknown and the
+        # card would stay silent on a bundle Microsoft has already told us strips Power BI.
+        $script:pbSkuData.SuiteIncludes.ContainsKey('ENTERPRISEPREMIUM_NOPBIPBX_GOV') | Should -BeFalse -Because 'the literal is load-bearing only while the row is absent'
+        Test-SkuGrantsPowerBiPro -Sku 'ENTERPRISEPREMIUM_NOPBIPBX_GOV' -SkuData $script:pbSkuData | Should -Be 'No'
+    }
+
+    It 'a PAID SKU with no row held-or-canonical answers Unknown -- never No (the 274 lesson)' {
+        # These are the real rowless paid spellings in the catalogue today, and Bruno says the
+        # G5/A5 families DO carry Pro. Reading them as No would accuse exactly the population
+        # the catalogue cannot answer for.
+        foreach ($sku in @('ENTERPRISEPREMIUM_GOV', 'M365_G5_GOV', 'M365_G5_GCC', 'ENTERPRISEPREMIUM_FACULTY', 'ENTERPRISEPREMIUM_STUDENT')) {
+            $script:pbSkuData.SuiteIncludes.ContainsKey($sku) | Should -BeFalse -Because "$sku must still be rowless for this case to be the one under test"
+            Test-SkuGrantsPowerBiPro -Sku $sku -SkuData $script:pbSkuData | Should -Be 'Unknown' -Because "$sku is paid and the catalogue cannot answer for it"
+        }
+    }
+
+    It 'the PPU ADD-ON alone answers Unknown, and Yes only beside a Pro-bearing licence' {
+        # PBI_PREMIUM_PER_USER_ADDON is the step-up: it upgrades an existing Pro seat and
+        # grants nothing on its own. Both directions pinned -- the add-on held alone is an
+        # unusual state this file must not resolve into either an accusation or a clearance.
+        Test-SkuGrantsPowerBiPro -Sku 'PBI_PREMIUM_PER_USER_ADDON' -SkuData $script:pbSkuData | Should -Be 'Unknown'
+        Test-SkuGrantsPowerBiPro -Sku 'PBI_PREMIUM_PER_USER_ADDON' -SkuData $script:pbSkuData -SkuList @('PBI_PREMIUM_PER_USER_ADDON') | Should -Be 'Unknown'
+        Test-SkuGrantsPowerBiPro -Sku 'PBI_PREMIUM_PER_USER_ADDON' -SkuData $script:pbSkuData -SkuList @('SPE_E3', 'PBI_PREMIUM_PER_USER_ADDON') |
+            Should -Be 'Unknown' -Because 'E3 carries no Power BI Pro, so the add-on still rests on nothing'
+        Test-SkuGrantsPowerBiPro -Sku 'PBI_PREMIUM_PER_USER_ADDON' -SkuData $script:pbSkuData -SkuList @('POWER_BI_PRO', 'PBI_PREMIUM_PER_USER_ADDON') |
+            Should -Be 'Yes' -Because 'a held Pro is what the add-on steps up'
+        Test-SkuGrantsPowerBiPro -Sku 'PBI_PREMIUM_PER_USER_ADDON' -SkuData $script:pbSkuData -SkuList @('SPE_E5', 'PBI_PREMIUM_PER_USER_ADDON') |
+            Should -Be 'Yes' -Because 'an E5 bundle supplies the Pro the add-on steps up'
+    }
+
+    It 'zero-width characters are stripped before every leg' {
+        $zwsp = [char]0x200B
+        $bom = [char]0xFEFF
+        Test-SkuGrantsPowerBiPro -Sku ($zwsp + 'POWER_BI_PRO') -SkuData $script:pbSkuData | Should -Be 'Yes'
+        Test-SkuGrantsPowerBiPro -Sku ('SPE_E5' + $bom) -SkuData $script:pbSkuData | Should -Be 'Yes'
+        Test-SkuGrantsPowerBiPro -Sku ($zwsp + 'SPE_E3') -SkuData $script:pbSkuData | Should -Be 'No'
+        Test-SkuGrantsPowerBiPro -Sku ($bom + 'ENTERPRISEPREMIUM_NOPBIPBX_GOV') -SkuData $script:pbSkuData | Should -Be 'No'
+    }
+
+    It 'a blank or null SKU answers Unknown and never throws (the Evaluate-swallow contract)' {
+        Test-SkuGrantsPowerBiPro -Sku '' -SkuData $script:pbSkuData | Should -Be 'Unknown'
+        Test-SkuGrantsPowerBiPro -Sku $null -SkuData $script:pbSkuData | Should -Be 'Unknown'
+        Test-SkuGrantsPowerBiPro -Sku '   ' -SkuData $script:pbSkuData | Should -Be 'Unknown'
+    }
+
+    It 'the canonical fallback answers a rowless ALIAS off its base row' {
+        # PR #153 rule, exercised on a real alias whose canonical carries the token. Derived
+        # from the catalogue so it cannot pin a spelling that has since gained its own row.
+        $aliases = @($script:pbSkuData.PlanCapabilityAliases.Keys | Where-Object {
+            -not $script:pbSkuData.SuiteIncludes.ContainsKey($_) -and
+            $script:pbSkuData.SuiteIncludes.ContainsKey($script:pbSkuData.PlanCapabilityAliases[$_]) -and
+            @($script:pbSkuData.SuiteIncludes[$script:pbSkuData.PlanCapabilityAliases[$_]]) -contains 'POWER_BI_PRO'
+        })
+        $aliases.Count | Should -BeGreaterThan 0 -Because 'the canonical-fallback leg must have a real case to exercise'
+        foreach ($a in $aliases) {
+            Test-SkuGrantsPowerBiPro -Sku $a -SkuData $script:pbSkuData | Should -Be 'Yes' -Because "$a aliases to a Pro-bearing base"
+        }
+    }
+}
+
+Describe 'A4 -- PbiProBearingSuites is derived from the catalogue (drift guard)' {
+    BeforeAll {
+        $script:pbsSkuData = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.."
+        $script:pbsDerived = @($script:pbsSkuData.SuiteIncludes.Keys | Where-Object { @($script:pbsSkuData.SuiteIncludes[$_]) -contains 'POWER_BI_PRO' })
+        $script:pbsExported = @($script:pbsSkuData.PbiProBearingSuites)
+    }
+
+    It 'every catalogue row carrying POWER_BI_PRO is in the exported list' {
+        $script:pbsDerived.Count | Should -BeGreaterThan 10 -Because 'non-vacuity: the token scan must find real rows'
+        $missing = @($script:pbsDerived | Where-Object { $_ -notin $script:pbsExported })
+        $missing | Should -BeNullOrEmpty -Because "a Pro-bearing suite outside the list makes 176 offer a reclaim on a bundled Pro: $($missing -join ', ')"
+    }
+
+    It 'the hand-written literal floor is still fully contained (the list can only widen)' {
+        # The literal is a belt-and-braces floor for a spelling whose row might be dropped
+        # from the catalogue. If one ever is, the list must keep it -- this is the assertion
+        # that fails if the union is ever replaced by the derivation alone.
+        $literalFloor = @('SPE_E5', 'ENTERPRISEPREMIUM', 'MICROSOFT365_E5', 'O365_w/o_Teams_Bundle_M5_(500_seats_min)_HUB', 'Office_365_w/o_Teams_Bundle_E5')
+        foreach ($pn in $literalFloor) {
+            $script:pbsExported | Should -Contain $pn -Because "$pn is on the literal floor"
+        }
+    }
+
+    It 'nothing in the exported list contradicts the catalogue' {
+        # The other direction: an entry whose row EXISTS and does NOT carry the token would be
+        # a false claim that the suite bundles Pro, which suppresses a real 176 finding.
+        $wrong = @($script:pbsExported | Where-Object {
+            $script:pbsSkuData.SuiteIncludes.ContainsKey($_) -and -not (@($script:pbsSkuData.SuiteIncludes[$_]) -contains 'POWER_BI_PRO')
+        })
+        $wrong | Should -BeNullOrEmpty -Because "these are listed as Pro-bearing but their own row says otherwise: $($wrong -join ', ')"
+    }
+
+    It 'VisioSeededSuites is NOT widened by the derivation (deliberate scope limit)' {
+        # 220-VisioSeeded books real Visio money off this set, and A4 has no business moving
+        # it. The three spellings the Pro list gained must therefore NOT have joined the Visio
+        # set -- if a later change wants them there, it is a separate, money-moving decision.
+        foreach ($pn in @('DEVELOPERPACK_E5', 'M365EDU_A5_FACULTY', 'M365EDU_A5_STUDENT')) {
+            $script:pbsExported | Should -Contain $pn -Because "$pn must be in the Pro list for this control to mean anything"
+            $script:pbsSkuData.VisioSeededSuites.Contains($pn) | Should -BeFalse -Because "$pn must not have leaked into the Visio-seeded set"
+        }
+    }
+
+    It 'CONTROL: VisioSeededSuites still carries its own real members' {
+        # The narrowing above must have dropped nothing that belonged there.
+        foreach ($pn in @('SPE_E5', 'SPE_E3', 'ENTERPRISEPREMIUM', 'SPB')) {
+            $script:pbsSkuData.VisioSeededSuites.Contains($pn) | Should -BeTrue -Because "$pn is a genuine seeded-Visio suite"
         }
     }
 }

@@ -70,11 +70,11 @@ BeforeAll {
 
 Describe 'Build-UserRow' {
     Context 'Column contract' {
-        It 'Returns PSCustomObject with 99 properties' {
+        It 'Returns PSCustomObject with 103 properties' {
             $ctx = New-MinimalUserContext
             $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
             $propCount = ($row.PSObject.Properties | Measure-Object).Count
-            $propCount | Should -Be 99
+            $propCount | Should -Be 103
         }
 
         It 'Emits a Mailbox Location column so the hybrid population is visible in the report' {
@@ -110,6 +110,72 @@ Describe 'Build-UserRow' {
             $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
             $names = $row.PSObject.Properties.Name
             [array]::IndexOf($names, 'Mailbox Location') | Should -Be ([array]::IndexOf($names, 'Savings Breakdown') + 1)
+        }
+
+        It 'Emits the four Power BI activity columns unconditionally, at their unmeasured defaults' {
+            <#
+            Same contract as 'Mailbox Location' above, and the same reason: the CSV header is
+            derived from ROW ZERO only and the orchestrator sorts rows before export, so a
+            conditionally-emitted property vanishes from the entire file depending on who
+            sorts first.
+
+            The DEFAULTS are the load-bearing part. 'Unmeasured' / '' is not the same fact as
+            'None' / 0: the first means the Power BI activity log was never collected (the
+            Fabric read-only-admin-API setting is off, the tenant has no Power BI, the
+            collection failed, or -SkipPbiActivity), the second means the log WAS read and
+            this account appears nowhere in it -- which is a finding. A default of 'None'/0
+            here would let every -SkipPbiActivity run read as a tenant-wide measured absence.
+            #>
+            $ctx = New-MinimalUserContext
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            foreach ($col in @('Power BI Role', 'Power BI Events', 'Power BI Last Activity', 'Power BI Clients')) {
+                $row.PSObject.Properties.Name | Should -Contain $col
+            }
+            $row.'Power BI Role'          | Should -Be 'Unmeasured'
+            $row.'Power BI Events'        | Should -Be ''
+            $row.'Power BI Last Activity' | Should -Be ''
+            $row.'Power BI Clients'       | Should -Be ''
+        }
+
+        It 'Round-trips measured Power BI values, including a measured ZERO event count' {
+            # A measured zero must survive as 0 and never collapse to the unmeasured sentinel.
+            # PbiEventCount is [object] ([int] or ''), so `-ne ''` is the wrong test for it in
+            # production code -- PowerShell coerces '' to the left operand's type and
+            # `0 -ne ''` is $false (PR #208's class). This pins the value the column carries.
+            $ctx = New-MinimalUserContext
+            $ctx.PbiRole = 'Viewer'
+            $ctx.PbiEventCount = 14
+            $ctx.PbiLastActivityUtc = '2026-08-20T10:00:00Z'
+            $ctx.PbiClients = 'Power BI Mobile; Power BI Web'
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $row.'Power BI Role'          | Should -Be 'Viewer'
+            $row.'Power BI Events'        | Should -Be 14
+            $row.'Power BI Last Activity' | Should -Be '2026-08-20T10:00:00Z'
+            $row.'Power BI Clients'       | Should -Be 'Power BI Mobile; Power BI Web'
+
+            $measuredZero = New-MinimalUserContext
+            $measuredZero.PbiRole = 'None'
+            $measuredZero.PbiEventCount = 0
+            $zeroRow = Build-UserRow -Context $measuredZero -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $zeroRow.'Power BI Role'   | Should -Be 'None'
+            $zeroRow.'Power BI Events' | Should -Be 0
+            $zeroRow.'Power BI Events' | Should -Not -Be ''
+        }
+
+        It 'Appends the Power BI columns after Mailbox Location, in order and consecutively' {
+            # Relative-by-name (this file's convention) so an insert anywhere earlier cannot
+            # quietly satisfy it, and consecutive so a later column cannot be wedged between.
+            $ctx = New-MinimalUserContext
+            $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
+            $names = $row.PSObject.Properties.Name
+            $base = [array]::IndexOf($names, 'Mailbox Location')
+            $base | Should -BeGreaterThan -1
+            [array]::IndexOf($names, 'Power BI Role')          | Should -Be ($base + 1)
+            [array]::IndexOf($names, 'Power BI Events')        | Should -Be ($base + 2)
+            [array]::IndexOf($names, 'Power BI Last Activity') | Should -Be ($base + 3)
+            [array]::IndexOf($names, 'Power BI Clients')       | Should -Be ($base + 4)
+            # And they are the LAST four, so this stays an append rather than an insert.
+            $names.Count | Should -Be ($base + 5)
         }
 
         It 'Archive Status and Auto-Expanding Archive appear after Compliance Coverage' {
@@ -612,13 +678,13 @@ Describe 'Export-LicenseOptimizationCsv' {
         @($bytes[0], $bytes[1], $bytes[2]) | Should -Be @(0xEF, 0xBB, 0xBF)
     }
 
-    It 'Header row has 99 columns' {
+    It 'Header row has 103 columns' {
         $outFolder = Join-Path $TestDrive 'header-test'
         $path = Export-LicenseOptimizationCsv -Rows @($script:testRow) -OutputFolder $outFolder -Timestamp '20260329_120002'
         $firstLine = [System.IO.File]::ReadAllLines($path)[0]
         # Count quoted column headers
         $columnCount = ($firstLine -split '","').Count
-        $columnCount | Should -Be 99
+        $columnCount | Should -Be 103
     }
 
     It 'Returns null for empty rows' {

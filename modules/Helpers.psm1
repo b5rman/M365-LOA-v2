@@ -2712,7 +2712,21 @@ function Initialize-SkuData {
     # calling-minutes variants all carry POWER_BI_PRO in their service-plan bundle -- the EEA/
     # no-Teams/no-PSTN-conferencing variants only strip Teams/audio-conferencing components,
     # not Power BI Pro.
-    $pbiProBearingSuites = @("SPE_E5","SPE_E5_NOPSTNCONF","SPE_E5_CALLINGMINUTES",
+    #
+    # A4 (2026-09-02): the hand-written list below is now a FLOOR, not the answer. It was
+    # missing three catalogue rows that DO carry the POWER_BI_PRO token -- DEVELOPERPACK_E5,
+    # M365EDU_A5_FACULTY and M365EDU_A5_STUDENT -- so a Power BI Pro held next to one of
+    # those read as a standalone Pro rather than a bundled one. The set is derived from
+    # suiteIncludes instead: every row carrying the token joins it, and the literal stays as
+    # a belt-and-braces floor for any spelling whose row might be dropped from the catalogue
+    # (the Get-TenantFamilyInfo idiom -- data-driven, literal-guaranteed). Consumers only
+    # ever test membership, so enumeration order is irrelevant.
+    #
+    # The derivation is deliberately NOT extended to $visioSeededSuites below, which still
+    # reads the LITERAL list: that set drives 220-VisioSeeded's savings-bearing card, and
+    # widening it would book new Visio money in a scenario this change has no business
+    # moving. Filed rather than fixed here.
+    $pbiProBearingSuitesLiteral = @("SPE_E5","SPE_E5_NOPSTNCONF","SPE_E5_CALLINGMINUTES",
                              "ENTERPRISEPREMIUM","ENTERPRISEPREMIUM_NOPSTNCONF",
                              "Microsoft_365_E5_(no_Teams)",
                              "Microsoft_365_E5_EEA_(no_Teams)_with_Calling_Minutes",
@@ -2723,6 +2737,12 @@ function Initialize-SkuData {
                              "Office_365_E5_EEA_(no_Teams)_without_Audio_Conferencing",
                              "Office_365_w/o_Teams_Bundle_E5",
                              "MICROSOFT365_E5")
+    $pbiProBearingSet = [System.Collections.Generic.HashSet[string]]::new(
+        [string[]]$pbiProBearingSuitesLiteral, [StringComparer]::OrdinalIgnoreCase)
+    foreach ($pbiRowKey in @($suiteIncludes.Keys)) {
+        if (@($suiteIncludes[$pbiRowKey]) -contains 'POWER_BI_PRO') { [void]$pbiProBearingSet.Add($pbiRowKey) }
+    }
+    $pbiProBearingSuites = [string[]]@($pbiProBearingSet)
 
     # -- Visio-seeded suites: SKUs known to include the "Visio in Microsoft 365" seeded web app --
     # Microsoft Learn (https://learn.microsoft.com/microsoft-365/admin/activity-reports/visio-activity)
@@ -2733,7 +2753,7 @@ function Initialize-SkuData {
     # i.e. "any known suite/bundle SKU", NOT standalone Apps-only or point-product SKUs. Broader-net,
     # data-driven rather than hand-curated, given the source ambiguity.
     $visioSeededSuites = [System.Collections.Generic.HashSet[string]]::new(
-        [string[]]($e3Suites + $businessStandardSkus + $businessPremiumSkus + $businessNoSecurity + $pbiProBearingSuites),
+        [string[]]($e3Suites + $businessStandardSkus + $businessPremiumSkus + $businessNoSecurity + $pbiProBearingSuitesLiteral),
         [StringComparer]::OrdinalIgnoreCase)
 
     # Build the free SKU set (SKUs with zero cost)
@@ -4033,6 +4053,109 @@ function Test-SkuGrantsMailbox {
     return $false
 }
 
+function Test-SkuGrantsPowerBiPro {
+    <#
+    .SYNOPSIS
+        Three-state answer to "does holding this SKU give the account Power BI Pro (or
+        better) rights": 'Yes', 'No', or 'Unknown'.
+    .DESCRIPTION
+        Consumed by 177-PowerBiUnlicensedConsumer, which ACCUSES a tenant of a licensing
+        breach, so the whole point of the third state is that it is never an accusation.
+        The rule (Bruno, docs/License awnsers.md 2026-09-02, and Learn's end-user-license
+        page):
+
+          'Yes'  -- the partnumber IS a Power BI user licence (POWER_BI_PRO, either PPU
+                    spelling, or POWER_BI_INDIVIDUAL_USER, the self-service trial SKU that
+                    Graph reports as a normal assigned licence), OR its suiteIncludes row
+                    (held first, canonical fallback) carries the POWER_BI_PRO token.
+                    PBI_PREMIUM_PER_USER_ADDON is a special case -- see below.
+          'No'    -- a row EXISTS (held or canonical) and does not carry the token, or the
+                    SKU is a free one (FreeSkuSet: Fabric Free and friends grant no Pro
+                    rights), or it is ENTERPRISEPREMIUM_NOPBIPBX_GOV, whose partnumber and
+                    friendly name both say the bundle strips Power BI.
+          'Unknown' -- a PAID SKU with no row held-or-canonical. The catalogue carries
+                    several of these today (ENTERPRISEPREMIUM_GOV, M365_G5_GOV, M365_G5_GCC,
+                    ENTERPRISEPREMIUM_FACULTY/STUDENT), and Bruno's answer is that the G5/A5
+                    families DO carry Pro. Reading a missing row as 'No' would therefore
+                    accuse exactly the population the catalogue cannot answer for -- the 274
+                    lesson, where an accusing gate's unknown state read as "guilty".
+
+        PBI_PREMIUM_PER_USER_ADDON (8.50) is the STEP-UP add-on: it upgrades an existing Pro
+        seat to PPU and grants nothing on its own. So it answers 'Yes' only when the SAME
+        account also holds something Pro-bearing, which is why -SkuList exists; the add-on
+        held ALONE is an unusual, un-diagnosable state and answers 'Unknown' rather than
+        either accusing the account or clearing it.
+
+        No alias hop on the token leg beyond Resolve-SkuCanonicalBase's single step (the PR
+        #153 rule: held spelling first, canonical only when the held spelling has no row of
+        its own, so a variant that carries a row is answered by its own row).
+    .OUTPUTS
+        System.String -- 'Yes', 'No' or 'Unknown'.
+    #>
+    param(
+        # NOT Mandatory, empty/null allowed: the Resolve-SkuCanonicalBase / Test-SkuGrantsMailbox
+        # contract. Callers pipe raw SkuList entries in and ScenarioEngine swallows a throw
+        # inside an Evaluate block, so a blank entry must not delete a whole assessment.
+        [AllowEmptyString()] [AllowNull()] [string]$Sku,
+        # Optional: falls back to the module-scope catalogue.
+        $SkuData,
+        # The rest of the account's held SKUs. Only read for the PPU ADD-ON spelling, which
+        # cannot be answered without them.
+        [AllowNull()] [string[]]$SkuList
+    )
+    if ([string]::IsNullOrWhiteSpace($Sku)) { return 'Unknown' }
+
+    $catalogue = if ($null -ne $SkuData) { $SkuData } else { $script:SkuData }
+    # Zero-width strip mirrors Test-SkuKnown / Test-CpcEnterpriseSku / Test-SkuGrantsMailbox:
+    # a polluted spelling would miss its own row and fall through to a different answer.
+    $clean = ($Sku -replace '[\u200B\uFEFF]', '').Trim()
+
+    # Explicit strip FIRST: this spelling has no suiteIncludes row, so without the literal it
+    # would read 'Unknown' and the card would stay silent on an account Microsoft has already
+    # told us has no Power BI.
+    if ($clean -ieq 'ENTERPRISEPREMIUM_NOPBIPBX_GOV') { return 'No' }
+
+    # The step-up add-on: a 'Yes' only in the company of a real Pro-bearing licence.
+    if ($clean -ieq 'PBI_PREMIUM_PER_USER_ADDON') {
+        foreach ($other in @($SkuList)) {
+            $otherClean = ("$other" -replace '[\u200B\uFEFF]', '').Trim()
+            if ([string]::IsNullOrWhiteSpace($otherClean)) { continue }
+            # Skip the add-on itself (any spelling of it) so the recursion cannot loop.
+            if ($otherClean -ieq 'PBI_PREMIUM_PER_USER_ADDON') { continue }
+            if ((Test-SkuGrantsPowerBiPro -Sku $otherClean -SkuData $catalogue) -eq 'Yes') { return 'Yes' }
+        }
+        return 'Unknown'
+    }
+
+    $proLicences = @('POWER_BI_PRO', 'PBI_PREMIUM_PER_USER', 'POWER_BI_PREMIUM_PER_USER', 'POWER_BI_INDIVIDUAL_USER')
+    if ($clean -in $proLicences) { return 'Yes' }
+
+    $suiteIncludes = if ($null -ne $catalogue -and $catalogue.ContainsKey('SuiteIncludes')) { $catalogue.SuiteIncludes } else { $null }
+    if ($null -ne $suiteIncludes) {
+        $row = $null
+        if ($suiteIncludes.ContainsKey($clean)) {
+            $row = @($suiteIncludes[$clean])
+        }
+        else {
+            $canonical = Resolve-SkuCanonicalBase -Sku $clean -SkuData $catalogue
+            if ($canonical -and $canonical -ne $clean -and $suiteIncludes.ContainsKey($canonical)) {
+                $row = @($suiteIncludes[$canonical])
+            }
+        }
+        if ($null -ne $row) {
+            if ($row -contains 'POWER_BI_PRO') { return 'Yes' }
+            return 'No'
+        }
+    }
+
+    # A free SKU grants no paid Power BI rights. Tested AFTER the row legs so a (hypothetical)
+    # free bundle carrying the token would still answer 'Yes' off its own row.
+    $freeSet = if ($null -ne $catalogue -and $catalogue.ContainsKey('FreeSkuSet')) { $catalogue.FreeSkuSet } else { $null }
+    if ($null -ne $freeSet -and $freeSet.Contains($clean)) { return 'No' }
+
+    return 'Unknown'
+}
+
 function Test-HasMailboxEvidence {
     <#
     .SYNOPSIS
@@ -4520,6 +4643,86 @@ function Get-LoaCountPhrase {
     return "$Count $Plural"
 }
 
+function Get-LicenseGroupNote {
+    <#
+        .SYNOPSIS
+        ONE sentence naming the group(s) that assign ONE licence, for a card that proposes
+        changing that licence.
+
+        .DESCRIPTION
+        Group-based licensing undoes a per-user licence change at the next group sync, so a
+        card proposing a removal or a swap has to point the admin at the group instead. The
+        note this builds is SKU-PRECISE: it reads ctx.LicenseGroupsBySku, the per-partnumber
+        map UserContext.psm1 fills from the same licenseAssignmentStates walk that builds
+        ctx.LicenseGroups.
+
+        Why not ctx.LicenseGroups: that string is the STACK-WIDE list of every group
+        assigning ANY licence to the account. On the run that surfaced this (20260902_201750)
+        a Power BI Pro card printed five of them -- a Business Premium + Teams Phone group, a
+        Project Plan 3 group, a Visio group, the Pro group, and one unresolved group id --
+        which reads as five groups to change for one licence. 115-OverlappingLicense and
+        165-ViralCleanup ask stack-wide questions and read the stack-wide string on purpose;
+        they are not callers of this.
+
+        APPEND ONLY ON A CARD THAT PROPOSES A LICENCE CHANGE. A card that books nothing and
+        proposes nothing (176's PBI_VIEWER_BLOCKED, where the seat keeps its licence) has no
+        group membership to redirect, and the sentence there is noise at best.
+
+        An unresolved group id -- GroupNameCache had no name for it, so UserContext carried
+        the raw object id -- renders as "an unnamed group (id <guid>)". The lookup failed, so
+        the note says so rather than printing a bare GUID as though it were a group name.
+
+        Returns '' (never $null) when the SKU is not group-assigned, when the map is absent
+        (a trimmed or stale context), or when the entry holds no usable name -- so every
+        caller can splice the result unconditionally.
+
+        .PARAMETER Ctx
+        The [UserContext]. Untyped and null-tolerant: Helpers.psm1 carries no
+        `using module Classes.psm1`, and the standalone importers must parse without the
+        type. Only LicenseGroupsBySku is read.
+
+        .PARAMETER Sku
+        The partnumber the card proposes changing, e.g. 'POWER_BI_PRO'.
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        $Ctx,
+
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string]$Sku
+    )
+
+    if ($null -eq $Ctx) { return '' }
+    # Property-guarded: a context built by an older class definition has no such property,
+    # and a bare read would throw inside a scenario Evaluate -- which ScenarioEngine
+    # swallows, so the visible symptom would be a missing assessment, not an error.
+    if (-not $Ctx.PSObject.Properties['LicenseGroupsBySku']) { return '' }
+    $map = $Ctx.LicenseGroupsBySku
+    if ($null -eq $map -or -not ($map -is [System.Collections.IDictionary])) { return '' }
+    if (-not $map.Contains($Sku)) { return '' }
+
+    $raw = @($map[$Sku] | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") } | ForEach-Object { "$_".Trim() })
+    if ($raw.Count -eq 0) { return '' }
+
+    $guidOnly = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+    $names = @($raw | ForEach-Object {
+        if ($_ -match $guidOnly) { "an unnamed group (id $_)" } else { $_ }
+    })
+
+    # Oxford form past two names, matching Get-TeamsDependentAddonNote: a flat -join ' and '
+    # renders "X and Y and Z" from three.
+    $joined = if ($names.Count -gt 2) {
+        ($names[0..($names.Count - 2)] -join ', ') + ', and ' + $names[-1]
+    } else {
+        $names -join ' and '
+    }
+    $noun = if ($names.Count -eq 1) { 'group' } else { 'groups' }
+    $friendly = Resolve-SkuFriendlyName $Sku
+    return " The $friendly license is assigned through the $noun $joined; change the group membership, not the user."
+}
+
 function Format-PolicyNameBulletSentences {
     <#
         .SYNOPSIS
@@ -4892,6 +5095,7 @@ Export-ModuleMember -Function @(
     'Test-SkuIsNoTeams',
     'Test-SkuBundlesCpcPrereq',
     'Test-SkuGrantsMailbox',
+    'Test-SkuGrantsPowerBiPro',
     'Test-SkuEntitlesWindowsEnterprise',
     'Get-CpcPrereqSurvivors',
     'Test-ComplianceTokenSurvives',
@@ -4909,6 +5113,7 @@ Export-ModuleMember -Function @(
     'Test-HasMailboxEvidence',
     'Get-DuplicateNameLookup',
     'Get-LoaCountPhrase',
+    'Get-LicenseGroupNote',
     'Format-PolicyNameBulletSentences',
     'Get-MailboxFlowRecencyNote'
 )

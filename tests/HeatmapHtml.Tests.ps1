@@ -24,7 +24,13 @@ BeforeAll {
             [string]$Tier = '',
             [string]$Confidence = '',
             [string]$CopilotApps = '',
-            [string]$MailboxLocation = ''
+            [string]$MailboxLocation = '',
+            # Defaults are the UNMEASURED shape, so every pre-existing caller keeps the row
+            # it had; only a test that is about the Power BI section passes measured values.
+            [string]$PbiRole = 'Unmeasured',
+            [string]$PbiEvents = '',
+            [string]$PbiLast = '',
+            [string]$PbiClients = ''
         )
         [PSCustomObject][ordered]@{
             'User Principal Name'              = $Upn
@@ -55,6 +61,16 @@ BeforeAll {
             # Real CSV column 99 (PR #126), deliberately LAST to mirror the shipped column
             # order. Values: Cloud / OnPremises / None / Unknown.
             'Mailbox Location'                 = $MailboxLocation
+            # Real CSV columns 100-103 (PR A/A2), appended AFTER 'Mailbox Location' for the
+            # same reason -- this fixture mirrors the shipped order so a reader that keys off
+            # position cannot pass here and fail on a real CSV. Held at their unmeasured
+            # defaults: 'Unmeasured' / '' is "the Power BI activity log was never collected",
+            # which is NOT the same fact as 'None' / 0 ("it was read and this account is not
+            # in it"), and the dashboards must never render the first as the second.
+            'Power BI Role'                    = $PbiRole
+            'Power BI Events'                  = $PbiEvents
+            'Power BI Last Activity'           = $PbiLast
+            'Power BI Clients'                 = $PbiClients
         }
     }
 
@@ -3834,5 +3850,284 @@ console.log(JSON.stringify([nameAsc, doneAfterName, nameDesc, ids(t), doneIds(t)
 '@
         $out | Should -Be '[["u1","u3","u2","u0"],["u1","u3"],["u0","u2","u3","u1"],["u3","u1","u0","u2"],["u1","u3"]]' `
             -Because 'the same two users stay ticked through every sort, and the progress column really moves the done rows up from the bottom'
+    }
+}
+
+# Power BI activity evidence in the user modal (PR A task 3). The three-state contract is the
+# whole point of these tests: 'Unmeasured' and a pre-PR-A CSV must render NOTHING, because the
+# only alternative reading -- printing "no activity recorded" or a 0 -- states a measured
+# absence on data nobody collected, and 176 books a real card on that exact verdict.
+Describe 'M365-Heatmap.ps1 -- Power BI activity section in the user modal (PR A)' {
+    It 'Renders role, event count, sliced date and clients on a MEASURED row' {
+        $rows = @(New-HeatmapUserRow -Upn 'pbi1@c.com' -Name 'Pbi One' -Category 'Power BI Activity Review' `
+            -AllTags 'PBI_VIEWER_FREE' -Savings '150' -Cost '150' -Licenses 'Power BI Pro' `
+            -PbiRole 'Viewer' -PbiEvents '12' -PbiLast '2026-08-20T10:00:00Z' -PbiClients 'Power BI Web; Teams')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'pbi-measured')
+
+        # The projection carries all four (JSON), so a renderer change cannot pass by
+        # dropping the data upstream of the modal.
+        $html | Should -Match '"PbiRole":"Viewer"'
+        $html | Should -Match '"PbiEvents":"12"'
+        $html | Should -Match '"PbiLast":"2026-08-20T10:00:00Z"'
+        $html | Should -Match '"PbiClients":"Power BI Web; Teams"'
+
+        # ... and the modal renders each of them, through escHtml and via the role prose map.
+        $fn = [regex]::Match($html, 'function pbiActivitySection\(u\)\s*\{(?s:.*?)\n\}').Value
+        $fn | Should -Not -BeNullOrEmpty
+        $fn | Should -Match 'Power BI activity'
+        $fn | Should -Match 'escHtml\(pbiRoleLabel\(role\)\)'
+        $fn | Should -Match 'Events recorded: \$\{escHtml\(ev\)\}'
+        $fn | Should -Match 'Last activity: \$\{escHtml\(dm\[1\]\)\}'
+        $fn | Should -Match 'Clients: \$\{escHtml\(clients\)\}'
+        $html | Should -Match "if \(role === 'Viewer'\)\s*return 'view-only';"
+        $html | Should -Match "if \(role === 'None'\)\s*return 'no activity recorded';"
+        $html | Should -Match "if \(role === 'Author'\)\s*return 'author';"
+        $html | Should -Match "if \(role === 'Unknown'\) return 'activity recorded \(role not classified\)';"
+    }
+
+    It 'Slices the date out of the ISO string and never does day arithmetic in JS' {
+        # A rendered "N days ago" would silently follow the READER's clock months after the
+        # audit ran. The section must show the recorded calendar date and nothing else.
+        $rows = @(New-HeatmapUserRow -Upn 'pbi2@c.com' -Name 'Pbi Two' -Category 'Power BI Activity Review' `
+            -AllTags 'PBI_SHELFWARE' -Licenses 'Power BI Pro' -PbiRole 'Author' -PbiEvents '3' -PbiLast '2026-08-20T10:00:00Z')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'pbi-date')
+        $fn = [regex]::Match($html, 'function pbiActivitySection\(u\)\s*\{(?s:.*?)\n\}').Value
+        # -BeLike, not -Match: the needle is itself a JS regex literal, and a PowerShell
+        # regex for it would need every backslash doubled -- exactly the kind of escaping
+        # that silently turns a guard vacuous.
+        $fn | Should -BeLike '*/^(\d{4}-\d{2}-\d{2})/.exec(iso)*'
+        $fn | Should -Not -Match 'Date\.now|new Date|getTime|86400'
+    }
+
+    It 'Renders NO section for an Unmeasured row (never a fabricated zero)' {
+        $rows = @(New-HeatmapUserRow -Upn 'pbi3@c.com' -Name 'Pbi Three' -Category 'Dormant' `
+            -AllTags 'DORMANT' -Savings '100' -Cost '100' -PbiRole 'Unmeasured')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'pbi-unmeasured')
+        # The sentinel is carried VERBATIM into the payload -- deliberately. The
+        # measured/unmeasured decision lives in ONE place (the renderer's early return), so
+        # the embed stays an honest copy of the CSV rather than a second, silently diverging
+        # interpretation of it.
+        $html | Should -Match '"PbiRole":"Unmeasured"'
+        # ... and this is the line that makes it render nothing. It is the whole guard, so it
+        # is pinned positively: a payload carrying 'Unmeasured' with this return deleted would
+        # print "Role: Unmeasured" beside an events line, which is the false measured absence
+        # the three-state contract exists to prevent.
+        $html | Should -Match "if \(!role \|\| role === 'Unmeasured'\) return '';"
+        # No measured companions to print either: the count/date/client cells are '' on an
+        # unmeasured row, so even a broken early return would have nothing but the sentinel.
+        # (The modal itself is rendered client-side, so "did this row paint a section" is a
+        # question only the early return can answer -- which is why it is pinned above and
+        # not greped for in the static page.)
+        $html | Should -Match '"PbiEvents":""'
+        $html | Should -Match '"PbiLast":""'
+        $html | Should -Match '"PbiClients":""'
+    }
+
+    It 'Renders NO section and no error for a CSV that predates the four columns' {
+        # StrictMode 2: a bare $r.'Power BI Role' read would THROW here, which is what the
+        # property guard exists for. The run completing at all is half the assertion.
+        $bare = @(New-HeatmapUserRow -Upn 'pbi4@c.com' -Name 'Pbi Four' -Category 'Dormant' -AllTags 'DORMANT' -Savings '100' -Cost '100' |
+            Select-Object -ExcludeProperty 'Power BI Role','Power BI Events','Power BI Last Activity','Power BI Clients')
+        @($bare[0].PSObject.Properties.Name) | Should -Not -Contain 'Power BI Role' -Because 'the fixture must really be a pre-PR-A row for this test to mean anything'
+        $html = Invoke-Heatmap -Rows $bare -Folder (Join-Path $TestDrive 'pbi-oldschema')
+        $html | Should -Match '"PbiRole":""'
+        $html | Should -Not -Match '"PbiRole":"Unmeasured"'
+        $html | Should -Match 'Pbi Four'
+    }
+
+    It 'The section is actually SPLICED into the modal (computed-but-unused guard)' {
+        # Every other assertion above reads static literals out of the emitted source, so all
+        # of them would still pass if pbiHtml were computed and never concatenated -- the
+        # function would sit in the page as dead code. This pin is the only assertion that
+        # the section reaches the DOM. Mutation-verified: removing the '${pbiHtml}' token
+        # from showUserDetail's template reds exactly this test.
+        $rows = @(New-HeatmapUserRow -Upn 'pbi5@c.com' -Name 'Pbi Five' -Category 'Power BI Activity Review' `
+            -AllTags 'PBI_VIEWER_FREE' -Savings '150' -Cost '150' -Licenses 'Power BI Pro' -PbiRole 'Viewer' -PbiEvents '12')
+        $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'pbi-splice')
+        $html | Should -Match 'const pbiHtml = pbiActivitySection\(u\);' -Because 'the section must be computed inside showUserDetail'
+        $html | Should -Match '\$\{pbiHtml\}' -Because 'the section must be concatenated into the modal template, not merely computed'
+        # Position: between Assigned Licenses and Assessments, so it reads as evidence about
+        # the licence rather than as part of the assessment prose.
+        $tmpl = [regex]::Match($html, 'function showUserDetail\(u\)\s*\{(?s:.*?)\n\}').Value
+        $iLic = $tmpl.IndexOf('Assigned Licenses')
+        $iPbi = $tmpl.IndexOf('${pbiHtml}')
+        $iRec = $tmpl.IndexOf('Assessments')
+        $iLic | Should -BeGreaterThan -1
+        $iPbi | Should -BeGreaterThan $iLic
+        $iRec | Should -BeGreaterThan $iPbi
+    }
+}
+
+# ============================================================
+# A8 finding 5 -- 177's compliance-cost sentence must reach the reader as a CHIP.
+#
+# Both dashboards pull a trailing money sentence out of the body and render it as a badge
+# (extractAmount, pattern 4 for "Estimated compliance cost:"). The pattern anchors on the
+# AMOUNT at the end of the body, so the card's original trailing " (Power BI Pro)" broke the
+# match and the figure rendered as an ordinary bullet -- on the one card class whose whole
+# point is a euro figure. A string pin in the scenario tests cannot see that: the defect
+# lives in the interaction between the sentence and the shipped regex, which is exactly the
+# "renderer is not inferable from source" rule.
+#
+# So this Describe runs the REAL chain: cleanBody and extractAmount are lifted out of the
+# RENDERED page (never a copy maintained here, and never the source file -- the PR #116
+# class was a here-string that emitted broken JS while every source assertion stayed green),
+# and the card bodies come from the REAL scenario, invoked in a child pwsh because
+# [UserContext] needs a `using module` statement this file does not carry.
+Describe 'M365-Heatmap.ps1 -- 177 compliance cost renders as a chip (real JS chain, node)' -Skip:(-not $script:hasNode) {
+    BeforeAll {
+        $script:a8Html = Invoke-Heatmap -Rows @(
+            (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Licensing Compliance Gap' -AllTags 'PBI_UNLICENSED_CONSUMER' -CompCost '145.20')
+        ) -Folder (Join-Path $TestDrive 'a8-chip')
+
+        # The two shipped functions, in the order formatRec calls them (cleanBody, then
+        # extractAmount on its output). Lifted by their own signature so a rename fails here
+        # loudly rather than silently checking a stale copy.
+        function script:Get-A8ChipJs {
+            param([string]$Html)
+            $out = foreach ($p in @('function cleanBody\(s\) \{[\s\S]*?\r?\n\}',
+                                    'function extractAmount\(body\) \{[\s\S]*?\r?\n\}')) {
+                $m = [regex]::Match($Html, $p)
+                if (-not $m.Success) { throw "could not lift '$p' out of the rendered HTML" }
+                $m.Value
+            }
+            return ($out -join "`n")
+        }
+
+        # 177's real Evaluate, in a clean child session: the module import order is the
+        # production one (Helpers -Force + Initialize-SkuData before anything reads a price),
+        # and the fixtures use the collector's own producers, so the text under test is the
+        # text a run would print.
+        # Every hand-off in this Describe goes through a FILE read back as UTF-8, never
+        # through a pipe. Both card text and chip carry a euro sign, and a euro crossing a
+        # process boundary via `| Out-String` is decoded with the console code page -- the
+        # first draft of this harness turned it into '?' in the pwsh child and into three
+        # mojibake characters coming back from node, which made the real cards look like they
+        # had lost their chip. A harness that corrupts its own input reports a defect that
+        # is not there, which is the mirror image of the vacuous guard.
+        function script:Get-A8CardText {
+            $repo = (Resolve-Path "$PSScriptRoot\..").Path
+            $child = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-a8-card-$([guid]::NewGuid().ToString('N')).ps1")
+            $childOut = "$child.json"
+            $body = @'
+using module __REPO__\modules\Classes.psm1
+$ErrorActionPreference = 'Stop'
+Import-Module "__REPO__\modules\Helpers.psm1" -Force -DisableNameChecking
+Import-Module "__REPO__\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking
+Import-Module "__REPO__\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
+Initialize-SkuData -ScriptRoot '__REPO__' | Out-Null
+$s = @(Import-Scenarios -Path "__REPO__\scenarios" | Where-Object { $_.Tag -eq 'PBI_UNLICENSED_CONSUMER' })
+$ctx = [UserContext]::new()
+$ctx.UPN = 'a@c.com'; $ctx.SkuList = @('SPE_E3'); $ctx.IsLicensed = $true
+$ctx.IsAccountEnabled = $true; $ctx.AnnualCost = 400; $ctx.LastLicenseChange = ''
+$ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''
+function New-A8Ws { param($Name, [switch]$Ppu)
+    @{ Name = $Name; CapacityId = 'cap-1'; Sku = $(if ($Ppu) { 'PPU' } else { 'Pro' }); CapacityState = 'Active'
+       AllowsFreeViewers = $false; IsPpu = [bool]$Ppu; IsTrial = $false; IsUnresolvedCapacity = $false
+       Type = 'Workspace'; IsShared = $true } }
+function New-A8Row { param($W) [pscustomobject]@{ UserId = 'a@c.com'; Activity = 'ViewReport'; WorkspaceId = $W } }
+$out = [ordered]@{}
+foreach ($shape in @(@{ K = 'pro'; Id = 'ws-shared'; W = (New-A8Ws 'Finance Reporting') },
+                     @{ K = 'ppu'; Id = 'ws-ppu';    W = (New-A8Ws 'Sales PPU' -Ppu) })) {
+    $t = @{ AvailableData = @('PbiActivityData'); Lookups = @{}; ReportPeriod = 'D90'
+            PbiActivityProfile = (ConvertTo-PbiUserProfile -Rows @((New-A8Row $shape.Id)))
+            PbiWorkspaceMap = @{ $shape.Id = $shape.W }
+            PbiActivityWindowDays = 27; PbiActivityLoaded = $true; PbiActivityComplete = $true
+            HasQualifyingPbiCapacity = $false }
+    $r = @(Invoke-Scenarios -Scenarios $s -Context $ctx -TenantContext $t)
+    if ($r.Count -ne 1) { throw "shape $($shape.K) produced $($r.Count) recommendations" }
+    $out[$shape.K] = @{ Text = $r[0].Text; Cost = [double]$r[0].ComplianceCost }
+}
+[System.IO.File]::WriteAllText('__OUT__', ($out | ConvertTo-Json -Compress -Depth 5), (New-Object System.Text.UTF8Encoding $false))
+'@
+            $body = $body.Replace('__REPO__', $repo).Replace('__OUT__', $childOut)
+            try {
+                [System.IO.File]::WriteAllText($child, $body, (New-Object System.Text.UTF8Encoding $false))
+                $raw = (& pwsh -NoProfile -File $child 2>&1 | Out-String)
+                if ($LASTEXITCODE -ne 0) { throw "card-text child failed (exit $LASTEXITCODE):`n$raw" }
+                if (-not (Test-Path $childOut)) { throw "card-text child wrote no JSON:`n$raw" }
+                return ([System.IO.File]::ReadAllText($childOut, [System.Text.Encoding]::UTF8) | ConvertFrom-Json)
+            } finally {
+                Remove-Item -Path $child -Force -ErrorAction SilentlyContinue
+                Remove-Item -Path $childOut -Force -ErrorAction SilentlyContinue
+            }
+        }
+
+        $script:a8Cards = Get-A8CardText
+
+        # The card text reaches node as a JSON string literal and the answer comes back
+        # through a UTF-8 file, so a euro sign and a comma decimal separator survive the
+        # round trip byte for byte.
+        function script:Get-A8Chip {
+            param([string]$Text)
+            $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-a8-chip-$([guid]::NewGuid().ToString('N')).js")
+            $res = "$tmp.json"
+            $lit = ($Text | ConvertTo-Json)
+            $probe = @(
+                "var t = $lit;",
+                'var r = extractAmount(cleanBody(t));',
+                ("require('fs').writeFileSync(" + ($res | ConvertTo-Json) + ", JSON.stringify([r.amount, r.body]), 'utf8');")
+            ) -join "`n"
+            $js = (Get-A8ChipJs -Html $script:a8Html) + "`n" + $probe
+            try {
+                [System.IO.File]::WriteAllText($tmp, $js, (New-Object System.Text.UTF8Encoding $false))
+                $raw = (& node $tmp 2>&1 | Out-String)
+                if ($LASTEXITCODE -ne 0) { throw "node harness failed (exit $LASTEXITCODE):`n$raw" }
+                if (-not (Test-Path $res)) { throw "node harness wrote no result:`n$raw" }
+                return ([System.IO.File]::ReadAllText($res, [System.Text.Encoding]::UTF8) | ConvertFrom-Json)
+            } finally {
+                Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue
+                Remove-Item -Path $res -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
+    It 'Lifts the two shipped functions and they really run' {
+        # NON-VACUITY: the harness must be able to find a chip at all, or every assertion
+        # below would pass on a silently broken lift.
+        $eur = [char]0x20AC
+        $probe = Get-A8Chip -Text "A fact. Estimated compliance cost: $eur$('145.20')/yr."
+        $probe[0] | Should -BeExactly "Estimated compliance cost: $eur$('145.20')/yr"
+    }
+
+    It 'The Power BI Pro card chips its compliance cost, and the chip leaves the body' {
+        $parsed = Get-A8Chip -Text $script:a8Cards.pro.Text
+        $parsed[0] | Should -Not -BeNullOrEmpty -Because "the shipped extractAmount found no amount in: $($script:a8Cards.pro.Text)"
+        $parsed[0] | Should -BeLike 'Estimated compliance cost: *'
+        # The figure in the chip IS the booked ComplianceCost, not some other number.
+        $parsed[0] | Should -BeLike "*$($script:a8Cards.pro.Cost.ToString('N2'))*"
+        $parsed[1] | Should -Not -BeLike '*Estimated compliance cost*' -Because 'the money sentence must leave the body once it is chipped'
+        # The licence being bought is still named -- by the remedy sentence, which stays.
+        $parsed[1] | Should -BeLike '*Consider assigning a Power BI Pro license*'
+    }
+
+    It 'The Premium Per User card chips its compliance cost too, at the PPU figure' {
+        $parsed = Get-A8Chip -Text $script:a8Cards.ppu.Text
+        $parsed[0] | Should -Not -BeNullOrEmpty -Because "the shipped extractAmount found no amount in: $($script:a8Cards.ppu.Text)"
+        $parsed[0] | Should -BeLike 'Estimated compliance cost: *'
+        $parsed[0] | Should -BeLike "*$($script:a8Cards.ppu.Cost.ToString('N2'))*"
+        $script:a8Cards.ppu.Cost | Should -BeGreaterThan $script:a8Cards.pro.Cost -Because 'PPU costs more than Pro, or this test is not about two different figures'
+        $parsed[1] | Should -BeLike '*Consider assigning a Premium Per User license*'
+    }
+
+    It 'MUTATION: the trailing licence parenthetical this PR removed really did kill the chip' {
+        # The defect, reproduced through the same shipped chain -- so the fix is proven to be
+        # the fix rather than a coincidence.
+        foreach ($shape in @($script:a8Cards.pro, $script:a8Cards.ppu)) {
+            $broken = $shape.Text -replace '/yr\.$', '/yr (Power BI Pro).'
+            $broken | Should -Not -Be $shape.Text -Because 'the mutation must actually change the text'
+            $parsed = Get-A8Chip -Text $broken
+            $parsed[0] | Should -BeNullOrEmpty -Because "a trailing parenthetical must break pattern 4: $broken"
+        }
+    }
+
+    It 'The remediation dashboard carries the identical extractAmount pattern set' {
+        # The two copies are KEEP-IN-SYNC by hand, and 177's card is rendered by both. Pinned
+        # on the shipped SOURCE of the sibling script, since rendering it needs a full plan.
+        $rp = Get-Content "$PSScriptRoot\..\M365-RemediationPlan.ps1" -Raw
+        $mine = [regex]::Match((Get-Content $script:scriptPath -Raw), 'function extractAmount\(body\) \{[\s\S]*?\r?\n\}').Value
+        $theirs = [regex]::Match($rp, 'function extractAmount\(body\) \{[\s\S]*?\r?\n\}').Value
+        $mine | Should -Not -BeNullOrEmpty
+        $theirs | Should -BeExactly $mine -Because 'a chip that works on one dashboard and not the other is the drift this pin exists to catch'
     }
 }

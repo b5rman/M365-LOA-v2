@@ -732,6 +732,23 @@ Describe 'M365-LOA-v08.ps1 stale-[UserContext]-class probe stays in step with th
         $script:probeList | Should -Contain 'MailboxLocation'
         $script:probeList | Should -Contain 'HasCrossPremisesArchive'
     }
+
+    It 'Includes the four Power BI activity-evidence fields' {
+        # PR A/A2. These four are stamped in the per-user loop rather than by
+        # Build-UserContext, but the staleness failure mode is identical: the assignment
+        # itself throws "The property 'PbiRole' cannot be found on this object" for every
+        # user in the tenant when a long-lived session still holds the older class.
+        foreach ($p in @('PbiRole', 'PbiEventCount', 'PbiLastActivityUtc', 'PbiClients')) {
+            $script:probeList | Should -Contain $p
+        }
+    }
+
+    It 'Includes the per-SKU licensing-group map (A6)' {
+        # Build-UserContext ASSIGNS ctx.LicenseGroupsBySku, so a long-lived session holding the
+        # pre-A6 class throws "The property 'LicenseGroupsBySku' cannot be found on this
+        # object" for every user in the tenant -- the same abort the probe exists to pre-empt.
+        $script:probeList | Should -Contain 'LicenseGroupsBySku'
+    }
 }
 
 Describe 'BF-046 -- run-level scenario-error rollup (orchestrator wiring, source-shape assertions)' {
