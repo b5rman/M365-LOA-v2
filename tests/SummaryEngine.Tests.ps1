@@ -3274,3 +3274,127 @@ Describe 'Export-ExecutiveSummaryCsv writes a UTF-8 BOM for Excel' {
         @($bytes[0], $bytes[1], $bytes[2]) | Should -Be @(0xEF, 0xBB, 0xBF)
     }
 }
+
+Describe 'Task 6 -- Power BI activity rows' {
+    BeforeAll {
+        $script:pbiRows = @(
+            (New-MockUserRow -UPN 'free@c.com' -Category 'Power BI Activity Review' -AnnualCost 145.20 -Savings 145.20 `
+                -Tags 'PBI_VIEWER_FREE' -Breakdown 'PBI_VIEWER_FREE=145.20')
+            (New-MockUserRow -UPN 'blocked@c.com' -Category 'Power BI Activity Review' -AnnualCost 145.20 -Savings 0 `
+                -Tags 'PBI_VIEWER_BLOCKED' -Breakdown '')
+            # The zero-events verdict -- the OTHER tag in the Tier-2 row's list and the sole
+            # feeder of the Product "Unused" row. Without it, removing PBI_SHELFWARE from
+            # either list changed nothing this Describe could see.
+            (New-MockUserRow -UPN 'shelf@c.com' -Category 'Power BI Activity Review' -AnnualCost 145.20 -Savings 145.20 `
+                -Tags 'PBI_SHELFWARE' -Breakdown 'PBI_SHELFWARE=145.20')
+        )
+        $script:pbiSum = Build-ExecutiveSummary -UserRows $script:pbiRows -SkuInventoryData @{}
+    }
+
+    It 'The Tier-2 Power BI activity row books both savings-bearing tags, not the blocked user''s zero savings' {
+        # Mutation: drop PBI_SHELFWARE (or PBI_VIEWER_FREE) from the Tier-2 row's tag lists
+        # -> Users falls to 1 and the amount to 145.20, which this It fails on.
+        $row = $script:pbiSum | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Power BI Pro Unused / Viewer on Capacity*' } | Select-Object -First 1
+        $row | Should -Not -BeNullOrEmpty
+        $row.Users | Should -Be 2 -Because 'free@c.com and shelf@c.com each carry one of the two booked tags; blocked@c.com carries neither'
+        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]290.40)
+    }
+
+    It 'The Product row for the zero-events verdict counts only the shelfware user' {
+        # The Product section is count-only by design (Amount stays ''), so this row is the
+        # only place PBI_SHELFWARE is reported on its own.
+        $row = $script:pbiSum | Where-Object { $_.Tier -eq 'Product' -and $_.Category -like 'Power BI Pro Unused (*' } | Select-Object -First 1
+        $row | Should -Not -BeNullOrEmpty
+        $row.Users | Should -Be 1 -Because 'only shelf@c.com carries PBI_SHELFWARE'
+        # WORDING (CodeRabbit round 1): "no activity in the log window" read as a full
+        # window even when the collection was truncated.
+        $row.Category | Should -Be 'Power BI Pro Unused (no activity recorded in the collected log)'
+    }
+
+    It 'The Tenant opportunity row counts the blocked viewer but books no euros' {
+        # WORDING (CodeRabbit round 1): three of the seven blocker causes are evidence gaps
+        # (no workspace id on the events, a workspace missing from the inventory, a capacity
+        # the admin API did not return), so "who would be Free on F64+/P capacity" promised a
+        # determination this count does not carry.
+        $row = $script:pbiSum | Where-Object { $_.Tier -eq 'Tenant' -and $_.Category -like 'Power BI viewers whose content is not confirmed*' } | Select-Object -First 1
+        $row | Should -Not -BeNullOrEmpty
+        $row.Category | Should -Be 'Power BI viewers whose content is not confirmed on F64+/P capacity (Free candidates if capacity is added and workspaces moved)'
+        $row.Users | Should -Be 1 -Because 'only blocked@c.com carries PBI_VIEWER_BLOCKED'
+        $row.'Annual Amount (EUR)' | Should -BeNullOrEmpty -Because 'the capacity-purchase opportunity is deliberately not booked'
+    }
+
+    It 'The blocked-viewer Product row states a non-confirmation, never a measured negative, and never prescribes a licence' {
+        $row = $script:pbiSum | Where-Object { $_.Tier -eq 'Product' -and $_.Category -like 'Power BI Viewer not Free-eligible*' } | Select-Object -First 1
+        $row | Should -Not -BeNullOrEmpty
+        $row.Category | Should -Be 'Power BI Viewer not Free-eligible (content not confirmed on F64+/P capacity)'
+        $row.Users | Should -Be 1
+        # The retired wording asserted the content IS not on qualifying capacity.
+        @($script:pbiSum | Where-Object { $_.Category -like '*still needs Pro*' }).Count | Should -Be 0
+        # And the wording before it named the licence the seat keeps -- wrong for the
+        # Premium Per User blocker, which requires PPU rather than Pro (CodeRabbit round 2).
+        @($script:pbiSum | Where-Object { $_.Category -match '(?i)keep(s)? Pro' }).Count | Should -Be 0
+    }
+
+    It 'Estimated Optimization Potential does not include the blocked user''s Pro price' {
+        $opt = $script:pbiSum | Where-Object { $_.Category -eq 'Estimated Optimization Potential' } | Select-Object -First 1
+        $opt | Should -Not -BeNullOrEmpty
+        [decimal]$opt.'Annual Amount (EUR)' | Should -Be ([decimal]290.40) -Because 'blocked@c.com books Savings=0 on its own row -- the tenant-level opportunity row never feeds this total'
+    }
+
+    It 'The .txt twin renders the three count lines and the Tier-2 money line' {
+        $txtPath = Export-OptimizationSummaryText -UserRows $script:pbiRows -SummaryRows $script:pbiSum `
+            -OutputFolder $TestDrive -Timestamp 'PBIACT6TXT'
+        $lines = Get-Content $txtPath
+        $unusedLine  = @($lines | Where-Object { $_ -match 'Power BI Pro unused \(activity log\)' })  | Select-Object -First 1
+        $freeLine    = @($lines | Where-Object { $_ -match 'Power BI viewer on capacity \(Free\)' })  | Select-Object -First 1
+        $blockedLine = @($lines | Where-Object { $_ -match 'Power BI viewer not Free-eligible' })      | Select-Object -First 1
+        $tier2Line   = @($lines | Where-Object { $_ -match 'Power BI Pro unused / viewer on capacity' }) | Select-Object -First 1
+        $unusedLine  | Should -Not -BeNullOrEmpty
+        $freeLine    | Should -Not -BeNullOrEmpty
+        $blockedLine | Should -Not -BeNullOrEmpty
+        $tier2Line   | Should -Not -BeNullOrEmpty
+        $unusedLine  | Should -Match ':\s*1\b'
+        $freeLine    | Should -Match ':\s*1\b'
+        $blockedLine | Should -Match ':\s*1\b'
+        # The .txt twins carry the same corrected wording as the CSV rows.
+        $unusedLine  | Should -Match 'no activity recorded in the collected log'
+        $blockedLine | Should -Match 'not confirmed on F64\+/P capacity'
+        # N2 rendering is culture-dependent ('290.40' or '290,40') -- pin the digits only.
+        $tier2Line | Should -Match '290[.,]40'
+        $tier2Line | Should -Match '\(2 users\)'
+    }
+
+    It 'The NOTES block names the Fabric tenant-setting prerequisite and the F64+/P capacity rule' {
+        $txtPath = Export-OptimizationSummaryText -UserRows $script:pbiRows -SummaryRows $script:pbiSum `
+            -OutputFolder $TestDrive -Timestamp 'PBIACT6NOTES'
+        $txt = Get-Content $txtPath -Raw
+        $txt | Should -Match 'Service principals can access read-only admin APIs'
+        $txt | Should -Match 'up to 28 days'
+        $txt | Should -Match 'F64\+ or Premium P'
+        $txt | Should -Not -Match 'Graph Reports cannot distinguish creator from consumer'
+    }
+
+    It 'The .txt Tier-2 line books the UNION of the two tags, not their sum, when one user carries both' {
+        # 176 fires at most one rec per user today, so PBI_SHELFWARE/PBI_VIEWER_FREE are
+        # exclusive on every real run and the plain sum ($pbiActivityUnused + $pbiViewerFree)
+        # happens to equal the union -- the fixture above can't tell the two forms apart. This
+        # one carries a user with BOTH tags in 'All Tags' so the two forms diverge: sum counts
+        # her twice (2+2=4), the union (matching the CSV row at :532) counts her once (3).
+        $bothRows = @(
+            (New-MockUserRow -UPN 'both@c.com' -Category 'Power BI Activity Review' -AnnualCost 145.20 -Savings 145.20 `
+                -Tags 'PBI_SHELFWARE;PBI_VIEWER_FREE' -Breakdown 'PBI_SHELFWARE=145.20')
+            (New-MockUserRow -UPN 'shelfonly@c.com' -Category 'Power BI Activity Review' -AnnualCost 145.20 -Savings 145.20 `
+                -Tags 'PBI_SHELFWARE' -Breakdown 'PBI_SHELFWARE=145.20')
+            (New-MockUserRow -UPN 'freeonly@c.com' -Category 'Power BI Activity Review' -AnnualCost 145.20 -Savings 145.20 `
+                -Tags 'PBI_VIEWER_FREE' -Breakdown 'PBI_VIEWER_FREE=145.20')
+        )
+        $bothSum = Build-ExecutiveSummary -UserRows $bothRows -SkuInventoryData @{}
+        $txtPath = Export-OptimizationSummaryText -UserRows $bothRows -SummaryRows $bothSum `
+            -OutputFolder $TestDrive -Timestamp 'PBIACT6UNION'
+        $lines = Get-Content $txtPath
+        $tier2Line = @($lines | Where-Object { $_ -match 'Power BI Pro unused / viewer on capacity' }) | Select-Object -First 1
+        $tier2Line | Should -Not -BeNullOrEmpty
+        $tier2Line | Should -Match '\(3 users\)' -Because 'both@c.com/shelfonly@c.com/freeonly@c.com is 3 distinct users -- a mutation back to the plain sum renders 4 (both@c.com counted under each tag)'
+        $tier2Line | Should -Not -Match '\(4 users\)'
+    }
+}

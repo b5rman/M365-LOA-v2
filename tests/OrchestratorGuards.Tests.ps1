@@ -346,6 +346,79 @@ Describe 'M365-LOA-v08.ps1 tenant-family/arbitrage-seat pre-computation (externa
     }
 }
 
+Describe 'Orchestrator wiring -- Power BI activity collection (Task 3)' {
+    It 'Imports PbiActivityCollection.psm1 with the console-policy DisableNameChecking flag' {
+        $script:orchestratorSource | Should -Match 'Import-Module\s+"\$PSScriptRoot\\modules\\PbiActivityCollection\.psm1"\s+-Force\s+-DisableNameChecking'
+    }
+
+    It 'Declares [switch]$SkipPbiActivity in the param block' {
+        $script:orchestratorSource | Should -Match '\[switch\]\$SkipPbiActivity\s*,'
+    }
+
+    It 'Calls Get-PbiData exactly once, and that call sits inside "if (-not $SkipPbiActivity)"' {
+        # Non-vacuous negative control: Get-PbiData must appear exactly ONE time in the
+        # whole file (never a second, unguarded call site), and the one call must be
+        # nested inside the -SkipPbiActivity guard -- otherwise the collector would run
+        # even when the operator asked to skip it.
+        $callMatches = [regex]::Matches($script:orchestratorSource, 'Get-PbiData\s+-ReportPeriod')
+        $callMatches.Count | Should -Be 1
+        $script:orchestratorSource | Should -Match (
+            '(?s)if\s*\(\s*-not\s+\$SkipPbiActivity\s*\)\s*\{[^}]*Get-PbiData\s+-ReportPeriod\s+\$ReportPeriod' +
+            '\s+-ConnectionState\s+\$ConnectionState\s+-SkippedWarnings\s+\$SkippedWarnings'
+        )
+    }
+
+    It 'Calls Get-PbiData after Get-PstnData and before Get-SignInLogData' {
+        $pstnIdx   = $script:orchestratorSource.IndexOf('Get-PstnData -ReportPeriod')
+        $pbiIdx    = $script:orchestratorSource.IndexOf('Get-PbiData -ReportPeriod')
+        $signInIdx = $script:orchestratorSource.IndexOf('Get-SignInLogData -CandidateUpns')
+        $pstnIdx   | Should -BeGreaterThan -1
+        $pbiIdx    | Should -BeGreaterThan -1
+        $signInIdx | Should -BeGreaterThan -1
+        $pbiIdx | Should -BeGreaterThan $pstnIdx
+        $pbiIdx | Should -BeLessThan $signInIdx
+    }
+
+    It 'Passes -PbiActivityLoaded into the Get-AvailableDataTokens call' {
+        $script:orchestratorSource | Should -Match 'Get-AvailableDataTokens\s+.*-PbiActivityLoaded\s+\(\$PbiData\.PbiActivityLoaded\s+-eq\s+\$true\)'
+    }
+
+    It 'Wires HasQualifyingPbiCapacity (API-derived) alongside the untouched HasPbiPremiumCapacity SKU flag' {
+        # Both must be present: the new API-derived flag must not replace the pre-existing
+        # SKU-inventory flag that 175 Path 1 keys on when activity data is absent.
+        $script:orchestratorSource | Should -Match 'HasQualifyingPbiCapacity\s*=\s*\(\$PbiData\.HasQualifyingPbiCapacity\s+-eq\s+\$true\)'
+        $script:orchestratorSource | Should -Match 'HasPbiPremiumCapacity\s*=\s*\$_hasPbiPremiumCapacity'
+    }
+
+    It 'Reads PbiActivityComplete with the exact "-ne $false" expression (the collector always emits the key)' {
+        $script:orchestratorSource | Should -Match 'PbiActivityComplete\s*=\s*\(\$PbiData\.PbiActivityComplete\s+-ne\s+\$false\)'
+    }
+
+    It 'Threads PbiActivityDaysRead into the TenantContext and seeds it in the default hashtable' {
+        # 176 reads this only on a truncated run, where a card that still said "the last 28
+        # days" would assert a full window and retract it two sentences later. It has to be
+        # present on BOTH paths: the default hashtable is what a -SkipPbiActivity run passes
+        # on, and an absent key there would reach the scenario as unmeasured.
+        # SCOPED, not whole-file: a whole-file -Match cannot tell WHICH block carries which
+        # form, so moving both assignments into the same hashtable -- or deleting one and
+        # leaving the other -- would still have matched.
+        $pbiDefaultBlock = [regex]::Match($script:orchestratorSource, '(?ms)^\$PbiData\s*=\s*@\{.*?^\}')
+        $pbiDefaultBlock.Success | Should -BeTrue -Because 'the -SkipPbiActivity default hashtable must be findable, or this guard checks nothing'
+        $tenantBlock = [regex]::Match($script:orchestratorSource, '(?ms)^\$TenantContext\s*=\s*@\{.*?^\}')
+        $tenantBlock.Success | Should -BeTrue -Because 'the TenantContext hashtable must be findable, or this guard checks nothing'
+
+        # Mutation: delete the seed from the default hashtable -> a -SkipPbiActivity run
+        # reaches 176 with the key absent, which the scenario reads as unmeasured.
+        $pbiDefaultBlock.Value | Should -Match 'PbiActivityDaysRead\s*=\s*0'
+        # Mutation: drop the TenantContext line (or replace it with a literal 0) -> every
+        # truncated run's card quotes a day count the collector never reported.
+        $tenantBlock.Value | Should -Match 'PbiActivityDaysRead\s*=\s*\[int\]\$PbiData\.PbiActivityDaysRead'
+        # And neither block may carry the OTHER block's form.
+        $pbiDefaultBlock.Value | Should -Not -Match 'PbiActivityDaysRead\s*=\s*\[int\]'
+        $tenantBlock.Value | Should -Not -Match 'PbiActivityDaysRead\s*=\s*0\b'
+    }
+}
+
 Describe 'M365-LOA-v08.ps1 -KeepHashedUPNs CLI switch (v0.7->v0.8 regression, #7)' {
     # v0.7.1's monolith exposed -KeepHashedUPNs so an operator could opt OUT of the
     # automatic privacy-unhide behavior; the v0.8 orchestrator dropped the parameter but

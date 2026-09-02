@@ -524,6 +524,12 @@ function Build-ExecutiveSummary {
     # carrier whose euros booked under another primary still shows its true Cloud PC portion.
     # DISPLAY ONLY -- it changes no subtotal (both subtotals derive from $UserRows directly).
     & $addRow "Tier 2" "Cloud PC Reclaim / Downsize (dormant, never-used, or low-usage Cloud PC)" (& $tagCount @('CPC_DORMANT','CPC_NEVER_SIGNED_IN','CPC_LOW_USAGE')) (& $tagSliceSavings @('CPC_DORMANT','CPC_NEVER_SIGNED_IN','CPC_LOW_USAGE')) ""
+    # Task 6 (Power BI activity-log right-sizing): 176's Pro reclaim (zero activity in the
+    # collected window) and its capacity-viewer-to-Free swap are both real per-user savings
+    # bearing tags -- slice-based for the same reason as the two rows above, so a carrier
+    # whose euros booked under another primary still shows its true Power BI portion. A
+    # PBI_SHELFWARE card booked at 0 (truncated log, or unpriced) contributes 0 by construction.
+    & $addRow "Tier 2" "Power BI Pro Unused / Viewer on Capacity -> Fabric (Free)" (& $tagCount @('PBI_SHELFWARE','PBI_VIEWER_FREE')) (& $tagSliceSavings @('PBI_SHELFWARE','PBI_VIEWER_FREE')) ""
     & $addRow "Tier 2" "Admin Review (admin account on paid productivity SKU)" (& $tagCount @('ADMIN_REVIEW')) (& $catSavings "Admin Review") ""
     & $addRow "Tier 2" "Forwarding Mailbox (forward-only or low-activity forwarding)" (& $tagCount @('FORWARDING_MAILBOX')) (& $catSavings "Forwarding Mailbox") ""
     & $addRow "Tier 2" "Non-Human Add-On (Copilot/Visio/PBI/Project on shared/room)" (& $tagCount @('NON_HUMAN_ADDON')) (& $catSavings "Non-Human Add-On") ""
@@ -585,6 +591,12 @@ function Build-ExecutiveSummary {
     # BF-173: twin of the Tier-2 'Teams Unbundling' row above -- same tag, same slice sum, so
     # the two rows cannot disagree about the same finding's money.
     & $addRow "Tenant" "Inactive Teams Entitlement (Without Teams SKU)" (& $tagCount @('TEAMS_UNBUNDLING')) (& $tagSliceSavings @('TEAMS_UNBUNDLING')) ""
+    # Task 6: count-only BY DESIGN -- Amount stays "" because this is a tenant-level
+    # opportunity conditional on a capacity purchase and a workspace move, neither of which
+    # this audit can confirm; those euros are deliberately NOT added to Estimated
+    # Optimization Potential (contrast the per-user PBI_VIEWER_FREE reclaim above, which IS
+    # booked because the capacity already exists today).
+    & $addRow "Tenant" "Power BI viewers whose content is not confirmed on F64+/P capacity (Free candidates if capacity is added and workspaces moved)" (& $tagCount @('PBI_VIEWER_BLOCKED')) "" ""
 
     # -- Teams Rooms Basic vs Pro optimization --
     $teamsRoomsProSkus   = @('Microsoft_Teams_Rooms_Pro','MEETING_ROOM','MTR_PREM')
@@ -836,6 +848,9 @@ function Build-ExecutiveSummary {
     & $addRow "Product" "Teams Phone Without Calling Plan (verify PSTN route)" (& $tagCount @('TEAMS_PHONE','TEAMS_PHONE_RIGHTSIZE','CALLING_PLAN_SHELFWARE')) "" ""
     & $addRow "Product" "Entra P2 to P1 (no admin roles, no PIM, no risk CA)" (& $tagCount @('ENTRA_P2_DOWNGRADE')) "" ""
     & $addRow "Product" "Premium Add-On Unused (no activity detected)" (& $tagCount @('PBI_REVIEW')) "" ""
+    & $addRow "Product" "Power BI Pro Unused (no activity recorded in the collected log)" (& $tagCount @('PBI_SHELFWARE')) "" ""
+    & $addRow "Product" "Power BI Viewer on F64+/P capacity (Free if semantic model confirmed)" (& $tagCount @('PBI_VIEWER_FREE')) "" ""
+    & $addRow "Product" "Power BI Viewer not Free-eligible (content not confirmed on F64+/P capacity)" (& $tagCount @('PBI_VIEWER_BLOCKED')) "" ""
     & $addRow "Product" "Defender Add-On Overlap (redundant with suite)" (& $tagCount @('DEFENDER_OVERLAP')) "" ""
     & $addRow "Product" "Power BI Pro Overlap (included in E5)" (& $tagCount @('PBI_PRO_WASTE','PBI_OVERLAP')) "" ""
     & $addRow "Product" "Stale App Activation (activated, zero usage)" (& $tagCount @('STALE_ACTIVATION')) "" ""
@@ -1225,6 +1240,12 @@ function Export-OptimizationSummaryText {
     $copilotStudioUsers  = & $tagCount @('COPILOT_STUDIO')
     $shelfwareReview     = & $tagCount @('INACTIVE_ADDON')
     $pbiProReview        = & $tagCount @('PBI_REVIEW','PBI_PRO_WASTE')
+    # Task 6 (Power BI activity-log right-sizing) -- the three activity-log verdicts, kept
+    # separate from $pbiProReview above (175 Path 1's SKU-only capacity review, a different
+    # population and a different data source).
+    $pbiActivityUnused   = & $tagCount @('PBI_SHELFWARE')
+    $pbiViewerFree       = & $tagCount @('PBI_VIEWER_FREE')
+    $pbiViewerBlocked    = & $tagCount @('PBI_VIEWER_BLOCKED')
     $mailboxStorageWarn  = & $tagCount @('MAILBOX_STORAGE')
     $oneDriveStorageWarn = & $tagCount @('ONEDRIVE_STORAGE')
     $unlicensedWithData  = & $tagCount @('UNLICENSED_DATA','UNLICENSED_OD_DATA','INACTIVE_MAILBOX_FREE')
@@ -1380,6 +1401,8 @@ function Export-OptimizationSummaryText {
     # is computed independently and is unaffected.
     $cpcReclaimSav            = & $tagSliceSavings @('CPC_DORMANT','CPC_NEVER_SIGNED_IN','CPC_LOW_USAGE')
     $cpcReclaimCount          = & $tagCount   @('CPC_DORMANT','CPC_NEVER_SIGNED_IN','CPC_LOW_USAGE')
+    # Task 6: .txt twin of the exec-CSV Tier-2 Power BI activity row above (:526-ish).
+    $pbiActivitySav           = & $tagSliceSavings @('PBI_SHELFWARE','PBI_VIEWER_FREE')
     # Categories that previously had no displayed line item but DO contribute to the Tier subtotals.
     $neverSignedInSav         = & $catSavings "Never Signed In"
     $sharedMbxCandSav         = & $catSavings "Shared Mailbox Candidate"
@@ -1616,6 +1639,10 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    Teams Unbundling (zero Teams on bundled suite)    : $E$($teamsUnbundlingSavings.ToString('N2'))  ($teamsUnbundlingCount users)")
     [void]$sb.AppendLine("    Device account / Stale Intune device reclaim     : $E$($deviceAcctSav.ToString('N2'))  ($deviceAcctCount users)")
     [void]$sb.AppendLine("    Cloud PC reclaim / downsize (dormant/low usage)  : $E$($cpcReclaimSav.ToString('N2'))  ($cpcReclaimCount users)")
+    # Union-safe count (matches the CSV row at :532): 176-PowerBiActivityRightsize emits at
+    # most one rec per user so PBI_SHELFWARE/PBI_VIEWER_FREE are exclusive today and the plain
+    # sum equals the union, but the two surfaces must never disagree if that ever changes.
+    [void]$sb.AppendLine("    Power BI Pro unused / viewer on capacity         : $E$($pbiActivitySav.ToString('N2'))  ($(& $tagCount @('PBI_SHELFWARE','PBI_VIEWER_FREE')) users)")
     [void]$sb.AppendLine("    Admin review (admin on paid productivity SKU)     : $E$($adminReviewSav.ToString('N2'))  ($adminReviewCount users)")
     [void]$sb.AppendLine("    Forwarding mailbox                                : $E$($forwardingSav.ToString('N2'))  ($forwardingCount users)")
     [void]$sb.AppendLine("    Non-human add-on (Copilot/Visio/PBI/Project)      : $E$($nonHumanAddonSav.ToString('N2'))  ($nonHumanAddonCount users)")
@@ -1796,6 +1823,9 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  Watchlist (at risk)             : $copilotAtRiskTag users  (zero Copilot usage but active in M365 workloads -- enablement candidates)")
     [void]$sb.AppendLine("")
     [void]$sb.AppendLine("  Power BI Pro (Premium Cap.)  : $pbiProReview <- consumers may use Free; creators/publishers still need Pro")
+    [void]$sb.AppendLine("  Power BI Pro unused (activity log) : $pbiActivityUnused <- no activity recorded in the collected log (up to 28 days)")
+    [void]$sb.AppendLine("  Power BI viewer on capacity (Free) : $pbiViewerFree <- view-only, all viewed workspaces on qualifying F64+/P capacity, Free if the semantic model is confirmed")
+    [void]$sb.AppendLine("  Power BI viewer not Free-eligible  : $pbiViewerBlocked <- view-only, content not confirmed on F64+/P capacity")
     [void]$sb.AppendLine("  Mailbox storage warnings     : $mailboxStorageWarn <- Plan 1/Plan 2 mailbox approaching storage limit")
     [void]$sb.AppendLine("  OneDrive storage warnings    : $oneDriveStorageWarn <- Business/E1 OneDrive approaching 1 TB limit")
     [void]$sb.AppendLine("  Unlicensed with data         : $unlicensedWithData <- unlicensed user with mailbox/OneDrive data at risk of deletion")
@@ -1997,7 +2027,11 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  - Power BI Pro + Premium Capacity: when the tenant owns Power BI Premium Capacity,")
     [void]$sb.AppendLine("    report consumers (viewers) can use the Free license. However, creators and publishers")
     [void]$sb.AppendLine("    who build reports, publish to workspaces, or use dataflows STILL require Pro.")
-    [void]$sb.AppendLine("    Graph Reports cannot distinguish creator from consumer -- manual role verification needed.")
+    [void]$sb.AppendLine("    When the Fabric tenant setting 'Service principals can access read-only admin APIs' is")
+    [void]$sb.AppendLine("    enabled for the audit app, the Power BI activity log (up to 28 days) classifies authors")
+    [void]$sb.AppendLine("    vs viewers; without it the SKU-only review above remains.")
+    [void]$sb.AppendLine("    Viewers become Free-eligible only when every viewed workspace is on F64+ or Premium P")
+    [void]$sb.AppendLine("    capacity (PPU and trial capacity do not qualify).")
     [void]$sb.AppendLine("  - EXO Plan 2 vs Plan 1: Plan 2 provides 100 GB mailbox + In-Place Hold. If the")
     [void]$sb.AppendLine("    user's mailbox is under 50 GB and usage is not high, Plan 1 (50 GB) may suffice.")
     [void]$sb.AppendLine("  - Frontline (F1/F3): users on E3/E5/Business Premium who only use web and mobile")

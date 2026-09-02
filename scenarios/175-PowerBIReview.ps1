@@ -41,7 +41,14 @@
         # claims today, no money moves, and suppressing it is a class-(c) consistency question
         # for its own tracker item rather than a rider on the money fix.
         $hasPbiPremiumCapacity = if ($tenant -and $tenant.ContainsKey('HasPbiPremiumCapacity')) { $tenant.HasPbiPremiumCapacity } else { $false }
-        if ($hasPbiPro -and $hasPbiPremiumCapacity) {
+        # Task 5 (Power BI activity log): when the Power BI Admin activity events were
+        # collected this run, 176-PowerBiActivityRightsize renders the role-based
+        # (author/viewer/none) card directly from measured events. This SKU-only
+        # "consider the role before deciding" review would only duplicate it, so Path 1
+        # stands down when the token is present. Paths 2-4 are untouched -- they are
+        # about PPU, which 176 never touches.
+        $pbiActivityMeasured175 = $tenant -and $tenant.ContainsKey('AvailableData') -and (@($tenant.AvailableData) -contains 'PbiActivityData')
+        if ($hasPbiPro -and $hasPbiPremiumCapacity -and -not $pbiActivityMeasured175) {
             $pbiProCost = [math]::Round((Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'PBI_REVIEW'

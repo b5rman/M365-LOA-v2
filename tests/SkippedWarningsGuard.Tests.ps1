@@ -32,6 +32,7 @@ BeforeAll {
         'SkuInventory.psm1'
         'PstnCollection.psm1'
         'ComplianceCollection.psm1'   # DR-024 (PR-2 Task 19): gained -SkippedWarnings
+        'PbiActivityCollection.psm1'  # Task 2: the Power BI collector soft-fails through the same accumulator
     )
     $script:presentCollectionModules = $script:knownCollectionModules |
         Where-Object { Test-Path (Join-Path $script:modulesDir $_) }
@@ -138,5 +139,37 @@ Describe 'Source invariant: collection modules use the $null-ne guard, never bar
         # breaking this test -- but a guard silently deleted or reverted to bare truthiness
         # drops the count, which this floor catches.
         $totalNullNeGuards | Should -BeGreaterOrEqual 24 -Because 'a guard must not be silently deleted or reverted to bare truthiness'
+    }
+
+    It 'PbiActivityCollection.psm1 carries exactly 6 RUNTIME $null-ne guards (the shared total cannot see a per-module regression)' {
+        # The tenant-wide floor above is a SUM: deleting a guard from the Power BI collector
+        # while any other module gained one leaves it green. The Power BI collector soft-fails
+        # on the connection state, the token, a 401/403 from the admin API, a truncated
+        # workspace list and a truncated event walk -- each of those has to reach the
+        # end-of-run rollup, or the operator reads a partial collection as a measured zero.
+        #
+        # COMMENT LINES ARE STRIPPED FIRST (CodeRabbit round 2, D5): the module's own
+        # explanatory header quotes the guard's shape verbatim ("if ($null -ne
+        # $SkippedWarnings)"), so a raw scan counted 7 for 6 real guards -- prose could have
+        # covered for a deleted guard. Only executable lines are counted, and the count is
+        # pinned EXACTLY rather than as a floor.
+        # Mutation: delete or bare-truthiness any one of the 6 guards -> the count drops to 5
+        # and this It fails. Adding a genuinely new guarded soft-fail exit is a deliberate
+        # bump of this number, made in the same commit as the guard.
+        $codeLines = @(Get-Content (Join-Path $script:modulesDir 'PbiActivityCollection.psm1') |
+            Where-Object { $_ -notmatch '^\s*#' })
+        $code = $codeLines -join "`n"
+        $code | Should -Not -Match '(?m)^\s*#' -Because 'the comment strip must actually remove comment lines, or this guard is back to scanning prose'
+
+        ([regex]'if\s*\(\s*\$null\s+-ne\s+\$SkippedWarnings\s*\)').Matches($code).Count |
+            Should -Be 6 -Because 'each of the Power BI collector independent soft-fail exits summarizes through the accumulator'
+
+        # NON-VACUITY: the strip must actually change this count. The module header quotes the
+        # guard shape verbatim, so an unstripped scan sees strictly more -- if that ever stops
+        # being true the strip is a no-op and this test proved nothing about it. Stated as a
+        # comparison rather than an exact raw count so ADDING a comment cannot fail the build.
+        $raw = Get-Content (Join-Path $script:modulesDir 'PbiActivityCollection.psm1') -Raw
+        ([regex]'if\s*\(\s*\$null\s+-ne\s+\$SkippedWarnings\s*\)').Matches($raw).Count |
+            Should -BeGreaterThan 6 -Because 'the module header documents the guard shape verbatim, which is exactly why the strip is needed'
     }
 }
