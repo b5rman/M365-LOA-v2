@@ -249,6 +249,24 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
         $plan.Unplanned.Count | Should -Be 0
     }
 
+    It 'Task 6 -- a PBI_VIEWER_FREE user with savings lands in a Phase-2 package, a PBI_VIEWER_BLOCKED-only user lands in the Hygiene action' {
+        # Mirrors the STALE_SIGNIN idiom above: a Hygiene (savings=0) tag must not absorb a
+        # paying user's money, and a genuinely zero-savings Hygiene-only user still groups
+        # under its own Hygiene action rather than falling to Unplanned.
+        $rows = @(
+            (New-Row 'free@c.com' 'PBI_VIEWER_FREE' '145.20'),
+            (New-Row 'blocked@c.com' 'PBI_VIEWER_BLOCKED' '0')
+        )
+        $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData -Config $script:cfg
+        $pkgs = ($plan.Phases | ForEach-Object { $_.Packages })
+        ($pkgs | Where-Object { $_.Action -eq 'Downgrade capacity viewers to Fabric (Free)' }).SavingsEUR | Should -Be 145.20
+        $blockedPkg = ($pkgs | Where-Object { $_.Action -eq 'Keep Pro until content is on F64+/P' })
+        $blockedPkg | Should -Not -BeNullOrEmpty
+        $blockedPkg.UserCount | Should -Be 1
+        $blockedPkg.SavingsEUR | Should -Be 0
+        $plan.Unplanned.Count | Should -Be 0
+    }
+
     It 'Phase savings sums equal the input total (no double counting)' {
         $rows = @(
             (New-Row 'a@c.com' 'DISABLED_ACCOUNT' '500')
@@ -1829,7 +1847,9 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
         # reason: PR #230 (feat/ex10-unattended) adds UNATTENDED_HUMAN_USE to this file, and the
         # deliberately IMMUTABLE 3d8c8a6 baseline will never contain it. Naming it keeps the gate
         # strict for everything NOT named, which is the point.
-        $sweepExpectedAdditions = @('UNATTENDED_HUMAN_USE')
+        # PBI_SHELFWARE/PBI_VIEWER_FREE/PBI_VIEWER_BLOCKED are the same kind of genuine addition,
+        # from feat/pbi-activity-rightsize (Task 6) -- also absent from the immutable baseline.
+        $sweepExpectedAdditions = @('UNATTENDED_HUMAN_USE', 'PBI_SHELFWARE', 'PBI_VIEWER_FREE', 'PBI_VIEWER_BLOCKED')
         $masterKeys = @($script:sweepMasterRaw.Actions.PSObject.Properties.Name)
         $liveKeys   = @($script:sweepRaw.Actions.PSObject.Properties.Name)
         $unexpectedAdds = @($liveKeys | Where-Object { $_ -notin $masterKeys -and $_ -notin $sweepExpectedAdditions })

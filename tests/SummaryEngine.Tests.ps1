@@ -3274,3 +3274,65 @@ Describe 'Export-ExecutiveSummaryCsv writes a UTF-8 BOM for Excel' {
         @($bytes[0], $bytes[1], $bytes[2]) | Should -Be @(0xEF, 0xBB, 0xBF)
     }
 }
+
+Describe 'Task 6 -- Power BI activity rows' {
+    BeforeAll {
+        $script:pbiRows = @(
+            (New-MockUserRow -UPN 'free@c.com' -Category 'Power BI Activity Review' -AnnualCost 145.20 -Savings 145.20 `
+                -Tags 'PBI_VIEWER_FREE' -Breakdown 'PBI_VIEWER_FREE=145.20')
+            (New-MockUserRow -UPN 'blocked@c.com' -Category 'Power BI Activity Review' -AnnualCost 145.20 -Savings 0 `
+                -Tags 'PBI_VIEWER_BLOCKED' -Breakdown '')
+        )
+        $script:pbiSum = Build-ExecutiveSummary -UserRows $script:pbiRows -SkuInventoryData @{}
+    }
+
+    It 'The Tier-2 Power BI activity row books only the Free-eligible slice, not the blocked user''s zero savings' {
+        $row = $script:pbiSum | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -like 'Power BI Pro Unused / Viewer on Capacity*' } | Select-Object -First 1
+        $row | Should -Not -BeNullOrEmpty
+        $row.Users | Should -Be 1 -Because 'only free@c.com carries a PBI_SHELFWARE/PBI_VIEWER_FREE tag'
+        [decimal]$row.'Annual Amount (EUR)' | Should -Be ([decimal]145.20)
+    }
+
+    It 'The Tenant opportunity row counts the blocked viewer but books no euros' {
+        $row = $script:pbiSum | Where-Object { $_.Tier -eq 'Tenant' -and $_.Category -like 'Power BI viewers who would be Free*' } | Select-Object -First 1
+        $row | Should -Not -BeNullOrEmpty
+        $row.Users | Should -Be 1 -Because 'only blocked@c.com carries PBI_VIEWER_BLOCKED'
+        $row.'Annual Amount (EUR)' | Should -BeNullOrEmpty -Because 'the capacity-purchase opportunity is deliberately not booked'
+    }
+
+    It 'Estimated Optimization Potential does not include the blocked user''s Pro price' {
+        $opt = $script:pbiSum | Where-Object { $_.Category -eq 'Estimated Optimization Potential' } | Select-Object -First 1
+        $opt | Should -Not -BeNullOrEmpty
+        [decimal]$opt.'Annual Amount (EUR)' | Should -Be ([decimal]145.20) -Because 'blocked@c.com books Savings=0 on its own row -- the tenant-level opportunity row never feeds this total'
+    }
+
+    It 'The .txt twin renders the three count lines and the Tier-2 money line' {
+        $txtPath = Export-OptimizationSummaryText -UserRows $script:pbiRows -SummaryRows $script:pbiSum `
+            -OutputFolder $TestDrive -Timestamp 'PBIACT6TXT'
+        $lines = Get-Content $txtPath
+        $unusedLine  = @($lines | Where-Object { $_ -match 'Power BI Pro unused \(activity log\)' })  | Select-Object -First 1
+        $freeLine    = @($lines | Where-Object { $_ -match 'Power BI viewer on capacity \(Free\)' })  | Select-Object -First 1
+        $blockedLine = @($lines | Where-Object { $_ -match 'Power BI viewer needs Pro' })              | Select-Object -First 1
+        $tier2Line   = @($lines | Where-Object { $_ -match 'Power BI Pro unused / viewer on capacity' }) | Select-Object -First 1
+        $unusedLine  | Should -Not -BeNullOrEmpty
+        $freeLine    | Should -Not -BeNullOrEmpty
+        $blockedLine | Should -Not -BeNullOrEmpty
+        $tier2Line   | Should -Not -BeNullOrEmpty
+        $unusedLine  | Should -Match ':\s*0\b'
+        $freeLine    | Should -Match ':\s*1\b'
+        $blockedLine | Should -Match ':\s*1\b'
+        # N2 rendering is culture-dependent ('145.20' or '145,20') -- pin the digits only.
+        $tier2Line | Should -Match '145[.,]20'
+        $tier2Line | Should -Match '\(1 users\)'
+    }
+
+    It 'The NOTES block names the Fabric tenant-setting prerequisite and the F64+/P capacity rule' {
+        $txtPath = Export-OptimizationSummaryText -UserRows $script:pbiRows -SummaryRows $script:pbiSum `
+            -OutputFolder $TestDrive -Timestamp 'PBIACT6NOTES'
+        $txt = Get-Content $txtPath -Raw
+        $txt | Should -Match 'Service principals can access read-only admin APIs'
+        $txt | Should -Match 'up to 28 days'
+        $txt | Should -Match 'F64\+ or Premium P'
+        $txt | Should -Not -Match 'Graph Reports cannot distinguish creator from consumer'
+    }
+}
