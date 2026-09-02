@@ -326,34 +326,83 @@ Describe 'App-Registration setup: Fabric read-only admin API enablement (Task 7)
         $fabricIdx | Should -BeLessThan $azureRoleIdx
     }
 
-    It 'CONNECT: Connect-MgGraph requests Group.ReadWrite.All (delegated) -- without it, New-MgGroup / New-MgGroupMember / Get-MgGroupMember in STEP 9d always fail with 403, even for a Global Administrator, and the step silently degrades to the manual-only path' {
-        $script:setupSource | Should -Match 'Connect-MgGraph\s+-Scopes\s+"[^"]+"\s*,\s*"[^"]+"\s*,\s*"Group\.ReadWrite\.All"'
+    It 'CONNECT: the INITIAL Connect-MgGraph (STEP 2) does NOT request Group.ReadWrite.All -- least privilege, since an operator who declines STEP 9d must never grant group write access' {
+        $initialMatch = [regex]::Match($script:setupSource, 'Connect-MgGraph\s+-Scopes\s+"Application\.ReadWrite\.All"\s*,\s*"RoleManagement\.ReadWrite\.Directory"\s*-NoWelcome(?!\s*,)')
+        $initialMatch.Success | Should -BeTrue -Because 'STEP 2 must request exactly the original two scopes'
+        $initialMatch.Value | Should -Not -Match 'Group\.ReadWrite\.All'
     }
 
-    It 'GROUP LOOKUP: the displayName filter is collapsed to a single deterministic match with Select-Object -First 1' {
+    It 'CONNECT: STEP 9d requests Group.ReadWrite.All via incremental consent, and it is the ONLY Connect-MgGraph call that does -- without it, New-MgGroup / New-MgGroupMember / Get-MgGroupMemberAsServicePrincipal always fail with 403, even for a Global Administrator' {
+        $step9dMatch = [regex]::Match($script:setupSource, 'Connect-MgGraph\s+-Scopes\s+"[^"]+"\s*,\s*"[^"]+"\s*,\s*"Group\.ReadWrite\.All"\s*-NoWelcome\s+-ErrorAction\s+Stop')
+        $step9dMatch.Success | Should -BeTrue -Because 'STEP 9d must re-request the earlier scopes alongside the new one'
+
+        $stepStart = $script:setupSource.IndexOf('STEP 9d: CONFIGURE FABRIC')
+        $stepEnd = $script:setupSource.IndexOf('STEP 10: ASSIGN AZURE AD ROLES')
+        $stepStart | Should -BeGreaterThan 0
+        $step9dMatch.Index | Should -BeGreaterThan $stepStart
+        $step9dMatch.Index | Should -BeLessThan $stepEnd
+
+        # Exactly one Connect-MgGraph call in the whole file carries Group.ReadWrite.All.
+        $allGroupScopeCalls = [regex]::Matches($script:setupSource, 'Connect-MgGraph\s+-Scopes[^\r\n]*Group\.ReadWrite\.All[^\r\n]*')
+        $allGroupScopeCalls.Count | Should -Be 1 -Because 'only STEP 9d''s incremental-consent call may request Group.ReadWrite.All'
+    }
+
+    It 'GROUP LOOKUP: the displayName filter is collapsed to a single deterministic match with Select-Object -First 1, over the security-group-filtered matches' {
         # displayName is not unique in Entra. Without the collapse, $fabricGroup can hold
         # an ARRAY, and $fabricGroup.Id then yields an array that breaks every later
         # -GroupId call. Mutation: delete the '| Select-Object -First 1' line -> this It fails.
         $lookupMatch = [regex]::Match($script:setupSource, '\$fabricGroupMatches\s*=\s*@\(Get-MgGroup\s+-Filter(?<lookup>[^\r\n]*)\)(?<body>[\s\S]*?)if \(-not \$fabricGroup\)')
         $lookupMatch.Success | Should -BeTrue -Because 'STEP 9d must resolve the group through a collected-then-collapsed lookup'
-        $lookupMatch.Groups['body'].Value | Should -Match '\$fabricGroup\s*=\s*\$fabricGroupMatches\s*\|\s*Select-Object\s+-First\s+1'
+        $lookupMatch.Groups['body'].Value | Should -Match '\$fabricGroup\s*=\s*\$fabricGroupSecurityMatches\s*\|\s*Select-Object\s+-First\s+1'
         # And it must SAY when it picked one of several, rather than choosing silently.
-        $lookupMatch.Groups['body'].Value | Should -Match '\$fabricGroupMatches\.Count\s+-gt\s+1'
+        $lookupMatch.Groups['body'].Value | Should -Match '\$fabricGroupSecurityMatches\.Count\s+-gt\s+1'
         # The lookup itself pages fully, so a duplicate on page 2 is visible to the count.
         $lookupMatch.Groups['lookup'].Value | Should -Match '\s-All(\s|$)'
     }
 
-    It 'MEMBERSHIP: every Get-MgGroupMember call in STEP 9d carries -All (a member on a later page must not read as absent)' {
+    It 'GROUP TYPE FILTER: matches are filtered to security-enabled, non-Unified groups before selection (a mail-enabled security group stays eligible; a Microsoft 365 group does not)' {
+        # Mutation: drop either half of the filter -> either a mail-enabled security group
+        # gets wrongly excluded, or a Microsoft 365 / Unified group gets wrongly reused.
+        $filterMatch = [regex]::Match($script:setupSource, '\$fabricGroupSecurityMatches\s*=\s*@\(\$fabricGroupMatches\s*\|\s*Where-Object\s*\{(?<cond>[\s\S]*?)\}\)')
+        $filterMatch.Success | Should -BeTrue -Because 'STEP 9d must filter same-name matches to usable security groups'
+        $filterMatch.Groups['cond'].Value | Should -Match '\$_\.SecurityEnabled\s+-eq\s+\$true'
+        $filterMatch.Groups['cond'].Value | Should -Match '-not\s*\(\s*@\(\$_\.GroupTypes\)\s+-contains\s+''Unified''\s*\)'
+    }
+
+    It 'GROUP TYPE FILTER: a same-name match of the wrong type sets Unverified, skips create/add, and never claims the group was absent' {
+        # Mutation: remove the Count -eq 0 guard -> a wrong-type group either gets silently
+        # reused (breaking every -GroupId call downstream) or a duplicate gets created beside it.
+        $stepStart = $script:setupSource.IndexOf('STEP 9d: CONFIGURE FABRIC')
+        $stepEnd = $script:setupSource.IndexOf('STEP 10: ASSIGN AZURE AD ROLES')
+        $step9d = $script:setupSource.Substring($stepStart, $stepEnd - $stepStart)
+
+        $wrongTypeMatch = [regex]::Match($step9d, '\$fabricGroupMatches\.Count\s+-gt\s+0\s+-and\s+\$fabricGroupSecurityMatches\.Count\s+-eq\s+0\s*\)\s*\{(?<arm>[\s\S]*?)\}\s*else')
+        $wrongTypeMatch.Success | Should -BeTrue -Because 'a same-name-but-wrong-type match must be its own branch'
+        $wrongTypeMatch.Groups['arm'].Value | Should -Match "\`$fabricGroupState\s*=\s*'Unverified'"
+        $wrongTypeMatch.Groups['arm'].Value | Should -Match 'not a security group'
+        $wrongTypeMatch.Groups['arm'].Value | Should -Match 'resolved manually'
+        $wrongTypeMatch.Groups['arm'].Value | Should -Not -Match 'New-MgGroup\b' -Because 'this branch must never create a duplicate group'
+    }
+
+    It 'MEMBERSHIP: every Get-MgGroupMemberAsServicePrincipal call in STEP 9d carries -All (a member on a later page must not read as absent), and no plain Get-MgGroupMember read remains' {
         # There are exactly two: the pre-add existence probe and the post-add verification
         # query that is the sole arbiter of $fabricGroupState. Without -All only the first
         # page is returned, so a service principal already on page 2 reads as absent and the
-        # verification reports Failed on a group it really is in. Mutation: drop -All from
-        # either call -> this It fails.
-        $memberCalls = [regex]::Matches($script:setupSource, 'Get-MgGroupMember\s+-GroupId\s+\$fabricGroup\.Id[^\r\n]*')
+        # verification reports Failed on a group it really is in. The cast cmdlet is used
+        # instead of the plain one so a service-principal member is never missed among other
+        # member types. Mutation: drop -All from either call, or revert to Get-MgGroupMember
+        # -> this It fails.
+        $memberCalls = [regex]::Matches($script:setupSource, 'Get-MgGroupMemberAsServicePrincipal\s+-GroupId\s+\$fabricGroup\.Id[^\r\n]*')
         $memberCalls.Count | Should -Be 2 -Because 'STEP 9d probes membership once and verifies it once'
         foreach ($c in $memberCalls) {
             $c.Value | Should -Match '\s-All(\s|$)' -Because "every membership query must page fully: $($c.Value)"
         }
+
+        # "Get-MgGroupMember\s+-GroupId" cannot match inside "Get-MgGroupMemberAsServicePrincipal
+        # -GroupId" (the char right after "Get-MgGroupMember" there is "A", not whitespace), so
+        # this only finds a REMAINING plain-cmdlet call.
+        $plainCalls = [regex]::Matches($script:setupSource, 'Get-MgGroupMember\s+-GroupId\s+\$fabricGroup\.Id[^\r\n]*')
+        $plainCalls.Count | Should -Be 0 -Because 'both STEP 9d membership reads must use the service-principal cast cmdlet'
     }
 
     It 'READ FAILURE: all three STEP 9d Graph reads carry -ErrorAction Stop, so a transient failure can never read as an observed absence (CodeRabbit round 2, D1)' {
@@ -366,7 +415,7 @@ Describe 'App-Registration setup: Fabric read-only admin API enablement (Task 7)
         $lookupLine.Success | Should -BeTrue -Because 'STEP 9d must still resolve the group through the collected lookup'
         $lookupLine.Value | Should -Match '-ErrorAction\s+Stop' -Because 'a failed lookup must throw, not return an empty set'
 
-        $memberCalls = [regex]::Matches($script:setupSource, 'Get-MgGroupMember\s+-GroupId\s+\$fabricGroup\.Id[^\r\n]*')
+        $memberCalls = [regex]::Matches($script:setupSource, 'Get-MgGroupMemberAsServicePrincipal\s+-GroupId\s+\$fabricGroup\.Id[^\r\n]*')
         $memberCalls.Count | Should -Be 2
         foreach ($c in $memberCalls) {
             $c.Value | Should -Match '-ErrorAction\s+Stop' -Because "a failed membership read must throw, not read as absent: $($c.Value)"
@@ -377,11 +426,12 @@ Describe 'App-Registration setup: Fabric read-only admin API enablement (Task 7)
 
     It 'READ FAILURE STATE: a failed read assigns Unverified while Failed stays reserved for an attempted create/add (CodeRabbit round 2, D1)' {
         # Extract the STEP 9d region so the assertions cannot be satisfied by STEP 9c's
-        # identically-shaped retention block. Two reads decide the state (the lookup and the
-        # verification), so the region carries exactly two 'Unverified' assignments; 'Failed'
-        # is written only by the create/add catch and by an observed non-membership after a
-        # verification read that SUCCEEDED. Mutation: change either read's catch to 'Failed'
-        # -> this It fails.
+        # identically-shaped retention block. THREE unobserved-state assignments now: the
+        # lookup catch (also covers a declined/failed incremental Group.ReadWrite.All
+        # consent), the wrong-group-type branch, and the verification catch. 'Failed' is
+        # written only by the create/add catch and by an observed non-membership after a
+        # verification read that SUCCEEDED -- unchanged at two. Mutation: change either
+        # read's catch to 'Failed' -> this It fails.
         $stepStart = $script:setupSource.IndexOf('STEP 9d: CONFIGURE FABRIC')
         $stepEnd = $script:setupSource.IndexOf('STEP 10: ASSIGN AZURE AD ROLES')
         $stepStart | Should -BeGreaterThan 0
@@ -389,7 +439,7 @@ Describe 'App-Registration setup: Fabric read-only admin API enablement (Task 7)
         $step9d = $script:setupSource.Substring($stepStart, $stepEnd - $stepStart)
 
         ([regex]::Matches($step9d, "\`$fabricGroupState\s*=\s*'Unverified'")).Count |
-            Should -Be 2 -Because 'the lookup catch and the verification catch each record an unobserved state'
+            Should -Be 3 -Because 'the lookup catch, the wrong-group-type branch, and the verification catch each record an unobserved state'
         ([regex]::Matches($step9d, "\`$fabricGroupState\s*=\s*'Failed'")).Count |
             Should -Be 2 -Because 'only the create/add catch and an observed non-membership are failures'
 
@@ -400,13 +450,17 @@ Describe 'App-Registration setup: Fabric read-only admin API enablement (Task 7)
         $step9d | Should -Match 'Could not verify group membership[^\r\n]*the Graph read failed'
     }
 
-    It 'DETAILS FILE: the $fabricGroupLine switch renders the Unverified state as NOT VERIFIED, never NOT CREATED' {
-        # A failed Graph read now lands on this default arm, so its wording is what keeps the
-        # customer-facing details file from claiming an absence nobody observed.
+    It 'DETAILS FILE: the $fabricGroupLine switch renders Granted as an observed VERIFICATION, not a creation claim, and Unverified as NOT VERIFIED, never NOT CREATED' {
+        # 'Granted' means membership was VERIFIED by the observed post-add read -- it fires
+        # identically whether the group/membership were newly created this run or already
+        # existed, so the wording must not claim creation happened. A failed Graph read lands
+        # on the default arm, so its wording is what keeps the customer-facing details file
+        # from claiming an absence nobody observed.
         $switchMatch = [regex]::Match($script:setupSource, '\$fabricGroupLine\s*=\s*switch\s*\(\s*\$fabricGroupState\s*\)\s*\{(?<body>[\s\S]*?)\r?\n\}')
         $switchMatch.Success | Should -BeTrue
         $body = $switchMatch.Groups['body'].Value
-        $body | Should -Match "'Granted'\s*\{[^\r\n]*created, service principal added"
+        $body | Should -Match "'Granted'\s*\{[^\r\n]*group present, service principal membership verified"
+        $body | Should -Not -Match "'Granted'\s*\{[^\r\n]*created, service principal added"
         $body | Should -Match 'default\s*\{[^\r\n]*NOT VERIFIED THIS RUN'
         # And the default arm must NOT assert the group was never created.
         [regex]::Match($body, 'default\s*\{(?<arm>[^\r\n]*)').Groups['arm'].Value | Should -Not -Match 'NOT CREATED'
