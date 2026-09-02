@@ -1,10 +1,52 @@
 # Changelog
 
-Current: **v0.9.199**
+Current: **v0.9.200**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.200 -- Power BI Pro is right-sized from the activity log, not guessed from Office usage
+
+- **A new collection reads what a Power BI Pro holder actually does in Power BI.** Every
+  prior check could only infer Power BI use from Office and SharePoint activity, which says
+  nothing about the product itself. A new collector pulls the Power BI Admin activity log
+  (author vs. viewer, per user, over the real collected window) plus the tenant's capacity
+  and workspace inventory, and classifies every Power BI Pro holder by role. It needs one
+  thing the audit cannot switch on by itself: the Fabric tenant setting "Service principals
+  can access read-only admin APIs", scoped to a security group the setup script creates and
+  adds the app to -- a Fabric administrator still has to flip the setting by hand, and the
+  setup script prints the exact steps. Without it, nothing about the assessment changes;
+  Power BI Pro stays covered by the existing licence-only checks.
+- **Three new findings replace one blunt one.** A view-only user whose every viewed report
+  sits on Fabric F64+ or Premium P capacity may be able to move to Fabric (Free) -- booked
+  at Medium confidence. A Pro holder with zero recorded Power BI activity is a reclaim
+  candidate, but only on a complete log; a truncated one (some pages missing) keeps the
+  finding a review with no figure, since absence of use cannot be confirmed from a partial
+  page set. A viewer who touched even one shared, Premium Per User or trial-capacity
+  workspace still needs Pro -- that card books nothing and names the workspace or condition
+  that is blocking the move.
+- **The activity log covers 28 days at most, and every card says so.** Microsoft retains
+  roughly 28 days of Power BI activity events regardless of how long the rest of the audit's
+  reporting window runs, and the report never claims a longer one. A run that only captured
+  part of that window is a truncated log, and a truncated log never books a reclaim --
+  presence of activity is trustworthy from a partial read, absence is not.
+- **The two prior proxies stand down once the real evidence is available.** The Office and
+  SharePoint activity check that used to stand in for Power BI Pro usage, and the
+  licence-only "the tenant has Premium capacity, check this user's role" review, both used
+  to fire regardless of whether the real evidence existed. They now stand down for any seat
+  the activity log actually covers, so the same seat is never told twice -- once from
+  indirect evidence, once from the real thing.
+- **A handful of rules are built in rather than left to judgement.** Trial capacity and
+  Premium Per User workspaces never qualify a viewer for the free licence, even when the
+  underlying capacity size would otherwise pass. Free consumption also requires the report's
+  semantic model to sit on the same qualifying capacity, which the activity log itself
+  cannot confirm -- the card states that condition rather than claiming it was checked. An
+  author is never flagged, at any confidence. And a Power BI Pro held next to an E5-family
+  suite that already includes it is left entirely to the existing overlap check, which has
+  stronger evidence for that exact seat.
+- **Test coverage**: gated on {{FINALCOUNT}} tests across 30 Pester containers, measured
+  against the 6,228 passing on the previous release.
 
 ### v0.9.199 -- A licence swap is only offered when there is a licence to swap
 

@@ -65,6 +65,7 @@ by UPN and generates per-user assessments.
 | Mailbox Types + Holds | Exchange Online | User/Shared/Room/Equipment, Litigation Hold, Archive Status, Auto-Expanding Archive, Forwarding rules |
 | Copilot Usage Detail | Graph Beta | Per-user Copilot activity across M365 apps |
 | PSTN Call Records | Graph v1.0 (`getPstnCalls`) | Per-user domestic vs. international PSTN call volume for calling-plan right-sizing |
+| Power BI activity log | Power BI Admin REST (`activityevents`, `capacities`, `groups`) | Author vs viewer classification of Power BI Pro holders over the last 28 days, plus workspace-to-capacity mapping for the Free-viewer rule |
 | Cloud PC Provisioning | Graph v1.0 | Provisioned Windows 365 Cloud PCs per user |
 | Cloud PC Usage Reports | Graph Beta | Remote connection hours over the report's own recent window (aggregated; not scoped by -ReportPeriod) |
 | Assigned Licenses | Graph v1.0 | SKU IDs and disabled plans per user |
@@ -72,14 +73,14 @@ by UPN and generates per-user assessments.
 
 ### Optimization Checks
 
-158 checks across 67 scenario files (including two tenant-level findings), plus compliance cost tracking -- the full catalogue, check by check, is in [SCENARIOS.md](SCENARIOS.md).
+160 checks across 68 scenario files (including two tenant-level findings), plus compliance cost tracking -- the full catalogue, check by check, is in [SCENARIOS.md](SCENARIOS.md).
 
 | Area | Checks |
 |---|---|
 | Tier 0 — Unlicensed & Non-Human Accounts | 10 |
 | Tier 1 — Quick Wins | 23 |
 | Tier 2 — Right-Sizing Opportunities | 45 |
-| Activity & Behavioral Analysis | 28 |
+| Activity & Behavioral Analysis | 30 |
 | Security & Compliance Coverage | 13 |
 | Administrative & Compliance | 12 |
 | Dormancy & Automation Detection | 9 |
@@ -87,7 +88,7 @@ by UPN and generates per-user assessments.
 | Operational Review | 8 |
 | Cloud PC Optimization | 4 |
 | Tenant-Level Optimization | 2 |
-| **Total** | **158** |
+| **Total** | **160** |
 
 ## Requirements
 
@@ -133,6 +134,7 @@ and re-run.
 | CloudPC.Read.All | Windows 365 Cloud PC provisioning and usage reports |
 | CloudLicensing.Read.All | Subscription trial state, assignment errors, capacity queue. This is a beta-only preview API -- a 403 on every run does not necessarily mean this scope's consent failed. Directory.Read.All (already requested above) is a valid Graph-accepted fallback credential for the same endpoint, so a customer who re-consents for that permission may see this warning disappear as a side effect. Degrades gracefully either way |
 | CallRecords.Read.All | PSTN call log (`getPstnCalls`) for calling-plan right-sizing — domestic vs. international call volume. **New in this release; existing app registrations must re-run the setup script and re-consent before this data is collected.** Calling-plan scenarios degrade gracefully (skip / fall back) without it |
+| Fabric tenant setting "Service principals can access read-only admin APIs" (scoped to the `M365-LOA Fabric Admin API` security group) | Power BI activity events and capacity inventory. Enabled by a Fabric administrator in the admin portal — the setup script creates the group and prints the steps. Without it the Power BI activity scenario is skipped and the SKU-only Power BI checks remain |
 | ReportSettings.ReadWrite.All | Microsoft 365 usage reports hash UPNs by default; this permission flips the tenant setting to show real UPNs so the script can match usage to users. The customer must manually re-enable hashing after the assessment if desired |
 
 ### Exchange Online & Purview RBAC roles
@@ -364,6 +366,7 @@ modules/
   Connection.psm1                        # Microsoft Graph + Exchange Online authentication
   GraphCollection.psm1                   # Parallel usage-report + Copilot report download
   PstnCollection.psm1                    # Per-user PSTN call profile (getPstnCalls) for calling-plan right-sizing
+  PbiActivityCollection.psm1             # Power BI Admin activity log + capacity inventory for Pro right-sizing (scenario 176)
   SignInLogCollection.psm1               # Non-interactive sign-in log profiling (beta, 7-day window) -- automation vs. user-device signature
   SkuInventory.psm1                      # SKU maps, Cloud PC usage, pricing, license assignment states
   ExoCollection.psm1                     # Exchange Online mailbox types, MDO policy coverage
@@ -443,8 +446,50 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.199** -- latest change below; the full history (204 entries) is in
+Current: **v0.9.200** -- latest change below; the full history (205 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
+
+### v0.9.200 -- Power BI Pro is right-sized from the activity log, not guessed from Office usage
+
+- **A new collection reads what a Power BI Pro holder actually does in Power BI.** Every
+  prior check could only infer Power BI use from Office and SharePoint activity, which says
+  nothing about the product itself. A new collector pulls the Power BI Admin activity log
+  (author vs. viewer, per user, over the real collected window) plus the tenant's capacity
+  and workspace inventory, and classifies every Power BI Pro holder by role. It needs one
+  thing the audit cannot switch on by itself: the Fabric tenant setting "Service principals
+  can access read-only admin APIs", scoped to a security group the setup script creates and
+  adds the app to -- a Fabric administrator still has to flip the setting by hand, and the
+  setup script prints the exact steps. Without it, nothing about the assessment changes;
+  Power BI Pro stays covered by the existing licence-only checks.
+- **Three new findings replace one blunt one.** A view-only user whose every viewed report
+  sits on Fabric F64+ or Premium P capacity may be able to move to Fabric (Free) -- booked
+  at Medium confidence. A Pro holder with zero recorded Power BI activity is a reclaim
+  candidate, but only on a complete log; a truncated one (some pages missing) keeps the
+  finding a review with no figure, since absence of use cannot be confirmed from a partial
+  page set. A viewer who touched even one shared, Premium Per User or trial-capacity
+  workspace still needs Pro -- that card books nothing and names the workspace or condition
+  that is blocking the move.
+- **The activity log covers 28 days at most, and every card says so.** Microsoft retains
+  roughly 28 days of Power BI activity events regardless of how long the rest of the audit's
+  reporting window runs, and the report never claims a longer one. A run that only captured
+  part of that window is a truncated log, and a truncated log never books a reclaim --
+  presence of activity is trustworthy from a partial read, absence is not.
+- **The two prior proxies stand down once the real evidence is available.** The Office and
+  SharePoint activity check that used to stand in for Power BI Pro usage, and the
+  licence-only "the tenant has Premium capacity, check this user's role" review, both used
+  to fire regardless of whether the real evidence existed. They now stand down for any seat
+  the activity log actually covers, so the same seat is never told twice -- once from
+  indirect evidence, once from the real thing.
+- **A handful of rules are built in rather than left to judgement.** Trial capacity and
+  Premium Per User workspaces never qualify a viewer for the free licence, even when the
+  underlying capacity size would otherwise pass. Free consumption also requires the report's
+  semantic model to sit on the same qualifying capacity, which the activity log itself
+  cannot confirm -- the card states that condition rather than claiming it was checked. An
+  author is never flagged, at any confidence. And a Power BI Pro held next to an E5-family
+  suite that already includes it is left entirely to the existing overlap check, which has
+  stronger evidence for that exact seat.
+- **Test coverage**: gated on {{FINALCOUNT}} tests across 30 Pester containers, measured
+  against the 6,228 passing on the previous release.
 
 ### v0.9.199 -- A licence swap is only offered when there is a licence to swap
 
