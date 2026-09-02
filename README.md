@@ -65,7 +65,7 @@ by UPN and generates per-user assessments.
 | Mailbox Types + Holds | Exchange Online | User/Shared/Room/Equipment, Litigation Hold, Archive Status, Auto-Expanding Archive, Forwarding rules |
 | Copilot Usage Detail | Graph Beta | Per-user Copilot activity across M365 apps |
 | PSTN Call Records | Graph v1.0 (`getPstnCalls`) | Per-user domestic vs. international PSTN call volume for calling-plan right-sizing |
-| Power BI activity log | Power BI Admin REST (`activityevents`, `capacities`, `groups`) | Author vs viewer classification of Power BI Pro holders over the last 28 days, plus workspace-to-capacity mapping for the Free-viewer rule |
+| Power BI activity log | Power BI Admin REST (`activityevents`, `capacities`, `groups`) | Author vs viewer classification of Power BI Pro holders over the last 27 days (one day inside Microsoft's 28-day retention), plus workspace-to-capacity mapping for the Free-viewer rule |
 | Cloud PC Provisioning | Graph v1.0 | Provisioned Windows 365 Cloud PCs per user |
 | Cloud PC Usage Reports | Graph Beta | Remote connection hours over the report's own recent window (aggregated; not scoped by -ReportPeriod) |
 | Assigned Licenses | Graph v1.0 | SKU IDs and disabled plans per user |
@@ -383,7 +383,7 @@ scenarios/                               # 68 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 30 Pester test files, 6,443 tests
+tests/                                   # 30 Pester test files, 6,448 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -446,8 +446,36 @@ CHANGELOG.md                             # Full version history (newest first)
 
 ## Version
 
-Current: **v0.9.200** -- latest change below; the full history (205 entries) is in
+Current: **v0.9.201** -- latest change below; the full history (206 entries) is in
 [CHANGELOG.md](CHANGELOG.md).
+
+### v0.9.201 -- The Power BI activity window stays inside Microsoft's 28-day retention
+
+- **The first live Power BI activity collection failed on its very first request.** With
+  the Fabric tenant setting switched on, the capacity and workspace inventory came back
+  fine and the oldest day of events was then refused outright. Microsoft keeps 28 days of
+  Power BI activity and checks that boundary at the moment a request arrives, while the
+  audit had worked its 28-day window out a few seconds earlier -- before the sign-in, the
+  capacity probe and the workspace list. By the time the oldest day was asked for, its
+  start time was 28 days and a few seconds old, which put it outside retention. That one
+  refused day stood down the entire collection, so the Power BI right-sizing check never
+  ran at all.
+- **The window is now worked out immediately before the events are requested, and it asks
+  for 27 days rather than 28.** Reading the clock again at the last moment is the actual
+  fix; stopping a full day inside the retention boundary is what keeps it robust against a
+  slow tenant, a long retry or a clock a few minutes out. The number the cards print is
+  now exactly the span that was requested and read, so "the last 27 days" means 27 days.
+  Shorter reporting periods are unaffected -- a 7-day window was never near the boundary.
+- **Any refused request stays a visible failure.** Two earlier drafts were rejected in
+  review for hiding one. Skipping just the refused day would have classified it by status
+  code and position in the run, which cannot tell "this day slipped outside retention"
+  from "the request the audit builds for the first day is malformed" -- and the audit
+  would then have reported a complete window over a day it silently dropped, which is
+  exactly the kind of absence a Power BI Pro reclaim is booked on. Shaving ten minutes off
+  the oldest day would have had the report claim 28 days over a shorter read. Neither
+  trade is worth making when a day of head-room removes the problem outright.
+- **Test coverage**: gated on 6448 tests across 30 Pester containers, measured
+  against the 6443 passing on the previous release.
 
 ### v0.9.200 -- Power BI Pro is right-sized from the activity log, not guessed from Office usage
 

@@ -3369,7 +3369,7 @@ Describe 'Task 6 -- Power BI activity rows' {
             -OutputFolder $TestDrive -Timestamp 'PBIACT6NOTES'
         $txt = Get-Content $txtPath -Raw
         $txt | Should -Match 'Service principals can access read-only admin APIs'
-        $txt | Should -Match 'up to 28 days'
+        $txt | Should -Match 'up to 27 days'
         $txt | Should -Match 'F64\+ or Premium P'
         $txt | Should -Not -Match 'Graph Reports cannot distinguish creator from consumer'
     }

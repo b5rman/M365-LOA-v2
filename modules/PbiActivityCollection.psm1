@@ -37,20 +37,45 @@ $script:PbiViewerOperations = @(
     'ViewReport', 'ViewDashboard', 'ViewTile', 'ExportReport', 'ExportTile', 'PrintReport', 'PrintDashboard'
 )
 
+function Get-PbiUtcNow {
+    <#
+    .SYNOPSIS
+        The current UTC instant, as one mockable seam.
+    .DESCRIPTION
+        Deliberately private and deliberately trivial. Get-PbiData reads the clock TWICE --
+        once for the window it advertises, once immediately before the activity requests go
+        out -- and the whole point of the second read is that time passes in between. A test
+        can only pin that by making the clock move, which means the clock has to be
+        interceptable: [datetime]::UtcNow is not, this is.
+    #>
+    return [datetime]::UtcNow
+}
+
 function Get-PbiActivityWindow {
     <#
     .SYNOPSIS
-        Computes the from/to window for an admin/activityevents query, capped at the
-        28-day activity-log retention.
+        Computes the from/to window for an admin/activityevents query, kept one full day
+        inside the 28-day activity-log retention.
     .DESCRIPTION
         ReportPeriod is the audit's 'D<days>' token (D7/D30/D90/D180). The Power BI activity
-        log holds roughly 28 days of events (Learn, verified 2026-09-01), so any longer
-        request is clamped to 28 and a malformed or zero period falls back to the audit
-        default of 90 which then clamps to 28 as well. A SHORTER window is honored verbatim
-        (D7 stays 7) because the caller asked for less data, not more.
+        log holds 28 days of events (Learn, verified 2026-09-01) and the API judges that
+        boundary at REQUEST time, not when the caller worked the window out. The clamp is
+        therefore 27, one full day inside retention, and D28 clamps to 27 as well. A
+        malformed or zero period falls back to the audit default of 90, which clamps the
+        same way. A SHORTER window is honored verbatim (D7 stays 7) because the caller asked
+        for less data, not more.
+
+        The day of head-room is what absorbs everything that happens between computing a
+        window and the request arriving: the token call, the capacity probe and the
+        workspace pages ahead of it, any retry backoff inside those, and clock skew between
+        this machine and the service. The first live run learned that the hard way -- a
+        start time of Now-28d that was 28 days and 3 seconds old on arrival was refused with
+        HTTP 400, and one refused day soft-failed the whole collection.
 
         Consumers must report the CLAMPED Days value to the customer -- printing "the last
-        90 days" over 28 days of evidence is the misread this clamp exists to prevent.
+        90 days" over 27 days of evidence is the misread this clamp exists to prevent. The
+        number is also exactly what gets requested, so a card quoting it is quoting the span
+        that was really read, not a boundary the request stopped short of.
 
         Timestamps are emitted as UTC ISO-8601 (Z-suffixed) strings, formatted with
         InvariantCulture exactly like Get-PstnCallWindow. $Now is injectable for
@@ -65,7 +90,7 @@ function Get-PbiActivityWindow {
     $days = 90
     if ($ReportPeriod -match '^D(\d+)$') { $days = [int]$Matches[1] }
     if ($days -lt 1) { $days = 90 }      # guard D0 and a negative-free but zero token
-    if ($days -gt 28) { $days = 28 }     # activityevents retention hard limit
+    if ($days -gt 27) { $days = 27 }     # 28-day retention, judged at request time, less a day of head-room
 
     $toUtc = $Now.ToUniversalTime()
     $fromUtc = $toUtc.AddDays(-$days)
@@ -960,7 +985,12 @@ function Get-PbiData {
 
     try {
         # -- 1. window (pure, non-throwing) before anything can fail --------------------
-        $window = Get-PbiActivityWindow -ReportPeriod $ReportPeriod -Now $Now
+        # A bound -Now still wins outright, exactly as before; only the unbound production
+        # path moves, from the parameter default to the Get-PbiUtcNow seam, so that the
+        # second clock read further down can be pinned by a test.
+        $earlyNow = $Now
+        if (-not $PSBoundParameters.ContainsKey('Now')) { $earlyNow = Get-PbiUtcNow }
+        $window = Get-PbiActivityWindow -ReportPeriod $ReportPeriod -Now $earlyNow
         $result.PbiActivityWindowDays = $window.Days
 
         # -- 2. connection state --------------------------------------------------------
@@ -1146,21 +1176,30 @@ function Get-PbiData {
         # -- 6. activity events, one UTC calendar day per outer request -------------------
         # EVERY UTC date the rolling [Now-N, Now] window touches, which is N+1 dates whenever
         # the window opens part-way through a day. The oldest date's request starts at the
-        # window's own FromUtc time-of-day and every later one at midnight, so the union of
-        # the requests is exactly the window Get-PbiActivityWindow advertises and the cards
-        # print. Requesting only the last N calendar dates instead -- the earlier shape --
+        # window's own opening time-of-day and every later one at midnight, so the union of
+        # the requests is the N-day window the cards print, anchored as the next paragraph
+        # explains. Requesting only the last N calendar dates instead -- the earlier shape --
         # skipped the opening day's remaining hours: a 12:00Z run with a 2-day window never
         # read the first day's afternoon, while the card still said "the last 2 days".
         #
-        # FromUtc is parsed back from the window rather than re-derived from $Now so the two
-        # can never drift: whatever the window says it covers is what gets requested.
-        $windowFromUtc = $Now.ToUniversalTime().AddDays(-$window.Days)
-        $parsedFrom = [datetime]::MinValue
-        $fromStyles = [System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal
-        if ([datetime]::TryParse("$($window.FromUtc)", [System.Globalization.CultureInfo]::InvariantCulture, $fromStyles, [ref]$parsedFrom)) {
-            $windowFromUtc = $parsedFrom
-        }
-        $lastDay = $Now.ToUniversalTime().Date
+        # The clock is read AGAIN here, immediately before the day list is built, and the
+        # window's own FromUtc is deliberately NOT reused. The API judges the retention
+        # boundary AT REQUEST TIME, while $window was computed before the token call, the
+        # capacity probe and the workspace pages ran -- seconds to minutes earlier, more when
+        # a retry fired inside them. The first live run failed exactly there: a startDateTime
+        # of Now-28d computed 3 s before the request went out was 28 days and 3 seconds old
+        # on arrival, the API answered 400 Bad Request, and one refused day soft-failed the
+        # whole collection. Re-anchoring here is the fix for that; the 27-day clamp in
+        # Get-PbiActivityWindow is the head-room that makes it robust.
+        #
+        # Re-anchoring moves the start of ANY window forward by the few seconds the inventory
+        # phase took, D7 included, so a card's "the last 7 days" is short by that much rather
+        # than long by it. That is the safe direction: the request never reaches for data the
+        # window does not claim, and the number printed is never bigger than what was read.
+        $loopNow = $Now.ToUniversalTime()
+        if (-not $PSBoundParameters.ContainsKey('Now')) { $loopNow = (Get-PbiUtcNow).ToUniversalTime() }
+        $windowFromUtc = $loopNow.AddDays(-$window.Days)
+        $lastDay = $loopNow.Date
         $days = @()
         $cursor = $windowFromUtc.Date
         while ($cursor -le $lastDay) {
@@ -1198,6 +1237,14 @@ function Get-PbiData {
                         Set-PbiAdminUnavailable -Result $result -StatusCode $code -SkippedWarnings $SkippedWarnings
                         return $result
                     }
+                    # A 400 is NOT swallowed here, on any date. Classifying one by status
+                    # code plus loop position cannot tell "the oldest date slipped outside
+                    # retention" from "the request this collector builds for the oldest date
+                    # is malformed" -- day 1 is the only date built with a custom start time,
+                    # so a construction bug lands there and nowhere else, and hiding it as a
+                    # boundary skip would report a complete window over a silently dropped
+                    # date. 176 books reclaims off exactly that kind of absence. The 27-day
+                    # clamp is what keeps the boundary out of reach; every 400 stays loud.
                     if ("$($_.Exception.Message)" -like 'PBI_RATE_LIMIT_EXHAUSTED:*') {
                         $truncationReason = "the Power BI admin API kept throttling on day $dayIndex of $($days.Count)"
                         break

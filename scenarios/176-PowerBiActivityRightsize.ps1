@@ -21,10 +21,12 @@
 #   - 175 owns every PPU question. v1 never offers the free licence to a PPU holder.
 #   - 095's zero-activity shelfware claim is SKU-precise and stands ahead of this one.
 #
-# Window: the activity log holds roughly 28 days, far shorter than the rest of the audit's
-# reporting period, which is why a measured zero here is Review and never High, and why the
-# card always prints the REAL collected window (tenant.PbiActivityWindowDays) -- printing
-# "the last 90 days" over 28 days of evidence is the misread the clamp exists to prevent.
+# Window: the activity log holds 28 days and the API judges that boundary when a request
+# arrives, so the collector requests 27 -- one full day inside it. That is far shorter than
+# the rest of the audit's reporting period, which is why a measured zero here is Review and
+# never High, and why the card always prints the REAL collected window
+# (tenant.PbiActivityWindowDays) -- printing "the last 90 days" over 27 days of evidence is
+# the misread the clamp exists to prevent.
 #
 # Money contract: PBI_VIEWER_FREE and PBI_SHELFWARE on a COMPLETE log book Pro's annual list
 # price. NEITHER books anything on a TRUNCATED log -- presence survives partial pages,
@@ -98,8 +100,9 @@
 
         # -- tenant-side evidence, every read property-guarded ---------------------------
         # The REAL collected window, never the -ReportPeriod token (106's PstnWindowDays
-        # idiom): activityevents is hard-capped at 28 days, so a D90 run still saw 28.
-        $days = 28
+        # idiom): activityevents retains 28 days and the collector stays one day inside
+        # that boundary, so a D90 run still saw 27.
+        $days = 27
         if ($null -ne $tenant -and $tenant.ContainsKey('PbiActivityWindowDays')) {
             $parsedDays = 0
             if ([int]::TryParse("$($tenant.PbiActivityWindowDays)", [ref]$parsedDays) -and $parsedDays -ge 1) {
@@ -114,7 +117,7 @@
         $complete = $null -ne $tenant -and $tenant.ContainsKey('PbiActivityComplete') -and ($tenant.PbiActivityComplete -eq $true)
 
         # How much of that window was actually read. Only consulted when $complete is false:
-        # a truncated card that says "in the last 28 days of the activity log" asserts a full
+        # a truncated card that says "in the last 27 days of the activity log" asserts a full
         # window and then retracts it two sentences later, so the lead names what was read
         # instead. Property-guarded, default 0 -- an absent key means the collector never
         # reported it, and 0 renders the weakest (fewest-days-read) wording.
