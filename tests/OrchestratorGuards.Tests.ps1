@@ -393,6 +393,15 @@ Describe 'Orchestrator wiring -- Power BI activity collection (Task 3)' {
     It 'Reads PbiActivityComplete with the exact "-ne $false" expression (the collector always emits the key)' {
         $script:orchestratorSource | Should -Match 'PbiActivityComplete\s*=\s*\(\$PbiData\.PbiActivityComplete\s+-ne\s+\$false\)'
     }
+
+    It 'Threads PbiActivityDaysRead into the TenantContext and seeds it in the default hashtable' {
+        # 176 reads this only on a truncated run, where a card that still said "the last 28
+        # days" would assert a full window and retract it two sentences later. It has to be
+        # present on BOTH paths: the default hashtable is what a -SkipPbiActivity run passes
+        # on, and an absent key there would reach the scenario as unmeasured.
+        $script:orchestratorSource | Should -Match 'PbiActivityDaysRead\s*=\s*\[int\]\$PbiData\.PbiActivityDaysRead'
+        $script:orchestratorSource | Should -Match 'PbiActivityDaysRead\s*=\s*0'
+    }
 }
 
 Describe 'M365-LOA-v08.ps1 -KeepHashedUPNs CLI switch (v0.7->v0.8 regression, #7)' {

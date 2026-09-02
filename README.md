@@ -73,14 +73,14 @@ by UPN and generates per-user assessments.
 
 ### Optimization Checks
 
-160 checks across 68 scenario files (including two tenant-level findings), plus compliance cost tracking -- the full catalogue, check by check, is in [SCENARIOS.md](SCENARIOS.md).
+161 checks across 68 scenario files (including two tenant-level findings), plus compliance cost tracking -- the full catalogue, check by check, is in [SCENARIOS.md](SCENARIOS.md).
 
 | Area | Checks |
 |---|---|
 | Tier 0 — Unlicensed & Non-Human Accounts | 10 |
 | Tier 1 — Quick Wins | 23 |
 | Tier 2 — Right-Sizing Opportunities | 45 |
-| Activity & Behavioral Analysis | 30 |
+| Activity & Behavioral Analysis | 31 |
 | Security & Compliance Coverage | 13 |
 | Administrative & Compliance | 12 |
 | Dormancy & Automation Detection | 9 |
@@ -88,7 +88,7 @@ by UPN and generates per-user assessments.
 | Operational Review | 8 |
 | Cloud PC Optimization | 4 |
 | Tenant-Level Optimization | 2 |
-| **Total** | **160** |
+| **Total** | **161** |
 
 ## Requirements
 
@@ -379,7 +379,7 @@ modules/
   TagDisplay.psm1                        # Shared tag label/colour maps (heatmap + remediation dashboard)
   RemediationEngine.psm1                 # Phased remediation-plan engine (pure CSV transform, no Graph)
   TargetLicense.psm1                     # Base-licence right-sizing model (pure CSV transform, no Graph)
-scenarios/                               # 66 per-scenario .ps1 files, each returns a hashtable
+scenarios/                               # 68 per-scenario .ps1 files, each returns a hashtable
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
@@ -463,17 +463,23 @@ Current: **v0.9.200** -- latest change below; the full history (205 entries) is 
   Power BI Pro stays covered by the existing licence-only checks.
 - **Three new findings replace one blunt one.** A view-only user whose every viewed report
   sits on Fabric F64+ or Premium P capacity may be able to move to Fabric (Free) -- booked
-  at Medium confidence. A Pro holder with zero recorded Power BI activity is a reclaim
-  candidate, but only on a complete log; a truncated one (some pages missing) keeps the
-  finding a review with no figure, since absence of use cannot be confirmed from a partial
-  page set. A viewer who touched even one shared, Premium Per User or trial-capacity
-  workspace still needs Pro -- that card books nothing and names the workspace or condition
-  that is blocking the move.
+  at Medium confidence, and only where the whole window was read. A Pro holder with zero
+  recorded Power BI activity is a reclaim candidate, again only on a complete log. A
+  truncated log (some pages missing) puts a figure on neither of them: absence of use cannot
+  be confirmed from a partial read, and neither can the view-only role itself, since the
+  authoring operation or the shared-capacity view that would change the answer may sit in a
+  page that was never read. Both keep their finding as a review instead, and say what was
+  actually read rather than claiming the full window. A viewer who touched even one shared,
+  Premium Per User or trial-capacity workspace still needs Pro -- that card books nothing and
+  names the workspace or condition that is blocking the move, in plain words rather than an
+  internal code.
 - **The activity log covers 28 days at most, and every card says so.** Microsoft retains
   roughly 28 days of Power BI activity events regardless of how long the rest of the audit's
-  reporting window runs, and the report never claims a longer one. A run that only captured
-  part of that window is a truncated log, and a truncated log never books a reclaim --
-  presence of activity is trustworthy from a partial read, absence is not.
+  reporting window runs, and the report never claims a longer one. The window is a rolling
+  one -- the 28 days up to the moment the run starts, not the last 28 calendar dates -- so
+  every hour a card claims to cover was really requested. A run that only captured part of
+  that window is a truncated log, and a truncated log never books a reclaim: presence of
+  activity is trustworthy from a partial read, absence is not.
 - **The two prior proxies stand down once the real evidence is available.** The Office and
   SharePoint activity check that used to stand in for Power BI Pro usage, and the
   licence-only "the tenant has Premium capacity, check this user's role" review, both used
@@ -488,7 +494,7 @@ Current: **v0.9.200** -- latest change below; the full history (205 entries) is 
   author is never flagged, at any confidence. And a Power BI Pro held next to an E5-family
   suite that already includes it is left entirely to the existing overlap check, which has
   stronger evidence for that exact seat.
-- **Test coverage**: gated on {{FINALCOUNT}} tests across 30 Pester containers, measured
+- **Test coverage**: gated on 6424 tests across 30 Pester containers, measured
   against the 6,228 passing on the previous release.
 
 ### v0.9.199 -- A licence swap is only offered when there is a licence to swap

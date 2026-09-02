@@ -63332,14 +63332,18 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
     }
 
     function script:New-Pbi176Ws {
-        param([string]$Name, [switch]$Free, [switch]$Ppu, [switch]$Trial)
+        param([string]$Name, [switch]$Free, [switch]$Ppu, [switch]$Trial, [switch]$Unresolved, [switch]$Suspended)
         return @{
-            Name              = $Name
-            CapacityId        = 'cap-1'
-            Sku               = $(if ($Free) { 'F64' } elseif ($Trial) { 'FT1' } elseif ($Ppu) { 'PPU' } else { 'Pro' })
-            AllowsFreeViewers = [bool]$Free
-            IsPpu             = [bool]$Ppu
-            IsTrial           = [bool]$Trial
+            Name                 = $Name
+            CapacityId           = 'cap-1'
+            Sku                  = $(if ($Free -or $Suspended) { 'F64' } elseif ($Trial) { 'FT1' } elseif ($Ppu) { 'PPU' } else { 'Pro' })
+            # The collector records the capacity's own state on the entry so eligibility can
+            # tell a suspended F64 from a workspace that was never on qualifying capacity.
+            CapacityState        = $(if ($Suspended) { 'Suspended' } else { 'Active' })
+            AllowsFreeViewers    = [bool]$Free
+            IsPpu                = [bool]$Ppu
+            IsTrial              = [bool]$Trial
+            IsUnresolvedCapacity = [bool]$Unresolved
         }
     }
 
@@ -63349,7 +63353,9 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
             [hashtable]$WorkspaceMap = @{},
             [bool]$Complete = $true,
             [int]$Days = 28,
-            [switch]$OmitCompleteKey
+            [int]$DaysRead = -1,
+            [switch]$OmitCompleteKey,
+            [switch]$OmitDaysReadKey
         )
         $t = New-TestTenantContext
         $t.AvailableData = @($t.AvailableData) + 'PbiActivityData'
@@ -63361,6 +63367,11 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         # OmitCompleteKey reproduces a context that never carried the completeness answer at
         # all -- distinct from a measured $false, and it must book exactly as little.
         if (-not $OmitCompleteKey) { $t.PbiActivityComplete = $Complete }
+        # DaysRead defaults to "the whole window", matching a complete collection; a truncated
+        # fixture passes the real figure. OmitDaysReadKey is the partial-context shape.
+        if (-not $OmitDaysReadKey) {
+            $t.PbiActivityDaysRead = $(if ($DaysRead -ge 0) { $DaysRead } else { $Days })
+        }
         return $t
     }
 
@@ -63376,11 +63387,24 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
 
     # An all-F64 viewer: the one shape that books the PBI_VIEWER_FREE money.
     function script:New-Pbi176FreeViewerTenant {
-        param([int]$Days = 28)
+        param([int]$Days = 28, [bool]$Complete = $true, [int]$DaysRead = -1)
         return New-Pbi176Tenant -Rows @(
             (New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-f64')
             (New-Pbi176Row -Activity 'ViewDashboard' -WorkspaceId 'ws-f64')
-        ) -WorkspaceMap @{ 'ws-f64' = (New-Pbi176Ws -Name 'Finance Reporting' -Free) } -Days $Days
+        ) -WorkspaceMap @{ 'ws-f64' = (New-Pbi176Ws -Name 'Finance Reporting' -Free) } `
+          -Days $Days -Complete $Complete -DaysRead $DaysRead
+    }
+
+    # The same viewer across TWO qualifying workspaces, for the plural half of the
+    # count-aware capacity sentence.
+    function script:New-Pbi176FreeViewerTenantMulti {
+        return New-Pbi176Tenant -Rows @(
+            (New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-f64')
+            (New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-f64b')
+        ) -WorkspaceMap @{
+            'ws-f64'  = (New-Pbi176Ws -Name 'Finance Reporting' -Free)
+            'ws-f64b' = (New-Pbi176Ws -Name 'Sales Reporting' -Free)
+        }
     }
 
     It 'Scenario is registered with the expected contract' {
@@ -63488,7 +63512,11 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         $rec.Text | Should -Match ([regex]::Escape('Fabric (Free)'))
         $rec.Text | Should -Match 'semantic model'
         $rec.Text | Should -Match 'ViewDashboard, ViewReport' -Because 'the card names the viewer operations actually seen'
-        $rec.Text | Should -Match 'All 1 viewed workspace' -Because 'the card states how many qualifying workspaces were checked'
+        # Count-aware (Get-LoaCountPhrase, PR-A): at one workspace the number carries nothing
+        # and "All 1 viewed workspace(s)" was the "1 add-on(s)" class in customer prose.
+        $rec.Text | Should -Match 'The viewed workspace is on Fabric F64 or higher'
+        $rec.Text | Should -Not -Match 'All 1 viewed workspace'
+        $rec.Text | Should -Not -Match 'workspace\(s\)'
         $rec.Text | Should -Match ([regex]::Escape("Potential annual savings: $script:pbiEur$($script:pbiProAnnual.ToString('N2'))."))
     }
 
@@ -63520,7 +63548,10 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} $tenant
         $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
         $rec.Savings | Should -Be 0
-        $rec.Text | Should -Match 'PPU workspace Exec Analytics'
+        # Customer prose, not the internal token: "PPU workspace Exec Analytics" reached the
+        # card verbatim before, which reads as a product name rather than a reason.
+        $rec.Text | Should -Match ([regex]::Escape('This account still needs Power BI Pro -- workspace Exec Analytics is a Premium Per User workspace, which requires a PPU license for every viewer.'))
+        $rec.Text | Should -Not -Match 'PPU workspace'
     }
 
     It 'Blocks the downgrade on trial capacity and names the trial as the cause' {
@@ -63532,7 +63563,8 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} $tenant
         $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
         $rec.Savings | Should -Be 0
-        $rec.Text | Should -Match 'trial capacity workspace Pilot Space'
+        $rec.Text | Should -Match ([regex]::Escape('This account still needs Power BI Pro -- workspace Pilot Space is on trial capacity, which lapses to Pro when the trial ends.'))
+        $rec.Text | Should -Not -Match 'trial capacity workspace'
     }
 
     It 'Books the Pro reclaim for a measured zero on a COMPLETE activity log' {
@@ -63659,6 +63691,160 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         $fired[0].Category | Should -Be 'Power BI Activity Review'
     }
 
+    It 'Books NOTHING for a viewer verdict on a TRUNCATED log -- the role itself is unproven' {
+        # A viewer verdict is an ABSENCE claim twice over: zero author operations and zero
+        # workspaces outside qualifying capacity, both over the pages that happened to be
+        # read. An unread page can carry the EditReport, or the view on shared capacity, that
+        # reverses the answer -- so the seat stays a candidate but carries no figure.
+        $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176FreeViewerTenant -Complete $false -DaysRead 12)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Tag | Should -Be 'PBI_VIEWER_FREE' -Because 'the seat is still a real candidate and belongs on the same tile'
+        $rec.Tier | Should -Be 2
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'a zero card must never suppress a later scenario claim'
+        $rec.Text | Should -Match 'truncated'
+        $rec.Text | Should -Match ([regex]::Escape('the view-only role and the workspace set could not be confirmed'))
+        $rec.Text | Should -Match 'Power BI admin usage metrics'
+        # The money sentence is REPLACED, not merely unbooked: a savings line beside Savings=0
+        # is the contradiction this fix exists to remove.
+        $rec.Text | Should -Not -Match 'Potential annual savings'
+        $rec.Text | Should -Match ([regex]::Escape("Annual cost: $script:pbiEur$($script:pbiProAnnual.ToString('N2'))."))
+    }
+
+    It 'Control: the SAME viewer on a complete log still books the reclaim at Medium' {
+        $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176FreeViewerTenant -Complete $true)
+        $rec.Tag | Should -Be 'PBI_VIEWER_FREE'
+        $rec.Savings | Should -Be $script:pbiProAnnual
+        $rec.Confidence | Should -Be 'Medium'
+        ([string[]]$rec.Metadata['FlaggedSkus']) | Should -Contain 'POWER_BI_PRO'
+        $rec.Text | Should -Not -Match 'truncated'
+    }
+
+    It 'Books NOTHING for a viewer on a truncated log when the completeness key is ABSENT' {
+        $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176Tenant -Rows @(
+                (New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-f64')
+            ) -WorkspaceMap @{ 'ws-f64' = (New-Pbi176Ws -Name 'Finance Reporting' -Free) } -OmitCompleteKey)
+        $rec.Tag | Should -Be 'PBI_VIEWER_FREE'
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        $rec.Text | Should -Match 'truncated'
+    }
+
+    It 'Carries the truncation retraction on the BLOCKED card too' {
+        $tenant = New-Pbi176Tenant -Rows @(
+            (New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')
+        ) -WorkspaceMap @{ 'ws-pro' = (New-Pbi176Ws -Name 'Sales Shared') } -Complete $false -DaysRead 5
+        $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} $tenant
+        $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
+        $rec.Savings | Should -Be 0
+        $rec.Text | Should -Match 'truncated'
+        # Control: the same card on a complete log makes no such retraction.
+        $complete = New-Pbi176Tenant -Rows @(
+            (New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-pro')
+        ) -WorkspaceMap @{ 'ws-pro' = (New-Pbi176Ws -Name 'Sales Shared') }
+        (& $script:s176.Evaluate (New-Pbi176Ctx) @{} $complete).Text | Should -Not -Match 'truncated'
+    }
+
+    It 'Names the unresolvable capacity as an evidence gap, never as PPU' {
+        # The collector cannot tell a Premium Per User workspace from a capacity the admin API
+        # did not return, so the card states the gap instead of asserting a licensing fact.
+        $tenant = New-Pbi176Tenant -Rows @(
+            (New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-unres')
+        ) -WorkspaceMap @{ 'ws-unres' = (New-Pbi176Ws -Name 'Exec Analytics' -Unresolved) }
+        $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} $tenant
+        $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
+        $rec.Savings | Should -Be 0
+        $rec.Text | Should -Match ([regex]::Escape('workspace Exec Analytics is on a capacity the admin API did not return'))
+        $rec.Text | Should -Not -Match 'Premium Per User'
+        $rec.Text | Should -Not -Match 'PPU'
+    }
+
+    It 'Names a suspended qualifying capacity as inactive, not as never-on-capacity' {
+        $tenant = New-Pbi176Tenant -Rows @(
+            (New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-susp')
+        ) -WorkspaceMap @{ 'ws-susp' = (New-Pbi176Ws -Name 'Paused Space' -Suspended) }
+        $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} $tenant
+        $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
+        $rec.Text | Should -Match ([regex]::Escape('workspace Paused Space is on a capacity that is not active'))
+        $rec.Text | Should -Not -Match 'is not on F64\+/Premium capacity'
+    }
+
+    It 'Names the missing workspace id in customer words when the log recorded none' {
+        $tenant = New-Pbi176Tenant -Rows @(
+            (New-Pbi176Row -Activity 'ViewReport')
+        ) -WorkspaceMap @{}
+        $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} $tenant
+        $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
+        $rec.Text | Should -Match ([regex]::Escape('the activity log did not record which workspace the viewed content came from'))
+        $rec.Text | Should -Not -Match 'no workspace id'
+    }
+
+    It 'Uses the plural capacity sentence for more than one qualifying workspace' {
+        $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176FreeViewerTenantMulti)
+        $rec.Tag | Should -Be 'PBI_VIEWER_FREE'
+        $rec.Text | Should -Match 'All 2 viewed workspaces are on Fabric F64 or higher'
+        $rec.Text | Should -Not -Match 'workspace\(s\)'
+    }
+
+    It 'A truncated card names what it READ, never the full window it did not' {
+        # Saying "in the last 28 days of the activity log" and then "the log was truncated"
+        # asserts a full window and retracts it two sentences later.
+        $shelf = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176Tenant -Complete $false -DaysRead 9)
+        $shelf.Text | Should -Match 'cut short'
+        $shelf.Text | Should -Match '9 days of the Power BI activity log read before the collection was cut short'
+        $shelf.Text | Should -Not -Match 'last 28 days'
+
+        $viewer = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176FreeViewerTenant -Complete $false -DaysRead 3)
+        $viewer.Text | Should -Match 'cut short'
+        $viewer.Text | Should -Match '3 days of the Power BI activity log read before the collection was cut short'
+        $viewer.Text | Should -Not -Match 'last 28 days'
+
+        # Control: a complete log keeps the full-window wording and makes no cut-short claim.
+        $ok = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176Tenant -Complete $true)
+        $ok.Text | Should -Match 'last 28 days'
+        $ok.Text | Should -Not -Match 'cut short'
+    }
+
+    It 'Says a single day as "1 day", never "1 days"' {
+        $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176Tenant -Complete $false -DaysRead 1)
+        $rec.Text | Should -Match 'the 1 day of the Power BI activity log read before'
+        $rec.Text | Should -Not -Match '1 days'
+    }
+
+    It 'Quotes no day count at all when not one whole day was read' {
+        # There is no number that would be true here, so the card says what happened. The
+        # shelfware wording may claim no events; the VIEWER wording may not -- that branch
+        # only runs when events exist.
+        $shelf = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176Tenant -Complete $false -DaysRead 0)
+        $shelf.Text | Should -Match ([regex]::Escape('cut short before a full day was read, and no events had been recorded for this account in what was read'))
+        $shelf.Text | Should -Not -Match '0 days'
+
+        $viewer = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176FreeViewerTenant -Complete $false -DaysRead 0)
+        $viewer.Text | Should -Match ([regex]::Escape('cut short before a full day was read. In what was read, this account only viewed content'))
+        $viewer.Text | Should -Not -Match '0 days'
+        $viewer.Text | Should -Not -Match 'no events had been recorded' -Because 'this branch only runs when events DO exist'
+
+        # An ABSENT days-read key is unmeasured and renders the same weakest wording.
+        $absent = & $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176Tenant -Complete $false -OmitDaysReadKey)
+        $absent.Text | Should -Match 'cut short before a full day was read'
+    }
+
+    It 'Stands down for a 30-59-day ONBOARDING_WATCH primary, and fires without one' {
+        # 030 emits ONBOARDING_WATCH (Savings 0) INSTEAD OF NEVER_SIGNED_IN in the grace band,
+        # and Test-FullCostRemovalClaimed does not cover it -- so a 35-day-old account that
+        # has never signed in would otherwise book a full Pro reclaim under a savings-0 watch.
+        $ctx = New-Pbi176Ctx
+        $tenant = New-Pbi176Tenant
+        & $script:s176.Evaluate $ctx (New-Pbi176Prior -Tag 'ONBOARDING_WATCH' -Savings 0) $tenant |
+            Should -BeNullOrEmpty
+        # Control: the identical fixture without the watch prior books the reclaim.
+        $rec = & $script:s176.Evaluate $ctx @{} $tenant
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -Be $script:pbiProAnnual
+    }
+
     It 'Renders inside the assessment-text budget, with the euro figure in the last sentence' {
         foreach ($rec in @(
                 (& $script:s176.Evaluate (New-Pbi176Ctx) @{} (New-Pbi176Tenant)),
@@ -63716,6 +63902,48 @@ Describe 'Task 5 -- 095/175 stand down when Power BI activity is measured' {
             $r.Confidence | Should -Be 'Review'
             $r.Metadata.FlaggedSkus | Should -Contain 'POWER_BI_PRO'
             $r.Text | Should -Match 'Power BI Service usage is not captured'
+        }
+
+        It 'Still fires for a PPU-ONLY holder with the token present -- 176 refuses that seat' {
+            # 176 right-sizes the STANDALONE Pro and returns $null on a PPU co-hold (175 owns
+            # every Premium Per User question). Standing down for the PPU literals as well
+            # deleted this card and put nothing in its place -- the PR #152 receiver-predicate
+            # rule inverted: a stand-down may never be wider than the receiver's accept
+            # predicate.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'PBI_PREMIUM_PER_USER')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false; $ctx.SPTotal = 0
+            $tenant = New-TestTenantContext
+            $tenant.AvailableData = @($tenant.AvailableData) + 'PbiActivityData'
+            $results = @(Invoke-Scenarios -Scenarios @($script:t5s095) -Context $ctx -TenantContext $tenant)
+            $r = $results | Where-Object { $_.Tag -eq 'INACTIVE_ADDON' } | Select-Object -First 1
+            $r | Should -Not -BeNullOrEmpty -Because 'no other scenario picks this seat up'
+            $r.Metadata.FlaggedSkus | Should -Contain 'PBI_PREMIUM_PER_USER'
+            $r.Savings | Should -BeGreaterThan 0
+        }
+
+        It 'Still fires for the LEGACY PPU literal with the token present' {
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'POWER_BI_PREMIUM_PER_USER')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false; $ctx.SPTotal = 0
+            $tenant = New-TestTenantContext
+            $tenant.AvailableData = @($tenant.AvailableData) + 'PbiActivityData'
+            $results = @(Invoke-Scenarios -Scenarios @($script:t5s095) -Context $ctx -TenantContext $tenant)
+            @($results | Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus') -and $_.Metadata.FlaggedSkus -contains 'POWER_BI_PREMIUM_PER_USER' }).Count |
+                Should -Be 1
+        }
+
+        It 'Control: a PPU holder who ALSO holds the standalone Pro still loses only the Pro card' {
+            # 176 returns $null for this whole seat (PPU co-hold), so both SKUs are 095's --
+            # but the stand-down is keyed on the SKU, and only POWER_BI_PRO is in scope.
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('SPE_E3', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $false; $ctx.UsesMobile = $false; $ctx.SPTotal = 0
+            $tenant = New-TestTenantContext
+            $tenant.AvailableData = @($tenant.AvailableData) + 'PbiActivityData'
+            $results = @(Invoke-Scenarios -Scenarios @($script:t5s095) -Context $ctx -TenantContext $tenant)
+            @($results | Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus') -and $_.Metadata.FlaggedSkus -contains 'POWER_BI_PRO' }).Count | Should -Be 0
+            @($results | Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus') -and $_.Metadata.FlaggedSkus -contains 'PBI_PREMIUM_PER_USER' }).Count | Should -Be 1
         }
 
         It 'Control: the skip is SKU-precise -- a co-held non-PBI expensive SKU still fires with the token present' {

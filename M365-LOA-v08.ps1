@@ -306,7 +306,9 @@ $PstnData = Get-PstnData -ReportPeriod $ReportPeriod -SkippedWarnings $SkippedWa
 # 095/175 keep their SKU-only Power BI behaviour. -SkipPbiActivity short-circuits the call.
 $PbiData = @{
     PbiActivityLoaded = $false; PbiActivityComplete = $true; PbiActivityWindowDays = 0
+    PbiActivityDaysRead = 0
     PbiActivityProfile = @{}; WorkspaceMap = @{}; Capacities = @(); HasQualifyingPbiCapacity = $false
+    WorkspaceMapComplete = $true
     ActivityRowCount = 0; DayCount = 0; SkipReason = 'SkipPbiActivity'
 }
 if (-not $SkipPbiActivity) {
@@ -471,6 +473,10 @@ $TenantContext = @{
     PbiActivityLoaded        = ($PbiData.PbiActivityLoaded -eq $true)
     PbiActivityComplete      = ($PbiData.PbiActivityComplete -ne $false)
     PbiActivityWindowDays    = $PbiData.PbiActivityWindowDays
+    # How much of that window the collector actually drained. 176 reads it ONLY on a
+    # truncated run, where a card that still said "the last 28 days" would assert a full
+    # window and retract it two sentences later.
+    PbiActivityDaysRead      = [int]$PbiData.PbiActivityDaysRead
     PbiWorkspaceMap          = $PbiData.WorkspaceMap
     HasQualifyingPbiCapacity = ($PbiData.HasQualifyingPbiCapacity -eq $true)
     # Tenant family & cross-family gates

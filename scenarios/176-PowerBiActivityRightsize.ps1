@@ -27,10 +27,15 @@
 # "the last 90 days" over 28 days of evidence is the misread the clamp exists to prevent.
 #
 # Money contract: PBI_VIEWER_FREE and PBI_SHELFWARE on a COMPLETE log book Pro's annual list
-# price. PBI_SHELFWARE on a TRUNCATED log books 0 -- presence survives partial pages, absence
-# does not. PBI_VIEWER_BLOCKED books 0 (the "buy capacity, then free them" opportunity is a
-# tenant-level summary row, not a per-user reclaim). FlaggedSkus is stamped only where money
-# is booked, so a zero card can never suppress another scenario's claim (160:209 rule).
+# price. NEITHER books anything on a TRUNCATED log -- presence survives partial pages,
+# absence does not, and BOTH verdicts are absence claims. Shelfware is the obvious one (no
+# events at all), but a viewer verdict is an absence claim twice over: zero AUTHOR operations
+# and zero workspaces outside qualifying capacity, both asserted over the pages that happened
+# to be read. An unread page can carry the EditReport, or the view on shared capacity, that
+# reverses the answer. PBI_VIEWER_BLOCKED books 0 either way (the "buy capacity, then free
+# them" opportunity is a tenant-level summary row, not a per-user reclaim). FlaggedSkus is
+# stamped only where money is booked, so a zero card can never suppress another scenario's
+# claim (160:209 rule).
 @{
     # Category is deliberately DISTINCT from 175's 'Power BI Review' and 240's 'Power BI Pro
     # Overlap' (the 105/106 precedent): Get-PrimaryCategory rollups -- heatmap tile, Excel
@@ -49,6 +54,12 @@
         # Defer to 050-NoActivity (Priority 50): a user already flagged for FULL license
         # removal (zero workload activity) must not also get a partial Pro-removal rec.
         if ($priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC')) { return $null }
+        # 030-NeverSignedIn emits ONBOARDING_WATCH (savings 0, Priority 9999) INSTEAD OF
+        # NEVER_SIGNED_IN for a 30-59-day-old account, and Test-FullCostRemovalClaimed does
+        # not cover that tag -- so without this line a 35-day-old account that has never
+        # signed in would book a full Pro reclaim under a savings-0 watch primary. Blanket
+        # ContainsKey, matching the same guard's shape at 095:29.
+        if ($priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
         # A full-cost Tier-1 removal (030/040) already claims the whole AnnualCost, Pro's
         # euros included (review 2026-07 S5) -- see Test-FullCostRemovalClaimed's docstring.
         if (Test-FullCostRemovalClaimed $priorResults) { return $null }
@@ -102,6 +113,23 @@
         # absent state is a fixture / partial-context shape, and it fails closed.
         $complete = $tenant.ContainsKey('PbiActivityComplete') -and ($tenant.PbiActivityComplete -eq $true)
 
+        # How much of that window was actually read. Only consulted when $complete is false:
+        # a truncated card that says "in the last 28 days of the activity log" asserts a full
+        # window and then retracts it two sentences later, so the lead names what was read
+        # instead. Property-guarded, default 0 -- an absent key means the collector never
+        # reported it, and 0 renders the weakest (fewest-days-read) wording.
+        $daysRead = 0
+        if ($tenant.ContainsKey('PbiActivityDaysRead')) {
+            $parsedRead = 0
+            if ([int]::TryParse("$($tenant.PbiActivityDaysRead)", [ref]$parsedRead) -and $parsedRead -ge 0) {
+                $daysRead = $parsedRead
+            }
+        }
+        # "read before ..." rather than "that were read before ...": Get-LoaCountPhrase
+        # returns "1 day" for a count of one, and a relative clause would then have to agree
+        # with it ("that WAS read"). The participle sidesteps the agreement entirely.
+        $readPhrase = "the $(Get-LoaCountPhrase -Count $daysRead -Singular 'day' -Plural 'days') of the Power BI activity log read before the collection was cut short"
+
         # Profile keyed by UPN. The collector builds an OrdinalIgnoreCase hashtable, so no
         # case folding here. Named $pbiProfile, never $profile: $PROFILE is an automatic
         # variable and assigning it inside a scenario would be a live-session side effect.
@@ -131,6 +159,16 @@
             $groupNote = " The license is assigned through the group(s) $($ctx.LicenseGroups); change the group membership, not the user."
         }
 
+        # A truncated log is an evidence gap in BOTH the directions this scenario reads, and
+        # the two need different words. For the no-events branch it is absence of use that
+        # cannot be proved. For a viewer verdict it is the VERDICT itself: an unread page can
+        # carry an authoring operation, or a view on non-qualifying capacity, either of which
+        # reverses the answer -- so the card must not keep asserting the role and the
+        # workspace set it could not finish checking. The verify sentence is shared.
+        $truncAbsence = " The activity log for this run was truncated, so absence of use cannot be confirmed."
+        $truncVerdict = " The activity log for this run was truncated, so the view-only role and the workspace set could not be confirmed."
+        $truncVerify = " Consider verifying in the Power BI admin usage metrics before acting."
+
         $eventCount = 0
         if ($null -ne $pbiProfile -and $pbiProfile.ContainsKey('EventCount') -and $null -ne $pbiProfile['EventCount']) {
             $eventCount = [int]$pbiProfile['EventCount']
@@ -140,7 +178,18 @@
         if ($null -eq $pbiProfile -or $eventCount -le 0) {
             $rec = [Recommendation]::new()
             $rec.Tag = 'PBI_SHELFWARE'; $rec.Tier = 2; $rec.Confidence = 'Review'
-            $lead = "No Power BI activity was recorded for this account in the last $days days of the Power BI activity log. The account holds a standalone Power BI Pro license."
+            $holdsNote = " The account holds a standalone Power BI Pro license."
+            if ($complete) {
+                $lead = "No Power BI activity was recorded for this account in the last $days days of the Power BI activity log.$holdsNote"
+            }
+            elseif ($daysRead -gt 0) {
+                $lead = "No Power BI activity was recorded for this account in $readPhrase.$holdsNote"
+            }
+            else {
+                # Not one whole date drained its pages, so there is no day count that would be
+                # true -- the card says what happened instead of quoting a zero.
+                $lead = "The Power BI activity log collection was cut short before a full day was read, and no events had been recorded for this account in what was read.$holdsNote"
+            }
             if ($complete -and $priced) {
                 $rec.Text = "$lead Consider whether the license is still needed.$groupNote$bookNote"
                 $rec.Savings = $proAnnual
@@ -153,9 +202,8 @@
             else {
                 # Truncated log: presence would still be trustworthy, absence is not. The card
                 # stays visible (the seat is a real candidate) but books nothing and says why.
-                $trunc = " The activity log for this run was truncated, so absence of use cannot be confirmed. Consider verifying in the Power BI admin usage metrics before acting."
                 $tail = if ($priced) { $costNote } else { $unpricedNote }
-                $rec.Text = "$lead$trunc$groupNote$tail"
+                $rec.Text = "$lead$truncAbsence$truncVerify$groupNote$tail"
                 $rec.Savings = 0
             }
             return $rec
@@ -172,25 +220,56 @@
 
         # -- branch 3: viewers ------------------------------------------------------------
         if ($role -eq 'Viewer') {
-            $e = Resolve-PbiViewerEligibility -Profile $pbiProfile -WorkspaceMap $wsMap
+            # -UserProfile, not -Profile: the collector renamed the parameter so it cannot
+            # shadow PowerShell's automatic $PROFILE inside its own body.
+            $e = Resolve-PbiViewerEligibility -UserProfile $pbiProfile -WorkspaceMap $wsMap
             $viewerOps = @()
             if ($pbiProfile.ContainsKey('ViewerOps') -and $null -ne $pbiProfile['ViewerOps']) {
                 $viewerOps = @($pbiProfile['ViewerOps']) | Sort-Object
             }
             $opsText = if ($viewerOps.Count -gt 0) { " ($($viewerOps -join ', '))" } else { '' }
-            $lead = "In the last $days days of the Power BI activity log this account only viewed content$opsText."
+            if ($complete) {
+                $lead = "In the last $days days of the Power BI activity log this account only viewed content$opsText."
+            }
+            elseif ($daysRead -gt 0) {
+                $lead = "In $readPhrase this account only viewed content$opsText."
+            }
+            else {
+                # Events exist (this branch requires them) but no whole date completed, so the
+                # honest scope is "what was read", never a day count.
+                $lead = "The Power BI activity log collection was cut short before a full day was read. In what was read, this account only viewed content$opsText."
+            }
 
             $rec = [Recommendation]::new()
             $rec.Tier = 2
             if ($e.CanUseFree) {
                 $rec.Tag = 'PBI_VIEWER_FREE'
+                # The tag stays PBI_VIEWER_FREE on a truncated log: the seat is a real
+                # candidate and belongs on the same tile, it just carries no figure yet.
                 $wsCount = [int]$e.QualifyingWorkspaceCount
-                $capacity = " All $wsCount viewed workspace(s) are on Fabric F64 or higher, or on Premium P capacity, where view-only users do not need Power BI Pro."
+                # Count-aware, so a single workspace never renders as "All 1 viewed
+                # workspace(s)" (Get-LoaCountPhrase, PR-A) -- and at one workspace the number
+                # itself carries nothing, so the sentence names it instead of counting it.
+                $capacity = if ($wsCount -eq 1) {
+                    " The viewed workspace is on Fabric F64 or higher, or on Premium P capacity, where view-only users do not need Power BI Pro."
+                } else {
+                    " All $(Get-LoaCountPhrase -Count $wsCount -Singular 'viewed workspace') are on Fabric F64 or higher, or on Premium P capacity, where view-only users do not need Power BI Pro."
+                }
                 $action = " Consider whether this account could move to Fabric (Free)."
                 # Amendment 5: v1 checks the REPORT's workspace only. Free consumption also
                 # needs the semantic model on that capacity, so the condition is stated on the
                 # card and Confidence stays Medium -- never High.
                 $semantic = " This holds only if each report's semantic model is also hosted on that capacity -- confirm before changing the license."
+                if (-not $complete) {
+                    # A viewer verdict on a truncated log is an unproven ABSENCE claim in two
+                    # places at once (no authoring, no non-qualifying workspace), so the money
+                    # sentence is replaced by the retraction and the seat's own annual cost.
+                    $tail = if ($priced) { $costNote } else { $unpricedNote }
+                    $rec.Text = "$lead$capacity$action$semantic$truncVerdict$truncVerify$groupNote$tail"
+                    $rec.Savings = 0
+                    $rec.Confidence = 'Review'
+                    return $rec
+                }
                 $tail = if ($priced) { $bookNote } else { $unpricedNote }
                 $rec.Text = "$lead$capacity$action$semantic$groupNote$tail"
                 if ($priced) {
@@ -206,8 +285,9 @@
             }
 
             # Blocked: the licence stays, so this books nothing and stamps nothing. The
-            # blocker string already names the workspace, the PPU, the trial or the
-            # unresolvable id, so the card states the measured cause rather than a guess.
+            # blocker is already CUSTOMER PROSE naming the workspace, the Premium Per User
+            # licence, the trial, the inactive capacity or the unresolvable id, so the card
+            # states the measured cause rather than a guess.
             $rec.Tag = 'PBI_VIEWER_BLOCKED'
             $rec.Savings = 0
             $rec.Confidence = 'Review'
@@ -218,8 +298,12 @@
                 " This account still needs Power BI Pro -- $blocker."
             }
             $option = " Consider whether moving that content to F64+ or Premium P capacity would let view-only users work on Fabric (Free)."
+            # The blocker itself survives a partial read (a workspace that failed the check
+            # really did fail it), but the ROLE behind the card does not, so the retraction
+            # travels with this card too rather than letting it read as a settled verdict.
+            $truncNote = if ($complete) { '' } else { "$truncVerdict$truncVerify" }
             $tail = if ($priced) { $costNote } else { $unpricedNote }
-            $rec.Text = "$lead$reason$option$groupNote$tail"
+            $rec.Text = "$lead$reason$option$truncNote$groupNote$tail"
             return $rec
         }
 

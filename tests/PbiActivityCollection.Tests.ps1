@@ -285,81 +285,149 @@ Describe 'ConvertTo-PbiUserProfile' {
 Describe 'Resolve-PbiViewerEligibility' {
     BeforeAll {
         $script:map = @{
-            'ws-f64'   = @{ Name='Finance';   CapacityId='c1'; Sku='F64'; AllowsFreeViewers=$true;  IsPpu=$false; IsTrial=$false }
-            'ws-f64b'  = @{ Name='Sales';     CapacityId='c1'; Sku='F64'; AllowsFreeViewers=$true;  IsPpu=$false; IsTrial=$false }
-            'ws-pro'   = @{ Name='Shared';    CapacityId='';   Sku='';    AllowsFreeViewers=$false; IsPpu=$false; IsTrial=$false }
-            'ws-ppu'   = @{ Name='PpuSpace';  CapacityId='c2'; Sku='PPU'; AllowsFreeViewers=$false; IsPpu=$true;  IsTrial=$false }
-            'ws-trial' = @{ Name='TrialSpace';CapacityId='c3'; Sku='FT1'; AllowsFreeViewers=$false; IsPpu=$false; IsTrial=$true  }
+            'ws-f64'   = @{ Name='Finance';   CapacityId='c1'; Sku='F64'; CapacityState='Active'; AllowsFreeViewers=$true;  IsPpu=$false; IsTrial=$false }
+            'ws-f64b'  = @{ Name='Sales';     CapacityId='c1'; Sku='F64'; CapacityState='Active'; AllowsFreeViewers=$true;  IsPpu=$false; IsTrial=$false }
+            'ws-pro'   = @{ Name='Shared';    CapacityId='';   Sku='';    CapacityState='';       AllowsFreeViewers=$false; IsPpu=$false; IsTrial=$false }
+            'ws-ppu'   = @{ Name='PpuSpace';  CapacityId='c2'; Sku='PPU'; CapacityState='Active'; AllowsFreeViewers=$false; IsPpu=$true;  IsTrial=$false }
+            'ws-trial' = @{ Name='TrialSpace';CapacityId='c3'; Sku='FT1'; CapacityState='Active'; AllowsFreeViewers=$false; IsPpu=$false; IsTrial=$true  }
             'ws-noflag'= @{ Name='NoFlag';    CapacityId='c1'; Sku='F64'; AllowsFreeViewers=$true;  IsPpu=$false }
+            # An F64 the admin API returned as Suspended: the SKU qualifies, the state does
+            # not, and that is a different customer conversation from never having been on
+            # capacity -- which is what the InactiveCapacity blocker exists to say.
+            'ws-susp'  = @{ Name='Paused';    CapacityId='c4'; Sku='F64'; CapacityState='Suspended'; AllowsFreeViewers=$false; IsPpu=$false; IsTrial=$false }
+            # Dedicated, but the capacity was absent from the admin capacity list. v1 read
+            # this as PPU; it is genuinely unresolvable and the card must say so.
+            'ws-unres' = @{ Name='Unresolved';CapacityId='c9'; Sku='';    CapacityState='';       AllowsFreeViewers=$false; IsPpu=$false; IsTrial=$false; IsUnresolvedCapacity=$true }
         }
     }
 
     It 'Allows Free when every viewed workspace qualifies, and counts them' {
-        $r = Resolve-PbiViewerEligibility -Profile @{ Role='Viewer'; ViewedWorkspaceIds=@('ws-f64','ws-f64b') } -WorkspaceMap $script:map
+        $r = Resolve-PbiViewerEligibility -UserProfile @{ Role='Viewer'; ViewedWorkspaceIds=@('ws-f64','ws-f64b') } -WorkspaceMap $script:map
         $r.CanUseFree | Should -BeTrue
         $r.Blocker | Should -BeNullOrEmpty
+        $r.BlockerCode | Should -BeNullOrEmpty
         $r.QualifyingWorkspaceCount | Should -Be 2
         $r.BlockedWorkspaceCount | Should -Be 0
     }
 
     It 'Blocks when any viewed workspace is shared Pro (not on capacity)' {
-        $r = Resolve-PbiViewerEligibility -Profile @{ Role='Viewer'; ViewedWorkspaceIds=@('ws-f64','ws-pro') } -WorkspaceMap $script:map
+        $r = Resolve-PbiViewerEligibility -UserProfile @{ Role='Viewer'; ViewedWorkspaceIds=@('ws-f64','ws-pro') } -WorkspaceMap $script:map
         $r.CanUseFree | Should -BeFalse
-        $r.Blocker | Should -Match 'not on F64'
+        $r.BlockerCode | Should -Be 'NotOnCapacity'
+        # Blocker is now CUSTOMER PROSE: 176 splices it after "This account still needs
+        # Power BI Pro -- ", so it has to read as a clause, not as an internal token.
+        $r.Blocker | Should -Be 'workspace Shared is not on F64+/Premium capacity'
         $r.QualifyingWorkspaceCount | Should -Be 1
         $r.BlockedWorkspaceCount | Should -Be 1
     }
 
-    It 'Blocks a PPU workspace even though it sits on dedicated capacity' {
-        $r = Resolve-PbiViewerEligibility -Profile @{ Role='Viewer'; ViewedWorkspaceIds=@('ws-ppu') } -WorkspaceMap $script:map
+    It 'Blocks a PPU workspace and says Premium Per User in customer words' {
+        $r = Resolve-PbiViewerEligibility -UserProfile @{ Role='Viewer'; ViewedWorkspaceIds=@('ws-ppu') } -WorkspaceMap $script:map
         $r.CanUseFree | Should -BeFalse
-        $r.Blocker | Should -Match 'PPU'
+        $r.BlockerCode | Should -Be 'Ppu'
+        $r.Blocker | Should -Be 'workspace PpuSpace is a Premium Per User workspace, which requires a PPU license for every viewer'
         $r.BlockedWorkspaceCount | Should -Be 1
     }
 
     It 'Blocks a trial capacity workspace (60-day trial falls back to Pro)' {
-        $r = Resolve-PbiViewerEligibility -Profile @{ Role='Viewer'; ViewedWorkspaceIds=@('ws-trial') } -WorkspaceMap $script:map
+        $r = Resolve-PbiViewerEligibility -UserProfile @{ Role='Viewer'; ViewedWorkspaceIds=@('ws-trial') } -WorkspaceMap $script:map
         $r.CanUseFree | Should -BeFalse
-        $r.Blocker | Should -Match 'trial'
+        $r.BlockerCode | Should -Be 'Trial'
+        $r.Blocker | Should -Be 'workspace TrialSpace is on trial capacity, which lapses to Pro when the trial ends'
         $r.BlockedWorkspaceCount | Should -Be 1
     }
 
-    It 'Blocks an unknown workspace id (capacity cannot be proved)' {
-        $r = Resolve-PbiViewerEligibility -Profile @{ Role='Viewer'; ViewedWorkspaceIds=@('ws-missing') } -WorkspaceMap $script:map
+    It 'Blocks an unknown workspace id, naming the id and not a capacity verdict' {
+        $r = Resolve-PbiViewerEligibility -UserProfile @{ Role='Viewer'; ViewedWorkspaceIds=@('ws-missing') } -WorkspaceMap $script:map
         $r.CanUseFree | Should -BeFalse
-        $r.Blocker | Should -Match 'unknown workspace'
+        $r.BlockerCode | Should -Be 'UnknownWorkspace'
+        $r.Blocker | Should -Be "a viewed workspace (id ws-missing) is not in the tenant's workspace inventory, so its capacity could not be confirmed"
         $r.BlockedWorkspaceCount | Should -Be 1
     }
 
-    It 'Reports the unknown-id blocker ahead of a PPU blocker (rule order 3 before 4)' {
-        $r = Resolve-PbiViewerEligibility -Profile @{ Role='Viewer'; ViewedWorkspaceIds=@('ws-ppu','ws-missing') } -WorkspaceMap $script:map
+    It 'Blocks a workspace whose capacity the admin API did not return, and does NOT call it PPU' {
+        # v1 coerced this shape into "PPU workspace <name>", which states a licensing fact
+        # about the workspace that was never measured. It is an evidence gap and says so.
+        $r = Resolve-PbiViewerEligibility -UserProfile @{ Role='Viewer'; ViewedWorkspaceIds=@('ws-unres') } -WorkspaceMap $script:map
         $r.CanUseFree | Should -BeFalse
-        $r.Blocker | Should -Match 'unknown workspace'
+        $r.BlockerCode | Should -Be 'UnresolvedCapacity'
+        $r.Blocker | Should -Be 'workspace Unresolved is on a capacity the admin API did not return, so it could not be confirmed as F64+/Premium capacity'
         $r.Blocker | Should -Not -Match 'PPU'
+        $r.Blocker | Should -Not -Match 'Premium Per User'
+        $r.BlockedWorkspaceCount | Should -Be 1
+    }
+
+    It 'Blocks a SKU-qualifying capacity that is not Active with its own cause, not "not on capacity"' {
+        $r = Resolve-PbiViewerEligibility -UserProfile @{ Role='Viewer'; ViewedWorkspaceIds=@('ws-susp') } -WorkspaceMap $script:map
+        $r.CanUseFree | Should -BeFalse
+        $r.BlockerCode | Should -Be 'InactiveCapacity'
+        $r.Blocker | Should -Be 'workspace Paused is on a capacity that is not active'
+        $r.BlockedWorkspaceCount | Should -Be 1
+    }
+
+    It 'Control: a NON-qualifying sku with an inactive state still reads as not on capacity' {
+        # The InactiveCapacity cause requires the SKU to qualify. An A1 that is also
+        # suspended was never free-viewer capable in the first place, so promoting it to
+        # "just needs resuming" would invent an option the tenant does not have.
+        $map = @{ 'ws-a1' = @{ Name='Embedded'; Sku='A1'; CapacityState='Suspended'; AllowsFreeViewers=$false } }
+        $r = Resolve-PbiViewerEligibility -UserProfile @{ Role='Viewer'; ViewedWorkspaceIds=@('ws-a1') } -WorkspaceMap $map
+        $r.BlockerCode | Should -Be 'NotOnCapacity'
+        $r.Blocker | Should -Be 'workspace Embedded is not on F64+/Premium capacity'
+    }
+
+    It 'Reports the unknown-id blocker ahead of a PPU blocker (rule order 3 before 5)' {
+        $r = Resolve-PbiViewerEligibility -UserProfile @{ Role='Viewer'; ViewedWorkspaceIds=@('ws-ppu','ws-missing') } -WorkspaceMap $script:map
+        $r.CanUseFree | Should -BeFalse
+        $r.BlockerCode | Should -Be 'UnknownWorkspace'
+        $r.Blocker | Should -Not -Match 'Premium Per User'
+    }
+
+    It 'Reports the unresolved-capacity blocker ahead of a PPU blocker (rule order 4 before 5)' {
+        $r = Resolve-PbiViewerEligibility -UserProfile @{ Role='Viewer'; ViewedWorkspaceIds=@('ws-ppu','ws-unres') } -WorkspaceMap $script:map
+        $r.BlockerCode | Should -Be 'UnresolvedCapacity'
+        $r.Blocker | Should -Not -Match 'Premium Per User'
+    }
+
+    It 'Reports the inactive-capacity blocker ahead of a plain not-on-capacity one (rule order 7 before 8)' {
+        $r = Resolve-PbiViewerEligibility -UserProfile @{ Role='Viewer'; ViewedWorkspaceIds=@('ws-pro','ws-susp') } -WorkspaceMap $script:map
+        $r.BlockerCode | Should -Be 'InactiveCapacity'
+        $r.Blocker | Should -Not -Match 'not on F64'
     }
 
     It 'Blocks a viewer whose view events carry no workspace id' {
-        $r = Resolve-PbiViewerEligibility -Profile @{ Role='Viewer'; ViewedWorkspaceIds=@() } -WorkspaceMap $script:map
+        $r = Resolve-PbiViewerEligibility -UserProfile @{ Role='Viewer'; ViewedWorkspaceIds=@() } -WorkspaceMap $script:map
         $r.CanUseFree | Should -BeFalse
-        $r.Blocker | Should -Match 'no workspace id'
+        $r.BlockerCode | Should -Be 'NoWorkspaceId'
+        $r.Blocker | Should -Be 'the activity log did not record which workspace the viewed content came from, so its capacity could not be checked'
         $r.QualifyingWorkspaceCount | Should -Be 0
         $r.BlockedWorkspaceCount | Should -Be 0
     }
 
     It 'Blocks a viewer whose workspace set is absent entirely' {
-        $r = Resolve-PbiViewerEligibility -Profile @{ Role='Viewer' } -WorkspaceMap $script:map
+        $r = Resolve-PbiViewerEligibility -UserProfile @{ Role='Viewer' } -WorkspaceMap $script:map
         $r.CanUseFree | Should -BeFalse
-        $r.Blocker | Should -Match 'no workspace id'
+        $r.BlockerCode | Should -Be 'NoWorkspaceId'
+    }
+
+    It 'Every blocker string is a clause with no trailing period, ready to splice into a card' {
+        # 176 renders "This account still needs Power BI Pro -- <blocker>." so a blocker
+        # carrying its own period would render a double stop and split the bullet.
+        foreach ($ids in @(@('ws-pro'), @('ws-ppu'), @('ws-trial'), @('ws-missing'), @('ws-unres'), @('ws-susp'), @())) {
+            $r = Resolve-PbiViewerEligibility -UserProfile @{ Role='Viewer'; ViewedWorkspaceIds=$ids } -WorkspaceMap $script:map
+            $r.Blocker | Should -Not -BeNullOrEmpty
+            $r.Blocker | Should -Not -Match '\.$'
+            $r.Blocker | Should -MatchExactly '^[a-z]' -Because 'the clause continues a sentence the caller opened'
+        }
     }
 
     It 'Reports an Author profile as not a viewer' {
-        $r = Resolve-PbiViewerEligibility -Profile @{ Role='Author'; ViewedWorkspaceIds=@('ws-f64') } -WorkspaceMap $script:map
+        $r = Resolve-PbiViewerEligibility -UserProfile @{ Role='Author'; ViewedWorkspaceIds=@('ws-f64') } -WorkspaceMap $script:map
         $r.CanUseFree | Should -BeFalse
         $r.Blocker | Should -Be 'not a viewer'
     }
 
     It 'Treats a map entry without an IsTrial key as not trial (property guard)' {
-        $r = Resolve-PbiViewerEligibility -Profile @{ Role='Viewer'; ViewedWorkspaceIds=@('ws-noflag') } -WorkspaceMap $script:map
+        $r = Resolve-PbiViewerEligibility -UserProfile @{ Role='Viewer'; ViewedWorkspaceIds=@('ws-noflag') } -WorkspaceMap $script:map
         $r.CanUseFree | Should -BeTrue
         $r.QualifyingWorkspaceCount | Should -Be 1
     }
@@ -367,16 +435,27 @@ Describe 'Resolve-PbiViewerEligibility' {
     It 'Accepts a HashSet workspace collection as well as an array' {
         $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         [void]$set.Add('ws-f64')
-        $r = Resolve-PbiViewerEligibility -Profile @{ Role='Viewer'; ViewedWorkspaceIds=$set } -WorkspaceMap $script:map
+        $r = Resolve-PbiViewerEligibility -UserProfile @{ Role='Viewer'; ViewedWorkspaceIds=$set } -WorkspaceMap $script:map
         $r.CanUseFree | Should -BeTrue
         $r.QualifyingWorkspaceCount | Should -Be 1
     }
 
-    It 'Always returns all four contract keys' {
-        $r = Resolve-PbiViewerEligibility -Profile @{ Role='Unknown' } -WorkspaceMap $script:map
-        foreach ($key in @('CanUseFree','Blocker','QualifyingWorkspaceCount','BlockedWorkspaceCount')) {
+    It 'Always returns all five contract keys' {
+        $r = Resolve-PbiViewerEligibility -UserProfile @{ Role='Unknown' } -WorkspaceMap $script:map
+        foreach ($key in @('CanUseFree','Blocker','BlockerCode','QualifyingWorkspaceCount','BlockedWorkspaceCount')) {
             $r.ContainsKey($key) | Should -BeTrue -Because "$key is part of the return contract"
         }
+        # The NotViewer state deliberately keeps the internal string: it is unreachable from
+        # a customer card, because 176 only enters its blocked branch once the role IS Viewer.
+        $r.Blocker | Should -Be 'not a viewer'
+        $r.BlockerCode | Should -Be 'NotViewer'
+    }
+
+    It 'Rejects -Profile, so the parameter can never shadow the automatic $PROFILE again' {
+        # A guard that cannot fail is not a guard: if the parameter were renamed back, the
+        # call below would bind and this test would stop failing.
+        { Resolve-PbiViewerEligibility -Profile @{ Role='Viewer' } -WorkspaceMap $script:map } |
+            Should -Throw -ExpectedMessage '*Profile*'
     }
 }
 
@@ -851,9 +930,13 @@ Describe 'Get-PbiData -- happy path over a two-day window' {
         $ws.Name | Should -Be 'Finance'
     }
 
-    It 'Maps a dedicated workspace whose capacity is absent from the list as PPU' {
+    It 'Maps a dedicated workspace whose capacity is absent from the list as UNRESOLVED, not PPU' {
+        # It may be PPU, or it may be a capacity the admin API did not return -- the two are
+        # indistinguishable from here, so the entry records the gap instead of asserting PPU.
+        # Either way a free viewer is not credited, so the money outcome is unchanged.
         $ws = $script:PbiHappy.WorkspaceMap['ws-ppu']
-        $ws.IsPpu | Should -BeTrue
+        $ws.IsUnresolvedCapacity | Should -BeTrue
+        $ws.IsPpu | Should -BeFalse
         $ws.AllowsFreeViewers | Should -BeFalse
         $ws.IsTrial | Should -BeFalse
     }
@@ -873,14 +956,26 @@ Describe 'Get-PbiData -- happy path over a two-day window' {
         $script:PbiHappy.PbiActivityProfile['viewer@t.com'].ViewedWorkspaceIds | Should -Contain 'ws-f64'
     }
 
-    It 'Counts the activity rows and the days requested' {
-        $script:PbiHappy.ActivityRowCount | Should -Be 2
-        $script:PbiHappy.DayCount | Should -Be 2
+    It 'Counts the activity rows and the DATES requested (N+1 for a window opening mid-day)' {
+        # The fixture clock is 2026-09-01T12:00:00Z, so a 2-day window runs from
+        # 2026-08-30T12:00Z and touches THREE UTC dates: 08-30, 08-31 and 09-01. DayCount is
+        # date requests made; PbiActivityWindowDays stays the rolling 2 the cards print.
+        $script:PbiHappy.ActivityRowCount | Should -Be 3
+        $script:PbiHappy.DayCount | Should -Be 3
         $script:PbiHappy.PbiActivityWindowDays | Should -Be 2
     }
 
-    It 'Issues exactly one activity request per day in the window' {
-        Should -Invoke Invoke-PbiAdminRest -ModuleName PbiActivityCollection -Times 2 -Exactly -ParameterFilter { $Uri -match 'activityevents' } -Scope Describe
+    It 'Reports every requested date as fully read on a complete run' {
+        $script:PbiHappy.PbiActivityDaysRead | Should -Be 3
+        $script:PbiHappy.PbiActivityDaysRead | Should -Be $script:PbiHappy.DayCount
+    }
+
+    It 'Reports the workspace list as complete when it drained on a short page' {
+        $script:PbiHappy.WorkspaceMapComplete | Should -BeTrue
+    }
+
+    It 'Issues exactly one activity request per DATE the window touches' {
+        Should -Invoke Invoke-PbiAdminRest -ModuleName PbiActivityCollection -Times 3 -Exactly -ParameterFilter { $Uri -match 'activityevents' } -Scope Describe
     }
 
     It 'Asks for a single whole UTC calendar day per request' {
@@ -890,7 +985,7 @@ Describe 'Get-PbiData -- happy path over a two-day window' {
     }
 
     It 'Resolves the eligibility of the collected viewer against the collected workspace map' {
-        $r = Resolve-PbiViewerEligibility -Profile $script:PbiHappy.PbiActivityProfile['viewer@t.com'] -WorkspaceMap $script:PbiHappy.WorkspaceMap
+        $r = Resolve-PbiViewerEligibility -UserProfile $script:PbiHappy.PbiActivityProfile['viewer@t.com'] -WorkspaceMap $script:PbiHappy.WorkspaceMap
         $r.CanUseFree | Should -BeTrue
         $r.QualifyingWorkspaceCount | Should -Be 1
     }
@@ -926,13 +1021,14 @@ Describe 'Get-PbiData -- continuation paging within one day' {
     }
 
     It 'Keeps the rows from both pages of the continued day' {
+        # Only 2026-08-31 carries rows in this mock; the other two dates come back empty.
         $script:PbiCont.ActivityRowCount | Should -Be 2
         $script:PbiCont.PbiActivityProfile.ContainsKey('p1@t.com') | Should -BeTrue
         $script:PbiCont.PbiActivityProfile.ContainsKey('p2@t.com') | Should -BeTrue
     }
 
-    It 'Makes three activity requests for a two-day window with one continuation' {
-        Should -Invoke Invoke-PbiAdminRest -ModuleName PbiActivityCollection -Times 3 -Exactly -ParameterFilter { $Uri -match 'activityevents' } -Scope Describe
+    It 'Makes four activity requests for a two-day window (three dates) with one continuation' {
+        Should -Invoke Invoke-PbiAdminRest -ModuleName PbiActivityCollection -Times 4 -Exactly -ParameterFilter { $Uri -match 'activityevents' } -Scope Describe
     }
 
     It 'Follows the continuationUri the response supplied' {
@@ -1000,7 +1096,10 @@ Describe 'Get-PbiData -- Fabric trial capacity' {
         $res.HasQualifyingPbiCapacity | Should -BeTrue
     }
 
-    It 'Does not credit a suspended F64 as a qualifying capacity (State is read)' {
+    It 'Does not credit a suspended F64, on the tenant flag OR on a workspace sitting on it' {
+        # The tenant flag always read State; the WORKSPACE map copied the SKU-only flag, so a
+        # Suspended F64 said "no qualifying capacity" tenant-wide while every workspace on it
+        # still said "free viewers welcome" -- and 176 books money off the workspace answer.
         Mock Write-Log      -ModuleName PbiActivityCollection {}
         Mock Write-Host     -ModuleName PbiActivityCollection {}
         Mock Write-Progress -ModuleName PbiActivityCollection {}
@@ -1010,11 +1109,44 @@ Describe 'Get-PbiData -- Fabric trial capacity' {
             if ($Uri -match 'capacities') {
                 return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'cap-f64'; sku = 'F64'; state = 'Suspended' }) }
             }
-            if ($Uri -match 'groups') { return [pscustomobject]@{ value = @() } }
+            if ($Uri -match 'groups') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'ws-susp'; name = 'Paused'; isOnDedicatedCapacity = $true; capacityId = 'cap-f64' }) }
+            }
             return [pscustomobject]@{ activityEventEntities = @(); continuationToken = $null }
         }
         $res = Get-PbiData -ReportPeriod 'D1' -ConnectionState (Get-PbiTestConnection) -Now (Get-PbiTestNow)
         $res.HasQualifyingPbiCapacity | Should -BeFalse
+        $ws = $res.WorkspaceMap['ws-susp']
+        $ws.AllowsFreeViewers | Should -BeFalse
+        $ws.CapacityState | Should -Be 'Suspended'
+        $ws.Sku | Should -Be 'F64'
+        # And the card cause is the inactive capacity, not a bare "not on capacity".
+        $e = Resolve-PbiViewerEligibility -UserProfile @{ Role='Viewer'; ViewedWorkspaceIds=@('ws-susp') } -WorkspaceMap $res.WorkspaceMap
+        $e.CanUseFree | Should -BeFalse
+        $e.BlockerCode | Should -Be 'InactiveCapacity'
+        $e.Blocker | Should -Be 'workspace Paused is on a capacity that is not active'
+    }
+
+    It 'Control: the SAME F64 in an Active state credits both the tenant flag and its workspace' {
+        Mock Write-Log      -ModuleName PbiActivityCollection {}
+        Mock Write-Host     -ModuleName PbiActivityCollection {}
+        Mock Write-Progress -ModuleName PbiActivityCollection {}
+        Mock Get-PbiAccessToken -ModuleName PbiActivityCollection { 'tok-1' }
+        Mock Invoke-PbiAdminRest -ModuleName PbiActivityCollection {
+            param($AccessToken, $Uri, $MaxRetries)
+            if ($Uri -match 'capacities') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'cap-f64'; sku = 'F64'; state = 'Active' }) }
+            }
+            if ($Uri -match 'groups') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'ws-susp'; name = 'Paused'; isOnDedicatedCapacity = $true; capacityId = 'cap-f64' }) }
+            }
+            return [pscustomobject]@{ activityEventEntities = @(); continuationToken = $null }
+        }
+        $res = Get-PbiData -ReportPeriod 'D1' -ConnectionState (Get-PbiTestConnection) -Now (Get-PbiTestNow)
+        $res.HasQualifyingPbiCapacity | Should -BeTrue
+        $res.WorkspaceMap['ws-susp'].AllowsFreeViewers | Should -BeTrue
+        $e = Resolve-PbiViewerEligibility -UserProfile @{ Role='Viewer'; ViewedWorkspaceIds=@('ws-susp') } -WorkspaceMap $res.WorkspaceMap
+        $e.CanUseFree | Should -BeTrue
     }
 
     It 'Credits an F64 whose state the API did not report (absent state reads as Active)' {
@@ -1027,11 +1159,228 @@ Describe 'Get-PbiData -- Fabric trial capacity' {
             if ($Uri -match 'capacities') {
                 return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'cap-f64'; sku = 'F64' }) }
             }
-            if ($Uri -match 'groups') { return [pscustomobject]@{ value = @() } }
+            if ($Uri -match 'groups') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'ws-nostate'; name = 'Unreported'; isOnDedicatedCapacity = $true; capacityId = 'cap-f64' }) }
+            }
             return [pscustomobject]@{ activityEventEntities = @(); continuationToken = $null }
         }
         $res = Get-PbiData -ReportPeriod 'D1' -ConnectionState (Get-PbiTestConnection) -Now (Get-PbiTestNow)
         $res.HasQualifyingPbiCapacity | Should -BeTrue
+        # The workspace read has to AGREE with the tenant flag: refusing to credit a capacity
+        # the API simply did not describe would silently withdraw a real entitlement.
+        $res.WorkspaceMap['ws-nostate'].AllowsFreeViewers | Should -BeTrue
+        $e = Resolve-PbiViewerEligibility -UserProfile @{ Role='Viewer'; ViewedWorkspaceIds=@('ws-nostate') } -WorkspaceMap $res.WorkspaceMap
+        $e.CanUseFree | Should -BeTrue
+    }
+
+    It 'Reads a whole-word "trial" in the capacity displayName as a trial, even on a plain F64' {
+        # A Fabric trial can be provisioned as a plain F64 and would then carry no FT* SKU
+        # marker at all, reading as permanent qualifying capacity. The LIVE displayName shape
+        # is UNVERIFIED (no tenant with an active trial has been run), so this is a
+        # conservative second catch, never the primary signal.
+        Mock Write-Log      -ModuleName PbiActivityCollection {}
+        Mock Write-Host     -ModuleName PbiActivityCollection {}
+        Mock Write-Progress -ModuleName PbiActivityCollection {}
+        Mock Get-PbiAccessToken -ModuleName PbiActivityCollection { 'tok-1' }
+        Mock Invoke-PbiAdminRest -ModuleName PbiActivityCollection {
+            param($AccessToken, $Uri, $MaxRetries)
+            if ($Uri -match 'capacities') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'cap-t'; displayName = 'Trial-2026'; sku = 'F64'; state = 'Active' }) }
+            }
+            if ($Uri -match 'groups') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'ws-t'; name = 'Pilot Space'; isOnDedicatedCapacity = $true; capacityId = 'cap-t' }) }
+            }
+            return [pscustomobject]@{ activityEventEntities = @(); continuationToken = $null }
+        }
+        $res = Get-PbiData -ReportPeriod 'D1' -ConnectionState (Get-PbiTestConnection) -Now (Get-PbiTestNow)
+        @($res.Capacities)[0].IsTrial | Should -BeTrue
+        $res.WorkspaceMap['ws-t'].IsTrial | Should -BeTrue
+        $e = Resolve-PbiViewerEligibility -UserProfile @{ Role='Viewer'; ViewedWorkspaceIds=@('ws-t') } -WorkspaceMap $res.WorkspaceMap
+        $e.BlockerCode | Should -Be 'Trial'
+        $e.Blocker | Should -Be 'workspace Pilot Space is on trial capacity, which lapses to Pro when the trial ends'
+    }
+
+    It 'Control: a displayName that merely CONTAINS the letters of trial is not a trial' {
+        # The word boundary is what keeps "Central-Industrial" out of it -- a substring match
+        # would read an ordinary capacity as doomed and refuse every reclaim on it.
+        Mock Write-Log      -ModuleName PbiActivityCollection {}
+        Mock Write-Host     -ModuleName PbiActivityCollection {}
+        Mock Write-Progress -ModuleName PbiActivityCollection {}
+        Mock Get-PbiAccessToken -ModuleName PbiActivityCollection { 'tok-1' }
+        Mock Invoke-PbiAdminRest -ModuleName PbiActivityCollection {
+            param($AccessToken, $Uri, $MaxRetries)
+            if ($Uri -match 'capacities') {
+                return [pscustomobject]@{ value = @(
+                    [pscustomobject]@{ id = 'cap-a'; displayName = 'Finance';            sku = 'F64'; state = 'Active' }
+                    [pscustomobject]@{ id = 'cap-b'; displayName = 'Central-Industrial'; sku = 'F64'; state = 'Active' }
+                ) }
+            }
+            if ($Uri -match 'groups') { return [pscustomobject]@{ value = @() } }
+            return [pscustomobject]@{ activityEventEntities = @(); continuationToken = $null }
+        }
+        $res = Get-PbiData -ReportPeriod 'D1' -ConnectionState (Get-PbiTestConnection) -Now (Get-PbiTestNow)
+        foreach ($c in @($res.Capacities)) { $c.IsTrial | Should -BeFalse -Because "$($c.DisplayName) is not a trial" }
+        $res.HasQualifyingPbiCapacity | Should -BeTrue
+    }
+}
+
+Describe 'Get-PbiData -- a resolvable PPU capacity still maps as PPU' {
+    # The positive control for the unresolved-capacity split above. It lives in its OWN
+    # Describe because the happy-path block pins request counts with -Scope Describe, and an
+    # extra It that calls Get-PbiData would inflate them.
+    It 'Control: a capacity that IS in the list with a PPU sku really does map as PPU' {
+        Mock Write-Log      -ModuleName PbiActivityCollection {}
+        Mock Write-Host     -ModuleName PbiActivityCollection {}
+        Mock Write-Progress -ModuleName PbiActivityCollection {}
+        Mock Get-PbiAccessToken -ModuleName PbiActivityCollection { 'tok-1' }
+        Mock Invoke-PbiAdminRest -ModuleName PbiActivityCollection {
+            param($AccessToken, $Uri, $MaxRetries)
+            if ($Uri -match 'capacities') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'cap-ppu'; displayName = 'Exec'; sku = 'PPU'; state = 'Active' }) }
+            }
+            if ($Uri -match 'groups') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'ws-ppu'; name = 'PpuSpace'; isOnDedicatedCapacity = $true; capacityId = 'cap-ppu' }) }
+            }
+            return [pscustomobject]@{ activityEventEntities = @(); continuationToken = $null }
+        }
+        $res = Get-PbiData -ReportPeriod 'D1' -ConnectionState (Get-PbiTestConnection) -Now (Get-PbiTestNow)
+        $ws = $res.WorkspaceMap['ws-ppu']
+        $ws.IsPpu | Should -BeTrue
+        $ws.IsUnresolvedCapacity | Should -BeFalse
+        $ws.Sku | Should -Be 'PPU'
+    }
+}
+
+Describe 'Get-PbiData -- the day requests cover the rolling window, not N calendar days' {
+    # Get-PbiActivityWindow advertises [Now-N, Now]. Requesting the last N calendar DATES
+    # instead silently dropped the opening day's remaining hours: on the fixture clock
+    # (2026-09-01T12:00:00Z) a 2-day window never read 2026-08-30 12:00-23:59, while the card
+    # still said "the last 2 days". Every UTC date the window touches is now requested, which
+    # is N+1 dates whenever the window opens part-way through a day -- and it always does,
+    # unless the run starts at exactly 00:00:00Z, where the extra date is the run date itself.
+    BeforeAll {
+        Mock Write-Log      -ModuleName PbiActivityCollection {}
+        Mock Write-Host     -ModuleName PbiActivityCollection {}
+        Mock Write-Progress -ModuleName PbiActivityCollection {}
+        Mock Get-PbiAccessToken -ModuleName PbiActivityCollection { 'tok-1' }
+        # A Mock body keeps THIS file's session state, so $script: reaches the recorder.
+        $script:PbiWinUris = [System.Collections.Generic.List[string]]::new()
+        Mock Invoke-PbiAdminRest -ModuleName PbiActivityCollection {
+            param($AccessToken, $Uri, $MaxRetries)
+            if ($Uri -match 'capacities') { return [pscustomobject]@{ value = @() } }
+            if ($Uri -match 'groups')     { return [pscustomobject]@{ value = @() } }
+            $script:PbiWinUris.Add("$Uri")
+            return [pscustomobject]@{ activityEventEntities = @(); continuationToken = $null }
+        }
+        $script:PbiWinRes = Get-PbiData -ReportPeriod 'D2' -ConnectionState (Get-PbiTestConnection) -Now (Get-PbiTestNow)
+        $script:PbiWin = Get-PbiActivityWindow -ReportPeriod 'D2' -Now (Get-PbiTestNow)
+    }
+
+    It 'Requests one date per UTC day the window touches -- N+1 for a mid-day start' {
+        @($script:PbiWinUris).Count | Should -Be 3
+        $script:PbiWinRes.DayCount | Should -Be 3
+        $script:PbiWinRes.PbiActivityWindowDays | Should -Be 2 -Because 'the cards print the rolling window, not the date count'
+    }
+
+    It 'Starts the OLDEST request at the window own FromUtc time-of-day' {
+        # Derived from the window, never a hardcoded literal: if Get-PbiActivityWindow ever
+        # changes what it advertises, the request has to move with it.
+        $expected = "startDateTime='$($script:PbiWin.FromUtc -replace 'Z$', '.000Z')'"
+        $script:PbiWinUris[0] | Should -BeLike "*$expected*"
+        $script:PbiWinUris[0] | Should -BeLike "*endDateTime='2026-08-30T23:59:59.999Z'*"
+    }
+
+    It 'Starts every later request at midnight, the last one on the run date' {
+        $script:PbiWinUris[1] | Should -BeLike "*startDateTime='2026-08-31T00:00:00.000Z'*"
+        $script:PbiWinUris[2] | Should -BeLike "*startDateTime='2026-09-01T00:00:00.000Z'*"
+    }
+
+    It 'Ends every request at the end of its own UTC day (the API requires one day per request)' {
+        foreach ($u in @($script:PbiWinUris)) {
+            $u | Should -Match "startDateTime='(\d{4}-\d{2}-\d{2})T[\d:.]+Z'&endDateTime='\1T23:59:59\.999Z'"
+        }
+    }
+
+    It 'Honours the 28-day retention limit: the oldest start is exactly Now minus 28 days' {
+        $w = Get-PbiActivityWindow -ReportPeriod 'D90' -Now (Get-PbiTestNow)
+        $w.Days | Should -Be 28
+        $w.FromUtc | Should -Be '2026-08-04T12:00:00Z'
+    }
+
+    It 'Falls back to midnight when a -StartUtc lands on a different UTC day than -Day' {
+        # A cross-day pair is rejected by the API outright, and losing the day entirely is
+        # worse than reading a few extra hours -- a wider read can only return MORE events.
+        InModuleScope PbiActivityCollection {
+            $day = [datetime]::new(2026, 9, 1, 0, 0, 0, [System.DateTimeKind]::Utc)
+            $wrong = [datetime]::new(2026, 8, 30, 12, 0, 0, [System.DateTimeKind]::Utc)
+            (Get-PbiActivityDayUri -Day $day -StartUtc $wrong) | Should -BeLike "*startDateTime='2026-09-01T00:00:00.000Z'*"
+            # Control: the SAME day binds the supplied time, so the guard is not a no-op.
+            $right = [datetime]::new(2026, 9, 1, 7, 30, 15, [System.DateTimeKind]::Utc)
+            (Get-PbiActivityDayUri -Day $day -StartUtc $right) | Should -BeLike "*startDateTime='2026-09-01T07:30:15.000Z'*"
+        }
+    }
+}
+
+Describe 'Get-PbiData -- the workspace-page backstop is reported, not silent' {
+    It 'Flags the workspace map incomplete and warns when the page backstop trips' {
+        # Exiting the loop on the page counter means a FULL page was still pending, so the map
+        # is missing workspaces -- and 176 would then resolve real workspace ids against it and
+        # call them evidence gaps. -MaxGroupPages exists so this can be tripped without a
+        # 200,000-workspace fixture.
+        Mock Write-Log      -ModuleName PbiActivityCollection {}
+        Mock Write-Host     -ModuleName PbiActivityCollection {}
+        Mock Write-Progress -ModuleName PbiActivityCollection {}
+        Mock Get-PbiAccessToken -ModuleName PbiActivityCollection { 'tok-1' }
+        Mock Invoke-PbiAdminRest -ModuleName PbiActivityCollection {
+            param($AccessToken, $Uri, $MaxRetries)
+            if ($Uri -match 'capacities') { return [pscustomobject]@{ value = @() } }
+            if ($Uri -match 'groups') {
+                # Always a FULL page, so only the backstop can stop the loop.
+                $page = New-Object object[] 5000
+                for ($i = 0; $i -lt 5000; $i++) { $page[$i] = @{ id = "ws-$i"; name = "W$i"; isOnDedicatedCapacity = $false } }
+                return [pscustomobject]@{ value = $page }
+            }
+            return [pscustomobject]@{ activityEventEntities = @(); continuationToken = $null }
+        }
+        $warn = [System.Collections.Generic.List[string]]::new()
+        $res = Get-PbiData -ReportPeriod 'D1' -ConnectionState (Get-PbiTestConnection) -SkippedWarnings $warn -Now (Get-PbiTestNow) -MaxGroupPages 1
+        $res.WorkspaceMapComplete | Should -BeFalse
+        $res.PbiActivityLoaded | Should -BeTrue -Because 'a partial workspace map is not a failed collection'
+        @($warn).Count | Should -Be 1
+        $warn[0] | Should -BeLike '*workspace list truncated*'
+        Should -Invoke Write-Log -ModuleName PbiActivityCollection -ParameterFilter { $Level -eq 'WARN' -and $Message -like '*workspace list truncated*' }
+        Should -Invoke Invoke-PbiAdminRest -ModuleName PbiActivityCollection -Times 1 -Exactly -ParameterFilter { $Uri -match 'groups' }
+    }
+
+    It 'Control: the same page shape drains cleanly and reports the map complete' {
+        Mock Write-Log      -ModuleName PbiActivityCollection {}
+        Mock Write-Host     -ModuleName PbiActivityCollection {}
+        Mock Write-Progress -ModuleName PbiActivityCollection {}
+        Mock Get-PbiAccessToken -ModuleName PbiActivityCollection { 'tok-1' }
+        Mock Invoke-PbiAdminRest -ModuleName PbiActivityCollection {
+            param($AccessToken, $Uri, $MaxRetries)
+            if ($Uri -match 'capacities') { return [pscustomobject]@{ value = @() } }
+            if ($Uri -match 'groups') {
+                if ($Uri -match '\$skip=5000') { return [pscustomobject]@{ value = @(@{ id = 'ws-last'; name = 'Last'; isOnDedicatedCapacity = $false }) } }
+                $page = New-Object object[] 5000
+                for ($i = 0; $i -lt 5000; $i++) { $page[$i] = @{ id = "ws-$i"; name = "W$i"; isOnDedicatedCapacity = $false } }
+                return [pscustomobject]@{ value = $page }
+            }
+            return [pscustomobject]@{ activityEventEntities = @(); continuationToken = $null }
+        }
+        $warn = [System.Collections.Generic.List[string]]::new()
+        $res = Get-PbiData -ReportPeriod 'D1' -ConnectionState (Get-PbiTestConnection) -SkippedWarnings $warn -Now (Get-PbiTestNow)
+        $res.WorkspaceMapComplete | Should -BeTrue
+        @($warn).Count | Should -Be 0
+    }
+
+    It 'Rejects a MaxGroupPages of 0, which would report every run as truncated' {
+        # Parameter METADATA only: calling with 0 would exercise exactly the state the guard
+        # prevents, and the assertion has to survive the guard being the thing under test.
+        $p = (Get-Command Get-PbiData).Parameters['MaxGroupPages']
+        $r = @($p.Attributes | Where-Object { $_ -is [System.Management.Automation.ValidateRangeAttribute] })
+        $r.Count | Should -Be 1
+        $r[0].MinRange | Should -Be 1
     }
 }
 
@@ -1062,8 +1411,18 @@ Describe 'Get-PbiData -- truncation keeps presence but never proves absence' {
     }
 
     It 'Keeps the rows collected before the throttle' {
-        $script:PbiThrottle.ActivityRowCount | Should -Be 1
+        # The window touches three dates (08-30, 08-31, 09-01); the mock throws only on
+        # 09-01, so the first two each contribute one row before the pull stops.
+        $script:PbiThrottle.ActivityRowCount | Should -Be 2
         $script:PbiThrottle.PbiActivityProfile.ContainsKey('day1@t.com') | Should -BeTrue
+    }
+
+    It 'Counts only the dates that drained every page as READ, never the one it stopped inside' {
+        # DayCount is requests MADE (3, the throttled one included); DaysRead is what a card
+        # may honestly quote (2). Quoting DayCount on a truncated run would claim a whole day
+        # of a day that was only partly read.
+        $script:PbiThrottle.DayCount | Should -Be 3
+        $script:PbiThrottle.PbiActivityDaysRead | Should -Be 2
     }
 
     It 'Records exactly one skipped-data warning naming the truncation' {

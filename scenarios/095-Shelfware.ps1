@@ -320,11 +320,19 @@
             # Task 5 (Power BI activity log): when the Power BI Admin activity events were
             # collected this run, 176-PowerBiActivityRightsize measures Power BI use directly
             # (author/viewer/none over the real window). The Office-app + SharePoint proxy
-            # below is then strictly worse evidence for the Power BI SKUs -- skip them here
-            # so the same seat is not both "no Office activity" (095) and "viewer on
-            # capacity" (176). Without the token the proxy card stays exactly as before.
+            # below is then strictly worse evidence for that seat -- skip it here so the same
+            # seat is not both "no Office activity" (095) and "viewer on capacity" (176).
+            # Without the token the proxy card stays exactly as before.
+            #
+            # POWER_BI_PRO ONLY, and the narrowness is the whole point: 176 right-sizes the
+            # STANDALONE Pro and returns $null on a Premium Per User co-hold (176:75-76 --
+            # 175 owns every PPU question, and v1 never offers Free to a PPU holder). Standing
+            # down for the two PPU literals as well therefore deleted this scenario's card for
+            # a PPU holder with no Office footprint and put nothing in its place. That is the
+            # PR #152 receiver-predicate rule inverted: a stand-down may never be wider than
+            # the accept predicate of the scenario it defers to.
             $pbiActivityMeasured095 = $tenant -and $tenant.ContainsKey('AvailableData') -and (@($tenant.AvailableData) -contains 'PbiActivityData')
-            if ($pbiActivityMeasured095 -and $sku -in @('POWER_BI_PRO', 'POWER_BI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER')) { continue }
+            if ($pbiActivityMeasured095 -and $sku -eq 'POWER_BI_PRO') { continue }
 
             # Other expensive SKUs (Power BI Pro / Premium Per User, Project Online
             # Essentials): generic Office desktop/web/mobile + SharePoint activity check.
