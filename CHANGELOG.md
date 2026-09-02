@@ -17,7 +17,7 @@ Pester test count the change was gated on. The current release is summarised in
   can access read-only admin APIs", scoped to a security group the setup script creates and
   adds the app to -- a Fabric administrator still has to flip the setting by hand, and the
   setup script prints the exact steps. Without it, nothing about the assessment changes;
-  Power BI Pro stays covered by the existing licence-only checks.
+  Power BI Pro stays covered by the existing usage-proxy and licence-only checks.
 - **Three new findings replace one blunt one.** A view-only user whose every viewed report
   sits on Fabric F64+ or Premium P capacity may be able to move to Fabric (Free) -- booked
   at Medium confidence, and only where the whole window was read. A Pro holder with zero
