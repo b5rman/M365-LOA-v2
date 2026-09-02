@@ -23,15 +23,13 @@ Pester test count the change was gated on. The current release is summarised in
   slow tenant, a long retry or a clock a few minutes out. The number the cards print is
   now exactly the span that was requested and read, so "the last 27 days" means 27 days.
   Shorter reporting periods are unaffected -- a 7-day window was never near the boundary.
-- **Any refused request stays a visible failure.** Two earlier drafts were rejected in
-  review for hiding one. Skipping just the refused day would have classified it by status
-  code and position in the run, which cannot tell "this day slipped outside retention"
-  from "the request the audit builds for the first day is malformed" -- and the audit
-  would then have reported a complete window over a day it silently dropped, which is
-  exactly the kind of absence a Power BI Pro reclaim is booked on. Shaving ten minutes off
-  the oldest day would have had the report claim 28 days over a shorter read. Neither
-  trade is worth making when a day of head-room removes the problem outright.
-- **Test coverage**: gated on 6448 tests across 30 Pester containers, measured
+- **Any refused request stays a visible failure.** The audit does not quietly drop a day
+  the service refuses and carry on, because a refused first request cannot be told apart
+  from a request the audit built wrongly, and a complete-looking window over a silently
+  dropped day is the kind of absence a Power BI Pro reclaim is booked on. Nor does it
+  shave minutes off the oldest day to stay clear of the boundary while still reporting
+  28 days. A full day of head-room removes the problem outright.
+- **Test coverage**: gated on 6449 tests across 30 Pester containers, measured
   against the 6443 passing on the previous release.
 
 ### v0.9.200 -- Power BI Pro is right-sized from the activity log, not guessed from Office usage

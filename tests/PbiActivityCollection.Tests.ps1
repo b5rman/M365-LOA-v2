@@ -1381,17 +1381,22 @@ Describe 'Get-PbiData -- the clock is re-read immediately before the activity re
         Mock Write-Progress -ModuleName PbiActivityCollection {}
         Mock Get-PbiAccessToken -ModuleName PbiActivityCollection { 'tok-1' }
         # A Mock body keeps THIS file's session state, so $script: reaches the counter.
+        # $script:PbiClockEvents records clock reads AND requests in the order they happen,
+        # so the tests can pin WHERE the second read sits, not merely that it happened.
         $script:PbiClockCalls = 0
+        $script:PbiClockEvents = [System.Collections.Generic.List[string]]::new()
         Mock Get-PbiUtcNow -ModuleName PbiActivityCollection {
             $script:PbiClockCalls++
+            $script:PbiClockEvents.Add('clock')
             if ($script:PbiClockCalls -eq 1) { return [datetime]::new(2026, 9, 1, 12, 0, 0, [System.DateTimeKind]::Utc) }
             return [datetime]::new(2026, 9, 1, 12, 5, 0, [System.DateTimeKind]::Utc)
         }
         $script:PbiClockUris = [System.Collections.Generic.List[string]]::new()
         Mock Invoke-PbiAdminRest -ModuleName PbiActivityCollection {
             param($AccessToken, $Uri, $MaxRetries)
-            if ($Uri -match 'capacities') { return [pscustomobject]@{ value = @() } }
-            if ($Uri -match 'groups')     { return [pscustomobject]@{ value = @() } }
+            if ($Uri -match 'capacities') { $script:PbiClockEvents.Add('capacities'); return [pscustomobject]@{ value = @() } }
+            if ($Uri -match 'groups')     { $script:PbiClockEvents.Add('groups');     return [pscustomobject]@{ value = @() } }
+            $script:PbiClockEvents.Add('activity')
             $script:PbiClockUris.Add("$Uri")
             return [pscustomobject]@{ activityEventEntities = @(); continuationToken = $null }
         }
@@ -1407,6 +1412,20 @@ Describe 'Get-PbiData -- the clock is re-read immediately before the activity re
 
     It 'Read the clock through the seam at least twice (control: the mock is really in play)' {
         $script:PbiClockCalls | Should -BeGreaterOrEqual 2
+    }
+
+    It 'Takes the LAST clock read after the workspace pages and before the first activity request' {
+        # A second read taken right after the first and then cached through the token,
+        # capacity and workspace calls would pass the two tests above and still go stale
+        # on a slow tenant. The order of events is what proves the anchor is fresh.
+        $ev = @($script:PbiClockEvents)
+        $lastClock    = [array]::LastIndexOf($ev, 'clock')
+        $lastGroups   = [array]::LastIndexOf($ev, 'groups')
+        $firstActivity = [array]::IndexOf($ev, 'activity')
+        $lastGroups | Should -BeGreaterOrEqual 0 -Because 'the workspace list must have been requested'
+        $firstActivity | Should -BeGreaterThan $lastGroups
+        $lastClock | Should -BeGreaterThan $lastGroups -Because 'the anchor must be read AFTER the inventory calls that take the time'
+        $lastClock | Should -BeLessThan $firstActivity -Because 'and BEFORE the request that carries it'
     }
 
     It 'Still advertises the clamped 27-day window and requests every date it spans' {
