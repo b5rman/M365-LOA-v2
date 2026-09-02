@@ -354,9 +354,13 @@ function Build-UserRow {
         # conditional property would vanish from the whole CSV depending on which row sorted
         # first. Needs no Missing-Data token either -- the unmeasured state is carried IN the
         # values ('Unmeasured' for the role, '' for the count/date), and the distinction is
-        # load-bearing: 'None' with an event count of 0 means the activity log WAS read and
-        # this account did nothing in it, which is a finding, while 'Unmeasured' means nobody
-        # looked. The count is SUCCESSFUL events only -- the collector drops a row whose
+        # load-bearing: 'None' with an event count of 0 means the activity log was read END TO
+        # END and this account did nothing in it, which is a finding, while 'Unmeasured' means
+        # nobody looked -- or looked at only part of the log, since a truncated read proves
+        # presence for whoever appears in it and absence for nobody (the orchestrator gates the
+        # 'None'/0 stamp on PbiActivityComplete for exactly that reason, so this column's
+        # measured-zero claim is only ever made about a COMPLETE log).
+        # The count is SUCCESSFUL events only -- the collector drops a row whose
         # IsSuccess says the attempt failed -- so a 0 here is "nothing this account actually
         # did", which an account whose every attempt was REFUSED also reads as.
         'Power BI Role'                    = $ctx.PbiRole

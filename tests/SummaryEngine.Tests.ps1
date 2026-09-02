@@ -3418,8 +3418,12 @@ Describe 'A4 -- PBI_UNLICENSED_CONSUMER reaches both summary surfaces' {
         [int]$total.Users | Should -Be 1
     }
 
-    It 'the tag gets its own Admin row, count-only' {
-        $own = $script:a4Exec | Where-Object { $_.Category -eq 'Power BI consumers without a Pro license (shared capacity)' } | Select-Object -First 1
+    It 'the tag gets its own Admin row, count-only, naming a QUALIFYING license rather than Pro' {
+        # CodeRabbit PR #244: 177 costs a Premium Per User workspace's consumer at the PPU rate
+        # and its card asks for PPU, so "without a Pro license" both excluded a population the
+        # row counts and named the wrong remedy for it. MUTATION: put "without a Pro license"
+        # back and the lookup below finds no row.
+        $own = $script:a4Exec | Where-Object { $_.Category -eq 'Power BI consumers without a qualifying Power BI license (shared capacity)' } | Select-Object -First 1
         $own | Should -Not -BeNullOrEmpty
         $own.Tier | Should -Be 'Admin'
         [int]$own.Users | Should -Be 1
@@ -3432,7 +3436,7 @@ Describe 'A4 -- PBI_UNLICENSED_CONSUMER reaches both summary surfaces' {
         $lines = Get-Content $txtPath
         $totalLine = @($lines | Where-Object { $_ -match 'Licensing check flags' }) | Select-Object -First 1
         $totalLine | Should -Match ': 1 total' -Because 'the sub-lines are the members summing into this figure'
-        $subLine = @($lines | Where-Object { $_ -match 'Power BI without Pro' }) | Select-Object -First 1
+        $subLine = @($lines | Where-Object { $_ -match 'Power BI \(no Pro/PPU\)' }) | Select-Object -First 1
         $subLine | Should -Not -BeNullOrEmpty
         $subLine | Should -Match ':\s*1' -Because 'the AssessmentDoc parser captures a compliance line only on a digit after the colon'
         $subLine | Should -Match 'shared-capacity Power BI content with no Power BI license'
@@ -3441,12 +3445,12 @@ Describe 'A4 -- PBI_UNLICENSED_CONSUMER reaches both summary surfaces' {
     It 'CONTROL: with no such tag both surfaces read zero rather than omitting the lines' {
         $noneRows = @((New-MockUserRow -UPN 'clean@c.com' -Category 'No Findings' -AnnualCost 400 -Savings 0))
         $exec = Build-ExecutiveSummary -UserRows $noneRows -SkuInventoryData @{}
-        $own = $exec | Where-Object { $_.Category -eq 'Power BI consumers without a Pro license (shared capacity)' } | Select-Object -First 1
+        $own = $exec | Where-Object { $_.Category -eq 'Power BI consumers without a qualifying Power BI license (shared capacity)' } | Select-Object -First 1
         $own | Should -Not -BeNullOrEmpty
         [int]$own.Users | Should -Be 0
         $txtPath = Export-OptimizationSummaryText -UserRows $noneRows -SummaryRows $exec `
             -OutputFolder $TestDrive -Timestamp 'A4PBINONE'
-        @(Get-Content $txtPath | Where-Object { $_ -match 'Power BI without Pro' }) | Select-Object -First 1 | Should -Match ':\s*0'
+        @(Get-Content $txtPath | Where-Object { $_ -match 'Power BI \(no Pro/PPU\)' }) | Select-Object -First 1 | Should -Match ':\s*0'
     }
 }
 

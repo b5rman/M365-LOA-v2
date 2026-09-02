@@ -14,7 +14,11 @@ Pester test count the change was gated on. The current release is summarised in
   it used -- Power BI on the web, on mobile, inside Teams. The heatmap and the remediation
   plan show the same four facts as a "Power BI activity" block on the account's detail
   view. Where the activity log was never collected the columns say "Unmeasured" and the
-  block is hidden, because nothing collected is not the same fact as nothing done.
+  block is hidden, because nothing collected is not the same fact as nothing done. The same
+  answer is given where the log was collected only in part -- Microsoft's rate limit can cut
+  a read short -- for the accounts that did not appear in the pages that were read: a partial
+  log proves what an account did, never that it did nothing. Accounts that DO appear keep
+  their facts either way, and "no activity recorded" is stated only off a log read end to end.
 - **A new check names accounts using Power BI content without a Power BI license.** An
   enabled account with no Power BI Pro, no Premium Per User and no individual trial
   license, recorded acting on content in a workspace on shared capacity, is a licensing
@@ -68,7 +72,7 @@ Pester test count the change was gated on. The current release is summarised in
   group, the note names only the group that assigns the Power BI license -- it used to list
   every group assigning anything to the account, which reads as five changes for one
   license.
-- **Test coverage**: gated on 6613 tests across 30 Pester containers, measured
+- **Test coverage**: gated on 6623 tests across 30 Pester containers, measured
   against the 6449 passing on the previous release.
 
 ### v0.9.201 -- The Power BI activity window stays inside Microsoft's 28-day retention

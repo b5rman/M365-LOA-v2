@@ -69,6 +69,35 @@ Describe 'RemediationActions.json schema' {
         $cps.Prerequisites[0] | Should -Match 'unverified fallback proxy'
         $cps.Prerequisites[0] | Should -Not -Match '^Zero Teams calls confirmed'
     }
+
+    It 'PBI_UNLICENSED_CONSUMER names Premium Per User too, not Power BI Pro alone' {
+        # CodeRabbit PR #244. 177-PowerBiUnlicensedConsumer selects the target licence from the
+        # CONTENT: a Premium Per User workspace sets $targetSku177 = 'PBI_PREMIUM_PER_USER',
+        # the card asks for a PPU licence, and the booked compliance cost is priced at the PPU
+        # rate. The package text said "assign Power BI Pro" in all three of Prerequisites,
+        # VerificationQuestion and Steps, so an administrator working the PPU population out of
+        # the package modal alone would buy Pro and stay out of compliance for that content.
+        # The euros were already right; only the instruction was narrower than its population.
+        #
+        # MUTATION: put "assign Power BI Pro," back into the decision prerequisite (or drop
+        # "Premium Per User" from Steps / the VerificationQuestion) and the matching assertion
+        # below reds.
+        $pbi = ($script:raw.Actions.PSObject.Properties | Where-Object { $_.Name -eq 'PBI_UNLICENSED_CONSUMER' }).Value
+        $pbi | Should -Not -BeNullOrEmpty -Because 'the entry must exist, or every assertion here is vacuous'
+        foreach ($field in @('VerificationQuestion', 'Steps')) {
+            $pbi.$field | Should -Match 'Premium Per User' -Because "$field must name the second qualifying licence"
+            $pbi.$field | Should -Match 'Power BI Pro'     -Because "$field must still name the first one"
+        }
+        # The decision prerequisite is the one an admin acts on, so it carries both as well.
+        $decision = @($pbi.Prerequisites | Where-Object { $_ -match '(?i)^Decision per account' })
+        $decision.Count | Should -Be 1
+        $decision[0] | Should -Match 'Premium Per User'
+        $decision[0] | Should -Not -Match 'assign Power BI Pro,' -Because 'the Pro-only instruction is what the finding removed'
+        # And the entry states WHY the distinction matters, rather than only listing both --
+        # a reader who does not know PPU content needs PPU can still pick the cheaper one.
+        @($pbi.Prerequisites | Where-Object { $_ -match 'cannot be covered by Power BI Pro' }).Count |
+            Should -Be 1 -Because 'the non-substitutability is the fact that makes the choice non-arbitrary'
+    }
 }
 
 Describe 'Import-RemediationActions' {
@@ -415,8 +444,15 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
 
     It 'Keeps a MEASURED ZERO event count rather than reading it as unmeasured' {
         # '0' beside role 'None' is the whole finding: the activity log WAS read and this
-        # account has no row in it. A truthiness or `-ne ''` guard would drop it (PR #208's
-        # class), leaving the detail view stating a role with no count behind it.
+        # account has no row in it. MUTATION: cast the cell to [int] before the guard (or guard
+        # on the numeric value, e.g. `if ([int]$row.'Power BI Events')`) and this reds -- the
+        # detail view is then left stating a role with no count behind it.
+        #
+        # NOT a bare truthiness or `-ne ''` guard, which both KEEP this cell and so cannot fail
+        # this test (CodeRabbit PR #244 corrected the earlier claim): Import-Csv hands over the
+        # STRING '0', and in PowerShell [bool]'0' and ('0' -ne '') are both $true. PR #208's
+        # class is the sibling one and needs an [int]-or-'' field to bite -- there `0 -ne ''`
+        # is $false because the empty string is coerced to the left operand's type.
         $row = [PSCustomObject]@{
             'User Principal Name' = 'a@c.com'; 'Display Name' = 'A'; 'Department' = 'IT'
             'All Tags' = 'DISABLED_ACCOUNT'

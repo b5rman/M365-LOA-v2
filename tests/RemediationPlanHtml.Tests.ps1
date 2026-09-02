@@ -3804,9 +3804,31 @@ Describe 'M365-RemediationPlan.ps1 -- Power BI activity in the per-user detail v
                 ForEach-Object { $_.Users })
         }
 
+        # CodeRabbit PR #244: the assertions in this Describe read literals out of the WHOLE
+        # emitted page, so they cannot tell whether a literal sits inside pbiActivitySection or
+        # anywhere else in ~4,000 lines of JS. If the renderer read `u.Role` instead of
+        # `u.PbiRole`, every one of them still passed while the measured fixture rendered no
+        # Power BI section at all. Slicing the function body out first scopes the reads to the
+        # function that has to perform them.
+        #
+        # The body ends at the first newline-then-closing-brace after the declaration: the
+        # emitted JS indents every body line by two and puts the function's own `}` at column
+        # zero. The `\n}` form matches CRLF too (the emitted text carries the here-string's
+        # own \r\n), so this does not depend on the checkout's line endings.
+        function script:Get-PbiSectionBody {
+            param([string]$Html)
+            $marker = 'function pbiActivitySection(u) {'
+            $s = $Html.IndexOf($marker)
+            if ($s -lt 0) { throw 'pbiActivitySection is not in the rendered page' }
+            $e = $Html.IndexOf("`n}", $s)
+            if ($e -le $s) { throw 'pbiActivitySection has no closing brace at column zero' }
+            return $Html.Substring($s, $e - $s)
+        }
+
         $script:pbiHtml    = Invoke-Renderer -Folder (New-PbiFixtureRun -Folder (Join-Path $TestDrive 'pbi-detail'))
         $script:pbiPayload = Get-RemplanPayload -Html $script:pbiHtml
         $script:pbiUsers   = Get-PbiPkgUsers -Payload $script:pbiPayload
+        $script:pbiBody    = Get-PbiSectionBody -Html $script:pbiHtml
     }
 
     It 'Ships the four engine fields onto the package user entries in the payload' {
@@ -3858,6 +3880,48 @@ Describe 'M365-RemediationPlan.ps1 -- Power BI activity in the per-user detail v
         # No day arithmetic: the date is sliced out of the ISO string the export already
         # carries, so the page can never re-derive an age from the reader's own clock.
         $script:pbiHtml.Contains('/^(\d{4}-\d{2}-\d{2})/.exec(iso)') | Should -BeTrue
+    }
+
+    It 'pbiActivitySection reads all four Pbi* payload properties, inside its own body' {
+        <#
+        CodeRabbit PR #244. The whole-page literal assertions above prove the section's SHAPE;
+        this proves it is wired to the four fields the engine actually ships. Renaming any one
+        read (u.PbiRole -> u.Role) reds exactly this test and nothing else in the file, which
+        is the gap the finding named: that rename leaves the measured fixture rendering no
+        Power BI section while every other assertion here stays green.
+
+        Scoped to the extracted body, so a read that happens to appear elsewhere in the page
+        (the heatmap's own mirrored section, another modal, a comment) cannot satisfy it.
+        .Contains throughout, never -BeLike: '[1]' is a WILDCARD character class to -BeLike, so
+        a pattern containing it would quietly assert something else and pass.
+        #>
+        $script:pbiBody | Should -Not -BeNullOrEmpty -Because 'the extraction must have produced a body, or every assertion here is vacuous'
+        $script:pbiBody.Length | Should -BeLessThan 2000 -Because 'a runaway slice would re-admit the whole page this test exists to exclude'
+
+        # Each row: the payload property, the local it binds to, and the expression that puts
+        # that local on the page. Both ends are pinned, so neither an unbound read nor an
+        # unrendered binding passes.
+        $reads = @(
+            @{ Prop = 'PbiRole';    Bind = "var role = (u && u.PbiRole != null) ? String(u.PbiRole) : '';";       Render = 'escHtml(pbiRoleLabel(role))' }
+            @{ Prop = 'PbiEvents';  Bind = "(u && u.PbiEvents != null) ? String(u.PbiEvents) : '';";              Render = "escHtml(ev)" }
+            @{ Prop = 'PbiLast';    Bind = "(u && u.PbiLast != null) ? String(u.PbiLast) : '';";                  Render = 'exec(iso)' }
+            @{ Prop = 'PbiClients'; Bind = "(u && u.PbiClients != null) ? String(u.PbiClients) : '';";            Render = 'escHtml(clients)' }
+        )
+        foreach ($r in $reads) {
+            $script:pbiBody.Contains('u.' + $r.Prop) | Should -BeTrue -Because "the body must read u.$($r.Prop)"
+            $script:pbiBody.Contains($r.Bind)        | Should -BeTrue -Because "u.$($r.Prop) must be bound with the null-guarded String() form"
+            $script:pbiBody.Contains($r.Render)      | Should -BeTrue -Because "u.$($r.Prop)'s local must reach the rendered markup"
+        }
+        # PbiLast's chain has one more hop than the others -- iso -> dm -> dm[1] -- so the
+        # printed end of it is pinned separately rather than assumed from the binding.
+        $script:pbiBody.Contains("escHtml(dm[1])") | Should -BeTrue -Because 'the sliced date is what actually prints'
+
+        # The rename this test exists to catch, stated as a negative too: 'u.PbiRole' does not
+        # contain the substring 'u.Role', so this fails the moment the read is shortened.
+        $script:pbiBody.Contains('u.Role')    | Should -BeFalse
+        $script:pbiBody.Contains('u.Events')  | Should -BeFalse
+        $script:pbiBody.Contains('u.Last')    | Should -BeFalse
+        $script:pbiBody.Contains('u.Clients') | Should -BeFalse
     }
 
     It 'The section is actually SPLICED into the detail view (computed-but-unused guard)' {

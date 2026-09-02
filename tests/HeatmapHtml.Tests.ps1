@@ -3879,6 +3879,22 @@ Describe 'M365-Heatmap.ps1 -- Power BI activity section in the user modal (PR A)
         $fn | Should -Match 'Events recorded: \$\{escHtml\(ev\)\}'
         $fn | Should -Match 'Last activity: \$\{escHtml\(dm\[1\]\)\}'
         $fn | Should -Match 'Clients: \$\{escHtml\(clients\)\}'
+
+        # ... and each of those locals is bound to the payload property it is named for. The
+        # five assertions above pin the RENDER side only, so renaming a read (u.PbiEvents ->
+        # u.Events) left them all green while the section printed an empty value -- measured,
+        # not assumed: the rename ran the whole file at 281 passed / 0 failed. Same finding
+        # CodeRabbit PR #244 raised against the remediation plan's mirrored copy of this
+        # function, so the twin is pinned the same way. MUTATION: shorten any one read below.
+        # .Contains, not -Match: nothing here needs a pattern, and a literal cannot go vacuous
+        # through an unescaped metacharacter.
+        foreach ($prop in @('PbiRole', 'PbiEvents', 'PbiLast', 'PbiClients')) {
+            $fn.Contains('String(u.' + $prop + ')') |
+                Should -BeTrue -Because "the section's own body must read u.$prop"
+        }
+        foreach ($short in @('u.Role', 'u.Events', 'u.Last', 'u.Clients')) {
+            $fn.Contains($short) | Should -BeFalse -Because "$short is the rename this guard exists to catch"
+        }
         $html | Should -Match "if \(role === 'Viewer'\)\s*return 'view-only';"
         $html | Should -Match "if \(role === 'None'\)\s*return 'no activity recorded';"
         $html | Should -Match "if \(role === 'Author'\)\s*return 'author';"
@@ -4009,8 +4025,13 @@ Describe 'M365-Heatmap.ps1 -- 177 compliance cost renders as a chip (real JS cha
             $repo = (Resolve-Path "$PSScriptRoot\..").Path
             $child = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-a8-card-$([guid]::NewGuid().ToString('N')).ps1")
             $childOut = "$child.json"
+            # The `using module` path is QUOTED (CodeRabbit PR #244): __REPO__ is replaced with
+            # an absolute path at runtime, so on a clone directory containing a space the bare
+            # form is a PARSE error -- the child would exit non-zero and this whole Describe
+            # would report a harness failure dressed up as a finding. The Import-Module lines
+            # below were already quoted; this was the one exposed statement.
             $body = @'
-using module __REPO__\modules\Classes.psm1
+using module '__REPO__\modules\Classes.psm1'
 $ErrorActionPreference = 'Stop'
 Import-Module "__REPO__\modules\Helpers.psm1" -Force -DisableNameChecking
 Import-Module "__REPO__\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking

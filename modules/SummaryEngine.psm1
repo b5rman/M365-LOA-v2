@@ -943,7 +943,11 @@ function Build-ExecutiveSummary {
     # like its siblings -- the ComplianceCost it books is an investment ask, not savings, and
     # this whole section is count-only by decision D7.
     & $addRow "Admin" "Licensing Compliance Gap (Total)" (& $tagCount @('COMPLIANCE_GAP','PIM_COMPLIANCE','RISK_CA_COMPLIANCE','CA_COMPLIANCE','MDO_COMPLIANCE','CA_MDO_COMBINED','FRONTLINE_COMPLIANCE','CPC_PREREQUISITE','UNATTENDED_HUMAN_USE','PBI_UNLICENSED_CONSUMER')) "" ""
-    & $addRow "Admin" "Power BI consumers without a Pro license (shared capacity)" (& $tagCount @('PBI_UNLICENSED_CONSUMER')) "" ""
+    # "qualifying", not "Pro": 177 prices a Premium Per User workspace's consumer at the PPU
+    # rate and its card asks for a PPU license, so a label naming Pro alone would put a PPU
+    # holder inside a population they are not in -- and would name the wrong remedy for the
+    # PPU consumers who ARE in it.
+    & $addRow "Admin" "Power BI consumers without a qualifying Power BI license (shared capacity)" (& $tagCount @('PBI_UNLICENSED_CONSUMER')) "" ""
     & $addRow "Admin" "Conditional Access without P1 (licensed)" (& $tagCountLicensed @('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE')) "" ""
     & $addRow "Admin" "Unlicensed in CA scope" (& $tagCountUnlicensed @('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE')) "" ""
     & $addRow "Admin" "License Assignment Errors" (& $tagCount @('LICENSE_ERROR')) "" ""
@@ -1897,7 +1901,10 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    PIM (no P2)                : $licensingCheckPIM <- users with PIM roles without Entra ID P2")
     [void]$sb.AppendLine("    Frontline desktop breach   : $licensingCheckFrontline <- F1/F3 users with desktop Office activations (audit risk)")
     [void]$sb.AppendLine("    Unattended license in use  : $licensingCheckUnattended <- unattended/RPA-only accounts showing a person's own use")
-    [void]$sb.AppendLine("    Power BI without Pro       : $licensingCheckPbiConsumer <- accounts acting on shared-capacity Power BI content with no Power BI license")
+    # Names BOTH qualifying licenses, for the reason its exec-CSV twin above does. The label
+    # column is fixed-width here, so it is the compact "(no Pro/PPU)" rather than the CSV row's
+    # prose; the trailing explanation already said "no Power BI license" and is unchanged.
+    [void]$sb.AppendLine("    Power BI (no Pro/PPU)      : $licensingCheckPbiConsumer <- accounts acting on shared-capacity Power BI content with no Power BI license")
     [void]$sb.AppendLine("  License assignment errors    : $licenseErrors <- group-based licensing failures (insufficient seats, conflicts)")
     # -- EX-15 / EX-01 tenant-level MDO notices: the narrative twins of the two exec-CSV
     # "Tenant" rows in Build-ExecutiveSummary (same file). They live HERE, in LICENSING

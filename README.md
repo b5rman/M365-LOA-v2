@@ -379,11 +379,11 @@ modules/
   TagDisplay.psm1                        # Shared tag label/colour maps (heatmap + remediation dashboard)
   RemediationEngine.psm1                 # Phased remediation-plan engine (pure CSV transform, no Graph)
   TargetLicense.psm1                     # Base-licence right-sizing model (pure CSV transform, no Graph)
-scenarios/                               # 68 per-scenario .ps1 files, each returns a hashtable
+scenarios/                               # 69 per-scenario .ps1 files, each returns a hashtable
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 30 Pester test files, 6,613 tests
+tests/                                   # 30 Pester test files, 6,623 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -399,7 +399,7 @@ assets/                                  # Brand assets (cover/header images, no
 App registration\
   LOA-App-Registration-Setup.ps1         # App registration + certificate setup
 README.md                                # This file: overview, setup, usage, outputs, current release
-SCENARIOS.md                             # Full catalogue of the 161 optimization checks
+SCENARIOS.md                             # Full catalogue of the 162 optimization checks
 CHANGELOG.md                             # Full version history (newest first)
 ```
 
@@ -457,7 +457,11 @@ Current: **v0.9.202** -- latest change below; the full history (207 entries) is 
   it used -- Power BI on the web, on mobile, inside Teams. The heatmap and the remediation
   plan show the same four facts as a "Power BI activity" block on the account's detail
   view. Where the activity log was never collected the columns say "Unmeasured" and the
-  block is hidden, because nothing collected is not the same fact as nothing done.
+  block is hidden, because nothing collected is not the same fact as nothing done. The same
+  answer is given where the log was collected only in part -- Microsoft's rate limit can cut
+  a read short -- for the accounts that did not appear in the pages that were read: a partial
+  log proves what an account did, never that it did nothing. Accounts that DO appear keep
+  their facts either way, and "no activity recorded" is stated only off a log read end to end.
 - **A new check names accounts using Power BI content without a Power BI license.** An
   enabled account with no Power BI Pro, no Premium Per User and no individual trial
   license, recorded acting on content in a workspace on shared capacity, is a licensing
@@ -511,7 +515,7 @@ Current: **v0.9.202** -- latest change below; the full history (207 entries) is 
   group, the note names only the group that assigns the Power BI license -- it used to list
   every group assigning anything to the account, which reads as five changes for one
   license.
-- **Test coverage**: gated on 6613 tests across 30 Pester containers, measured
+- **Test coverage**: gated on 6623 tests across 30 Pester containers, measured
   against the 6449 passing on the previous release.
 
 ### v0.9.201 -- The Power BI activity window stays inside Microsoft's 28-day retention

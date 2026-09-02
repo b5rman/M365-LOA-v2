@@ -305,8 +305,12 @@ function Build-RemediationPlan {
             # the measured 'None'/0 verdict, and the detail view hides the whole section on
             # both rather than printing a zero nobody measured.
             PbiRole       = if ($row.PSObject.Properties['Power BI Role']) { "$($row.'Power BI Role')" } else { '' }
-            # IsNullOrWhiteSpace, never truthiness or `-ne ''`: '0' here is a MEASURED zero
-            # on an account the log was read for (PR #208's class), and it is the evidence.
+            # IsNullOrWhiteSpace, never a NUMERIC guard: '0' here is a MEASURED zero on an
+            # account the log was read for, and it is the evidence. An [int] cast, or
+            # `if ([int]$row.'Power BI Events')`, silently drops it. A bare truthiness or
+            # `-ne ''` check would NOT -- Import-Csv hands over the string '0', and [bool]'0'
+            # and ('0' -ne '') are both $true (CodeRabbit PR #244 corrected the earlier note
+            # here; PR #208's class needs an [int]-or-'' field, where `0 -ne ''` is $false).
             PbiEvents     = if ($row.PSObject.Properties['Power BI Events'] -and -not [string]::IsNullOrWhiteSpace([string]$row.'Power BI Events')) { "$($row.'Power BI Events')" } else { '' }
             PbiLast       = if ($row.PSObject.Properties['Power BI Last Activity']) { "$($row.'Power BI Last Activity')" } else { '' }
             PbiClients    = if ($row.PSObject.Properties['Power BI Clients']) { "$($row.'Power BI Clients')" } else { '' }

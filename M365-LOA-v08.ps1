@@ -788,10 +788,18 @@ foreach ($upn in $allUPNs) {
         # stays at 'Unmeasured'/'' so nothing downstream can read an absent collection as a
         # measured absence.
         #
-        # Loaded WITH a profile row  -> the measured facts.
-        # Loaded WITHOUT a profile row -> a MEASURED zero: the log was read and this account
-        # appears nowhere in it. That is exactly the evidence 176's shelfware card books on,
-        # so 'None' / 0 is the truthful answer here and NOT the unmeasured sentinel.
+        # Loaded WITH a profile row  -> the measured facts, on EITHER completeness state:
+        # presence is provable from the pages that were read, so a truncated log never
+        # withdraws a fact it did establish.
+        # Loaded, COMPLETE, WITHOUT a profile row -> a MEASURED zero: the log was read end to
+        # end and this account appears nowhere in it. That is exactly the evidence 176's
+        # shelfware card books on, so 'None' / 0 is the truthful answer here.
+        # Loaded, TRUNCATED, WITHOUT a profile row -> back to 'Unmeasured' / ''. A partial log
+        # proves presence for whoever appears in it and absence for nobody: the pages the
+        # rate-limit backstop never read may hold exactly this account's events. Stamping
+        # 'None' / 0 there asserts "the log was read and this account did nothing in it",
+        # which is what OutputWriter's columns-100-103 contract says the pair means -- so it
+        # would put an unproven claim on the CSV and on both dashboards as confirmed evidence.
         #
         # Statement form throughout, never an $()-inline hashtable expression: $() unwraps a
         # one-element array (the 2026-06-11 AvailableData bug), and the sort below has to be
@@ -803,10 +811,18 @@ foreach ($upn in $allUPNs) {
                 $_pbiEntry = $TenantContext.PbiActivityProfile[$upn]
             }
             if ($null -eq $_pbiEntry) {
-                $ctx.PbiRole            = 'None'
-                $ctx.PbiEventCount      = 0
-                $ctx.PbiLastActivityUtc = ''
-                $ctx.PbiClients         = ''
+                # Only a COMPLETE log may assert a measured absence. On a truncated run the
+                # class defaults ('Unmeasured' / '') stay, which is the same answer a run that
+                # never collected at all gives -- correct, because in both cases nobody can
+                # say this account did nothing. PbiActivityComplete is already on the
+                # TenantContext (set from PbiData near the top of this file), so this reads a
+                # value the collector computed rather than re-deriving one here.
+                if ($TenantContext.PbiActivityComplete) {
+                    $ctx.PbiRole            = 'None'
+                    $ctx.PbiEventCount      = 0
+                    $ctx.PbiLastActivityUtc = ''
+                    $ctx.PbiClients         = ''
+                }
             }
             else {
                 # A row exists, so the account HAS events -- 'Unknown' (the collector's own
