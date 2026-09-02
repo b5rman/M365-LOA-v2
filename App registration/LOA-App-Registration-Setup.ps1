@@ -1216,8 +1216,11 @@ if ($setupFabricGroup.Trim() -match '^[Yy]') {
 
             if ($fabricGroupMatches.Count -gt 0 -and $fabricGroupSecurityMatches.Count -eq 0) {
                 # An OBSERVED match exists but none of it is a usable security group -- never
-                # create a duplicate beside it; hand this back to a human instead.
-                $fabricGroupState = 'Unverified'
+                # create a duplicate beside it; hand this back to a human instead. This is a
+                # distinct, OBSERVED outcome (a real conflicting group was found), not an
+                # unmeasured 'Unverified' -- it gets its own state so the details file can say
+                # so plainly instead of reading like a maybe.
+                $fabricGroupState = 'Conflict'
                 Write-Host "`n  ! A group named '$fabricGroupName' already exists but is not a security group (or is a Microsoft 365 / Unified group) -- this must be resolved manually rather than creating a duplicate. Rename or repurpose the existing group in Entra, or delete it, then re-run this step." -ForegroundColor Yellow
             } else {
                 if ($fabricGroupSecurityMatches.Count -gt 1) {
@@ -1427,9 +1430,10 @@ $retentionRoleLine = switch ($retentionRoleGranted) {
 # remediation for a NOT CREATED group is a directory action, never the Fabric tenant setting
 # itself (that step stays manual in every state, see the Fabric section of the template below).
 $fabricGroupLine = switch ($fabricGroupState) {
-    'Granted' { "[group present, service principal membership verified]" }
-    'Failed'  { "[NOT CONFIGURED -- the group could not be created, or the app's service principal is not a member of it. Check whether the group exists in Entra (Groups > search '$fabricGroupName'); create it only if it is absent, then add the service principal ($($servicePrincipal.Id)) as a member]" }
-    default   { "[NOT VERIFIED THIS RUN -- the Fabric admin API group step was skipped or could not be verified; if a previous setup run created it, it is still in place]" }
+    'Granted'  { "[group present, service principal membership verified]" }
+    'Failed'   { "[NOT CONFIGURED -- the group could not be created, or the app's service principal is not a member of it. Check whether the group exists in Entra (Groups > search '$fabricGroupName'); create it only if it is absent, then add the service principal ($($servicePrincipal.Id)) as a member]" }
+    'Conflict' { "[NOT CONFIGURED -- a group named '$fabricGroupName' already exists in Entra but is not a usable security group (it is a Microsoft 365 / Unified group, or is not security-enabled). No duplicate was created. Rename, delete or repurpose that group, then re-run the setup script]" }
+    default    { "[NOT VERIFIED THIS RUN -- the Fabric admin API group step was skipped or could not be verified; if a previous setup run created it, it is still in place]" }
 }
 
 $detailsContent = @"

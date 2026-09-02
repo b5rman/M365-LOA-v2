@@ -311,10 +311,11 @@ Describe 'App-Registration setup: Fabric read-only admin API enablement (Task 7)
         $gpMatch.Groups['body'].Value | Should -Not -Match '(?i)power ?bi|fabric|Tenant\.Read\.All'
     }
 
-    It 'OUTCOME: $fabricGroupState defaults to Unverified and records Granted/Failed as observed (same three-state vocabulary as the EXO/retention roles)' {
+    It 'OUTCOME: $fabricGroupState defaults to Unverified and records Granted/Failed/Conflict as observed (a fourth state beyond the EXO/retention roles'' three -- a wrong-type same-name group is its own OBSERVED outcome, not an unmeasured Unverified)' {
         $script:setupSource | Should -Match "\`$fabricGroupState\s*=\s*'Unverified'"
         $script:setupSource | Should -Match "\`$fabricGroupState\s*=\s*'Granted'"
         $script:setupSource | Should -Match "\`$fabricGroupState\s*=\s*'Failed'"
+        $script:setupSource | Should -Match "\`$fabricGroupState\s*=\s*'Conflict'"
     }
 
     It 'DETAILS PATH: the details template renders the Fabric section, and it sits before Azure AD Role' {
@@ -327,9 +328,12 @@ Describe 'App-Registration setup: Fabric read-only admin API enablement (Task 7)
     }
 
     It 'CONNECT: the INITIAL Connect-MgGraph (STEP 2) does NOT request Group.ReadWrite.All -- least privilege, since an operator who declines STEP 9d must never grant group write access' {
+        # This regex hardcodes the two STEP 2 scopes immediately followed by -NoWelcome (no
+        # room for a third quoted scope in between), so Success can only be true against the
+        # STEP 2 call, never STEP 9d's three-scope call. Mutation: add Group.ReadWrite.All to
+        # the STEP 2 scope list -> Success becomes false.
         $initialMatch = [regex]::Match($script:setupSource, 'Connect-MgGraph\s+-Scopes\s+"Application\.ReadWrite\.All"\s*,\s*"RoleManagement\.ReadWrite\.Directory"\s*-NoWelcome(?!\s*,)')
         $initialMatch.Success | Should -BeTrue -Because 'STEP 2 must request exactly the original two scopes'
-        $initialMatch.Value | Should -Not -Match 'Group\.ReadWrite\.All'
     }
 
     It 'CONNECT: STEP 9d requests Group.ReadWrite.All via incremental consent, and it is the ONLY Connect-MgGraph call that does -- without it, New-MgGroup / New-MgGroupMember / Get-MgGroupMemberAsServicePrincipal always fail with 403, even for a Global Administrator' {
@@ -369,7 +373,7 @@ Describe 'App-Registration setup: Fabric read-only admin API enablement (Task 7)
         $filterMatch.Groups['cond'].Value | Should -Match '-not\s*\(\s*@\(\$_\.GroupTypes\)\s+-contains\s+''Unified''\s*\)'
     }
 
-    It 'GROUP TYPE FILTER: a same-name match of the wrong type sets Unverified, skips create/add, and never claims the group was absent' {
+    It 'GROUP TYPE FILTER: a same-name match of the wrong type sets Conflict (its own OBSERVED outcome, not an unmeasured Unverified), skips create/add, and never claims the group was absent' {
         # Mutation: remove the Count -eq 0 guard -> a wrong-type group either gets silently
         # reused (breaking every -GroupId call downstream) or a duplicate gets created beside it.
         $stepStart = $script:setupSource.IndexOf('STEP 9d: CONFIGURE FABRIC')
@@ -378,7 +382,8 @@ Describe 'App-Registration setup: Fabric read-only admin API enablement (Task 7)
 
         $wrongTypeMatch = [regex]::Match($step9d, '\$fabricGroupMatches\.Count\s+-gt\s+0\s+-and\s+\$fabricGroupSecurityMatches\.Count\s+-eq\s+0\s*\)\s*\{(?<arm>[\s\S]*?)\}\s*else')
         $wrongTypeMatch.Success | Should -BeTrue -Because 'a same-name-but-wrong-type match must be its own branch'
-        $wrongTypeMatch.Groups['arm'].Value | Should -Match "\`$fabricGroupState\s*=\s*'Unverified'"
+        $wrongTypeMatch.Groups['arm'].Value | Should -Match "\`$fabricGroupState\s*=\s*'Conflict'"
+        $wrongTypeMatch.Groups['arm'].Value | Should -Not -Match "\`$fabricGroupState\s*=\s*'Unverified'" -Because 'an observed conflicting group is not an unmeasured state'
         $wrongTypeMatch.Groups['arm'].Value | Should -Match 'not a security group'
         $wrongTypeMatch.Groups['arm'].Value | Should -Match 'resolved manually'
         $wrongTypeMatch.Groups['arm'].Value | Should -Not -Match 'New-MgGroup\b' -Because 'this branch must never create a duplicate group'
@@ -424,14 +429,16 @@ Describe 'App-Registration setup: Fabric read-only admin API enablement (Task 7)
         $lookupLine.Value | Should -Not -Match 'SilentlyContinue'
     }
 
-    It 'READ FAILURE STATE: a failed read assigns Unverified while Failed stays reserved for an attempted create/add (CodeRabbit round 2, D1)' {
+    It 'READ FAILURE STATE: a failed read assigns Unverified, an observed wrong-type group assigns Conflict, and Failed stays reserved for an attempted create/add (CodeRabbit round 2, D1)' {
         # Extract the STEP 9d region so the assertions cannot be satisfied by STEP 9c's
-        # identically-shaped retention block. THREE unobserved-state assignments now: the
-        # lookup catch (also covers a declined/failed incremental Group.ReadWrite.All
-        # consent), the wrong-group-type branch, and the verification catch. 'Failed' is
-        # written only by the create/add catch and by an observed non-membership after a
-        # verification read that SUCCEEDED -- unchanged at two. Mutation: change either
-        # read's catch to 'Failed' -> this It fails.
+        # identically-shaped retention block. TWO unobserved-state ('Unverified') assignments:
+        # the lookup catch (also covers a declined/failed incremental Group.ReadWrite.All
+        # consent) and the verification catch. The wrong-group-type branch is a DISTINCT
+        # OBSERVED outcome (a real conflicting group was found) and assigns 'Conflict', not
+        # 'Unverified' -- one assignment. 'Failed' is written only by the create/add catch and
+        # by an observed non-membership after a verification read that SUCCEEDED -- unchanged
+        # at two. Mutation: change either read's catch to 'Failed', or the wrong-group-type
+        # branch to 'Unverified' -> this It fails.
         $stepStart = $script:setupSource.IndexOf('STEP 9d: CONFIGURE FABRIC')
         $stepEnd = $script:setupSource.IndexOf('STEP 10: ASSIGN AZURE AD ROLES')
         $stepStart | Should -BeGreaterThan 0
@@ -439,7 +446,9 @@ Describe 'App-Registration setup: Fabric read-only admin API enablement (Task 7)
         $step9d = $script:setupSource.Substring($stepStart, $stepEnd - $stepStart)
 
         ([regex]::Matches($step9d, "\`$fabricGroupState\s*=\s*'Unverified'")).Count |
-            Should -Be 3 -Because 'the lookup catch, the wrong-group-type branch, and the verification catch each record an unobserved state'
+            Should -Be 2 -Because 'the lookup catch and the verification catch each record an unobserved state'
+        ([regex]::Matches($step9d, "\`$fabricGroupState\s*=\s*'Conflict'")).Count |
+            Should -Be 1 -Because 'the wrong-group-type branch records an OBSERVED conflicting group, not an unmeasured state'
         ([regex]::Matches($step9d, "\`$fabricGroupState\s*=\s*'Failed'")).Count |
             Should -Be 2 -Because 'only the create/add catch and an observed non-membership are failures'
 
@@ -480,6 +489,25 @@ Describe 'App-Registration setup: Fabric read-only admin API enablement (Task 7)
         $failedArm | Should -Match 'group could not be created'
         $failedArm | Should -Match 'service principal is not a member'
         $failedArm | Should -Not -Match 'NOT CREATED'
+    }
+
+    It 'DETAILS FILE: the Conflict arm renders NOT CONFIGURED, names the observed same-name-wrong-type conflict, says no duplicate was created, and never reads like an unmeasured maybe' {
+        # Conflict is an OBSERVED outcome (a real, wrongly-typed same-name group was found) --
+        # it must never be worded like the default arm's unmeasured "may already be in place" /
+        # "still in place" hedge, and must never claim NOT CREATED (a duplicate genuinely was
+        # never attempted, so that phrase would send a customer to create one beside the
+        # conflicting group).
+        $switchMatch = [regex]::Match($script:setupSource, '\$fabricGroupLine\s*=\s*switch\s*\(\s*\$fabricGroupState\s*\)\s*\{(?<body>[\s\S]*?)\r?\n\}')
+        $switchMatch.Success | Should -BeTrue
+        $body = $switchMatch.Groups['body'].Value
+        $conflictArm = [regex]::Match($body, "'Conflict'\s*\{(?<arm>[^\r\n]*)").Groups['arm'].Value
+        $conflictArm | Should -Not -BeNullOrEmpty
+        $conflictArm | Should -Match 'NOT CONFIGURED'
+        $conflictArm | Should -Match 'already exists'
+        $conflictArm | Should -Match 'No duplicate was created'
+        $conflictArm | Should -Not -Match 'may already be in place'
+        $conflictArm | Should -Not -Match 'still in place'
+        $conflictArm | Should -Not -Match 'NOT CREATED'
     }
 }
 
