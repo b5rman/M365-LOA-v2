@@ -849,8 +849,8 @@ function Build-ExecutiveSummary {
     & $addRow "Product" "Entra P2 to P1 (no admin roles, no PIM, no risk CA)" (& $tagCount @('ENTRA_P2_DOWNGRADE')) "" ""
     & $addRow "Product" "Premium Add-On Unused (no activity detected)" (& $tagCount @('PBI_REVIEW')) "" ""
     & $addRow "Product" "Power BI Pro Unused (no activity recorded in the collected log)" (& $tagCount @('PBI_SHELFWARE')) "" ""
-    & $addRow "Product" "Power BI Viewer on F64+/P capacity (Free eligible)" (& $tagCount @('PBI_VIEWER_FREE')) "" ""
-    & $addRow "Product" "Power BI Viewer keeps Pro (content not confirmed on F64+/P capacity)" (& $tagCount @('PBI_VIEWER_BLOCKED')) "" ""
+    & $addRow "Product" "Power BI Viewer on F64+/P capacity (Free if semantic model confirmed)" (& $tagCount @('PBI_VIEWER_FREE')) "" ""
+    & $addRow "Product" "Power BI Viewer not Free-eligible (content not confirmed on F64+/P capacity)" (& $tagCount @('PBI_VIEWER_BLOCKED')) "" ""
     & $addRow "Product" "Defender Add-On Overlap (redundant with suite)" (& $tagCount @('DEFENDER_OVERLAP')) "" ""
     & $addRow "Product" "Power BI Pro Overlap (included in E5)" (& $tagCount @('PBI_PRO_WASTE','PBI_OVERLAP')) "" ""
     & $addRow "Product" "Stale App Activation (activated, zero usage)" (& $tagCount @('STALE_ACTIVATION')) "" ""
@@ -1821,8 +1821,8 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("")
     [void]$sb.AppendLine("  Power BI Pro (Premium Cap.)  : $pbiProReview <- consumers may use Free; creators/publishers still need Pro")
     [void]$sb.AppendLine("  Power BI Pro unused (activity log) : $pbiActivityUnused <- no activity recorded in the collected log (up to 28 days)")
-    [void]$sb.AppendLine("  Power BI viewer on capacity (Free) : $pbiViewerFree <- view-only, all viewed workspaces on qualifying F64+/P capacity")
-    [void]$sb.AppendLine("  Power BI viewer keeps Pro          : $pbiViewerBlocked <- view-only, content not confirmed on F64+/P capacity")
+    [void]$sb.AppendLine("  Power BI viewer on capacity (Free) : $pbiViewerFree <- view-only, all viewed workspaces on qualifying F64+/P capacity, Free if the semantic model is confirmed")
+    [void]$sb.AppendLine("  Power BI viewer not Free-eligible  : $pbiViewerBlocked <- view-only, content not confirmed on F64+/P capacity")
     [void]$sb.AppendLine("  Mailbox storage warnings     : $mailboxStorageWarn <- Plan 1/Plan 2 mailbox approaching storage limit")
     [void]$sb.AppendLine("  OneDrive storage warnings    : $oneDriveStorageWarn <- Business/E1 OneDrive approaching 1 TB limit")
     [void]$sb.AppendLine("  Unlicensed with data         : $unlicensedWithData <- unlicensed user with mailbox/OneDrive data at risk of deletion")

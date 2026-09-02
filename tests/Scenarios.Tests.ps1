@@ -63557,8 +63557,12 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         $rec.Savings | Should -Be 0
         # Customer prose, not the internal token: "PPU workspace Exec Analytics" reached the
         # card verbatim before, which reads as a product name rather than a reason.
-        $rec.Text | Should -Match ([regex]::Escape('This account still needs Power BI Pro -- workspace Exec Analytics is a Premium Per User workspace, which requires a PPU license for every viewer.'))
+        $rec.Text | Should -Match ([regex]::Escape('This account cannot move to Fabric (Free) -- workspace Exec Analytics is a Premium Per User workspace, which requires a PPU license for every viewer.'))
         $rec.Text | Should -Not -Match 'PPU workspace'
+        # The lead must not PRESCRIBE a licence: this very blocker needs PPU, not Pro, so the
+        # retired "still needs Power BI Pro" lead contradicted the cause it introduced
+        # (CodeRabbit round 2, D3).
+        $rec.Text | Should -Not -Match 'still needs Power BI Pro'
     }
 
     It 'Blocks the downgrade on trial capacity and names the trial as the cause' {
@@ -63570,7 +63574,7 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} $tenant
         $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
         $rec.Savings | Should -Be 0
-        $rec.Text | Should -Match ([regex]::Escape('This account still needs Power BI Pro -- workspace Pilot Space is on trial capacity, which lapses to Pro when the trial ends.'))
+        $rec.Text | Should -Match ([regex]::Escape('This account cannot move to Fabric (Free) -- workspace Pilot Space is on trial capacity, which lapses to Pro when the trial ends.'))
         $rec.Text | Should -Not -Match 'trial capacity workspace'
     }
 
@@ -63799,7 +63803,8 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
             $rec.Confidence | Should -Be 'Review'
             $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
             $rec.Text | Should -Match 'The Pro license cannot be released on this evidence -- ' -Because "$($c.Name) is an evidence gap"
-            $rec.Text | Should -Not -Match 'This account still needs Power BI Pro' -Because "$($c.Name) was never measured as failing the capacity rule"
+            $rec.Text | Should -Not -Match ([regex]::Escape('This account cannot move to Fabric (Free)')) -Because "$($c.Name) was never measured as failing the capacity rule"
+            $rec.Text | Should -Not -Match 'This account still needs Power BI Pro' -Because 'the retired licence-prescribing lead must not come back on either class'
             # And the next step is confirming the workspace, not moving content whose
             # location is the very thing in question.
             $rec.Text | Should -Match 'Confirming the workspace and its capacity in the Power BI admin portal'
@@ -63807,9 +63812,14 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
         }
     }
 
-    It 'DETERMINED: the four measured blocker causes keep the settled "still needs Power BI Pro" lead' {
+    It 'DETERMINED: the four measured blocker causes keep the settled "cannot move to Fabric (Free)" lead' {
         # Mutation: route a determined code through the evidence-gap lead (or an evidence-gap
         # code through this one) and one of these two Its fails.
+        #
+        # The settled lead states the measured CONSEQUENCE, never the licence to keep: the Ppu
+        # case below needs PPU rather than Pro, so the retired "still needs Power BI Pro"
+        # wording was wrong for it (CodeRabbit round 2, D3). Both leads are pinned against
+        # that phrase returning.
         $cases = @(
             @{ Name = 'Ppu'
                Tenant = (New-Pbi176Tenant -Rows @((New-Pbi176Row -Activity 'ViewReport' -WorkspaceId 'ws-ppu')) `
@@ -63828,8 +63838,9 @@ Describe 'Task 4 -- 176-PowerBiActivityRightsize (Power BI activity-log right-si
             $rec = & $script:s176.Evaluate (New-Pbi176Ctx) @{} $c.Tenant
             $rec.Tag | Should -Be 'PBI_VIEWER_BLOCKED'
             $rec.Savings | Should -Be 0
-            $rec.Text | Should -Match 'This account still needs Power BI Pro -- ' -Because "$($c.Name) really was measured"
+            $rec.Text | Should -Match ([regex]::Escape('This account cannot move to Fabric (Free) -- ')) -Because "$($c.Name) really was measured"
             $rec.Text | Should -Not -Match 'cannot be released on this evidence' -Because "$($c.Name) is a determination, not a gap"
+            $rec.Text | Should -Not -Match '(?i)still needs Power BI Pro' -Because "$($c.Name) must not be told which paid licence to keep"
             $rec.Text | Should -Match 'Consider whether moving that content to F64\+ or Premium P capacity'
         }
     }

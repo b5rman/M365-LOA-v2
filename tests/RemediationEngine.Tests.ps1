@@ -264,11 +264,25 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
         $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actionData -Config $script:cfg
         $pkgs = ($plan.Phases | ForEach-Object { $_.Packages })
         ($pkgs | Where-Object { $_.Action -eq 'Downgrade capacity viewers to Fabric (Free)' }).SavingsEUR | Should -Be 145.20
-        $blockedPkg = ($pkgs | Where-Object { $_.Action -eq 'Keep Pro until content is on F64+/P' })
+        $blockedPkg = ($pkgs | Where-Object { $_.Action -eq 'Not Free-eligible until content is on F64+/P' })
         $blockedPkg | Should -Not -BeNullOrEmpty
         $blockedPkg.UserCount | Should -Be 1
         $blockedPkg.SavingsEUR | Should -Be 0
         $plan.Unplanned.Count | Should -Be 0
+
+        # The Hygiene flag is what makes the grouping above safe: a Savings=0 Review action
+        # must never absorb the euros of a user who also carries a paying tag (the engine's
+        # three-tier single-claimant pick prefers the first NON-Hygiene mapped tag). Pinned
+        # explicitly because the assertions above pass on the FLAG'S ABSENCE too, as long as
+        # this fixture's blocked user has no paying tag of its own.
+        # Mutation: set "Hygiene": false on PBI_VIEWER_BLOCKED -> this fails.
+        $script:actionData.Actions['PBI_VIEWER_BLOCKED'].Hygiene | Should -BeTrue
+
+        # The exact-title lookup above IS the wording contract for this action: the title
+        # states the measured consequence and never prescribes a licence, because a Premium
+        # Per User workspace requires PPU rather than Pro (CodeRabbit round 2, D3). A
+        # separate "must not say keeps Pro" assertion is deliberately NOT added here -- the
+        # package was found BY that exact title, so such a line could never fail.
     }
 
     It 'Phase savings sums equal the input total (no double counting)' {

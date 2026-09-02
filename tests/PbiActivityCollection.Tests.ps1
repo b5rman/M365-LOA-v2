@@ -410,7 +410,7 @@ Describe 'Resolve-PbiViewerEligibility' {
     }
 
     It 'Every blocker string is a clause with no trailing period, ready to splice into a card' {
-        # 176 renders "This account still needs Power BI Pro -- <blocker>." so a blocker
+        # 176 renders "This account cannot move to Fabric (Free) -- <blocker>." so a blocker
         # carrying its own period would render a double stop and split the bullet.
         foreach ($ids in @(@('ws-pro'), @('ws-ppu'), @('ws-trial'), @('ws-missing'), @('ws-unres'), @('ws-susp'), @())) {
             $r = Resolve-PbiViewerEligibility -UserProfile @{ Role='Viewer'; ViewedWorkspaceIds=$ids } -WorkspaceMap $script:map

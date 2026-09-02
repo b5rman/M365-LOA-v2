@@ -355,6 +355,63 @@ Describe 'App-Registration setup: Fabric read-only admin API enablement (Task 7)
             $c.Value | Should -Match '\s-All(\s|$)' -Because "every membership query must page fully: $($c.Value)"
         }
     }
+
+    It 'READ FAILURE: all three STEP 9d Graph reads carry -ErrorAction Stop, so a transient failure can never read as an observed absence (CodeRabbit round 2, D1)' {
+        # Under -ErrorAction SilentlyContinue a failed READ was indistinguishable from an
+        # observed empty result: a failed group lookup read as "no such group" and created a
+        # DUPLICATE via New-MgGroup, and a failed verification read as "not a member" and
+        # rendered [NOT CREATED] in the details file for a group the SP really was in.
+        # Mutation: put SilentlyContinue back on any one of the three reads -> this It fails.
+        $lookupLine = [regex]::Match($script:setupSource, '\$fabricGroupMatches\s*=\s*@\(Get-MgGroup\s+-Filter[^\r\n]*\)')
+        $lookupLine.Success | Should -BeTrue -Because 'STEP 9d must still resolve the group through the collected lookup'
+        $lookupLine.Value | Should -Match '-ErrorAction\s+Stop' -Because 'a failed lookup must throw, not return an empty set'
+
+        $memberCalls = [regex]::Matches($script:setupSource, 'Get-MgGroupMember\s+-GroupId\s+\$fabricGroup\.Id[^\r\n]*')
+        $memberCalls.Count | Should -Be 2
+        foreach ($c in $memberCalls) {
+            $c.Value | Should -Match '-ErrorAction\s+Stop' -Because "a failed membership read must throw, not read as absent: $($c.Value)"
+            $c.Value | Should -Not -Match 'SilentlyContinue' -Because "a silenced membership read is an invented negative: $($c.Value)"
+        }
+        $lookupLine.Value | Should -Not -Match 'SilentlyContinue'
+    }
+
+    It 'READ FAILURE STATE: a failed read assigns Unverified while Failed stays reserved for an attempted create/add (CodeRabbit round 2, D1)' {
+        # Extract the STEP 9d region so the assertions cannot be satisfied by STEP 9c's
+        # identically-shaped retention block. Two reads decide the state (the lookup and the
+        # verification), so the region carries exactly two 'Unverified' assignments; 'Failed'
+        # is written only by the create/add catch and by an observed non-membership after a
+        # verification read that SUCCEEDED. Mutation: change either read's catch to 'Failed'
+        # -> this It fails.
+        $stepStart = $script:setupSource.IndexOf('STEP 9d: CONFIGURE FABRIC')
+        $stepEnd = $script:setupSource.IndexOf('STEP 10: ASSIGN AZURE AD ROLES')
+        $stepStart | Should -BeGreaterThan 0
+        $stepEnd | Should -BeGreaterThan $stepStart
+        $step9d = $script:setupSource.Substring($stepStart, $stepEnd - $stepStart)
+
+        ([regex]::Matches($step9d, "\`$fabricGroupState\s*=\s*'Unverified'")).Count |
+            Should -Be 2 -Because 'the lookup catch and the verification catch each record an unobserved state'
+        ([regex]::Matches($step9d, "\`$fabricGroupState\s*=\s*'Failed'")).Count |
+            Should -Be 2 -Because 'only the create/add catch and an observed non-membership are failures'
+
+        # The lookup failure must SAY the read failed and point at the manual path, rather
+        # than silently proceeding to create a possibly-duplicate group.
+        $step9d | Should -Match 'Could not look up the security group[^\r\n]*the Graph read failed'
+        $step9d | Should -Match 'Create or verify the group manually'
+        $step9d | Should -Match 'Could not verify group membership[^\r\n]*the Graph read failed'
+    }
+
+    It 'DETAILS FILE: the $fabricGroupLine switch renders the Unverified state as NOT VERIFIED, never NOT CREATED' {
+        # A failed Graph read now lands on this default arm, so its wording is what keeps the
+        # customer-facing details file from claiming an absence nobody observed.
+        $switchMatch = [regex]::Match($script:setupSource, '\$fabricGroupLine\s*=\s*switch\s*\(\s*\$fabricGroupState\s*\)\s*\{(?<body>[\s\S]*?)\r?\n\}')
+        $switchMatch.Success | Should -BeTrue
+        $body = $switchMatch.Groups['body'].Value
+        $body | Should -Match "'Granted'\s*\{[^\r\n]*created, service principal added"
+        $body | Should -Match "'Failed'\s*\{[^\r\n]*NOT CREATED"
+        $body | Should -Match 'default\s*\{[^\r\n]*NOT VERIFIED THIS RUN'
+        # And the default arm must NOT assert the group was never created.
+        [regex]::Match($body, 'default\s*\{(?<arm>[^\r\n]*)').Groups['arm'].Value | Should -Not -Match 'NOT CREATED'
+    }
 }
 
 Describe 'App-Registration setup: retention collection needs no code change (chain honesty)' {

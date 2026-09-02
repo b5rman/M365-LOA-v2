@@ -383,7 +383,7 @@ scenarios/                               # 68 per-scenario .ps1 files, each retu
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 remediation/
   RemediationActions.json                # Single source of truth: action metadata per savings/compliance tag
-tests/                                   # 30 Pester test files, 6,434 tests
+tests/                                   # 30 Pester test files, 6,437 tests
 M365-Heatmap.ps1                         # Interactive HTML dashboard generator
 M365-SummaryXLS.ps1                      # Customer-facing XLSX post-processor
 M365-AssessmentDoc.ps1                   # Word assessment report generator (calls generate-report.js)
@@ -470,9 +470,9 @@ Current: **v0.9.200** -- latest change below; the full history (205 entries) is 
   authoring operation or the shared-capacity view that would change the answer may sit in a
   page that was never read. Both keep their finding as a review instead, and say what was
   actually read rather than claiming the full window. A viewer who touched even one shared,
-  Premium Per User or trial-capacity workspace still needs Pro -- that card books nothing and
-  names the workspace or condition that is blocking the move, in plain words rather than an
-  internal code.
+  Premium Per User or trial-capacity workspace cannot move to Fabric (Free) on that
+  evidence -- that card books nothing and names the workspace or condition that is blocking
+  the move, in plain words rather than an internal code.
 - **The activity log covers 28 days at most, and every card says so.** Microsoft retains
   roughly 28 days of Power BI activity events regardless of how long the rest of the audit's
   reporting window runs, and the report never claims a longer one. The window is a rolling
@@ -494,7 +494,7 @@ Current: **v0.9.200** -- latest change below; the full history (205 entries) is 
   author is never flagged, at any confidence. And a Power BI Pro held next to an E5-family
   suite that already includes it is left entirely to the existing overlap check, which has
   stronger evidence for that exact seat.
-- **Test coverage**: gated on 6434 tests across 30 Pester containers, measured
+- **Test coverage**: gated on 6437 tests across 30 Pester containers, measured
   against the 6,228 passing on the previous release.
 
 ### v0.9.199 -- A licence swap is only offered when there is a licence to swap

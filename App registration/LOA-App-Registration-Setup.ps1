@@ -1168,65 +1168,107 @@ Write-Host "still enable the matching tenant setting manually (see the details f
 $setupFabricGroup = Read-Host "`n  Create/reuse the Fabric admin API security group now? (Y/N)"
 
 if ($setupFabricGroup.Trim() -match '^[Yy]') {
+    # The three Graph READS in this step (the group lookup, the pre-add membership probe and
+    # the post-add verification) carry -ErrorAction Stop inside their own try/catch. Under
+    # SilentlyContinue a transient read failure was INDISTINGUISHABLE from an observed
+    # absence: a failed lookup read as "no such group" and created a DUPLICATE one, and a
+    # failed verification read as "not a member" and rendered [NOT CREATED] in the details
+    # file for a group the service principal really was in. A failed read is now
+    # 'Unverified' (the state was never observed this run); 'Failed' stays reserved for an
+    # attempted create/add that threw, or for an observed non-membership after a SUCCESSFUL
+    # verification read.
+    $fabricGroupMatches = @()
+    $fabricLookupOk = $false
     try {
         # displayName is NOT unique in Entra -- the filter can return several groups, and an
         # array would then be passed to $fabricGroup.Id (which yields an array, breaking every
         # later -GroupId call). Take the first match deterministically and say so, rather than
         # silently picking one of N.
-        $fabricGroupMatches = @(Get-MgGroup -Filter "displayName eq '$fabricGroupName'" -All -ErrorAction SilentlyContinue)
-        if ($fabricGroupMatches.Count -gt 1) {
-            Write-Host "  ! $($fabricGroupMatches.Count) groups are named '$fabricGroupName' -- using the first match ($($fabricGroupMatches[0].Id))" -ForegroundColor Yellow
-        }
-        $fabricGroup = $fabricGroupMatches | Select-Object -First 1
-
-        if (-not $fabricGroup) {
-            Write-Host "`n  Creating security group '$fabricGroupName'..." -ForegroundColor Yellow
-            $fabricGroup = New-MgGroup -DisplayName $fabricGroupName -MailEnabled:$false -SecurityEnabled:$true -MailNickname 'M365-LOA-Fabric-Admin-API' -ErrorAction Stop
-            Write-Host "  + Security group created" -ForegroundColor Green
-        } else {
-            Write-Host "  + Security group '$fabricGroupName' already exists" -ForegroundColor Green
-        }
-
-        # -All: without it Get-MgGroupMember returns only the first page, so a service
-        # principal already sitting on a later page reads as absent -- the add is retried
-        # every run and, worse, the verification query below would report Failed on a group
-        # the SP really is in.
-        $fabricExistingMember = Get-MgGroupMember -GroupId $fabricGroup.Id -All -ErrorAction SilentlyContinue |
-            Where-Object { $_.Id -eq $servicePrincipal.Id }
-
-        if (-not $fabricExistingMember) {
-            try {
-                New-MgGroupMember -GroupId $fabricGroup.Id -DirectoryObjectId $servicePrincipal.Id -ErrorAction Stop
-                Write-Host "  + Service principal added as a member" -ForegroundColor Green
-            } catch {
-                # Tolerate an "already a member" race/report -- the verification query below
-                # is the sole arbiter of the final state, same idiom as STEP 9c's role group.
-                Write-Host "  + Service principal already a member (or add reported: $($_.Exception.Message))" -ForegroundColor Gray
-            }
-        } else {
-            Write-Host "  + Service principal already a member of the group" -ForegroundColor Green
-        }
-
-        # Verify membership -- 'Granted' is only ever an OBSERVED state, same as STEP 9c: the
-        # New-MgGroupMember catch above deliberately swallows ambiguous already-a-member
-        # errors, so this query is the sole arbiter of the final outcome.
-        $fabricVerifyMember = Get-MgGroupMember -GroupId $fabricGroup.Id -All -ErrorAction SilentlyContinue |
-            Where-Object { $_.Id -eq $servicePrincipal.Id }
-
-        if ($fabricVerifyMember) {
-            $fabricGroupState = 'Granted'   # OBSERVED: the group exists and the SP is a member
-            Write-Host "`n  + Fabric admin API security group configured" -ForegroundColor Green
-        } else {
-            $fabricGroupState = 'Failed'
-            Write-Host "`n  X Service principal is not a member of '$fabricGroupName' after the attempt" -ForegroundColor Red
-            Write-Host "     Add manually: New-MgGroupMember -GroupId $($fabricGroup.Id) -DirectoryObjectId $($servicePrincipal.Id)" -ForegroundColor Gray
-        }
+        $fabricGroupMatches = @(Get-MgGroup -Filter "displayName eq '$fabricGroupName'" -All -ErrorAction Stop)
+        $fabricLookupOk = $true
     } catch {
-        $fabricGroupState = 'Failed'    # OBSERVED failure -> NOT CREATED (not merely unverified)
-        Write-Host "`n  X Fabric admin API security group setup failed" -ForegroundColor Red
-        Write-Host "     Error: $($_.Exception.Message)" -ForegroundColor Gray
-        Write-Host "     Create/join manually in Entra: Groups > New group (Security) > '$fabricGroupName'," -ForegroundColor Yellow
+        # The lookup itself failed, so an EMPTY result was never observed -- creating the group
+        # from here could duplicate one that already exists. Leave the state unobserved.
+        $fabricGroupState = 'Unverified'
+        Write-Host "`n  ! Could not look up the security group '$fabricGroupName' -- the Graph read failed: $($_.Exception.Message)" -ForegroundColor Yellow
+        Write-Host "     Create or verify the group manually in Entra: Groups > New group (Security) > '$fabricGroupName'," -ForegroundColor Yellow
         Write-Host "     then add the app's service principal ($($servicePrincipal.Id)) as a member." -ForegroundColor Gray
+    }
+
+    if ($fabricLookupOk) {
+        try {
+            if ($fabricGroupMatches.Count -gt 1) {
+                Write-Host "  ! $($fabricGroupMatches.Count) groups are named '$fabricGroupName' -- using the first match ($($fabricGroupMatches[0].Id))" -ForegroundColor Yellow
+            }
+            $fabricGroup = $fabricGroupMatches | Select-Object -First 1
+
+            if (-not $fabricGroup) {
+                # An OBSERVED empty result from a read that succeeded -- safe to create.
+                Write-Host "`n  Creating security group '$fabricGroupName'..." -ForegroundColor Yellow
+                $fabricGroup = New-MgGroup -DisplayName $fabricGroupName -MailEnabled:$false -SecurityEnabled:$true -MailNickname 'M365-LOA-Fabric-Admin-API' -ErrorAction Stop
+                Write-Host "  + Security group created" -ForegroundColor Green
+            } else {
+                Write-Host "  + Security group '$fabricGroupName' already exists" -ForegroundColor Green
+            }
+
+            # -All: without it Get-MgGroupMember returns only the first page, so a service
+            # principal already sitting on a later page reads as absent -- the add is retried
+            # every run and, worse, the verification query below would report Failed on a group
+            # the SP really is in.
+            $fabricExistingMember = $null
+            try {
+                $fabricExistingMember = Get-MgGroupMember -GroupId $fabricGroup.Id -All -ErrorAction Stop |
+                    Where-Object { $_.Id -eq $servicePrincipal.Id }
+            } catch {
+                # A failed probe is not an observed absence -- fall through to the add attempt
+                # (whose catch tolerates an already-a-member report) and let the verification
+                # read below be the sole arbiter of the state.
+                Write-Host "  ! Could not read the group's members -- the Graph read failed: $($_.Exception.Message); attempting the add anyway" -ForegroundColor Yellow
+            }
+
+            if (-not $fabricExistingMember) {
+                try {
+                    New-MgGroupMember -GroupId $fabricGroup.Id -DirectoryObjectId $servicePrincipal.Id -ErrorAction Stop
+                    Write-Host "  + Service principal added as a member" -ForegroundColor Green
+                } catch {
+                    # Tolerate an "already a member" race/report -- the verification query below
+                    # is the sole arbiter of the final state, same idiom as STEP 9c's role group.
+                    Write-Host "  + Service principal already a member (or add reported: $($_.Exception.Message))" -ForegroundColor Gray
+                }
+            } else {
+                Write-Host "  + Service principal already a member of the group" -ForegroundColor Green
+            }
+
+            # Verify membership -- 'Granted' is only ever an OBSERVED state, same as STEP 9c: the
+            # New-MgGroupMember catch above deliberately swallows ambiguous already-a-member
+            # errors, so this query is the sole arbiter of the final outcome.
+            try {
+                $fabricVerifyMember = Get-MgGroupMember -GroupId $fabricGroup.Id -All -ErrorAction Stop |
+                    Where-Object { $_.Id -eq $servicePrincipal.Id }
+
+                if ($fabricVerifyMember) {
+                    $fabricGroupState = 'Granted'   # OBSERVED: the group exists and the SP is a member
+                    Write-Host "`n  + Fabric admin API security group configured" -ForegroundColor Green
+                } else {
+                    $fabricGroupState = 'Failed'    # OBSERVED non-membership after a read that succeeded
+                    Write-Host "`n  X Service principal is not a member of '$fabricGroupName' after the attempt" -ForegroundColor Red
+                    Write-Host "     Add manually: New-MgGroupMember -GroupId $($fabricGroup.Id) -DirectoryObjectId $($servicePrincipal.Id)" -ForegroundColor Gray
+                }
+            } catch {
+                # The verification read failed, so membership was never observed either way --
+                # that is not a NOT CREATED outcome.
+                $fabricGroupState = 'Unverified'
+                Write-Host "`n  ! Could not verify group membership -- the Graph read failed: $($_.Exception.Message)" -ForegroundColor Yellow
+                Write-Host "     Verify manually in Entra that the app's service principal ($($servicePrincipal.Id)) is a member of '$fabricGroupName'," -ForegroundColor Yellow
+                Write-Host "     or add it: New-MgGroupMember -GroupId $($fabricGroup.Id) -DirectoryObjectId $($servicePrincipal.Id)" -ForegroundColor Gray
+            }
+        } catch {
+            $fabricGroupState = 'Failed'    # OBSERVED failure -- the create/add attempt itself threw
+            Write-Host "`n  X Fabric admin API security group setup failed" -ForegroundColor Red
+            Write-Host "     Error: $($_.Exception.Message)" -ForegroundColor Gray
+            Write-Host "     Create/join manually in Entra: Groups > New group (Security) > '$fabricGroupName'," -ForegroundColor Yellow
+            Write-Host "     then add the app's service principal ($($servicePrincipal.Id)) as a member." -ForegroundColor Gray
+        }
     }
 } else {
     # $fabricGroupState stays 'Unverified' -- the step was declined, so the group's state was

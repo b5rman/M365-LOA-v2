@@ -296,19 +296,25 @@
             # the events carried no workspace id, the workspace is absent from the tenant
             # inventory, or its capacity was not returned by the admin API. In none of those
             # does the audit know the content fails the capacity rule -- it knows it could
-            # not check. "This account still needs Power BI Pro" asserts the determination,
-            # so the evidence-gap class gets its own lead (and its own next step: confirm the
-            # workspace, rather than move content whose location is the thing in question).
-            # The four determined codes -- Ppu, Trial, InactiveCapacity, NotOnCapacity --
-            # keep the settled wording, because there the answer really was measured.
+            # not check. A settled lead asserts the determination, so the evidence-gap class
+            # gets its own lead (and its own next step: confirm the workspace, rather than
+            # move content whose location is the thing in question). The four determined
+            # codes -- Ppu, Trial, InactiveCapacity, NotOnCapacity -- keep the settled
+            # wording, because there the answer really was measured.
+            #
+            # Neither lead PRESCRIBES a licence (CodeRabbit round 2): a Premium Per User
+            # workspace requires PPU, not Pro, for every viewer, so "still needs Power BI
+            # Pro" was wrong for exactly the blocker the card names most often. The
+            # determined lead states the measured consequence -- the seat cannot move to
+            # Fabric (Free) -- and leaves which paid licence it keeps to the reader.
             $evidenceGapCodes = @('NoWorkspaceId', 'UnknownWorkspace', 'UnresolvedCapacity')
             $isEvidenceGap = ("$($e.BlockerCode)" -in $evidenceGapCodes)
             $reason = if ([string]::IsNullOrWhiteSpace($blocker)) {
-                " This account still needs Power BI Pro -- the viewed content is not on qualifying capacity."
+                " This account cannot move to Fabric (Free) -- the viewed content is not on qualifying capacity."
             } elseif ($isEvidenceGap) {
                 " The Pro license cannot be released on this evidence -- $blocker."
             } else {
-                " This account still needs Power BI Pro -- $blocker."
+                " This account cannot move to Fabric (Free) -- $blocker."
             }
             $option = if ($isEvidenceGap) {
                 " Confirming the workspace and its capacity in the Power BI admin portal would settle whether this account could move to Fabric (Free)."

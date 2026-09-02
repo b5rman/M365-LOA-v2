@@ -335,7 +335,7 @@ function Resolve-PbiViewerEligibility {
             BlockedWorkspaceCount    every other viewed workspace, unknown ids included
 
         Blocker is PROSE, not a token. It is spliced straight onto a customer card after
-        "This account still needs Power BI Pro -- ", so it is a complete lower-case clause
+        "This account cannot move to Fabric (Free) -- ", so it is a complete lower-case clause
         carrying no trailing period, and BlockerCode carries the token for any caller that
         needs to branch on the cause. The one exception is the NotViewer state, whose Blocker
         stays the internal 'not a viewer' string: it is structurally unreachable from a
@@ -1111,14 +1111,14 @@ function Get-PbiData {
                         # a capacity the admin API did not return, and the two are
                         # indistinguishable from here -- so the entry says exactly that instead
                         # of asserting PPU on a card. Either way a free viewer cannot be
-                        # credited, so the conservative outcome (the user keeps Pro) is
+                        # credited, so the conservative outcome (the licence stays as it is) is
                         # unchanged; only the stated cause is now honest.
                         $wsIsUnresolved = $true
                     }
                 }
                 # A personal "My workspace" (type PersonalGroup) is mapped like any other
                 # workspace. It is never on shared capacity, so a view there blocks the free
-                # licence -- conservative and correct: the user keeps Pro.
+                # licence -- conservative and correct: the licence stays as it is.
                 $result.WorkspaceMap[$wsId] = @{
                     Name                 = "$(Get-PbiMapEntryValue -Entry $ws -Name 'name' -Default '')"
                     CapacityId           = $wsCapId

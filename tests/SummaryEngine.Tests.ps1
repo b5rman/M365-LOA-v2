@@ -3323,13 +3323,16 @@ Describe 'Task 6 -- Power BI activity rows' {
         $row.'Annual Amount (EUR)' | Should -BeNullOrEmpty -Because 'the capacity-purchase opportunity is deliberately not booked'
     }
 
-    It 'The blocked-viewer Product row states a non-confirmation, never a measured negative' {
-        $row = $script:pbiSum | Where-Object { $_.Tier -eq 'Product' -and $_.Category -like 'Power BI Viewer keeps Pro*' } | Select-Object -First 1
+    It 'The blocked-viewer Product row states a non-confirmation, never a measured negative, and never prescribes a licence' {
+        $row = $script:pbiSum | Where-Object { $_.Tier -eq 'Product' -and $_.Category -like 'Power BI Viewer not Free-eligible*' } | Select-Object -First 1
         $row | Should -Not -BeNullOrEmpty
-        $row.Category | Should -Be 'Power BI Viewer keeps Pro (content not confirmed on F64+/P capacity)'
+        $row.Category | Should -Be 'Power BI Viewer not Free-eligible (content not confirmed on F64+/P capacity)'
         $row.Users | Should -Be 1
         # The retired wording asserted the content IS not on qualifying capacity.
         @($script:pbiSum | Where-Object { $_.Category -like '*still needs Pro*' }).Count | Should -Be 0
+        # And the wording before it named the licence the seat keeps -- wrong for the
+        # Premium Per User blocker, which requires PPU rather than Pro (CodeRabbit round 2).
+        @($script:pbiSum | Where-Object { $_.Category -match '(?i)keep(s)? Pro' }).Count | Should -Be 0
     }
 
     It 'Estimated Optimization Potential does not include the blocked user''s Pro price' {
@@ -3344,7 +3347,7 @@ Describe 'Task 6 -- Power BI activity rows' {
         $lines = Get-Content $txtPath
         $unusedLine  = @($lines | Where-Object { $_ -match 'Power BI Pro unused \(activity log\)' })  | Select-Object -First 1
         $freeLine    = @($lines | Where-Object { $_ -match 'Power BI viewer on capacity \(Free\)' })  | Select-Object -First 1
-        $blockedLine = @($lines | Where-Object { $_ -match 'Power BI viewer keeps Pro' })              | Select-Object -First 1
+        $blockedLine = @($lines | Where-Object { $_ -match 'Power BI viewer not Free-eligible' })      | Select-Object -First 1
         $tier2Line   = @($lines | Where-Object { $_ -match 'Power BI Pro unused / viewer on capacity' }) | Select-Object -First 1
         $unusedLine  | Should -Not -BeNullOrEmpty
         $freeLine    | Should -Not -BeNullOrEmpty
